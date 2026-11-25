@@ -1032,6 +1032,10 @@ private fun magneticItems(state: EditorState, c: Clip): List<DockItem> {
         val lead = m.leadOf(c.id) ?: c.id
         out += DockItem(Ic.LiftUp, stringResource(R.string.magnetic_lift_short), "mag:lift", desc = stringResource(R.string.magnetic_lift)) { haptics.confirm(); state.liftFromStoryline(lead) }
         out += DockItem(Ic.Ripple, stringResource(R.string.magnetic_replace_gap_short), "mag:gap", desc = stringResource(R.string.magnetic_replace_gap)) { haptics.confirm(); state.requestRemove(c.id, false) }
+        // the clips connected to it stay where they are when it moves (each can be reconnected from its own row)
+        val mine = m.connections().filter { it.parent == lead }.map { it.clip }
+        if (mine.isNotEmpty()) out += DockItem(Ic.Unlink, stringResource(R.string.magnetic_disconnect_connected_short), "mag:disconnectAll",
+            desc = stringResource(R.string.magnetic_disconnect_connected)) { haptics.tick(); state.setDisconnected(mine, true) }
     } else {
         if (c.kind != ClipKind.AUDIO && c.kind != ClipKind.MUSIC) out += DockItem(Ic.DropDown, stringResource(R.string.magnetic_overwrite_short), "mag:primary", desc = stringResource(R.string.magnetic_overwrite_primary)) {
             haptics.confirm(); state.overwriteToPrimary(c.id)

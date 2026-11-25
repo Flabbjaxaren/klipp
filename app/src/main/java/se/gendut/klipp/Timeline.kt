@@ -2081,6 +2081,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                         if (sel) for (hx in listOf(x0 + 4.dp.toPx(), x1 - 4.dp.toPx())) drawRoundRect(K.Mark, Offset(hx - 2.dp.toPx(), gTop + gH * 0.25f), Size(4.dp.toPx(), gH * 0.5f), CornerRadius(2.dp.toPx()))
                     }
                     val lineCol = K.OnSurface.copy(alpha = 0.35f)
+                    // a selected storyline clip: the clips connected to it are outlined (dashed) and their lines lit
+                    val selLead = state.selected?.takeIf { magNow?.leadOf(it) == it }
                     for (cn in magLinks) {
                         val c = state.clips.firstOrNull { it.id == cn.clip } ?: continue
                         if (c.id in state.removing) continue
@@ -2091,10 +2093,18 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                         val video = rows().getOrNull(c.track)?.kind != TrackKind.AUDIO
                         val (y0, y1) = if (video) (rulerPx + yOf(row) + hOf(row) - scrollY - inset) to (rulerPx + yOf(v1) - scrollY + inset)
                             else (rulerPx + yOf(a1) + hOf(a1) - scrollY - inset) to (rulerPx + yOf(row) - scrollY + inset)
+                        val mine = selLead != null && cn.parent == selLead
+                        if (mine) {
+                            val cx0 = an.start.value * pps - sx()
+                            val cTop = rulerPx + yOf(row) - scrollY + inset
+                            if (cTop + hOf(row) - inset * 2 > rulerPx) drawRoundRect(K.Mark, Offset(cx0, cTop), Size(an.len.value * pps, hOf(row) - inset * 2), CornerRadius(6.dp.toPx()),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx(), pathEffect = gapDash))
+                        }
                         if (y1 - y0 < 4f) continue
-                        drawLine(lineCol, Offset(x, maxOf(y0, rulerPx)), Offset(x, maxOf(y1, rulerPx)), 1.dp.toPx())
+                        val col = if (mine) K.Mark else lineCol
+                        drawLine(col, Offset(x, maxOf(y0, rulerPx)), Offset(x, maxOf(y1, rulerPx)), if (mine) 1.5.dp.toPx() else 1.dp.toPx())
                         val dot = if (video) y1 else y0
-                        if (dot > rulerPx) drawCircle(lineCol, 2.5.dp.toPx(), Offset(x, dot))
+                        if (dot > rulerPx) drawCircle(col, 2.5.dp.toPx(), Offset(x, dot))
                     }
                 }
                 val preview = transPreview
@@ -2283,25 +2293,6 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                 }
             }
             ScrubSpeedBadge(scrubTier, Modifier.align(Alignment.TopCenter).padding(top = rulerH + 6.dp))
-        }
-    }
-    // magnetic: while a storyline clip is dragged or trimmed, another finger on this pill keeps its connected clips
-    // where they are (the touch equivalent of holding a key while dragging)
-    androidx.compose.animation.AnimatedVisibility(
-        magDragging, Modifier.align(Alignment.TopCenter).padding(top = rulerH + 4.dp),
-        enter = androidx.compose.animation.scaleIn(androidx.compose.animation.core.spring(0.5f, 600f), initialScale = 0.8f) + androidx.compose.animation.fadeIn(),
-        exit = androidx.compose.animation.scaleOut(targetScale = 0.8f) + androidx.compose.animation.fadeOut(),
-    ) {
-        val keep = state.keepConnected
-        Row(
-            Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(if (keep) K.PrimaryContainer else K.SurfaceHighest)
-                .clickable { haptics.tick(); state.keepConnected = !state.keepConnected }
-                .padding(horizontal = 14.dp).testTag("magnetic:keep"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            androidx.compose.material3.Icon(if (keep) Ic.Unlink else Ic.Link, null, tint = if (keep) K.PrimarySoft else K.OnSurfaceVar, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(stringResource(if (keep) R.string.magnetic_keep_stay else R.string.magnetic_keep_follow), color = if (keep) K.PrimarySoft else K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
     }
     }

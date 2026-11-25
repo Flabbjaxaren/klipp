@@ -5,8 +5,6 @@
     <string name="magnetic_on">Magnetic timeline on</string>
     <string name="magnetic_off">Magnetic timeline off – tracks as before</string>
     <string name="magnetic_tool_position">Position</string>
-    <string name="magnetic_keep_follow">Connected clips follow</string>
-    <string name="magnetic_keep_stay">Connected clips stay</string>
     <string name="magnetic_no_free_track">No free track for a connected clip – it stays on its own</string>
     <string name="magnetic_undo_delete">Delete</string>
     <string name="magnetic_undo_gap">Gap clip</string>
@@ -29,4 +27,6 @@
     <string name="magnetic_storyline_short">Storyline</string>
     <string name="magnetic_storyline_badge">Storyline – the magnetic timeline is on</string>
     <string name="magnetic_gap_position">Turn off Position mode to delete gap clips</string>
+    <string name="magnetic_disconnect_connected">Disconnect connected clips</string>
+    <string name="magnetic_disconnect_connected_short">Disconnect</string>
 </resources>

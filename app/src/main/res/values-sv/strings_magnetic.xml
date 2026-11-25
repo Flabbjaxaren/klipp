@@ -5,8 +5,6 @@
     <string name="magnetic_on">Magnetisk tidslinje på</string>
     <string name="magnetic_off">Magnetisk tidslinje av – spår som förut</string>
     <string name="magnetic_tool_position">Position</string>
-    <string name="magnetic_keep_follow">Anslutna klipp följer med</string>
-    <string name="magnetic_keep_stay">Anslutna klipp stannar kvar</string>
     <string name="magnetic_no_free_track">Inget ledigt spår för ett anslutet klipp – det ligger kvar på sitt</string>
     <string name="magnetic_undo_delete">Radera</string>
     <string name="magnetic_undo_gap">Mellanrum</string>
@@ -29,4 +27,6 @@
     <string name="magnetic_storyline_short">Berättelse</string>
     <string name="magnetic_storyline_badge">Berättelse – magnetisk tidslinje på</string>
     <string name="magnetic_gap_position">Stäng av Position för att ta bort mellanrum</string>
+    <string name="magnetic_disconnect_connected">Koppla loss anslutna klipp</string>
+    <string name="magnetic_disconnect_connected_short">Koppla loss</string>
 </resources>
