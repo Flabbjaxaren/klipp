@@ -40,6 +40,8 @@ data class MClip(
     val link: Long? = null,
     val follows: Boolean = true,
     val head: Float = 0f,
+    /** A group the user made (Group): connected clips in one form a connected storyline – one connection point, moved together. */
+    val group: Long? = null,
 ) {
     val end: Float get() = start + len
 }
@@ -572,6 +574,8 @@ class MagTimeline(
             for ((_, linked) in rest.filter { it.link != null }.groupBy { it.link }) for (i in 1 until linked.size) union(linked[0].id, linked[i].id)
             val restIds = rest.map { it.id }.toSet()
             for ((f, t) in transitions) if (f in restIds && t in restIds) union(f, t)
+            // grouped connected clips: a connected storyline (the spaces between them are its own gap clips)
+            for ((_, grouped) in rest.filter { it.group != null }.groupBy { it.group }) for (i in 1 until grouped.size) union(grouped[0].id, grouped[i].id)
             for ((_, group) in rest.groupBy { find(it.id) }) {
                 val lead = group.filter { it.video }.minByOrNull { it.start } ?: group.minBy { it.start }
                 val cp = lead.start + (side.points[lead.id] ?: 0f).coerceIn(0f, (lead.len - EPS).coerceAtLeast(0f))

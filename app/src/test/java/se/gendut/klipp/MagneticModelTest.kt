@@ -338,6 +338,23 @@ class MagneticModelTest {
         near(15f, q.start(51)); assertEquals(17f, MagTimeline(q.clips).storyEnd, 1e-3f)
     }
 
+    // ------------------------------------------------------------------ connected storylines
+
+    @Test fun groupedConnectedClipsAreOneConnectedStoryline() {
+        // R (on A, 2–5) and a clip S over C (17–19), grouped: one storyline, hanging on A's frame at 2 s
+        val g = MClip(30, true, 1, 17f, 2f, group = 7L)
+        val t = MagTimeline(base().clips.map { if (it.id == 11L) it.copy(group = 7L) else it } + g)
+        val c = t.connections()
+        assertEquals(1L, c.single { it.clip == 11L }.parent)
+        assertTrue("S has no connection of its own", c.none { it.clip == 30L })
+        // B (10–15) deleted: the storyline hangs on A, so S stays where it is (alone it would go back with C)
+        val d = t.delete(setOf(2L))!!
+        near(17f, d.start(30)); near(2f, d.start(11))
+        // A moved to the end: the whole storyline goes with it
+        val m = t.move(1, 25f, 0)!!
+        near(17f, m.start(11)); near(32f, m.start(30))
+    }
+
     // ------------------------------------------------------------------ edits the engine makes on the storyline itself
 
     @Test fun aFreezeFrameInAClipMovesWhatHangsAfterIt() {

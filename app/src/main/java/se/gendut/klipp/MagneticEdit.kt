@@ -18,6 +18,7 @@ fun Clip.toMClip(tracks: List<TrackDef>): MClip = MClip(
     start = start,
     len = length,
     link = link,
+    group = group,
     // a freeze frame, a title or an adjustment shows the same thing whatever is cut off its start
     follows = !hold && (kind == ClipKind.VIDEO || kind == ClipKind.AUDIO || kind == ClipKind.MUSIC),
 )
