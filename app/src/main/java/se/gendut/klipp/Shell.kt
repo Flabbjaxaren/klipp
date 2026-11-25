@@ -601,12 +601,17 @@ val LocalBarSpace = compositionLocalOf { 0.dp }
  */
 @Composable
 internal fun UndoRedo(state: EditorState, undo: () -> Unit, redo: () -> Unit) {
+    // two halves joined into one pill: each its own surface, a thin gap between them
     Row(
-        Modifier.height(72.dp).shadow(10.dp, RoundedCornerShape(28.dp)).clip(RoundedCornerShape(28.dp)).background(K.SurfaceHighest).testTag("undoRedo"),
-        verticalAlignment = Alignment.CenterVertically,
+        Modifier.height(72.dp).shadow(10.dp, RoundedCornerShape(28.dp)).testTag("undoRedo"),
+        horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        RoundIcon(Ic.Undo, stringResource(R.string.app_undo), enabled = state.undoCount > 0, modifier = Modifier.size(36.dp, 72.dp).testTag("undo"), haptic = false, onClick = undo)
-        RoundIcon(Ic.Redo, stringResource(R.string.app_redo), enabled = state.redoCount > 0, modifier = Modifier.size(36.dp, 72.dp).testTag("redo"), haptic = false, onClick = redo)
+        Box(Modifier.clip(RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp, topEnd = 8.dp, bottomEnd = 8.dp)).background(K.SurfaceHighest)) {
+            RoundIcon(Ic.Undo, stringResource(R.string.app_undo), enabled = state.undoCount > 0, modifier = Modifier.size(36.dp, 72.dp).testTag("undo"), haptic = false, onClick = undo)
+        }
+        Box(Modifier.clip(RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = 28.dp, bottomEnd = 28.dp)).background(K.SurfaceHighest)) {
+            RoundIcon(Ic.Redo, stringResource(R.string.app_redo), enabled = state.redoCount > 0, modifier = Modifier.size(36.dp, 72.dp).testTag("redo"), haptic = false, onClick = redo)
+        }
     }
 }
 

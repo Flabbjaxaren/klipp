@@ -26,12 +26,16 @@ fun snapFrame(t: Float): Float = (Math.round(t * projectFps) / projectFps).toFlo
  */
 fun playheadSec(t: Float, fps: Double = projectFps): Double = Math.round(t * fps) / fps
 
+/**
+ * A clip's colors in the timeline: quiet tonal blocks, told apart by hue – the accent is kept for what is selected.
+ * [bg] is the block (behind a video clip's filmstrip), [fg] its name and waveform.
+ */
 enum class ClipKind(val bg: Color, val fg: Color, val track: TrackKind) {
-    VIDEO(Color(0xFF4F6B82), Color(0xFFFFFFFF), TrackKind.VIDEO),
-    TITLE(Color(0xFF2F2850), Color(0xFFD2C6FF), TrackKind.VIDEO),
+    VIDEO(Color(0xFF333842), Color(0xFFEDEDF0), TrackKind.VIDEO),
+    TITLE(Color(0xFF3A2F63), Color(0xFFE6DCFF), TrackKind.VIDEO),
     ADJUST(Color(0xFF3A3018), Color(0xFFE6C877), TrackKind.VIDEO),
-    AUDIO(Color(0xFF1B2E4A), Color(0xFF93BFFF), TrackKind.AUDIO),
-    MUSIC(Color(0xFF16332F), Color(0xFF7AD3C2), TrackKind.AUDIO),
+    AUDIO(Color(0xFF2A2C31), Color(0xFFC9CBD3), TrackKind.AUDIO),
+    MUSIC(Color(0xFF2E2552), Color(0xFFC9B6FF), TrackKind.AUDIO),
 }
 
 /**

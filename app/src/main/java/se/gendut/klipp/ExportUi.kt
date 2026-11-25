@@ -333,7 +333,7 @@ fun ExportDialog(
         confirmButton = {
             // (simple mode: the save buttons are in the dialog; Cancel alone here)
             if (simple) FlatTextButton(onClick = onDismiss) { Text(stringResource(R.string.exportui_cancel)) }
-            else FlatTextButton(onClick = { if (plan.ok) onExport(s, name.ifBlank { defaultName }) }, enabled = plan.ok, modifier = Modifier.testTag("exp:go")) {
+            else AccentButton(onClick = { if (plan.ok) onExport(s, name.ifBlank { defaultName }) }, enabled = plan.ok, modifier = Modifier.testTag("exp:go")) {
                 Text(stringResource(R.string.exportui_go))
             }
         },

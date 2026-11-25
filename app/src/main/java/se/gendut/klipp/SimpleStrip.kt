@@ -824,7 +824,9 @@ private fun StripClip(
             .testTag("simpleClip:${c.id}")
     ) {
         if (uri != null) Filmstrip(c, uri, { liveSourceSpan(c.srcIn, c.length, c.speed, c.reverse, c.hold, c.length, 0f) }, { pps }, Modifier.fillMaxSize())
-        Text(c.name, color = c.kind.fg, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(6.dp))
+        // (the name on a chip of its own: it lies over the pictures)
+        Text(c.name, color = c.kind.fg, fontSize = 11.sp, lineHeight = 16.sp, maxLines = 1,
+            modifier = Modifier.padding(4.dp).background(if (c.kind == ClipKind.VIDEO) Color(0xC70F1012) else c.kind.bg.copy(alpha = 0.85f), RoundedCornerShape(5.dp)).padding(horizontal = 4.dp))
         // what was made for the clip in advanced mode (kept and still in the film): the mark the timeline shows too
         BadgeMark(state.badgesOf(c, LocalGradeState.current), Modifier.align(Alignment.TopEnd).padding(4.dp).testTag("badgeMark:${c.id}"))
         // the part a drag cuts off: striped
@@ -1123,7 +1125,8 @@ private fun LaneClip(
         contentAlignment = Alignment.CenterStart,
     ) {
         if (uri != null) Filmstrip(c, uri, { liveSourceSpan(c.srcIn, c.length, c.speed, c.reverse, c.hold, c.length, 0f) }, { pps }, Modifier.fillMaxSize())
-        Text(c.name, color = c.kind.fg, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(horizontal = 6.dp))
+        Text(c.name, color = c.kind.fg, fontSize = 11.sp, lineHeight = 16.sp, maxLines = 1,
+            modifier = Modifier.padding(horizontal = 3.dp).background(if (c.kind == ClipKind.VIDEO) Color(0xC70F1012) else c.kind.bg.copy(alpha = 0.85f), RoundedCornerShape(5.dp)).padding(horizontal = 3.dp))
     }
 }
 

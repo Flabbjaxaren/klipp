@@ -710,7 +710,7 @@ private fun AutoCaptionsCard(controller: se.gendut.klipp.engine.ProjectControlle
             val old = controller.captionTracks.filter { it.name == autoName }.sumOf { it.count }
             var confirm by remember { mutableStateOf(false) }
             PillButton(stringResource(R.string.titleui_generate_captions), { haptics.confirm(); if (old > 0) confirm = true else ac.start(ctx, controller, model, pick.language, track) },
-                Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:start"), icon = Ic.Subs)
+                Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:start"), icon = Ic.Subs, on = true)
             if (confirm) androidx.compose.material3.AlertDialog(
                 onDismissRequest = { confirm = false },
                 title = { Text(stringResource(R.string.titleui_replace_auto_title)) },

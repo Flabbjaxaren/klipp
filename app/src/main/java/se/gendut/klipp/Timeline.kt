@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -234,7 +235,15 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
     val lassoDash = remember(density) { with(density) { androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx())) } }
     val gapDash = remember(density) { with(density) { androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())) } }
     /** Text in the caption lane (one object, not a new one on every draw). */
-    val capPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.rgb(0xD8, 0xF5, 0xEC) } }
+    val uiContext = androidx.compose.ui.platform.LocalContext.current
+    val capPaint = remember {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.rgb(0xD8, 0xF5, 0xEC)
+            Type.plainTypeface(uiContext)?.let { typeface = it; runCatching { fontVariationSettings = "'wght' 500" } }
+        }
+    }
+    /** The time in the playhead's head. */
+    val headPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
     /** Caption being dragged right now: (id, start, end) – shown until the engine's reply arrives. */
     var capDrag by remember { mutableStateOf<Triple<Long, Float, Float>?>(null) }
     /** Group move: the selected captions shifted by this much (s) – shown until the engine's reply arrives. */
@@ -358,6 +367,13 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
     LaunchedEffect(state.clipLevels) { volEdit = null }
     /** The level next to the finger while a volume line is dragged: (screen position, dB). */
     var volTip by remember { mutableStateOf<Pair<Offset, Float>?>(null) }
+    /** What an edge or a fade being dragged changes: shown by the finger until it lifts (nothing else depends on it). */
+    var dragTip by remember { mutableStateOf<DragTip?>(null) }
+    val tipPaint = remember {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            Type.plainTypeface(uiContext)?.let { typeface = it; runCatching { fontVariationSettings = "'wght' 700" } }
+        }
+    }
     /** The last tap on a volume keyframe (clip, media time, time) – a second one soon after deletes it. */
     val volTap = remember { longArrayOf(0L, 0L, 0L) }
     /** The last tap on an audio track's lane (track, time) – a second one soon after opens or closes its volume lines. */
@@ -464,7 +480,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
 
     /** Clear everything temporary from a gesture and return the clips to the model's state (cancelled gesture). */
     fun abandonGesture() {
-        dragId = null; snapLine = null; scrubTier = 0; loupe = null; hoverTrack = -1; lassoPts = null; lassoLive = emptySet(); lassoCapLive = emptySet(); razorLine = null; knifeOff = false; transPreview = null; capDrag = null; capGroupDt = null
+        dragId = null; snapLine = null; scrubTier = 0; loupe = null; dragTip = null; hoverTrack = -1; lassoPts = null; lassoLive = emptySet(); lassoCapLive = emptySet(); razorLine = null; knifeOff = false; transPreview = null; capDrag = null; capGroupDt = null
         state.trimView = null
         magDragging = false; magRepreview[0] = null; state.keepConnected = false
         for (c in state.clips) anims[c.id]?.let { a ->
@@ -1532,6 +1548,14 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     lastTarget = s
                                     lastLen = orig.end - s
                                     loupe = ch.position
+                                    // by the finger: what the drag changes and the clip's new length; a line exactly on the new edge;
+                                    // and, where the clips after stay put, the outline of what is cut away
+                                    dragTip = DragTip(
+                                        ch.position, trimTip(orig.start - s, orig.end - s), if (rippleTrim) orig.start else s,
+                                        if (!rippleTrim && mag0 == null && s > orig.start + 1e-3f)
+                                            Triple(orig.start, s, listOf(orig.track) + partners.filter { abs(it.first.start - orig.start) < 0.02f }.map { it.first.track })
+                                        else null,
+                                    )
                                     // the incoming frame, beside the outgoing clip's last frame when a clip ends right here
                                     if (orig.kind == ClipKind.VIDEO) state.trimView = TrimView(orig.item, (orig.srcIn + (s - orig.start) * orig.speed).coerceAtLeast(0f).toDouble(),
                                         pair = state.clips.firstOrNull { it.track == orig.track && it.id != orig.id && it.kind == ClipKind.VIDEO && abs(it.end - orig.start) < 0.02f }
@@ -1570,6 +1594,12 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     applySnap(snap)
                                     lastLen = e - orig.start
                                     loupe = ch.position
+                                    dragTip = DragTip(
+                                        ch.position, trimTip(e - orig.end, e - orig.start), e,
+                                        if (!rippleTrim && mag0 == null && e < orig.end - 1e-3f)
+                                            Triple(e, orig.end, listOf(orig.track) + partners.filter { abs(it.first.end - orig.end) < 0.02f }.map { it.first.track })
+                                        else null,
+                                    )
                                     // the outgoing frame, beside the next clip's first frame when one starts right here
                                     if (orig.kind == ClipKind.VIDEO) state.trimView = TrimView(orig.item, (orig.srcIn + (e - orig.start) * orig.speed - 0.04f).coerceAtLeast(orig.srcIn).toDouble(),
                                         pair = state.clips.firstOrNull { it.track == orig.track && it.id != orig.id && it.kind == ClipKind.VIDEO && abs(it.start - orig.end) < 0.02f }
@@ -1620,6 +1650,12 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                         }
                                         if (prev != null && (len * 2).toInt() != (((prev.end - prev.start) / (if (prev.anchor == 0) 2 else 1)) * 2).toInt()) haptics.tick()
                                         transPreview = next
+                                        // by the finger: which fade it is and how long
+                                        dragTip = DragTip(
+                                            ch.position,
+                                            Str.t(if (neighbor != null) R.string.app_crossfade else if (hit.inEdge) R.string.app_fade_in else R.string.app_fade_out) +
+                                                " · " + Str.t(R.string.design_seconds_decimal, next.end - next.start),
+                                        )
                                     }
                                 }
                                 hit is Hit.Ruler && !state.centerPlayhead -> {
@@ -1647,6 +1683,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                         }
 
                         if (DEBUG_GESTURES) println("TL end cancelled=$cancelled multi=$multi moved=$moved razor=$razorDrag knife=$knife line=$razorLine")
+                        dragTip = null
                         if (cancelled || multi) {
                             // cancelled or two fingers (zoom): clear trim frame, snap line and previews
                             razorLine = null
@@ -2153,10 +2190,10 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     val x1 = (sa.start.value + sa.len.value) * pps - sx()
                     val top = rulerPx + yOf(sa.track.value) - scrollY
                     if (x1 - x0 > fadeZonePx * 2 && top + 8.dp.toPx() > rulerPx) {
-                        val r = 7.dp.toPx()
-                        for (cxp in listOf(x0 + r + 3.dp.toPx(), x1 - r - 3.dp.toPx())) {
-                            drawCircle(K.Surface, r + 2.dp.toPx(), Offset(cxp, top + r + 3.dp.toPx()))
-                            drawCircle(K.Mark, r, Offset(cxp, top + r + 3.dp.toPx()))
+                        val r = 6.dp.toPx()
+                        for (cxp in listOf(x0 + 18.dp.toPx(), x1 - 18.dp.toPx())) {
+                            drawCircle(K.Bg, r + 2.dp.toPx(), Offset(cxp, top + r + 6.dp.toPx()))
+                            drawCircle(K.Mark, r, Offset(cxp, top + r + 6.dp.toPx()))
                         }
                     }
                 }
@@ -2271,6 +2308,37 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     drawRoundRect(K.Surface.copy(alpha = 0.93f), Offset(bx, by), Size(tw + pad * 2, 26.dp.toPx()), CornerRadius(13.dp.toPx()))
                     drawContext.canvas.nativeCanvas.drawText(text, bx + pad, by + 13.dp.toPx() + paint.textSize * 0.36f, paint)
                 }
+                dragTip?.let { tip ->
+                    // what a trim cuts away: its outline stays where the clip was
+                    tip.ghost?.let { (t0, t1, tracks) ->
+                        for (tr in tracks) {
+                            val top = rulerPx + yOf(tr.toFloat()) - scrollY + 3.dp.toPx()
+                            val h = hOf(tr.toFloat()) - 6.dp.toPx()
+                            if (top + h > rulerPx) drawRoundRect(
+                                K.Outline, Offset(t0 * pps - sx(), top), Size((t1 - t0) * pps, h), CornerRadius(8.dp.toPx()),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx(), pathEffect = gapDash),
+                            )
+                        }
+                    }
+                    // the dragged edge: a line exactly where the clip now ends
+                    tip.edge?.let { e -> drawRect(K.Primary, Offset(e * pps - sx() - 1.dp.toPx(), rulerPx), Size(2.dp.toPx(), size.height - rulerPx)) }
+                    val paint = tipPaint.apply { textSize = 13.sp.toPx(); color = K.OnPrimary.toArgb() }
+                    val w = paint.measureText(tip.text) + 18.dp.toPx()
+                    val edge = 4.dp.toPx()
+                    // over the magnifier (it sits above the finger); with no room there, beside it
+                    val above = tip.at.y - 136.dp.toPx()
+                    val bx: Float
+                    val by: Float
+                    if (above >= rulerBasePx + 2.dp.toPx()) {
+                        bx = (tip.at.x - w / 2).coerceIn(edge, (size.width - w - edge).coerceAtLeast(edge)); by = above
+                    } else {
+                        val right = tip.at.x + 74.dp.toPx()
+                        bx = (if (right + w <= size.width - edge) right else tip.at.x - 74.dp.toPx() - w).coerceIn(edge, (size.width - w - edge).coerceAtLeast(edge))
+                        by = (tip.at.y - 85.dp.toPx()).coerceAtLeast(2.dp.toPx())
+                    }
+                    drawRoundRect(K.Primary, Offset(bx, by), Size(w, 26.dp.toPx()), CornerRadius(13.dp.toPx()))
+                    drawContext.canvas.nativeCanvas.drawText(tip.text, bx + 9.dp.toPx(), by + 13.dp.toPx() + paint.textSize * 0.36f, paint)
+                }
                 snapLine?.let { s ->
                     val x = s * pps - sx()
                     val g = snapGlow.value
@@ -2279,10 +2347,15 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                 }
                 val px = state.playhead * pps - sx()
                 drawRect(K.Mark, Offset(px - 1.dp.toPx(), rulerBasePx - 4.dp.toPx()), Size(2.dp.toPx(), size.height))
+                // the head: a chip with the time (minutes:seconds, as the ruler counts) – read where the eye already is
+                val headText = formatTc(state.playhead).substring(3, 8)
+                val hp = headPaint.apply { textSize = 11.sp.toPx(); color = K.OnMark.toArgb(); typeface = Type.monoTypeface ?: android.graphics.Typeface.MONOSPACE }
+                val hw = hp.measureText(headText) + 12.dp.toPx()
                 drawRoundRect(
-                    K.Mark, Offset(px - 7.dp.toPx(), 4.dp.toPx()), Size(14.dp.toPx(), 18.dp.toPx()),
-                    cornerRadius = CornerRadius(7.dp.toPx())
+                    K.Mark, Offset(px - hw / 2, 4.dp.toPx()), Size(hw, 18.dp.toPx()),
+                    cornerRadius = CornerRadius(9.dp.toPx())
                 )
+                drawContext.canvas.nativeCanvas.drawText(headText, px - hw / 2 + 6.dp.toPx(), 13.dp.toPx() + hp.textSize * 0.36f, hp)
                 val my = maxScrollY()
                 if (my > 1f) {
                     val viewH = size.height - rulerPx
@@ -2352,7 +2425,7 @@ private fun ClipView(
     badges: List<Badge> = emptyList(),
 ) {
     val density = LocalDensity.current
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(8.dp)
     val inset = with(density) { 3.dp.toPx() }
     Box(
         Modifier
@@ -2378,7 +2451,8 @@ private fun ClipView(
                 // disabled clip: the grayscale is drawn in its own layer (saturation is removed only from the clip)
                 compositingStrategy = if (clip.enabled) androidx.compose.ui.graphics.CompositingStrategy.Auto else androidx.compose.ui.graphics.CompositingStrategy.Offscreen
             }
-            .then(if (selected) Modifier.border(2.dp, K.Mark, shape) else Modifier)
+            // selected: the accent, drawn inside the clip – the clip's own edge is exactly where it ends
+            .then(if (selected) Modifier.border(3.dp, K.Primary, shape) else Modifier)
             .then(if (clip.enabled) Modifier else Modifier.testTag("clipOff:${clip.id}").drawWithContent {
                 drawContent()
                 drawRect(Color(0xFF808080), blendMode = androidx.compose.ui.graphics.BlendMode.Saturation)
@@ -2388,9 +2462,9 @@ private fun ClipView(
             // color label: a frame inside the clip's edge (inside the selection border when selected)
             .then(clip.label?.let { l -> Modifier.testTag("clipLabel:${clip.id}:${l.name}").drawWithContent {
                 drawContent()
-                val w = 2.5.dp.toPx(); val inset = (if (selected) 2.dp.toPx() else 0f) + w / 2
+                val w = 2.5.dp.toPx(); val inset = (if (selected) 3.dp.toPx() else 0f) + w / 2
                 drawRoundRect(l.color, Offset(inset, inset), Size(size.width - inset * 2, size.height - inset * 2),
-                    CornerRadius((10.dp.toPx() - inset).coerceAtLeast(0f)), style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+                    CornerRadius((8.dp.toPx() - inset).coerceAtLeast(0f)), style = androidx.compose.ui.graphics.drawscope.Stroke(w))
             } } ?: Modifier)
             // dragged out of the timeline: red (released now, it is deleted)
             .drawWithContent { drawContent(); val d = anim.doom.value; if (d > 0.01f) drawRect(Color(0xFFE5484D).copy(alpha = 0.6f * d)) }
@@ -2402,32 +2476,40 @@ private fun ClipView(
             Waveform(clip, uri, span, { f -> clip.start + leftCut() + f * anim.len.value }, pps, Modifier.fillMaxSize(), level)
         } else if (uri != null) Filmstrip(clip, uri, span, pps, Modifier.fillMaxSize())
         Text(
-            (if (clip.enabled) "" else stringResource(R.string.timeline_clip_off_prefix)) + (if (clip.hold) "❄ " else "") + (if (clip.reverse) "◀◀ " else "") + (if (clip.group != null) "⧉ " else "") + (if (clip.kind == ClipKind.TITLE) "T  ${clip.name}" else clip.name) +
+            (if (clip.enabled) "" else stringResource(R.string.timeline_clip_off_prefix)) + (if (clip.hold) "❄ " else "") + (if (clip.reverse) "◀◀ " else "") + (if (clip.group != null) "⧉ " else "") + (if (clip.kind == ClipKind.MUSIC) "♪ " else "") + (if (clip.kind == ClipKind.TITLE) "T  ${clip.name}" else clip.name) +
                 if (!clip.hold && kotlin.math.abs(clip.speed - 1f) > 0.001f) "  ${(clip.speed * 100).roundToInt()}%" else "",
             color = clip.kind.fg,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
+            lineHeight = 16.sp,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip,
-            modifier = Modifier.padding(start = if (selected) 14.dp else 8.dp, top = 4.dp, end = 8.dp)
+            // (selected: the name starts after the trim bar and the fade handle)
+            modifier = Modifier.padding(start = if (selected) 24.dp else 4.dp, top = 4.dp, end = 4.dp)
+                .background(if (clip.kind == ClipKind.VIDEO) Color(0xC70F1012) else clip.kind.bg.copy(alpha = 0.85f), RoundedCornerShape(5.dp))
+                .padding(horizontal = 4.dp)
         )
         if (level != null && (editLine || level.animated || abs(level.db) > 0.05f)) VolumeLine(clip, level, editLine, Modifier.fillMaxSize())
         BadgeMark(badges, Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = if (selected) 13.dp else 4.dp).testTag("badgeMark:${clip.id}"))
         if (selected) {
-            Box(
-                Modifier.align(Alignment.CenterStart).width(10.dp).fillMaxHeight()
-                    .background(K.Mark, RoundedCornerShape(topStart = 9.dp, bottomStart = 9.dp)),
-                contentAlignment = Alignment.Center
-            ) { Box(Modifier.size(2.dp, 14.dp).background(K.OnMark)) }
-            Box(
-                Modifier.align(Alignment.CenterEnd).width(10.dp).fillMaxHeight()
-                    .background(K.Mark, RoundedCornerShape(topEnd = 9.dp, bottomEnd = 9.dp)),
-                contentAlignment = Alignment.Center
-            ) { Box(Modifier.size(2.dp, 14.dp).background(K.OnMark)) }
+            // the trim handles: rounded bars inside the clip, clear of its edge – what is at the edge stays in sight
+            Box(Modifier.align(Alignment.CenterStart).padding(start = 6.dp).width(5.dp).fillMaxHeight(0.62f).background(K.Primary, RoundedCornerShape(3.dp)))
+            Box(Modifier.align(Alignment.CenterEnd).padding(end = 6.dp).width(5.dp).fillMaxHeight(0.62f).background(K.Primary, RoundedCornerShape(3.dp)))
         }
     }
 }
+
+/**
+ * What a drag changes, shown by the finger: [text] (a trim's change and new length, a fade's kind and length), the
+ * dragged [edge]'s time (a line is drawn exactly on it) and, for a trim that leaves a gap, the [ghost] of what it cuts
+ * away (from, to, the tracks it is on).
+ */
+internal class DragTip(val at: Offset, val text: String, val edge: Float? = null, val ghost: Triple<Float, Float, List<Int>>? = null)
+
+/** "−1,5 s · 5,5 s": how much an edge has been moved (longer +, shorter −) and the clip's new length. */
+internal fun trimTip(delta: Float, length: Float): String =
+    (if (delta < -0.0005f) "−" else "+") + Str.t(R.string.design_seconds_decimal, abs(delta)) + " · " + Str.t(R.string.design_seconds_decimal, length)
 
 /** Audio tracks are this much taller while the volume lines are edited. */
 const val VOL_TRACK_SCALE = 2.2f
@@ -2613,7 +2695,7 @@ internal fun Filmstrip(clip: Clip, uri: android.net.Uri, span: () -> Pair<Double
         for (t in times) if (t !in frames) Thumbs.load(ctx, uri, t)?.let { frames[t] = it }
         if (frames.size > 24) frames.keys.retainAll(times.toSet())
     }
-    Canvas(modifier.graphicsLayer { alpha = 0.55f }) {
+    Canvas(modifier) {
         val (from, to) = span()
         val d = dSrc
         fun xOf(t: Double): Float = if (from == to) 0f else ((t - from) / (to - from) * size.width).toFloat()

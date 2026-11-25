@@ -752,7 +752,7 @@ fun NewProjectDialog(onDismiss: () -> Unit, onCreate: (NewProjectSpec) -> Unit) 
             MessageHost(inline = true)
         } },
         confirmButton = {
-            FlatTextButton(
+            AccentButton(
                 onClick = {
                     val f = if (size != null) shownFps ?: 25.0 else fps
                     onCreate(NewProjectSpec(name, size?.first, size?.second, f, sr, mono, export))

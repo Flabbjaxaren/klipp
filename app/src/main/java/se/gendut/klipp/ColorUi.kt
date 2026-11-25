@@ -289,7 +289,16 @@ fun PillButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
     }
 }
 
-/** A dialog's text button: light text – the accent is kept for Play and for what is switched on. */
+/** A dialog's main action (Export, Create): filled with the accent – the one thing the dialog is there for. */
+@Composable
+fun AccentButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) =
+    androidx.compose.material3.Button(
+        onClick, modifier, enabled,
+        colors = ButtonDefaults.buttonColors(containerColor = K.Primary, contentColor = K.OnPrimary, disabledContainerColor = K.SurfaceHighest, disabledContentColor = K.Outline),
+        content = content,
+    )
+
+/** A dialog's text button: light text – the accent is kept for the main action and for what is switched on. */
 @Composable
 fun FlatTextButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) =
     TextButton(onClick, modifier, enabled, colors = ButtonDefaults.textButtonColors(contentColor = K.OnSurface, disabledContentColor = K.Outline), content = content)
