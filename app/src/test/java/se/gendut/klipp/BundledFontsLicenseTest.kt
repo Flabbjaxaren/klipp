@@ -35,6 +35,16 @@ class BundledFontsLicenseTest {
         }
     }
 
+    /** The interface's two fonts are the files LICENSES/third-party/interface-fonts/SOURCE.txt describes. */
+    @Test fun theInterfaceFontsAreTheRecordedFiles() {
+        val base = File("src/main/res/font").takeIf { it.isDirectory } ?: File("app/src/main/res/font")
+        val recorded = (File("../LICENSES/third-party/interface-fonts/SOURCE.txt").takeIf { it.isFile } ?: File("LICENSES/third-party/interface-fonts/SOURCE.txt")).readText()
+        for (name in listOf("google_sans_flex.ttf", "roboto_flex_black.ttf")) {
+            val d = MessageDigest.getInstance("SHA-256").digest(File(base, name).readBytes()).joinToString("") { "%02x".format(it) }
+            assertEquals(name, true, Regex(Regex.escape(name) + "\\s+SHA-256 " + d).containsMatchIn(recorded))
+        }
+    }
+
     @Test fun merriweatherKeepsTheLookOfItsEarlierFile() {
         // the earlier (instanced) file was the 72 pt optical size at normal width; the original file defaults to 18 pt
         val b = Fonts.Bundled("Merriweather", "Merriweather", true, setOf("regular", "italic"), "'opsz' 72, 'wdth' 100")

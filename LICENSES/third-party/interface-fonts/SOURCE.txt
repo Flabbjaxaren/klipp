@@ -1,0 +1,24 @@
+Klipp's interface fonts (app/src/main/res/font/)
+
+google_sans_flex.ttf   – Google Sans Flex, for all interface text
+roboto_flex_black.ttf  – Roboto Flex at weight 1000, for the large headings
+
+Source: github.com/google/fonts, branch main at commit fa826bb2a3e26df8c1bee99351fc0d039aeed7d2 (2026-11-14)
+  ofl/googlesansflex/GoogleSansFlex[ROND,opsz,slnt,wdth,wght].ttf   (Google Sans Flex v5.000)
+      SHA-256 a9ac770798857d5e8ac593ced42b22e40a7c08cec98319f92b0eccc2783a77ba
+  ofl/robotoflex/RobotoFlex[GRAD,XOPQ,XTRA,YOPQ,YTAS,YTDE,YTFI,YTLC,YTUC,opsz,slnt,wdth,wght].ttf
+      SHA-256 9b523f7d82593df0107173849ebb8c817471a1df4b4fb2c3cbf40cfd810c8281
+
+Both are licensed under the SIL Open Font License 1.1 (GoogleSansFlex-OFL.txt, RobotoFlex-OFL.txt, unchanged) and
+declare no Reserved Font Name. "Google", "Google Sans" and "Google Sans Flex" are trademarks of Google LLC
+(GoogleSansFlex-TRADEMARKS.md, unchanged); Klipp is not affiliated with or sponsored by Google.
+
+Changes (Modified Versions, made by the Klipp contributors with tools/fonts/make_ui_fonts.py, fontTools 4.69.0):
+  both: subset to Latin – U+0000-024F, U+0259, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0300-036F, U+1E00-1EFF,
+        U+2000-20CF, U+2100-214F, U+2190-22FF, U+25A0-26FF, U+FB00-FB06 (the same set as the title fonts)
+  Google Sans Flex: weight axis kept, limited to 400–700; optical size fixed at 14, width at 100, slant at 0,
+        roundness at 0
+  Roboto Flex: one static instance – weight 1000, optical size 32, every other axis at its default
+
+  google_sans_flex.ttf   SHA-256 f9117d5c87c803af23f1ff0a21e8936c00a0334eaee1105bdb05d6dadfe4b364
+  roboto_flex_black.ttf  SHA-256 9d6425674d6b8a0d7dee425e26e85abe96c99ddaf4194195ced334b7dc1a0dac

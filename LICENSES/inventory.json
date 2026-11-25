@@ -573,6 +573,45 @@
    "notes": "The Freesound search was removed from Klipp on 2026-11-18 (Freesound's API terms don't cover a paid app). Sounds downloaded before stay listed and usable."
   },
   {
+   "id": "font:interface-google-sans-flex",
+   "component": "Google Sans Flex (interface font)",
+   "version": "Version 5.000",
+   "kind": "font",
+   "category": "fonts",
+   "origin": "https://github.com/google/fonts/tree/fa826bb2a3e26df8c1bee99351fc0d039aeed7d2/ofl/googlesansflex",
+   "license": "OFL-1.1",
+   "copyright": "Copyright 2015 The Google Sans Flex Authors (https://github.com/googlefonts/googlesans-flex)",
+   "reserved_font_names": [],
+   "notices": [
+    "LICENSES/third-party/interface-fonts/GoogleSansFlex-OFL.txt",
+    "LICENSES/third-party/interface-fonts/GoogleSansFlex-TRADEMARKS.md",
+    "LICENSES/third-party/interface-fonts/SOURCE.txt"
+   ],
+   "changes": "subset to Latin; instanced: fvar axes ROND,opsz,slnt,wdth,wght -> wght (400-700); opsz pinned to 14, wdth 100, slnt 0, ROND 0 - see SOURCE.txt",
+   "included_in": "res/font/google_sans_flex.ttf",
+   "status": "verified",
+   "notes": "All interface text. \"Google Sans Flex\" is a trademark of Google LLC; no Reserved Font Name is declared."
+  },
+  {
+   "id": "font:interface-roboto-flex",
+   "component": "Roboto Flex (interface font, headings)",
+   "version": "Version 3.200",
+   "kind": "font",
+   "category": "fonts",
+   "origin": "https://github.com/google/fonts/tree/fa826bb2a3e26df8c1bee99351fc0d039aeed7d2/ofl/robotoflex",
+   "license": "OFL-1.1",
+   "copyright": "Copyright 2017 The Roboto Flex Project Authors (https://github.com/TypeNetwork/Roboto-Flex)",
+   "reserved_font_names": [],
+   "notices": [
+    "LICENSES/third-party/interface-fonts/RobotoFlex-OFL.txt",
+    "LICENSES/third-party/interface-fonts/SOURCE.txt"
+   ],
+   "changes": "subset to Latin; one static instance: weight 1000, optical size 32, the other axes at their defaults - see SOURCE.txt",
+   "included_in": "res/font/roboto_flex_black.ttf",
+   "status": "verified",
+   "notes": "The large headings (screen and sheet titles, section headings)."
+  },
+  {
    "id": "font:Inter",
    "component": "Inter (title font)",
    "version": "Version 4.001;git-66647c0bb",
@@ -1246,7 +1285,7 @@
   },
   {
    "id": "font:JetBrainsMono",
-   "component": "JetBrains Mono (title font)",
+   "component": "JetBrains Mono (title font; also the interface's timecodes)",
    "version": "Version 2.211",
    "kind": "font",
    "category": "fonts",
