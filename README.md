@@ -71,9 +71,12 @@ tracks, effects and undo history in every mode.
   advanced mode that simple mode has no control for is kept and shown as a mark on the clip. Details in
   [`docs/simple-mode.md`](docs/simple-mode.md).
 - 🧲 **Magnetic timeline:** V1 is the storyline. Clips close up when one is deleted or trimmed and make room when one
-  is inserted; clips on the other tracks are connected to the storyline clip they hang on and follow it. Lift a clip
-  from the storyline, overwrite into it or replace it with a gap clip. It can be chosen for advanced mode; simple mode
-  always edits on it.
+  is inserted; clips on the other tracks are connected to the storyline clip they hang on and follow it – also through
+  speed changes and freeze frames. From the source: connect, insert, overwrite or replace (the new clip keeps its own
+  length). Lift a clip from the storyline, overwrite into it or replace it with a gap clip; disconnect a clip's
+  connected clips so they stay put; group connected clips into one connected storyline. Sound effects and voice-overs
+  are connected below the storyline on a free track. **Position** mode overwrites instead: moves, trims and Delete leave
+  gap clips and nothing ripples. It can be chosen for advanced mode; simple mode always edits on it.
 
 Turned on, the same page chooses simple or advanced mode and, for advanced mode, tracks or the magnetic timeline. Both
 may still change between versions – feedback in Issues is welcome.
