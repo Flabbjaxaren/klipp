@@ -946,6 +946,12 @@ class ProjectController(
                 engine.tryExec("clip.insertFrameHoldSegment", JSONObject().put("clip", id).put("time", frameTicks(at.toDouble())).put("seconds", seconds.toDouble()))
                     .onFailure { onMessage(Str.t(R.string.projectcontroller_freeze_failed, friendly(it.message))) }
                 if (pre != null && pre.isPrimary(id)) {
+                    // the engine also cuts the clips on the other (sync-locked) tracks at the freeze frame: on the magnetic
+                    // timeline the connected clips are not cut – the pieces it made go, and the plan puts each back whole
+                    val storyTracks = q0?.let { q -> (q.video + q.audio).filter { t -> t.clips.any { it.id in pre.primary } }.map { it.id } }.orEmpty().toSet()
+                    val cutOff = engine.snapshot().sequence?.let { q -> (q.video + q.audio).filter { it.id !in storyTracks }.flatMap { it.clips } }.orEmpty()
+                        .map { it.id }.filter { it !in before }
+                    if (cutOff.isNotEmpty()) engine.tryExec("edit.clear", JSONObject().put("clips", JSONArray(cutOff)))
                     val q1 = engine.snapshot().sequence
                     val end1 = q1?.let { (it.video + it.audio).firstOrNull { t -> t.id == track } }?.clips?.maxOfOrNull { it.start + it.duration } ?: len0
                     val grown = end1 - len0
