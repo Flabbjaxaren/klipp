@@ -65,6 +65,13 @@ data class MPlan(
     val captionsRemoved: Set<Long> = emptySet(),
 ) {
     fun clip(id: Long): MClip? = clips.firstOrNull { it.id == id }
+
+    /**
+     * Only the connected clips' part of the plan (and the captions'): for an edit whose storyline part the engine makes
+     * itself (a speed change, a freeze frame), the clips that hang on the storyline are put where it leaves them.
+     */
+    fun connectedOnly(primary: Set<Long>): MPlan =
+        copy(clips = clips.filter { it.id >= 0 && it.id !in primary }, removed = emptySet(), pieces = emptyList())
 }
 
 /** A caption: it hangs on the storyline like a connected clip (by its start), so it stays on the words it belongs to. */
@@ -414,6 +421,20 @@ class MagTimeline(
         w.layout()
         val idx = w.splitAt(at.coerceAtLeast(0f))
         w.els.addAll(idx, els)
+        return w.finish()
+    }
+
+    /**
+     * [len] s of new material opened in the storyline at [at] (a freeze frame put into a clip): the clip there is cut,
+     * and what follows – with what hangs on it – moves on by [len]. The storyline itself is made by the engine; the plan
+     * is for the connected clips and captions (see [connectedOnly]).
+     */
+    fun openAt(at: Float, len: Float): MPlan? {
+        if (len < EPS) return null
+        val w = Work()
+        w.layout()
+        val idx = w.splitAt(at.coerceAtLeast(0f))
+        w.els.add(idx, El(null, len))
         return w.finish()
     }
 

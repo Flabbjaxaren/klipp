@@ -919,8 +919,24 @@ class ProjectController(
     override fun freezeFrame(id: Long, at: Float, seconds: Float) {
         scope.launch { editLock.withLock {
             val before = (snapshot.sequence?.let { q -> q.video + q.audio }?.flatMap { it.clips }?.map { it.id } ?: emptyList()).toSet()
-            engine.tryExec("clip.insertFrameHoldSegment", JSONObject().put("clip", id).put("time", frameTicks(at.toDouble())).put("seconds", seconds.toDouble()))
-                .onFailure { onMessage(Str.t(R.string.projectcontroller_freeze_failed, friendly(it.message))) }
+            // magnetic: what follows the freeze frame on the storyline moves on with what hangs on it
+            val pre = if (state.magnetic) magNow() else null
+            // (the storyline's growth: the end of the clip's own track – the sequence's end can be a connected clip's)
+            fun trackEnd(q: SequenceSnap?): Double = q?.let { (it.video + it.audio).firstOrNull { t -> t.clips.any { c -> c.id == id } } }
+                ?.clips?.maxOfOrNull { it.start + it.duration } ?: 0.0
+            val q0 = engine.snapshot().sequence
+            val track = q0?.let { (it.video + it.audio).firstOrNull { t -> t.clips.any { c -> c.id == id } }?.id }
+            val len0 = trackEnd(q0)
+            group(Str.t(R.string.app_freeze), on = pre != null) {
+                engine.tryExec("clip.insertFrameHoldSegment", JSONObject().put("clip", id).put("time", frameTicks(at.toDouble())).put("seconds", seconds.toDouble()))
+                    .onFailure { onMessage(Str.t(R.string.projectcontroller_freeze_failed, friendly(it.message))) }
+                if (pre != null && pre.isPrimary(id)) {
+                    val q1 = engine.snapshot().sequence
+                    val end1 = q1?.let { (it.video + it.audio).firstOrNull { t -> t.id == track } }?.clips?.maxOfOrNull { it.start + it.duration } ?: len0
+                    val grown = end1 - len0
+                    followStoryline(pre.openAt(at, grown.toFloat()), pre.primary)
+                }
+            }
             refresh()
             // the freeze frame and the clip's second half get the clip's grade (like a split)
             val after = snapshot.sequence?.let { q -> q.video + q.audio }?.flatMap { it.clips }?.map { it.id }.orEmpty()
@@ -2189,8 +2205,42 @@ class ProjectController(
         refresh()
     }
 
+    /** The magnetic model of the engine's timeline as it is now. */
+    private suspend fun magNow(): se.gendut.klipp.MagTimeline {
+        val snap = engine.snapshot()
+        val rows = rowsOf(snap)
+        return se.gendut.klipp.magTimelineOf(toUi(snap, rows), rows, transitionsOf(snap), state.magSide, captionsOf(snap))
+    }
+
+    /**
+     * Magnetic timeline: after an edit the engine made on the storyline itself (a speed change, a freeze frame), the
+     * connected clips and captions go where [plan] (made from the timeline before it) puts them – those hanging on the
+     * clips after it move on with them. Inside the edit's group.
+     */
+    private suspend fun followStoryline(plan: se.gendut.klipp.MPlan?, primary: Set<Long>) {
+        val p = plan?.connectedOnly(primary) ?: return
+        val err = try { carryOut(p) } catch (e: CancellationException) { throw e } catch (e: Exception) { e.message }
+        if (err != null) { se.gendut.klipp.CrashReport.note("magnetic follow failed: $err"); onMessage(friendly(err)) }
+    }
+
     fun setSpeed(clipId: Long, percent: Int) = scope.launch { editLock.withLock {
         val c = clipSnap(clipId)
+        if (c != null && state.magnetic) {
+            // magnetic: the clip and its linked sound get the speed; what follows on the storyline moves on (or back) with
+            // what hangs on it, as a trim of the clip's end by the change in length would move it
+            val pre = magNow()
+            val all = engine.snapshot().sequence?.let { q -> q.video + q.audio }?.flatMap { it.clips }.orEmpty()
+            val ids = JSONArray().put(clipId)
+            if (pre.leadOf(clipId) == clipId) c.link?.let { l -> all.filter { it.id != clipId && it.link == l && abs(it.start - c.start) < 1e-3 }.forEach { ids.put(it.id) } }
+            group(Str.t(R.string.projectcontroller_undo_speed)) {
+                engine.tryExec("clip.speedDuration", JSONObject().put("clips", ids).put("speed", percent).put("ripple", true))
+                    .onFailure { onMessage(friendly(it.message)) }
+                val now = engine.snapshot().sequence?.let { q -> q.video + q.audio }?.flatMap { it.clips }?.firstOrNull { it.id == clipId }
+                if (now != null && pre.leadOf(clipId) == clipId) followStoryline(pre.trim(clipId, false, (now.duration - c.duration).toFloat()), pre.primary)
+            }
+            refresh()
+            return@withLock
+        }
         // (on tracks the captions after the clip go along – see rippleCaptions)
         group(Str.t(R.string.projectcontroller_undo_speed), on = c != null && !state.magnetic) {
             engine.tryExec("clip.speedDuration", JSONObject().put("clips", JSONArray().put(clipId)).put("speed", percent).put("ripple", true))

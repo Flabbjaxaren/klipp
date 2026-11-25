@@ -322,6 +322,25 @@ class MagneticModelTest {
 
     // ------------------------------------------------------------------ position mode
 
+    // ------------------------------------------------------------------ edits the engine makes on the storyline itself
+
+    @Test fun aFreezeFrameInAClipMovesWhatHangsAfterIt() {
+        // 2 s of freeze frame put into B at 11 s: the title on B after it (12 s) and everything on C move on by 2 s
+        val t = base(extra = listOf(v(12, 16f, 2f, level = 2)))
+        val p = t.openAt(11f, 2f)!!.connectedOnly(t.primary)
+        assertTrue("only connected clips", p.clips.none { it.id in t.primary } && p.pieces.isEmpty() && p.removed.isEmpty())
+        near(14f, p.start(10)); near(18f, p.start(12))
+        // before it: R and the music on A stay
+        near(2f, p.start(11)); near(0f, p.start(20))
+    }
+
+    @Test fun aSpeedChangeMovesWhatHangsOnTheClipsAfter() {
+        // B twice as slow (5 → 10 s): C's connected clip moves on by 5 s, B's own title keeps its place on B
+        val t = base(extra = listOf(v(12, 16f, 2f, level = 2)))
+        val p = t.trim(2, false, 5f)!!.connectedOnly(t.primary)
+        near(21f, p.start(12)); near(12f, p.start(10)); near(2f, p.start(11))
+    }
+
     // ------------------------------------------------------------------ Position mode: trims overwrite, nothing ripples
 
     @Test fun positionTrimShorterEndLeavesAGap() {
