@@ -2499,17 +2499,23 @@ class ProjectController(
             val u = Uri.fromFile(file)
             val pfd = context.contentResolver.openFileDescriptor(u, "r") ?: error("cannot open the file")
             fds += pfd
-            group(undo) {
+            val placedId = group(undo) {
                 val r = engine.exec("file.import", JSONObject().put("paths", JSONArray().put(FdPath.of(pfd.fd, file.name, null))))
                 val id = r.optJSONArray("items")?.optLong(0) ?: error("the import produced no clip")
                 uris[id] = u
                 engine.tryExec("clip.rename", JSONObject().put("item", id).put("name", name))
-                engine.exec("timeline.place", JSONObject().put("item", id).put("track", "A${track + 1}").put("time", frameTicks(atSec)).put("insert", false).put("video", false))
+                // magnetic: connected below the storyline on the first free track (a new one when all are taken) – it
+                // never covers other sound; on tracks: on the track asked for
+                // (placeConnected has said why it couldn't)
+                if (state.magnetic) { if (!placeConnected(id, atSec)) throw IllegalStateException("") }
+                else engine.exec("timeline.place", JSONObject().put("item", id).put("track", "A${track + 1}").put("time", frameTicks(atSec)).put("insert", false).put("video", false))
+                id
             }
             refresh()
-            onMessage(placed(track))
+            val on = snapshot.sequence?.audio?.indexOfFirst { t -> t.clips.any { it.item == placedId } }?.takeIf { it >= 0 } ?: track
+            onMessage(placed(on))
         } catch (e: Exception) {
-            onMessage(failed(e.message.orEmpty()))
+            if (!e.message.isNullOrEmpty() || e !is IllegalStateException) onMessage(failed(e.message.orEmpty()))
         }
     } }
 
