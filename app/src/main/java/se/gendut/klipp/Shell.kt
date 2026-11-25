@@ -321,17 +321,19 @@ internal fun Transport(state: EditorState) {
                     .padding(horizontal = 4.dp, vertical = 2.dp).testTag("timecode"),
                 horizontalAlignment = Alignment.End,
             ) {
-                // (on a narrow phone the numbers shrink to the room they have – never cut)
+                // (on a narrow phone the numbers shrink to the room they have – never cut. The monospaced face is about
+                // a quarter wider than the phone's tabular figures these sizes were first set for, so each size is that
+                // much smaller: 14 sp here is as wide as 16–17 was, and the smallest as wide as the smallest was)
                 val tabular = LocalTextStyle.current.merge(TextStyle(fontFamily = Type.Mono, letterSpacing = 0.sp))
                 BasicText(
-                    formatTc(state.playhead), color = { K.OnSurface }, maxLines = 1,
+                    formatTc(state.playhead), color = { K.OnSurface }, maxLines = 1, softWrap = false,
                     style = tabular.merge(TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium)),
-                    autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
+                    autoSize = TextAutoSize.StepBased(minFontSize = 8.5.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
                 )
                 BasicText(
-                    stringResource(R.string.design_of_total, formatTc(state.projectEnd)), color = { K.OnSurfaceVar }, maxLines = 1,
+                    stringResource(R.string.design_of_total, formatTc(state.projectEnd)), color = { K.OnSurfaceVar }, maxLines = 1, softWrap = false,
                     style = tabular.merge(TextStyle(fontSize = 11.sp)),
-                    autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 11.sp, stepSize = 0.5.sp),
+                    autoSize = TextAutoSize.StepBased(minFontSize = 6.sp, maxFontSize = 11.sp, stepSize = 0.5.sp),
                 )
             }
         }
@@ -425,12 +427,12 @@ internal fun EditPage(
                 val (label, icon) = (tools.firstOrNull { it.first == tool } ?: tools.first()).second
                 Row(
                     Modifier.height(44.dp).clip(RoundedCornerShape(14.dp)).background(K.SurfaceHigh)
-                        .clickable { haptics.press(); toolsOpen = true }.padding(start = 10.dp, end = 8.dp).testTag("tool:menu"),
+                        .clickable { haptics.press(); toolsOpen = true }.padding(start = 12.dp, end = 8.dp).testTag("tool:menu"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(icon, if (narrow && transcript != null) label else null, tint = K.OnSurface, modifier = Modifier.size(18.dp))
                     if (!(narrow && transcript != null)) {
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text(label, color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Icon(Ic.ChevronDown, stringResource(R.string.design_tool), tint = K.OnSurfaceVar, modifier = Modifier.padding(start = 4.dp).size(16.dp))
@@ -603,7 +605,8 @@ val LocalBarSpace = compositionLocalOf { 0.dp }
 internal fun UndoRedo(state: EditorState, undo: () -> Unit, redo: () -> Unit) {
     // two halves joined into one pill: each its own surface, a thin gap between them
     Row(
-        Modifier.height(72.dp).shadow(10.dp, RoundedCornerShape(28.dp)).testTag("undoRedo"),
+        // (the gap between the halves is the page's ground, not a hole: the pill lies over a panel's content)
+        Modifier.height(72.dp).shadow(10.dp, RoundedCornerShape(28.dp)).clip(RoundedCornerShape(28.dp)).background(K.Bg).testTag("undoRedo"),
         horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.clip(RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp, topEnd = 8.dp, bottomEnd = 8.dp)).background(K.SurfaceHighest)) {
@@ -626,8 +629,11 @@ internal class DockItem(
     val tint: Color? = null, val marked: Boolean = false, val strong: Boolean = false, val desc: String? = null, val onClick: () -> Unit,
 )
 
-/** The smallest a dock name shrinks to on one line before it breaks onto two. */
-private val ONE_LINE_MIN = 8.5.sp
+/**
+ * The smallest a dock name shrinks to on one line before it breaks onto two. (8, not the 8.5 it was in the phone's own
+ * face: a few names are some percent wider in the interface's, and they stay on the one line they were on.)
+ */
+private val ONE_LINE_MIN = 8.sp
 
 @Composable
 internal fun DockAction(item: DockItem, modifier: Modifier = Modifier) {
@@ -657,7 +663,7 @@ internal fun DockAction(item: DockItem, modifier: Modifier = Modifier) {
         // a long name shrinks to its place on one line; only when it doesn't fit even a little smaller (large text on a
         // narrow phone) does it break onto a second line, where its name has a soft hyphen (Under-/texter) – never cut
         val style = IconLabel.merge(TextStyle(
-            fontSize = 11.sp, fontWeight = if (item.primary) FontWeight.Bold else FontWeight.Medium, textAlign = TextAlign.Center,
+            fontSize = 11.sp, fontWeight = if (item.primary) FontWeight.Bold else FontWeight.SemiBold, textAlign = TextAlign.Center,
             fontFamily = Type.Plain,
             hyphens = androidx.compose.ui.text.style.Hyphens.Auto, lineHeight = 1.05.em,
         ))

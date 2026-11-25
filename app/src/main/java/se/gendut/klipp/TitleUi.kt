@@ -246,7 +246,7 @@ private fun TitleFields(template: TitleTemplate, lines: List<String>, placeholde
                 BasicTextField(
                     value = lines.joinToString("\n"),
                     onValueChange = { onChange(it.split('\n')) },
-                    textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain),
+                    textStyle = TextStyle(color = K.OnSurface, fontSize = 15.sp, fontFamily = Type.Plain),
                     cursorBrush = SolidColor(K.Primary),
                     modifier = Modifier.weight(1f).height(if (template == TitleTemplate.ROLL) 140.dp else 72.dp)
                         .clip(RoundedCornerShape(14.dp)).background(K.SurfaceHigh).padding(horizontal = 14.dp, vertical = 12.dp).testTag("titleField:0"),

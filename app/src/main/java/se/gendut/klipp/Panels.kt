@@ -739,7 +739,7 @@ fun TextInput(
             value = field,
             onValueChange = { field = it; if (it.text != value) onChange(it.text) },
             singleLine = true,
-            textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain),
+            textStyle = TextStyle(color = K.OnSurface, fontSize = 15.sp, fontFamily = Type.Plain),
             cursorBrush = SolidColor(K.Primary),
             keyboardOptions = if (number) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default,
             modifier = m.focusRequester(requester).onFocusChanged { focused = it.isFocused }

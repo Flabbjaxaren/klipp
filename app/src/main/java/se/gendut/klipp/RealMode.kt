@@ -374,15 +374,17 @@ fun ProgramMonitor(
 @Composable
 fun BigButton(label: String, onClick: () -> Unit, color: Color = K.SurfaceHighest, textColor: Color = K.OnSurface, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val src = remember { MutableInteractionSource() }
+    // (an accent button that can't be pressed yet is not filled with the accent: the accent's quiet tone, as before)
+    val quiet = !enabled && color == K.Primary
     Box(
         modifier.pressPop(src, 0.9f)
-            .height(52.dp).clip(RoundedCornerShape(26.dp)).background(color)
+            .height(52.dp).clip(RoundedCornerShape(26.dp)).background(if (quiet) K.PrimaryContainer else color)
             .clickable(enabled = enabled, interactionSource = src, indication = null, role = androidx.compose.ui.semantics.Role.Button) {
                 onClick()
             }
             .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center
-    ) { Text(label, color = if (enabled) textColor else textColor.copy(alpha = 0.45f), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+    ) { Text(label, color = if (enabled) textColor else (if (quiet) K.PrimarySoft else textColor).copy(alpha = 0.45f), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
 }
 
 /** Syncs playback with the timeline: playhead, play/pause and reloading after edits. */
@@ -732,14 +734,24 @@ private fun EditButton(label: String, icon: androidx.compose.ui.graphics.vector.
             .height(48.dp).clip(shape).background(bg)
             .clickable(interactionSource = src, indication = null) {
                 onClick()
-            },
+            }
+            .padding(horizontal = 6.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
         // (three buttons share the row on the magnetic timeline: smaller)
         Icon(icon, null, tint = fg, modifier = Modifier.size(if (compact) 18.dp else 22.dp))
         Spacer(Modifier.width(if (compact) 5.dp else 8.dp))
-        Text(label, color = fg, fontSize = if (compact) 13.sp else 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        // (four of them share the row when a clip is selected on the magnetic timeline: the name shrinks to its room
+        // before it is cut)
+        val top = if (compact) 13.sp else 16.sp
+        androidx.compose.foundation.text.BasicText(
+            label, color = { fg }, maxLines = 1, softWrap = false,
+            style = androidx.compose.ui.text.TextStyle(
+                fontSize = top, fontWeight = FontWeight.Bold, fontFamily = Type.Plain,
+            ),
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = top, stepSize = 0.5.sp),
+        )
     }
 }
 

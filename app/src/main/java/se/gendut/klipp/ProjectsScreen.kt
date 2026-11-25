@@ -564,8 +564,8 @@ private fun HeroCard(p: ProjectCard, backup: BackupInfo?, onOpen: () -> Unit, on
                 // the facts shrink a little on a narrow phone before they are cut
                 BasicText(
                     factsLabel(p), color = { K.OnSurfaceVar }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.25.sp, fontFamily = Type.Plain),
-                    autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
+                    style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontFamily = Type.Plain),
+                    autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 13.sp, stepSize = 0.5.sp),
                 )
                 // the backups, in a word (shown once known; "changed" and "never" stand out a little)
                 backup?.let { b ->

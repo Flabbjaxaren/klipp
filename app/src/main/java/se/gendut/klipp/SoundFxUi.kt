@@ -234,7 +234,7 @@ private fun Field(value: String, onChange: (String) -> Unit, hint: String, tag: 
         if (value.isEmpty()) Text(hint, color = K.OnSurfaceVar, fontSize = 15.sp)
         BasicTextField(
             value = value, onValueChange = onChange, singleLine = true,
-            textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain), cursorBrush = SolidColor(K.Primary),
+            textStyle = TextStyle(color = K.OnSurface, fontSize = 15.sp, fontFamily = Type.Plain), cursorBrush = SolidColor(K.Primary),
             keyboardOptions = KeyboardOptions(imeAction = if (onDone != null) ImeAction.Search else ImeAction.Done),
             keyboardActions = KeyboardActions(onSearch = { onDone?.invoke() }, onDone = { onDone?.invoke() }),
             modifier = Modifier.fillMaxWidth().testTag(tag),

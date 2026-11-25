@@ -587,7 +587,7 @@
     "LICENSES/third-party/interface-fonts/GoogleSansFlex-TRADEMARKS.md",
     "LICENSES/third-party/interface-fonts/SOURCE.txt"
    ],
-   "changes": "subset to Latin; instanced: fvar axes ROND,opsz,slnt,wdth,wght -> wght (400-700); opsz pinned to 14, wdth 100, slnt 0, ROND 0 - see SOURCE.txt",
+   "changes": "subset to Latin; instanced: fvar axes ROND,opsz,slnt,wdth,wght -> wght (400-700), wdth (86-100); opsz pinned to 18, slnt 0, ROND 0 - see SOURCE.txt",
    "included_in": "res/font/google_sans_flex.ttf",
    "status": "verified",
    "notes": "All interface text. \"Google Sans Flex\" is a trademark of Google LLC; no Reserved Font Name is declared."

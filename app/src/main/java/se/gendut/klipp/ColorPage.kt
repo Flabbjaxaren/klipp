@@ -1047,7 +1047,8 @@ private fun RangeButton(label: String, w: Wheel, on: Boolean, modifier: Modifier
     val r by animateDpAsState(if (on) 28.dp else 12.dp, spring(0.55f, 600f), label = "rr")
     val bg by animateColorAsState(if (on) K.Primary else K.SurfaceHigh, label = "rb")
     val fg = if (on) K.OnPrimary else K.OnSurface
-    val ring = if (on) K.Primary else K.Outline
+    // (on the accent the ring is in the accent's ink – the accent itself would not show)
+    val ring = if (on) K.OnPrimary else K.Outline
     Row(
         modifier.fillMaxWidth().pressPop(src, 0.94f).clip(RoundedCornerShape(r)).background(bg)
             .clickable(interactionSource = src, indication = null, role = Role.Tab, onClick = onClick).semantics { selected = on }
@@ -1062,7 +1063,7 @@ private fun RangeButton(label: String, w: Wheel, on: Boolean, modifier: Modifier
         // a long name shrinks to the button's width instead of being cut
         BasicText(
             label, color = { fg }, maxLines = 1,
-            style = TextStyle(fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, fontFamily = Type.Plain),
+            style = TextStyle(fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, fontFamily = Type.Plain),
             autoSize = TextAutoSize.StepBased(8.sp, 11.sp, 0.5.sp), modifier = Modifier.weight(1f),
         )
     }
@@ -1082,7 +1083,7 @@ private fun FlatButton(label: String, icon: ImageVector, on: Boolean, modifier: 
         Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
         BasicText(
             label, color = { fg }, maxLines = 1,
-            style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, fontFamily = Type.Plain),
+            style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = Type.Plain),
             autoSize = TextAutoSize.StepBased(9.sp, 14.sp, 0.5.sp), modifier = Modifier.weight(1f, fill = false),
         )
     }

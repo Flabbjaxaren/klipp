@@ -283,7 +283,7 @@ fun PillButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
         // a long label shrinks to the room it has on a narrow phone before it is cut
         androidx.compose.foundation.text.BasicText(
             label, color = { fg }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, fontWeight = if (filled || on) FontWeight.Bold else FontWeight.Medium, fontFamily = Type.Plain),
+            style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, fontWeight = if (filled || on) FontWeight.Bold else FontWeight.SemiBold, fontFamily = Type.Plain),
             autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
         )
     }

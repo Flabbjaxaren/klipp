@@ -16,9 +16,10 @@ declare no Reserved Font Name. "Google", "Google Sans" and "Google Sans Flex" ar
 Changes (Modified Versions, made by the Klipp contributors with tools/fonts/make_ui_fonts.py, fontTools 4.69.0):
   both: subset to Latin – U+0000-024F, U+0259, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0300-036F, U+1E00-1EFF,
         U+2000-20CF, U+2100-214F, U+2190-22FF, U+25A0-26FF, U+FB00-FB06 (the same set as the title fonts)
-  Google Sans Flex: weight axis kept, limited to 400–700; optical size fixed at 14, width at 100, slant at 0,
-        roundness at 0
+  Google Sans Flex: weight axis kept, limited to 400–700; width axis kept, limited to 86–100; optical size fixed
+        at 18 (the font's default), slant at 0, roundness at 0. The app picks a weight and a width per text weight
+        (400/96, 500/93, 580/90, 650/86) so that its text is as wide as it was in the phone's own typeface
   Roboto Flex: one static instance – weight 1000, optical size 32, every other axis at its default
 
-  google_sans_flex.ttf   SHA-256 f9117d5c87c803af23f1ff0a21e8936c00a0334eaee1105bdb05d6dadfe4b364
+  google_sans_flex.ttf   SHA-256 65c62e3af312d4b89d7d9ccb8082a5e2b168a8f2bd675400b3c6883fcef2990f
   roboto_flex_black.ttf  SHA-256 9d6425674d6b8a0d7dee425e26e85abe96c99ddaf4194195ced334b7dc1a0dac

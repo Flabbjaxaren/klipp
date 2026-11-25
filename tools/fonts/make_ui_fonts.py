@@ -1,5 +1,7 @@
 """Makes Klipp's two interface fonts from the upstream variable fonts (google/fonts):
-   - Google Sans Flex: weight axis kept (400–700), optical size 14, width 100, no slant, no roundness
+   - Google Sans Flex: weight axis kept (400–700), width axis kept (86–100), optical size 18 (the font's own
+     default), no slant, no roundness. The app sets a width per weight (Type.kt) so that its text is as wide as the
+     same text was in the phone's own face – the layouts were made for those widths.
    - Roboto Flex: one static instance, weight 1000, optical size 32
    both subset to the same Latin set as the title fonts."""
 import sys
@@ -26,7 +28,7 @@ def make(src, dst, limits):
     print("  ->", dst, "axes:", {a.axisTag: (a.minValue, a.defaultValue, a.maxValue) for a in g["fvar"].axes} if "fvar" in g else "static",
           "glyphs:", len(g.getGlyphOrder()))
 
-make("dl/GoogleSansFlex.ttf", "google_sans_flex.ttf", {"wght": (400, 700), "opsz": 14, "wdth": 100, "slnt": 0, "ROND": 0})
+make("dl/GoogleSansFlex.ttf", "google_sans_flex.ttf", {"wght": (400, 700), "opsz": 18, "wdth": (86, 100), "slnt": 0, "ROND": 0})
 rf = TTFont("dl/RobotoFlex.ttf")
 lim = {a.axisTag: a.defaultValue for a in rf["fvar"].axes}
 lim.update({"wght": 1000, "opsz": 32})

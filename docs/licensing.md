@@ -44,7 +44,7 @@ version 3 is what Klipp offers for the whole. No third-party license or notice w
 | Material | License | Notices |
 |---|---|---|
 | Title fonts (`app/src/main/assets/fonts`, 33 families; the 8 with a Reserved Font Name unmodified) | SIL OFL 1.1, two families Apache-2.0 | `OFL.txt` / `LICENSE.txt` (+ `CHANGES.txt`) in each folder; the audit and decision: `docs/licensing-fonts.md` |
-| Interface fonts (`app/src/main/res/font`: Google Sans Flex for all text, Roboto Flex at weight 1000 for the large headings – Latin subsets with fixed axes, made by `tools/fonts/make_ui_fonts.py`; no Reserved Font Name) | SIL OFL 1.1 | `LICENSES/third-party/interface-fonts/` (both `OFL.txt`, Google's `TRADEMARKS.md`, `SOURCE.txt` with the source commit, the changes and the checksums) |
+| Interface fonts (`app/src/main/res/font`: Google Sans Flex for all text, Roboto Flex at weight 1000 for the large headings – Latin subsets with limited or fixed axes, made by `tools/fonts/make_ui_fonts.py`; no Reserved Font Name) | SIL OFL 1.1 | `LICENSES/third-party/interface-fonts/` (both `OFL.txt`, Google's `TRADEMARKS.md`, `SOURCE.txt` with the source commit, the changes and the checksums) |
 | Fonts compiled into the engine (FilmCraft: Inter ×5, JetBrains Mono, Noto Serif – byte-identical, unmodified) | SIL OFL 1.1 | `LICENSES/third-party/filmcraft/OFL-*.txt` |
 | spektrafilm tables (`app/src/main/assets/spektrafilm`) | CC BY-SA 4.0 for what encodes the profiles; the KG3 spectrum as part of spektrafilm's data (open questions, A2) | `SPEKTRAFILM_LICENSE.txt` (unchanged), `CHANGELOG.txt` (what Klipp changed) |
 | Silero VAD model (`assets/silero-vad-v6.2.0.bin`) | MIT | `LICENSES/third-party/silero-vad/` |
