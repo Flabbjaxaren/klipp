@@ -438,6 +438,26 @@ class MagTimeline(
         return w.finish()
     }
 
+    /** The storyline clip at timeline time [t] (its V1 clip), or null on a gap clip or past the end. */
+    fun storylineClipAt(t: Float): Long? = Work().let { w -> w.layout(); w.els.firstOrNull { t >= it.start - EPS && t < it.start + it.len - EPS }?.lead?.id }
+
+    /**
+     * Replace: storyline clip [target] gives its place to the storyline clip [with] (new media placed after everything):
+     * the new clip keeps its own length, what follows moves on or back, and the clips connected to the old one hang on
+     * the new one where they were.
+     */
+    fun replace(target: Long, with: Long): MPlan? {
+        val w = Work()
+        val t = w.els.firstOrNull { it.lead?.id == target } ?: return null
+        val n = w.els.firstOrNull { it.lead?.id == with } ?: return null
+        if (t === n) return null
+        w.els.remove(n)
+        w.els[w.els.indexOf(t)] = n
+        for (m in t.members) w.removed += m.clip.id
+        for (u in w.units) if (u.anchor === t) { u.anchor = n; u.off -= t.shift }
+        return w.finish()
+    }
+
     /** Append: the storyline clips [ids] go to the end of the storyline (after the gap clip under connected clips past its end). */
     fun append(ids: List<Long>): MPlan? {
         val w = Work()

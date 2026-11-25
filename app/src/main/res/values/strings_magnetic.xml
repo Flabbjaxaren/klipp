@@ -29,4 +29,6 @@
     <string name="magnetic_gap_position">Turn off Position mode to delete gap clips</string>
     <string name="magnetic_disconnect_connected">Disconnect connected clips</string>
     <string name="magnetic_disconnect_connected_short">Disconnect</string>
+    <string name="realmode_replace">Replace</string>
+    <string name="magnetic_replace_nothing">No storyline clip at the playhead to replace – select one or move the playhead onto it</string>
 </resources>

@@ -1081,6 +1081,7 @@ private fun KlippAppContent(
                         edit = { ow, done -> controller.editFromSource(media.id, state.playhead.toDouble(), ow, done) },
                         onClose = { sourceMedia = null },
                         connect = if (state.magnetic) ({ done -> controller.connectFromSource(media.id, state.playhead.toDouble(), done) }) else null,
+                        replace = if (state.magnetic) ({ done -> controller.replaceFromSource(media.id, state.playhead.toDouble(), done) }) else null,
                         fill = fill,
                         text = remember(controller, media.id) {
                             object : SourceText {

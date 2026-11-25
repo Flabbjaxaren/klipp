@@ -29,4 +29,6 @@
     <string name="magnetic_gap_position">Stäng av Position för att ta bort mellanrum</string>
     <string name="magnetic_disconnect_connected">Koppla loss anslutna klipp</string>
     <string name="magnetic_disconnect_connected_short">Koppla loss</string>
+    <string name="realmode_replace">Ersätt</string>
+    <string name="magnetic_replace_nothing">Inget berättelseklipp vid spelhuvudet att ersätta – markera ett eller flytta spelhuvudet till det</string>
 </resources>

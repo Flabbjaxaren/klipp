@@ -646,7 +646,15 @@ class ProjectController(
     } }
 
     /** How the source's marked part goes onto a magnetic timeline. */
-    enum class SourceEdit { INSERT, OVERWRITE, CONNECT }
+    enum class SourceEdit { INSERT, OVERWRITE, CONNECT, REPLACE }
+
+    /**
+     * The source's marked part replaces a storyline clip (magnetic timeline): the selected one, else the one at the
+     * timeline playhead [atSec]. It keeps its own length; what follows moves with it.
+     */
+    fun replaceFromSource(item: Long, atSec: Double, onDone: () -> Unit = {}) = scope.launch { editLock.withLock {
+        magneticFromSource(item, atSec, SourceEdit.REPLACE, onDone)
+    } }
 
     /** The source's marked part connected at the timeline playhead (magnetic timeline). */
     fun connectFromSource(item: Long, atSec: Double, onDone: () -> Unit = {}) = scope.launch { editLock.withLock {
@@ -664,6 +672,7 @@ class ProjectController(
                 SourceEdit.OVERWRITE -> R.string.projectcontroller_undo_overwrite
                 SourceEdit.INSERT -> R.string.projectcontroller_undo_insert
                 SourceEdit.CONNECT -> R.string.magnetic_undo_connect
+                SourceEdit.REPLACE -> R.string.realmode_replace
             })
             val m = engine.snapshot().media.firstOrNull { it.id == item } ?: return
             val ok = when {
@@ -677,6 +686,12 @@ class ProjectController(
                     if (m.hasAudio) p.put("audioTrack", "A1")
                     engine.tryExec("timeline.place", p).complaint()?.let { onMessage(friendly(it)); false } ?: true
                 }
+                how == SourceEdit.REPLACE -> {
+                    // the clip it replaces, before anything is placed: the selected storyline clip, else the one at the playhead
+                    val target = magNow().let { mt -> state.selected?.let { mt.leadOf(it) }?.takeIf { mt.isPrimary(it) } ?: mt.storylineClipAt(atSec.toFloat()) }
+                    if (target == null) { onMessage(Str.t(R.string.magnetic_replace_nothing)); false }
+                    else runMagnetic(label, { placeAfterAll(listOf(item), atSec) }) { mt, placed -> placed.firstOrNull()?.let { mt.replace(target, it) } }
+                }
                 else -> {
                     if (engine.snapshot().sequence == null) group(label) { engine.exec("file.newSequence", newSeqParams()) }
                     runMagnetic(label, { placeAfterAll(listOf(item), atSec) }) { mt, placed -> mt.insert(placed, atSec.toFloat()) }
@@ -685,7 +700,7 @@ class ProjectController(
             refresh()
             if (ok) {
                 // the playhead after the new clip (as the engine leaves it after an insert)
-                if (how != SourceEdit.CONNECT && m.hasVideo) state.playhead = (atSec + markedLength(m)).toFloat()
+                if ((how == SourceEdit.INSERT || how == SourceEdit.OVERWRITE) && m.hasVideo) state.playhead = (atSec + markedLength(m)).toFloat()
                 onDone()
             }
         } catch (e: CancellationException) {

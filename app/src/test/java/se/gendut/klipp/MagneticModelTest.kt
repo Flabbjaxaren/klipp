@@ -322,6 +322,22 @@ class MagneticModelTest {
 
     // ------------------------------------------------------------------ position mode
 
+    // ------------------------------------------------------------------ replace
+
+    @Test fun replaceKeepsTheNewClipsLengthAndItsConnectedClips() {
+        // new media N (8 s, with sound) placed after everything replaces B (5 s): C moves on by 3 s, B's title stays on N
+        val t = base(extra = listOf(v(50, 25f, 8f, link = 50), a(150, 25f, 8f, link = 50)))
+        assertEquals(2L, t.storylineClipAt(12f))
+        val p = t.replace(2, 50)!!
+        assertTrue(2L in p.removed && 102L in p.removed)
+        near(10f, p.start(50)); near(10f, p.start(150)); near(8f, p.at(50).len)
+        near(18f, p.start(3)); near(18f, p.start(103))
+        near(12f, p.start(10))
+        // shorter media pulls what follows back
+        val q = base(extra = listOf(v(51, 25f, 2f))).replace(3, 51)!!
+        near(15f, q.start(51)); assertEquals(17f, MagTimeline(q.clips).storyEnd, 1e-3f)
+    }
+
     // ------------------------------------------------------------------ edits the engine makes on the storyline itself
 
     @Test fun aFreezeFrameInAClipMovesWhatHangsAfterIt() {

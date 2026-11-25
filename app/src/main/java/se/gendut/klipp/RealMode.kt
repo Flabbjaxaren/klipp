@@ -608,6 +608,8 @@ fun SourcePanel(
     onClose: () -> Unit,
     /** The magnetic timeline: connect the marked part above the storyline at the playhead (null = no Connect button). */
     connect: ((onDone: () -> Unit) -> Unit)? = null,
+    /** The magnetic timeline: replace the selected storyline clip (or the one at the playhead) with the source. */
+    replace: ((onDone: () -> Unit) -> Unit)? = null,
     /** Fill the given height (landscape column): the picture takes what the controls leave. */
     fill: Boolean = false,
     /** The clip's transcript: the Text view picks sentences as in/out (null = no text view). */
@@ -641,7 +643,7 @@ fun SourcePanel(
     }
     fun seek(t: Double) { pos = t.coerceIn(0.0, m.duration); source.seek(pos) }
     fun pushMarks() { scope.launch { setMarks(markIn, markOut) } }
-    fun doEdit(overwrite: Boolean, connecting: Boolean = false) {
+    fun doEdit(overwrite: Boolean, connecting: Boolean = false, replacing: Boolean = false) {
         playing = false
         haptics.confirm()
         scope.launch {
@@ -649,7 +651,8 @@ fun SourcePanel(
             // picking by text: stay in the source for the next sentences (the timeline playhead moved past the new clip)
             val done = { if (textMode) sentencesMarked = null else onClose() }
             val c = connect
-            if (connecting && c != null) c(done) else edit(overwrite, done)
+            val r = replace
+            if (replacing && r != null) r(done) else if (connecting && c != null) c(done) else edit(overwrite, done)
         }
     }
 
@@ -716,7 +719,8 @@ fun SourcePanel(
             // the magnetic timeline: connect above the storyline first (as its edits go: connect, insert, overwrite)
             if (connect != null) EditButton(stringResource(R.string.magnetic_connect), Ic.LiftUp, K.SurfaceHighest, K.OnSurface, RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 6.dp, bottomEnd = 6.dp), Modifier.weight(1f).testTag("source:connect"), compact = true) { doEdit(false, connecting = true) }
             EditButton(stringResource(R.string.realmode_insert), Ic.Split, K.SurfaceHighest, K.OnSurface, RoundedCornerShape(topStart = if (connect != null) 6.dp else 24.dp, bottomStart = if (connect != null) 6.dp else 24.dp, topEnd = 6.dp, bottomEnd = 6.dp), Modifier.weight(1f), compact = connect != null) { doEdit(false) }
-            EditButton(stringResource(R.string.realmode_overwrite), Ic.Edit, K.SurfaceHigh, K.OnSurface, RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 24.dp, bottomEnd = 24.dp), Modifier.weight(1f), compact = connect != null) { doEdit(true) }
+            EditButton(stringResource(R.string.realmode_overwrite), Ic.Edit, K.SurfaceHigh, K.OnSurface, RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = if (replace != null) 6.dp else 24.dp, bottomEnd = if (replace != null) 6.dp else 24.dp), Modifier.weight(1f), compact = connect != null) { doEdit(true) }
+            if (replace != null) EditButton(stringResource(R.string.realmode_replace), Ic.Copy, K.SurfaceHigh, K.OnSurface, RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 24.dp, bottomEnd = 24.dp), Modifier.weight(1f).testTag("source:replace"), compact = true) { doEdit(false, replacing = true) }
         }
     }
 }
