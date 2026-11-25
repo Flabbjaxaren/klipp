@@ -50,7 +50,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
@@ -1444,7 +1443,7 @@ internal fun TimecodeDialog(now: Float, onDismiss: () -> Unit, onGo: (Float) -> 
             Column {
                 androidx.compose.material3.OutlinedTextField(
                     text, { text = it }, singleLine = true, placeholder = { Text(formatTc(now), fontFamily = FontFamily.Monospace) },
-                    textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 18.sp),
+                    textStyle = androidx.compose.ui.text.TextStyle(fontFamily = Type.Mono, fontSize = 18.sp),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number, imeAction = androidx.compose.ui.text.input.ImeAction.Go),
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { parsed?.let(onGo) }),
                     modifier = Modifier.focusRequester(focus).testTag("timecodeField"),

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -72,10 +71,10 @@ fun SafeZoneButton(state: EditorState, vertical: Boolean, onChanged: () -> Unit,
     val on = state.safeZone != null
     Box(modifier) {
         Box(
-            Modifier.size(32.dp).clip(CircleShape).background(if (on) K.PrimaryContainer else Color.Black.copy(alpha = 0.45f))
+            Modifier.size(32.dp).clip(CircleShape).background(if (on) K.Primary else Color.Black.copy(alpha = 0.45f))
                 .clickable(onClickLabel = stringResource(R.string.safezone_button)) { haptics.tick(); open = true }.testTag("safeZoneButton"),
             contentAlignment = Alignment.Center,
-        ) { Icon(Ic.SafeZone, stringResource(R.string.safezone_button), tint = if (on) K.PrimarySoft else Color.White, modifier = Modifier.size(18.dp)) }
+        ) { Icon(Ic.SafeZone, stringResource(R.string.safezone_button), tint = if (on) K.OnPrimary else Color.White, modifier = Modifier.size(18.dp)) }
         DropdownMenu(open, { open = false }, containerColor = K.SurfaceHighest, modifier = Modifier.widthIn(min = 240.dp).testTag("safeZoneMenu")) {
             Column(Modifier.padding(vertical = 4.dp)) {
                 Text(stringResource(R.string.safezone_button), color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))

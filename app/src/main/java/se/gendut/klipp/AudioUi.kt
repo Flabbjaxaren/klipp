@@ -25,7 +25,6 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -180,11 +179,11 @@ private fun FxCard(e: AfxSnap, place: Int, open: Boolean, ops: AfxRackOps, onOpe
             // on/off: lit when on
             val src = remember { MutableInteractionSource() }
             Box(
-                Modifier.pressPop(src, 0.85f).size(36.dp).clip(CircleShape).background(if (e.on) K.PrimaryContainer else K.Surface)
-                    .border(1.dp, if (e.on) K.PrimaryContainer else K.OutlineVar, CircleShape)
+                Modifier.pressPop(src, 0.85f).size(36.dp).clip(CircleShape).background(if (e.on) K.Primary else K.Surface)
+                    .border(1.dp, if (e.on) K.Primary else K.OutlineVar, CircleShape)
                     .clickable(interactionSource = src, indication = null) { haptics.tick(); ops.toggle(e.index) }.testTag("fxOn:${e.id}"),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Ic.Power, stringResource(if (e.on) R.string.audioui_on else R.string.audioui_off), tint = if (e.on) K.PrimarySoft else K.OnSurfaceVar, modifier = Modifier.size(18.dp)) }
+            ) { Icon(Ic.Power, stringResource(if (e.on) R.string.audioui_on else R.string.audioui_off), tint = if (e.on) K.OnPrimary else K.OnSurfaceVar, modifier = Modifier.size(18.dp)) }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text("$place · ${AudioFxCatalog.label(e.id)}", color = if (e.on) K.OnSurface else K.OnSurfaceVar, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)

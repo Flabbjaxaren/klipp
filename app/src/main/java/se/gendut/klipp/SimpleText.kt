@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -117,6 +116,6 @@ internal fun SimpleTitleAddButton(state: EditorState, backend: PropsBackend, onD
                 d.lines = emptyList()
                 onDone()
             }
-        }, color = K.PrimaryContainer, textColor = K.PrimarySoft, modifier = Modifier.fillMaxWidth().testTag("title:add"))
+        }, color = K.Primary, textColor = K.OnPrimary, modifier = Modifier.fillMaxWidth().testTag("title:add"))
     }
 }

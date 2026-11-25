@@ -24,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -465,13 +464,13 @@ fun ModeChooser(onPick: (Boolean, Boolean?) -> Unit, onSkip: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (!timeline) {
-                Text(stringResource(R.string.simple_choose_title), color = K.OnSurface, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+                Text(stringResource(R.string.simple_choose_title), color = K.OnSurface, fontSize = 28.sp, lineHeight = 36.sp, fontFamily = Type.Heavy, textAlign = TextAlign.Center)
                 Text(stringResource(R.string.simple_choose_text), color = K.OnSurfaceVar, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(bottom = 8.dp))
                 ModeCard(stringResource(R.string.simple_mode_simple), stringResource(R.string.simple_mode_simple_hint), Ic.Bolt, "modeAsk:simple") { onPick(true, null) }
                 ModeCard(stringResource(R.string.simple_mode_advanced), stringResource(R.string.simple_mode_advanced_hint), Ic.Sliders, "modeAsk:advanced") { timeline = true }
                 FlatTextButton(onClick = onSkip, modifier = Modifier.padding(top = 4.dp).testTag("modeAsk:skip")) { Text(stringResource(R.string.simple_choose_skip)) }
             } else {
-                Text(stringResource(R.string.simple_choose_timeline_title), color = K.OnSurface, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+                Text(stringResource(R.string.simple_choose_timeline_title), color = K.OnSurface, fontSize = 28.sp, lineHeight = 36.sp, fontFamily = Type.Heavy, textAlign = TextAlign.Center)
                 Text(stringResource(R.string.simple_choose_timeline_text), color = K.OnSurfaceVar, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(bottom = 8.dp))
                 ModeCard(stringResource(R.string.simple_choose_tracks), stringResource(R.string.simple_choose_tracks_hint), Ic.Layers, "modeAsk:tracks") { onPick(false, false) }
                 ModeCard(stringResource(R.string.magnetic_setting), stringResource(R.string.simple_choose_magnetic_hint), Ic.Storyline, "modeAsk:magnetic") { onPick(false, true) }
@@ -495,7 +494,7 @@ private fun ModeCard(title: String, hint: String, icon: ImageVector, tag: String
             Icon(icon, null, tint = K.PrimarySoft, modifier = Modifier.size(26.dp))
         }
         Column(Modifier.weight(1f).padding(start = 16.dp)) {
-            Text(title, color = K.OnSurface, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+            Text(title, color = K.OnSurface, fontSize = 22.sp, lineHeight = 28.sp, fontFamily = Type.Heavy)
             Text(hint, color = K.OnSurfaceVar, fontSize = 14.sp)
         }
     }
@@ -542,7 +541,7 @@ fun SwitchLine(title: String, hint: String?, on: Boolean, tag: String, enabled: 
         }
         Spacer(Modifier.size(12.dp))
         androidx.compose.material3.Switch(on, onChange, enabled = enabled,
-            colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = K.PrimarySoft, checkedTrackColor = K.PrimaryContainer))
+            colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = K.OnPrimary, checkedTrackColor = K.Primary))
     }
 }
 

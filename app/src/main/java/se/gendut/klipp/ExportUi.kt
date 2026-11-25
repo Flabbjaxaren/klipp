@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,7 +99,7 @@ fun ExportOptions(
                 Text(stringResource(R.string.simple_export_hlg_hint), color = K.OnSurfaceVar, fontSize = 12.sp)
             }
             androidx.compose.material3.Switch(plan.hlg, { on -> onChange(if (on) s.copy(hdr = false, hlg = true, codec = MimeTypes.VIDEO_H265) else s.copy(hdr = false, hlg = false)) },
-                colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = K.PrimarySoft, checkedTrackColor = K.PrimaryContainer))
+                colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = K.OnPrimary, checkedTrackColor = K.Primary))
         }
         if (plan.hdr) Note(stringResource(R.string.simple_export_keep_hdr))
         if (plan.hlg && hlgSdrNote != null) Note(hlgSdrNote)
@@ -411,10 +410,10 @@ private fun Choice(label: String, on: Boolean, enabled: Boolean, tag: String, on
     val haptics = rememberHaptics()
     Text(
         label,
-        color = when { on -> K.PrimarySoft; !enabled -> K.Outline; else -> K.OnSurface },
+        color = when { on -> K.OnPrimary; !enabled -> K.Outline; else -> K.OnSurface },
         fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
         modifier = Modifier.clip(RoundedCornerShape(if (on) 20.dp else 10.dp))
-            .background(if (on) K.PrimaryContainer else K.SurfaceHighest)
+            .background(if (on) K.Primary else K.SurfaceHighest)
             .clickable(enabled = enabled) { haptics.tick(); onClick() }
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .semantics { selected = on }

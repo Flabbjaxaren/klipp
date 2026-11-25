@@ -24,7 +24,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -217,9 +216,9 @@ private fun SoundRow(name: String, seconds: Double, playing: Boolean, onPlay: ()
     val haptics = rememberHaptics()
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(
-            Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).background(if (playing) K.PrimaryContainer else K.SurfaceHigh).clickable { haptics.tick(); onPlay() },
+            Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).background(if (playing) K.Primary else K.SurfaceHigh).clickable { haptics.tick(); onPlay() },
             contentAlignment = Alignment.Center,
-        ) { Text(if (playing) "■" else "▶", color = if (playing) K.PrimarySoft else K.OnSurface, fontSize = 13.sp) }
+        ) { Text(if (playing) "■" else "▶", color = if (playing) K.OnPrimary else K.OnSurface, fontSize = 13.sp) }
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             Text(name, color = K.OnSurface, fontSize = 14.sp, maxLines = 1)
             Text(listOfNotNull(stringResource(R.string.sfx_seconds, seconds), subtitle?.takeIf { it.isNotBlank() }).joinToString(" · "), color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1)
@@ -235,7 +234,7 @@ private fun Field(value: String, onChange: (String) -> Unit, hint: String, tag: 
         if (value.isEmpty()) Text(hint, color = K.OnSurfaceVar, fontSize = 15.sp)
         BasicTextField(
             value = value, onValueChange = onChange, singleLine = true,
-            textStyle = TextStyle(color = K.OnSurface, fontSize = 15.sp), cursorBrush = SolidColor(K.Primary),
+            textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain), cursorBrush = SolidColor(K.Primary),
             keyboardOptions = KeyboardOptions(imeAction = if (onDone != null) ImeAction.Search else ImeAction.Done),
             keyboardActions = KeyboardActions(onSearch = { onDone?.invoke() }, onDone = { onDone?.invoke() }),
             modifier = Modifier.fillMaxWidth().testTag(tag),

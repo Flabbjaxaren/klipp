@@ -245,6 +245,7 @@ fun KlippTheme(content: @Composable () -> Unit) {
             outlineVariant = K.OutlineVar,
             error = K.Error,
         ),
+        typography = Type.typography,
     ) {
         // the interface size (Settings → Appearance): every dp and sp scaled by one factor – and the screen's size in dp
         // with them, so layouts that measure the screen (sheet heights, compact pages) see the room there is

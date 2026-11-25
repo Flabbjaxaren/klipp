@@ -48,7 +48,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.offset
 import kotlin.math.abs
 
@@ -208,8 +207,8 @@ fun nextInterp(i: String): String = when (i) {
 @Composable
 fun Stopwatch(anim: AnimUi) {
     val haptics = rememberHaptics()
-    val bg by animateColorAsState(if (anim.animated) K.PrimaryContainer else Color.Transparent, label = "sw")
-    val fg by animateColorAsState(if (anim.animated) K.PrimarySoft else K.OnSurfaceVar, label = "swf")
+    val bg by animateColorAsState(if (anim.animated) K.Primary else Color.Transparent, label = "sw")
+    val fg by animateColorAsState(if (anim.animated) K.OnPrimary else K.OnSurfaceVar, label = "swf")
     Box(
         Modifier.size(28.dp).clip(RoundedCornerShape(14.dp)).background(bg)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { haptics.confirm(); anim.onToggle() }
@@ -464,13 +463,13 @@ private fun DrawScope.keyShape(path: Path, c: Offset, interp: String, selected: 
 
 @Composable
 private fun SmallIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, enabled: Boolean, tag: String, filled: Boolean = false, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (filled) K.PrimaryContainer else Color.Transparent, label = "kfb")
+    val bg by animateColorAsState(if (filled) K.Primary else Color.Transparent, label = "kfb")
     Box(
         Modifier.size(34.dp).clip(RoundedCornerShape(17.dp)).background(bg)
             .clickable(enabled = enabled, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
             .testTag(tag),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, desc, tint = if (filled) K.PrimarySoft else if (enabled) K.OnSurface else K.OutlineVar, modifier = Modifier.size(18.dp)) }
+    ) { Icon(icon, desc, tint = if (filled) K.OnPrimary else if (enabled) K.OnSurface else K.OutlineVar, modifier = Modifier.size(18.dp)) }
 }
 
 /** The value of component [c] at timeline time [t] over keyframes sorted by time – the engine's curve. */

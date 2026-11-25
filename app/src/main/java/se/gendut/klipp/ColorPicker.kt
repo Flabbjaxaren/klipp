@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -169,7 +168,7 @@ fun ColorPicker(color: Int, tag: String, onLive: (Int) -> Unit = {}, onCommit: (
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Done),
-                textStyle = TextStyle(color = K.OnSurface, fontSize = 15.sp, fontFamily = FontFamily.Monospace),
+                textStyle = TextStyle(color = K.OnSurface, fontSize = 15.sp, fontFamily = Type.Mono),
                 cursorBrush = SolidColor(K.Primary),
                 modifier = Modifier.width(110.dp).clip(RoundedCornerShape(10.dp)).background(K.SurfaceHigh).padding(horizontal = 10.dp, vertical = 8.dp).testTag("$tag:hex"),
             )

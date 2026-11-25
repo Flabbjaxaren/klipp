@@ -49,7 +49,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
@@ -669,13 +668,13 @@ fun SourcePanel(
                 modifier = Modifier.padding(end = 4.dp)
             )
             if (text != null) {
-                val bg by androidx.compose.animation.animateColorAsState(if (textMode) K.PrimaryContainer else Color.Transparent, label = "tx")
+                val bg by androidx.compose.animation.animateColorAsState(if (textMode) K.Primary else Color.Transparent, label = "tx")
                 Box(
                     Modifier.padding(end = 6.dp).size(40.dp).clip(RoundedCornerShape(20.dp)).background(bg)
                         .clickable(onClickLabel = stringResource(if (textMode) R.string.source_show_picture else R.string.source_show_text)) { haptics.tick(); textMode = !textMode }
                         .testTag("source:text"),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Ic.Transcript, stringResource(R.string.source_text), tint = if (textMode) K.PrimarySoft else K.OnSurface, modifier = Modifier.size(20.dp)) }
+                ) { Icon(Ic.Transcript, stringResource(R.string.source_text), tint = if (textMode) K.OnPrimary else K.OnSurface, modifier = Modifier.size(20.dp)) }
             }
         }
         // Image (or the clip as text)
@@ -869,7 +868,7 @@ fun ExportOverlay(progress: Int?, modifier: Modifier = Modifier, onCancel: () ->
                 Modifier.padding(32.dp).clip(RoundedCornerShape(28.dp)).background(K.Surface).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(stringResource(R.string.realmode_exporting), color = K.OnSurface, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                Text(stringResource(R.string.realmode_exporting), color = K.OnSurface, fontSize = 22.sp, lineHeight = 28.sp, fontFamily = Type.Heavy)
                 Spacer(Modifier.height(16.dp))
                 val p by animateFloatAsState((progress ?: 0) / 100f, spring(1f, 200f), label = "ep")
                 WavyProgress(p, Modifier.width(240.dp).height(20.dp))

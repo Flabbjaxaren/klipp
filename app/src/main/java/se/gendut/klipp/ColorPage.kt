@@ -41,7 +41,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -564,12 +563,12 @@ private fun NodeRow(
         }
         Spacer(Modifier.width(6.dp))
         val src = remember { MutableInteractionSource() }
-        val bg by animateColorAsState(if (more) K.PrimaryContainer else K.PrimaryContainer.copy(alpha = 0f), label = "gm")
+        val bg by animateColorAsState(if (more) K.Primary else K.Primary.copy(alpha = 0f), label = "gm")
         Box(
             Modifier.pressPop(src, 0.88f).size(44.dp).clip(RoundedCornerShape(14.dp)).background(bg)
                 .clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onMore).testTag("colorMore"),
             contentAlignment = Alignment.Center,
-        ) { Icon(Ic.Grid, stringResource(R.string.design_color_more), tint = if (more) K.PrimarySoft else K.OnSurface, modifier = Modifier.size(20.dp)) }
+        ) { Icon(Ic.Grid, stringResource(R.string.design_color_more), tint = if (more) K.OnPrimary else K.OnSurface, modifier = Modifier.size(20.dp)) }
     }
 }
 
@@ -580,11 +579,11 @@ private fun Wire() = Box(Modifier.width(8.dp).height(2.dp).background(K.OutlineV
 @Composable
 private fun NodeChip(n: GradeNode, selected: Boolean, onClick: () -> Unit, onLong: () -> Unit, cacheText: String? = null) {
     val src = remember { MutableInteractionSource() }
-    // selected: rounder and in the container color – shape and color show the selection
+    // selected: rounder and in the accent color – shape and color show the selection
     val r by animateDpAsState(if (selected) 22.dp else 14.dp, spring(0.55f, 600f), label = "nr")
     val pad by animateDpAsState(if (selected) 16.dp else 12.dp, spring(0.55f, 600f), label = "np")
-    val bg by animateColorAsState(if (selected) K.PrimaryContainer else K.SurfaceHigh, label = "nb")
-    val fg = if (selected) K.PrimarySoft else K.OnSurface
+    val bg by animateColorAsState(if (selected) K.Primary else K.SurfaceHigh, label = "nb")
+    val fg = if (selected) K.OnPrimary else K.OnSurface
     val weight = if (selected) FontWeight.Bold else FontWeight.SemiBold
     Row(
         Modifier.pressPop(src, 0.92f).graphicsLayer { alpha = if (n.enabled) 1f else 0.45f }
@@ -598,7 +597,7 @@ private fun NodeChip(n: GradeNode, selected: Boolean, onClick: () -> Unit, onLon
         Text(n.label.ifBlank { Str.t(if (n.isNeutral) R.string.colorpage_node_neutral else R.string.colorpage_node_default_label) }.let(Str::name),
             color = fg, fontSize = 13.sp, fontWeight = weight, maxLines = 1)
         // the node cache: status (cached / caching 40 % / queued)
-        if (cacheText != null) Text(cacheText, color = K.Teal, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.testTag("nodeCache:${n.id}"))
+        if (cacheText != null) Text(cacheText, color = if (selected) K.OnPrimary else K.Teal, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.testTag("nodeCache:${n.id}"))
     }
 }
 
@@ -925,8 +924,8 @@ fun ColorViewerTools(
 @Composable
 private fun ViewerChip(label: String, icon: ImageVector, on: Boolean, tag: String, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
-    val bg by animateColorAsState(if (on) K.PrimaryContainer else Color(0xB20F1012), label = "vc")
-    val fg = if (on) K.PrimarySoft else Color.White
+    val bg by animateColorAsState(if (on) K.Primary else Color(0xB20F1012), label = "vc")
+    val fg = if (on) K.OnPrimary else Color.White
     Box(
         Modifier.pressPop(src, 0.9f).height(44.dp).clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onClick).testTag(tag),
         contentAlignment = Alignment.Center,
@@ -1046,8 +1045,8 @@ private fun WheelMode(label: String, on: Boolean, first: Boolean, tag: String, o
 private fun RangeButton(label: String, w: Wheel, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val r by animateDpAsState(if (on) 28.dp else 12.dp, spring(0.55f, 600f), label = "rr")
-    val bg by animateColorAsState(if (on) K.PrimaryContainer else K.SurfaceHigh, label = "rb")
-    val fg = if (on) K.PrimarySoft else K.OnSurface
+    val bg by animateColorAsState(if (on) K.Primary else K.SurfaceHigh, label = "rb")
+    val fg = if (on) K.OnPrimary else K.OnSurface
     val ring = if (on) K.Primary else K.Outline
     Row(
         modifier.fillMaxWidth().pressPop(src, 0.94f).clip(RoundedCornerShape(r)).background(bg)
@@ -1063,7 +1062,7 @@ private fun RangeButton(label: String, w: Wheel, on: Boolean, modifier: Modifier
         // a long name shrinks to the button's width instead of being cut
         BasicText(
             label, color = { fg }, maxLines = 1,
-            style = TextStyle(fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold),
+            style = TextStyle(fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, fontFamily = Type.Plain),
             autoSize = TextAutoSize.StepBased(8.sp, 11.sp, 0.5.sp), modifier = Modifier.weight(1f),
         )
     }
@@ -1073,8 +1072,8 @@ private fun RangeButton(label: String, w: Wheel, on: Boolean, modifier: Modifier
 @Composable
 private fun FlatButton(label: String, icon: ImageVector, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
-    val bg by animateColorAsState(if (on) K.PrimaryContainer else K.SurfaceHigh, label = "fb")
-    val fg = if (on) K.PrimarySoft else K.OnSurface
+    val bg by animateColorAsState(if (on) K.Primary else K.SurfaceHigh, label = "fb")
+    val fg = if (on) K.OnPrimary else K.OnSurface
     Row(
         modifier.pressPop(src, 0.94f).height(44.dp).clip(RoundedCornerShape(14.dp)).background(bg)
             .clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onClick).padding(horizontal = 8.dp),
@@ -1083,8 +1082,8 @@ private fun FlatButton(label: String, icon: ImageVector, on: Boolean, modifier: 
         Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
         BasicText(
             label, color = { fg }, maxLines = 1,
-            style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-            autoSize = TextAutoSize.StepBased(9.sp, 13.sp, 0.5.sp), modifier = Modifier.weight(1f, fill = false),
+            style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, fontFamily = Type.Plain),
+            autoSize = TextAutoSize.StepBased(9.sp, 14.sp, 0.5.sp), modifier = Modifier.weight(1f, fill = false),
         )
     }
 }
@@ -1209,12 +1208,12 @@ fun CurvesEditor(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (GradeNode
                 val on = mode == k
                 val used = if (k < 0) n.hasCurves else !n.hsl[HslKind.entries[k]].isNeutral
                 Box(
-                    Modifier.height(44.dp).clip(RoundedCornerShape(if (on) 22.dp else 12.dp)).background(if (on) K.PrimaryContainer else K.SurfaceHigh)
+                    Modifier.height(44.dp).clip(RoundedCornerShape(if (on) 22.dp else 12.dp)).background(if (on) K.Primary else K.SurfaceHigh)
                         .clickable(role = Role.Tab) { if (!on) haptics.tick(); mode = k }.semantics { selected = on }
                         .padding(horizontal = 14.dp).testTag("curveMode:$k"),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(stringResource(l) + if (used && !on) " •" else "", color = if (on) K.PrimarySoft else K.OnSurface, fontSize = 13.sp,
+                    Text(stringResource(l) + if (used && !on) " •" else "", color = if (on) K.OnPrimary else K.OnSurface, fontSize = 13.sp,
                         fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
                 }
             }

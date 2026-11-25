@@ -28,7 +28,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -227,7 +226,7 @@ fun SettingsScreen(onClose: () -> Unit, onCenterDefault: (Boolean) -> Unit = {},
         if (page >= 0) androidx.activity.compose.BackHandler { page = -1 }
         Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundIcon(Ic.Back, stringResource(R.string.settings_back)) { if (page == 7 && about.pop()) Unit else if (page >= 0) page = -1 else onClose() }
-            Text((if (page == 7) aboutTitle(about) else null) ?: pageTitles.getOrNull(page) ?: stringResource(R.string.settings_title), color = K.OnSurface, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1,
+            Text((if (page == 7) aboutTitle(about) else null) ?: pageTitles.getOrNull(page) ?: stringResource(R.string.settings_title), color = K.OnSurface, fontSize = 28.sp, lineHeight = 36.sp, fontFamily = Type.Heavy, maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         }
         // a new page (or About's next step) starts at its top, not where the previous one was scrolled to
@@ -469,7 +468,7 @@ internal fun SwitchRow(title: String, hint: String, on: Boolean, tag: String, on
             Text(hint, color = K.OnSurfaceVar, fontSize = 12.sp)
         }
         Spacer(Modifier.size(12.dp))
-        Switch(on, onChange, colors = SwitchDefaults.colors(checkedThumbColor = K.PrimarySoft, checkedTrackColor = K.PrimaryContainer))
+        Switch(on, onChange, colors = SwitchDefaults.colors(checkedThumbColor = K.OnPrimary, checkedTrackColor = K.Primary))
     }
 }
 
@@ -510,7 +509,7 @@ private fun HueStrip(hue: Float, onHue: (Float, Boolean) -> Unit) {
     }
 }
 
-/** What the chosen accent becomes in the interface: Play (the one filled button) and what is selected or on. */
+/** What the chosen accent becomes in the interface: the filled buttons, and what is selected or on. */
 @Composable
 private fun AccentTones() {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("accent:tones"), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -518,7 +517,7 @@ private fun AccentTones() {
             Modifier.weight(1f).height(44.dp).clip(shape).background(bg), contentAlignment = Alignment.Center,
         ) { Text(label, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
         tone(stringResource(R.string.theme_tone_button), K.Primary, K.OnPrimary, RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp, topEnd = 8.dp, bottomEnd = 8.dp))
-        tone(stringResource(R.string.theme_tone_selected), K.PrimaryContainer, K.PrimarySoft, RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = 22.dp, bottomEnd = 22.dp))
+        tone(stringResource(R.string.theme_tone_selected), K.Primary, K.OnPrimary, RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = 22.dp, bottomEnd = 22.dp))
     }
 }
 

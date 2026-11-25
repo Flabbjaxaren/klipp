@@ -40,7 +40,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -269,7 +268,7 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
                 val q = query
                 if (selecting) {
                     HeaderButton(Ic.Close, stringResource(R.string.projectsscreen_cancel), Color.Transparent, Modifier.testTag("selectClose")) { endSelect() }
-                    Text(stringResource(R.string.projectsscreen_selected, picked.size), color = K.OnSurface, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.projectsscreen_selected, picked.size), color = K.OnSurface, fontSize = 22.sp, lineHeight = 28.sp, fontFamily = Type.Heavy, maxLines = 1, modifier = Modifier.weight(1f))
                     PillButton(stringResource(R.string.projectsscreen_all), { picked = shown.map { it.id }.toSet() }, filled = false)
                     PillButton(stringResource(R.string.projectsscreen_delete), { if (picked.isNotEmpty()) deletingMany = true }, filled = true, enabled = picked.isNotEmpty(),
                         modifier = Modifier.testTag("deleteSelected"))
@@ -277,7 +276,7 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
                     SearchField(q, { query = it }, Modifier.weight(1f))
                     HeaderButton(Ic.Close, stringResource(R.string.projectsscreen_search_close), Color.Transparent, Modifier.testTag("searchClose")) { query = null }
                 } else {
-                    Text("Klipp", color = K.OnSurface, fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, modifier = Modifier.weight(1f))
+                    Text("Klipp", color = K.OnSurface, fontSize = 45.sp, lineHeight = 52.sp, fontFamily = Type.Heavy, maxLines = 1, modifier = Modifier.weight(1f))
                     HeaderButton(Ic.Check, stringResource(R.string.projectsscreen_select), Color.Transparent, Modifier.testTag("selectProjects")) { haptics.tick(); selecting = true }
                     HeaderButton(Ic.Search, stringResource(R.string.projectsscreen_search), Color.Transparent, Modifier.testTag("searchProjects")) { query = "" }
                     if (low) HeaderButton(Ic.Plus, stringResource(R.string.projectsscreen_new_project), Color.Transparent, Modifier.testTag("newProject")) { haptics.confirm(); creating = true }
@@ -503,7 +502,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Mod
     LaunchedEffect(Unit) { runCatching { requester.requestFocus() } }
     BasicTextField(
         value, onChange, singleLine = true,
-        textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp),
+        textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain),
         cursorBrush = SolidColor(K.Primary),
         modifier = modifier.focusRequester(requester).testTag("searchField"),
         decorationBox = { inner ->
@@ -561,12 +560,12 @@ private fun HeroCard(p: ProjectCard, backup: BackupInfo?, onOpen: () -> Unit, on
         }
         Row(Modifier.padding(start = 12.dp, end = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
-                Text(p.name, color = K.OnSurface, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(p.name, color = K.OnSurface, fontSize = 22.sp, lineHeight = 28.sp, fontFamily = Type.Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 // the facts shrink a little on a narrow phone before they are cut
                 BasicText(
                     factsLabel(p), color = { K.OnSurfaceVar }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
-                    autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 13.sp, stepSize = 0.5.sp),
+                    style = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.25.sp, fontFamily = Type.Plain),
+                    autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
                 )
                 // the backups, in a word (shown once known; "changed" and "never" stand out a little)
                 backup?.let { b ->
@@ -614,7 +613,7 @@ private fun AllProjectsRow(count: Int, onImport: () -> Unit) {
                 append(all)
                 withStyle(SpanStyle(color = K.OnSurfaceVar, fontWeight = FontWeight.Medium)) { append(" · $count") }
             },
-            color = K.OnSurface, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f),
+            color = K.OnSurface, fontSize = 22.sp, lineHeight = 28.sp, fontFamily = Type.Heavy, maxLines = 1, modifier = Modifier.weight(1f),
         )
         Row(
             Modifier.height(44.dp).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = onImport)
@@ -820,7 +819,7 @@ fun SampleRatePicker(selected: Int, onPick: (Int) -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PresetRow(label: String, hint: String, on: Boolean, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (on) K.PrimaryContainer else Color.Transparent, label = "pr")
+    val bg by animateColorAsState(if (on) K.Primary else Color.Transparent, label = "pr")
     Row(
         Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(14.dp)).background(bg)
             .combinedClickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp)
@@ -828,10 +827,10 @@ fun PresetRow(label: String, hint: String, on: Boolean, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(label, color = if (on) K.PrimarySoft else K.OnSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Text(hint, color = K.OnSurfaceVar, fontSize = 11.sp)
+            Text(label, color = if (on) K.OnPrimary else K.OnSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(hint, color = if (on) K.OnPrimary.copy(alpha = 0.8f) else K.OnSurfaceVar, fontSize = 11.sp)
         }
-        if (on) Icon(Ic.Check, null, tint = K.PrimarySoft, modifier = Modifier.size(18.dp))
+        if (on) Icon(Ic.Check, null, tint = K.OnPrimary, modifier = Modifier.size(18.dp))
     }
 }
 

@@ -26,7 +26,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -208,11 +207,11 @@ private val TitleTemplate.desc: Int get() = when (this) {
 internal fun newTitleLook(t: TitleTemplate, anim: TitleAnim): TitleLook =
     TitleLook(t, anim, shadow = if (t == TitleTemplate.FREE) se.gendut.klipp.engine.TitleShadow.OFF else null)
 
-/** A template as a tile: a still of it and its name; selected = the accent's container. */
+/** A template as a tile: a still of it and its name; selected = the accent. */
 @Composable
 private fun TemplateRow(t: TitleTemplate, anim: TitleAnim, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
-    val bg by animateColorAsState(if (selected) K.PrimaryContainer else K.Surface, label = "tb")
+    val bg by animateColorAsState(if (selected) K.Primary else K.Surface, label = "tb")
     Column(
         modifier.pressPop(src, 0.97f)
             .clip(RoundedCornerShape(16.dp)).background(bg)
@@ -222,8 +221,8 @@ private fun TemplateRow(t: TitleTemplate, anim: TitleAnim, selected: Boolean, mo
     ) {
         // a still – only the big preview above plays
         TitlePreview(newTitleLook(t, anim), "", Modifier.fillMaxWidth(), playing = false)
-        Text(t.label, color = if (selected) K.PrimarySoft else K.OnSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
-        Text(stringResource(t.desc), color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
+        Text(t.label, color = if (selected) K.OnPrimary else K.OnSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+        Text(stringResource(t.desc), color = if (selected) K.OnPrimary.copy(alpha = 0.8f) else K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
     }
 }
 
@@ -247,7 +246,7 @@ private fun TitleFields(template: TitleTemplate, lines: List<String>, placeholde
                 BasicTextField(
                     value = lines.joinToString("\n"),
                     onValueChange = { onChange(it.split('\n')) },
-                    textStyle = TextStyle(color = K.OnSurface, fontSize = 15.sp),
+                    textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain),
                     cursorBrush = SolidColor(K.Primary),
                     modifier = Modifier.weight(1f).height(if (template == TitleTemplate.ROLL) 140.dp else 72.dp)
                         .clip(RoundedCornerShape(14.dp)).background(K.SurfaceHigh).padding(horizontal = 14.dp, vertical = 12.dp).testTag("titleField:0"),
@@ -423,7 +422,7 @@ internal fun CaptionsWrite(state: EditorState, backend: PropsBackend) {
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     BasicTextField(
         value = state.captionDraft, onValueChange = { state.captionDraft = it },
-        textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp), cursorBrush = SolidColor(K.Primary),
+        textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain), cursorBrush = SolidColor(K.Primary),
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(96.dp).clip(RoundedCornerShape(14.dp))
             .background(K.SurfaceHigh).padding(14.dp).testTag("captionWriteText"),
         decorationBox = { inner ->
@@ -481,7 +480,7 @@ internal fun CaptionWriteButton(state: EditorState, backend: PropsBackend) {
 /** Its own recomposition scope: only the button follows the playhead, not the whole panel. */
 @Composable
 private fun AddAtPlayhead(state: EditorState, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    BigButton(stringResource(R.string.titleui_add_at, formatTc(state.playhead)), onClick, color = K.PrimaryContainer, textColor = K.PrimarySoft, modifier = modifier, enabled = enabled)
+    BigButton(stringResource(R.string.titleui_add_at, formatTc(state.playhead)), onClick, color = K.Primary, textColor = K.OnPrimary, modifier = modifier, enabled = enabled)
 }
 
 /** The title's part of Properties: template, animation, text, size and color – changes show in the picture immediately. */

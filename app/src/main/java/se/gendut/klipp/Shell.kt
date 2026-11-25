@@ -48,7 +48,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -208,8 +207,8 @@ private fun Workspace(name: String, icon: ImageVector, selected: Boolean, first:
     val spec = spring<Dp>(0.6f, 500f)
     val l by animateDpAsState(if (selected || first) 22.dp else 8.dp, spec, label = "l")
     val r by animateDpAsState(if (selected || last) 22.dp else 8.dp, spec, label = "r")
-    val bg by animateColorAsState(if (selected) K.PrimaryContainer else K.SurfaceHigh, label = "bg")
-    val fg by animateColorAsState(if (selected) K.PrimarySoft else K.OnSurfaceVar, label = "fg")
+    val bg by animateColorAsState(if (selected) K.Primary else K.SurfaceHigh, label = "bg")
+    val fg by animateColorAsState(if (selected) K.OnPrimary else K.OnSurfaceVar, label = "fg")
     val src = remember { MutableInteractionSource() }
     Row(
         Modifier.pressPop(src, 0.9f).height(44.dp).defaultMinSize(minWidth = if (compact) 44.dp else 48.dp)
@@ -323,11 +322,11 @@ internal fun Transport(state: EditorState) {
                 horizontalAlignment = Alignment.End,
             ) {
                 // (on a narrow phone the numbers shrink to the room they have – never cut)
-                val tabular = LocalTextStyle.current.merge(TextStyle(fontFeatureSettings = "tnum"))
+                val tabular = LocalTextStyle.current.merge(TextStyle(fontFamily = Type.Mono, letterSpacing = 0.sp))
                 BasicText(
                     formatTc(state.playhead), color = { K.OnSurface }, maxLines = 1,
-                    style = tabular.merge(TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold)),
-                    autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 16.sp, stepSize = 0.5.sp),
+                    style = tabular.merge(TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium)),
+                    autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
                 )
                 BasicText(
                     stringResource(R.string.design_of_total, formatTc(state.projectEnd)), color = { K.OnSurfaceVar }, maxLines = 1,
@@ -347,7 +346,7 @@ internal fun Transport(state: EditorState) {
 @Composable
 private fun HeaderToggle(icon: ImageVector, desc: String, on: Boolean, tag: String, onClick: () -> Unit) {
     val haptics = rememberHaptics()
-    val bg by animateColorAsState(if (on) K.PrimaryContainer else K.SurfaceHigh, label = "tb")
+    val bg by animateColorAsState(if (on) K.Primary else K.SurfaceHigh, label = "tb")
     val rot = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     Box(
@@ -360,7 +359,7 @@ private fun HeaderToggle(icon: ImageVector, desc: String, on: Boolean, tag: Stri
             .semantics { selected = on }
             .testTag(tag),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, desc, tint = if (on) K.PrimarySoft else K.OnSurfaceVar, modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = rot.value }) }
+    ) { Icon(icon, desc, tint = if (on) K.OnPrimary else K.OnSurfaceVar, modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = rot.value }) }
 }
 
 /**
@@ -426,12 +425,12 @@ internal fun EditPage(
                 val (label, icon) = (tools.firstOrNull { it.first == tool } ?: tools.first()).second
                 Row(
                     Modifier.height(44.dp).clip(RoundedCornerShape(14.dp)).background(K.SurfaceHigh)
-                        .clickable { haptics.press(); toolsOpen = true }.padding(start = 12.dp, end = 8.dp).testTag("tool:menu"),
+                        .clickable { haptics.press(); toolsOpen = true }.padding(start = 10.dp, end = 8.dp).testTag("tool:menu"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(icon, if (narrow && transcript != null) label else null, tint = K.OnSurface, modifier = Modifier.size(18.dp))
                     if (!(narrow && transcript != null)) {
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(label, color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Icon(Ic.ChevronDown, stringResource(R.string.design_tool), tint = K.OnSurfaceVar, modifier = Modifier.padding(start = 4.dp).size(16.dp))
@@ -465,10 +464,10 @@ internal fun EditPage(
             }
             // the marker button: lit while the playhead stands on a marker, and then it takes that marker away
             val onMarker by remember(state) { derivedStateOf { state.markers.firstOrNull { abs(it - state.playhead) < FRAME / 2f } } }
-            val markerBg by animateColorAsState(if (onMarker != null) K.PrimaryContainer else K.SurfaceHigh, label = "mk")
+            val markerBg by animateColorAsState(if (onMarker != null) K.Primary else K.SurfaceHigh, label = "mk")
             ShellButton(
                 Ic.Marker, stringResource(if (onMarker != null) R.string.app_remove_marker else R.string.app_add_marker), 14.dp, markerBg,
-                Modifier.testTag("marker:add"), tint = if (onMarker != null) K.PrimarySoft else K.OnSurfaceVar,
+                Modifier.testTag("marker:add"), tint = if (onMarker != null) K.OnPrimary else K.OnSurfaceVar,
             ) {
                 val at = onMarker
                 if (at != null) {
@@ -629,8 +628,8 @@ private val ONE_LINE_MIN = 8.5.sp
 internal fun DockAction(item: DockItem, modifier: Modifier = Modifier) {
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
-    val bg by animateColorAsState(if (item.primary) K.PrimaryContainer else K.PrimaryContainer.copy(alpha = 0f), label = "db")
-    val fg = item.tint ?: if (item.primary) K.PrimarySoft else K.OnSurface
+    val bg by animateColorAsState(if (item.primary) K.Primary else K.Primary.copy(alpha = 0f), label = "db")
+    val fg = item.tint ?: if (item.primary) K.OnPrimary else K.OnSurface
     Column(
         modifier.height(64.dp).pressPop(src, 0.88f)
             .then(if (item.tag != null) Modifier.testTag(item.tag) else Modifier)
@@ -646,14 +645,15 @@ internal fun DockAction(item: DockItem, modifier: Modifier = Modifier) {
         ) {
             Box {
                 Icon(item.icon, null, tint = fg, modifier = Modifier.size(22.dp))
-                if (item.marked) Box(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp).size(7.dp).clip(CircleShape).background(K.Primary))
+                if (item.marked) Box(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp).size(7.dp).clip(CircleShape).background(if (item.primary) K.OnPrimary else K.Primary))
             }
         }
         Spacer(Modifier.height(3.dp))
         // a long name shrinks to its place on one line; only when it doesn't fit even a little smaller (large text on a
         // narrow phone) does it break onto a second line, where its name has a soft hyphen (Under-/texter) – never cut
         val style = IconLabel.merge(TextStyle(
-            fontSize = 11.sp, fontWeight = if (item.primary) FontWeight.Bold else FontWeight.SemiBold, textAlign = TextAlign.Center,
+            fontSize = 11.sp, fontWeight = if (item.primary) FontWeight.Bold else FontWeight.Medium, textAlign = TextAlign.Center,
+            fontFamily = Type.Plain,
             hyphens = androidx.compose.ui.text.style.Hyphens.Auto, lineHeight = 1.05.em,
         ))
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.padding(horizontal = 1.dp), contentAlignment = Alignment.Center) {
@@ -708,12 +708,12 @@ private fun DockStep(label: String, on: Boolean, tag: String? = null, modifier: 
     val haptics = rememberHaptics()
     Box(
         modifier.padding(horizontal = 2.dp).height(44.dp).clip(RoundedCornerShape(if (on) 22.dp else 12.dp))
-            .background(if (on) K.PrimaryContainer else K.SurfaceHigh)
+            .background(if (on) K.Primary else K.SurfaceHigh)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { haptics.press(); onClick() }
             .padding(horizontal = if (tight) 4.dp else 12.dp)
             .then(if (tag != null) Modifier.testTag(tag) else Modifier),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = if (on) K.PrimarySoft else K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+    ) { Text(label, color = if (on) K.OnPrimary else K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
 }
 
 private enum class DockKind { NONE, ADD, CLIP, MULTI, CAPTION, TRANSITION, AUDIO, GAP }
@@ -1172,14 +1172,14 @@ internal fun SelectionChip(state: EditorState, pageOf: () -> Float, modifier: Mo
 /** A choice among a few (a transition's type): the accent's container when chosen. */
 @Composable
 private fun ChoiceTile(label: String, on: Boolean, tag: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (on) K.PrimaryContainer else K.SurfaceHighest, label = "ct")
+    val bg by animateColorAsState(if (on) K.Primary else K.SurfaceHighest, label = "ct")
     Box(
         modifier.height(44.dp).clip(RoundedCornerShape(if (on) 22.dp else 14.dp)).background(bg)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
             .semantics { selected = on }
             .padding(horizontal = 14.dp).testTag(tag),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = if (on) K.PrimarySoft else K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
+    ) { Text(label, color = if (on) K.OnPrimary else K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
 }
 
 /**
@@ -1271,8 +1271,8 @@ internal fun TransitionCard(state: EditorState, modifier: Modifier) {
                     if (sub != null) Text(sub, color = K.OnSurfaceVar, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (type.directional && between && !audio && !state.simple) {
-                    val bg by animateColorAsState(if (tr.reverse) K.PrimaryContainer else K.SurfaceHighest, label = "rv")
-                    val fg = if (tr.reverse) K.PrimarySoft else K.OnSurface
+                    val bg by animateColorAsState(if (tr.reverse) K.Primary else K.SurfaceHighest, label = "rv")
+                    val fg = if (tr.reverse) K.OnPrimary else K.OnSurface
                     Row(
                         Modifier.height(44.dp).clip(RoundedCornerShape(22.dp)).background(bg)
                             .clickable(role = Role.Switch) { haptics.tick(); state.props?.setTransitionType(tr.id, type.effect, !tr.reverse) }

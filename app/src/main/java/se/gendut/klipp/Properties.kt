@@ -29,7 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import se.gendut.klipp.engine.ClipGrade
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -427,7 +426,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
 internal fun SheetHeader(title: String, subtitle: String? = null, onDone: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(60.dp).padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, color = K.OnSurface, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = K.OnSurface, fontSize = 28.sp, lineHeight = 36.sp, fontFamily = Type.Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) Text(subtitle, color = K.OnSurfaceVar, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         val src = remember { MutableInteractionSource() }
@@ -462,9 +461,9 @@ internal fun ToolRail(tabs: List<ToolTab>, selected: Int, onSelect: (Int) -> Uni
         Column(Modifier.fillMaxSize().fadingEdges(scroll).verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) {
             for ((i, t) in tabs.withIndex()) {
                 val on = i == selected
-                val bg by animateColorAsState(if (on) K.PrimaryContainer else K.PrimaryContainer.copy(alpha = 0f), label = "rb")
-                val fg by animateColorAsState(if (on) K.PrimarySoft else K.OnSurfaceVar, label = "rf")
-                val name by animateColorAsState(if (on && dense) K.OnSurface else if (on) K.PrimarySoft else K.OnSurfaceVar, label = "rn")
+                val bg by animateColorAsState(if (on) K.Primary else K.Primary.copy(alpha = 0f), label = "rb")
+                val fg by animateColorAsState(if (on) K.OnPrimary else K.OnSurfaceVar, label = "rf")
+                val name by animateColorAsState(if (on && dense) K.OnSurface else if (on) K.Primary else K.OnSurfaceVar, label = "rn")
                 Column(
                     Modifier.width(76.dp).height(each).inViewWhen(on, each / 2, horizontal = false)
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { if (!on) haptics.tick(); onSelect(i) }
@@ -474,13 +473,13 @@ internal fun ToolRail(tabs: List<ToolTab>, selected: Int, onSelect: (Int) -> Uni
                 ) {
                     Box(Modifier.size(52.dp, 28.dp).clip(RoundedCornerShape(14.dp)).background(bg), contentAlignment = Alignment.Center) {
                         Icon(t.icon, t.label, tint = fg, modifier = Modifier.size(20.dp))
-                        if (t.marked) Box(Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 9.dp).size(7.dp).clip(CircleShape).background(K.Primary))
+                        if (t.marked) Box(Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 9.dp).size(7.dp).clip(CircleShape).background(if (on) K.OnPrimary else K.Primary))
                     }
                     Spacer(Modifier.height(if (each < 52.dp) 2.dp else 3.dp))
                     // a long name shrinks to the rail's width instead of being cut
                     BasicText(
                         t.label, color = { name }, maxLines = 1,
-                        style = TextStyle(fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium),
+                        style = TextStyle(fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, fontFamily = Type.Plain),
                         autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 11.sp, stepSize = 0.5.sp),
                         modifier = Modifier.padding(horizontal = 3.dp),
                     )

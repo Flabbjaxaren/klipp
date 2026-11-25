@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -186,7 +185,7 @@ internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Mod
             value = text,
             // what is saved: a text with something in it, different from what the caption has
             onValueChange = { text = it; pending.value = if (it == c.text || it.isBlank()) null else it },
-            textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp), cursorBrush = SolidColor(K.Primary),
+            textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain), cursorBrush = SolidColor(K.Primary),
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                 .background(K.SurfaceHigh).padding(14.dp).testTag(tag),
         )
@@ -277,7 +276,7 @@ fun CaptionStyleContent(backend: PropsBackend, track: Long, tab: CaptionStyleTab
             Text(stringResource(R.string.captionstyle_mark_word_hint), color = K.OnSurfaceVar, fontSize = 12.sp)
         }
         androidx.compose.material3.Switch(st.wordColor != null, { set("wordColor" to if (it) "#ffd400ff" else "") },
-            colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = K.PrimarySoft, checkedTrackColor = K.PrimaryContainer))
+            colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = K.OnPrimary, checkedTrackColor = K.Primary))
     }
     if (st.wordColor != null) {
         Swatches(st.wordColor, WORD_COLORS) { set("wordColor" to CaptionStyle.hex(it)) }
@@ -332,14 +331,14 @@ private fun CaptionPresetCards(st: CaptionStyle, onPick: (se.gendut.klipp.engine
 private fun androidx.compose.foundation.layout.RowScope.PresetCard(label: String, on: Boolean, tag: String, onClick: () -> Unit, sample: @Composable () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     Column(
-        Modifier.weight(1f).clip(shape).background(if (on) K.PrimaryContainer else K.SurfaceHigh)
+        Modifier.weight(1f).clip(shape).background(if (on) K.Primary else K.SurfaceHigh)
             .border(if (on) 2.dp else 1.dp, if (on) K.Primary else K.OutlineVar, shape)
             .clickable(onClickLabel = label, onClick = onClick).padding(vertical = 10.dp).testTag(tag)
             .semantics { this.selected = on },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.height(40.dp).fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF5A6470)), contentAlignment = Alignment.Center) { sample() }
-        Text(label, color = if (on) K.PrimarySoft else K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+        Text(label, color = if (on) K.OnPrimary else K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp))
     }
 }
@@ -460,8 +459,8 @@ private fun FontName(name: String, selected: Boolean, onClick: () -> Unit) {
     val tf = remember(name) { androidx.compose.ui.text.font.FontFamily(Fonts.typeface(name)) }
     Box(
         Modifier.height(44.dp).clip(RoundedCornerShape(if (selected) 18.dp else 12.dp))
-            .background(if (selected) K.PrimaryContainer else K.SurfaceHigh).clickable(onClick = onClick)
+            .background(if (selected) K.Primary else K.SurfaceHigh).clickable(onClick = onClick)
             .padding(horizontal = 14.dp).testTag("font:$name"),
         contentAlignment = Alignment.Center,
-    ) { Text(Str.name(name), fontFamily = tf, fontSize = 17.sp, color = if (selected) K.PrimarySoft else K.OnSurface, maxLines = 1) }
+    ) { Text(Str.name(name), fontFamily = tf, fontSize = 17.sp, color = if (selected) K.OnPrimary else K.OnSurface, maxLines = 1) }
 }

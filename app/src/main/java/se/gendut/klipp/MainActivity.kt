@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
         se.gendut.klipp.engine.AudioRenders.init(applicationContext)
         se.gendut.klipp.engine.RenderCache.init(applicationContext)
         se.gendut.klipp.engine.Fonts.init(applicationContext)
+        Type.init(applicationContext)
         se.gendut.klipp.engine.WindowTracker.density = AppPrefs.trackDensity(applicationContext)
         se.gendut.klipp.engine.WindowTracker.followSize = AppPrefs.trackFollowSize(applicationContext)
         se.gendut.klipp.engine.WindowTracker.faces = AppPrefs.trackFaces(applicationContext)

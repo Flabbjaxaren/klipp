@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
@@ -135,7 +134,7 @@ internal fun AboutPage(nav: AboutNav) {
 @Composable
 private fun ColumnScope.AboutTop(nav: AboutNav) {
     val commit = BuildConfig.GIT_COMMIT
-    Text("Klipp ${BuildConfigShim.version}", color = K.OnSurface, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+    Text("Klipp ${BuildConfigShim.version}", color = K.OnSurface, fontSize = 22.sp, lineHeight = 28.sp, fontFamily = Type.Heavy,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("about:version"))
     SelectionContainer {
         Text(stringResource(R.string.about_build, BuildConfig.VERSION_CODE, commit.take(12) + if (commit.endsWith("-dirty")) "-dirty" else ""),

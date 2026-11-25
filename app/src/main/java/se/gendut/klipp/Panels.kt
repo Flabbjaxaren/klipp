@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -146,7 +145,7 @@ fun PanelTitle(text: String, trailing: @Composable () -> Unit = {}) {
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text, color = K.OnSurface, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(text, color = K.OnSurface, fontSize = 22.sp, lineHeight = 28.sp, fontFamily = Type.Heavy, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         trailing()
     }
 }
@@ -162,8 +161,8 @@ fun SpringChip(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    selectedColor: Color = K.PrimaryContainer,
-    selectedText: Color = K.PrimarySoft,
+    selectedColor: Color = K.Primary,
+    selectedText: Color = K.OnPrimary,
     tight: Boolean = false,
 ) {
     val haptics = rememberHaptics()
@@ -704,7 +703,7 @@ private fun ChannelStrip(name: String, i: Int, mix: AudioMix, scope: CoroutineSc
 private fun ToggleSquare(label: String, on: Boolean, width: Dp = 28.dp, onClick: () -> Unit) {
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
-    val bg by animateColorAsState(if (on) K.PrimaryContainer else K.SurfaceHigh, label = "t")
+    val bg by animateColorAsState(if (on) K.Primary else K.SurfaceHigh, label = "t")
     val radius by animateDpAsState(if (on) 14.dp else 8.dp, androidx.compose.animation.core.spring(0.45f, 600f), label = "tr")
     Box(
         Modifier.pressPop(src, 0.8f)
@@ -714,7 +713,7 @@ private fun ToggleSquare(label: String, on: Boolean, width: Dp = 28.dp, onClick:
                 onClick()
             },
         contentAlignment = Alignment.Center
-    ) { Text(label, color = if (on) K.PrimarySoft else K.OnSurface, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+    ) { Text(label, color = if (on) K.OnPrimary else K.OnSurface, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
 }
 
 @Composable
@@ -740,7 +739,7 @@ fun TextInput(
             value = field,
             onValueChange = { field = it; if (it.text != value) onChange(it.text) },
             singleLine = true,
-            textStyle = TextStyle(color = K.OnSurface, fontSize = 15.sp),
+            textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain),
             cursorBrush = SolidColor(K.Primary),
             keyboardOptions = if (number) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default,
             modifier = m.focusRequester(requester).onFocusChanged { focused = it.isFocused }

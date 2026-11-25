@@ -16,7 +16,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -114,7 +113,7 @@ private fun RenameTrackDialog(current: String, onDismiss: () -> Unit, onSave: (S
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.captiontracks_rename_title)) },
         text = {
-            BasicTextField(text, { text = it }, singleLine = true, textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp), cursorBrush = SolidColor(K.Primary),
+            BasicTextField(text, { text = it }, singleLine = true, textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain), cursorBrush = SolidColor(K.Primary),
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(K.SurfaceHighest).padding(14.dp).testTag("capTrackName"))
         },
         confirmButton = { FlatTextButton({ if (text.isNotBlank()) onSave(text.trim()) }, Modifier.testTag("capTrackNameSave")) { Text(stringResource(R.string.captiontracks_save)) } },
@@ -134,7 +133,7 @@ fun CaptionTrackVisible(backend: PropsBackend, t: CaptionTrackUi) {
             Text(stringResource(R.string.captiontracks_visible), color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text(stringResource(R.string.captiontracks_visible_hint), color = K.OnSurfaceVar, fontSize = 12.sp)
         }
-        Switch(t.enabled, { backend.setCaptionTrackVisible(t.id, it) }, colors = SwitchDefaults.colors(checkedThumbColor = K.PrimarySoft, checkedTrackColor = K.PrimaryContainer))
+        Switch(t.enabled, { backend.setCaptionTrackVisible(t.id, it) }, colors = SwitchDefaults.colors(checkedThumbColor = K.OnPrimary, checkedTrackColor = K.Primary))
     }
 }
 

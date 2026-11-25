@@ -33,7 +33,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -209,7 +208,7 @@ fun MediaSheet(
                     }
                 } else {
                     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.medialibrary_title), color = K.OnSurface, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                        Text(stringResource(R.string.medialibrary_title), color = K.OnSurface, fontSize = 28.sp, lineHeight = 36.sp, fontFamily = Type.Heavy, modifier = Modifier.weight(1f))
                         val newFolder = stringResource(R.string.medialibrary_new_folder)
                         val newFolderName = stringResource(R.string.medialibrary_new_folder_name)
                         RoundIcon(Ic.Plus, newFolder, modifier = Modifier.testTag("newBin")) {
@@ -309,11 +308,11 @@ fun MediaSheet(
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
                     .padding(20.dp)
             ) {
-                Text(a.title, color = K.OnSurface, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(a.title, color = K.OnSurface, fontSize = 22.sp, lineHeight = 28.sp, fontFamily = Type.Heavy)
                 Spacer(Modifier.height(14.dp))
                 androidx.compose.foundation.text.BasicTextField(
                     value = text, onValueChange = { text = it }, singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(color = K.OnSurface, fontSize = 16.sp),
+                    textStyle = androidx.compose.ui.text.TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(K.Primary),
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(K.Surface).padding(horizontal = 14.dp, vertical = 12.dp).testTag("nameField"),
                 )
@@ -434,8 +433,8 @@ private fun MediaCard(m: MediaInfo, uri: Uri?, used: Int, picked: Boolean, proRe
             )
             // used in the timeline
             else if (used > 0) Text(
-                stringResource(R.string.medialibrary_in_timeline), color = K.PrimarySoft, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).clip(RoundedCornerShape(6.dp)).background(K.PrimaryContainer).padding(horizontal = 6.dp, vertical = 2.dp)
+                stringResource(R.string.medialibrary_in_timeline), color = K.OnPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).clip(RoundedCornerShape(6.dp)).background(K.Primary).padding(horizontal = 6.dp, vertical = 2.dp)
             )
             if (picked) Box(
                 Modifier.align(Alignment.Center).size(30.dp).clip(RoundedCornerShape(15.dp)).background(K.Primary),
