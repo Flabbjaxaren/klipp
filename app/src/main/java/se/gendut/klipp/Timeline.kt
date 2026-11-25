@@ -239,7 +239,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
     val capPaint = remember {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.rgb(0xD8, 0xF5, 0xEC)
-            Type.plainTypeface(uiContext)?.let { typeface = it; runCatching { fontVariationSettings = "'wght' 500" } }
+            Type.plainTypeface(uiContext)?.let { typeface = it; runCatching { fontVariationSettings = Type.variation(500) } }
         }
     }
     /** The time in the playhead's head. */
@@ -371,7 +371,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
     var dragTip by remember { mutableStateOf<DragTip?>(null) }
     val tipPaint = remember {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            Type.plainTypeface(uiContext)?.let { typeface = it; runCatching { fontVariationSettings = "'wght' 700" } }
+            Type.plainTypeface(uiContext)?.let { typeface = it; runCatching { fontVariationSettings = Type.variation(700) } }
         }
     }
     /** The last tap on a volume keyframe (clip, media time, time) – a second one soon after deletes it. */
@@ -2162,9 +2162,28 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                             else -> { moveTo(x0, top); lineTo(x1, top + h); lineTo(x1, top); lineTo(x0, top + h); close() }
                         }
                     }
-                    drawRoundRect(K.Surface.copy(alpha = 0.8f), Offset(x0, top), Size(x1 - x0, h), CornerRadius(6.dp.toPx()))
-                    drawPath(shape, (if (sel) K.Mark else K.Mark).copy(alpha = if (sel) 0.75f else 0.55f))
-                    drawRoundRect(if (sel) K.Mark else K.Mark, Offset(x0, top), Size(x1 - x0, h), CornerRadius(6.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke((if (sel) 2.5f else 1.5f).dp.toPx()))
+                    if (tr.anchor == 0) {
+                        drawRoundRect(K.Surface.copy(alpha = 0.8f), Offset(x0, top), Size(x1 - x0, h), CornerRadius(6.dp.toPx()))
+                        drawPath(shape, K.Mark.copy(alpha = if (sel) 0.75f else 0.55f))
+                        drawRoundRect(K.Mark, Offset(x0, top), Size(x1 - x0, h), CornerRadius(6.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke((if (sel) 2.5f else 1.5f).dp.toPx()))
+                    } else {
+                        // a fade lies on its clip: the part of the picture that is not there yet (or no longer) is darkened
+                        // and a line follows the picture's strength – the clip under it stays in sight. Selected (or being
+                        // dragged): framed
+                        val fadeIn = tr.anchor == -1
+                        val dark = scratchPath2.apply {
+                            reset()
+                            if (fadeIn) { moveTo(x0, top); lineTo(x1, top); lineTo(x0, top + h) }
+                            else { moveTo(x0, top); lineTo(x1, top); lineTo(x1, top + h) }
+                            close()
+                        }
+                        drawPath(dark, K.Bg.copy(alpha = 0.66f))
+                        drawLine(
+                            K.Mark, if (fadeIn) Offset(x0, top + h) else Offset(x0, top), if (fadeIn) Offset(x1, top) else Offset(x1, top + h),
+                            2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        )
+                        if (sel) drawRoundRect(K.Mark, Offset(x0, top), Size(x1 - x0, h), CornerRadius(6.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(2.5.dp.toPx()))
+                    }
                     // draggable edges
                     val gw = 3.dp.toPx()
                     if (tr.anchor != -1) drawRoundRect(K.OnSurface.copy(alpha = 0.8f), Offset(x0 + 2.dp.toPx(), top + h * 0.3f), Size(gw, h * 0.4f), CornerRadius(gw / 2))
@@ -2192,8 +2211,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     if (x1 - x0 > fadeZonePx * 2 && top + 8.dp.toPx() > rulerPx) {
                         val r = 6.dp.toPx()
                         for (cxp in listOf(x0 + 18.dp.toPx(), x1 - 18.dp.toPx())) {
-                            drawCircle(K.Bg, r + 2.dp.toPx(), Offset(cxp, top + r + 6.dp.toPx()))
-                            drawCircle(K.Mark, r, Offset(cxp, top + r + 6.dp.toPx()))
+                            // on the clip's top edge (the clip is drawn 3 dp into its row), within the handles' touch area
+                            drawCircle(K.Bg, r + 2.dp.toPx(), Offset(cxp, top + 3.dp.toPx()))
+                            drawCircle(K.Mark, r, Offset(cxp, top + 3.dp.toPx()))
                         }
                     }
                 }
@@ -2351,11 +2371,24 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                 val headText = formatTc(state.playhead).substring(3, 8)
                 val hp = headPaint.apply { textSize = 11.sp.toPx(); color = K.OnMark.toArgb(); typeface = Type.monoTypeface ?: android.graphics.Typeface.MONOSPACE }
                 val hw = hp.measureText(headText) + 12.dp.toPx()
+                // (whole while its line is in view: at the lane's ends the chip stays inside and the line moves within it;
+                // it leaves with the line)
+                val hx = (px - hw / 2).let { x ->
+                    if (x < 0f) min(0f, px - 1.dp.toPx()) else if (x + hw > size.width) max(size.width - hw, px + 1.dp.toPx() - hw) else x
+                }
                 drawRoundRect(
-                    K.Mark, Offset(px - hw / 2, 4.dp.toPx()), Size(hw, 18.dp.toPx()),
+                    K.Mark, Offset(hx, 4.dp.toPx()), Size(hw, 18.dp.toPx()),
                     cornerRadius = CornerRadius(9.dp.toPx())
                 )
-                drawContext.canvas.nativeCanvas.drawText(headText, px - hw / 2 + 6.dp.toPx(), 13.dp.toPx() + hp.textSize * 0.36f, hp)
+                drawContext.canvas.nativeCanvas.drawText(headText, hx + 6.dp.toPx(), 13.dp.toPx() + hp.textSize * 0.36f, hp)
+                // a marker beside the playhead stays in sight: the chip is wider than the head it replaces, so a marker it
+                // would hide shows as its top edge along the chip's (clear of the digits; one right under the line is
+                // covered, as it always was)
+                for ((i, m) in state.markers.withIndex()) {
+                    val mx = m * pps - sx()
+                    if (mx < hx - 6.dp.toPx() || mx > hx + hw + 6.dp.toPx() || abs(mx - px) <= 7.dp.toPx()) continue
+                    drawRoundRect(if (i == 0) K.Teal else K.Pink, Offset(mx - 6.dp.toPx(), 2.dp.toPx()), Size(12.dp.toPx(), 4.dp.toPx()), CornerRadius(1.dp.toPx()))
+                }
                 val my = maxScrollY()
                 if (my > 1f) {
                     val viewH = size.height - rulerPx
@@ -2485,9 +2518,10 @@ private fun ClipView(
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip,
-            // (selected: the name starts after the trim bar and the fade handle)
-            modifier = Modifier.padding(start = if (selected) 24.dp else 4.dp, top = 4.dp, end = 4.dp)
-                .background(if (clip.kind == ClipKind.VIDEO) Color(0xC70F1012) else clip.kind.bg.copy(alpha = 0.85f), RoundedCornerShape(5.dp))
+            // (the text starts where it always did – 8 dp in, 14 past a selected clip's trim bar. Over a video clip's
+            // pictures it lies on a dark chip of its own; the other kinds are flat and need none)
+            modifier = Modifier.padding(start = if (selected) 10.dp else 4.dp, top = 4.dp, end = 4.dp)
+                .then(if (clip.kind == ClipKind.VIDEO) Modifier.background(Color(0xC70F1012), RoundedCornerShape(5.dp)) else Modifier)
                 .padding(horizontal = 4.dp)
         )
         if (level != null && (editLine || level.animated || abs(level.db) > 0.05f)) VolumeLine(clip, level, editLine, Modifier.fillMaxSize())
