@@ -701,6 +701,11 @@ class EditorState(initial: List<Clip> = initialClips()) {
         dockRow = DockRow.NONE
         if (keep) onModeChange?.invoke(on)
     }
+    /**
+     * Position mode is on (the magnetic timeline's Position tool, set by the app): edits in the timeline overwrite and
+     * leave gap clips – moves, trims and Delete – instead of rippling.
+     */
+    var positionMode by mutableStateOf(false)
     /** While a storyline clip is dragged or trimmed: its connected clips stay where they are (the pill over the timeline). */
     var keepConnected by mutableStateOf(false)
     /** What the magnetic timeline keeps with the project: disconnected clips and moved connection points. */

@@ -155,18 +155,29 @@ fun EditorState.magTrim(id: Long, inEdge: Boolean, delta: Float): Boolean {
     val c = clips.firstOrNull { it.id == id } ?: return false
     if (locked(c.track)) { onNotice?.invoke(Str.t(R.string.model_track_locked)); return false }
     val keep = keepConnected
-    return magEdit(Str.t(R.string.projectcontroller_undo_trim)) { it.trim(id, inEdge, delta, keep) }
+    val position = positionMode
+    return magEdit(Str.t(R.string.projectcontroller_undo_trim)) { if (position) it.positionTrim(id, inEdge, delta) else it.trim(id, inEdge, delta, keep) }
 }
 
-/** The gap clip starting at [start] made [delta] s longer (negative = shorter). */
-fun EditorState.magTrimGap(start: Float, delta: Float): Boolean {
+/**
+ * The gap clip starting at [start] made [delta] s longer (negative = shorter) at its end, or at its start ([inEdge]).
+ * Position mode: only longer, over what is next to it – nothing ripples.
+ */
+fun EditorState.magTrimGap(start: Float, delta: Float, inEdge: Boolean = false): Boolean {
     val keep = keepConnected
-    return magEdit(Str.t(R.string.magnetic_undo_gap)) { it.trimGap(start, delta, keep) }.also { selectedGap = null }
+    val position = positionMode
+    return magEdit(Str.t(R.string.magnetic_undo_gap)) { if (position) it.positionTrimGap(start, inEdge, delta) else it.trimGap(start, delta, keep) }
+        .also { selectedGap = null }
 }
 
-/** Delete the gap clip starting at [start] (what follows closes up; its connected clips go with it). */
-fun EditorState.magDeleteGap(start: Float): Boolean =
-    magEdit(Str.t(R.string.magnetic_undo_gap)) { it.delete(emptySet(), listOf(start)) }.also { selectedGap = null }
+/**
+ * Delete the gap clip starting at [start] (what follows closes up; its connected clips go with it). Not in Position
+ * mode, where nothing closes up: it says so.
+ */
+fun EditorState.magDeleteGap(start: Float): Boolean {
+    if (positionMode) { onNotice?.invoke(Str.t(R.string.magnetic_gap_position)); return false }
+    return magEdit(Str.t(R.string.magnetic_undo_gap)) { it.delete(emptySet(), listOf(start)) }.also { selectedGap = null }
+}
 
 /** Lift from storyline: the clip becomes a connected clip where it is, a gap clip takes its place. */
 fun EditorState.liftFromStoryline(id: Long): Boolean = magEdit(Str.t(R.string.magnetic_lift)) { it.liftFromStoryline(id) }

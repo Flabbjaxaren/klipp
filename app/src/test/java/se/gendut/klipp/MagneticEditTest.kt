@@ -126,6 +126,28 @@ class MagneticEditTest {
         assertEquals(2, st.undoCount)
     }
 
+    @Test fun positionModeTrimsOverwriteAndGapClipsStay() {
+        val st = state().also { it.positionMode = true }
+        var notice: String? = null
+        st.onNotice = { notice = it }
+        // shorter: a gap clip after B, nothing moves
+        assertTrue(st.magTrim(2, false, -2f))
+        assertEquals(15f, st.c(3).start, 1e-4f); assertEquals(3f, st.c(2).length, 1e-4f)
+        assertEquals(listOf(MGap(13f, 15f)), st.mag().gaps())
+        // a gap clip is not deleted in Position mode – it says why
+        assertFalse(st.magDeleteGap(13f))
+        assertTrue(notice!!.isNotBlank())
+        assertEquals(listOf(MGap(13f, 15f)), st.mag().gaps())
+        // the gap clip longer at its end (13–18): into C, which stays where the rest of it was
+        assertTrue(st.magTrimGap(13f, 3f))
+        assertEquals(18f, st.c(3).start, 1e-4f); assertEquals(7f, st.c(3).length, 1e-4f)
+        assertEquals(2, st.undoCount)
+        // off again: a trim ripples as before
+        st.positionMode = false
+        assertTrue(st.magTrim(1, false, -1f))
+        assertEquals(9f, st.c(2).start, 1e-4f)
+    }
+
     @Test fun liftAndOverwriteToPrimary() {
         val st = state()
         assertTrue(st.liftFromStoryline(2))

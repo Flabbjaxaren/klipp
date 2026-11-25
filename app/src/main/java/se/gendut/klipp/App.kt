@@ -243,6 +243,8 @@ private fun KlippAppContent(
     val density = LocalDensity.current
     val page = ui.page
     var tool by remember { mutableStateOf(Tool.SELECT) }
+    // (the editor's edits read it: Position mode overwrites and leaves gap clips)
+    LaunchedEffect(tool, state.magnetic) { state.positionMode = state.magnetic && tool == Tool.POSITION }
     var fingers by remember { mutableIntStateOf(0) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val playback = remember(controller) { controller?.let { se.gendut.klipp.engine.ProgramPlayback(context) } }

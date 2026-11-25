@@ -955,7 +955,7 @@ private fun ClipDock(state: EditorState) {
             val items = buildList {
                 // (the magnetic timeline closes up – Replace with gap is behind More)
                 add(DockItem(Ic.Delete, stringResource(R.string.app_delete), "ctx:delete", tint = K.Error, strong = true,
-                    desc = stringResource(if (state.magnetic) R.string.magnetic_ripple_delete else R.string.app_delete_leave_gap)) { state.selected?.let { state.requestRemove(it, state.magnetic) } })
+                    desc = stringResource(if (state.magnetic && !state.positionMode) R.string.magnetic_ripple_delete else R.string.app_delete_leave_gap)) { state.selected?.let { state.requestRemove(it, state.magnetic && !state.positionMode) } })
                 val split = DockItem(Ic.Split, stringResource(R.string.app_split), "ctx:split") { state.selected?.let { state.split(it, state.playhead) } }
                 // simple mode: the everyday actions of each kind, in the same order; what was made in advanced mode last
                 if (simple) when {

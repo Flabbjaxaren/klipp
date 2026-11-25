@@ -368,6 +368,29 @@ class MagTimeline(
             delta.coerceIn(-(c.len - EPS), hi - c.end)
         }
 
+    /**
+     * Position mode: storyline clip [id]'s edge trimmed by [delta] (as [trim]: in edge positive = cut off, out edge
+     * positive = longer) without rippling – nothing else moves. Shorter leaves a gap clip beside it; longer overwrites
+     * what is next to it (cut off or removed; the connected clips of what is removed stay where they are). A clip that
+     * is not a storyline clip is trimmed as by [trim].
+     */
+    fun positionTrim(id: Long, inEdge: Boolean, delta: Float): MPlan? {
+        if (abs(delta) < EPS) return null
+        val w = Work()
+        val e = w.elOf(id)
+        if (e == null || e.lead!!.id != id) return trim(id, inEdge, delta)
+        return if (w.positionTrim(e, inEdge, delta)) w.finish() else null
+    }
+
+    /** Position mode: the gap clip starting at [gapStart] made longer at an edge ([inEdge]: its start) over what is next to it. */
+    fun positionTrimGap(gapStart: Float, inEdge: Boolean, delta: Float): MPlan? {
+        val w = Work()
+        val g = w.els.firstOrNull { it.isGap && abs(it.start - gapStart) < EPS } ?: return null
+        // (a gap clip made shorter leaves a gap clip: nothing changes)
+        if (delta <= EPS) return null
+        return if (w.positionTrim(g, inEdge, if (inEdge) -delta else delta)) w.finish() else null
+    }
+
     /** The gap clip starting at [gapStart] made [delta] s longer (negative = shorter): what follows ripples. */
     fun trimGap(gapStart: Float, delta: Float, keep: Boolean = false): MPlan? {
         val w = Work()
@@ -680,6 +703,61 @@ class MagTimeline(
             }
             if (idx > els.size) idx = els.size
             els.add(idx, el)
+        }
+
+        /**
+         * Position mode: element [e]'s edge moved by [delta] (in edge positive = cut off, out edge positive = longer)
+         * without moving anything else: shorter leaves a gap element beside it, longer eats into its neighbours.
+         */
+        fun positionTrim(e: El, inEdge: Boolean, delta: Float): Boolean {
+            layout()
+            val i = els.indexOf(e)
+            if (inEdge) {
+                if (delta > 0f) {
+                    // the start cut off: the rest stays where it is, a gap clip before it
+                    val d = delta.coerceAtMost(e.len - EPS)
+                    trimHead(e, d)
+                    els.add(i, El(null, d))
+                } else {
+                    // the start made earlier: over the end of what is before it (not before the storyline's start)
+                    val x = (-delta).coerceAtMost(e.start)
+                    if (x < EPS) return false
+                    var left = x
+                    var j = i - 1
+                    while (left > EPS && j >= 0) {
+                        val p = els[j]
+                        if (p.len <= left + EPS) { left -= p.len; dropCovered(p) } else { trimTail(p, p.len - left); left = 0f }
+                        j--
+                    }
+                    e.len += x
+                    e.shift -= x
+                    for (m in e.members) m.clip = m.clip.copy(head = m.clip.head - x, len = m.clip.len + x)
+                }
+            } else {
+                if (delta < 0f) {
+                    // the end cut off: a gap clip after it
+                    val d = (-delta).coerceAtMost(e.len - EPS)
+                    if (e.lead != null) trimTail(e, e.len - d) else e.len -= d
+                    els.add(i + 1, El(null, d))
+                } else {
+                    // the end made later: over the start of what follows (past the storyline's end it just grows)
+                    var left = delta
+                    while (left > EPS && els.indexOf(e) + 1 < els.size) {
+                        val n = els[els.indexOf(e) + 1]
+                        if (n.len <= left + EPS) { left -= n.len; dropCovered(n) } else { trimHead(n, left); left = 0f }
+                    }
+                    e.len += delta
+                    for (m in e.members) m.clip = m.clip.copy(len = m.clip.len + delta)
+                }
+            }
+            return true
+        }
+
+        /** Element [e] fully covered: its clips go, its connected clips stay where they are. */
+        private fun dropCovered(e: El) {
+            els.remove(e)
+            for (u in units) if (u.anchor === e) u.keepInPlace = true
+            for (m in e.members) removed += m.clip.id
         }
 
         /** Keep the first [len] s of element [e]. */

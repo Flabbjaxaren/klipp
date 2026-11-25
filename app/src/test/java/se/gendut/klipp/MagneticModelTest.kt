@@ -322,6 +322,63 @@ class MagneticModelTest {
 
     // ------------------------------------------------------------------ position mode
 
+    // ------------------------------------------------------------------ Position mode: trims overwrite, nothing ripples
+
+    @Test fun positionTrimShorterEndLeavesAGap() {
+        val p = base().positionTrim(2, false, -2f)!!
+        near(10f, p.start(2)); near(3f, p.at(2).len); near(3f, p.at(102).len)
+        // C, its sound and everything hanging on it stay where they are
+        near(15f, p.start(3)); near(12f, p.start(10)); near(2f, p.start(11))
+        assertEquals(listOf(MGap(13f, 15f)), MagTimeline(p.clips).gaps())
+    }
+
+    @Test fun positionTrimLongerEndOverwritesTheNextClip() {
+        val p = base().positionTrim(2, false, 3f)!!
+        near(8f, p.at(2).len)
+        // C loses its first 3 s and stays where the rest of it was
+        near(18f, p.start(3)); near(7f, p.at(3).len); near(3f, p.at(3).head)
+        near(18f, p.start(103)); near(7f, p.at(103).len)
+        assertTrue(MagTimeline(p.clips).gaps().isEmpty())
+        near(25f, MagTimeline(p.clips).storyEnd)
+    }
+
+    @Test fun positionTrimLongerEndOverAWholeClipRemovesIt() {
+        val p = base().positionTrim(1, false, 6f)!!
+        assertNull(p.clip(2)); assertNull(p.clip(102)); assertTrue(2L in p.removed)
+        // its title stays where it was (now on A); C lost 1 s of its head
+        near(12f, p.start(10)); near(16f, p.start(3)); near(9f, p.at(3).len)
+    }
+
+    @Test fun positionTrimShorterStartLeavesAGapAndKeepsThePicture() {
+        val p = base().positionTrim(2, true, 1f)!!
+        near(11f, p.start(2)); near(4f, p.at(2).len); near(1f, p.at(2).head)
+        // the title keeps its frame, C does not move
+        near(12f, p.start(10)); near(15f, p.start(3))
+        assertEquals(listOf(MGap(10f, 11f)), MagTimeline(p.clips).gaps())
+    }
+
+    @Test fun positionTrimLongerStartOverwritesTheClipBefore() {
+        val p = base().positionTrim(2, true, -2f)!!
+        near(8f, p.start(2)); near(7f, p.at(2).len); near(-2f, p.at(2).head)
+        near(8f, p.at(1).len); near(8f, p.at(101).len)
+        // nothing moves: the title, C and R stay
+        near(12f, p.start(10)); near(15f, p.start(3)); near(2f, p.start(11))
+        // not before the storyline's start
+        near(0f, base().positionTrim(1, true, -3f)?.start(1) ?: 0f)
+    }
+
+    @Test fun positionTrimOfAConnectedClipIsAnOrdinaryTrim() {
+        assertEquals(base().trim(11, false, -1f)?.clips, base().positionTrim(11, false, -1f)?.clips)
+    }
+
+    @Test fun positionTrimGapOverwritesOnlyWhenLonger() {
+        val t = base(extra = emptyList()).let { MagTimeline(it.replaceWithGap(setOf(2L))!!.clips) }
+        assertNull("a shorter gap clip changes nothing", t.positionTrimGap(10f, false, -1f))
+        val p = t.positionTrimGap(10f, false, 2f)!!
+        near(17f, p.start(3)); near(8f, p.at(3).len)
+        assertEquals(listOf(MGap(10f, 17f)), MagTimeline(p.clips).gaps())
+    }
+
     @Test fun positionMoveOverwritesAndLeavesAGap() {
         val p = base().positionMove(2, 20f)!!
         near(20f, p.start(2)); near(20f, p.start(102))

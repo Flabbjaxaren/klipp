@@ -28,4 +28,5 @@
     <string name="magnetic_ripple_delete">Delete (the clips after it close up)</string>
     <string name="magnetic_storyline_short">Storyline</string>
     <string name="magnetic_storyline_badge">Storyline – the magnetic timeline is on</string>
+    <string name="magnetic_gap_position">Turn off Position mode to delete gap clips</string>
 </resources>

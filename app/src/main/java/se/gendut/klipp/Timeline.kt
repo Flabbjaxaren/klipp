@@ -1094,7 +1094,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                             val g = hit.gap
                             var moved = false
                             var lastD = 0f
-                            magRepreview[0] = { magPreview(magNow?.trimGap(g.start, lastD, state.keepConnected), emptySet()) }
+                            magRepreview[0] = { magPreview(if (state.positionMode) magNow?.positionTrimGap(g.start, hit.left, lastD) else magNow?.trimGap(g.start, lastD, state.keepConnected), emptySet()) }
                             while (true) {
                                 val ev = awaitPointerEvent()
                                 val p = ev.changes.filter { it.pressed }
@@ -1119,7 +1119,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                             magRepreview[0] = null
                             if (moved && abs(lastD) * pps > 0.5f) {
                                 haptics.confirm()
-                                if (!state.magTrimGap(g.start, snapFrame(lastD))) magPreview(null, emptySet()) else magSettleLater()
+                                if (!state.magTrimGap(g.start, snapFrame(lastD), inEdge = hit.left)) magPreview(null, emptySet()) else magSettleLater()
                             } else magPreview(null, emptySet())
                             state.keepConnected = false
                             return@awaitEachGesture
@@ -1138,7 +1138,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                         val mag0 = magNow
                         val magLead = mag0 != null && orig != null && mag0.leadOf(orig.id) == orig.id
                         val magStory = mag0 != null && orig != null && mag0.isPrimary(orig.id)
-                        val rippleTrim = if (mag0 != null) magLead else tool == Tool.RIPPLE
+                        // (Position mode: a storyline clip's trim overwrites its neighbour or leaves a gap clip – nothing ripples)
+                        val positionTrim = mag0 != null && magLead && tool == Tool.POSITION
+                        val rippleTrim = if (mag0 != null) magLead && !positionTrim else tool == Tool.RIPPLE
                         val partners: List<Pair<Clip, ClipAnim>> = if (groupDrag) {
                             state.clips.filter { it.id in state.multi && it.id != orig.id }.mapNotNull { pc -> anims[pc.id]?.let { pc to it } }
                         } else orig?.let { o -> state.partnersOf(o).mapNotNull { pc -> anims[pc.id]?.let { pc to it } } }.orEmpty()
@@ -1520,7 +1522,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                 }
                                 hit is Hit.TrimL && dragId == orig?.id && orig != null && a != null -> {
                                     var lo = max(0f, orig.start - orig.srcIn / orig.speed)
-                                    if (!rippleTrim) {
+                                    if (!rippleTrim && !positionTrim) {
                                         val prevEnd = state.clips.filter { it.track == orig.track && it.id != orig.id && it.end <= orig.start + 0.001f }.maxOfOrNull { it.end }
                                         if (prevEnd != null) lo = max(lo, prevEnd)
                                     }
@@ -1553,13 +1555,13 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     if (mag0 != null) {
                                         val cut = s - orig.start
                                         val follow = setOf(orig.id) + partners.map { it.first.id }
-                                        magRepreview[0] = { magPreview(magNow?.trim(orig.id, true, cut, state.keepConnected), follow) }
+                                        magRepreview[0] = { magPreview(if (positionTrim) magNow?.positionTrim(orig.id, true, cut) else magNow?.trim(orig.id, true, cut, state.keepConnected), follow) }
                                         magRepreview[0]?.invoke()
                                     }
                                 }
                                 hit is Hit.TrimR && dragId == orig?.id && orig != null && a != null -> {
                                     var hi = orig.start + (orig.srcLen - orig.srcIn) / orig.speed
-                                    if (!rippleTrim) {
+                                    if (!rippleTrim && !positionTrim) {
                                         val nextStart = state.clips.filter { it.track == orig.track && it.id != orig.id && it.start >= orig.end - 0.001f }.minOfOrNull { it.start }
                                         if (nextStart != null) hi = min(hi, nextStart)
                                     }
@@ -1581,7 +1583,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     if (mag0 != null) {
                                         val dl = e - orig.end
                                         val follow = setOf(orig.id) + partners.map { it.first.id }
-                                        magRepreview[0] = { magPreview(magNow?.trim(orig.id, false, dl, state.keepConnected), follow) }
+                                        magRepreview[0] = { magPreview(if (positionTrim) magNow?.positionTrim(orig.id, false, dl) else magNow?.trim(orig.id, false, dl, state.keepConnected), follow) }
                                         magRepreview[0]?.invoke()
                                     }
                                 }
