@@ -235,9 +235,10 @@ fun LivePreview(
     val t = state.playhead.toDouble()
     val w = q.width.coerceAtLeast(2)
     val h = q.height.coerceAtLeast(2)
+    val filmEnd = q.video.flatMap { it.clips }.maxOfOrNull { it.end } ?: 0.0
     // V1 at the bottom; clips covering the playhead (the selected clip is shown even if the playhead is outside it)
     val layers = q.video.filter { it.enabled }.mapNotNull { tr ->
-        tr.clips.firstOrNull { t >= it.start - 5e-4 && t < it.end - 5e-4 } ?: tr.clips.firstOrNull { t >= it.start - 5e-4 && t < it.end + 5e-4 } ?: live?.let { l -> tr.clips.firstOrNull { it.id == l.id } }
+        previewClipAt(tr.clips, t, filmEnd) ?: live?.let { l -> tr.clips.firstOrNull { it.id == l.id } }
     }.map { c -> c.at(t).copy(kf = emptyMap()).let { if (live != null && it.id == live.id) it.withLive(live) else it } }
     // latest frame per clip, with its own source time – shown until the next one is decoded (never black in between)
     val frames = remember { mutableStateMapOf<Long, Pair<Double, ImageBitmap>>() }
@@ -565,3 +566,13 @@ internal object LayerAlpha {
         return android.graphics.Bitmap.createBitmap(px, aw, ah, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
     }
 }
+
+/**
+ * The clip of a track the preview shows at [t]: the one covering it (a frame's float time a hair early still counts).
+ * On a clip's very end it counts only at the film's end ([filmEnd]), where the player stands on the last frame – on a
+ * clip ending anywhere else that frame is the next picture's: a clip on an upper track lay over the clip under it for
+ * the frame after its end (and a title over the next clip's picture).
+ */
+internal fun previewClipAt(clips: List<se.gendut.klipp.engine.ClipSnap>, t: Double, filmEnd: Double): se.gendut.klipp.engine.ClipSnap? =
+    clips.firstOrNull { t >= it.start - 5e-4 && t < it.end - 5e-4 }
+        ?: clips.firstOrNull { t >= it.start - 5e-4 && t < it.end + 5e-4 && t >= filmEnd - 5e-4 }
