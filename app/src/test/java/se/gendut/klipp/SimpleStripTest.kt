@@ -520,7 +520,7 @@ class SimpleStripTest {
         rule.waitForIdle()
     }
 
-    /** With the centred line the strip's drag snaps too: the playhead catches the cut at 8 s while the finger is still down. */
+    /** With the centred line the strip's drag snaps too: drawn to the cut at 8 s while the finger is down, on it when let go. */
     @Test fun theCentredStripSnapsToACutWhileDragged() {
         val st = simple().apply { centerPlayhead = true }
         rule.setContent { KlippTheme { SimpleStrip(st) } }
@@ -539,11 +539,11 @@ class SimpleStripTest {
             repeat(20) { advanceEventTime(40); moveTo(Offset(x0 - 100f - left * (it + 1) / 20, y)) }
         }
         rule.waitForIdle()
-        assertEquals("caught by the cut while held", 8f, st.playhead, 0.0001f)
+        assertEquals("drawn to the cut while held", 8f, st.playhead, 0.005f)
         rule.onRoot().performTouchInput { advanceEventTime(400); up() }
         rule.mainClock.advanceTimeBy(1000)
         rule.waitForIdle()
-        assertEquals("and stays there", 8f, st.playhead, 0.0001f)
+        assertEquals("let go: on it", 8f, st.playhead, 0.0001f)
     }
 
     /**
@@ -570,7 +570,9 @@ class SimpleStripTest {
         }
         rule.onRoot().performTouchInput { up() }
         rule.waitForIdle()
-        assertTrue("held on the cut: ${seen.count { it == 8f }}", seen.count { it == 8f } >= 3)
+        // all but still on the cut for a while (within a hundredth of a second), easing on and off it
+        assertTrue("drawn to the cut: ${seen.count { abs(it - 8f) < 0.01f }}", seen.count { abs(it - 8f) < 0.01f } >= 3)
+        assertTrue("always forward", seen.dropWhile { it < 1f }.zipWithNext().all { (a, b) -> b >= a - 1e-4f })
         // (once the drag has begun: the playhead comes under the finger then)
         val most = seen.dropWhile { it < 1f }.drop(1).zipWithNext { a, b -> abs(b - a) }.maxOrNull() ?: 0f
         assertTrue("no jump: the largest step was ${most * pps} px for 2 px", most * pps <= 4.5f)

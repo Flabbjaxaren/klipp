@@ -302,16 +302,17 @@ internal fun scrubSnap(state: EditorState, total: Float, t: Float, within: Float
     scrubStops(state, total).minByOrNull { abs(it - t) }?.takeIf { abs(it - t) < within }
 
 /**
- * The scrubbed playhead at [t] with the stops as detents: within half of [within] of a stop it holds on it, over the
- * other half it catches up with the finger – no jump anywhere (a playhead let go of a stop only when the finger is
- * [within] past it jumped back by that much, and with the centred line the whole strip did). Returns the time and
- * the stop it holds on (null = none).
+ * The scrubbed playhead at [t] with the stops as soft detents: drawn towards a stop within [within] of it – slowing as
+ * it comes, all but still on it, then easing away – with no corner anywhere (a smoothstep: the playhead's speed goes
+ * smoothly from the finger's to nothing and back; holding it on the stop and then letting it catch up was a jerk, a
+ * plain snap a jump). Returns the time and the stop it is caught by (null = none): close enough for the click.
  */
 internal fun scrubDetent(state: EditorState, total: Float, t: Float, within: Float): Pair<Float, Float?> {
     val stop = scrubSnap(state, total, t, within) ?: return t to null
     val d = t - stop
-    val core = within / 2f
-    return if (abs(d) <= core) stop to stop else (stop + kotlin.math.sign(d) * (abs(d) - core) * within / (within - core)) to null
+    val u = abs(d) / within
+    val k = u * u * (3f - 2f * u)
+    return (stop + d * k) to (if (u < 0.25f) stop else null)
 }
 
 /** The strip: the storyline's clips with their frames, the playhead, selection and the selected clip's trim handles. */
@@ -432,34 +433,8 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                 }
             }
             if (centered) {
-                // scrolling the strip is scrubbing: the time under the line is the playhead
-                LaunchedEffect(pps) {
-                    var last = Float.NaN
-                    snapshotFlow { scroll.value }.collect { v ->
-                        if (scroll.isScrollInProgress && !state.playing && !trimming) {
-                            val t = (v / pps).coerceIn(0f, total)
-                            // a click where the playhead passes a cut (and the film's start and end), as the advanced
-                            // timeline's snaps give one
-                            if (!last.isNaN() && t != last) {
-                                val lo = minOf(last, t); val hi = maxOf(last, t)
-                                if (scrubStops(state, total).any { it > lo && it <= hi || (it == 0f && t == 0f && last > 0f) }) haptics.press()
-                            }
-                            last = t
-                            state.playhead = t
-                        } else last = Float.NaN
-                    }
-                }
-                // let go near a cut (or the film's start or end): the strip settles on it – the playhead snaps there,
-                // as it does when dragged along the clips without the centred line
-                LaunchedEffect(pps) {
-                    val within = with(density) { 12.dp.toPx() } / pps
-                    snapshotFlow { scroll.isScrollInProgress }.collect { busy ->
-                        if (busy || state.playing || trimming) return@collect
-                        val stop = scrubSnap(state, total, scroll.value / pps, within) ?: return@collect
-                        val to = (stop * pps).roundToInt()
-                        if (to != scroll.value) { haptics.press(); scroll.animateScrollTo(to) }
-                    }
-                }
+                // (the finger's drag moves the strip itself – see the strip's gestures: the strip's own scrolling is off
+                // here, so nothing else turns its place into the playhead, rounded to a pixel, or snaps it when it stops)
                 // and the playhead set elsewhere (playing, a tap, Start / End) brings the strip along
                 LaunchedEffect(pps) {
                     snapshotFlow { state.playhead }.collect { p -> if (!scroll.isScrollInProgress && !centreBusy[0]) scroll.scrollTo((p * pps).roundToInt()) }
@@ -626,7 +601,8 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                     }
                 }
                 val stop = scrubSnap(state, total, at / pps, within) ?: return
-                if (abs(stop * pps - at) < 0.5f) return
+                // (already there to the pixel: only the time is set on it)
+                if (abs(stop * pps - at) < 0.5f) { state.playhead = stop; return }
                 haptics.press()
                 androidx.compose.animation.core.animate(at, stop * pps, animationSpec = androidx.compose.animation.core.spring(1f, 600f)) { x, _ -> centreAt(x, 0f) }
                 state.playhead = stop
@@ -644,7 +620,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                 if (scrubX == null) return@LaunchedEffect
                 val edge = with(density) { 48.dp.toPx() }
                 val most = with(density) { 16.dp.toPx() }
-                val within = with(density) { 12.dp.toPx() } / pps
+                val within = with(density) { SNAP_REACH.toPx() } / pps
                 while (true) {
                     val fx = scrubX ?: break
                     val step = when {
@@ -731,7 +707,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                         // and settles on a cut near where it stops
                         .pointerInput(pps, centered, total) {
                             if (!centered) return@pointerInput
-                            val within = 12.dp.toPx() / pps
+                            val within = SNAP_REACH.toPx() / pps
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 flingJob[0]?.cancel()
@@ -754,26 +730,39 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                                 to(wx(drag.position), drag.uptimeMillis)
                                 val ended = try { horizontalDrag(drag.id) { ch -> ch.consume(); to(wx(ch.position), ch.uptimeMillis) } } catch (e: kotlinx.coroutines.CancellationException) { centreBusy[0] = false; throw e }
                                 val v = if (ended) -vt.calculateVelocity().x else 0f
-                                flingJob[0] = stripScope.launch { try { flingFrom(raw, v, within) } finally { centreBusy[0] = false } }
+                                // (from where the strip is shown – near a cut that isn't the finger's place)
+                                val shownPx = scroll.value.toFloat()
+                                flingJob[0] = stripScope.launch { try { flingFrom(shownPx, v, within) } finally { centreBusy[0] = false } }
                             }
                         }
                         .pointerInput(pps, sidePx, mainTopPx, centered, total) {
                             if (centered) return@pointerInput
                             val bottom = mainTopPx + MAIN_H.toPx()
-                            val within = 12.dp.toPx() / pps
+                            val within = SNAP_REACH.toPx() / pps
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
+                                // (a settle still going on stops where it is: the new touch takes over)
+                                flingJob[0]?.cancel()
                                 if (down.position.y >= bottom) return@awaitEachGesture
                                 val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { ch, _ -> ch.consume() } ?: return@awaitEachGesture
                                 state.playing = false
+                                var lastRaw = state.playhead
                                 fun at(x: Float) {
                                     scrubX = x - scroll.value
-                                    scrubTo(((x - sidePx) / pps).coerceIn(0f, total), within)
+                                    lastRaw = ((x - sidePx) / pps).coerceIn(0f, total)
+                                    scrubTo(lastRaw, within)
                                 }
-                                try {
+                                val ended = try {
                                     at(drag.position.x)
                                     horizontalDrag(drag.id) { ch -> ch.consume(); at(ch.position.x) }
                                 } finally { scrubX = null }
+                                // let go near a cut: the playhead settles on it, the last pixels gliding (as the centred
+                                // strip does) – a cut made at the playhead then falls on it
+                                val stop = if (ended) scrubSnap(state, total, lastRaw, within) else null
+                                if (stop != null && stop != state.playhead) flingJob[0] = stripScope.launch {
+                                    androidx.compose.animation.core.animate(state.playhead, stop, animationSpec = androidx.compose.animation.core.spring(1f, 600f)) { v, _ -> state.playhead = v }
+                                    state.playhead = stop
+                                }
                             }
                         }
                         .testTag("simpleStrip:track")
@@ -1526,3 +1515,6 @@ private fun AdvancedOnly(text: String, onOpen: () -> Unit) {
         Spacer(Modifier.height(4.dp))
     }
 }
+
+/** How far from a cut (or the film's start or end) the scrubbed playhead is drawn to it. */
+private val SNAP_REACH = 16.dp
