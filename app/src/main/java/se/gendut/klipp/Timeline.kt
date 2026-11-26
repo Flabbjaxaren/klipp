@@ -2534,7 +2534,8 @@ private fun ClipView(
                 // disabled clip: the grayscale is drawn in its own layer (saturation is removed only from the clip)
                 compositingStrategy = if (clip.enabled) androidx.compose.ui.graphics.CompositingStrategy.Auto else androidx.compose.ui.graphics.CompositingStrategy.Offscreen
             }
-            .testTag("clip:${clip.id}")
+            // (for tests; a clip turned off or labelled has its own tag below)
+            .then(if (clip.enabled && clip.label == null) Modifier.testTag("clip:${clip.id}") else Modifier)
             // selected: the accent, drawn inside the clip – the clip's own edge is exactly where it ends
             .then(if (selected) Modifier.border(3.dp, K.Primary, shape) else Modifier)
             .then(if (clip.enabled) Modifier else Modifier.testTag("clipOff:${clip.id}").drawWithContent {
