@@ -135,7 +135,8 @@ fun MediaSheet(
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
             Column(
-                Modifier.fillMaxWidth().fillMaxHeight(0.72f)
+                // (pulled down it closes, as a tap beside it)
+                Modifier.fillMaxWidth().fillMaxHeight(0.72f).pullDownToClose { haptics.tick(); onClose() }
                     .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(K.Surface)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
                     .padding(top = 10.dp)

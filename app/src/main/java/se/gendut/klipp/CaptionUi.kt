@@ -100,7 +100,8 @@ fun CaptionInspector(state: EditorState) {
     val c = state.selectedCaption?.let { id -> state.captions.firstOrNull { it.id == id } }
     // the caption's track: named in the header and in the style's scope (the style is the track's)
     val trackName = c?.let { cc -> backend.captionTracks.firstOrNull { it.id == cc.track }?.name } ?: stringResource(R.string.captionui_track_unnamed)
-    Column(Modifier.fillMaxSize().background(K.Bg).testTag("captionInspector")) {
+    // (pulled down it closes, as Done)
+    Column(Modifier.fillMaxSize().pullDownToClose { haptics.tick(); state.editingCaption = false }.background(K.Bg).testTag("captionInspector")) {
         // the header (with Done) stays in place; what is under it scrolls
         // (the track in the header only when there are several – which one the caption is on matters then)
         SheetHeader(if (c != null && backend.captionTracks.size > 1) stringResource(R.string.captionui_caption_on_track, trackName) else stringResource(R.string.captionui_caption)) { haptics.tick(); state.editingCaption = false }

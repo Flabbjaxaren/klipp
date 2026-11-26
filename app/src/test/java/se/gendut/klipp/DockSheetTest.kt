@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -74,5 +75,38 @@ class DockSheetTest {
         // past a state (the resisted overshoot): back to it
         assertEquals(DOCK_LOW, dockRestingPlace(0.41f, 0f), 0f)
         assertEquals(DOCK_HIGH, dockRestingPlace(0.92f, 0f), 0f)
+    }
+
+    @Test fun pulledDownPastItsSmallerStateItCloses() {
+        // just under the smaller state: back to it; further: it closes
+        assertFalse(dockCloses(DOCK_LOW - 0.02f, 0f))
+        assertTrue(dockCloses(DOCK_LOW - DOCK_CLOSE_PULL - 0.01f, 0f))
+        // a fling down from the lower half closes it, from high up it only lowers it
+        assertTrue(dockCloses(DOCK_LOW + 0.05f, -2f))
+        assertFalse(dockCloses(DOCK_HIGH - 0.02f, -2f))
+        assertFalse(dockCloses(DOCK_LOW, 0f))
+    }
+
+    @Test fun aLongPullDownClosesItWithoutDone() {
+        var dismissed = 0
+        rule.setContent {
+            KlippTheme {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().background(K.Bg).testTag("editor"))
+                    DockSheet("sheet", { dismissed++ }) { _ -> Box(Modifier.fillMaxWidth().height(100.dp).testTag("inside")) }
+                }
+            }
+        }
+        rule.waitForIdle()
+        // from the sheet's top, slowly down to near the bottom of the screen
+        rule.onNodeWithTag("sheet").performTouchInput {
+            val from = Offset(width / 2f, 40f)
+            down(from)
+            for (i in 1..30) moveTo(Offset(from.x, from.y + height * 0.85f * i / 30))
+            up()
+        }
+        rule.mainClock.advanceTimeBy(2000)
+        rule.waitForIdle()
+        assertEquals(1, dismissed)
     }
 }
