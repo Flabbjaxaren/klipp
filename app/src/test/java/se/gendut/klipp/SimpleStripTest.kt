@@ -640,6 +640,97 @@ class SimpleStripTest {
         rule.waitForIdle()
     }
 
+    /**
+     * A pinch zooms about the playhead: it stays where it is on the screen through every step – the strip doesn't slide
+     * sideways (its place was put right a frame after the zoom, and the fingers' own drift moved it).
+     */
+    @Test fun aPinchKeepsThePlayheadWhereItIs() {
+        val st = simple().apply { playhead = 3f }
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        fun lineX() = rule.onNodeWithTag("simplePlayhead").fetchSemanticsNode().positionInRoot.x
+        fun clipW() = rule.onNodeWithTag("simpleClip:2").fetchSemanticsNode().size.width
+        val x0 = lineX()
+        val w0 = clipW()
+        val seen = ArrayList<Float>()
+        // two fingers moving apart – and both drifting to the right as they do
+        rule.onNodeWithTag("simpleStrip:zoomable").performTouchInput {
+            down(0, center - Offset(60f, 0f)); down(1, center + Offset(60f, 0f))
+        }
+        for (i in 1..12) {
+            rule.onNodeWithTag("simpleStrip:zoomable").performTouchInput {
+                advanceEventTime(16)
+                updatePointerTo(0, center - Offset(60f + 12f * i, 0f) + Offset(6f * i, 0f))
+                updatePointerTo(1, center + Offset(60f + 12f * i, 0f) + Offset(6f * i, 0f))
+                move()
+            }
+            rule.waitForIdle()
+            seen += lineX()
+        }
+        rule.onNodeWithTag("simpleStrip:zoomable").performTouchInput { up(0); up(1) }
+        rule.waitForIdle()
+        assertTrue("zoomed: $w0 → ${clipW()}", clipW() > w0 * 1.5f)
+        assertTrue("the playhead stayed at $x0 through the pinch: $seen", seen.all { abs(it - x0) <= 1.5f })
+        assertEquals("the playhead's time too", 3f, st.playhead, 0.0001f)
+    }
+
+    /** With the centred line a pinch leaves the film's place under the line: the same time, the line in the middle. */
+    @Test fun aPinchUnderTheCentredLineKeepsTheTime() {
+        val st = simple().apply { centerPlayhead = true; playhead = 10f }
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        fun under(): Float { // the film's time under the middle of the strip, read from clip 2 (8–13 s)
+            val c = rule.onNodeWithTag("simpleClip:2").fetchSemanticsNode()
+            return 8f + (root.width / 2f - c.positionInRoot.x) / (c.size.width / 5f)
+        }
+        assertEquals(10f, under(), 0.05f)
+        for (i in 1..10) {
+            rule.onNodeWithTag("simpleStrip:zoomable").performTouchInput {
+                if (i == 1) { down(0, center - Offset(60f, 0f)); down(1, center + Offset(60f, 0f)) }
+                advanceEventTime(16)
+                updatePointerTo(0, center - Offset(60f + 14f * i, 0f)); updatePointerTo(1, center + Offset(60f + 14f * i, 0f)); move()
+            }
+            rule.waitForIdle()
+            assertEquals("step $i", 10f, under(), 0.05f)
+        }
+        rule.onNodeWithTag("simpleStrip:zoomable").performTouchInput { up(0); up(1) }
+        assertEquals(10f, st.playhead, 0.0001f)
+    }
+
+    /**
+     * The playhead standing near the strip's edge when a drag begins: the strip goes along no faster than the playhead
+     * moves – it doesn't leap to make room (it jumped by up to the margin on the first move).
+     */
+    @Test fun theStripNeverLeapsToKeepThePlayheadInView() {
+        val st = simple()
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        val c1 = rule.onNodeWithTag("simpleClip:1").fetchSemanticsNode()
+        val pps = c1.size.width / 8f
+        val y = c1.positionInRoot.y + c1.size.height / 2f
+        fun x1() = rule.onNodeWithTag("simpleClip:1").fetchSemanticsNode().positionInRoot.x
+        // the playhead 20 px from the strip's right edge (inside the margin)
+        st.playhead = (root.width - 20f - c1.positionInRoot.x) / pps
+        rule.waitForIdle()
+        var last = x1()
+        val steps = ArrayList<Float>()
+        rule.onRoot().performTouchInput { down(Offset(400f, y)); advanceEventTime(16); moveTo(Offset(440f, y)) }
+        rule.waitForIdle()
+        steps += abs(x1() - last); last = x1()
+        for (i in 1..20) {
+            rule.onRoot().performTouchInput { advanceEventTime(16); moveTo(Offset(440f + 3f * i, y)) }
+            rule.waitForIdle()
+            steps += abs(x1() - last); last = x1()
+        }
+        rule.onRoot().performTouchInput { up() }
+        rule.waitForIdle()
+        // (the first move carries what is left of the touch slop – a few px; after it, 3 px a step)
+        assertTrue("no leap: $steps", steps.first() <= 25f && steps.drop(1).all { it <= 4.5f })
+        assertTrue("and the strip did go along: $steps", steps.sum() > 20f)
+    }
+
     @Test fun twoFingersZoomTheStrip() {
         val st = simple()
         rule.setContent { KlippTheme { SimpleStrip(st) } }

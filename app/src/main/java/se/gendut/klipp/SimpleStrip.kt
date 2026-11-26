@@ -56,6 +56,10 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.scrollBy
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.core.animateDecay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -358,9 +362,14 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
     // the zoom in use and the most it can be (worked out with the strip's width; read by the pinch)
     var zoomNow by remember { mutableFloatStateOf(1f) }
     var maxZoom by remember { mutableFloatStateOf(24f) }
-    var pinchAt by remember { mutableStateOf<Float?>(null) }
-    // (the strip's left edge in the window: where a finger is in it)
-    val stripLeftAt = remember { floatArrayOf(0f) }
+    // Where the strip is: the time (s) scrolled out at its left. A number of its own – not a scrolling container's whole
+    // pixels – so a pinch sets the zoom and the place in one go (set a frame apart, the strip slid sideways while it
+    // zoomed), and nothing but the gestures below moves it. With the centred line it isn't used: the strip's place is
+    // the playhead's, worked out as it is drawn – the two can't be out of step.
+    var viewT by remember { mutableFloatStateOf(0f) }
+    // (for the pinch, from the last layout: px a second at zoom 1, the room before the film, the strip's width, the
+    // furthest it scrolls in s)
+    val geo = remember { floatArrayOf(1f, 0f, 1f, 0f) }
     Column(modifier.fillMaxSize().testTag("simpleStrip")) {
         // what is going on: the drag's result, the selected clip's choices, or how to start
         StripInfo(state, selected, dragEdge, dragDelta, moving = movingId != null, onOpenAdvanced = { state.switchMode(false) },
@@ -375,29 +384,40 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
         // the strip takes all the room down to the bar (the rows under the clips are in it): a drag anywhere scrolls it
         BoxWithConstraints(
             Modifier.fillMaxWidth().weight(1f).heightIn(min = RULER_H + MAIN_H + LANE_STEP + 8.dp)
-                // two fingers: zoom (the time under them – the playhead when it is centred – stays put)
+                // two fingers: zoom about the playhead – it stays where it is on the screen, so nothing slides sideways
+                // (out of view: about where the fingers first were). The fingers' own drift moves nothing.
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        var anchor = Float.NaN
                         do {
                             val ev = awaitPointerEvent(PointerEventPass.Initial)
                             if (ev.changes.count { it.pressed } >= 2) {
                                 val z = ev.calculateZoom()
                                 if (z != 1f) {
-                                    pinchAt = if (state.centerPlayhead) null else ev.calculateCentroid(useCurrent = true).x
                                     // (from the zoom just set: several moves can come before the strip is laid out again)
                                     val was = if (zoom > 0f) zoom else zoomNow
-                                    zoom = (was * z).coerceIn(1f, maxZoom)
+                                    val now = (was * z).coerceIn(1f, maxZoom)
+                                    if (!state.centerPlayhead && now != was) {
+                                        val (fit, sidePx, viewPx, maxT) = geo
+                                        val v0 = viewT.coerceIn(0f, maxT)
+                                        if (anchor.isNaN()) {
+                                            val line = sidePx + (state.playhead - v0) * fit * was
+                                            anchor = if (line in 0f..viewPx) line else ev.calculateCentroid(useCurrent = false).x
+                                        }
+                                        // the time at the anchor stays at the anchor
+                                        val ta = v0 + (anchor - sidePx) / (fit * was)
+                                        viewT = (ta - (anchor - sidePx) / (fit * now)).coerceAtLeast(0f)
+                                    }
+                                    zoom = now
                                     // a click when the pinch reaches the whole film or the closest zoom
                                     if ((zoom == 1f || zoom == maxZoom) && zoom != was) haptics.press()
                                     ev.changes.forEach { it.consume() }
                                 }
                             }
                         } while (ev.changes.any { it.pressed })
-                        pinchAt = null
                     }
                 }
-                .onGloballyPositioned { stripLeftAt[0] = it.localToWindow(Offset.Zero).x }
                 .testTag("simpleStrip:zoomable")
         ) {
             val viewPx = with(density) { maxWidth.toPx() }
@@ -411,51 +431,44 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             zoomNow = if (zoom > 0f) zoom else maxOf(1f, with(density) { 32.dp.toPx() } / fit)
             maxZoom = maxOf(1f, with(density) { 400.dp.toPx() } / fit)
             val pps = fit * zoomNow
-            val scroll = rememberScrollState()
-            // (the strip's own drag or run going on: the playhead's follow leaves the strip alone – two of them
-            // moving it, rounded differently, made it jitter)
-            val centreBusy = remember { booleanArrayOf(false) }
-            // while an edge is dragged the strip holds still: its own scrolling is off, and anything else that moves it
-            // meanwhile is undone (on a phone the strip jumped once per trim by about the trimmed length, which moved the
-            // centred playhead; seen on the vivo, not on the OnePlus) – and moves no playhead
-            val trimming = dragEdge != null
-            LaunchedEffect(trimming) {
-                if (!trimming) return@LaunchedEffect
-                val held = scroll.value
-                snapshotFlow { scroll.value }.collect { v -> if (v != held) scroll.scrollTo(held) }
-            }
-            // a pinch keeps the time under the fingers (or the playhead) where it was on the screen
-            var lastPps by remember { mutableFloatStateOf(pps) }
-            LaunchedEffect(pps) {
-                if (lastPps != pps) {
-                    val at = pinchAt
-                    val target = if (at == null || centered) state.playhead * pps + (if (centered) 0f else sidePx - viewPx / 2)
-                        else ((scroll.value + at - sidePx) / lastPps) * pps + sidePx - at
-                    scroll.scrollTo(target.roundToInt().coerceAtLeast(0))
-                    lastPps = pps
+            // the strip's place, in px (see [viewT]); and moving it by [px] (returns how far it went)
+            val contentPx = total * pps + sidePx * 2 + (if (centered) 0f else with(density) { 88.dp.toPx() })
+            val maxT = if (centered) 0f else maxOf(0f, contentPx - viewPx) / pps
+            geo[0] = fit; geo[1] = sidePx; geo[2] = viewPx; geo[3] = maxT
+            fun scrollPx(): Float = if (centered) state.playhead.coerceIn(0f, total) * pps else viewT.coerceIn(0f, maxT) * pps
+            fun panBy(px: Float): Float {
+                if (centered) {
+                    val a = state.playhead.coerceIn(0f, total); val b = (a + px / pps).coerceIn(0f, total)
+                    state.playhead = b
+                    return (b - a) * pps
                 }
+                val a = viewT.coerceIn(0f, maxT); val b = (a + px / pps).coerceIn(0f, maxT)
+                viewT = b
+                return (b - a) * pps
             }
-            if (centered) {
-                // (the finger's drag moves the strip itself – see the strip's gestures: the strip's own scrolling is off
-                // here, so nothing else turns its place into the playhead, rounded to a pixel, or snaps it when it stops)
-                // and the playhead set elsewhere (playing, a tap, Start / End) brings the strip along
-                LaunchedEffect(pps) {
-                    snapshotFlow { state.playhead }.collect { p -> if (!scroll.isScrollInProgress && !centreBusy[0]) scroll.scrollTo((p * pps).roundToInt()) }
-                }
-            } else {
+            if (!centered) {
                 // playing: the playhead stays in view
                 LaunchedEffect(state.playhead, state.playing) {
                     if (!state.playing) return@LaunchedEffect
-                    val x = (sidePx + state.playhead * pps).roundToInt()
-                    if (x < scroll.value || x > scroll.value + viewPx - sidePx * 2) scroll.scrollTo((x - viewPx / 3).roundToInt().coerceAtLeast(0))
+                    val x = sidePx + state.playhead * pps - scrollPx()
+                    if (x < 0f || x > viewPx - sidePx * 2) viewT = ((sidePx + state.playhead * pps - viewPx / 3) / pps).coerceIn(0f, maxT)
                 }
                 // a clip selected out of view (the dock, a search, a test) comes into view
                 LaunchedEffect(state.selected, pps) {
                     val c = line.firstOrNull { it.id == state.selected } ?: return@LaunchedEffect
-                    val a = sidePx + c.start * pps
-                    val b = sidePx + c.end * pps
-                    if (a < scroll.value || b > scroll.value + viewPx) scroll.animateScrollTo(((a + b) / 2 - viewPx / 2).roundToInt().coerceAtLeast(0))
+                    val a = sidePx + c.start * pps - scrollPx()
+                    val b = sidePx + c.end * pps - scrollPx()
+                    if (a < 0f || b > viewPx) {
+                        val to = ((sidePx + (c.start + c.end) / 2 * pps - viewPx / 2) / pps).coerceIn(0f, maxT)
+                        androidx.compose.animation.core.animate(viewT.coerceIn(0f, maxT), to, animationSpec = androidx.compose.animation.core.spring(1f, 300f)) { v, _ -> viewT = v }
+                    }
                 }
+            }
+            // the centred line turned off: the playhead stays in view (the strip's own place takes over)
+            val wasCentered = remember { booleanArrayOf(centered) }
+            LaunchedEffect(centered) {
+                if (wasCentered[0] && !centered) viewT = ((sidePx + state.playhead * pps - viewPx / 2) / pps).coerceIn(0f, maxT)
+                wasCentered[0] = centered
             }
             // the rows, in the timeline's order: the video tracks over the storyline (the highest on top – what lies
             // higher covers what is under it, as in the picture), the sound tracks and the captions under it. While a
@@ -581,53 +594,46 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                 }
                 if (done) haptics.confirm()
             }
-            // the centred line's own drag (see the strip's gestures): the film at [px] under the line, the playhead there –
-            // snapped to a cut within [within] s when [within] > 0
-            val trackAt = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+            // the playhead moved by a finger (dragged along the clips, or the strip under the centred line): soft detents at
+            // the cuts, a click as one catches it. Returns how far the playhead went, in px.
             val flingJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
-            val centreCaught = remember { floatArrayOf(Float.NaN) }
-            fun centreAt(px: Float, within: Float) {
-                val raw = (px / pps).coerceIn(0f, total)
-                val (t, stop) = if (within > 0f) scrubDetent(state, total, raw, within) else raw to null
-                if (within > 0f && stop != (if (centreCaught[0].isNaN()) null else centreCaught[0])) { if (stop != null) haptics.press(); centreCaught[0] = stop ?: Float.NaN }
-                scroll.dispatchRawDelta((t * pps).roundToInt() - scroll.value.toFloat())
-                state.playhead = t
-            }
-            // let go moving: it runs on (slowing), then settles on a cut near where it stops
-            suspend fun flingFrom(from: Float, v: Float, within: Float) {
-                var at = from
-                if (abs(v) > 400f) {
-                    val most = scroll.maxValue.toFloat()
-                    androidx.compose.animation.core.AnimationState(from, v).animateDecay(androidx.compose.animation.core.exponentialDecay(frictionMultiplier = 1.4f)) {
-                        at = value.coerceIn(0f, most); centreAt(at, 0f)
-                        if (value <= 0f || value >= most) cancelAnimation()
-                    }
-                }
-                val stop = scrubSnap(state, total, at / pps, within) ?: return
-                // (already there to the pixel: only the time is set on it)
-                if (abs(stop * pps - at) < 0.5f) { state.playhead = stop; return }
-                haptics.press()
-                androidx.compose.animation.core.animate(at, stop * pps, animationSpec = androidx.compose.animation.core.spring(1f, 600f)) { x, _ -> centreAt(x, 0f) }
-                state.playhead = stop
-            }
-            // the playhead scrubbed (without the centred line): snapping to the cuts, a click as it catches one; the finger
-            // held at the strip's edge takes it on that way, the strip going along
-            var scrubX by remember { mutableStateOf<Float?>(null) }
-            // (the scrubbed playhead's own place before the detents, s; the strip's left edge in the window)
-            val scrubRaw = remember { floatArrayOf(0f) }
             val caught = remember { floatArrayOf(Float.NaN) }
-            // the scrubbed playhead kept in view: near the strip's edge the strip goes along with it
-            fun keepInView() {
-                val margin = with(density) { 40.dp.toPx() }
-                val x = sidePx + state.playhead * pps - scroll.value
-                if (x > viewPx - margin) scroll.dispatchRawDelta(x - (viewPx - margin))
-                else if (x < margin) scroll.dispatchRawDelta(x - margin)
-            }
-            fun scrubTo(raw: Float, within: Float) {
+            fun scrubTo(raw: Float, within: Float): Float {
                 val (t, stop) = scrubDetent(state, total, raw, within)
                 if (stop != (if (caught[0].isNaN()) null else caught[0])) { if (stop != null) haptics.press(); caught[0] = stop ?: Float.NaN }
+                val was = state.playhead
                 state.playhead = t
+                return (t - was) * pps
             }
+            // let go: near a cut the playhead settles on it, the last pixels gliding
+            suspend fun settle(within: Float) {
+                val stop = scrubSnap(state, total, state.playhead, within) ?: return
+                if (stop == state.playhead) return
+                haptics.press()
+                androidx.compose.animation.core.animate(state.playhead, stop, animationSpec = androidx.compose.animation.core.spring(1f, 600f)) { v, _ -> state.playhead = v }
+                state.playhead = stop
+            }
+            // let go moving ([v] px a second, + = later in the film): it runs on, slowing
+            suspend fun runOn(v: Float, step: (Float) -> Float) {
+                if (abs(v) < 400f) return
+                var last = 0f
+                androidx.compose.animation.core.AnimationState(0f, v).animateDecay(androidx.compose.animation.core.exponentialDecay(frictionMultiplier = 1.4f)) {
+                    val d = value - last; last = value
+                    if (d != 0f && step(d) == 0f) cancelAnimation()
+                }
+            }
+            // without the centred line the scrubbed playhead is kept in view: as it comes to the strip's edge the strip
+            // goes along – never faster than the playhead itself moved ([moved] px), so nothing leaps
+            var scrubX by remember { mutableStateOf<Float?>(null) }
+            // (the scrubbed playhead's own place before the detents, s)
+            val scrubRaw = remember { floatArrayOf(0f) }
+            fun keepInView(moved: Float) {
+                val margin = with(density) { 40.dp.toPx() }
+                val x = sidePx + state.playhead * pps - scrollPx()
+                if (moved > 0f && x > viewPx - margin) panBy(minOf(moved, x - (viewPx - margin)))
+                else if (moved < 0f && x < margin) panBy(maxOf(moved, x - margin))
+            }
+            // the finger held at the strip's edge: the playhead goes on that way, the strip with it
             LaunchedEffect(scrubX != null, pps) {
                 if (scrubX == null) return@LaunchedEffect
                 val edge = with(density) { 48.dp.toPx() }
@@ -645,9 +651,8 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                     }
                     val ease = (heldFrames / 20f).coerceAtMost(1f)
                     val step = most * kotlin.math.sign(depth) * depth * depth * ease
-                    // (the finger held at the edge: the playhead goes on that way, the strip with it)
                     val next = (scrubRaw[0] + step / pps).coerceIn(0f, total)
-                    if (depth != 0f && next != scrubRaw[0]) { heldFrames++; scrubRaw[0] = next; scrubTo(next, within); keepInView(); withFrameNanos { } }
+                    if (depth != 0f && next != scrubRaw[0]) { heldFrames++; scrubRaw[0] = next; keepInView(scrubTo(next, within)); withFrameNanos { } }
                     else if (depth != 0f && heldFrames == 0) { heldFrames++; withFrameNanos { } }
                     // away from the edges (or at the film's end): wait for the finger to move
                     else { heldFrames = 0; snapshotFlow { scrubX }.first { it != fx } }
@@ -659,13 +664,13 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                 val edge = with(density) { 56.dp.toPx() }
                 val most = with(density) { 14.dp.toPx() }
                 while (movingId == c.id) {
-                    val finger = sidePx + c.start * pps + movingDx + movingGrab - scroll.value
+                    val finger = sidePx + c.start * pps + movingDx + movingGrab - scrollPx()
                     val step = when {
                         finger > viewPx - edge -> most * ((finger - (viewPx - edge)) / edge).coerceIn(0.2f, 1f)
                         finger < edge -> -most * ((edge - finger) / edge).coerceIn(0.2f, 1f)
                         else -> 0f
                     }
-                    val moved = if (step != 0f) scroll.scrollBy(step) else 0f
+                    val moved = if (step != 0f) panBy(step) else 0f
                     if (moved != 0f) { movingDx += moved; withFrameNanos { } }
                     // nothing to scroll (away from the edges, or at the strip's end): wait for the finger to move
                     else { val at = movingDx; snapshotFlow { movingDx to movingId }.first { it.first != at || it.second != c.id } }
@@ -702,9 +707,76 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             // (the add tile after the last clip)
             val contentW = with(density) { (total * pps).toDp() } + side * 2 + (if (centered) 0.dp else 88.dp)
             Box(Modifier.fillMaxSize().verticalScroll(vscroll).testTag("simpleStrip:rows")) {
-            Box(Modifier.fillMaxWidth().height(contentH).horizontalScroll(scroll, enabled = !trimming && !centered)) {
+            // The strip's one sideways gesture, read on this still box (the clips move inside it – read on them, the
+            // finger's place moved with the strip it was moving). A clip's own drags – its edges, a hold, a swipe down to
+            // cut – come first.
+            //  · the centred line: a drag anywhere moves the film under the line
+            //  · otherwise: along the ruler, the rows over the film or its clips it moves the playhead – by the finger's
+            //    way from where it is, never to the finger; under the clips it moves the strip
+            // The playhead has soft detents at the cuts; let go, it settles on a cut near it; let go moving, the film (or
+            // the strip) runs on.
+            Box(
+                Modifier.fillMaxWidth().height(contentH).clipToBounds()
+                    .semantics { scrollBy { x, _ -> panBy(x) != 0f } }
+                    .pointerInput(pps, sidePx, mainTopPx, centered, total, maxT) {
+                        val bottom = mainTopPx + MAIN_H.toPx()
+                        val within = SNAP_REACH.toPx() / pps
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            // (a run or a settle still going on stops where it is: the new touch takes over)
+                            flingJob[0]?.cancel()
+                            var over = 0f
+                            val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { ch, o -> ch.consume(); over = o } ?: return@awaitEachGesture
+                            if (dragEdge != null) return@awaitEachGesture
+                            state.playing = false
+                            // (from where the drag began, past the touch slop: the slop's own way isn't added at once)
+                            var lastX = drag.position.x - over
+                            val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                            when {
+                                centered -> {
+                                    var raw = state.playhead.coerceIn(0f, total)
+                                    fun to(x: Float, ms: Long) {
+                                        vt.addPosition(ms, Offset(x, 0f))
+                                        raw = (raw - (x - lastX) / pps).coerceIn(0f, total); lastX = x
+                                        scrubTo(raw, within)
+                                    }
+                                    to(drag.position.x, drag.uptimeMillis)
+                                    val ended = horizontalDrag(drag.id) { ch -> ch.consume(); to(ch.position.x, ch.uptimeMillis) }
+                                    val v = if (ended) -vt.calculateVelocity().x else 0f
+                                    flingJob[0] = stripScope.launch { runOn(v) { d -> panBy(d) }; settle(within) }
+                                }
+                                down.position.y < bottom -> {
+                                    // (the playhead out of view: the thumb takes it where it came down – the strip doesn't
+                                    // jump to show it, and no line is seen to leap)
+                                    val lineX = sidePx + state.playhead * pps - scrollPx()
+                                    scrubRaw[0] = if (lineX < 0f || lineX > viewPx) ((scrollPx() + lastX - sidePx) / pps).coerceIn(0f, total) else state.playhead
+                                    fun to(x: Float) {
+                                        scrubRaw[0] = (scrubRaw[0] + (x - lastX) / pps).coerceIn(0f, total); lastX = x
+                                        scrubX = x
+                                        keepInView(scrubTo(scrubRaw[0], within))
+                                    }
+                                    val ended = try {
+                                        to(drag.position.x)
+                                        horizontalDrag(drag.id) { ch -> ch.consume(); to(ch.position.x) }
+                                    } finally { scrubX = null }
+                                    if (ended) flingJob[0] = stripScope.launch { settle(within) }
+                                }
+                                else -> {
+                                    fun to(x: Float, ms: Long) { vt.addPosition(ms, Offset(x, 0f)); panBy(-(x - lastX)); lastX = x }
+                                    to(drag.position.x, drag.uptimeMillis)
+                                    val ended = horizontalDrag(drag.id) { ch -> ch.consume(); to(ch.position.x, ch.uptimeMillis) }
+                                    val v = if (ended) -vt.calculateVelocity().x else 0f
+                                    flingJob[0] = stripScope.launch { runOn(v) { d -> panBy(d) } }
+                                }
+                            }
+                        }
+                    }
+            ) {
                 Box(
-                    Modifier.width(contentW).fillMaxHeight()
+                    // (as wide as the film, whatever the strip's width; shifted by the strip's place as it is drawn – in
+                    // whole pixels, so the pictures and the text stay sharp)
+                    Modifier.wrapContentWidth(Alignment.Start, unbounded = true).width(contentW).fillMaxHeight()
+                        .graphicsLayer { translationX = -scrollPx().roundToInt().toFloat() }
                         // a tap beside the clips: nothing stays selected; in the ruler and the storyline's row the
                         // playhead goes there too (elsewhere, in the black, the tap only deselects)
                         .pointerInput(pps, sidePx, mainTopPx) {
@@ -716,88 +788,9 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                                     state.playhead = ((o.x - sidePx) / pps).coerceIn(0f, total)
                             }
                         }
-                        // without the centred line: a drag along the ruler, the rows over the film or its clips moves
-                        // the playhead (snapping to the cuts and the film's start and end, a click as it catches one);
-                        // under the clips it scrolls the strip. (A clip's own drags – its edges, a hold, a swipe down
-                        // to cut – come first.)
-                        .onGloballyPositioned { trackAt[0] = it }
-                        // the centred line: a drag anywhere moves the film under it – the playhead snapping to the cuts
-                        // and the film's start and end as it goes (a click as it catches one); let go moving, it runs on
-                        // and settles on a cut near where it stops
-                        .pointerInput(pps, centered, total) {
-                            if (!centered) return@pointerInput
-                            val within = SNAP_REACH.toPx() / pps
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                flingJob[0]?.cancel()
-                                var over = 0f
-                                val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { ch, o -> ch.consume(); over = o } ?: return@awaitEachGesture
-                                val box = trackAt[0] ?: return@awaitEachGesture
-                                state.playing = false
-                                centreBusy[0] = true
-                                // (the finger in the window: the box moves with the strip under it; from where the drag
-                                // began, past the touch slop – the slop's own way isn't added, the strip jumped by it)
-                                fun wx(o: Offset) = box.localToWindow(o).x
-                                var lastX = wx(drag.position) - over
-                                var raw = scroll.value.toFloat()
-                                val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
-                                fun to(x: Float, ms: Long) {
-                                    vt.addPosition(ms, Offset(x, 0f))
-                                    raw = (raw - (x - lastX)).coerceIn(0f, scroll.maxValue.toFloat()); lastX = x
-                                    centreAt(raw, within)
-                                }
-                                to(wx(drag.position), drag.uptimeMillis)
-                                val ended = try { horizontalDrag(drag.id) { ch -> ch.consume(); to(wx(ch.position), ch.uptimeMillis) } } catch (e: kotlinx.coroutines.CancellationException) { centreBusy[0] = false; throw e }
-                                val v = if (ended) -vt.calculateVelocity().x else 0f
-                                // (from where the strip is shown – near a cut that isn't the finger's place)
-                                val shownPx = scroll.value.toFloat()
-                                flingJob[0] = stripScope.launch { try { flingFrom(shownPx, v, within) } finally { centreBusy[0] = false } }
-                            }
-                        }
-                        .pointerInput(pps, sidePx, mainTopPx, centered, total) {
-                            if (centered) return@pointerInput
-                            val bottom = mainTopPx + MAIN_H.toPx()
-                            val within = SNAP_REACH.toPx() / pps
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                // (a settle still going on stops where it is: the new touch takes over)
-                                flingJob[0]?.cancel()
-                                if (down.position.y >= bottom) return@awaitEachGesture
-                                var over = 0f
-                                val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { ch, o -> ch.consume(); over = o } ?: return@awaitEachGesture
-                                val box = trackAt[0] ?: return@awaitEachGesture
-                                state.playing = false
-                                // the playhead goes with the finger from where it is – by the finger's way, never to the
-                                // finger (it jumped there when the thumb came down beside it); the finger in the window:
-                                // the box moves when the strip keeps the playhead in view
-                                fun wx(o: Offset) = box.localToWindow(o).x
-                                var lastX = wx(drag.position) - over
-                                // (the playhead out of view: the thumb takes it where it came down – the strip didn't jump
-                                // to show it, and no line is seen to leap)
-                                val lineX = sidePx + state.playhead * pps - scroll.value
-                                scrubRaw[0] = if (lineX < 0f || lineX > viewPx) ((drag.position.x - over - sidePx) / pps).coerceIn(0f, total) else state.playhead
-                                fun to(x: Float) {
-                                    scrubRaw[0] = (scrubRaw[0] + (x - lastX) / pps).coerceIn(0f, total); lastX = x
-                                    scrubX = x - stripLeftAt[0]
-                                    scrubTo(scrubRaw[0], within)
-                                    keepInView()
-                                }
-                                val ended = try {
-                                    to(wx(drag.position))
-                                    horizontalDrag(drag.id) { ch -> ch.consume(); to(wx(ch.position)) }
-                                } finally { scrubX = null }
-                                // let go near a cut: the playhead settles on it, the last pixels gliding (as the centred
-                                // strip does) – a cut made at the playhead then falls on it
-                                val stop = if (ended) scrubSnap(state, total, scrubRaw[0], within) else null
-                                if (stop != null && stop != state.playhead) flingJob[0] = stripScope.launch {
-                                    androidx.compose.animation.core.animate(state.playhead, stop, animationSpec = androidx.compose.animation.core.spring(1f, 600f)) { v, _ -> state.playhead = v }
-                                    state.playhead = stop
-                                }
-                            }
-                        }
                         .testTag("simpleStrip:track")
                 ) {
-                    // the time ruler over the clips (a drag along it moves the playhead: the strip's own drag, above)
+                    // the time ruler over the clips (a drag along it moves the playhead: the strip's gesture, above)
                     Ruler(pps, sidePx, total)
                     // the pins (under the clips): on the row's edge towards the storyline, a line to it
                     Canvas(Modifier.fillMaxSize()) {
@@ -855,14 +848,14 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                                     onDrop = { cancelled -> drop(c.id, cancelled) },
                                     onKnife = { t, on -> knife = if (t != null) KnifeMark(t, y, LANE_H, true, on) else knife?.copy(held = false) },
                                 ) }
-                                LaneMarks(state, lane, y, with(density) { scroll.value.toDp() }) { b -> haptics.heavy(); blocked = b }
+                                LaneMarks(state, lane, y, with(density) { scrollPx().toDp() }) { b -> haptics.heavy(); blocked = b }
                             }
                         }
                     }
                     // a swipe down's cut: the red line on the row (as the timeline's knife)
                     KnifeLine(knife, pps, sidePx)
                     // the new layer's place, over the ruler (lit when the finger is over it)
-                    if (offerNew) NewLayerRow(with(density) { scroll.value.toDp() }, with(density) { viewPx.toDp() }, overNew)
+                    if (offerNew) NewLayerRow(with(density) { scrollPx().toDp() }, with(density) { viewPx.toDp() }, overNew)
                     // after the last clip: add more (the media import, as the bar's Add)
                     if (!centered) state.onAddAction?.let { add ->
                         val addDesc = stringResource(R.string.simple_add_clips)
