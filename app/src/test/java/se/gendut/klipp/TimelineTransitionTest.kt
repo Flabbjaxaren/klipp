@@ -58,10 +58,10 @@ class TimelineTransitionTest {
             up()
         }
         rule.waitForIdle()
-        // dragged 2.3 s into the clip, away from the cut: a 2.3 s fade in on B-roll alone (A003 is not touched)
+        // the dot dragged 2 s into the clip, away from the cut: a 2 s fade in on B-roll alone (A003 is not touched)
         val last = fake.log.last()
         assertTrue(last, last.startsWith("onesided in "))
-        assertEquals(2.3f, last.removePrefix("onesided in ").toFloat(), 0.1f)
+        assertEquals(2.0f, last.removePrefix("onesided in ").toFloat(), 0.05f)
         assertEquals("the clip did not move", 8f, st.clips.first { it.id == 2L }.start, 0.001f)
     }
 
@@ -79,10 +79,10 @@ class TimelineTransitionTest {
         rule.onRoot().captureRoboImage("$dir/26_korstoning_dras.png")
         rule.onNodeWithTag("timeline").performTouchInput { up() }
         rule.waitForIdle()
-        // 2 s past the cut = a 4 s cross dissolve centered on the edit point
+        // 2.3 s past the cut = a 4.6 s cross dissolve centered on the edit point
         val last = fake.log.last()
         assertTrue(last, last.startsWith("fade in "))
-        assertEquals(4.0f, last.removePrefix("fade in ").toFloat(), 0.1f)
+        assertEquals(4.6f, last.removePrefix("fade in ").toFloat(), 0.1f)
         assertEquals("the clip did not move", 8f, st.clips.first { it.id == 2L }.start, 0.001f)
     }
 
@@ -99,7 +99,50 @@ class TimelineTransitionTest {
         rule.waitForIdle()
         val last = fake.log.last()
         assertTrue(last, last.startsWith("onesided in "))
-        assertEquals(2.3f, last.removePrefix("onesided in ").toFloat(), 0.15f)
+        assertEquals(2.0f, last.removePrefix("onesided in ").toFloat(), 0.05f)
+    }
+
+    /**
+     * The dot sits in the clip's corner and moves with the finger from there: a short drag gives a short fade. Only
+     * within a few pixels of the edge does it snap to none (the fade jumped to nothing below 0.15 s).
+     */
+    @Test
+    fun aShortDragGivesAShortFadeAndOnlyTheLastPixelsSnapToNone() {
+        val fake = FakeProps()
+        setUp(fake) { selected = 2L } // B-roll 8–13 s; its dot 9 dp inside its start
+        fun drag(sec: Float) = rule.onNodeWithTag("timeline").performTouchInput {
+            val from = Offset(pt(8f, 88f).x + 9f * density, pt(8f, 88f).y)
+            down(from)
+            // (out past the touch slop, then back to where it is let go)
+            for (i in 1..8) moveTo(Offset(from.x + 16f * density * 1.5f * i / 8, from.y))
+            for (i in 1..8) moveTo(Offset(from.x + 16f * density * (1.5f + (sec - 1.5f) * i / 8), from.y))
+            up()
+        }
+        // half a second (8 dp at this zoom): a half-second fade
+        drag(0.5f)
+        rule.waitForIdle()
+        assertEquals("onesided in 0.5", fake.log.last().let { l -> "onesided in " + "%.1f".format(java.util.Locale.ROOT, l.removePrefix("onesided in ").toFloat()) })
+        // a fifth of a second (3 dp): none – nothing placed
+        val before = fake.log.size
+        drag(0.2f)
+        rule.waitForIdle()
+        assertEquals(fake.log.toString(), before, fake.log.size)
+    }
+
+    /** A fade there is: the dot sits at its end, and dragged back to the corner it removes the fade. */
+    @Test
+    fun theDotSitsAtTheFadesEndAndDraggedToTheCornerRemovesIt() {
+        val fake = FakeProps()
+        // a 2 s fade in on B-roll (8–13 s)
+        setUp(fake) { selected = 2L; transitions = listOf(UiTransition(9, 2, 8f, 10f, -1, 8f, to = 2L)) }
+        rule.onNodeWithTag("timeline").performTouchInput {
+            val from = Offset(pt(10f, 88f).x + 9f * density, pt(10f, 88f).y)
+            down(from)
+            for (i in 1..10) moveTo(Offset(from.x - 16f * density * 2f * i / 10, from.y))
+            up()
+        }
+        rule.waitForIdle()
+        assertEquals("fade in null", fake.log.last())
     }
 
     @Test

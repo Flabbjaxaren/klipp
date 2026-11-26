@@ -289,6 +289,10 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
     val snapPx = with(density) { 14.dp.toPx() }
     val handlePx = with(density) { 18.dp.toPx() }
     val fadeZonePx = with(density) { 26.dp.toPx() }
+    /** The fade dot sits this far inside its clip's top corner – or inside the fade's end, when there is one. */
+    val fadeDotInsetPx = with(density) { 9.dp.toPx() }
+    /** A fade dragged this close to nothing snaps to nothing (a short distance: short fades stay possible). */
+    val fadeZeroPx = with(density) { 6.dp.toPx() }
     val fadeTopPx = with(density) { 24.dp.toPx() }
     val transEdgePx = with(density) { 14.dp.toPx() }
     /** How far outside a transition its edge can be grabbed. */
@@ -785,8 +789,12 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     val x0 = a.start.value * pps
                                     val x1 = (a.start.value + a.len.value) * pps
                                     if (y >= ty - 6f && y <= ty + fadeTopPx && x1 - x0 > fadeZonePx * 2) {
-                                        if (cx >= x0 - 4f && cx <= x0 + fadeZonePx) return@run Hit.Fade(sel, true)
-                                        if (cx <= x1 + 4f && cx >= x1 - fadeZonePx) return@run Hit.Fade(sel, false)
+                                        // (where the dots are drawn: in the corners, or at the ends of the fades there are)
+                                        val nearIn = abs(cx - (x0 + fadeDotInsetPx + fadeReach(state.transitions, null, sel, true) * pps))
+                                        val nearOut = abs(cx - (x1 - fadeDotInsetPx - fadeReach(state.transitions, null, sel, false) * pps))
+                                        val zone = fadeZonePx * 0.65f
+                                        if (nearIn <= zone && nearIn <= nearOut) return@run Hit.Fade(sel, true)
+                                        if (nearOut <= zone) return@run Hit.Fade(sel, false)
                                     }
                                 }
                             }
@@ -1621,40 +1629,54 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     if (tr != null) {
                                         val t = ((ch.position.x + sx()) / pps)
                                         loupe = ch.position
-                                        val (s0, e0) = tr.resized(hit.left, snapFrame(t), FRAME)
+                                        val (r0, r1) = tr.resized(hit.left, snapFrame(t), FRAME)
+                                        // within a few pixels of nothing: none (it snaps there – a short way only)
+                                        val zero = (r1 - r0) * pps < fadeZeroPx
+                                        val at = when (tr.anchor) { -1 -> tr.start; 1 -> tr.end; else -> tr.cut }
+                                        val (s0, e0) = if (zero) at to at else r0 to r1
                                         val prev = transPreview
                                         val len = e0 - s0
-                                        // tick for every half second
-                                        if (prev != null && (len * 2).toInt() != ((prev.end - prev.start) * 2).toInt()) haptics.tick()
+                                        // tick for every half second, a firmer click at nothing
+                                        if (prev != null && (prev.end <= prev.start) != zero) haptics.press()
+                                        else if (prev != null && (len * 2).toInt() != ((prev.end - prev.start) * 2).toInt()) haptics.tick()
                                         transPreview = tr.copy(start = s0, end = e0)
                                     }
                                 }
                                 hit is Hit.Fade -> {
                                     val c = state.clips.firstOrNull { it.id == hit.id }
                                     if (c != null) {
-                                        val t = ((ch.position.x + sx()) / pps)
                                         val neighbor = state.clips.firstOrNull { o ->
                                             o.id != c.id && o.track == c.track && o.kind.track == c.kind.track &&
                                                 abs(if (hit.inEdge) o.end - c.start else o.start - c.end) < 0.02f
                                         }
+                                        // the dot moves with the finger from where it was: on from the fade (or crossfade) there is, so
+                                        // a short drag gives a short fade
+                                        val existing = state.transitions.firstOrNull { if (hit.inEdge) it.to == c.id else it.from == c.id }
+                                        val dx = (ch.position.x - start.x) / pps
+                                        val into = fadeReach(state.transitions, null, c.id, hit.inEdge) + if (hit.inEdge) dx else -dx
                                         // into the clip (away from its edge): a fade on this clip alone, also where another clip
-                                        // touches the edge; across the edge into the clip beside it: a crossfade, centered on the cut
+                                        // touches the edge; across the edge into the clip beside it: a crossfade, centered on the cut;
+                                        // within a few pixels of the edge: none (it snaps there – a short way only)
                                         val cut = if (hit.inEdge) c.start else c.end
-                                        val into = if (hit.inEdge) t - cut else cut - t
-                                        val cross = neighbor != null && into < 0f
-                                        val len = snapFrame(
+                                        val zero = abs(into) * pps < fadeZeroPx || (into < 0f && neighbor == null)
+                                        val cross = !zero && into < 0f
+                                        val len = if (zero) 0f else maxOf(FRAME, snapFrame(
                                             if (cross) (-into).coerceAtMost(minOf(c.length, neighbor!!.length) * 0.9f)
                                             else into.coerceIn(0f, c.length * 0.9f)
-                                        )
+                                        ))
                                         val prev = transPreview
+                                        val id = existing?.id ?: -1L
                                         val next = when {
-                                            cross -> UiTransition(-1, c.track, cut - len, cut + len, 0, cut)
-                                            hit.inEdge -> UiTransition(-1, c.track, c.start, c.start + len, -1)
-                                            else -> UiTransition(-1, c.track, c.end - len, c.end, 1)
+                                            cross -> UiTransition(id, c.track, cut - len, cut + len, 0, cut,
+                                                from = if (hit.inEdge) neighbor!!.id else c.id, to = if (hit.inEdge) c.id else neighbor!!.id)
+                                            hit.inEdge -> UiTransition(id, c.track, c.start, c.start + len, -1, to = c.id)
+                                            else -> UiTransition(id, c.track, c.end - len, c.end, 1, from = c.id)
                                         }
-                                        // (a click for each half second, and a firmer one where the fade turns into a crossfade)
-                                        if (prev != null && (prev.anchor == 0) != cross) haptics.press()
-                                        else if (prev != null && (len * 2).toInt() != (((prev.end - prev.start) / (if (prev.anchor == 0) 2 else 1)) * 2).toInt()) haptics.tick()
+                                        // (a click for each half second, and a firmer one where the fade turns into a crossfade or
+                                        // into none)
+                                        val prevLen = prev?.let { (it.end - it.start) / (if (it.anchor == 0) 2 else 1) }
+                                        if (prev != null && ((prev.anchor == 0) != cross || (prevLen!! <= 0f) != zero)) haptics.press()
+                                        else if (prevLen != null && (len * 2).toInt() != (prevLen * 2).toInt()) haptics.tick()
                                         transPreview = next
                                         // by the finger: which fade it is and how long
                                         dragTip = DragTip(
@@ -1910,7 +1932,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                 if (p != null) {
                                     val len = p.end - p.start
                                     haptics.confirm()
-                                    if (len < 0.15f) state.props?.removeTransition(hit.id) else state.props?.resizeTransition(hit.id, len)
+                                    if (len <= 0f) state.props?.removeTransition(hit.id) else state.props?.resizeTransition(hit.id, len)
                                 }
                             }
                             is Hit.Fade -> {
@@ -1921,6 +1943,10 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     // a crossfade (dragged across the cut) or a fade on the clip alone (dragged into it)
                                     if (p.anchor == 0) state.props?.setTransition(hit.id, hit.inEdge, p.end - p.start)
                                     else state.props?.setFade(hit.id, hit.inEdge, p.end - p.start)
+                                } else if (p != null && state.transitions.any { if (hit.inEdge) it.to == hit.id else it.from == hit.id }) {
+                                    // dragged back to nothing: the fade there goes
+                                    haptics.confirm()
+                                    state.props?.setTransition(hit.id, hit.inEdge, null)
                                 }
                             }
                             Hit.Ruler -> if (wasPlaying && !state.centerPlayhead) state.playing = true
@@ -2156,7 +2182,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                 for (tr in shown) {
                     val x0 = tr.start * pps - sx()
                     val x1 = tr.end * pps - sx()
-                    if (x1 < 0f || x0 > size.width) continue
+                    if (x1 < 0f || x0 > size.width || tr.end <= tr.start) continue
                     val top = rulerPx + yOf(tr.track.toFloat()) - scrollY + 3.dp.toPx()
                     val h = hOf(tr.track.toFloat()) - 6.dp.toPx()
                     if (top + h < rulerPx) continue
@@ -2218,8 +2244,11 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     val top = rulerPx + yOf(sa.track.value) - scrollY
                     if (x1 - x0 > fadeZonePx * 2 && top + 8.dp.toPx() > rulerPx) {
                         val r = 6.dp.toPx()
-                        for (cxp in listOf(x0 + 18.dp.toPx(), x1 - 18.dp.toPx())) {
-                            // on the clip's top edge (the clip is drawn 3 dp into its row), within the handles' touch area
+                        val reachIn = fadeReach(state.transitions, transPreview, selClip.id, true) * pps
+                        val reachOut = fadeReach(state.transitions, transPreview, selClip.id, false) * pps
+                        for (cxp in listOf(x0 + fadeDotInsetPx + reachIn, x1 - fadeDotInsetPx - reachOut)) {
+                            // on the clip's top edge (the clip is drawn 3 dp into its row) in its corner – or where its fade
+                            // ends: the dot is the fade's end, dragged from there
                             drawCircle(K.Bg, r + 2.dp.toPx(), Offset(cxp, top + 3.dp.toPx()))
                             drawCircle(K.Mark, r, Offset(cxp, top + 3.dp.toPx()))
                         }
@@ -2935,4 +2964,14 @@ internal fun captionRows(state: EditorState): List<Long> {
     if (used.size < 2) return used
     val order = state.props?.captionTracks?.map { it.id }.orEmpty()
     return used.sortedBy { t -> order.indexOf(t).let { if (it < 0) Int.MAX_VALUE else it } }
+}
+
+/**
+ * How far the fade at clip [clip]'s edge reaches into it, in seconds: a fade its length, a crossfade minus its half (it
+ * lies across the cut), none 0. [preview] (being dragged) before [transitions].
+ */
+internal fun fadeReach(transitions: List<UiTransition>, preview: UiTransition?, clip: Long, inEdge: Boolean): Float {
+    val tr = (listOfNotNull(preview) + transitions.filter { it.id != preview?.id })
+        .firstOrNull { if (inEdge) it.to == clip else it.from == clip } ?: return 0f
+    return if (tr.from != null && tr.to != null) -(tr.end - tr.start) / 2f else tr.end - tr.start
 }
