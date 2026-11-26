@@ -49,6 +49,8 @@ object ScrubFrames {
     /** Playback is running: building waits (the decoder is needed for the picture being played). */
     @Volatile var paused = false
     private val building = ConcurrentHashMap<String, Job>()
+    /** Scrub frames whose file couldn't be read (missing, damaged). */
+    private val unreadable = ConcurrentHashMap.newKeySet<String>()
     private val memory = object : LinkedHashMap<String, ImageBitmap>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > 72
     }
@@ -223,9 +225,10 @@ object ScrubFrames {
         val t = nearestTime(media, sec, lo, hi) ?: return null
         val k = "$media@${(t * 1000).roundToInt()}"
         synchronized(memory) { memory[k] }?.let { return t to it }
-        if (!read) return null
+        if (!read || k in unreadable) return null
         val f = File(dirOf(media.toString()), "${(t * 1000).roundToInt()}.jpg")
-        val b = runCatching { BitmapFactory.decodeFile(f.path) }.getOrNull()?.asImageBitmap() ?: return null
+        // (a file that can't be read is tried once, not at every frame drawn)
+        val b = runCatching { BitmapFactory.decodeFile(f.path) }.getOrNull()?.asImageBitmap() ?: run { unreadable += k; return null }
         synchronized(memory) { memory[k] = b }
         return t to b
     }

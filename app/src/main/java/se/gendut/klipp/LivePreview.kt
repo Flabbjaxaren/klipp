@@ -342,6 +342,8 @@ fun LivePreview(
     }
     // titles are rendered at half resolution on a background thread; the previous image is shown until the new one is ready
     val titles = remember { mutableStateMapOf<Long, ImageBitmap>() }
+    // (a title whose picture couldn't be drawn: the preview doesn't wait for it)
+    val titleFailed = remember { mutableStateMapOf<Long, Boolean>() }
     val halves = HashMap<Long, TextSnap>()
     for (c in layers) {
         val text = c.text ?: continue
@@ -349,7 +351,8 @@ fun LivePreview(
         halves[c.id] = half
         LaunchedEffect(c.id, half, w, h) {
             val img = TitleBitmaps.cached(half, w / 2, h / 2)
-                ?: withContext(Dispatchers.Default) { runCatching { TitleBitmaps.get(half, w / 2, h / 2) }.getOrNull() } ?: return@LaunchedEffect
+                ?: withContext(Dispatchers.Default) { runCatching { TitleBitmaps.get(half, w / 2, h / 2) }.getOrNull() } ?: run { titleFailed[c.id] = true; return@LaunchedEffect }
+            titleFailed.remove(c.id)
             titles[c.id] = img
         }
     }
@@ -364,6 +367,8 @@ fun LivePreview(
     // write after composition, and drop images for clips no longer shown
     SideEffect {
         if (bottomImg != null) { lastBottom[0] = bottomImg; lastBottomAt[0] = t.toFloat() }
+        // (no clip under the playhead – a gap: the picture before it isn't brought back on the other side)
+        else if (bottom == null) { lastBottom[0] = null; lastBottomAt[0] = Float.NaN }
         val ids = layers.mapTo(HashSet()) { it.id }
         // the same image and time are not written again (Pair compares by content – otherwise a new write every composition)
         hits.forEach { (id, p) -> if (frames[id] != p) frames[id] = p }
@@ -376,7 +381,7 @@ fun LivePreview(
     // then the player has no frame to show.
     // (and every title's picture: without it the preview stood without its title for the moment it took to draw)
     val ready = force || layers.all { c ->
-        if (c.text != null) (halves[c.id]?.let { TitleBitmaps.cached(it, w / 2, h / 2) } ?: titles[c.id]) != null
+        if (c.text != null) titleFailed[c.id] == true || (halves[c.id]?.let { TitleBitmaps.cached(it, w / 2, h / 2) } ?: titles[c.id]) != null
         else if (c.id in ungraded) (hits[c.id] ?: frames[c.id]) != null else gradedFor(c.id) != null
     }
     // the picture behind the playhead (a clip just scrubbed into, its still not there yet): the last one stays, and the

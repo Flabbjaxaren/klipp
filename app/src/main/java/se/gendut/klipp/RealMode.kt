@@ -474,9 +474,13 @@ fun PlaybackSync(controller: ProjectController, playback: ProgramPlayback, state
     LaunchedEffect(Unit) {
         var settle: kotlinx.coroutines.Job? = null
         var last = state.playhead
-        snapshotFlow { state.playhead }.collect { ph ->
+        // (left mid-scrub – the project closed: nothing stays "scrubbing", the titles go with the playhead)
+        try { snapshotFlow { state.playhead }.collect { ph ->
+            // playing: no scrub – one still settling is dropped (it sought and held the titles at its place while the film
+            // played), and the titles go with the playhead
+            if (state.playing) { last = ph; settle?.cancel(); settle = null; state.scrubbing = false; state.pictureAt = null; return@collect }
             // (no scrub comes of it: the titles go with the playhead)
-            if (state.playing || kotlin.math.abs(ph - last) < 0.0005f) { last = ph; if (!state.scrubbing) state.pictureAt = null; return@collect }
+            if (kotlin.math.abs(ph - last) < 0.0005f) { last = ph; if (!state.scrubbing) state.pictureAt = null; return@collect }
             // (the playhead set where playback paused: already sought, no still)
             if (ph == pauseSnap) { last = ph; pauseSnap = -1f; if (!state.scrubbing) state.pictureAt = null; return@collect }
             last = ph
@@ -500,7 +504,7 @@ fun PlaybackSync(controller: ProjectController, playback: ProgramPlayback, state
                 state.scrubbing = false
                 state.pictureAt = null
             }
-        }
+        } } finally { state.scrubbing = false; state.pictureAt = null }
     }
     // a stall watch: playing, but the main player's position doesn't move. Media3's composition player can end up
     // buffering without loading anything (with a second of media ready) and then waits forever – a seek to the same
