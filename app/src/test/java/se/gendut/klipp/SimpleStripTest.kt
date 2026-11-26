@@ -395,10 +395,12 @@ class SimpleStripTest {
         fun left(id: Long) = rule.onNodeWithTag("simpleClip:$id").fetchSemanticsNode().boundsInRoot.left
         val c2 = rule.onNodeWithTag("simpleClip:2").fetchSemanticsNode().boundsInRoot
         val x0 = left(2)
-        // along the storyline's clips, quickly (no hold): the playhead goes, the strip doesn't
+        // along the storyline's clips, quickly (no hold): the playhead goes – by the finger's way, from where it was (at
+        // the start, not to the finger at 8 s) – and the strip doesn't
+        val pps = rule.onNodeWithTag("simpleClip:2").fetchSemanticsNode().size.width / 5f
         rule.onRoot().performTouchInput { swipe(Offset(c2.left + 20f, c2.center.y), Offset(c2.left + 260f, c2.center.y), 250) }
         rule.waitForIdle()
-        assertTrue("the playhead moved: ${st.playhead}", st.playhead > 8f)
+        assertTrue("the playhead moved by the finger's way: ${st.playhead}", st.playhead > 1f && st.playhead <= 240f / pps + 0.05f)
         assertEquals("the strip held still", x0, left(2), 0.5f)
         assertEquals("nothing edited", 0, st.undoCount)
         // under the clips: the strip goes, the playhead doesn't
@@ -416,15 +418,23 @@ class SimpleStripTest {
         rule.setContent { KlippTheme { SimpleStrip(st) } }
         rule.waitForIdle()
         val ruler = rule.onNodeWithTag("simpleStrip:ruler").fetchSemanticsNode().boundsInRoot
-        val cut = rule.onNodeWithTag("simpleClip:2").fetchSemanticsNode().boundsInRoot.left // 8 s
+        val pps = rule.onNodeWithTag("simpleClip:2").fetchSemanticsNode().size.width / 5f
         val y = ruler.center.y
-        // let go 4 px past the cut at 8 s: on it
-        rule.onRoot().performTouchInput { swipe(Offset(cut - 200f, y), Offset(cut + 4f, y), 300) }
-        rule.waitForIdle()
+        // from 6 s, the drag begun, then on to 4 px past the cut at 8 s and let go: on it
+        fun dragTo(past: Float) {
+            st.playhead = 6f
+            rule.waitForIdle()
+            rule.onRoot().performTouchInput { down(Offset(300f, y)); advanceEventTime(16); moveTo(Offset(360f, y)) }
+            rule.waitForIdle()
+            val left = (8f - st.playhead) * pps + past
+            rule.onRoot().performTouchInput { repeat(10) { advanceEventTime(16); moveTo(Offset(360f + left * (it + 1) / 10, y)) }; up() }
+            rule.mainClock.advanceTimeBy(1000)
+            rule.waitForIdle()
+        }
+        dragTo(4f)
         assertEquals(8f, st.playhead, 0.0001f)
-        // 120 px past it: where the finger is
-        rule.onRoot().performTouchInput { swipe(Offset(cut - 200f, y), Offset(cut + 120f, y), 300) }
-        rule.waitForIdle()
+        // 120 px past it: where the finger took it
+        dragTo(120f)
         assertTrue("past the cut, not on it: ${st.playhead}", st.playhead > 8.2f)
     }
 
@@ -560,9 +570,12 @@ class SimpleStripTest {
         val cut = c2.positionInRoot.x // 8 s
         val pps = c2.size.width / 5f
         val seen = ArrayList<Float>()
+        // from 7 s: the drag begun, then 2 px at a time past the cut at 8 s
+        st.playhead = 7f
+        rule.waitForIdle()
         rule.onRoot().performTouchInput { down(Offset(cut - 120f, ruler.center.y)); moveTo(Offset(cut - 80f, ruler.center.y)) }
         var x = cut - 80f
-        while (x < cut + 80f) {
+        while (x < cut + 240f) {
             x += 2f
             rule.onRoot().performTouchInput { advanceEventTime(16); moveTo(Offset(x, ruler.center.y)) }
             rule.waitForIdle()
@@ -587,6 +600,22 @@ class SimpleStripTest {
         rule.waitForIdle()
         // (the finger went 42 px; the slop's own way – about 21 px – isn't added)
         assertTrue("no jump by the slop: ${(st.playhead - p0) * pps} px", abs(st.playhead - p0) * pps < 30f)
+        rule.onRoot().performTouchInput { up() }
+        rule.waitForIdle()
+    }
+
+    /** The thumb coming down beside the playhead takes it from where it is: it never jumps to the thumb. */
+    @Test fun aDragNeverPutsThePlayheadUnderTheThumbAtOnce() {
+        val st = simple().apply { playhead = 2f }
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        val c3 = rule.onNodeWithTag("simpleClip:3").fetchSemanticsNode() // 13–22 s
+        val pps = c3.size.width / 9f
+        val y = c3.positionInRoot.y + c3.size.height / 2f
+        val x = rule.onNodeWithTag("simpleClip:2").fetchSemanticsNode().positionInRoot.x + 40f // in clip 2, about 8.5 s
+        rule.onRoot().performTouchInput { down(Offset(x, y)); advanceEventTime(16); moveTo(Offset(x + 40f, y)); advanceEventTime(16); moveTo(Offset(x + 50f, y)) }
+        rule.waitForIdle()
+        assertTrue("from 2 s by the finger's way: ${st.playhead}", st.playhead > 2f && st.playhead < 2f + 50f / pps + 0.05f)
         rule.onRoot().performTouchInput { up() }
         rule.waitForIdle()
     }
