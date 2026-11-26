@@ -173,17 +173,21 @@ fun DockSheet(
             pos.animateTo(rest, spring(1f, 500f), initialVelocity = v)
         } finally { dragging = false }
     }
+    // a finger on the sheet: only then does a scroll of its content move it – the content's own scrolling (the field
+    // being typed in kept in view as the keyboard comes and goes) is no drag: it moved the sheet, which then stayed
+    // laid out for moving (its bottom, the add button, under the screen's edge)
+    val touching = remember { booleanArrayOf(false) }
     // the content's scrolls: up raises the sheet before the content moves, down from the content's top lowers it; a
     // fling that ends a drag of the sheet settles it
     val nested = remember(screenPx, locked) {
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
             override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
-                if (locked || source != androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) return androidx.compose.ui.geometry.Offset.Zero
+                if (locked || !touching[0] || source != androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) return androidx.compose.ui.geometry.Offset.Zero
                 return if (available.y < 0f && pos.value < DOCK_HIGH - 1e-3f) { dragBy(available.y); androidx.compose.ui.geometry.Offset(0f, available.y) }
                 else androidx.compose.ui.geometry.Offset.Zero
             }
             override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
-                if (locked || source != androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) return androidx.compose.ui.geometry.Offset.Zero
+                if (locked || !touching[0] || source != androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) return androidx.compose.ui.geometry.Offset.Zero
                 return if (available.y > 0f) { dragBy(available.y); androidx.compose.ui.geometry.Offset(0f, available.y) } else androidx.compose.ui.geometry.Offset.Zero
             }
             override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
@@ -213,6 +217,12 @@ fun DockSheet(
                     // the sheet's empty parts take the touch too (the editor lies under them); and when the last finger
                     // lifts from a drag that moved the sheet without a fling after it (content that didn't scroll), it
                     // settles here – it was left between its states, laid out for moving
+                    // (seen before the content: its scrolls come in the same events)
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) touching[0] = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.any { it.pressed }
+                        }
+                    }
                     .pointerInput(Unit) {
                         awaitPointerEventScope {
                             while (true) {

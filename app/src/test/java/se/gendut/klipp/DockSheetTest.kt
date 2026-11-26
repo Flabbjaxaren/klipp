@@ -15,6 +15,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.verticalScroll
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
@@ -108,5 +111,40 @@ class DockSheetTest {
         rule.mainClock.advanceTimeBy(2000)
         rule.waitForIdle()
         assertEquals(1, dismissed)
+    }
+
+    /**
+     * The content's own scrolling – a field kept in view as the keyboard comes and goes – doesn't move the sheet: it did,
+     * and the sheet then stayed laid out for moving (its add button under the screen's edge after the next lowering).
+     */
+    @Test fun theContentsOwnScrollingDoesNotMoveTheSheet() {
+        val ask = androidx.compose.foundation.relocation.BringIntoViewRequester()
+        val scope = arrayOfNulls<kotlinx.coroutines.CoroutineScope>(1)
+        rule.setContent {
+            KlippTheme {
+                scope[0] = androidx.compose.runtime.rememberCoroutineScope()
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().background(K.Bg).testTag("editor"))
+                    DockSheet("sheet", {}) { _ ->
+                        androidx.compose.foundation.layout.Column(Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                            Box(Modifier.fillMaxWidth().height(60.dp).bringIntoViewRequester(ask))
+                            Box(Modifier.fillMaxWidth().height(2000.dp))
+                        }
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        val root = rule.onNodeWithTag("editor").fetchSemanticsNode().boundsInRoot.height
+        // asked to show a part above the content's top: the content is at its top already, the rest is left over
+        rule.runOnIdle { scope[0]!!.launch { ask.bringIntoView(androidx.compose.ui.geometry.Rect(0f, -400f, 10f, -300f)) } }
+        rule.mainClock.advanceTimeBy(2000)
+        rule.waitForIdle()
+        assertEquals("still expanded", DOCK_HIGH, rule.onNodeWithTag("sheet").fetchSemanticsNode().boundsInRoot.height / root, 0.02f)
+        // and lowered by its handle it is laid out at the smaller height (not the tall one, shifted)
+        rule.onNodeWithTag("dockHandle").performClick()
+        rule.mainClock.advanceTimeBy(2000)
+        rule.waitForIdle()
+        assertEquals("the smaller state", DOCK_LOW, rule.onNodeWithTag("sheet").fetchSemanticsNode().boundsInRoot.height / root, 0.02f)
     }
 }
