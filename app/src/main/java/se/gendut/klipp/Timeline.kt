@@ -1518,6 +1518,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                         capGroupDt = groupCaps to (target - orig.start)
                                     }
                                     applySnap(snap)
+                                    // (off the storyline's row: the landing line doesn't stay behind)
+                                    if (!magReorder && snap == null && mag0 != null) snapLine = null
                                     lastTarget = target
                                     val spec = if (snap != null) Springs.snap() else Springs.follow()
                                     scope.launch { a.start.animateTo(target, spec) }
