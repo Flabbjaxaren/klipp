@@ -546,6 +546,33 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                 }
                 if (done) haptics.confirm()
             }
+            // the playhead scrubbed (without the centred line): snapping to the cuts, a click as it catches one; the finger
+            // held at the strip's edge pans the strip that way, the playhead going on under it
+            var scrubX by remember { mutableStateOf<Float?>(null) }
+            val caught = remember { floatArrayOf(Float.NaN) }
+            fun scrubTo(raw: Float, within: Float) {
+                val stop = scrubSnap(state, total, raw, within)
+                if (stop != (if (caught[0].isNaN()) null else caught[0])) { if (stop != null) haptics.press(); caught[0] = stop ?: Float.NaN }
+                state.playhead = stop ?: raw
+            }
+            LaunchedEffect(scrubX != null, pps) {
+                if (scrubX == null) return@LaunchedEffect
+                val edge = with(density) { 48.dp.toPx() }
+                val most = with(density) { 16.dp.toPx() }
+                val within = with(density) { 12.dp.toPx() } / pps
+                while (true) {
+                    val fx = scrubX ?: break
+                    val step = when {
+                        fx > viewPx - edge -> most * ((fx - (viewPx - edge)) / edge).coerceIn(0.2f, 1f)
+                        fx < edge -> -most * ((edge - fx) / edge).coerceIn(0.2f, 1f)
+                        else -> 0f
+                    }
+                    val moved = if (step != 0f) scroll.scrollBy(step) else 0f
+                    if (moved != 0f) { scrubTo(((scroll.value + fx - sidePx) / pps).coerceIn(0f, total), within); withFrameNanos { } }
+                    // away from the edges (or at the strip's end): wait for the finger to move
+                    else snapshotFlow { scrubX }.first { it != fx }
+                }
+            }
             // a clip held near the strip's edge: the strip scrolls that way (the clip stays under the finger)
             LaunchedEffect(movingId, pps) {
                 val c = (line + laneClips).firstOrNull { it.id == movingId } ?: return@LaunchedEffect
@@ -622,15 +649,14 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                                 if (down.position.y >= bottom) return@awaitEachGesture
                                 val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { ch, _ -> ch.consume() } ?: return@awaitEachGesture
                                 state.playing = false
-                                var caught: Float? = null
                                 fun at(x: Float) {
-                                    val raw = ((x - sidePx) / pps).coerceIn(0f, total)
-                                    val stop = scrubSnap(state, total, raw, within)
-                                    if (stop != caught) { if (stop != null) haptics.press(); caught = stop }
-                                    state.playhead = stop ?: raw
+                                    scrubX = x - scroll.value
+                                    scrubTo(((x - sidePx) / pps).coerceIn(0f, total), within)
                                 }
-                                at(drag.position.x)
-                                horizontalDrag(drag.id) { ch -> ch.consume(); at(ch.position.x) }
+                                try {
+                                    at(drag.position.x)
+                                    horizontalDrag(drag.id) { ch -> ch.consume(); at(ch.position.x) }
+                                } finally { scrubX = null }
                             }
                         }
                         .testTag("simpleStrip:track")

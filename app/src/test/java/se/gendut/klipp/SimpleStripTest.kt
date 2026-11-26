@@ -428,6 +428,28 @@ class SimpleStripTest {
         assertTrue("past the cut, not on it: ${st.playhead}", st.playhead > 8.2f)
     }
 
+    /** The playhead dragged to the strip's edge and held there: the strip pans that way, the playhead going on. */
+    @Test fun thePlayheadHeldAtTheEdgePansTheStrip() {
+        val st = simple()
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        val ruler = rule.onNodeWithTag("simpleStrip:ruler").fetchSemanticsNode().boundsInRoot
+        val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        fun left(id: Long) = rule.onNodeWithTag("simpleClip:$id").fetchSemanticsNode().boundsInRoot.left
+        val x0 = left(1)
+        rule.onRoot().performTouchInput {
+            down(Offset(root.width / 2, ruler.center.y))
+            repeat(10) { advanceEventTime(16); moveTo(Offset(root.width / 2 + (root.width / 2 - 8f) * (it + 1) / 10, ruler.center.y)) }
+        }
+        val p0 = st.playhead
+        rule.mainClock.advanceTimeBy(800)
+        rule.waitForIdle()
+        assertTrue("the strip panned: $x0 → ${left(1)}", left(1) < x0 - 50f)
+        assertTrue("the playhead went on: $p0 → ${st.playhead}", st.playhead > p0 + 0.5f)
+        rule.onRoot().performTouchInput { up() }
+        rule.waitForIdle()
+    }
+
     @Test fun twoFingersZoomTheStrip() {
         val st = simple()
         rule.setContent { KlippTheme { SimpleStrip(st) } }
