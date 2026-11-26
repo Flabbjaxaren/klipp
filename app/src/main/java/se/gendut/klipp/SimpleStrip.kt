@@ -631,20 +631,26 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             LaunchedEffect(scrubX != null, pps) {
                 if (scrubX == null) return@LaunchedEffect
                 val edge = with(density) { 48.dp.toPx() }
-                val most = with(density) { 16.dp.toPx() }
+                // (at most 7 dp a frame – about 420 dp a second – reached gently: deeper in the edge is faster, and it
+                // gathers speed over a third of a second; at full speed at once the strip seemed to leap)
+                val most = with(density) { 7.dp.toPx() }
                 val within = with(density) { SNAP_REACH.toPx() } / pps
+                var heldFrames = 0
                 while (true) {
                     val fx = scrubX ?: break
-                    val step = when {
-                        fx > viewPx - edge -> most * ((fx - (viewPx - edge)) / edge).coerceIn(0.2f, 1f)
-                        fx < edge -> -most * ((edge - fx) / edge).coerceIn(0.2f, 1f)
+                    val depth = when {
+                        fx > viewPx - edge -> ((fx - (viewPx - edge)) / edge).coerceIn(0f, 1f)
+                        fx < edge -> -((edge - fx) / edge).coerceIn(0f, 1f)
                         else -> 0f
                     }
+                    val ease = (heldFrames / 20f).coerceAtMost(1f)
+                    val step = most * kotlin.math.sign(depth) * depth * depth * ease
                     // (the finger held at the edge: the playhead goes on that way, the strip with it)
                     val next = (scrubRaw[0] + step / pps).coerceIn(0f, total)
-                    if (step != 0f && next != scrubRaw[0]) { scrubRaw[0] = next; scrubTo(next, within); keepInView(); withFrameNanos { } }
+                    if (depth != 0f && next != scrubRaw[0]) { heldFrames++; scrubRaw[0] = next; scrubTo(next, within); keepInView(); withFrameNanos { } }
+                    else if (depth != 0f && heldFrames == 0) { heldFrames++; withFrameNanos { } }
                     // away from the edges (or at the film's end): wait for the finger to move
-                    else snapshotFlow { scrubX }.first { it != fx }
+                    else { heldFrames = 0; snapshotFlow { scrubX }.first { it != fx } }
                 }
             }
             // a clip held near the strip's edge: the strip scrolls that way (the clip stays under the finger)
