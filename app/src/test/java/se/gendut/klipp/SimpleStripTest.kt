@@ -13,6 +13,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performClick
@@ -381,6 +382,32 @@ class SimpleStripTest {
         rule.waitForIdle()
         assertTrue("moved through the film: ${st.playhead}", st.playhead > 3f)
         assertEquals("nothing edited", 0, st.undoCount)
+    }
+
+    /**
+     * Without the centred line a drag along the clips moves the playhead (the strip stays where it is); under the clips it
+     * moves the strip (the playhead stays).
+     */
+    @Test fun draggingOnTheClipsScrubsAndUnderThemScrolls() {
+        val st = simple()
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        fun left(id: Long) = rule.onNodeWithTag("simpleClip:$id").fetchSemanticsNode().boundsInRoot.left
+        val c2 = rule.onNodeWithTag("simpleClip:2").fetchSemanticsNode().boundsInRoot
+        val x0 = left(2)
+        // along the storyline's clips, quickly (no hold): the playhead goes, the strip doesn't
+        rule.onRoot().performTouchInput { swipe(Offset(c2.left + 20f, c2.center.y), Offset(c2.left + 260f, c2.center.y), 250) }
+        rule.waitForIdle()
+        assertTrue("the playhead moved: ${st.playhead}", st.playhead > 8f)
+        assertEquals("the strip held still", x0, left(2), 0.5f)
+        assertEquals("nothing edited", 0, st.undoCount)
+        // under the clips: the strip goes, the playhead doesn't
+        val ph = st.playhead
+        val y = c2.bottom + 40f
+        rule.onRoot().performTouchInput { swipe(Offset(c2.right, y), Offset(c2.right - 300f, y), 250) }
+        rule.waitForIdle()
+        assertTrue("the strip scrolled: $x0 → ${left(2)}", left(2) < x0 - 100f)
+        assertEquals("the playhead stayed", ph, st.playhead, 0.001f)
     }
 
     @Test fun twoFingersZoomTheStrip() {

@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -592,10 +594,26 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                                     state.playhead = ((o.x - sidePx) / pps).coerceIn(0f, total)
                             }
                         }
+                        // without the centred line: a drag along the ruler, the rows over the film or its clips moves
+                        // the playhead; under the clips it scrolls the strip. (A clip's own drags – its edges, a hold, a swipe down
+                        // to cut – come first.)
+                        .pointerInput(pps, sidePx, mainTopPx, centered, total) {
+                            if (centered) return@pointerInput
+                            val bottom = mainTopPx + MAIN_H.toPx()
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (down.position.y >= bottom) return@awaitEachGesture
+                                val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { ch, _ -> ch.consume() } ?: return@awaitEachGesture
+                                state.playing = false
+                                fun at(x: Float) { state.playhead = ((x - sidePx) / pps).coerceIn(0f, total) }
+                                at(drag.position.x)
+                                horizontalDrag(drag.id) { ch -> ch.consume(); at(ch.position.x) }
+                            }
+                        }
                         .testTag("simpleStrip:track")
                 ) {
-                    // the time ruler over the clips: drag along it to move the playhead through the film
-                    Ruler(state, pps, sidePx, total, scrub = !centered)
+                    // the time ruler over the clips (a drag along it moves the playhead: the strip's own drag, above)
+                    Ruler(pps, sidePx, total)
                     // the pins (under the clips): on the row's edge towards the storyline, a line to it
                     Canvas(Modifier.fillMaxSize()) {
                         for (lane in above + under) for (c in lane.clips) {
@@ -1054,19 +1072,12 @@ private fun Playhead(state: EditorState, pps: Float, side: androidx.compose.ui.u
     )
 }
 
-/** The time ruler over the clips: a tick each second (or more apart when zoomed out); [scrub]: a drag along it moves the playhead. */
+/** The time ruler over the clips: a tick each second (or more apart when zoomed out). A drag along it is the strip's. */
 @Composable
-private fun Ruler(state: EditorState, pps: Float, sidePx: Float, total: Float, scrub: Boolean) {
+private fun Ruler(pps: Float, sidePx: Float, total: Float) {
     val desc = stringResource(R.string.simple_ruler)
     Canvas(
         Modifier.fillMaxWidth().height(26.dp)
-            .then(if (!scrub) Modifier else Modifier.pointerInput(pps, sidePx) {
-                // (the monitor shows stills while the playhead moves and seeks when it rests – as the timeline's ruler)
-                detectHorizontalDragGestures(
-                    onDragStart = { o -> state.playing = false; state.playhead = ((o.x - sidePx) / pps).coerceIn(0f, total) },
-                    onHorizontalDrag = { ch, _ -> ch.consume(); state.playhead = ((ch.position.x - sidePx) / pps).coerceIn(0f, total) },
-                )
-            })
             .semantics { contentDescription = desc }
             .testTag("simpleStrip:ruler")
     ) {
