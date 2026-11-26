@@ -731,6 +731,17 @@ class SimpleStripTest {
         assertTrue("and the strip did go along: $steps", steps.sum() > 20f)
     }
 
+    /**
+     * A move is told the clip's place in the film closed up without it (what the preview shows): clip 1 (8 s) put
+     * between 2 and 3 lands there – told the place in the film as it stands, it landed a cut too far.
+     */
+    @Test fun aMoveTakesThePlaceInTheFilmClosedUp() {
+        val st = simple()
+        // closed up without clip 1: clip 2 is 0–5, clip 3 is 5–14 – between them is 5 s
+        assertTrue(SimpleStripModel.move(st, st.clip(1), 5f))
+        assertEquals(listOf(2L, 1L, 3L, 4L), order(st))
+    }
+
     @Test fun twoFingersZoomTheStrip() {
         val st = simple()
         rule.setContent { KlippTheme { SimpleStrip(st) } }

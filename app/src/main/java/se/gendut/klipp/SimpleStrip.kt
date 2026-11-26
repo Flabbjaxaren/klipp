@@ -454,7 +454,8 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                     if (x < 0f || x > viewPx - sidePx * 2) viewT = ((sidePx + state.playhead * pps - viewPx / 3) / pps).coerceIn(0f, maxT)
                 }
                 // a clip selected out of view (the dock, a search, a test) comes into view
-                LaunchedEffect(state.selected, pps) {
+                // (when it is selected – not at every zoom step: that pulled the strip to the clip during a pinch)
+                LaunchedEffect(state.selected) {
                     val c = line.firstOrNull { it.id == state.selected } ?: return@LaunchedEffect
                     val a = sidePx + c.start * pps - scrollPx()
                     val b = sidePx + c.end * pps - scrollPx()
@@ -562,8 +563,6 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                 }
                 return film + hung
             }
-            // (the toStart the storyline's move takes for its place [p] in the film closed up without [m])
-            fun moveStart(m: Clip, p: Float) = if (line.any { it.id == m.id } && p > m.start + 1e-3f) p + m.length else p
             // a clip dropped: to another place on its row (the storyline's own reorder), or onto another row
             fun drop(id: Long, cancelled: Boolean) {
                 val dx = if (cancelled) 0f else movingDx
@@ -584,7 +583,9 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                 val raw = now.start + dx / pps
                 // into the storyline: the place the finger shows (as while it was held); onto a row: as dragged, snapped
                 val film = if (main) filmIf(now, now.start + (dx + grab) / pps, true, ok) else emptyMap()
-                val at = film[now.id]?.let { moveStart(now, it) } ?: if (!main && ok) snapOf(now, raw).first else raw
+                // (its place in the film closed up without it is what the move takes: it looks for the nearest edit point
+                // there – given the place in the film as it stands, a clip moved later could land a cut too far)
+                val at = film[now.id] ?: if (!main && ok) snapOf(now, raw).first else raw
                 // the storyline stays shown as it will be until the move has landed (back and forth otherwise)
                 if (main) landingStarts = film
                 val done = when {
@@ -597,6 +598,8 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             // the playhead moved by a finger (dragged along the clips, or the strip under the centred line): soft detents at
             // the cuts, a click as one catches it. Returns how far the playhead went, in px.
             val flingJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+            // (a run or a settle ends when the film starts playing or the zoom changes: it went on writing the playhead)
+            LaunchedEffect(state.playing, pps) { if (state.playing || flingJob[0]?.isActive == true) flingJob[0]?.cancel() }
             val caught = remember { floatArrayOf(Float.NaN) }
             fun scrubTo(raw: Float, within: Float): Float {
                 val (t, stop) = scrubDetent(state, total, raw, within)
@@ -652,8 +655,13 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                     val ease = (heldFrames / 20f).coerceAtMost(1f)
                     val step = most * kotlin.math.sign(depth) * depth * depth * ease
                     val next = (scrubRaw[0] + step / pps).coerceIn(0f, total)
-                    if (depth != 0f && next != scrubRaw[0]) { heldFrames++; scrubRaw[0] = next; keepInView(scrubTo(next, within)); withFrameNanos { } }
-                    else if (depth != 0f && heldFrames == 0) { heldFrames++; withFrameNanos { } }
+                    val atEnd = (depth > 0f && scrubRaw[0] >= total) || (depth < 0f && scrubRaw[0] <= 0f)
+                    if (depth != 0f && !atEnd) {
+                        // (the first steps of the ramp can be too small to move it: the ramp goes on all the same)
+                        heldFrames++
+                        if (next != scrubRaw[0]) { scrubRaw[0] = next; keepInView(scrubTo(next, within)) }
+                        withFrameNanos { }
+                    }
                     // away from the edges (or at the film's end): wait for the finger to move
                     else { heldFrames = 0; snapshotFlow { scrubX }.first { it != fx } }
                 }
