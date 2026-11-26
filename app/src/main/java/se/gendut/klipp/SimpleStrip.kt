@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.scrollBy
@@ -61,6 +62,8 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import kotlinx.coroutines.launch
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -80,6 +83,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
+import kotlin.math.min
 import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
@@ -598,23 +602,49 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             // the playhead moved by a finger (dragged along the clips, or the strip under the centred line): soft detents at
             // the cuts, a click as one catches it. Returns how far the playhead went, in px.
             val flingJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+            // the cut the playhead is caught on: shown as the timeline shows a snap – a line that lights up with a glow
+            // (kept drawn while the glow fades out after it has let go)
+            var snapAt by remember { mutableStateOf<Float?>(null) }
+            var snapShown by remember { mutableStateOf<Float?>(null) }
+            val snapGlow = remember { Animatable(0f) }
+            LaunchedEffect(snapAt) {
+                val s = snapAt
+                if (s != null) {
+                    snapShown = s
+                    snapGlow.snapTo(1.6f)
+                    snapGlow.animateTo(1f, Springs.pop())
+                } else {
+                    snapGlow.animateTo(0f, tween(160))
+                    snapShown = null
+                }
+            }
             // (a run or a settle ends when the film starts playing or the zoom changes: it went on writing the playhead)
-            LaunchedEffect(state.playing, pps) { if (state.playing || flingJob[0]?.isActive == true) flingJob[0]?.cancel() }
+            LaunchedEffect(state.playing, pps) {
+                if (state.playing || flingJob[0]?.isActive == true) flingJob[0]?.cancel()
+                if (state.playing) snapAt = null
+            }
             val caught = remember { floatArrayOf(Float.NaN) }
             fun scrubTo(raw: Float, within: Float): Float {
                 val (t, stop) = scrubDetent(state, total, raw, within)
-                if (stop != (if (caught[0].isNaN()) null else caught[0])) { if (stop != null) haptics.press(); caught[0] = stop ?: Float.NaN }
+                if (stop != (if (caught[0].isNaN()) null else caught[0])) { if (stop != null) haptics.press(); caught[0] = stop ?: Float.NaN; snapAt = stop }
                 val was = state.playhead
                 state.playhead = t
                 return (t - was) * pps
             }
             // let go: near a cut the playhead settles on it, the last pixels gliding
+            // (the snap line stays a moment on the cut it settled on, then goes)
             suspend fun settle(within: Float) {
-                val stop = scrubSnap(state, total, state.playhead, within) ?: return
-                if (stop == state.playhead) return
-                haptics.press()
-                androidx.compose.animation.core.animate(state.playhead, stop, animationSpec = androidx.compose.animation.core.spring(1f, 600f)) { v, _ -> state.playhead = v }
-                state.playhead = stop
+                try {
+                    val stop = scrubSnap(state, total, state.playhead, within) ?: return
+                    if (stop != state.playhead) {
+                        if (snapAt != stop) haptics.press()
+                        snapAt = stop
+                        androidx.compose.animation.core.animate(state.playhead, stop, animationSpec = androidx.compose.animation.core.spring(1f, 600f)) { v, _ -> state.playhead = v }
+                        state.playhead = stop
+                    }
+                    snapAt = stop
+                    kotlinx.coroutines.delay(SNAP_HOLD_MS)
+                } finally { snapAt = null; caught[0] = Float.NaN }
             }
             // let go moving ([v] px a second, + = later in the film): it runs on, slowing
             suspend fun runOn(v: Float, step: (Float) -> Float) {
@@ -767,7 +797,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                                         to(drag.position.x)
                                         horizontalDrag(drag.id) { ch -> ch.consume(); to(ch.position.x) }
                                     } finally { scrubX = null }
-                                    if (ended) flingJob[0] = stripScope.launch { settle(within) }
+                                    if (ended) flingJob[0] = stripScope.launch { settle(within) } else snapAt = null
                                 }
                                 else -> {
                                     fun to(x: Float, ms: Long) { vt.addPosition(ms, Offset(x, 0f)); panBy(-(x - lastX)); lastX = x }
@@ -923,6 +953,16 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                         )
                     }
                     if (!centered) Playhead(state, pps, side, total, with(density) { contentW.toPx() }, lineH)
+                    // the snap: a light line on the cut with a glow that pops as it catches (over the playhead)
+                    snapShown?.let { cut ->
+                        Canvas(Modifier.fillMaxSize().zIndex(6f).testTag(if (snapAt != null) "simpleStrip:snap" else "simpleStrip:snapFading")) {
+                            val x = sidePx + cut * pps
+                            val g = snapGlow.value
+                            val top = 22.dp.toPx()
+                            drawRect(K.Mark.copy(alpha = 0.18f * g), Offset(x - 6.dp.toPx() * g, top), Size(12.dp.toPx() * g, size.height - top))
+                            drawRect(K.Mark.copy(alpha = min(1f, g)), Offset(x - 1.dp.toPx(), top), Size(2.dp.toPx(), size.height - top))
+                        }
+                    }
                 }
             }
             }
@@ -1311,6 +1351,8 @@ private fun CenterPlayhead(state: EditorState, total: Float, lineH: androidx.com
 
 /** Under the ruler (where the rows start, from the strip's top); the storyline's height; a row's height and step. */
 private val RULER_H = 30.dp
+/** How long the snap line stays on the cut the playhead settled on (ms). */
+private const val SNAP_HOLD_MS = 350L
 private val MAIN_H = 72.dp
 private val LANE_H = 36.dp
 private val LANE_STEP = 42.dp

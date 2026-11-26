@@ -438,6 +438,33 @@ class SimpleStripTest {
         assertTrue("past the cut, not on it: ${st.playhead}", st.playhead > 8.2f)
     }
 
+    /** Caught on a cut, the strip shows it as the timeline shows a snap (a line that lights up); after letting go it goes. */
+    @Test fun aCaughtCutIsShownWithASnapLine() {
+        val st = simple()
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        val ruler = rule.onNodeWithTag("simpleStrip:ruler").fetchSemanticsNode().boundsInRoot
+        val pps = rule.onNodeWithTag("simpleClip:2").fetchSemanticsNode().size.width / 5f
+        val y = ruler.center.y
+        st.playhead = 6f
+        rule.waitForIdle()
+        rule.onRoot().performTouchInput { down(Offset(300f, y)); advanceEventTime(16); moveTo(Offset(360f, y)) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("simpleStrip:snap").assertDoesNotExist()
+        // on to the cut at 8 s, the finger still down: caught, the line shows
+        val left = (8f - st.playhead) * pps
+        rule.onRoot().performTouchInput { repeat(10) { advanceEventTime(16); moveTo(Offset(360f + left * (it + 1) / 10, y)) } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("simpleStrip:snap").assertExists()
+        // let go: it settles on the cut, then the line goes
+        rule.onRoot().performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(1500)
+        rule.waitForIdle()
+        assertEquals(8f, st.playhead, 0.0001f)
+        rule.onNodeWithTag("simpleStrip:snap").assertDoesNotExist()
+        rule.onNodeWithTag("simpleStrip:snapFading").assertDoesNotExist()
+    }
+
     /**
      * A clip taken hold of and lifted out of the storyline: the others stay where they are (its place empty). Put down
      * on the storyline again, elsewhere: they show the film as it will be when it is let go. Lifted out again: back to
