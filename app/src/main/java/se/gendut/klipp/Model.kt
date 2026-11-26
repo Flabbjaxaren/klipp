@@ -483,6 +483,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
      * for the playhead, a title appeared over another clip's picture.
      */
     var pictureAt by mutableStateOf<Float?>(null)
+    /** The scrub preview draws a picture of its own over the player's (then the picture's time is its to tell). */
+    var previewCovers = false
     /** While a clip edge is trimmed: the frame at the edit point (source time), as in other editing programs. */
     var trimView by mutableStateOf<TrimView?>(null)
     /** Each audio clip's level and its keyframes (the volume line on the clips). */
@@ -558,7 +560,15 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var dockRow by mutableStateOf(DockRow.NONE)
     /** The edit page shows the timeline or the sequence's transcript. */
     var editView by mutableStateOf(EditView.TIMELINE)
-    var playhead by mutableFloatStateOf(14f)
+    private var playheadAt by mutableFloatStateOf(14f)
+    var playhead: Float
+        get() = playheadAt
+        set(v) {
+            // paused and at rest: the picture stays the old place's until it has caught up – and its titles with it, from
+            // this very moment (set a frame later, a title of the new place showed over the old picture for that frame)
+            if (v != playheadAt && !playing && !scrubbing && pictureAt == null) pictureAt = playheadAt
+            playheadAt = v
+        }
     var playing by mutableStateOf(false)
     var selected by mutableStateOf<Long?>(null)
     /** The sequence's tracks as the timeline's rows (see Tracks.kt): V_n … V1, A1 … A_m. Set with [setTrackRows]. */

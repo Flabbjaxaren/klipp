@@ -120,21 +120,6 @@ object Thumbs {
         }
     }
 
-    /**
-     * The thumbnail already in memory nearest [sec] (source seconds) of [uri0] between [lo] and [hi] – the timeline's
-     * filmstrip has them for every clip in view: a stand-in the moment a clip is scrubbed into whose still isn't ready
-     * (no scrub frames for it, an HDR original without a proxy). Immediate; null when there is none.
-     */
-    fun nearest(uri0: Uri, sec: Double, lo: Double, hi: Double): Pair<Double, ImageBitmap>? {
-        val prefix = "$uri0@"
-        return synchronized(cache) {
-            cache.entries.asSequence().filter { it.key.startsWith(prefix) }
-                .mapNotNull { e -> e.key.substring(prefix.length).toDoubleOrNull()?.let { it to e.value } }
-                .filter { it.first >= lo - 0.5 && it.first <= hi + 0.5 }
-                .minByOrNull { abs(it.first - sec) }
-        }
-    }
-
     suspend fun load(context: Context, uri0: Uri, atSec: Double = 1.0): ImageBitmap? {
         // the proxy when there is one (1080p, dense keyframes) – much cheaper than the 4K original
         val uri = se.gendut.klipp.engine.Proxies.videoUri(uri0)
@@ -490,9 +475,10 @@ fun PlaybackSync(controller: ProjectController, playback: ProgramPlayback, state
         var settle: kotlinx.coroutines.Job? = null
         var last = state.playhead
         snapshotFlow { state.playhead }.collect { ph ->
-            if (state.playing || kotlin.math.abs(ph - last) < 0.0005f) { last = ph; return@collect }
+            // (no scrub comes of it: the titles go with the playhead)
+            if (state.playing || kotlin.math.abs(ph - last) < 0.0005f) { last = ph; if (!state.scrubbing) state.pictureAt = null; return@collect }
             // (the playhead set where playback paused: already sought, no still)
-            if (ph == pauseSnap) { last = ph; pauseSnap = -1f; return@collect }
+            if (ph == pauseSnap) { last = ph; pauseSnap = -1f; if (!state.scrubbing) state.pictureAt = null; return@collect }
             last = ph
             state.scrubbing = true
             settle?.cancel()
@@ -501,6 +487,8 @@ fun PlaybackSync(controller: ProjectController, playback: ProgramPlayback, state
                 val before = playback.framesShown
                 playback.seek(ph.toDouble())
                 kotlinx.coroutines.withTimeoutOrNull(900) { snapshotFlow { playback.framesShown }.first { it != before } }
+                // (the player's own picture in sight: it is this place's now – the titles with it)
+                if (!state.previewCovers) state.pictureAt = ph
                 // and the player is ready (not in the middle of new buffering) – then a few more frames, so the surface
                 // surely shows the frame before the still is removed (otherwise it could flash black)
                 kotlinx.coroutines.withTimeoutOrNull(600) {
@@ -510,6 +498,7 @@ fun PlaybackSync(controller: ProjectController, playback: ProgramPlayback, state
                 kotlinx.coroutines.withTimeoutOrNull(2500) { snapshotFlow { playback.picking }.first { !it } }
                 kotlinx.coroutines.delay(100)
                 state.scrubbing = false
+                state.pictureAt = null
             }
         }
     }

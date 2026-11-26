@@ -244,9 +244,13 @@ fun LivePreview(
     val t = state.playhead.toDouble()
     val w = q.width.coerceAtLeast(2)
     val h = q.height.coerceAtLeast(2)
+    val filmEnd = q.video.flatMap { it.clips }.maxOfOrNull { it.end } ?: 0.0
     // V1 at the bottom; clips covering the playhead (the selected clip is shown even if the playhead is outside it)
     val layers = q.video.filter { it.enabled }.mapNotNull { tr ->
-        tr.clips.firstOrNull { t >= it.start - 5e-4 && t < it.end - 5e-4 } ?: tr.clips.firstOrNull { t >= it.start - 5e-4 && t < it.end + 5e-4 } ?: live?.let { l -> tr.clips.firstOrNull { it.id == l.id } }
+        // (on a clip's very end it still counts when nothing follows it – but a title only at the film's end: on the cut
+        // where it ends it lay over the next clip's picture)
+        tr.clips.firstOrNull { t >= it.start - 5e-4 && t < it.end - 5e-4 }
+            ?: tr.clips.firstOrNull { t >= it.start - 5e-4 && t < it.end + 5e-4 && (it.text == null || t >= filmEnd - 5e-4) } ?: live?.let { l -> tr.clips.firstOrNull { it.id == l.id } }
     }.map { c -> c.at(t).copy(kf = emptyMap()).let { if (live != null && it.id == live.id) it.withLive(live) else it } }
     // latest frame per clip, with its own source time – shown until the next one is decoded (never black in between)
     val frames = remember { mutableStateMapOf<Long, Pair<Double, ImageBitmap>>() }
@@ -268,9 +272,7 @@ fun LivePreview(
         val deep = gs?.active == true
         // exact frame from the cache, otherwise (while the finger drags) the low-res scrub frame already in memory
         ((if (deep) Frames.cachedDeep(uri, sec) else null)?.let { sec to it } ?: Frames.cached(uri, sec)?.let { sec to it }
-            ?: (if (state.scrubbing) se.gendut.klipp.engine.ScrubFrames.peek(media, sec, lo, hi, read = true) else null)
-            // (nothing yet for a clip just scrubbed into: the timeline's thumbnail of it – the right clip, at once)
-            ?: (if (state.scrubbing && frames[c.id] == null) Thumbs.nearest(media, sec, lo, hi) else null))
+            ?: if (state.scrubbing) se.gendut.klipp.engine.ScrubFrames.peek(media, sec, lo, hi, read = true) else null)
             ?.let { hits[c.id] = it }
         // while the finger drags: the scrub frame (low-res, immediate) or the nearest keyframe; the exact frame at full
         // resolution once the playhead has rested for a moment or the finger is lifted
@@ -372,12 +374,21 @@ fun LivePreview(
     // until every clip's first graded still is ready, nothing is drawn: the player's frame underneath (already graded)
     // shows through. Otherwise every drag began with a flash of the ungraded (log) still, or black. Not when forced –
     // then the player has no frame to show.
-    val ready = force || layers.all { c -> c.text != null || (if (c.id in ungraded) (hits[c.id] ?: frames[c.id]) != null else gradedFor(c.id) != null) }
+    // (and every title's picture: without it the preview stood without its title for the moment it took to draw)
+    val ready = force || layers.all { c ->
+        if (c.text != null) (halves[c.id]?.let { TitleBitmaps.cached(it, w / 2, h / 2) } ?: titles[c.id]) != null
+        else if (c.id in ungraded) (hits[c.id] ?: frames[c.id]) != null else gradedFor(c.id) != null
+    }
     // the picture behind the playhead (a clip just scrubbed into, its still not there yet): the last one stays, and the
     // titles over it are drawn for its time – not the player's older frame under the new place's titles
     val behind = !ready || (bottom != null && bottomImg == null)
-    val stale = if (behind && state.scrubbing && lastBottom[0] != null && !lastBottomAt[0].isNaN()) lastBottomAt[0] else null
-    SideEffect { if (state.pictureAt != stale) state.pictureAt = stale }
+    val hasLast = state.scrubbing && lastBottom[0] != null && !lastBottomAt[0].isNaN()
+    val stale = if (behind && hasLast) lastBottomAt[0] else null
+    SideEffect {
+        // nothing of its own in sight (behind, no last picture): the player's picture shows – its time is kept as it is
+        state.previewCovers = ready || hasLast
+        if ((!behind || hasLast) && state.pictureAt != stale) state.pictureAt = stale
+    }
     if (!ready) {
         val img = lastBottom[0]
         if (stale != null && img != null) Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
