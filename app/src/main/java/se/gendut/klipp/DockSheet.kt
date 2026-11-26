@@ -211,7 +211,9 @@ fun DockSheet(
             val moving = tall && !locked && dragging
             val layoutFrac = if (moving) DOCK_HIGH + 0.02f else pos.value.coerceIn(0.05f, 1f)
             Column(
-                (if (tall) Modifier.fillMaxHeight(layoutFrac).graphicsLayer { translationY = if (moving) (layoutFrac - pos.value) * screenPx else 0f } else Modifier)
+                (if (tall) Modifier.fillMaxHeight(layoutFrac).graphicsLayer { translationY = if (moving) (layoutFrac - pos.value) * screenPx else 0f }
+                // a short sheet keeps its height: pulled down it closes (unless [canClose] keeps it – a recording)
+                else Modifier.pullDownToClose(canClose = canClose) { haptics.tick(); vis.targetState = false })
                     .fillMaxWidth(if (side) SIDE_WIDTH else 1f)
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(K.Surface)
                     // the sheet's empty parts take the touch too (the editor lies under them); and when the last finger
@@ -255,6 +257,10 @@ fun DockSheet(
                         .semantics { contentDescription = "dockHandle" }.testTag("dockHandle"),
                     contentAlignment = Alignment.Center,
                 ) { Box(Modifier.size(36.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(K.OutlineVar)) }
+                // (a short one: only the look of it – pulled, the whole sheet goes down)
+                else if (!compact) Box(Modifier.fillMaxWidth().height(28.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(36.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(K.OutlineVar))
+                }
                 else Box(Modifier.height(10.dp))
                 content(close)
             }

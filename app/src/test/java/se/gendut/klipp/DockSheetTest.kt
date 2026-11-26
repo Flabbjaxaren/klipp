@@ -232,4 +232,33 @@ class DockSheetTest {
         repeat(4) { rule.mainClock.advanceTimeByFrame() }
         assertFalse("closed within a few frames of the release", shown.value)
     }
+
+    /** The short sheet (the voice-over) closes when pulled down too – not while [canClose] keeps it (a recording). */
+    @Test fun aShortSheetPulledDownClosesUnlessItIsKept() {
+        var dismissed = 0
+        var keep = true
+        rule.setContent {
+            KlippTheme {
+                Box(Modifier.fillMaxSize()) {
+                    DockSheet("sheet", { dismissed++ }, canClose = { !keep }, tall = false) { _ -> Box(Modifier.fillMaxWidth().height(200.dp)) }
+                }
+            }
+        }
+        rule.waitForIdle()
+        fun pull() = rule.onNodeWithTag("sheet").performTouchInput {
+            val from = Offset(width / 2f, 20f)
+            down(from)
+            for (i in 1..20) moveTo(Offset(from.x, from.y + height * 0.8f * i / 20))
+            up()
+        }
+        pull()
+        rule.mainClock.advanceTimeBy(2000)
+        rule.waitForIdle()
+        assertEquals("kept (recording)", 0, dismissed)
+        keep = false
+        pull()
+        rule.mainClock.advanceTimeBy(2000)
+        rule.waitForIdle()
+        assertEquals(1, dismissed)
+    }
 }
