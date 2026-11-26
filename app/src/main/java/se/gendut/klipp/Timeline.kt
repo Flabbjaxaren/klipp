@@ -2304,17 +2304,18 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                         if (x1 < 0f || x0 > size.width) continue
                         val sel = state.selectedCaption == c0.id || c0.id in state.multiCaptions || c0.id in lassoCapLive
                         val wpx = (x1 - x0 - 1.dp.toPx()).coerceAtLeast(2f)
-                        // hidden caption track: gray
-                        val capCol = if (c0.hidden) K.Outline else K.Teal
-                        drawRoundRect(if (sel) capCol.copy(alpha = 0.55f) else capCol.copy(alpha = if (c0.hidden) 0.18f else 0.28f), Offset(x0, top), Size(wpx, h), CornerRadius(6.dp.toPx()))
+                        // a quiet blue block with light blue text (a clip's colors: told apart by hue); selected = the
+                        // accent, as a selected clip; a hidden caption track: gray
+                        drawRoundRect(if (c0.hidden) K.Outline.copy(alpha = 0.18f) else CaptionBg, Offset(x0, top), Size(wpx, h), CornerRadius(6.dp.toPx()))
                         if (sel) {
-                            drawRoundRect(capCol, Offset(x0, top), Size(wpx, h), CornerRadius(6.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+                            drawRoundRect(K.Primary, Offset(x0, top), Size(wpx, h), CornerRadius(6.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
                             // the (trim) handles only on a single selected caption
-                            if (state.selectedCaption == c0.id) for (hx in listOf(x0 + 3.dp.toPx(), x0 + wpx - 3.dp.toPx())) drawRoundRect(capCol, Offset(hx - 2.dp.toPx(), top + h * 0.2f), Size(4.dp.toPx(), h * 0.6f), CornerRadius(2.dp.toPx()))
+                            if (state.selectedCaption == c0.id) for (hx in listOf(x0 + 3.dp.toPx(), x0 + wpx - 3.dp.toPx())) drawRoundRect(K.Primary, Offset(hx - 2.dp.toPx(), top + h * 0.2f), Size(4.dp.toPx(), h * 0.6f), CornerRadius(2.dp.toPx()))
                         }
                         if (wpx > 18.dp.toPx()) drawContext.canvas.nativeCanvas.let { cv ->
                             cv.save()
                             cv.clipRect(x0 + 6.dp.toPx(), top, x0 + wpx - 6.dp.toPx(), top + h)
+                            paint.color = CaptionFgArgb
                             paint.alpha = if (c0.hidden) 110 else 255
                             cv.drawText(c0.text.replace('\n', ' '), x0 + 8.dp.toPx(), top + h / 2 + paint.textSize * 0.36f, paint)
                             cv.restore()
@@ -2356,7 +2357,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     }
                 }
                 volTip?.let { (at, db) ->
-                    val paint = capPaint.apply { textSize = 13.sp.toPx() }
+                    val paint = capPaint.apply { textSize = 13.sp.toPx(); color = android.graphics.Color.rgb(0xD8, 0xF5, 0xEC) }
                     val text = (if (db > 0.05f) "+" else "") + "%.1f dB".format(db).replace('-', '−')
                     val tw = paint.measureText(text)
                     val pad = 8.dp.toPx()
@@ -2975,3 +2976,7 @@ internal fun fadeReach(transitions: List<UiTransition>, preview: UiTransition?, 
         .firstOrNull { if (inEdge) it.to == clip else it.from == clip } ?: return 0f
     return if (tr.from != null && tr.to != null) -(tr.end - tr.start) / 2f else tr.end - tr.start
 }
+
+/** A caption's block in the timeline and its text (as the other clips: a quiet tone of its own hue). */
+private val CaptionBg = Color(0xFF1E3350)
+private const val CaptionFgArgb = 0xFFCFE3FF.toInt()
