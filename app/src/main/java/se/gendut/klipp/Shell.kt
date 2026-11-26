@@ -572,8 +572,11 @@ internal fun EditPage(
                 exit = slideOutVertically(spring(1f, 500f)) { it } + fadeOut(),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                // (the sheet takes the touches on its empty parts too: the timeline lies under it)
-                Box(Modifier.fillMaxSize().background(K.Surface).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).pointerInput(Unit) {}) {
+                // (the sheet takes the touches on its empty parts too: the timeline lies under it; pulled down it
+                // closes, as Done – all of it follows the finger, its ground too)
+                val haptics = rememberHaptics()
+                Box(Modifier.fillMaxSize().pullDownToClose { haptics.tick(); state.inspecting = false }
+                    .background(K.Surface).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).pointerInput(Unit) {}) {
                     PropertiesPanel(state) { state.inspecting = false }
                 }
             }
@@ -583,7 +586,9 @@ internal fun EditPage(
                 exit = slideOutVertically(spring(1f, 500f)) { it } + fadeOut(),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                Box(Modifier.fillMaxSize().background(K.Surface).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).pointerInput(Unit) {}) {
+                val haptics = rememberHaptics()
+                Box(Modifier.fillMaxSize().pullDownToClose { haptics.tick(); state.editingCaption = false }
+                    .background(K.Surface).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).pointerInput(Unit) {}) {
                     CaptionInspector(state)
                 }
             }

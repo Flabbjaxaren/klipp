@@ -297,8 +297,11 @@ internal fun Modifier.pullDownToClose(onClose: () -> Unit): Modifier {
         if (closing(at) || velocity > flingPx) {
             off.animateTo(height[0].toFloat(), spring(1f, 600f), initialVelocity = velocity.coerceAtLeast(0f))
             close()
-            // (still shown – the panel didn't go: it comes back)
-            off.snapTo(0f)
+            // it stays down: what shows it lets it go (its own slide away runs unseen – the panel is gone already). Put
+            // back at once it was shown again for that slide: it went away twice. Still here a while later (the panel
+            // didn't go): it comes back
+            kotlinx.coroutines.delay(700)
+            off.animateTo(0f, spring(1f, 600f))
         } else off.animateTo(0f, spring(1f, 600f), initialVelocity = velocity)
     }
     val nested = remember {

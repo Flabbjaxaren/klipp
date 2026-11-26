@@ -147,4 +147,67 @@ class DockSheetTest {
         rule.waitForIdle()
         assertEquals("the smaller state", DOCK_LOW, rule.onNodeWithTag("sheet").fetchSemanticsNode().boundsInRoot.height / root, 0.02f)
     }
+
+    /** The sheet's top from the finger's release until it is gone, a frame at a time: it only goes down. */
+    private fun topsAfterAPullDown(tag: String): List<Float> {
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag(tag).performTouchInput {
+            val from = Offset(width / 2f, 40f)
+            down(from)
+            for (i in 1..30) moveTo(Offset(from.x, from.y + height * 0.85f * i / 30))
+            up()
+        }
+        val tops = mutableListOf<Float>()
+        for (i in 0 until 150) {
+            rule.mainClock.advanceTimeByFrame()
+            val n = rule.onAllNodes(androidx.compose.ui.test.hasTestTag(tag)).fetchSemanticsNodes()
+            if (n.isEmpty()) break
+            tops += n[0].boundsInRoot.top
+        }
+        return tops
+    }
+
+    /**
+     * Pulled down, a panel goes away once: it slid away, was put back for its host's own slide away and went again. The
+     * whole panel moves, its ground too (only its content did, and the empty ground went after).
+     */
+    @Test fun aPanelPulledDownGoesAwayOnce() {
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        rule.setContent {
+            KlippTheme {
+                Box(Modifier.fillMaxSize()) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        shown.value, Modifier.fillMaxSize(),
+                        exit = androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.spring(1f, 500f)) { it },
+                    ) {
+                        Box(Modifier.fillMaxSize().pullDownToClose { shown.value = false }.background(K.Surface).testTag("panel")) {
+                            Box(Modifier.fillMaxWidth().height(100.dp))
+                        }
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        val tops = topsAfterAPullDown("panel")
+        assertFalse(shown.value)
+        assertTrue("it went: $tops", tops.size > 3)
+        for (i in 1 until tops.size) assertTrue("frame $i went back up: $tops", tops[i] >= tops[i - 1] - 1f)
+    }
+
+    @Test fun aDockedSheetPulledDownGoesAwayOnce() {
+        var dismissed = 0
+        rule.setContent {
+            KlippTheme {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().background(K.Bg).testTag("editor"))
+                    DockSheet("sheet", { dismissed++ }) { _ -> Box(Modifier.fillMaxWidth().height(100.dp)) }
+                }
+            }
+        }
+        rule.waitForIdle()
+        val tops = topsAfterAPullDown("sheet")
+        for (i in 1 until tops.size) assertTrue("frame $i went back up: $tops", tops[i] >= tops[i - 1] - 1f)
+        rule.mainClock.advanceTimeBy(2000)
+        assertEquals(1, dismissed)
+    }
 }

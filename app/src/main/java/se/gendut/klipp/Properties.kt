@@ -248,8 +248,8 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
     val p = pState.value
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
-    // (pulled down it closes, as Done)
-    Column(Modifier.fillMaxSize().pullDownToClose { haptics.tick(); onClose() }.background(K.Bg).testTag("properties")) {
+    // (pulled down it closes, as Done – the whole sheet moves: see where it is shown)
+    Column(Modifier.fillMaxSize().background(K.Bg).testTag("properties")) {
         // a tool group of the clip opened from its toolbar: the group's name above the clip's
         val groupTitle = if (state.inspectGroup == GROUP_PICTURE && p?.isTitle == false && !p.isAudio) stringResource(R.string.design_picture) else null
         SheetHeader(
