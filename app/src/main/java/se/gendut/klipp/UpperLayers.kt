@@ -958,7 +958,8 @@ private fun OverlayText(plan: LayerPlan, state: EditorState, controller: Project
     Canvas(Modifier.fillMaxSize()) {
         // read in the draw phase: during playback only the drawing is redone, nothing is recomposed every frame
         // (at – or past – the timeline's very end: its last frame's titles and captions, as the picture under them – lastFrameAt)
-        val t = state.playhead.toDouble().let { p -> lastFrameAt(controller.snapshot)?.let { minOf(p, it) } ?: p }
+        // (while scrubbing with the picture behind: the picture's time – a title never over another clip's picture)
+        val t = (state.pictureAt ?: state.playhead).toDouble().let { p -> lastFrameAt(controller.snapshot)?.let { minOf(p, it) } ?: p }
         // titles that follow a tracked object are redrawn when the tracking or the link changes
         se.gendut.klipp.engine.TitleFollow.revision
         for (captions in OVERLAY_KINDS) {

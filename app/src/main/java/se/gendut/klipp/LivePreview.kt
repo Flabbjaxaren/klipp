@@ -222,12 +222,16 @@ fun LivePreview(
     val graded = remember { mutableStateMapOf<Long, Pair<Any, ImageBitmap>>() }
     // the source time of each graded still: an older one is only shown for the same frame (or while dragging/scrubbing)
     val gradedAt = remember { HashMap<Long, Double>() }
+    // (gone: the titles follow the playhead again)
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { state.pictureAt = null } }
     // shown while dragging a slider/in the image/a color wheel, scrubbing, or when the player has no frame yet
-    state.trimView?.let { TrimFrame(controller, it, modifier); return }
+    state.trimView?.let { SideEffect { if (state.pictureAt != null) state.pictureAt = null }; TrimFrame(controller, it, modifier); return }
     val live = state.live?.takeUnless { it.isAudio }
     if (live == null && !state.scrubbing && gs?.live == null && gs?.shownKey == null && !force) {
         // the color page at rest: the still through the video chain is fetched ahead, so a drag starts with it
         if (gs?.active == true && !state.playing) DeepPrefetch(controller, state)
+        // (no picture of its own: the titles follow the playhead)
+        SideEffect { if (state.pictureAt != null) state.pictureAt = null }
         return
     }
     val q = controller.snapshot.playable().sequence ?: return
@@ -259,7 +263,7 @@ fun LivePreview(
         val deep = gs?.active == true
         // exact frame from the cache, otherwise (while the finger drags) the low-res scrub frame already in memory
         ((if (deep) Frames.cachedDeep(uri, sec) else null)?.let { sec to it } ?: Frames.cached(uri, sec)?.let { sec to it }
-            ?: if (state.scrubbing) se.gendut.klipp.engine.ScrubFrames.peek(media, sec, lo, hi) else null)
+            ?: if (state.scrubbing) se.gendut.klipp.engine.ScrubFrames.peek(media, sec, lo, hi, read = true) else null)
             ?.let { hits[c.id] = it }
         // while the finger drags: the scrub frame (low-res, immediate) or the nearest keyframe; the exact frame at full
         // resolution once the playhead has rested for a moment or the finger is lifted
@@ -346,13 +350,15 @@ fun LivePreview(
     fun gradedFor(id: Long): ImageBitmap? = graded[id]?.second?.takeIf {
         moving || (hits[id] ?: frames[id])?.first?.let { at -> kotlin.math.abs((gradedAt[id] ?: Double.NaN) - at) < 1e-3 } == true
     }
-    // the last image shown at the bottom: shown instead of black until a new clip's first frame is decoded
+    // the last image shown at the bottom: shown instead of black until a new clip's first frame is decoded – and the
+    // playhead's time then (the titles over it are drawn for that time meanwhile)
     val lastBottom = remember { arrayOfNulls<ImageBitmap>(1) }
+    val lastBottomAt = remember { floatArrayOf(Float.NaN) }
     val bottom = layers.firstOrNull { it.text == null }
     val bottomImg = bottom?.let { b -> gradedFor(b.id) ?: (hits[b.id] ?: frames[b.id])?.second }
     // write after composition, and drop images for clips no longer shown
     SideEffect {
-        if (bottomImg != null) lastBottom[0] = bottomImg
+        if (bottomImg != null) { lastBottom[0] = bottomImg; lastBottomAt[0] = t.toFloat() }
         val ids = layers.mapTo(HashSet()) { it.id }
         // the same image and time are not written again (Pair compares by content – otherwise a new write every composition)
         hits.forEach { (id, p) -> if (frames[id] != p) frames[id] = p }
@@ -364,7 +370,22 @@ fun LivePreview(
     // shows through. Otherwise every drag began with a flash of the ungraded (log) still, or black. Not when forced –
     // then the player has no frame to show.
     val ready = force || layers.all { c -> c.text != null || (if (c.id in ungraded) (hits[c.id] ?: frames[c.id]) != null else gradedFor(c.id) != null) }
-    if (!ready) return
+    // the picture behind the playhead (a clip just scrubbed into, its still not there yet): the last one stays, and the
+    // titles over it are drawn for its time – not the player's older frame under the new place's titles
+    val behind = !ready || (bottom != null && bottomImg == null)
+    val stale = if (behind && state.scrubbing && lastBottom[0] != null && !lastBottomAt[0].isNaN()) lastBottomAt[0] else null
+    SideEffect { if (state.pictureAt != stale) state.pictureAt = stale }
+    if (!ready) {
+        val img = lastBottom[0]
+        if (stale != null && img != null) Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
+            drawRect(Color.Black)
+            val s = size.width / w
+            val f = min(w.toFloat() / img.width, h.toFloat() / img.height) * s
+            val iw = img.width * f; val ih = img.height * f
+            drawImage(img, dstOffset = IntOffset(((size.width - iw) / 2).roundToInt(), ((size.height - ih) / 2).roundToInt()), dstSize = IntSize(iw.roundToInt().coerceAtLeast(1), ih.roundToInt().coerceAtLeast(1)))
+        }
+        return
+    }
     Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
         drawRect(Color.Black)
         val s = size.width / w
@@ -378,8 +399,11 @@ fun LivePreview(
             if (text != null) {
                 val half = halves[c.id]
                 val img = half?.let { TitleBitmaps.cached(it, w / 2, h / 2) } ?: titles[c.id] ?: continue
+                // (the picture behind the playhead: the titles of its time – not one of the new place over it)
+                val tp = stale?.toDouble() ?: t
+                if (stale != null && (tp < c.start - 5e-4 || tp >= c.end - 5e-4)) continue
                 // outside the clip: show the title fully in
-                val tt = if (t < c.start - 5e-4 || t >= c.end - 5e-4) c.start + se.gendut.klipp.engine.TitleMotion.IN else t.coerceAtLeast(c.start)
+                val tt = if (tp < c.start - 5e-4 || tp >= c.end - 5e-4) c.start + se.gendut.klipp.engine.TitleMotion.IN else tp.coerceAtLeast(c.start)
                 val item = OverlayItem(c.start, c.end, Overlay.Title(text), c)
                 // pinned: at half size like the other titles here
                 val pin = half?.let { hs -> se.gendut.klipp.engine.pinArtOf(OverlayItem(c.start, c.end, Overlay.Title(hs), c), tt, w / 2, h / 2) }?.let { it to (w / 2) }

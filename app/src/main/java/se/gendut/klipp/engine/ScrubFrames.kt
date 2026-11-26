@@ -214,10 +214,20 @@ object ScrubFrames {
         return cands.minByOrNull { abs(it - sec) }
     }
 
-    /** The scrub frame if it's already in memory (immediate, for the composition). */
-    fun peek(media: Uri, sec: Double, lo: Double = 0.0, hi: Double = Double.MAX_VALUE): Pair<Double, ImageBitmap>? {
+    /**
+     * The scrub frame if it's already in memory (immediate, for the composition) – or, with [read], read from disk right
+     * here when it isn't (a small JPEG, a few milliseconds): the first frame of a clip the finger has just scrubbed into.
+     * Without it the clip before's picture stayed for a moment under the titles of the new place.
+     */
+    fun peek(media: Uri, sec: Double, lo: Double = 0.0, hi: Double = Double.MAX_VALUE, read: Boolean = false): Pair<Double, ImageBitmap>? {
         val t = nearestTime(media, sec, lo, hi) ?: return null
-        return synchronized(memory) { memory["$media@${(t * 1000).roundToInt()}"] }?.let { t to it }
+        val k = "$media@${(t * 1000).roundToInt()}"
+        synchronized(memory) { memory[k] }?.let { return t to it }
+        if (!read) return null
+        val f = File(dirOf(media.toString()), "${(t * 1000).roundToInt()}.jpg")
+        val b = runCatching { BitmapFactory.decodeFile(f.path) }.getOrNull()?.asImageBitmap() ?: return null
+        synchronized(memory) { memory[k] = b }
+        return t to b
     }
 
     /** The scrub frame nearest [sec] (from memory or disk, a few milliseconds). */
