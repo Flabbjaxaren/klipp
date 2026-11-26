@@ -766,7 +766,10 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                                 // the box moves when the strip keeps the playhead in view
                                 fun wx(o: Offset) = box.localToWindow(o).x
                                 var lastX = wx(drag.position) - over
-                                scrubRaw[0] = state.playhead
+                                // (the playhead out of view: the thumb takes it where it came down – the strip didn't jump
+                                // to show it, and no line is seen to leap)
+                                val lineX = sidePx + state.playhead * pps - scroll.value
+                                scrubRaw[0] = if (lineX < 0f || lineX > viewPx) ((drag.position.x - over - sidePx) / pps).coerceIn(0f, total) else state.playhead
                                 fun to(x: Float) {
                                     scrubRaw[0] = (scrubRaw[0] + (x - lastX) / pps).coerceIn(0f, total); lastX = x
                                     scrubX = x - stripLeftAt[0]

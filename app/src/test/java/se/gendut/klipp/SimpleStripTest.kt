@@ -620,6 +620,26 @@ class SimpleStripTest {
         rule.waitForIdle()
     }
 
+    /** The playhead out of view when a drag begins: the thumb takes it where it came down (the strip doesn't jump to it). */
+    @Test fun aDragWithThePlayheadOutOfViewTakesItWhereTheThumbIs() {
+        val st = simple().apply { playhead = 29f }
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        fun x(id: Long) = rule.onNodeWithTag("simpleClip:$id").fetchSemanticsNode().positionInRoot.x
+        val x1 = x(1)
+        val c2 = rule.onNodeWithTag("simpleClip:2").fetchSemanticsNode() // 8–13 s
+        val pps = c2.size.width / 5f
+        val y = c2.positionInRoot.y + c2.size.height / 2f
+        val at = c2.positionInRoot.x + pps // about 9 s
+        // (past the touch slop: the drag begins)
+        rule.onRoot().performTouchInput { down(Offset(at, y)); advanceEventTime(16); moveTo(Offset(at + 40f, y)); advanceEventTime(16); moveTo(Offset(at + 70f, y)) }
+        rule.waitForIdle()
+        assertEquals("near the thumb", 9.5f, st.playhead, 0.7f)
+        assertEquals("the strip didn't jump", x1, x(1), 0.5f)
+        rule.onRoot().performTouchInput { up() }
+        rule.waitForIdle()
+    }
+
     @Test fun twoFingersZoomTheStrip() {
         val st = simple()
         rule.setContent { KlippTheme { SimpleStrip(st) } }
