@@ -529,10 +529,14 @@ class SimpleStripTest {
         val pps = c1.size.width / 8f
         val y = c1.positionInRoot.y + c1.size.height / 2f
         val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
-        // the film moved left under the line by 8 s and 5 px – slowly, the finger kept down
+        // the drag begun (the touch slop's own way moves nothing), then the film moved left under the line to 5 px
+        // past 8 s – slowly, the finger kept down
+        val x0 = root.width - 40f
+        rule.onRoot().performTouchInput { down(Offset(x0, y)); advanceEventTime(40); moveTo(Offset(x0 - 100f, y)) }
+        rule.waitForIdle()
+        val left = (8f - st.playhead) * pps + 5f
         rule.onRoot().performTouchInput {
-            down(Offset(root.width - 40f, y))
-            repeat(20) { advanceEventTime(40); moveTo(Offset(root.width - 40f - (8f * pps + 5f) * (it + 1) / 20, y)) }
+            repeat(20) { advanceEventTime(40); moveTo(Offset(x0 - 100f - left * (it + 1) / 20, y)) }
         }
         rule.waitForIdle()
         assertEquals("caught by the cut while held", 8f, st.playhead, 0.0001f)
@@ -540,6 +544,49 @@ class SimpleStripTest {
         rule.mainClock.advanceTimeBy(1000)
         rule.waitForIdle()
         assertEquals("and stays there", 8f, st.playhead, 0.0001f)
+    }
+
+    /**
+     * Past a cut the scrubbed playhead holds on it and then catches up with the finger – it never jumps (let go of the
+     * stop at the edge of its reach, it jumped back by that much; with the centred line the whole strip did). And the
+     * centred strip doesn't jump by the touch slop when a drag begins.
+     */
+    @Test fun theScrubbedPlayheadPassesACutWithoutJumping() {
+        val st = simple()
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        val ruler = rule.onNodeWithTag("simpleStrip:ruler").fetchSemanticsNode().boundsInRoot
+        val c2 = rule.onNodeWithTag("simpleClip:2").fetchSemanticsNode()
+        val cut = c2.positionInRoot.x // 8 s
+        val pps = c2.size.width / 5f
+        val seen = ArrayList<Float>()
+        rule.onRoot().performTouchInput { down(Offset(cut - 120f, ruler.center.y)); moveTo(Offset(cut - 80f, ruler.center.y)) }
+        var x = cut - 80f
+        while (x < cut + 80f) {
+            x += 2f
+            rule.onRoot().performTouchInput { advanceEventTime(16); moveTo(Offset(x, ruler.center.y)) }
+            rule.waitForIdle()
+            seen += st.playhead
+        }
+        rule.onRoot().performTouchInput { up() }
+        rule.waitForIdle()
+        assertTrue("held on the cut: ${seen.count { it == 8f }}", seen.count { it == 8f } >= 3)
+        // (once the drag has begun: the playhead comes under the finger then)
+        val most = seen.dropWhile { it < 1f }.drop(1).zipWithNext { a, b -> abs(b - a) }.maxOrNull() ?: 0f
+        assertTrue("no jump: the largest step was ${most * pps} px for 2 px", most * pps <= 4.5f)
+        // the centred strip: the first moves after the slop move it as little as the finger
+        st.centerPlayhead = true
+        rule.waitForIdle()
+        val y = c2.positionInRoot.y + c2.size.height / 2f
+        val p0 = st.playhead
+        rule.onRoot().performTouchInput {
+            down(Offset(600f, y)); advanceEventTime(16); moveTo(Offset(560f, y)); advanceEventTime(16); moveTo(Offset(558f, y))
+        }
+        rule.waitForIdle()
+        // (the finger went 42 px; the slop's own way – about 21 px – isn't added)
+        assertTrue("no jump by the slop: ${(st.playhead - p0) * pps} px", abs(st.playhead - p0) * pps < 30f)
+        rule.onRoot().performTouchInput { up() }
+        rule.waitForIdle()
     }
 
     @Test fun twoFingersZoomTheStrip() {
