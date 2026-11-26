@@ -268,7 +268,9 @@ fun LivePreview(
         val deep = gs?.active == true
         // exact frame from the cache, otherwise (while the finger drags) the low-res scrub frame already in memory
         ((if (deep) Frames.cachedDeep(uri, sec) else null)?.let { sec to it } ?: Frames.cached(uri, sec)?.let { sec to it }
-            ?: if (state.scrubbing) se.gendut.klipp.engine.ScrubFrames.peek(media, sec, lo, hi, read = true) else null)
+            ?: (if (state.scrubbing) se.gendut.klipp.engine.ScrubFrames.peek(media, sec, lo, hi, read = true) else null)
+            // (nothing yet for a clip just scrubbed into: the timeline's thumbnail of it – the right clip, at once)
+            ?: (if (state.scrubbing && frames[c.id] == null) Thumbs.nearest(media, sec, lo, hi) else null))
             ?.let { hits[c.id] = it }
         // while the finger drags: the scrub frame (low-res, immediate) or the nearest keyframe; the exact frame at full
         // resolution once the playhead has rested for a moment or the finger is lifted

@@ -120,6 +120,21 @@ object Thumbs {
         }
     }
 
+    /**
+     * The thumbnail already in memory nearest [sec] (source seconds) of [uri0] between [lo] and [hi] – the timeline's
+     * filmstrip has them for every clip in view: a stand-in the moment a clip is scrubbed into whose still isn't ready
+     * (no scrub frames for it, an HDR original without a proxy). Immediate; null when there is none.
+     */
+    fun nearest(uri0: Uri, sec: Double, lo: Double, hi: Double): Pair<Double, ImageBitmap>? {
+        val prefix = "$uri0@"
+        return synchronized(cache) {
+            cache.entries.asSequence().filter { it.key.startsWith(prefix) }
+                .mapNotNull { e -> e.key.substring(prefix.length).toDoubleOrNull()?.let { it to e.value } }
+                .filter { it.first >= lo - 0.5 && it.first <= hi + 0.5 }
+                .minByOrNull { abs(it.first - sec) }
+        }
+    }
+
     suspend fun load(context: Context, uri0: Uri, atSec: Double = 1.0): ImageBitmap? {
         // the proxy when there is one (1080p, dense keyframes) – much cheaper than the 4K original
         val uri = se.gendut.klipp.engine.Proxies.videoUri(uri0)
