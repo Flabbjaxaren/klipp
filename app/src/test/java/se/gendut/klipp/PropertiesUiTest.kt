@@ -49,6 +49,10 @@ class FakeProps : PropsBackend {
         log += "fade ${if (edgeIn) "in" else "ut"} $seconds"
         p = if (edgeIn) p.copy(fadeIn = seconds) else p.copy(fadeOut = seconds)
     }
+    override fun setFade(id: Long, edgeIn: Boolean, seconds: Float) {
+        log += "onesided ${if (edgeIn) "in" else "ut"} $seconds"
+        p = if (edgeIn) p.copy(fadeIn = seconds) else p.copy(fadeOut = seconds)
+    }
     override fun resizeTransition(transition: Long, seconds: Float) { log += "resize $transition $seconds" }
     override fun removeTransition(transition: Long) { log += "remove $transition" }
     override fun addCutTransition(right: Long, effect: String, seconds: Float, onAdded: (Long) -> Unit) { log += "addcut $right $effect $seconds"; onAdded(42L) }

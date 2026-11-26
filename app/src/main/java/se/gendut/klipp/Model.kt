@@ -311,6 +311,11 @@ interface PropsBackend {
     fun resetMotion(id: Long)
     /** Cross dissolve at the clip's in or out edge; seconds = null removes it. */
     fun setTransition(id: Long, edgeIn: Boolean, seconds: Float?)
+    /**
+     * A fade at the clip's in or out edge, to or from nothing, [seconds] long – also where another clip touches that
+     * edge (a crossfade into it is replaced). The fade handle dragged into its own clip.
+     */
+    fun setFade(id: Long, edgeIn: Boolean, seconds: Float) = setTransition(id, edgeIn, seconds)
     /** Change the length of an existing transition (keeps its alignment). */
     fun resizeTransition(transition: Long, seconds: Float)
     fun removeTransition(transition: Long)

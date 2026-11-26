@@ -302,6 +302,56 @@ fn audio_crossfade_and_fade_out() {
 }
 
 #[test]
+fn fade_at_a_cut_is_one_sided_and_replaces_the_crossfade() {
+    // two clips that touch at 3 s, on V1 and A1
+    let mut b = Bridge::new();
+    ok(&mut b, "file.import", json!({"paths": [media("klipp_a.mp4")]}));
+    ok(&mut b, "file.newSequence", json!({"width": 1280, "height": 720, "fps": 25.0}));
+    let tps = filmcraft_engine::time::TICKS_PER_SECOND;
+    for (inn, at) in [(1, 0.0), (5, 3.0)] {
+        ok(&mut b, "project.setMarks", json!({"item": 1, "in": inn * tps, "out": (inn + 3) * tps - tps / 25}));
+        ok(&mut b, "source.open", json!({"item": 1}));
+        ok(&mut b, "playhead.set", json!({"seconds": at}));
+        ok(&mut b, "source.insert", json!({}));
+    }
+    let snap: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    let v = snap["sequence"]["video"][0]["clips"].as_array().unwrap().clone();
+    let (v0, v1) = (v[0]["id"].as_u64().unwrap(), v[1]["id"].as_u64().unwrap());
+    let a = snap["sequence"]["audio"][0]["clips"].as_array().unwrap().clone();
+    let a0 = a[0]["id"].as_u64().unwrap();
+    // a crossfade first (the engine's command, as dragging across the cut gives)
+    ok(&mut b, "sequence.applyVideoTransition", json!({"clip": v0, "effect": "cross_dissolve", "frames": 20, "edge": "out"}));
+    // the fade handle dragged back into the first clip: a fade out that ends at the cut, the second clip untouched
+    ok(&mut b, "klipp.fadeAtCut", json!({"clip": v0, "effect": "cross_dissolve", "frames": 25, "edge": "out"}));
+    let snap: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    let tr = snap["sequence"]["video"][0]["transitions"].as_array().unwrap().clone();
+    assert_eq!(tr.len(), 1, "the crossfade is replaced: {tr:?}");
+    assert_eq!(tr[0]["from"], v0);
+    assert!(tr[0]["to"].is_null(), "one-sided: {tr:?}");
+    assert!((tr[0]["start"].as_f64().unwrap() - 2.0).abs() < 1e-6 && (tr[0]["duration"].as_f64().unwrap() - 1.0).abs() < 1e-6, "{tr:?}");
+    // a fade in on the second clip, also at the cut
+    ok(&mut b, "klipp.fadeAtCut", json!({"clip": v1, "effect": "cross_dissolve", "frames": 10, "edge": "in"}));
+    let snap: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    let tr = snap["sequence"]["video"][0]["transitions"].as_array().unwrap().clone();
+    assert_eq!(tr.len(), 2, "{tr:?}");
+    let fin = tr.iter().find(|x| x["to"] == v1).unwrap();
+    assert!(fin["from"].is_null() && (fin["start"].as_f64().unwrap() - 3.0).abs() < 1e-6 && (fin["duration"].as_f64().unwrap() - 0.4).abs() < 1e-6, "{fin}");
+    // longer than the clip: the clip's length
+    ok(&mut b, "klipp.fadeAtCut", json!({"clip": v0, "effect": "cross_dissolve", "frames": 500, "edge": "out"}));
+    let snap: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    let out = snap["sequence"]["video"][0]["transitions"].as_array().unwrap().iter().find(|x| x["from"] == v0).unwrap().clone();
+    assert!((out["start"].as_f64().unwrap()).abs() < 1e-6 && (out["duration"].as_f64().unwrap() - 3.0).abs() < 1e-6, "{out}");
+    // audio as well, and one undo step each
+    ok(&mut b, "klipp.fadeAtCut", json!({"clip": a0, "effect": "constant_power", "frames": 25, "edge": "out", "audio": true}));
+    let snap: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    let at = snap["sequence"]["audio"][0]["transitions"].as_array().unwrap().clone();
+    assert!(at.len() == 1 && at[0]["to"].is_null() && at[0]["from"] == a0, "{at:?}");
+    ok(&mut b, "edit.undo", json!({}));
+    let snap: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    assert!(snap["sequence"]["audio"][0]["transitions"].as_array().unwrap().is_empty());
+}
+
+#[test]
 fn caption_delete() {
     let mut b = Bridge::new();
     ok(&mut b, "file.import", json!({"paths": [media("klipp_a.mp4")]}));

@@ -47,7 +47,7 @@ class TimelineTransitionTest {
     }
 
     @Test
-    fun draggingTheFadeHandleOfAClipCreatesACrossfadeWithTheNeighbour() {
+    fun draggingTheFadeHandleIntoItsClipFadesThatClipAloneBesideANeighbour() {
         val fake = FakeProps()
         val st = setUp(fake) { selected = 2L } // B-roll 8–13 s on V1, A003 ends at 8 s
         rule.onRoot().captureRoboImage("$dir/25_toningshandtag.png")
@@ -55,15 +55,34 @@ class TimelineTransitionTest {
             val from = pt(8.3f, 88f)
             down(from)
             for (i in 1..12) moveTo(Offset(from.x + 16f * density * 2f * i / 12, from.y))
+            up()
+        }
+        rule.waitForIdle()
+        // dragged 2.3 s into the clip, away from the cut: a 2.3 s fade in on B-roll alone (A003 is not touched)
+        val last = fake.log.last()
+        assertTrue(last, last.startsWith("onesided in "))
+        assertEquals(2.3f, last.removePrefix("onesided in ").toFloat(), 0.1f)
+        assertEquals("the clip did not move", 8f, st.clips.first { it.id == 2L }.start, 0.001f)
+    }
+
+    @Test
+    fun draggingTheFadeHandleAcrossTheCutCreatesACrossfadeWithTheNeighbour() {
+        val fake = FakeProps()
+        val st = setUp(fake) { selected = 2L }
+        rule.onNodeWithTag("timeline").performTouchInput {
+            val from = pt(8.3f, 88f)
+            down(from)
+            // across the cut at 8 s and 2 s into A003
+            for (i in 1..12) moveTo(Offset(from.x - 16f * density * 2.3f * i / 12, from.y))
         }
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("$dir/26_korstoning_dras.png")
         rule.onNodeWithTag("timeline").performTouchInput { up() }
         rule.waitForIdle()
-        // the handle is dragged 2.3 s into the clip = a 4.6 s cross dissolve centered on the edit point
+        // 2 s past the cut = a 4 s cross dissolve centered on the edit point
         val last = fake.log.last()
         assertTrue(last, last.startsWith("fade in "))
-        assertEquals(4.6f, last.removePrefix("fade in ").toFloat(), 0.1f)
+        assertEquals(4.0f, last.removePrefix("fade in ").toFloat(), 0.1f)
         assertEquals("the clip did not move", 8f, st.clips.first { it.id == 2L }.start, 0.001f)
     }
 
@@ -79,8 +98,8 @@ class TimelineTransitionTest {
         }
         rule.waitForIdle()
         val last = fake.log.last()
-        assertTrue(last, last.startsWith("fade in "))
-        assertEquals(2.3f, last.removePrefix("fade in ").toFloat(), 0.15f)
+        assertTrue(last, last.startsWith("onesided in "))
+        assertEquals(2.3f, last.removePrefix("onesided in ").toFloat(), 0.15f)
     }
 
     @Test
@@ -151,7 +170,8 @@ class TimelineTransitionTest {
             up()
         }
         rule.waitForIdle()
-        assertTrue(fake.log.lastOrNull() ?: "", fake.log.lastOrNull()?.startsWith("fade in ") == true)
+        // (nothing before it: a fade in on the clip alone)
+        assertTrue(fake.log.lastOrNull() ?: "", fake.log.lastOrNull()?.startsWith("onesided in ") == true)
     }
 
     @Test

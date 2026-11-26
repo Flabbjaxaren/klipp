@@ -1633,27 +1633,33 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     val c = state.clips.firstOrNull { it.id == hit.id }
                                     if (c != null) {
                                         val t = ((ch.position.x + sx()) / pps)
-                                        var len = (if (hit.inEdge) t - c.start else c.end - t).coerceIn(0f, c.length * 0.9f)
-                                        len = snapFrame(len)
                                         val neighbor = state.clips.firstOrNull { o ->
                                             o.id != c.id && o.track == c.track && o.kind.track == c.kind.track &&
                                                 abs(if (hit.inEdge) o.end - c.start else o.start - c.end) < 0.02f
                                         }
+                                        // into the clip (away from its edge): a fade on this clip alone, also where another clip
+                                        // touches the edge; across the edge into the clip beside it: a crossfade, centered on the cut
+                                        val cut = if (hit.inEdge) c.start else c.end
+                                        val into = if (hit.inEdge) t - cut else cut - t
+                                        val cross = neighbor != null && into < 0f
+                                        val len = snapFrame(
+                                            if (cross) (-into).coerceAtMost(minOf(c.length, neighbor!!.length) * 0.9f)
+                                            else into.coerceIn(0f, c.length * 0.9f)
+                                        )
                                         val prev = transPreview
                                         val next = when {
-                                            neighbor != null -> {
-                                                val cut = if (hit.inEdge) c.start else c.end
-                                                UiTransition(-1, c.track, cut - len, cut + len, 0, cut)
-                                            }
+                                            cross -> UiTransition(-1, c.track, cut - len, cut + len, 0, cut)
                                             hit.inEdge -> UiTransition(-1, c.track, c.start, c.start + len, -1)
                                             else -> UiTransition(-1, c.track, c.end - len, c.end, 1)
                                         }
-                                        if (prev != null && (len * 2).toInt() != (((prev.end - prev.start) / (if (prev.anchor == 0) 2 else 1)) * 2).toInt()) haptics.tick()
+                                        // (a click for each half second, and a firmer one where the fade turns into a crossfade)
+                                        if (prev != null && (prev.anchor == 0) != cross) haptics.press()
+                                        else if (prev != null && (len * 2).toInt() != (((prev.end - prev.start) / (if (prev.anchor == 0) 2 else 1)) * 2).toInt()) haptics.tick()
                                         transPreview = next
                                         // by the finger: which fade it is and how long
                                         dragTip = DragTip(
                                             ch.position,
-                                            Str.t(if (neighbor != null) R.string.app_crossfade else if (hit.inEdge) R.string.app_fade_in else R.string.app_fade_out) +
+                                            Str.t(if (cross) R.string.app_crossfade else if (hit.inEdge) R.string.app_fade_in else R.string.app_fade_out) +
                                                 " · " + Str.t(R.string.design_seconds_decimal, next.end - next.start),
                                         )
                                     }
@@ -1912,7 +1918,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                 transPreview = null
                                 if (p != null && p.end - p.start >= FRAME) {
                                     haptics.confirm()
-                                    state.props?.setTransition(hit.id, hit.inEdge, p.end - p.start)
+                                    // a crossfade (dragged across the cut) or a fade on the clip alone (dragged into it)
+                                    if (p.anchor == 0) state.props?.setTransition(hit.id, hit.inEdge, p.end - p.start)
+                                    else state.props?.setFade(hit.id, hit.inEdge, p.end - p.start)
                                 }
                             }
                             Hit.Ruler -> if (wasPlaying && !state.centerPlayhead) state.playing = true

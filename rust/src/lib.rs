@@ -228,6 +228,66 @@ impl Bridge {
                     Err(e) => json!({"ok": false, "error": e.to_string()}).to_string(),
                 };
             }
+            "klipp.fadeAtCut" => {
+                // A fade on one side of a clip edge – to or from nothing – also where another clip touches that edge.
+                // The engine's own command dissolves into the neighbour whenever there is one; this is the one-sided
+                // fade the fade handle gives when dragged into its own clip (as in other editing programs: dragged
+                // away from the cut, a fade; across the cut, a crossfade). Same parameters as
+                // sequence.applyVideoTransition / applyAudioTransition: clip, edge ("in"/"out"), frames, effect,
+                // plus "audio": bool. One undo step.
+                use filmcraft_engine::project::{TrackKind, TransitionAlign, TransitionId};
+                let Some(clip) = params["clip"].as_u64() else {
+                    return json!({"ok": false, "error": "needs clip"}).to_string();
+                };
+                let edge_in = params["edge"].as_str() == Some("in");
+                let kind = if params["audio"].as_bool().unwrap_or(false) { TrackKind::Audio } else { TrackKind::Video };
+                let frames = params["frames"].as_i64().unwrap_or(1).max(1);
+                let (track, mut tr) = match filmcraft_engine::commands::preview_transition(&self.session, &params, kind) {
+                    Ok(x) => x,
+                    Err(e) => return json!({"ok": false, "error": e.to_string()}).to_string(),
+                };
+                let rate = self.session.sequence_rate();
+                // the clip's own length is the room (the engine's plan halved it for a crossfade)
+                let Some((cs, ce)) = self.session.active_sequence().and_then(|q| q.track(track))
+                    .and_then(|t| t.item(filmcraft_engine::project::ClipId(clip))).map(|it| (it.start, it.end())) else {
+                    return json!({"ok": false, "error": "no such clip"}).to_string();
+                };
+                let want = rate.tick_of(frames);
+                if edge_in {
+                    let dur = want.min(ce - cs);
+                    tr.from = None;
+                    tr.start = cs;
+                    tr.duration = dur;
+                    tr.align = TransitionAlign::StartAtCut;
+                } else {
+                    let dur = want.min(ce - cs);
+                    tr.to = None;
+                    tr.start = rate.snap(ce - dur);
+                    tr.duration = ce - tr.start;
+                    tr.align = TransitionAlign::EndAtCut;
+                }
+                if tr.duration < rate.tick_of(1) {
+                    return json!({"ok": false, "error": "no room for a fade: the clip is shorter than a frame"}).to_string();
+                }
+                let r = self.session.edit_sequence("Apply Fade", |q, ctx, _| {
+                    let t = q.track_mut(track).ok_or_else(|| filmcraft_engine::EngineError::Other("no track".into()))?;
+                    if t.locked {
+                        return Err(filmcraft_engine::EngineError::Other("the track is locked".into()));
+                    }
+                    tr.id = TransitionId(ctx.alloc());
+                    // the transition on that side of the clip is replaced (a crossfade into the neighbour, an earlier fade)
+                    let c = filmcraft_engine::project::ClipId(clip);
+                    t.transitions.retain(|x| if edge_in { x.to != Some(c) } else { x.from != Some(c) });
+                    let id = tr.id;
+                    t.transitions.push(tr);
+                    t.sort();
+                    Ok(id)
+                });
+                return match r {
+                    Ok(id) => json!({"ok": true, "result": {"transition": id.0}}).to_string(),
+                    Err(e) => json!({"ok": false, "error": e.to_string()}).to_string(),
+                };
+            }
             "klipp.clearRedo" => {
                 // a change outside the engine (color) after an undo: the engine's redo steps no longer apply
                 self.session.history.redo.clear();

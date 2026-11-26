@@ -2854,6 +2854,20 @@ class ProjectController(
         } }
     }
 
+    override fun setFade(id: Long, edgeIn: Boolean, seconds: Float) {
+        scope.launch { editLock.withLock {
+            val (_, _, audio) = find(id) ?: return@launch
+            val frames = Math.round(seconds * snapshot.fps).toInt().coerceAtLeast(1)
+            // (the engine's own command would dissolve into a clip that touches the edge: the bridge places a fade)
+            engine.tryExec(
+                "klipp.fadeAtCut",
+                JSONObject().put("clip", id).put("effect", if (audio) "constant_power" else "cross_dissolve").put("frames", frames)
+                    .put("edge", if (edgeIn) "in" else "out").put("audio", audio),
+            ).onFailure { onMessage(Str.t(R.string.projectcontroller_fade_failed, friendly(it.message))) }
+            refresh()
+        } }
+    }
+
     override fun resizeTransition(transition: Long, seconds: Float) {
         scope.launch { editLock.withLock {
             val frames = Math.round(seconds * snapshot.fps).toInt().coerceAtLeast(1)
