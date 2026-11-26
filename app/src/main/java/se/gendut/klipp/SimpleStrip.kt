@@ -294,6 +294,10 @@ object SimpleStripModel {
 internal fun scrubStops(state: EditorState, total: Float): List<Float> =
     (listOf(0f, total) + state.clips.filter { it.id !in state.removing }.flatMap { listOf(it.start, it.end) }).distinct()
 
+/** The stop the playhead at [t] snaps to – within [within] seconds of it, the nearest – or null. */
+internal fun scrubSnap(state: EditorState, total: Float, t: Float, within: Float): Float? =
+    scrubStops(state, total).minByOrNull { abs(it - t) }?.takeIf { abs(it - t) < within }
+
 /** The strip: the storyline's clips with their frames, the playhead, selection and the selected clip's trim handles. */
 @Composable
 internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
@@ -419,6 +423,17 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                             last = t
                             state.playhead = t
                         } else last = Float.NaN
+                    }
+                }
+                // let go near a cut (or the film's start or end): the strip settles on it – the playhead snaps there,
+                // as it does when dragged along the clips without the centred line
+                LaunchedEffect(pps) {
+                    val within = with(density) { 12.dp.toPx() } / pps
+                    snapshotFlow { scroll.isScrollInProgress }.collect { busy ->
+                        if (busy || state.playing || trimming) return@collect
+                        val stop = scrubSnap(state, total, scroll.value / pps, within) ?: return@collect
+                        val to = (stop * pps).roundToInt()
+                        if (to != scroll.value) { haptics.press(); scroll.animateScrollTo(to) }
                     }
                 }
                 // and the playhead set elsewhere (playing, a tap, Start / End) brings the strip along
@@ -595,17 +610,25 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                             }
                         }
                         // without the centred line: a drag along the ruler, the rows over the film or its clips moves
-                        // the playhead; under the clips it scrolls the strip. (A clip's own drags – its edges, a hold, a swipe down
+                        // the playhead (snapping to the cuts and the film's start and end, a click as it catches one);
+                        // under the clips it scrolls the strip. (A clip's own drags – its edges, a hold, a swipe down
                         // to cut – come first.)
                         .pointerInput(pps, sidePx, mainTopPx, centered, total) {
                             if (centered) return@pointerInput
                             val bottom = mainTopPx + MAIN_H.toPx()
+                            val within = 12.dp.toPx() / pps
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 if (down.position.y >= bottom) return@awaitEachGesture
                                 val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { ch, _ -> ch.consume() } ?: return@awaitEachGesture
                                 state.playing = false
-                                fun at(x: Float) { state.playhead = ((x - sidePx) / pps).coerceIn(0f, total) }
+                                var caught: Float? = null
+                                fun at(x: Float) {
+                                    val raw = ((x - sidePx) / pps).coerceIn(0f, total)
+                                    val stop = scrubSnap(state, total, raw, within)
+                                    if (stop != caught) { if (stop != null) haptics.press(); caught = stop }
+                                    state.playhead = stop ?: raw
+                                }
                                 at(drag.position.x)
                                 horizontalDrag(drag.id) { ch -> ch.consume(); at(ch.position.x) }
                             }

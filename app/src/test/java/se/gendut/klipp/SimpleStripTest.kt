@@ -410,6 +410,24 @@ class SimpleStripTest {
         assertEquals("the playhead stayed", ph, st.playhead, 0.001f)
     }
 
+    /** The scrubbed playhead snaps to a cut near the finger (the strip's snapping); further from it, it follows the finger. */
+    @Test fun theScrubbedPlayheadSnapsToACut() {
+        val st = simple()
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        val ruler = rule.onNodeWithTag("simpleStrip:ruler").fetchSemanticsNode().boundsInRoot
+        val cut = rule.onNodeWithTag("simpleClip:2").fetchSemanticsNode().boundsInRoot.left // 8 s
+        val y = ruler.center.y
+        // let go 4 px past the cut at 8 s: on it
+        rule.onRoot().performTouchInput { swipe(Offset(cut - 200f, y), Offset(cut + 4f, y), 300) }
+        rule.waitForIdle()
+        assertEquals(8f, st.playhead, 0.0001f)
+        // 120 px past it: where the finger is
+        rule.onRoot().performTouchInput { swipe(Offset(cut - 200f, y), Offset(cut + 120f, y), 300) }
+        rule.waitForIdle()
+        assertTrue("past the cut, not on it: ${st.playhead}", st.playhead > 8.2f)
+    }
+
     @Test fun twoFingersZoomTheStrip() {
         val st = simple()
         rule.setContent { KlippTheme { SimpleStrip(st) } }
