@@ -224,14 +224,19 @@ fun LivePreview(
     val gradedAt = remember { HashMap<Long, Double>() }
     // (gone: the titles follow the playhead again)
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { state.pictureAt = null } }
+    // the last image shown at the bottom: shown instead of black until a new clip's first frame is decoded – and the
+    // playhead's time then (the titles over it are drawn for that time meanwhile). Only within one drag: forgotten when
+    // the preview rests, so a new drag never starts with a picture from an earlier one
+    val lastBottom = remember { arrayOfNulls<ImageBitmap>(1) }
+    val lastBottomAt = remember { floatArrayOf(Float.NaN) }
     // shown while dragging a slider/in the image/a color wheel, scrubbing, or when the player has no frame yet
     state.trimView?.let { SideEffect { if (state.pictureAt != null) state.pictureAt = null }; TrimFrame(controller, it, modifier); return }
     val live = state.live?.takeUnless { it.isAudio }
     if (live == null && !state.scrubbing && gs?.live == null && gs?.shownKey == null && !force) {
         // the color page at rest: the still through the video chain is fetched ahead, so a drag starts with it
         if (gs?.active == true && !state.playing) DeepPrefetch(controller, state)
-        // (no picture of its own: the titles follow the playhead)
-        SideEffect { if (state.pictureAt != null) state.pictureAt = null }
+        // (no picture of its own: the titles follow the playhead; the last picture is forgotten)
+        SideEffect { if (state.pictureAt != null) state.pictureAt = null; lastBottom[0] = null; lastBottomAt[0] = Float.NaN }
         return
     }
     val q = controller.snapshot.playable().sequence ?: return
@@ -350,10 +355,6 @@ fun LivePreview(
     fun gradedFor(id: Long): ImageBitmap? = graded[id]?.second?.takeIf {
         moving || (hits[id] ?: frames[id])?.first?.let { at -> kotlin.math.abs((gradedAt[id] ?: Double.NaN) - at) < 1e-3 } == true
     }
-    // the last image shown at the bottom: shown instead of black until a new clip's first frame is decoded – and the
-    // playhead's time then (the titles over it are drawn for that time meanwhile)
-    val lastBottom = remember { arrayOfNulls<ImageBitmap>(1) }
-    val lastBottomAt = remember { floatArrayOf(Float.NaN) }
     val bottom = layers.firstOrNull { it.text == null }
     val bottomImg = bottom?.let { b -> gradedFor(b.id) ?: (hits[b.id] ?: frames[b.id])?.second }
     // write after composition, and drop images for clips no longer shown
