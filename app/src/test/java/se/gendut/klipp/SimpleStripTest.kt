@@ -520,6 +520,28 @@ class SimpleStripTest {
         rule.waitForIdle()
     }
 
+    /** With the centred line the strip's drag snaps too: the playhead catches the cut at 8 s while the finger is still down. */
+    @Test fun theCentredStripSnapsToACutWhileDragged() {
+        val st = simple().apply { centerPlayhead = true }
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        val c1 = rule.onNodeWithTag("simpleClip:1").fetchSemanticsNode()
+        val pps = c1.size.width / 8f
+        val y = c1.positionInRoot.y + c1.size.height / 2f
+        val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        // the film moved left under the line by 8 s and 5 px – slowly, the finger kept down
+        rule.onRoot().performTouchInput {
+            down(Offset(root.width - 40f, y))
+            repeat(20) { advanceEventTime(40); moveTo(Offset(root.width - 40f - (8f * pps + 5f) * (it + 1) / 20, y)) }
+        }
+        rule.waitForIdle()
+        assertEquals("caught by the cut while held", 8f, st.playhead, 0.0001f)
+        rule.onRoot().performTouchInput { advanceEventTime(400); up() }
+        rule.mainClock.advanceTimeBy(1000)
+        rule.waitForIdle()
+        assertEquals("and stays there", 8f, st.playhead, 0.0001f)
+    }
+
     @Test fun twoFingersZoomTheStrip() {
         val st = simple()
         rule.setContent { KlippTheme { SimpleStrip(st) } }

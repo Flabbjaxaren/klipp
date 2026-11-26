@@ -56,6 +56,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.animation.core.animateDecay
+import kotlinx.coroutines.launch
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -303,6 +306,7 @@ internal fun scrubSnap(state: EditorState, total: Float, t: Float, within: Float
 internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
     val haptics = rememberHaptics()
     val density = LocalDensity.current
+    val stripScope = androidx.compose.runtime.rememberCoroutineScope()
     val line = SimpleStripModel.storyline(state)
     val others = SimpleStripModel.others(state)
     val total = maxOf(state.clips.maxOfOrNull { it.end } ?: 0f, 1f)
@@ -583,6 +587,35 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                 }
                 if (done) haptics.confirm()
             }
+            // the centred line's own drag (see the strip's gestures): the film at [px] under the line, the playhead there –
+            // snapped to a cut within [within] s when [within] > 0
+            val trackAt = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+            val flingJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+            val centreCaught = remember { floatArrayOf(Float.NaN) }
+            fun centreAt(px: Float, within: Float) {
+                val raw = (px / pps).coerceIn(0f, total)
+                val stop = if (within > 0f) scrubSnap(state, total, raw, within) else null
+                if (within > 0f && stop != (if (centreCaught[0].isNaN()) null else centreCaught[0])) { if (stop != null) haptics.press(); centreCaught[0] = stop ?: Float.NaN }
+                val t = stop ?: raw
+                scroll.dispatchRawDelta(t * pps - scroll.value)
+                state.playhead = t
+            }
+            // let go moving: it runs on (slowing), then settles on a cut near where it stops
+            suspend fun flingFrom(from: Float, v: Float, within: Float) {
+                var at = from
+                if (abs(v) > 400f) {
+                    val most = scroll.maxValue.toFloat()
+                    androidx.compose.animation.core.AnimationState(from, v).animateDecay(androidx.compose.animation.core.exponentialDecay(frictionMultiplier = 1.4f)) {
+                        at = value.coerceIn(0f, most); centreAt(at, 0f)
+                        if (value <= 0f || value >= most) cancelAnimation()
+                    }
+                }
+                val stop = scrubSnap(state, total, at / pps, within) ?: return
+                if (abs(stop * pps - at) < 0.5f) return
+                haptics.press()
+                androidx.compose.animation.core.animate(at, stop * pps, animationSpec = androidx.compose.animation.core.spring(1f, 600f)) { x, _ -> centreAt(x, 0f) }
+                state.playhead = stop
+            }
             // the playhead scrubbed (without the centred line): snapping to the cuts, a click as it catches one; the finger
             // held at the strip's edge pans the strip that way, the playhead going on under it
             var scrubX by remember { mutableStateOf<Float?>(null) }
@@ -677,6 +710,35 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                         // the playhead (snapping to the cuts and the film's start and end, a click as it catches one);
                         // under the clips it scrolls the strip. (A clip's own drags – its edges, a hold, a swipe down
                         // to cut – come first.)
+                        .onGloballyPositioned { trackAt[0] = it }
+                        // the centred line: a drag anywhere moves the film under it – the playhead snapping to the cuts
+                        // and the film's start and end as it goes (a click as it catches one); let go moving, it runs on
+                        // and settles on a cut near where it stops
+                        .pointerInput(pps, centered, total) {
+                            if (!centered) return@pointerInput
+                            val within = 12.dp.toPx() / pps
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                flingJob[0]?.cancel()
+                                val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { ch, _ -> ch.consume() } ?: return@awaitEachGesture
+                                val box = trackAt[0] ?: return@awaitEachGesture
+                                state.playing = false
+                                // (the finger in the window: the box moves with the strip under it)
+                                fun wx(o: Offset) = box.localToWindow(o).x
+                                var lastX = wx(down.position)
+                                var raw = scroll.value.toFloat()
+                                val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                                fun to(x: Float, ms: Long) {
+                                    vt.addPosition(ms, Offset(x, 0f))
+                                    raw = (raw - (x - lastX)).coerceIn(0f, scroll.maxValue.toFloat()); lastX = x
+                                    centreAt(raw, within)
+                                }
+                                to(wx(drag.position), drag.uptimeMillis)
+                                horizontalDrag(drag.id) { ch -> ch.consume(); to(wx(ch.position), ch.uptimeMillis) }
+                                val v = -vt.calculateVelocity().x
+                                flingJob[0] = stripScope.launch { flingFrom(raw, v, within) }
+                            }
+                        }
                         .pointerInput(pps, sidePx, mainTopPx, centered, total) {
                             if (centered) return@pointerInput
                             val bottom = mainTopPx + MAIN_H.toPx()
