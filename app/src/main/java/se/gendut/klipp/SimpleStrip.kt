@@ -317,6 +317,10 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
     // where the playhead goes once a trim has landed: the monitor seeks when the playhead changes, so it moves only
     // after the edit (set before, the seek ran on the old timeline and the picture stayed from it)
     var landing by remember { mutableStateOf<Float?>(null) }
+    // a storyline move let go: where its clips are shown until the edit has landed (or a while, if nothing changed)
+    var landingStarts by remember { mutableStateOf<Map<Long, Float>>(emptyMap()) }
+    LaunchedEffect(state.clips) { landingStarts = emptyMap() }
+    LaunchedEffect(landingStarts) { if (landingStarts.isNotEmpty()) { kotlinx.coroutines.delay(1500); landingStarts = emptyMap() } }
     LaunchedEffect(state.clips) { landing?.let { state.playhead = it; landing = null } }
     // a delete (the bar's Delete): done at once – the timeline's removal animation, which finishes a delete, isn't here
     LaunchedEffect(Unit) { snapshotFlow { state.removing.toList() }.collect { ids -> ids.forEach { state.finishRemove(it) } } }
@@ -521,6 +525,23 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             val snap = if (moving == null || toStart == null || overMain || !targetOk) null else snapOf(moving, toStart)
             val snapStart = snap?.first
             val snapEdge = snap?.second
+            // the storyline as it will be when the held clip is let go here: the others move aside (or close up), its own
+            // place a gap of its length. Lifted out of the storyline again, they go back – its old place stands empty.
+            fun filmIf(m: Clip?, ts: Float?, main: Boolean, ok: Boolean): Map<Long, Float> {
+                if (m == null || ts == null || !main || !ok) return emptyMap()
+                return if (line.any { it.id == m.id }) {
+                    val b = SimpleStripModel.dropPoint(line, m, ts)
+                    // (in the storyline closed up without it)
+                    val p = if (b > m.start + 1e-3f) b - m.length else b
+                    line.filter { it.id != m.id }.associate { o ->
+                        val shut = if (o.start >= m.end - 1e-3f) o.start - m.length else o.start
+                        o.id to (if (shut >= p - 1e-3f) shut + m.length else shut)
+                    } + (m.id to p)
+                } else {
+                    val p = SimpleStripModel.insertPoint(line, ts)
+                    line.associate { o -> o.id to (if (o.start >= p - 1e-3f) o.start + m.length else o.start) } + (m.id to p)
+                }
+            }
             // a clip dropped: to another place on its row (the storyline's own reorder), or onto another row
             fun drop(id: Long, cancelled: Boolean) {
                 val dx = if (cancelled) 0f else movingDx
@@ -539,6 +560,8 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                 if (b != null) { haptics.heavy(); blocked = b; return }
                 val raw = now.start + dx / pps
                 val at = if (!main && ok) snapOf(now, raw).first else raw
+                // the storyline stays shown as it will be until the move has landed (back and forth otherwise)
+                if (main) landingStarts = filmIf(now, raw, true, ok)
                 val done = when {
                     sameRow && inLine -> SimpleStripModel.move(state, now, at)
                     sameRow -> SimpleStripModel.moveTo(state, now, at, state.tracks.engineIndex(now.track))
@@ -603,6 +626,13 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                 if (moving != null && (moved[0] != null || moved[1] != null) && (moved[0] != target || moved[1] != dropAt)) haptics.press()
                 moved[0] = target; moved[1] = dropAt
             }
+            // (a storyline clip shows the film as it will be only once it has been lifted out and is put down again: taken
+            // hold of, and lifted, the others stay where they are – its place empty)
+            var liftedOut by remember { mutableStateOf(false) }
+            LaunchedEffect(movingId) { liftedOut = false }
+            LaunchedEffect(movingId, overMain) { if (movingId != null && !overMain) liftedOut = true }
+            val fromLine = moving != null && line.any { it.id == moving.id }
+            val preview = if (fromLine && !liftedOut) emptyMap() else filmIf(moving, toStart, overMain, targetOk)
             // (the clip shown where it will land: at the snapped place)
             fun shownAt(c: Clip) = Offset(if (snapStart != null) (snapStart - c.start) * pps else movingDx, movingDy)
             // a trimmed edge snaps the same way (not to the playhead: it follows the edge while trimming)
@@ -689,6 +719,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                         StripClip(state, c, i, count, pps, side, mainTop, c.id == state.selected,
                             dragEdge.takeIf { c.id == state.selected }, if (c.id == state.selected) dragDelta else 0f,
                             moving = if (movingId == c.id) shownAt(c) else null,
+                            shownStart = preview[c.id] ?: landingStarts[c.id],
                             onMoveStart = { grab ->
                                 movingId = c.id; movingDx = 0f; movingDy = 0f; movingGrab = grab.x
                                 movingFingerY = mainTopPx + grab.y
@@ -736,14 +767,23 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                             contentAlignment = Alignment.Center,
                         ) { Icon(Ic.Plus, null, tint = K.OnSurface, modifier = Modifier.size(28.dp)) }
                     }
-                    // where a clip dropped into the storyline goes in: a lime line at the edit point nearest its start
-                    if (moving != null && overMain && targetOk && toStart != null) {
-                        val at = if (line.any { it.id == moving.id }) SimpleStripModel.dropPoint(line, moving, toStart)
-                            else SimpleStripModel.insertPoint(line, toStart)
-                        Box(
-                            Modifier.offset { IntOffset((sidePx + at * pps - 2.dp.toPx()).roundToInt(), (mainTop - 4.dp).roundToPx()) }
-                                .zIndex(3f).width(4.dp).height(MAIN_H + 8.dp).clip(RoundedCornerShape(2.dp)).background(K.Primary).testTag("simpleStrip:dropPoint")
+                    // where a clip dropped into the storyline goes in: its place in the film as it will be, lit – or, while
+                    // it hasn't been lifted out (the others not moved), a lime line at the edit point nearest its start
+                    if (moving != null) {
+                        val slot = preview[moving.id]
+                        if (slot != null) Box(
+                            Modifier.offset { IntOffset((sidePx + slot * pps).roundToInt(), mainTop.roundToPx()) }
+                                .zIndex(3f).width(with(density) { (moving.length * pps).toDp() }).height(MAIN_H)
+                                .clip(RoundedCornerShape(12.dp)).background(K.Primary.copy(alpha = 0.14f))
+                                .border(2.dp, K.Primary, RoundedCornerShape(12.dp)).testTag("simpleStrip:dropPoint")
                         )
+                        else if (overMain && targetOk && toStart != null) {
+                            val at = if (fromLine) SimpleStripModel.dropPoint(line, moving, toStart) else SimpleStripModel.insertPoint(line, toStart)
+                            Box(
+                                Modifier.offset { IntOffset((sidePx + at * pps - 2.dp.toPx()).roundToInt(), (mainTop - 4.dp).roundToPx()) }
+                                    .zIndex(3f).width(4.dp).height(MAIN_H + 8.dp).clip(RoundedCornerShape(2.dp)).background(K.Primary).testTag("simpleStrip:dropPoint")
+                            )
+                        }
                     }
                     // a layer dragged along: the storyline clip it will hang on lights up
                     if (moving != null && !overMain && targetOk && toStart != null && moving.kind.track == TrackKind.VIDEO) {
@@ -764,7 +804,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                     }
                     // gaps in the storyline: dashed (the magnetic timeline's gap clips; trimmed in advanced mode for now)
                     var t = 0f
-                    for (c in line) {
+                    if (preview.isEmpty() && landingStarts.isEmpty()) for (c in line) {
                         if (c.start - t > 0.05f) StripGap(t, c.start - t, pps, side, mainTop)
                         t = maxOf(t, c.end)
                     }
@@ -872,6 +912,8 @@ private fun StripClip(
     top: androidx.compose.ui.unit.Dp, selected: Boolean, dragEdge: Boolean?, dragDelta: Float,
     moving: Offset?, onMoveStart: (Offset) -> Unit, onMove: (Offset) -> Unit, onDrop: (cancelled: Boolean) -> Unit,
     onKnife: (Float?, Boolean) -> Unit = { _, _ -> },
+    /** Where it is shown (s), when not where it is: the film as it will be while another clip is held, or a move landing. */
+    shownStart: Float? = null,
 ) {
     val density = LocalDensity.current
     val haptics = rememberHaptics()
@@ -880,7 +922,18 @@ private fun StripClip(
     val start by rememberUpdatedState(onMoveStart)
     val move by rememberUpdatedState(onMove)
     val drop by rememberUpdatedState(onDrop)
-    val x = with(density) { side.toPx() } + c.start * pps + (moving?.x ?: 0f)
+    // it slides to where it is shown (seconds, so a pinch moves it at once); held, it follows the finger – let go, it
+    // slides on from there to where it lands
+    val target = shownStart ?: c.start
+    val shown = remember { androidx.compose.animation.core.Animatable(target) }
+    val heldAt = remember { floatArrayOf(Float.NaN) }
+    if (moving != null) heldAt[0] = c.start + moving.x / pps
+    LaunchedEffect(target, moving == null) {
+        if (moving != null) { shown.snapTo(target); return@LaunchedEffect }
+        if (!heldAt[0].isNaN()) { shown.snapTo(heldAt[0]); heldAt[0] = Float.NaN }
+        shown.animateTo(target, androidx.compose.animation.core.spring(0.9f, 450f))
+    }
+    val x = with(density) { side.toPx() } + (if (moving != null) c.start * pps + moving.x else shown.value * pps)
     val earlier = stringResource(R.string.simple_move_earlier)
     val later = stringResource(R.string.simple_move_later)
     val w = with(density) { (c.length * pps).toDp() }

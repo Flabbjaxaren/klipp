@@ -428,6 +428,63 @@ class SimpleStripTest {
         assertTrue("past the cut, not on it: ${st.playhead}", st.playhead > 8.2f)
     }
 
+    /**
+     * A clip taken hold of and lifted out of the storyline: the others stay where they are (its place empty). Put down
+     * on the storyline again, elsewhere: they show the film as it will be when it is let go. Lifted out again: back to
+     * how it was when it was lifted.
+     */
+    @Test fun theOthersMakeRoomOnlyWhenALiftedClipIsPutDownAgain() {
+        val st = simple()
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        // (unclipped, from the ruler, which scrolls with the clips: taking hold selects the clip, the strip may scroll)
+        fun left(id: Long) = rule.onNodeWithTag("simpleClip:$id").fetchSemanticsNode().positionInRoot.x -
+            rule.onNodeWithTag("simpleStrip:ruler").fetchSemanticsNode().positionInRoot.x
+        fun settle() { rule.mainClock.advanceTimeBy(1000); rule.waitForIdle() }
+        val a0 = left(1)
+        val w2 = rule.onNodeWithTag("simpleClip:2").fetchSemanticsNode().size.width.toFloat()
+        // clip 2 (8–13 s) taken hold of and lifted up out of the storyline: clip 1 stays
+        rule.onNodeWithTag("simpleClip:2").performTouchInput {
+            down(center); advanceEventTime(800); moveBy(Offset(0f, -40f))
+            repeat(6) { advanceEventTime(16); moveBy(Offset(0f, -60f)) }
+        }
+        settle()
+        assertEquals("taken out: clip 1 stays", a0, left(1), 2f)
+        // moved over the film's start and put down on the storyline there: clip 1 makes room
+        rule.onNodeWithTag("simpleClip:2").performTouchInput {
+            repeat(10) { advanceEventTime(16); moveBy(Offset(-84f, 0f)) }
+            repeat(6) { advanceEventTime(16); moveBy(Offset(0f, 60f)) }
+            advanceEventTime(16); moveBy(Offset(0f, 40f))
+        }
+        settle()
+        rule.onNodeWithTag("simpleStrip:dropPoint").assertExists()
+        assertEquals("put down at the start: clip 1 made room", a0 + w2, left(1), 2f)
+        // lifted out again: as it was when it was lifted
+        rule.onNodeWithTag("simpleClip:2").performTouchInput { repeat(7) { advanceEventTime(16); moveBy(Offset(0f, -60f)) } }
+        settle()
+        assertEquals("lifted again: clip 1 back", a0, left(1), 2f)
+        rule.onNodeWithTag("simpleClip:2").performTouchInput { up() }
+        rule.waitForIdle()
+    }
+
+    /** Held and only dragged along the storyline (never lifted): the others don't move while it is held. */
+    @Test fun aClipDraggedAlongTheStorylineLeavesTheOthersWhileHeld() {
+        val st = simple()
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        fun left(id: Long) = rule.onNodeWithTag("simpleClip:$id").fetchSemanticsNode().positionInRoot.x -
+            rule.onNodeWithTag("simpleStrip:ruler").fetchSemanticsNode().positionInRoot.x
+        val a0 = left(1)
+        rule.onNodeWithTag("simpleClip:2").performTouchInput {
+            down(center); advanceEventTime(800); moveBy(Offset(-40f, 0f))
+            repeat(10) { advanceEventTime(16); moveBy(Offset(-80f, 0f)) }
+        }
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        assertEquals(a0, left(1), 2f)
+        rule.onNodeWithTag("simpleClip:2").performTouchInput { up() }
+        rule.waitForIdle()
+    }
+
     /** The playhead dragged to the strip's edge and held there: the strip pans that way, the playhead going on. */
     @Test fun thePlayheadHeldAtTheEdgePansTheStrip() {
         val st = simple()
