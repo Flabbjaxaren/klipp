@@ -522,29 +522,31 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             val overLane = overLaneAt(fingerY, moving)
             val targetOk = moving != null && SimpleStripModel.fits(state, moving, overLane, overMain)
             val toStart = moving?.let { it.start + movingDx / pps }
+            // (the finger on the strip, s)
+            val fingerT = moving?.let { it.start + (movingDx + movingGrab) / pps }
             val snap = if (moving == null || toStart == null || overMain || !targetOk) null else snapOf(moving, toStart)
             val snapStart = snap?.first
             val snapEdge = snap?.second
             // the storyline as it will be when the held clip is let go here: the others move aside (or close up), its own
-            // place a gap of its length. Lifted out of the storyline again, they go back – its old place stands empty.
-            fun filmIf(m: Clip?, ts: Float?, main: Boolean, ok: Boolean): Map<Long, Float> {
-                if (m == null || ts == null || !main || !ok) return emptyMap()
-                return if (line.any { it.id == m.id }) {
-                    val b = SimpleStripModel.dropPoint(line, m, ts)
-                    // (in the storyline closed up without it)
-                    val p = if (b > m.start + 1e-3f) b - m.length else b
-                    line.filter { it.id != m.id }.associate { o ->
-                        val shut = if (o.start >= m.end - 1e-3f) o.start - m.length else o.start
-                        o.id to (if (shut >= p - 1e-3f) shut + m.length else shut)
-                    } + (m.id to p)
-                } else {
-                    val p = SimpleStripModel.insertPoint(line, ts)
-                    line.associate { o -> o.id to (if (o.start >= p - 1e-3f) o.start + m.length else o.start) } + (m.id to p)
-                }
+            // place a gap of its length. Lifted out of the storyline, they go back – its old place stands empty.
+            // Where it goes is read from the finger [tf] (s, on the strip as it is): before the first clip whose middle lies
+            // past it, else after the last – at the film's end too.
+            fun filmIf(m: Clip?, tf: Float?, main: Boolean, ok: Boolean): Map<Long, Float> {
+                if (m == null || tf == null || !main || !ok) return emptyMap()
+                val others = line.filter { it.id != m.id }
+                val inLine = others.size < line.size
+                // (in the storyline closed up without it)
+                fun shut(o: Clip) = if (inLine && o.start >= m.end - 1e-3f) o.start - m.length else o.start
+                val before = others.firstOrNull { (it.start + it.end) / 2f > tf }
+                val p = before?.let { shut(it) } ?: (others.maxOfOrNull { shut(it) + it.length } ?: 0f)
+                return others.associate { o -> o.id to (if (shut(o) >= p - 1e-3f) shut(o) + m.length else shut(o)) } + (m.id to p)
             }
+            // (the toStart the storyline's move takes for its place [p] in the film closed up without [m])
+            fun moveStart(m: Clip, p: Float) = if (line.any { it.id == m.id } && p > m.start + 1e-3f) p + m.length else p
             // a clip dropped: to another place on its row (the storyline's own reorder), or onto another row
             fun drop(id: Long, cancelled: Boolean) {
                 val dx = if (cancelled) 0f else movingDx
+                val grab = movingGrab
                 val fy = movingFingerY + movingDy
                 movingId = null; movingDx = 0f; movingDy = 0f
                 // (the clip as it is now – not as its tile was drawn)
@@ -559,9 +561,11 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                 val b = SimpleStripModel.moveBlock(state, now)
                 if (b != null) { haptics.heavy(); blocked = b; return }
                 val raw = now.start + dx / pps
-                val at = if (!main && ok) snapOf(now, raw).first else raw
+                // into the storyline: the place the finger shows (as while it was held); onto a row: as dragged, snapped
+                val film = if (main) filmIf(now, now.start + (dx + grab) / pps, true, ok) else emptyMap()
+                val at = film[now.id]?.let { moveStart(now, it) } ?: if (!main && ok) snapOf(now, raw).first else raw
                 // the storyline stays shown as it will be until the move has landed (back and forth otherwise)
-                if (main) landingStarts = filmIf(now, raw, true, ok)
+                if (main) landingStarts = film
                 val done = when {
                     sameRow && inLine -> SimpleStripModel.move(state, now, at)
                     sameRow -> SimpleStripModel.moveTo(state, now, at, state.tracks.engineIndex(now.track))
@@ -618,21 +622,14 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             LaunchedEffect(snapEdge) { if (snapEdge != null) haptics.press() }
             // a click when a held clip goes over another row (or into the storyline, or to a new layer), and when its
             // place in the storyline moves to another edit point
-            val dropAt = if (moving != null && overMain && targetOk && toStart != null)
-                (if (line.any { it.id == moving.id }) SimpleStripModel.dropPoint(line, moving, toStart) else SimpleStripModel.insertPoint(line, toStart)) else null
+            val preview = filmIf(moving, fingerT, overMain, targetOk)
+            val dropAt = moving?.let { preview[it.id] }
             val target = if (moving == null) null else Triple(overMain, overNew, overLane)
             val moved = remember { arrayOfNulls<Any>(2) }
             LaunchedEffect(target, dropAt) {
                 if (moving != null && (moved[0] != null || moved[1] != null) && (moved[0] != target || moved[1] != dropAt)) haptics.press()
                 moved[0] = target; moved[1] = dropAt
             }
-            // (a storyline clip shows the film as it will be only once it has been lifted out and is put down again: taken
-            // hold of, and lifted, the others stay where they are – its place empty)
-            var liftedOut by remember { mutableStateOf(false) }
-            LaunchedEffect(movingId) { liftedOut = false }
-            LaunchedEffect(movingId, overMain) { if (movingId != null && !overMain) liftedOut = true }
-            val fromLine = moving != null && line.any { it.id == moving.id }
-            val preview = if (fromLine && !liftedOut) emptyMap() else filmIf(moving, toStart, overMain, targetOk)
             // (the clip shown where it will land: at the snapped place)
             fun shownAt(c: Clip) = Offset(if (snapStart != null) (snapStart - c.start) * pps else movingDx, movingDy)
             // a trimmed edge snaps the same way (not to the playhead: it follows the edge while trimming)
@@ -767,23 +764,14 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                             contentAlignment = Alignment.Center,
                         ) { Icon(Ic.Plus, null, tint = K.OnSurface, modifier = Modifier.size(28.dp)) }
                     }
-                    // where a clip dropped into the storyline goes in: its place in the film as it will be, lit – or, while
-                    // it hasn't been lifted out (the others not moved), a lime line at the edit point nearest its start
-                    if (moving != null) {
-                        val slot = preview[moving.id]
-                        if (slot != null) Box(
+                    // where a clip dropped into the storyline goes in: its place in the film as it will be, lit
+                    if (moving != null) preview[moving.id]?.let { slot ->
+                        Box(
                             Modifier.offset { IntOffset((sidePx + slot * pps).roundToInt(), mainTop.roundToPx()) }
                                 .zIndex(3f).width(with(density) { (moving.length * pps).toDp() }).height(MAIN_H)
                                 .clip(RoundedCornerShape(12.dp)).background(K.Primary.copy(alpha = 0.14f))
                                 .border(2.dp, K.Primary, RoundedCornerShape(12.dp)).testTag("simpleStrip:dropPoint")
                         )
-                        else if (overMain && targetOk && toStart != null) {
-                            val at = if (fromLine) SimpleStripModel.dropPoint(line, moving, toStart) else SimpleStripModel.insertPoint(line, toStart)
-                            Box(
-                                Modifier.offset { IntOffset((sidePx + at * pps - 2.dp.toPx()).roundToInt(), (mainTop - 4.dp).roundToPx()) }
-                                    .zIndex(3f).width(4.dp).height(MAIN_H + 8.dp).clip(RoundedCornerShape(2.dp)).background(K.Primary).testTag("simpleStrip:dropPoint")
-                            )
-                        }
                     }
                     // a layer dragged along: the storyline clip it will hang on lights up
                     if (moving != null && !overMain && targetOk && toStart != null && moving.kind.track == TrackKind.VIDEO) {

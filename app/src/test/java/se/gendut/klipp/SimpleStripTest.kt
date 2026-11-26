@@ -467,22 +467,33 @@ class SimpleStripTest {
         rule.waitForIdle()
     }
 
-    /** Held and only dragged along the storyline (never lifted): the others don't move while it is held. */
-    @Test fun aClipDraggedAlongTheStorylineLeavesTheOthersWhileHeld() {
+    /**
+     * A clip held at the film's end shows the film as it will be: the others close up, its place last. Let go, the film
+     * is so.
+     */
+    @Test fun aClipHeldAtTheEndShowsTheFilmAndItsConnectedClipsAsTheyWillBe() {
         val st = simple()
         rule.setContent { KlippTheme { SimpleStrip(st) } }
         rule.waitForIdle()
-        fun left(id: Long) = rule.onNodeWithTag("simpleClip:$id").fetchSemanticsNode().positionInRoot.x -
+        fun x(tag: String) = rule.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot.x -
             rule.onNodeWithTag("simpleStrip:ruler").fetchSemanticsNode().positionInRoot.x
-        val a0 = left(1)
-        rule.onNodeWithTag("simpleClip:2").performTouchInput {
-            down(center); advanceEventTime(800); moveBy(Offset(-40f, 0f))
-            repeat(10) { advanceEventTime(16); moveBy(Offset(-80f, 0f)) }
+        val c1 = rule.onNodeWithTag("simpleClip:1").fetchSemanticsNode()
+        val pps = c1.size.width / 8f
+        val zero = x("simpleClip:1")
+        val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        val y = c1.positionInRoot.y + c1.size.height / 2f
+        // clip 1 (0–8 s) taken hold of and carried to the strip's right edge: the strip runs on to the film's end
+        rule.onRoot().performTouchInput {
+            down(Offset(c1.positionInRoot.x + 100f, y)); advanceEventTime(800)
+            repeat(12) { advanceEventTime(16); moveTo(Offset(100f + (root.width - 130f) * (it + 1) / 12, y)) }
         }
-        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
-        assertEquals(a0, left(1), 2f)
-        rule.onNodeWithTag("simpleClip:2").performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(4000)
         rule.waitForIdle()
+        rule.onNodeWithTag("simpleStrip:dropPoint").assertExists()
+        assertEquals("clip 4 closed up to 14 s", zero + 14f * pps, x("simpleClip:4"), 3f)
+        rule.onRoot().performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals(listOf(2L, 3L, 4L, 1L), order(st))
     }
 
     /** The playhead dragged to the strip's edge and held there: the strip pans that way, the playhead going on. */
