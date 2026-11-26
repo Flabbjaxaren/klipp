@@ -252,6 +252,8 @@ private fun KlippAppContent(
     var mediaOpen by remember { mutableStateOf(false) }
     /** The edit page's add sheet that is open (sound, a voice-over, a title, captions), or null. */
     var addSheet by remember { mutableStateOf<AddAction?>(null) }
+    // the clip whose "Follow person" sheet is open
+    var followPersonFor by remember { mutableStateOf<Long?>(null) }
     var sourceMedia by remember { mutableStateOf<se.gendut.klipp.engine.MediaInfo?>(null) }
     /** The export job (it belongs to the export service, not to this screen: a new screen finds it running). */
     val exportJob = se.gendut.klipp.engine.ExportJobs.status
@@ -777,6 +779,7 @@ private fun KlippAppContent(
         state.onSpeed = { id, p -> CrashReport.note("speed $p % on clip $id"); controller.setSpeed(id, p) }
         state.onBeatMarkers = { controller.addBeatMarkers(it) }
         state.onReframe = { id -> AutoReframe.start(context, controller, id) { m -> toaster.show(m) } }
+        state.onFollowPerson = { id -> state.inspecting = false; addSheet = null; followPersonFor = id }
         state.onSpeedRamp = { id, r -> CrashReport.note("speed ramp ${r.name} on clip $id"); controller.speedRamp(id, r) }
         state.onLinkedSelection = { controller.setLinkedSelection(it) }
         state.onCaptionsVisible = { controller.setCaptionsVisible(it) }
@@ -1268,6 +1271,7 @@ private fun KlippAppContent(
 
         // a caption or a clip opened in its editor (tapped in the timeline while a sheet is open): the sheet makes way
         LaunchedEffect(state.inspecting, state.editingCaption) { if (state.inspecting || state.editingCaption) addSheet = null }
+        followPersonFor?.let { id -> controller?.let { c -> FollowPersonSheet(state, c, id) { followPersonFor = null } } }
         when (addSheet) {
             AddAction.SOUND -> audioTools?.addSound?.let { add ->
                 // simple mode: Sounds, with the mockup's two switches under the list (ducking, a fade at the film's end)

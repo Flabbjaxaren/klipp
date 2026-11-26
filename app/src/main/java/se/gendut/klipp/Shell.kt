@@ -933,6 +933,7 @@ private fun ClipDock(state: EditorState) {
                 }
                 if (!isTitle) state.onBeatMarkers?.let { beats -> add(DockItem(Ic.Bolt, stringResource(R.string.beats_btn), "ctx:beats") { state.selected?.let { beats(it) } }) }
                 if (sel?.kind == ClipKind.VIDEO) state.onReframe?.let { rf -> add(DockItem(Ic.Face, stringResource(R.string.reframe_short), "ctx:reframe") { state.selected?.let { rf(it) } }) }
+                if (sel?.kind == ClipKind.VIDEO) state.onFollowPerson?.let { fp -> add(DockItem(Ic.Person, stringResource(R.string.followperson_short), "ctx:followPerson") { state.selected?.let { fp(it) } }) }
                 add(powerItem)
             }
             DockItems(items)
@@ -953,6 +954,7 @@ private fun ClipDock(state: EditorState) {
                 }
                 if (!isTitle) state.onBeatMarkers?.let { beats -> add(DockItem(Ic.Bolt, stringResource(R.string.beats_btn), "ctx:beats") { state.selected?.let { beats(it) } }) }
                 if (sel?.kind == ClipKind.VIDEO) state.onReframe?.let { rf -> add(DockItem(Ic.Face, stringResource(R.string.reframe_short), "ctx:reframe") { state.selected?.let { rf(it) } }) }
+                if (sel?.kind == ClipKind.VIDEO) state.onFollowPerson?.let { fp -> add(DockItem(Ic.Person, stringResource(R.string.followperson_short), "ctx:followPerson") { state.selected?.let { fp(it) } }) }
                 // the magnetic timeline's storyline commands: a row of their own
                 if (sel != null && state.magnetic) add(DockItem(Ic.Storyline, stringResource(R.string.magnetic_storyline_short), "ctx:magnetic") { row(DockRow.MAGNETIC) })
                 add(labelItem)

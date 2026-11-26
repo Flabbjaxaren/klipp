@@ -1,0 +1,330 @@
+package se.gendut.klipp
+
+import android.content.Context
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import se.gendut.klipp.engine.FacePicture
+import se.gendut.klipp.engine.PersonBox
+import se.gendut.klipp.engine.PersonDetector
+import se.gendut.klipp.engine.PersonFollow
+import se.gendut.klipp.engine.ProjectController
+import se.gendut.klipp.engine.Proxies
+import se.gendut.klipp.engine.Reframe
+import se.gendut.klipp.engine.WindowTracker
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Follow a person through a clip (the next step after "Follow face"): the persons in the picture at the playhead are
+ * found and shown with a frame each – the one that will be followed marked, the others a tap away – then the chosen
+ * one is followed through the clip (see [PersonFollow]: no face needed, a person walking away works) and the clip is
+ * zoomed to fill the frame and panned to keep them in it ([Reframe], as "Follow face": position keyframes, one undo
+ * step). The frames are a guide in the app only; nothing of them is in the film.
+ */
+object FollowPerson {
+    /** The picture the person is chosen in: the clip's frame at source time [at] and the persons found in it. */
+    class Choice(val clip: Long, val at: Double, val picture: ImageBitmap, val boxes: List<PersonBox>)
+
+    var choice by mutableStateOf<Choice?>(null)
+        private set
+    /** Which of [Choice.boxes] is followed. */
+    var chosen by mutableStateOf(0)
+    /** Looking for the persons in the picture. */
+    var looking by mutableStateOf(false)
+        private set
+    /** Following through the clip: 0–1; null = not now. */
+    var progress by mutableStateOf<Float?>(null)
+        private set
+    var message by mutableStateOf<String?>(null)
+        private set
+    /** The followed person per clip, from the last time it was followed here: (source time, box) – for the moving frame. */
+    val tracks = mutableStateMapOf<Long, List<Pair<Double, PersonBox>>>()
+
+    private val scope = kotlinx.coroutines.MainScope()
+    private var job: kotlinx.coroutines.Job? = null
+    /** Analysed frames a second: a person moves little in a twelfth of a second, and the pan is smoothed anyway. */
+    private const val RATE = 12.0
+
+    /** The clip's source time shown at the playhead [t] (inside the clip: the nearest of its frames). */
+    private fun sourceAt(controller: ProjectController, clipId: Long, t: Float): Double? {
+        val c = controller.find(clipId)?.first ?: return null
+        return c.sourceAt(t.toDouble().coerceIn(c.start, c.start + (c.duration - 0.04).coerceAtLeast(0.0)))
+    }
+
+    /** The picture at the playhead and the persons in it (run when the sheet opens, and again from "Look again"). */
+    fun look(ctx: Context, controller: ProjectController, clipId: Long, playhead: Float) {
+        job?.cancel()
+        message = null
+        progress = null
+        looking = true
+        job = scope.launch {
+            try {
+                val c = controller.find(clipId)?.first ?: error(Str.t(R.string.masktrack_file_missing))
+                val uri = controller.uriOf(c.item) ?: error(Str.t(R.string.masktrack_file_missing))
+                val at = sourceAt(controller, clipId, playhead) ?: c.sourceIn
+                val pic = Frames.load(ctx, Proxies.videoUri(uri), at, exact = true) ?: error(Str.t(R.string.reframe_no_picture))
+                val boxes = withContext(Dispatchers.Default) {
+                    PersonDetector(ctx).use { d -> PersonFollow.shown(d.detect(pic.asAndroidBitmap())) }
+                }
+                choice = Choice(clipId, at, pic, boxes)
+                // the one nearest the middle to begin with
+                chosen = boxes.indices.minByOrNull { abs(boxes[it].cx - 0.5f) } ?: 0
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                android.util.Log.w("FollowPerson", "looking for persons failed", e)
+                choice = null
+                message = Str.t(R.string.followperson_failed, e.message ?: e.javaClass.simpleName)
+            } finally {
+                looking = false
+            }
+        }
+    }
+
+    /** Follow the chosen person through the clip and reframe it. */
+    fun follow(ctx: Context, controller: ProjectController) {
+        val ch = choice ?: return
+        val start = ch.boxes.getOrNull(chosen) ?: return
+        val c = controller.find(ch.clip)?.first ?: return
+        val uri = controller.uriOf(c.item) ?: return
+        job?.cancel()
+        message = null
+        progress = 0f
+        job = scope.launch {
+            try {
+                val speed = abs(c.speed).coerceAtLeast(0.01)
+                val lo = c.sourceIn; val hi = c.sourceIn + c.duration * speed
+                val aspect = withContext(Dispatchers.IO) { StabService.aspectOf(ctx, uri) } ?: error(Str.t(R.string.reframe_no_picture))
+                val frames = withContext(Dispatchers.Default) { analyse(ctx, Proxies.videoUri(uri), lo, hi) { p -> scope.launch { if (progress != null) progress = p } } }
+                // the chosen frame among the analysed ones, the chosen person in it
+                val all = (frames + PersonFollow.Frame(ch.at, listOf(start))).sortedBy { it.t }
+                val at = all.indexOfFirst { it.t == ch.at && it.boxes.size == 1 && it.boxes[0] === start }
+                val track = PersonFollow.follow(all, at, start)
+                val q = controller.snapshot.sequence ?: return@launch
+                val plan = Reframe.plan(PersonFollow.centers(track), aspect, q.width, q.height, { t -> c.start + (t - c.sourceIn) / speed })
+                    ?: error(Str.t(R.string.followperson_none))
+                controller.applyReframe(ch.clip, plan)
+                tracks[ch.clip] = track
+                // (followed through all of the clip, or lost on the way: said, so the rest can be done by hand)
+                val covered = if (hi - lo > 0.1) ((track.last().first - track.first().first) / (hi - lo)).coerceIn(0.0, 1.0) else 1.0
+                message = if (covered > 0.9) Str.t(R.string.followperson_done, plan.keys.size)
+                    else Str.t(R.string.followperson_done_part, (covered * 100).roundToInt())
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                message = Str.t(R.string.masktrack_canceled)
+                throw e
+            } catch (e: Throwable) {
+                android.util.Log.w("FollowPerson", "following failed", e)
+                message = Str.t(R.string.followperson_failed, e.message ?: e.javaClass.simpleName)
+            } finally {
+                progress = null
+            }
+        }
+    }
+
+    /** The persons in every analysed frame of the file between [lo] and [hi] (source s). */
+    private suspend fun analyse(ctx: Context, file: android.net.Uri, lo: Double, hi: Double, onProgress: (Float) -> Unit): List<PersonFollow.Frame> {
+        val v = WindowTracker.open(ctx, file)
+        val out = ArrayList<PersonFollow.Frame>()
+        try {
+            PersonDetector(ctx).use { d ->
+                var last = Double.NEGATIVE_INFINITY
+                WindowTracker.decode(v, lo, hi) { t, img ->
+                    if (t - last >= 1.0 / RATE - 1e-3) {
+                        last = t
+                        val p = img.planes[0]
+                        val (w, h) = FacePicture.workSize(img.width, img.height, v.rotation)
+                        val pic = FacePicture(p.buffer, p.buffer.position(), p.rowStride, p.pixelStride, img.width, img.height, v.rotation, w, h)
+                        out += PersonFollow.Frame(t, d.detect(pic))
+                        onProgress(((t - lo) / (hi - lo).coerceAtLeast(1e-3)).toFloat().coerceIn(0f, 1f))
+                    }
+                }
+            }
+        } finally {
+            v.ex.release()
+        }
+        return out
+    }
+
+    fun cancel() { job?.cancel(); job = null; looking = false; progress = null }
+
+    /** The sheet closed: what was being chosen is let go (the clip's track stays, for the next time). */
+    fun close() { cancel(); choice = null; message = null }
+
+    /** For tests and previews: a choice as if it had been looked for. */
+    internal fun show(c: Choice?, pick: Int = 0) { choice = c; chosen = pick; looking = false; progress = null; message = null }
+}
+
+/** The sheet: the picture with the persons framed, which one is followed, and the button that follows them. */
+@Composable
+internal fun FollowPersonSheet(state: EditorState, controller: ProjectController, clipId: Long, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    LaunchedEffect(clipId) { state.playing = false; FollowPerson.look(ctx, controller, clipId, state.playhead) }
+    // the followed person's frame goes along as the film plays or is scrubbed: the clip's picture at the playhead, a
+    // few times a second
+    var moving by androidx.compose.runtime.remember { mutableStateOf<Pair<ImageBitmap, PersonBox?>?>(null) }
+    val track = FollowPerson.tracks[clipId]
+    val step = (state.playhead * 5f).roundToInt()
+    LaunchedEffect(clipId, track, step) {
+        if (track == null) { moving = null; return@LaunchedEffect }
+        val c = controller.find(clipId)?.first ?: return@LaunchedEffect
+        val uri = controller.uriOf(c.item) ?: return@LaunchedEffect
+        if (state.playhead < c.start - 0.05f || state.playhead > c.start + c.duration + 0.05f) { moving = null; return@LaunchedEffect }
+        val at = c.sourceAt(state.playhead.toDouble())
+        val got = Frames.loadTimed(ctx, Proxies.videoUri(uri), at, exact = false, lo = c.sourceIn, hi = c.sourceIn + c.duration * abs(c.speed)) ?: return@LaunchedEffect
+        moving = got.second to PersonFollow.at(track, got.first)
+    }
+    DockSheet("followPersonSheet", { FollowPerson.close(); onDismiss() }, canClose = { FollowPerson.progress == null }) { close ->
+        SheetHeader(stringResource(R.string.followperson_title)) { close() }
+        val ch = FollowPerson.choice?.takeIf { it.clip == clipId }
+        val shownMoving = moving?.takeIf { FollowPerson.progress == null && track != null && FollowPerson.message != null }
+        PersonPicker(
+            picture = shownMoving?.first ?: ch?.picture,
+            boxes = if (shownMoving != null) listOfNotNull(shownMoving.second) else ch?.boxes.orEmpty(),
+            chosen = if (shownMoving != null) 0 else FollowPerson.chosen,
+            followed = shownMoving != null,
+            looking = FollowPerson.looking, progress = FollowPerson.progress, message = FollowPerson.message,
+            onPick = { FollowPerson.chosen = it },
+            onFollow = { state.playing = false; FollowPerson.follow(ctx, controller) },
+            onCancel = { FollowPerson.cancel() },
+            onLookAgain = { state.playing = false; FollowPerson.tracks.remove(clipId); FollowPerson.look(ctx, controller, clipId, state.playhead) },
+        )
+    }
+}
+
+/**
+ * The picture with a frame around each person: the followed one in the accent with "Followed", the others dashed
+ * with "Tap to follow" – a tap on a frame chooses that person. [followed]: the clip has been followed (the one frame
+ * shown is where the person is at the playhead). Under it what is going on, and the button.
+ */
+@Composable
+internal fun PersonPicker(
+    picture: ImageBitmap?, boxes: List<PersonBox>, chosen: Int, followed: Boolean, looking: Boolean, progress: Float?, message: String?,
+    onPick: (Int) -> Unit, onFollow: () -> Unit, onCancel: () -> Unit, onLookAgain: () -> Unit,
+) {
+    val haptics = rememberHaptics()
+    val busy = progress != null
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // what to do, in a line above the picture
+        Text(
+            when {
+                looking -> stringResource(R.string.followperson_looking)
+                busy -> stringResource(R.string.followperson_working)
+                followed -> stringResource(R.string.followperson_follows)
+                boxes.isEmpty() -> stringResource(R.string.followperson_nobody)
+                boxes.size == 1 -> stringResource(R.string.followperson_one)
+                else -> stringResource(R.string.followperson_choose)
+            },
+            color = K.OnSurface, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.testTag("followPerson:hint"),
+        )
+        if (picture != null) BoxWithConstraints(
+            Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black).testTag("followPerson:picture"),
+            contentAlignment = Alignment.Center,
+        ) {
+            val density = LocalDensity.current
+            // the picture fitted in the box: its place and size in px
+            val bw = with(density) { maxWidth.toPx() }; val bh = with(density) { maxHeight.toPx() }
+            val k = minOf(bw / picture.width, bh / picture.height)
+            val pw = picture.width * k; val ph = picture.height * k
+            val px = (bw - pw) / 2; val py = (bh - ph) / 2
+            Canvas(Modifier.fillMaxSize()) {
+                drawImage(picture, dstOffset = IntOffset(px.roundToInt(), py.roundToInt()), dstSize = IntSize(pw.roundToInt(), ph.roundToInt()))
+                boxes.forEachIndexed { i, b ->
+                    val o = Offset(px + b.l * pw, py + b.t * ph)
+                    val s = Size(b.w * pw, b.h * ph)
+                    val r = CornerRadius(6.dp.toPx())
+                    if (i == chosen) {
+                        drawRoundRect(K.Primary.copy(alpha = 0.16f), o, s, r)
+                        drawRoundRect(Color.Black.copy(alpha = 0.5f), o, s, r, style = Stroke(5.dp.toPx()))
+                        drawRoundRect(K.Primary, o, s, r, style = Stroke(3.dp.toPx()))
+                    } else {
+                        drawRoundRect(Color.Black.copy(alpha = 0.5f), o, s, r, style = Stroke(4.dp.toPx()))
+                        drawRoundRect(Color.White, o, s, r, style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 6.dp.toPx()))))
+                    }
+                }
+            }
+            // each frame can be tapped (at least 48 dp, whatever the person's size) and is named for a screen reader
+            boxes.forEachIndexed { i, b ->
+                val on = i == chosen
+                val label = stringResource(if (on) R.string.followperson_person_followed else R.string.followperson_person_tap, i + 1, boxes.size)
+                val w = with(density) { (b.w * pw).toDp() }.coerceAtLeast(48.dp); val h = with(density) { (b.h * ph).toDp() }.coerceAtLeast(48.dp)
+                Box(
+                    Modifier.align(Alignment.TopStart)
+                        .offset { IntOffset((px + b.cx * pw - w.toPx() / 2).roundToInt(), (py + b.cy * ph - h.toPx() / 2).roundToInt()) }
+                        .size(w, h)
+                        .then(if (followed || busy) Modifier else Modifier.clickable(onClickLabel = label, role = Role.Button) { haptics.press(); onPick(i) })
+                        .semantics { contentDescription = label; selected = on; role = Role.Button }
+                        .testTag("followPerson:box:$i"),
+                )
+                // the frame's own words, on a chip at its top (inside the picture)
+                val chip = if (on) stringResource(R.string.followperson_followed) else stringResource(R.string.followperson_tap)
+                Text(
+                    chip, color = if (on) K.OnPrimary else Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    modifier = Modifier.align(Alignment.TopStart)
+                        .offset { IntOffset((px + b.l * pw).roundToInt().coerceAtLeast(0), (py + b.t * ph - 20.dp.toPx()).roundToInt().coerceAtLeast(0)) }
+                        .clip(RoundedCornerShape(6.dp)).background(if (on) K.Primary else Color.Black.copy(alpha = 0.7f)).padding(horizontal = 6.dp, vertical = 2.dp)
+                        .testTag("followPerson:chip:$i"),
+                )
+            }
+        }
+        if (progress != null) androidx.compose.material3.LinearProgressIndicator(progress = { progress }, Modifier.fillMaxWidth(), color = K.Primary)
+        message?.let { Text(it, color = K.OnSurfaceVar, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("followPerson:msg")) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            when {
+                busy -> PillButton(stringResource(R.string.colortools_cancel), onCancel, Modifier.testTag("followPerson:cancel"), icon = Ic.Close, filled = false)
+                followed || boxes.isEmpty() -> PillButton(stringResource(R.string.followperson_again), onLookAgain, Modifier.testTag("followPerson:again"), icon = Ic.Person, filled = false, enabled = !looking)
+                else -> {
+                    PillButton(stringResource(R.string.followperson_go), { haptics.confirm(); onFollow() }, Modifier.testTag("followPerson:go"), icon = Ic.Person, on = true, enabled = !looking)
+                    PillButton(stringResource(R.string.followperson_again), onLookAgain, Modifier.testTag("followPerson:again"), filled = false, enabled = !looking)
+                }
+            }
+        }
+        Text(stringResource(R.string.followperson_note), color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 16.sp)
+    }
+}

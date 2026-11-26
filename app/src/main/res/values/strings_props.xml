@@ -147,4 +147,23 @@
     <string name="reframe_undo">Follow face</string>
     <string name="reframe_short">Follow face</string>
     <string name="reframe_working">Following the face …</string>
+    <string name="followperson_short">Follow person</string>
+    <string name="followperson_title">Follow person</string>
+    <string name="followperson_looking">Looking for people in the picture …</string>
+    <string name="followperson_choose">Tap the person to follow.</string>
+    <string name="followperson_one">This person will be followed.</string>
+    <string name="followperson_nobody">No person found in this picture. Move the playhead to where the person is in view and look again.</string>
+    <string name="followperson_working">Following the person through the clip …</string>
+    <string name="followperson_follows">The frame shows who is followed – play or scrub to see it move.</string>
+    <string name="followperson_followed">Followed</string>
+    <string name="followperson_tap">Tap to follow</string>
+    <string name="followperson_person_followed">Person %1$d of %2$d, followed</string>
+    <string name="followperson_person_tap">Person %1$d of %2$d, tap to follow</string>
+    <string name="followperson_go">Follow this person</string>
+    <string name="followperson_again">Look again here</string>
+    <string name="followperson_done">Follows the person (%1$d keyframes) – adjust Position like any keyframes.</string>
+    <string name="followperson_done_part">Followed the person through %1$d %% of the clip – they were out of sight for the rest. Adjust Position there by hand.</string>
+    <string name="followperson_none">the person couldn\'t be followed</string>
+    <string name="followperson_failed">Couldn\'t follow the person: %1$s</string>
+    <string name="followperson_note">The clip is zoomed to fill the frame and panned to keep the person in it. The frames are only a guide here – they are not in the film.</string>
 </resources>

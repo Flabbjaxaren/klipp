@@ -328,6 +328,26 @@
    "notes": "Byte-identical to the published file (sha256 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff, 3758596 bytes; FaceLandmarksModelTest checks it). Not modified."
   },
   {
+   "id": "efficientdet-lite0",
+   "component": "EfficientDet-Lite0 object detection model (MediaPipe Object Detector)",
+   "version": "int8/1 (sha256 0720bf24…23bb)",
+   "kind": "model",
+   "category": "assets",
+   "origin": "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite",
+   "license": "Apache-2.0",
+   "copyright": "© Google LLC",
+   "notices": [
+    "LICENSES/texts/Apache-2.0.txt",
+    "LICENSES/third-party/mediapipe/SOURCE.txt"
+   ],
+   "files": [
+    "assets/efficientdet_lite0.tflite"
+   ],
+   "included_in": "assets/efficientdet_lite0.tflite",
+   "status": "verified",
+   "notes": "Byte-identical to the published file (sha256 0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb, 4602795 bytes; FollowPersonTest checks it). Not modified. Only the class \"person\" is used."
+  },
+  {
    "id": "mediapipe",
    "component": "MediaPipe Tasks (Vision, Core) – face following",
    "version": "1.2.3",

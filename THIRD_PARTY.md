@@ -42,6 +42,7 @@ notices are in **`LICENSES/`** and ship inside the app (Settings → About → L
 | **ONNX Runtime** 1.32.0 (`com.microsoft.onnxruntime:onnxruntime-android`) – © Microsoft Corporation | `libonnxruntime.so`, classes.dex – exact word edges | MIT (third-party notices in the ONNX Runtime repository's `ThirdPartyNotices.txt`) | None |
 | **YuNet** face detector 2023mar (OpenCV model zoo) – © 2020 Shiqi Yu | `libklipp_bridge.so` (the model compiled in) – face following where MediaPipe can't run | MIT (`LICENSES/third-party/yunet/`) | Input size made dynamic (shape metadata only) |
 | **MediaPipe Face Landmarker** model (BlazeFace short range, Face Mesh V2, Blendshape V2; float16/1, SHA-256 pinned) – © Google LLC | `assets/face_landmarker.task` – face following | Apache-2.0 (`LICENSES/third-party/mediapipe/SOURCE.txt`) | None |
+| **EfficientDet-Lite0** object detection model (MediaPipe Object Detector; int8/1, SHA-256 pinned) – © Google LLC | `assets/efficientdet_lite0.tflite` – follow person (finds the persons in the picture) | Apache-2.0 (`LICENSES/third-party/mediapipe/SOURCE.txt`) |
 | **Beat This!** small0 (ONNX) – © 2024 Institute of Computational Perception, JKU Linz | `assets/beat_this_small0.onnx` – beat markers | MIT (`LICENSES/third-party/beat-this/`) | None |
 | **Silero VAD** v6.2 (ggml conversion, ggml-org/whisper-vad 9ffd54a) – © Silero Team | `assets/silero-vad-v6.2.0.bin` | MIT (`LICENSES/third-party/silero-vad/`) | None |
 

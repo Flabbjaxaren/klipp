@@ -424,6 +424,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var onBeatMarkers: ((Long) -> Unit)? by mutableStateOf(null)
     /** Follow face · fill frame (auto reframe) on a video clip. */
     var onReframe: ((Long) -> Unit)? by mutableStateOf(null)
+    /** Follow a person through the clip (FollowPerson.kt): opens its sheet. */
+    var onFollowPerson: ((Long) -> Unit)? by mutableStateOf(null)
     /** Linked selection (as in other editing programs): video and audio follow each other. */
     var linkedSelection by mutableStateOf(true)
     var onLinkedSelection: ((Boolean) -> Unit)? by mutableStateOf(null)

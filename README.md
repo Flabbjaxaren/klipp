@@ -43,7 +43,8 @@ version and keep your projects. Requires Android 10+ on a 64-bit ARM phone.
 - 🎞️ **Video layers:** transitions, titles and templates, captions, blend modes, masks with keyframes and tracking,
   keyframed motion, opacity and volume – linear, easy ease, ease in/out or hold, and a value graph with bezier
   handles (evaluated with the engine's own curve math, so preview and export match). Auto reframe: a clip is zoomed to
-  fill the frame and follows the face (e.g. 16:9 footage in a 9:16 project).
+  fill the frame and follows the face (e.g. 16:9 footage in a 9:16 project) – or a person you tap in the picture, also
+  one seen from behind (Follow person).
 - 🎧 **Audio:** volume lines on the clips in the timeline (tap for a keyframe, drag the line or a keyframe, double tap
   to delete), mixer with automation, effects (noise reduction, speech enhance, EQ, compressor …), ducking under
   speech, loudness measurement, voice-over, text to speech (the phone's voices), built-in sound effect packs.

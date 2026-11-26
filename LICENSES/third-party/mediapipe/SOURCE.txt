@@ -1,4 +1,4 @@
-MediaPipe in Klipp (face following: windows, masks and titles that follow a face, auto reframe)
+MediaPipe in Klipp (face following: windows, masks and titles that follow a face, auto reframe; follow person)
 
 1. MediaPipe Tasks Vision and Tasks Core 1.2.3 (com.google.mediapipe:tasks-vision, :tasks-core from Google Maven) –
    © The MediaPipe Authors (Google LLC), Apache License 2.0 (LICENSES/texts/Apache-2.0.txt). The Java classes are in
@@ -19,6 +19,12 @@ MediaPipe in Klipp (face following: windows, masks and titles that follow a face
    cfb66f449dc5cb9f8dada3d52174d4cdae1c9ef1, license: apache-2.0): sha256
    64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff, 3758596 bytes. Not modified by Klipp (the
    blendshape model in it is not used).
+
+3. EfficientDet-Lite0 object detection model, assets/efficientdet_lite0.tflite (bundled in the APK; "follow person":
+   finds the persons in the picture – only the class "person" is asked for) – © Google LLC, Apache License 2.0 (the
+   model card: EfficientDet-Lite0, trained on COCO). From
+   https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite:
+   sha256 0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb, 4602795 bytes. Not modified by Klipp.
 
 Their dependencies (Maven): Flogger 0.6 (Apache-2.0), Protocol Buffers Java Lite 4.26.1 (BSD-3-Clause,
 LICENSES/third-party/maven/protobuf-javalite-LICENSE.txt), Checker Framework compat qualifiers 2.5.3 (annotations,

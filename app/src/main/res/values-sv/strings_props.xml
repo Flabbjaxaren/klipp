@@ -147,4 +147,23 @@
     <string name="reframe_undo">Följ ansikte</string>
     <string name="reframe_short">Följ ansikte</string>
     <string name="reframe_working">Följer ansiktet …</string>
+    <string name="followperson_short">Följ person</string>
+    <string name="followperson_title">Följ person</string>
+    <string name="followperson_looking">Letar efter personer i bilden …</string>
+    <string name="followperson_choose">Tryck på personen som ska följas.</string>
+    <string name="followperson_one">Den här personen följs.</string>
+    <string name="followperson_nobody">Hittar ingen person i den här bilden. Flytta spelhuvudet dit personen syns och leta igen.</string>
+    <string name="followperson_working">Följer personen genom klippet …</string>
+    <string name="followperson_follows">Ramen visar vem som följs – spela eller dra för att se den röra sig.</string>
+    <string name="followperson_followed">Följs</string>
+    <string name="followperson_tap">Tryck för att följa</string>
+    <string name="followperson_person_followed">Person %1$d av %2$d, följs</string>
+    <string name="followperson_person_tap">Person %1$d av %2$d, tryck för att följa</string>
+    <string name="followperson_go">Följ den här personen</string>
+    <string name="followperson_again">Leta igen här</string>
+    <string name="followperson_done">Följer personen (%1$d nyckelbilder) – justera Position som vanliga nyckelbilder.</string>
+    <string name="followperson_done_part">Följde personen genom %1$d %% av klippet – resten av tiden syntes den inte. Justera Position där för hand.</string>
+    <string name="followperson_none">personen gick inte att följa</string>
+    <string name="followperson_failed">Kunde inte följa personen: %1$s</string>
+    <string name="followperson_note">Klippet zoomas så att det fyller bilden och panoreras så att personen hålls kvar i den. Ramarna är bara en hjälp här – de finns inte i filmen.</string>
 </resources>

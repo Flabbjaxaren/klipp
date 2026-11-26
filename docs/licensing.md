@@ -49,6 +49,7 @@ version 3 is what Klipp offers for the whole. No third-party license or notice w
 | spektrafilm tables (`app/src/main/assets/spektrafilm`) | CC BY-SA 4.0 for what encodes the profiles; the KG3 spectrum as part of spektrafilm's data (open questions, A2) | `SPEKTRAFILM_LICENSE.txt` (unchanged), `CHANGELOG.txt` (what Klipp changed) |
 | Silero VAD model (`assets/silero-vad-v6.2.0.bin`) | MIT | `LICENSES/third-party/silero-vad/` |
 | MediaPipe Face Landmarker model (`assets/face_landmarker.task`, SHA-256 pinned) | Apache-2.0 | `LICENSES/third-party/mediapipe/SOURCE.txt` |
+| EfficientDet-Lite0 object detection model (`assets/efficientdet_lite0.tflite`, SHA-256 pinned) | Apache-2.0 | `LICENSES/third-party/mediapipe/SOURCE.txt` |
 | Speech models and sound packs downloaded at run time | per source – see `THIRD_PARTY.md`; pinned by SHA-256 (models now, sound packs once `sounds-1` is published) | shown in the app |
 
 The GPL does not cover these files; they ship beside the program ("aggregate", GPL-3.0 §5) under their own terms,

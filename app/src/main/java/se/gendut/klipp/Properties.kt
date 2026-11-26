@@ -369,6 +369,10 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
                     if (busy) PillButton(stringResource(R.string.colortools_cancel), { AutoReframe.cancel() }, Modifier.testTag("reframe:cancel"), icon = Ic.Close, filled = false)
                     else PillButton(stringResource(R.string.reframe_btn), { haptics.confirm(); state.playing = false; AutoReframe.start(ctx, controller, p.id) },
                         Modifier.testTag("reframe:start"), icon = Ic.Face, filled = false)
+                    // a person without a face in view (walking away): chosen in the picture, in a sheet of its own
+                    if (!busy) state.onFollowPerson?.let { fp ->
+                        PillButton(stringResource(R.string.followperson_short), { haptics.press(); fp(p.id) }, Modifier.testTag("followPerson:open"), icon = Ic.Person, filled = false)
+                    }
                 }
                 AutoReframe.progress?.takeIf { busy }?.let { pr ->
                     androidx.compose.material3.LinearProgressIndicator(progress = { pr }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), color = K.Primary)
