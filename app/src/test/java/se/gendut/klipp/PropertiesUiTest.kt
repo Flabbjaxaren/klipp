@@ -115,6 +115,7 @@ class FakeProps : PropsBackend {
     var isPortrait = true
     override val portrait get() = isPortrait
     override fun trimCaption(id: Long, inEdge: Boolean, dt: Float) { log += "trimcaption $id ${if (inEdge) "in" else "out"} ${"%.2f".format(java.util.Locale.ROOT, dt)}" }
+    override fun moveCaption(id: Long, dt: Float) { log += "movecaption $id ${"%.2f".format(java.util.Locale.ROOT, dt)}" }
 }
 
 @RunWith(RobolectricTestRunner::class)

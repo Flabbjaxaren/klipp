@@ -1427,9 +1427,44 @@ private fun LaneClip(
 }
 
 /**
+ * A caption dragged in the strip, as the timeline does it: moved ([edge] 0) or one edge trimmed (−1 start, 1 end) by
+ * [dt] s. Snaps to the film's start, the playhead where the drag began ([playhead]), the clips' edges and the other captions' within [snap] s, and stays
+ * between its neighbours on its own track (the engine lets no two overlap), at least a frame long. Returns the start,
+ * the end and the edge it snapped to (null = none).
+ */
+internal fun captionDrag(state: EditorState, cap: UiCaption, edge: Int, dt: Float, snap: Float, playhead: Float = state.playhead): Triple<Float, Float, Float?> {
+    val same = state.captions.filter { it.track == cap.track && it.id != cap.id }
+    val lo = same.filter { it.end <= cap.start + 1e-3f }.maxOfOrNull { it.end } ?: 0f
+    val hi = same.filter { it.start >= cap.end - 1e-3f }.minOfOrNull { it.start } ?: Float.MAX_VALUE
+    val cands = listOf(0f, playhead) + state.clips.flatMap { listOf(it.start, it.end) } +
+        state.captions.filter { it.id != cap.id }.flatMap { listOf(it.start, it.end) }
+    fun snapOf(v: Float): Float? = cands.minByOrNull { abs(it - v) }?.takeIf { abs(it - v) < snap }
+    val len = cap.end - cap.start
+    var ns = cap.start
+    var ne = cap.end
+    var snapped: Float? = null
+    when (edge) {
+        -1 -> { ns = cap.start + dt; snapOf(ns)?.let { ns = it; snapped = it }; ns = ns.coerceIn(lo, maxOf(lo, ne - FRAME)) }
+        1 -> { ne = cap.end + dt; snapOf(ne)?.let { ne = it; snapped = it }; ne = ne.coerceIn(minOf(ns + FRAME, hi), hi) }
+        else -> {
+            ns = cap.start + dt
+            val sa = snapOf(ns)
+            val sb = snapOf(ns + len)
+            if (sa != null && (sb == null || abs(sa - ns) <= abs(sb - ns - len))) { ns = sa; snapped = sa }
+            else if (sb != null) { ns = sb - len; snapped = sb }
+            ns = ns.coerceIn(lo, (hi - len).coerceAtLeast(lo))
+            ne = ns + len
+        }
+    }
+    if (snapped != null && (snapped!! < ns - 1e-4f || snapped!! > ne + 1e-4f)) snapped = null
+    return Triple(ns, ne, snapped)
+}
+
+/**
  * A caption on the captions' row, in the timeline's caption colors (a blue block, light blue words, a captions mark when
  * there is room). A tap selects it, as in advanced mode – the bar below then edits, splits or deletes it – and takes
- * the playhead there; a second tap lets it go.
+ * the playhead there; a second tap lets it go. Held and dragged it moves; selected, its edges have handles that make it
+ * shorter or longer. Both snap (a click as they catch) and land as the timeline's own caption edits (one undo step).
  */
 @Composable
 private fun CaptionTile(state: EditorState, cap: UiCaption, pps: Float, sidePx: Float, y: androidx.compose.ui.unit.Dp) {
@@ -1437,30 +1472,91 @@ private fun CaptionTile(state: EditorState, cap: UiCaption, pps: Float, sidePx: 
     val haptics = rememberHaptics()
     val desc = stringResource(R.string.simple_caption_lane, cap.text)
     val selected = state.selectedCaption == cap.id
-    val w = with(density) { ((cap.end - cap.start) * pps).toDp() }.coerceAtLeast(2.dp)
+    // while dragged: where it is shown (start, end) – kept until the engine's answer has come (or a while)
+    var shown by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(cap.start, cap.end) { if (!dragging) shown = null }
+    LaunchedEffect(shown, dragging) { if (shown != null && !dragging) { kotlinx.coroutines.delay(1500); shown = null } }
+    val snapSec = with(density) { SNAP_REACH.toPx() } / pps
+    val s0 = shown?.first ?: cap.start
+    val e0 = shown?.second ?: cap.end
+    val w = with(density) { ((e0 - s0) * pps).toDp() }.coerceAtLeast(2.dp)
+    // one drag ([edge]: 0 = the whole caption, −1/1 = an edge): the finger's way so far and the edge last snapped to
+    // (the playhead where it began: it follows the drag, so it isn't snapped to as it goes)
+    val run = remember { floatArrayOf(0f, 0f) }
+    val lastSnap = remember { arrayOfNulls<Float>(1) }
+    fun begin() { dragging = true; run[0] = 0f; run[1] = state.playhead; lastSnap[0] = null; state.playing = false }
+    fun step(edge: Int, dx: Float, total: Float? = null) {
+        run[0] = total ?: (run[0] + dx)
+        val (ns, ne, snapped) = captionDrag(state, cap, edge, run[0] / pps, snapSec, run[1])
+        if (snapped != lastSnap[0]) { if (snapped != null) haptics.tick(); lastSnap[0] = snapped }
+        shown = ns to ne
+        // the picture follows the start (or the end being trimmed)
+        state.playhead = if (edge == 1) ne else ns
+    }
+    fun end(edge: Int, cancelled: Boolean) {
+        dragging = false
+        val sh = shown
+        val b = state.props
+        if (cancelled || sh == null || b == null || (abs(sh.first - cap.start) < 1e-4f && abs(sh.second - cap.end) < 1e-4f)) { shown = null; return }
+        haptics.confirm()
+        when (edge) {
+            -1 -> b.trimCaption(cap.id, true, sh.first - cap.start)
+            1 -> b.trimCaption(cap.id, false, sh.second - cap.end)
+            else -> b.moveCaption(cap.id, sh.first - cap.start)
+        }
+    }
+    fun select() {
+        state.clearSelection()
+        state.selectedCaption = cap.id
+    }
     Box(
-        Modifier.offset { IntOffset((sidePx + cap.start * pps).roundToInt(), y.roundToPx()) }
+        Modifier.offset { IntOffset((sidePx + s0 * pps).roundToInt(), y.roundToPx()) }
+            .zIndex(if (dragging) 4f else 1f)
             .width(w).height(LANE_H)
+            .then(if (dragging) Modifier.shadow(10.dp, RoundedCornerShape(8.dp)) else Modifier)
             .clip(RoundedCornerShape(8.dp)).background(CaptionBg)
             .then(if (selected) Modifier.border(2.5.dp, K.Primary, RoundedCornerShape(8.dp)) else Modifier)
             .semantics(mergeDescendants = true) { contentDescription = desc; role = Role.Button; this.selected = selected }
+            .pointerInput(cap.id, pps) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { haptics.heavy(); begin(); select() },
+                    onDrag = { ch, dd -> ch.consume(); step(0, dd.x) },
+                    onDragEnd = { end(0, false) },
+                    onDragCancel = { end(0, true) },
+                )
+            }
             .clickable {
                 haptics.tick()
                 state.playing = false
                 if (selected) state.selectedCaption = null
-                else {
-                    state.clearSelection()
-                    state.selectedCaption = cap.id
-                    state.playhead = cap.start
-                }
+                else { select(); state.playhead = cap.start }
             }
             .testTag("simpleCaption:${cap.id}"),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = if (selected) 12.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (w > 96.dp) Icon(Ic.Subs, null, tint = CaptionFg.copy(alpha = 0.75f), modifier = Modifier.padding(end = 4.dp).size(14.dp))
             Text(cap.text.replace('\n', ' '), color = CaptionFg, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         }
+        // selected: a handle on each edge, dragged to make it shorter or longer
+        if (selected) for (edge in listOf(-1, 1)) Box(
+            Modifier.align(if (edge < 0) Alignment.CenterStart else Alignment.CenterEnd).width(18.dp).fillMaxHeight()
+                .pointerInput(cap.id, pps, edge) {
+                    // (the edge follows the finger from where it came down – the touch slop's way included)
+                    awaitEachGesture {
+                        // (the down isn't consumed: a tap on a handle is still the caption's tap)
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { ch, _ -> ch.consume() } ?: return@awaitEachGesture
+                        haptics.tick(); begin()
+                        step(edge, 0f, drag.position.x - down.position.x)
+                        val ended = horizontalDrag(drag.id) { ch -> ch.consume(); step(edge, 0f, ch.position.x - down.position.x) }
+                        end(edge, !ended)
+                    }
+                }
+                .testTag("simpleCaption:${cap.id}:${if (edge < 0) "start" else "end"}"),
+            contentAlignment = Alignment.Center,
+        ) { Box(Modifier.width(4.dp).height(LANE_H * 0.55f).clip(RoundedCornerShape(2.dp)).background(K.Primary)) }
     }
 }
 

@@ -941,6 +941,62 @@ class SimpleStripTest {
         rule.onNodeWithTag("add:media").assertIsDisplayed()
     }
 
+    /** A caption dragged in the strip: snapped, kept between its neighbours on its track, at least a frame long. */
+    @Test fun aDraggedCaptionSnapsAndStaysBetweenItsNeighbours() {
+        // (the storyline's cuts: 8, 13, 22 s)
+        val st = EditorState(EditorState.initialClips().filter { it.id in 1L..4L }).apply {
+            playhead = 20f
+            captions = listOf(UiCaption(1, 0.5f, 2f, "a"), UiCaption(2, 2.5f, 4f, "b"), UiCaption(3, 9f, 10f, "c"))
+        }
+        val b = st.captions[1]
+        // moved 3.9 s later: its end (7.9) snaps to the cut at 8 s
+        val snapped = captionDrag(st, b, 0, 3.9f, 0.2f)
+        assertEquals(6.5f, snapped.first, 1e-4f); assertEquals(8f, snapped.second, 1e-4f); assertEquals(8f, snapped.third!!, 1e-4f)
+        // nothing within reach: where the finger took it, no snap
+        val free = captionDrag(st, b, 0, 1f, 0.2f)
+        assertEquals(3.5f, free.first, 1e-4f); assertEquals(null, free.third)
+        // far later: stopped by the next caption (9 s); far earlier: by the one before (ends at 2 s)
+        assertEquals(9f, captionDrag(st, b, 0, 10f, 0.2f).second, 1e-4f)
+        assertEquals(2f, captionDrag(st, b, 0, -10f, 0.2f).first, 1e-4f)
+        // the end trimmed past the next caption: stops at it; the start trimmed past the end: a frame stays
+        assertEquals(9f, captionDrag(st, b, 1, 10f, 0.2f).second, 1e-4f)
+        val short = captionDrag(st, b, -1, 10f, 0.2f)
+        assertEquals(FRAME, short.second - short.first, 1e-4f)
+    }
+
+    /** In the strip: a selected caption's end handle makes it longer; held and dragged, it moves. One edit each. */
+    @Test fun aCaptionIsTrimmedAndMovedInSimpleMode() {
+        val fake = FakeProps()
+        val st = EditorState(EditorState.initialClips().filter { it.id in 1L..4L }).apply {
+            props = fake; playhead = 0f
+            captions = listOf(UiCaption(1, 0.5f, 2f, "Hej och välkommen"), UiCaption(2, 8f, 9f, "I dag ska vi"))
+        }
+        rule.setContent { KlippTheme { KlippApp(st) } }
+        rule.waitForIdle()
+        st.switchMode(true)
+        rule.waitForIdle()
+        val pps = rule.onNodeWithTag("simpleCaption:1", useUnmergedTree = true).fetchSemanticsNode().size.width / 1.5f
+        rule.onNodeWithTag("simpleCaption:1", useUnmergedTree = true).performClick()
+        rule.waitForIdle()
+        // the end handle 1 s later
+        rule.onNodeWithTag("simpleCaption:1:end", useUnmergedTree = true).performTouchInput {
+            down(center); repeat(10) { advanceEventTime(16); moveBy(Offset(pps / 10f, 0f)) }; up()
+        }
+        rule.waitForIdle()
+        assertEquals(listOf("trimcaption 1 out 1.00"), fake.log.filter { it.startsWith("trimcaption") || it.startsWith("movecaption") })
+        // held, then dragged 2 s later (the playhead away from it: it would be snapped to)
+        st.playhead = 28f
+        rule.waitForIdle()
+        rule.onNodeWithTag("simpleCaption:1", useUnmergedTree = true).performTouchInput {
+            down(center); advanceEventTime(800); repeat(20) { advanceEventTime(16); moveBy(Offset(pps / 10f, 0f)) }; up()
+        }
+        rule.waitForIdle()
+        val moves = fake.log.filter { it.startsWith("movecaption") }
+        assertEquals(1, moves.size)
+        val dt = moves[0].substringAfterLast(' ').toFloat()
+        assertTrue("about 2 s later: $dt", dt in 1.8f..2.2f)
+    }
+
     // ------------------------------------------------------------------ the strip's touch
 
     @Test fun aTapUnderTheClipsDeselectsAndLeavesThePlayhead() {
