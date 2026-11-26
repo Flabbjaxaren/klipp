@@ -192,6 +192,8 @@
     <string name="colorpage_node_enable">Enable</string>
     <string name="colorpage_node_uncache">Stop caching node</string>
     <string name="colorpage_node_cache">Cache node (up to and including this one)</string>
+    <string name="colorpage_node_add_before">Add node before</string>
+    <string name="colorpage_node_add_after">Add node after</string>
     <string name="colorpage_node_reset">Reset node</string>
     <string name="colorpage_node_delete">Delete node</string>
     <string name="colorpage_tool_wheels">Wheels</string>

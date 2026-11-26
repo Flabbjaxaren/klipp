@@ -192,6 +192,8 @@
     <string name="colorpage_node_enable">Slå på</string>
     <string name="colorpage_node_uncache">Sluta cacha noden</string>
     <string name="colorpage_node_cache">Cacha noden (till och med den här)</string>
+    <string name="colorpage_node_add_before">Lägg till nod före</string>
+    <string name="colorpage_node_add_after">Lägg till nod efter</string>
     <string name="colorpage_node_reset">Återställ noden</string>
     <string name="colorpage_node_delete">Ta bort noden</string>
     <string name="colorpage_tool_wheels">Hjul</string>

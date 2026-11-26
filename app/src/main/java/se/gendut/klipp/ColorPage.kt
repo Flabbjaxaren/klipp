@@ -440,9 +440,22 @@ fun ColorPage(
 
     nodeMenu?.let { n ->
         val cid = current?.id
+        // (its number is its place in the chain – a node added before another takes that one's number)
+        val place = (cid?.let { gs.of(it).nodes.indexOfFirst { x -> x.id == n.id } } ?: -1).let { if (it < 0) n.id else it + 1 }
+        // a new, neutral node beside this one (the picture stays as it is until it is used): selected at once
+        fun addBeside(after: Boolean) {
+            nodeMenu = null
+            val id = cid ?: return
+            haptics.confirm()
+            val cg = gs.of(id)
+            val at = cg.nodes.indexOfFirst { it.id == n.id }.takeIf { it >= 0 } ?: return
+            val nid = cg.nodes.maxOf { it.id } + 1
+            gs.set(id, cg.copy(nodes = cg.nodes.toMutableList().apply { add(if (after) at + 1 else at, GradeNode(nid, "")) }))
+            nodeId = nid; more = false
+        }
         AlertDialog(
             onDismissRequest = { nodeMenu = null },
-            title = { Text(if (n.label.isNotBlank()) stringResource(R.string.colorpage_node_title_label, n.id, Str.name(n.label)) else stringResource(R.string.colorpage_node_title, n.id)) },
+            title = { Text(if (n.label.isNotBlank()) stringResource(R.string.colorpage_node_title_label, place, Str.name(n.label)) else stringResource(R.string.colorpage_node_title, place)) },
             text = { androidx.compose.foundation.layout.Column {
                 Column {
                     NodeMenuRow(stringResource(R.string.colorpage_node_rename)) { nodeMenu = null; renaming = n }
@@ -453,6 +466,8 @@ fun ColorPage(
                         // only one cache point per clip: the latest with cache wins – the others are turned off
                         nodeMenu = null; cid?.let { id -> gs.set(id, gs.of(id).let { cg -> cg.copy(nodes = cg.nodes.map { if (it.id == n.id) it.copy(cache = !n.cache) else it.copy(cache = false) }) }) }
                     }
+                    NodeMenuRow(stringResource(R.string.colorpage_node_add_before), tag = "nodeAddBefore") { addBeside(false) }
+                    NodeMenuRow(stringResource(R.string.colorpage_node_add_after), tag = "nodeAddAfter") { addBeside(true) }
                     NodeMenuRow(stringResource(R.string.colorpage_node_reset)) {
                         nodeMenu = null; cid?.let { id -> gs.set(id, gs.of(id).let { cg -> cg.copy(nodes = cg.nodes.map { if (it.id == n.id) GradeNode(n.id, n.label) else it }) }) }
                     }
@@ -549,7 +564,7 @@ private fun NodeRow(
                 val cacheStatus = se.gendut.klipp.engine.NodeCache.status(clip.id)
                 for ((i, n) in g.nodes.withIndex()) key(n.id) {
                     if (i > 0) Wire()
-                    NodeChip(n, n.id == selected && !more, { onPick(n.id) }, { onMenu(n) },
+                    NodeChip(n, i + 1, n.id == selected && !more, { onPick(n.id) }, { onMenu(n) },
                         cacheText = if (n.cache) cacheStatus ?: stringResource(R.string.colorpage_cache) else null)
                 }
                 Wire()
@@ -577,7 +592,7 @@ private fun Wire() = Box(Modifier.width(8.dp).height(2.dp).background(K.OutlineV
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NodeChip(n: GradeNode, selected: Boolean, onClick: () -> Unit, onLong: () -> Unit, cacheText: String? = null) {
+private fun NodeChip(n: GradeNode, place: Int, selected: Boolean, onClick: () -> Unit, onLong: () -> Unit, cacheText: String? = null) {
     val src = remember { MutableInteractionSource() }
     // selected: rounder and in the accent color – shape and color show the selection
     val r by animateDpAsState(if (selected) 22.dp else 14.dp, spring(0.55f, 600f), label = "nr")
@@ -593,7 +608,8 @@ private fun NodeChip(n: GradeNode, selected: Boolean, onClick: () -> Unit, onLon
             .testTag("node:${n.id}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text("${n.id}", color = if (selected) fg else K.OnSurfaceVar, fontSize = 13.sp, fontWeight = weight, style = TextStyle(fontFeatureSettings = "tnum"))
+        // (its place in the chain: the numbers run in order whatever was added or removed)
+        Text("$place", color = if (selected) fg else K.OnSurfaceVar, fontSize = 13.sp, fontWeight = weight, style = TextStyle(fontFeatureSettings = "tnum"))
         Text(n.label.ifBlank { Str.t(if (n.isNeutral) R.string.colorpage_node_neutral else R.string.colorpage_node_default_label) }.let(Str::name),
             color = fg, fontSize = 13.sp, fontWeight = weight, maxLines = 1)
         // the node cache: status (cached / caching 40 % / queued)
@@ -943,9 +959,10 @@ private fun ViewerChip(label: String, icon: ImageVector, on: Boolean, tag: Strin
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NodeMenuRow(label: String, onClick: () -> Unit) {
+private fun NodeMenuRow(label: String, tag: String? = null, onClick: () -> Unit) {
     Text(label, color = K.OnSurface, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 14.dp))
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 14.dp)
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier))
 }
 
 /** One of the wheel's ranges: its name, the wheel's value and how the node gets a new one. */

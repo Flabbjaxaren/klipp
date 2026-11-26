@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -176,5 +177,36 @@ class ColorPageTest {
         assertTrue(gs.of(2).nodes.last().curveY.table()[128] > 0.6f)
         rule.onNodeWithText("Kopiera grade").assertExists()
         rule.onRoot().captureRoboImage("$dir/35_farg_klistrat.png")
+    }
+
+    /**
+     * A node's menu adds a new node before it or after it: neutral (the picture as it was), in that place in the chain,
+     * selected at once, one undo step – and the nodes are numbered by their place.
+     */
+    @Test fun aNodeIsAddedBeforeOrAfterAnother() {
+        val (_, gs) = setUp()
+        // two nodes: 1 with a setting of its own, 2 after it
+        gs.set(1, gs.of(1).let { g -> g.copy(nodes = listOf(g.nodes[0].copy(sat = 1.4f), se.gendut.klipp.engine.GradeNode(2, "Look"))) })
+        rule.waitForIdle()
+        var steps = 0
+        gs.history = { _, _, _ -> steps++ }
+        rule.onNodeWithTag("node:2").performTouchInput { longClick() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("nodeAddBefore").performClick()
+        rule.waitForIdle()
+        val ids = gs.of(1).nodes.map { it.id }
+        assertEquals(listOf(1, 3, 2), ids)
+        assertTrue("the new node is neutral", gs.of(1).nodes[1].isNeutral)
+        assertEquals("the others are as they were", 1.4f, gs.of(1).nodes[0].sat, 0f)
+        assertEquals("Look", gs.of(1).nodes[2].label)
+        assertEquals("one undo step", 1, steps)
+        // numbered by place: the new one is 2, "Look" is 3 now
+        rule.onNodeWithTag("node:3", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("node:2").performTouchInput { longClick() }
+        rule.waitForIdle()
+        rule.onNodeWithText("Nod 3 · Look").assertExists()
+        rule.onNodeWithTag("nodeAddAfter").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(1, 3, 2, 4), gs.of(1).nodes.map { it.id })
     }
 }
