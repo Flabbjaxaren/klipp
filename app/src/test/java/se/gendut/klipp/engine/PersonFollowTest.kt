@@ -1,0 +1,87 @@
+package se.gendut.klipp.engine
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Following one person through a clip's detections ([PersonFollow]). */
+class PersonFollowTest {
+    private fun box(cx: Float, cy: Float = 0.5f, w: Float = 0.12f, h: Float = 0.5f) = PersonBox(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+    private fun frames(n: Int, boxes: (Int) -> List<PersonBox>) = List(n) { PersonFollow.Frame(it / 12.0, boxes(it)) }
+
+    @Test fun aWalkingPersonIsFollowedThroughTheClip() {
+        // one person walking from the left to the right
+        val f = frames(48) { listOf(box(0.2f + 0.6f * it / 47)) }
+        val track = PersonFollow.follow(f, 0, f[0].boxes[0])
+        assertEquals(48, track.size)
+        assertEquals(0.8f, track.last().second.cx, 1e-3f)
+    }
+
+    @Test fun itKeepsToTheChosenOneOfTwo() {
+        // two persons: A stands at 0.25, B walks from 0.9 to 0.55 – the list's order changes from frame to frame
+        val f = frames(40) { i -> listOf(box(0.25f), box(0.9f - 0.35f * i / 39)).let { if (i % 2 == 0) it else it.reversed() } }
+        val b = f[0].boxes.first { it.cx > 0.5f }
+        val track = PersonFollow.follow(f, 0, b)
+        assertEquals(40, track.size)
+        assertTrue("always B", track.all { it.second.cx > 0.5f })
+        val a = f[0].boxes.first { it.cx < 0.5f }
+        assertTrue("always A", PersonFollow.follow(f, 0, a).all { it.second.cx < 0.3f })
+    }
+
+    @Test fun chosenInTheMiddleItIsFollowedBothWays() {
+        val f = frames(30) { listOf(box(0.2f + 0.5f * it / 29)) }
+        val track = PersonFollow.follow(f, 15, f[15].boxes[0])
+        assertEquals(30, track.size)
+        assertEquals(f.map { it.t }, track.map { it.first })
+    }
+
+    @Test fun aMomentOutOfSightIsPickedUpAgain() {
+        // missed for 8 frames (behind something), then back a little further on
+        val f = frames(40) { i -> if (i in 12..19) emptyList() else listOf(box(0.2f + 0.4f * i / 39)) }
+        val track = PersonFollow.follow(f, 0, f[0].boxes[0])
+        assertEquals(32, track.size)
+        assertEquals(0.6f, track.last().second.cx, 1e-3f)
+    }
+
+    @Test fun aPersonWhoLeavesIsNotSwappedForSomeoneFarAway() {
+        // the followed one walks out on the left after frame 10; someone else stands far to the right all along
+        val f = frames(60) { i -> listOfNotNull(if (i <= 10) box(0.3f - 0.02f * i) else null, box(0.85f)) }
+        val track = PersonFollow.follow(f, 0, f[0].boxes.first { it.cx < 0.5f })
+        assertEquals(11, track.size)
+        assertTrue(track.all { it.second.cx < 0.4f })
+    }
+
+    @Test fun someoneMuchNearerTheCameraIsSomeoneElse() {
+        val small = box(0.5f, h = 0.3f)
+        assertNull(PersonFollow.same(small, listOf(box(0.5f, h = 0.9f, w = 0.4f))))
+        assertNotNull(PersonFollow.same(small, listOf(box(0.52f, h = 0.33f))))
+    }
+
+    @Test fun theFrameAimsAtTheUpperBody() {
+        val b = PersonBox(0.4f, 0.2f, 0.6f, 1.0f)
+        assertEquals(0.5f, b.aimX, 1e-6f)
+        // a third down from the top of the box: above its middle (the hips), below the head
+        assertEquals(0.44f, b.aimY, 1e-6f)
+        assertEquals(listOf(Triple(1.0, 0.5f, 0.44f)), PersonFollow.centers(listOf(1.0 to b)))
+    }
+
+    @Test fun theBoxBetweenTwoAnalysedFramesIsInBetween() {
+        val track = listOf(0.0 to box(0.2f), 0.1 to box(0.4f), 3.0 to box(0.8f))
+        assertEquals(0.3f, PersonFollow.at(track, 0.05)!!.cx, 1e-4f)
+        assertEquals(0.2f, PersonFollow.at(track, 0.0)!!.cx, 1e-4f)
+        // a long gap (the person was out of sight): no box in it; and none well outside the track
+        assertNull(PersonFollow.at(track, 1.5))
+        assertNull(PersonFollow.at(track, 4.0))
+        assertNotNull(PersonFollow.at(track, 3.1))
+    }
+
+    @Test fun thePersonsShownAreTheSureOnesLeftToRight() {
+        val tiny = PersonBox(0.1f, 0.1f, 0.12f, 0.14f, 0.9f)
+        val shown = PersonFollow.shown(listOf(box(0.8f).copy(score = 0.5f), tiny, box(0.2f).copy(score = 0.9f)))
+        assertEquals(2, shown.size)
+        assertEquals(0.2f, shown[0].cx, 1e-4f)
+        assertEquals(0.8f, shown[1].cx, 1e-4f)
+    }
+}
