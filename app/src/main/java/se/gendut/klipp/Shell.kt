@@ -928,7 +928,7 @@ private fun ClipDock(state: EditorState) {
                 // (a sound clip's row is full: its badges are here)
                 if (isSound) badgeItem?.let { add(it) }
                 if (sel?.kind == ClipKind.VIDEO) add(DockItem(Ic.Freeze, stringResource(R.string.app_freeze)) { row(DockRow.FREEZE) })
-                sel?.takeIf { (it.kind == ClipKind.VIDEO || it.kind == ClipKind.AUDIO) && !it.hold }?.let { c ->
+                sel?.takeIf { (it.kind == ClipKind.VIDEO || it.kind == ClipKind.AUDIO || it.kind == ClipKind.MUSIC) && !it.hold }?.let { c ->
                     add(DockItem(Ic.Reverse, stringResource(if (c.reverse) R.string.app_forward else R.string.app_reverse)) { state.toggleReverse(c.id) })
                 }
                 if (!isTitle) state.onBeatMarkers?.let { beats -> add(DockItem(Ic.Bolt, stringResource(R.string.beats_btn), "ctx:beats") { state.selected?.let { beats(it) } }) }
@@ -948,7 +948,7 @@ private fun ClipDock(state: EditorState) {
                     add(DockItem(Ic.Copy, stringResource(R.string.app_copy)) { state.selected?.let { copy(it) } })
                 }
                 if (sel?.kind == ClipKind.VIDEO) add(DockItem(Ic.Freeze, stringResource(R.string.app_freeze)) { row(DockRow.FREEZE) })
-                sel?.takeIf { (it.kind == ClipKind.VIDEO || it.kind == ClipKind.AUDIO) && !it.hold }?.let { c ->
+                sel?.takeIf { (it.kind == ClipKind.VIDEO || it.kind == ClipKind.AUDIO || it.kind == ClipKind.MUSIC) && !it.hold }?.let { c ->
                     add(DockItem(Ic.Reverse, stringResource(if (c.reverse) R.string.app_forward else R.string.app_reverse)) { state.toggleReverse(c.id) })
                 }
                 if (!isTitle) state.onBeatMarkers?.let { beats -> add(DockItem(Ic.Bolt, stringResource(R.string.beats_btn), "ctx:beats") { state.selected?.let { beats(it) } }) }

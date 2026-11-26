@@ -1156,7 +1156,7 @@ class EditorState(initial: List<Clip> = initialClips()) {
         val c = clips.firstOrNull { it.id == id } ?: return
         if (locked(c.track)) { onNotice?.invoke(Str.t(R.string.model_track_locked)); return }
         if (c.hold) { onNotice?.invoke(Str.t(R.string.model_freeze_no_direction)); return }
-        if (c.kind != ClipKind.VIDEO && c.kind != ClipKind.AUDIO) { onNotice?.invoke(Str.t(R.string.model_reverse_av_only)); return }
+        if (c.kind != ClipKind.VIDEO && c.kind != ClipKind.AUDIO && c.kind != ClipKind.MUSIC) { onNotice?.invoke(Str.t(R.string.model_reverse_av_only)); return }
         backend?.setReverse(listOf(id), !c.reverse)
     }
 

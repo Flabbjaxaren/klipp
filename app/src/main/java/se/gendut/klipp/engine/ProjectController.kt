@@ -3364,7 +3364,8 @@ class ProjectController(
             for (c in t.clips) out += c.toUi(rows.videoRow(k), if (c.isTitle) ClipKind.TITLE else ClipKind.VIDEO, media[c.item], rows.lastIndex)
         }
         q.audio.forEachIndexed { k, t ->
-            for (c in t.clips) out += c.toUi(rows.audioRow(k), ClipKind.AUDIO, media[c.item], rows.lastIndex)
+            // a sound file of its own (music, a sound, a recorded voice) in the music color; a video's sound in the quiet one
+            for (c in t.clips) out += c.toUi(rows.audioRow(k), if (media[c.item]?.hasVideo == false) ClipKind.MUSIC else ClipKind.AUDIO, media[c.item], rows.lastIndex)
         }
         return out
     }
