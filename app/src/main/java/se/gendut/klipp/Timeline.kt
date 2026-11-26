@@ -1506,7 +1506,12 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                 hit is Hit.Body && dragId == orig?.id && orig != null && a != null -> {
                                     val floorT = if (groupDrag) orig.start - groupMinStart else 0f
                                     val raw = (orig.start + dt).coerceAtLeast(floorT)
-                                    val snap = if (state.magnet) state.nearestSnap(listOf(raw, raw + orig.length), candidates, thr) else null
+                                    // magnetic, a storyline clip moved among the others: no snapping to the other clips' edges
+                                    // – they are where they were, not where the preview shows them, and the clip lands at an
+                                    // edit point anyway (the line shows which: see below)
+                                    val magReorder = mag0 != null && tool != Tool.POSITION &&
+                                        (if (groupDrag) state.multi.any { mag0.isPrimary(it) } else magStory && curTrack == orig.track)
+                                    val snap = if (state.magnet && !magReorder) state.nearestSnap(listOf(raw, raw + orig.length), candidates, thr) else null
                                     var target = (raw + (snap?.first ?: 0f)).coerceAtLeast(floorT)
                                     if (capRange != null) {
                                         target = orig.start + (target - orig.start).coerceIn(capRange.start, capRange.endInclusive)
@@ -1533,12 +1538,19 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                         val follow = setOf(orig.id) + partners.map { it.first.id }
                                         magRepreview[0] = {
                                             val m = magNow
-                                            magPreview(when {
+                                            val plan = when {
                                                 m == null -> null
                                                 groupDrag -> m.moveBlock(state.multi, tgt - orig.start, state.keepConnected)
                                                 tool == Tool.POSITION && m.isPrimary(orig.id) && trk == orig.track -> m.positionMove(orig.id, tgt, state.keepConnected)
                                                 else -> m.move(orig.id, tgt, rows().engineIndex(trk), state.keepConnected, alone = !state.linkedSelection)
-                                            }, follow)
+                                            }
+                                            magPreview(plan, follow)
+                                            // the line where the clip will land (in the timeline as the preview shows it); a
+                                            // tick as it moves to another edit point
+                                            if (magReorder && trk == orig.track) {
+                                                val land = plan?.clip(orig.id)?.start ?: orig.start
+                                                if (snapLine != land) { if (snapLine != null) haptics.tick(); snapLine = land }
+                                            }
                                         }
                                         magRepreview[0]?.invoke()
                                     }
@@ -2522,6 +2534,7 @@ private fun ClipView(
                 // disabled clip: the grayscale is drawn in its own layer (saturation is removed only from the clip)
                 compositingStrategy = if (clip.enabled) androidx.compose.ui.graphics.CompositingStrategy.Auto else androidx.compose.ui.graphics.CompositingStrategy.Offscreen
             }
+            .testTag("clip:${clip.id}")
             // selected: the accent, drawn inside the clip – the clip's own edge is exactly where it ends
             .then(if (selected) Modifier.border(3.dp, K.Primary, shape) else Modifier)
             .then(if (clip.enabled) Modifier else Modifier.testTag("clipOff:${clip.id}").drawWithContent {

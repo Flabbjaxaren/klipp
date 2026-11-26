@@ -275,4 +275,52 @@ class TimelineTransitionTest {
             assertEquals("tap at $sec s", 2L, st.selected)
         }
     }
+
+    /**
+     * Magnetic: a storyline clip dragged past the film's end. While it is held, the clips connected to it (its title, a
+     * sound under it) are shown where they will land – with the clip's landing place, not the finger; let go, they are
+     * there.
+     */
+    @Test
+    fun magneticDragShowsConnectedClipsWhereTheyLand() = magneticDrag(together = false)
+
+    /** The same with the clip, its title and its sound selected and dragged together: they land with the clip too. */
+    @Test
+    fun magneticDragOfAClipWithItsConnectedClipsSelected() = magneticDrag(together = true)
+
+    private fun magneticDrag(together: Boolean) {
+        fun clip(id: Long, kind: ClipKind, track: Int, start: Float, len: Float, link: Long? = null) =
+            Clip(id, "c$id", kind, track, start, len, 0f, 100f, 0, item = 1, link = link)
+        val st = EditorState(listOf(
+            clip(1, ClipKind.VIDEO, 2, 0f, 3.4f, 1), clip(101, ClipKind.AUDIO, 3, 0f, 3.4f, 1),
+            clip(2, ClipKind.VIDEO, 2, 3.4f, 2.5f, 2), clip(102, ClipKind.AUDIO, 3, 3.4f, 2.5f, 2),
+            clip(3, ClipKind.VIDEO, 2, 5.9f, 2.2f, 3), clip(103, ClipKind.AUDIO, 3, 5.9f, 2.2f, 3),
+            clip(10, ClipKind.TITLE, 0, 0f, 3.4f), clip(20, ClipKind.MUSIC, 4, 0.1f, 0.3f),
+        )).apply { magnetic = true; playhead = 20f; if (together) { multi = setOf(1L, 101L, 10L, 20L); selected = 1L } }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { Timeline(st, Tool.SELECT, Modifier.fillMaxSize()) } } }
+        rule.waitForIdle()
+        fun x(id: Long) = rule.onNodeWithTag("clip:$id", useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
+        val pps = (x(3) - x(2)) / 2.5f
+        val x0 = x(1)
+        // clip 1's body (the lower part: its top corners are the fade handles) held and dragged 6.1 s to the right
+        rule.onNodeWithTag("timeline").performTouchInput {
+            val from = pt(1.5f, 118f)
+            down(from); advanceEventTime(600)
+            for (i in 1..20) { advanceEventTime(16); moveTo(Offset(from.x + 6.1f * 16f * density * i / 20, from.y)) }
+        }
+        rule.mainClock.advanceTimeBy(1200)
+        rule.waitForIdle()
+        val heldTitle = (x(10) - x0) / pps; val heldSound = (x(20) - x0) / pps
+        rule.onNodeWithTag("timeline").performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(600)
+        rule.waitForIdle()
+        assertEquals("the clip landed last", 4.7f, st.clips.first { it.id == 1L }.start, 0.01f)
+        assertEquals("the title shown where it landed", 4.7f, (x(10) - x0) / pps, 0.1f)
+        assertEquals("the sound shown where it landed", 4.8f, (x(20) - x0) / pps, 0.1f)
+        // (dragged alone, they are shown where they will land while it is held; selected with it, they go with the finger)
+        if (!together) {
+            assertEquals("held: the title where it will land", 4.7f, heldTitle, 0.1f)
+            assertEquals("held: the sound where it will land", 4.8f, heldSound, 0.1f)
+        }
+    }
 }
