@@ -288,6 +288,10 @@ object SimpleStripModel {
     }
 }
 
+/** Where scrubbing the strip gives a click: every clip's start and end, the film's start and end. */
+internal fun scrubStops(state: EditorState, total: Float): List<Float> =
+    (listOf(0f, total) + state.clips.filter { it.id !in state.removing }.flatMap { listOf(it.start, it.end) }).distinct()
+
 /** The strip: the storyline's clips with their frames, the playhead, selection and the selected clip's trim handles. */
 @Composable
 internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
@@ -352,7 +356,10 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                                 if (z != 1f) {
                                     pinchAt = if (state.centerPlayhead) null else ev.calculateCentroid(useCurrent = true).x
                                     // (from the zoom just set: several moves can come before the strip is laid out again)
-                                    zoom = ((if (zoom > 0f) zoom else zoomNow) * z).coerceIn(1f, maxZoom)
+                                    val was = if (zoom > 0f) zoom else zoomNow
+                                    zoom = (was * z).coerceIn(1f, maxZoom)
+                                    // a click when the pinch reaches the whole film or the closest zoom
+                                    if ((zoom == 1f || zoom == maxZoom) && zoom != was) haptics.press()
                                     ev.changes.forEach { it.consume() }
                                 }
                             }
@@ -397,8 +404,19 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             if (centered) {
                 // scrolling the strip is scrubbing: the time under the line is the playhead
                 LaunchedEffect(pps) {
+                    var last = Float.NaN
                     snapshotFlow { scroll.value }.collect { v ->
-                        if (scroll.isScrollInProgress && !state.playing && !trimming) state.playhead = (v / pps).coerceIn(0f, total)
+                        if (scroll.isScrollInProgress && !state.playing && !trimming) {
+                            val t = (v / pps).coerceIn(0f, total)
+                            // a click where the playhead passes a cut (and the film's start and end), as the advanced
+                            // timeline's snaps give one
+                            if (!last.isNaN() && t != last) {
+                                val lo = minOf(last, t); val hi = maxOf(last, t)
+                                if (scrubStops(state, total).any { it > lo && it <= hi || (it == 0f && t == 0f && last > 0f) }) haptics.press()
+                            }
+                            last = t
+                            state.playhead = t
+                        } else last = Float.NaN
                     }
                 }
                 // and the playhead set elsewhere (playing, a tap, Start / End) brings the strip along
@@ -529,7 +547,18 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                     else { val at = movingDx; snapshotFlow { movingDx to movingId }.first { it.first != at || it.second != c.id } }
                 }
             }
-            LaunchedEffect(snapEdge) { if (snapEdge != null) haptics.tick() }
+            // (simple mode's clicks are the key click: a tick is too faint on many phones to be felt)
+            LaunchedEffect(snapEdge) { if (snapEdge != null) haptics.press() }
+            // a click when a held clip goes over another row (or into the storyline, or to a new layer), and when its
+            // place in the storyline moves to another edit point
+            val dropAt = if (moving != null && overMain && targetOk && toStart != null)
+                (if (line.any { it.id == moving.id }) SimpleStripModel.dropPoint(line, moving, toStart) else SimpleStripModel.insertPoint(line, toStart)) else null
+            val target = if (moving == null) null else Triple(overMain, overNew, overLane)
+            val moved = remember { arrayOfNulls<Any>(2) }
+            LaunchedEffect(target, dropAt) {
+                if (moving != null && (moved[0] != null || moved[1] != null) && (moved[0] != target || moved[1] != dropAt)) haptics.press()
+                moved[0] = target; moved[1] = dropAt
+            }
             // (the clip shown where it will land: at the snapped place)
             fun shownAt(c: Clip) = Offset(if (snapStart != null) (snapStart - c.start) * pps else movingDx, movingDy)
             // a trimmed edge snaps the same way (not to the playhead: it follows the edge while trimming)
@@ -557,6 +586,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                         .pointerInput(pps, sidePx, mainTopPx) {
                             detectTapGestures { o ->
                                 state.playing = false
+                                if (state.selected != null || state.multi.isNotEmpty()) haptics.press()
                                 state.clearSelection()
                                 if (o.y < rulerPx || (o.y >= mainTopPx && o.y < mainTopPx + MAIN_H.toPx()))
                                     state.playhead = ((o.x - sidePx) / pps).coerceIn(0f, total)
@@ -945,7 +975,7 @@ private fun TrimHandle(
                     val edge = if (startEdge) c0.start else c0.end
                     val d = SimpleStripModel.clamp(c0, startEdge, r)
                     val e = snapNow(edge + d)
-                    if (e != caught) { caught = e; if (e != null) haptics.tick() }
+                    if (e != caught) { caught = e; if (e != null) haptics.press() }
                     return if (e != null) SimpleStripModel.clamp(c0, startEdge, e - edge) else d
                 }
                 try {
@@ -1214,7 +1244,7 @@ internal fun Modifier.swipeCut(state: EditorState, clip: Clip, pps: Float, hapti
                 ch.consume()
                 if (!ch.pressed) break
                 // back up: taken back (grey); down again: it cuts again
-                if (back.update(ch.position.y - down.position.y)) { haptics.tick(); onKnife(t, back.on) }
+                if (back.update(ch.position.y - down.position.y)) { haptics.press(); onKnife(t, back.on) }
                 continue
             }
             if (!ch.pressed) return@awaitEachGesture
@@ -1223,7 +1253,7 @@ internal fun Modifier.swipeCut(state: EditorState, clip: Clip, pps: Float, hapti
             if (ch.uptimeMillis - down.uptimeMillis >= KNIFE_MS || d.y <= 0f || d.y < abs(d.x) * 1.5f) return@awaitEachGesture
             cutting = true
             state.playing = false
-            haptics.tick()
+            haptics.press()
             ch.consume()
             back.update(d.y)
             // the red line where it will cut, while the finger is down (as the timeline's knife)
