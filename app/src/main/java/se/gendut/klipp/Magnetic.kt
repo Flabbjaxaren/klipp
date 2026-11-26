@@ -167,6 +167,13 @@ class MagTimeline(
         MConnection(u.lead.id, u.cp, u.anchor!!.lead?.id)
     }
 
+    /**
+     * Every connected clip – each one of a connected group, not only its first – and the storyline clip it hangs on
+     * (null = a gap clip): what moves with a storyline clip when it moves.
+     */
+    fun hangers(): Map<Long, Long?> = Work().units.filter { !it.fixed && !it.caption && it.anchor != null }
+        .flatMap { u -> u.clips.map { it.id to u.anchor!!.lead?.id } }.toMap()
+
     /** The end of the storyline (its last clip or the gap clip under connected clips past it). */
     val storyEnd: Float get() = Work().let { w -> w.els.lastOrNull()?.let { it.start + it.len } ?: 0f }
 

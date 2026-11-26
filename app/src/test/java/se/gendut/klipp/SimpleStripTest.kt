@@ -468,13 +468,14 @@ class SimpleStripTest {
     }
 
     /**
-     * A clip held at the film's end shows the film as it will be: the others close up, its place last. Let go, the film
-     * is so.
+     * A clip held at the film's end shows the film as it will be: the others close up, its place last – and the clips
+     * connected to them (the name title on clip 3) move with them. Let go, the film is so.
      */
     @Test fun aClipHeldAtTheEndShowsTheFilmAndItsConnectedClipsAsTheyWillBe() {
         val st = simple()
         rule.setContent { KlippTheme { SimpleStrip(st) } }
         rule.waitForIdle()
+        assertEquals("the title hangs on clip 3", 3L, st.mag().hangers()[6L])
         fun x(tag: String) = rule.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot.x -
             rule.onNodeWithTag("simpleStrip:ruler").fetchSemanticsNode().positionInRoot.x
         val c1 = rule.onNodeWithTag("simpleClip:1").fetchSemanticsNode()
@@ -491,6 +492,7 @@ class SimpleStripTest {
         rule.waitForIdle()
         rule.onNodeWithTag("simpleStrip:dropPoint").assertExists()
         assertEquals("clip 4 closed up to 14 s", zero + 14f * pps, x("simpleClip:4"), 3f)
+        assertEquals("the title went with clip 3 (15 → 7 s)", zero + 7f * pps, x("simpleLaneClip:6"), 3f)
         rule.onRoot().performTouchInput { up() }
         rule.waitForIdle()
         assertEquals(listOf(2L, 3L, 4L, 1L), order(st))

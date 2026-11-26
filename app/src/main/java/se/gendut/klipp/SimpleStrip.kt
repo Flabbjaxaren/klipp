@@ -527,10 +527,12 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             val snap = if (moving == null || toStart == null || overMain || !targetOk) null else snapOf(moving, toStart)
             val snapStart = snap?.first
             val snapEdge = snap?.second
+            // every connected clip and the storyline clip it hangs on (they move with it)
+            val hangers = remember(state.clips, state.magSide, state.tracks) { runCatching { state.mag().hangers() }.getOrDefault(emptyMap()) }
             // the storyline as it will be when the held clip is let go here: the others move aside (or close up), its own
             // place a gap of its length. Lifted out of the storyline, they go back – its old place stands empty.
             // Where it goes is read from the finger [tf] (s, on the strip as it is): before the first clip whose middle lies
-            // past it, else after the last – at the film's end too.
+            // past it, else after the last – at the film's end too. The clips connected to a storyline clip move with it.
             fun filmIf(m: Clip?, tf: Float?, main: Boolean, ok: Boolean): Map<Long, Float> {
                 if (m == null || tf == null || !main || !ok) return emptyMap()
                 val others = line.filter { it.id != m.id }
@@ -539,7 +541,15 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                 fun shut(o: Clip) = if (inLine && o.start >= m.end - 1e-3f) o.start - m.length else o.start
                 val before = others.firstOrNull { (it.start + it.end) / 2f > tf }
                 val p = before?.let { shut(it) } ?: (others.maxOfOrNull { shut(it) + it.length } ?: 0f)
-                return others.associate { o -> o.id to (if (shut(o) >= p - 1e-3f) shut(o) + m.length else shut(o)) } + (m.id to p)
+                val film = others.associate { o -> o.id to (if (shut(o) >= p - 1e-3f) shut(o) + m.length else shut(o)) } + (m.id to p)
+                // the connected clips: with the storyline clip they hang on, as far as it moves
+                val hung = hangers.mapNotNull { (id, parent) ->
+                    val c = laneClips.firstOrNull { it.id == id } ?: return@mapNotNull null
+                    val to = parent?.let { film[it] } ?: return@mapNotNull null
+                    val from = line.firstOrNull { it.id == parent }?.start ?: return@mapNotNull null
+                    if (id == m.id || abs(to - from) < 1e-4f) null else id to c.start + (to - from)
+                }
+                return film + hung
             }
             // (the toStart the storyline's move takes for its place [p] in the film closed up without [m])
             fun moveStart(m: Clip, p: Float) = if (line.any { it.id == m.id } && p > m.start + 1e-3f) p + m.length else p
@@ -737,6 +747,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                                     state, c, pps, sidePx, y, c.id == state.selected,
                                     dragEdge.takeIf { c.id == state.selected }, if (c.id == state.selected) dragDelta else 0f,
                                     moving = if (movingId == c.id) shownAt(c) else null,
+                                    shownStart = preview[c.id] ?: landingStarts[c.id],
                                     onMoveStart = { grab ->
                                         movingId = c.id; movingDx = 0f; movingDy = 0f; movingGrab = grab.x
                                         movingFingerY = with(density) { y.toPx() } + grab.y
@@ -1215,6 +1226,8 @@ private fun LaneClip(
     dragEdge: Boolean?, dragDelta: Float, moving: Offset?,
     onMoveStart: (Offset) -> Unit, onMove: (Offset) -> Unit, onDrop: (cancelled: Boolean) -> Unit,
     onKnife: (Float?, Boolean) -> Unit = { _, _ -> },
+    /** Where it is shown (s), when not where it is: with its storyline clip in the film as it will be, or a move landing. */
+    shownStart: Float? = null,
 ) {
     val density = LocalDensity.current
     val haptics = rememberHaptics()
@@ -1224,7 +1237,17 @@ private fun LaneClip(
     val drop by rememberUpdatedState(onDrop)
     // while an edge is dragged: the clip as it will be
     val d = dragDelta
-    val a = c.start + (if (dragEdge == true) d else 0f)
+    // (as a storyline clip: sliding to where it is shown; held, with the finger)
+    val target = shownStart ?: c.start
+    val shown = remember { androidx.compose.animation.core.Animatable(target) }
+    val heldAt = remember { floatArrayOf(Float.NaN) }
+    if (moving != null) heldAt[0] = c.start + moving.x / pps
+    LaunchedEffect(target, moving == null) {
+        if (moving != null) { shown.snapTo(target); return@LaunchedEffect }
+        if (!heldAt[0].isNaN()) { shown.snapTo(heldAt[0]); heldAt[0] = Float.NaN }
+        shown.animateTo(target, androidx.compose.animation.core.spring(0.9f, 450f))
+    }
+    val a = (if (moving != null) c.start else shown.value) + (if (dragEdge == true) d else 0f)
     val len = SimpleStripModel.lengthAfter(c, dragEdge ?: false, if (dragEdge != null) d else 0f)
     val x = sidePx + a * pps + (moving?.x ?: 0f)
     val desc = stringResource(when (c.kind) {
