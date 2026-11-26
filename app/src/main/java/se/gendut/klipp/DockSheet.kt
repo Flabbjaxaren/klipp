@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -105,12 +107,24 @@ fun DockSheet(
     var rest by remember { mutableStateOf(DOCK_HIGH) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val locked = compact || ime
-    // keyboard up or a low screen: the whole room (the field being typed in stays in view); back to where it rested after
-    LaunchedEffect(locked) { pos.animateTo(if (locked) DOCK_HIGH else rest, spring(1f, 500f)) }
+    // the keyboard's height now (it slides): the sheet waits for it to be gone before it moves itself
+    val imeBottom = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)
+    val imeNow = androidx.compose.runtime.rememberUpdatedState(imeBottom)
+    // keyboard up or a low screen: the whole room (the field being typed in stays in view); back to where it rested
+    // after – once the keyboard has slid away, not while it does (two movements at once read as a jump); and only when
+    // it rested lower (at the top it simply stays)
+    LaunchedEffect(locked) {
+        if (locked) { if (pos.value != DOCK_HIGH) pos.animateTo(DOCK_HIGH, spring(1f, 500f)) }
+        else if (pos.value != rest) {
+            androidx.compose.runtime.snapshotFlow { imeNow.value }.first { it == 0 }
+            pos.animateTo(rest, spring(1f, 500f))
+        }
+    }
     // the finger's own height, kept here at once (several moves can come in one frame – read back from the animation,
     // all but the last were lost); NaN = no drag going on
     val finger = remember { floatArrayOf(Float.NaN) }
-    // a drag or its settling under way: the sheet keeps its tallest layout and only moves (see the Column below)
+    // a drag or its settling under way: the sheet keeps its tallest layout and only moves (see the Column below) – not
+    // for the keyboard's coming and going (the layout switched for a frame then: the sheet's bottom jumped)
     var dragging by remember { mutableStateOf(false) }
     // the height last shown for the finger (the animation may not have taken it yet when the finger lifts)
     val shown = remember { floatArrayOf(DOCK_HIGH) }
@@ -173,7 +187,7 @@ fun DockSheet(
             // while it moves the sheet is laid out at its tallest and only shifted down (a layer offset: no measuring of
             // its content in every frame – the drag stuttered on the OnePlus, 8 % of the frames late with a slow UI
             // thread); at rest it gets its own height, once
-            val moving = tall && !locked && (dragging || pos.isRunning)
+            val moving = tall && !locked && dragging
             val layoutFrac = if (moving) DOCK_HIGH + 0.02f else pos.value.coerceIn(0.05f, 1f)
             Column(
                 (if (tall) Modifier.fillMaxHeight(layoutFrac).graphicsLayer { translationY = if (moving) (layoutFrac - pos.value) * screenPx else 0f } else Modifier)
@@ -208,7 +222,8 @@ fun DockSheet(
                             if (locked) return@clickable
                             haptics.tick()
                             rest = if (rest > (DOCK_LOW + DOCK_HIGH) / 2f) DOCK_LOW else DOCK_HIGH
-                            scope.launch { pos.animateTo(rest, spring(1f, 500f)) }
+                            // (moved as a drag is: laid out tall, only shifted)
+                            scope.launch { dragging = true; try { pos.animateTo(rest, spring(1f, 500f)) } finally { dragging = false } }
                         }
                         .semantics { contentDescription = "dockHandle" }.testTag("dockHandle"),
                     contentAlignment = Alignment.Center,
