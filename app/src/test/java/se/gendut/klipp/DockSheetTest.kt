@@ -210,4 +210,26 @@ class DockSheetTest {
         rule.mainClock.advanceTimeBy(2000)
         assertEquals(1, dismissed)
     }
+
+    /** Let go past the line, the panel's host is told at once – its dimming goes with the slide, not a moment after it. */
+    @Test fun aPanelPulledDownTellsItsHostAsTheFingerLetsGo() {
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        rule.setContent {
+            KlippTheme {
+                Box(Modifier.fillMaxSize()) {
+                    if (shown.value) Box(Modifier.fillMaxSize().pullDownToClose { shown.value = false }.background(K.Surface).testTag("panel"))
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag("panel").performTouchInput {
+            val from = Offset(width / 2f, 40f)
+            down(from)
+            for (i in 1..30) moveTo(Offset(from.x, from.y + height * 0.6f * i / 30))
+            up()
+        }
+        repeat(4) { rule.mainClock.advanceTimeByFrame() }
+        assertFalse("closed within a few frames of the release", shown.value)
+    }
 }

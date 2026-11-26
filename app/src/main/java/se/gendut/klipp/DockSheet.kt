@@ -267,9 +267,13 @@ fun DockSheet(
  * that doesn't scroll (its header, tabs, rail) or from its content's top, and released past a fifth of its height, or
  * flung down, it slides away and [onClose] runs; otherwise it goes back. Drags across (sliders) and in two directions
  * (a wheel's puck, a curve's point) stay with what they are on.
+ *
+ * [hostSlides]: what shows the panel slides it away itself (and fades what it dims): [onClose] runs as the finger lets
+ * go, so both go at once – run after the slide, the dimming stayed a moment after the panel had gone. False for a
+ * panel that is simply replaced (it slides away here first). [canClose] can keep it (it goes back).
  */
 @Composable
-internal fun Modifier.pullDownToClose(onClose: () -> Unit): Modifier {
+internal fun Modifier.pullDownToClose(hostSlides: Boolean = true, canClose: () -> Boolean = { true }, onClose: () -> Unit): Modifier {
     val off = remember { androidx.compose.animation.core.Animatable(0f) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val haptics = rememberHaptics()
@@ -294,12 +298,13 @@ internal fun Modifier.pullDownToClose(onClose: () -> Unit): Modifier {
         val at = if (finger[0].isNaN()) off.value else finger[0]
         finger[0] = Float.NaN
         if (at <= 0f) return
-        if (closing(at) || velocity > flingPx) {
+        if ((closing(at) || velocity > flingPx) && canClose()) {
+            if (hostSlides) close()
             off.animateTo(height[0].toFloat(), spring(1f, 600f), initialVelocity = velocity.coerceAtLeast(0f))
-            close()
-            // it stays down: what shows it lets it go (its own slide away runs unseen – the panel is gone already). Put
-            // back at once it was shown again for that slide: it went away twice. Still here a while later (the panel
-            // didn't go): it comes back
+            if (!hostSlides) close()
+            // it stays down while what shows it lets it go (its own slide away runs with this one). Put back at once it
+            // was shown again for that slide: it went away twice. Still here a while later (the panel didn't go): it
+            // comes back
             kotlinx.coroutines.delay(700)
             off.animateTo(0f, spring(1f, 600f))
         } else off.animateTo(0f, spring(1f, 600f), initialVelocity = velocity)

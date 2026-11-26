@@ -798,7 +798,7 @@ private fun ColorMore(
     val names = listOf(stringResource(R.string.colorpage_gallery), stringResource(R.string.colorpage_clip_grade), stringResource(R.string.colorpage_tab_timeline))
     val tags = listOf("lower:gallery", "lower:grade", "colorTab:timeline")
     // (pulled down it closes, as Done)
-    Column(Modifier.fillMaxSize().pullDownToClose { haptics.tick(); onDone() }) {
+    Column(Modifier.fillMaxSize().pullDownToClose(hostSlides = false) { haptics.tick(); onDone() }) {
         SheetHeader(names[tab], onDone = onDone)
         ConnectedToggleGroup(names, tab, { tab = it }, Modifier.padding(horizontal = 12.dp).fillMaxWidth(), height = 44.dp, tag = { tags[it] })
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).testTag("colorScroll").padding(top = 8.dp, bottom = LocalBarSpace.current + 26.dp)) {
