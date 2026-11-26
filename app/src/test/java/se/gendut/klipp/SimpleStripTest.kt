@@ -908,6 +908,39 @@ class SimpleStripTest {
         rule.onRoot().captureRoboImage("build/shots/s27_enkel_text.png")
     }
 
+    /**
+     * A caption in simple mode: tapped it is selected, as in advanced mode – the bar offers edit, split, new and delete,
+     * and Edit opens the caption's editor; tapped again it is let go.
+     */
+    @Test fun aCaptionIsSelectedAndEditedInSimpleMode() {
+        // (the storyline alone: the captions' row is then in sight under it)
+        val st = EditorState(EditorState.initialClips().filter { it.id in 1L..4L }).apply {
+            props = FakeProps(); playhead = 0f
+            captions = listOf(UiCaption(1, 0.5f, 2f, "Hej och välkommen"), UiCaption(2, 2.5f, 4f, "I dag ska vi"))
+        }
+        rule.setContent { KlippTheme { KlippApp(st) } }
+        rule.waitForIdle()
+        st.switchMode(true)
+        rule.waitForIdle()
+        rule.onNodeWithTag("simpleCaption:2", useUnmergedTree = true).performClick()
+        rule.waitForIdle()
+        assertEquals(2L, st.selectedCaption)
+        assertEquals(2.5f, st.playhead, 0.0001f)
+        for (t in listOf("cap:Redigera", "cap:Dela", "cap:Ny", "cap:Ta bort")) rule.onNodeWithTag(t).assertIsDisplayed()
+        rule.onRoot().captureRoboImage("build/shots/s28_enkel_undertext.png")
+        rule.onNodeWithTag("cap:Redigera").performClick()
+        rule.waitForIdle()
+        assertTrue("the caption's editor", st.editingCaption)
+        rule.onNodeWithTag("captionText").assertExists()
+        // back: the editor closes, the caption stays selected; a second tap on it lets it go
+        st.editingCaption = false
+        rule.waitForIdle()
+        rule.onNodeWithTag("simpleCaption:2", useUnmergedTree = true).performClick()
+        rule.waitForIdle()
+        assertEquals(null, st.selectedCaption)
+        rule.onNodeWithTag("add:media").assertIsDisplayed()
+    }
+
     // ------------------------------------------------------------------ the strip's touch
 
     @Test fun aTapUnderTheClipsDeselectsAndLeavesThePlayhead() {

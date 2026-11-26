@@ -2994,5 +2994,7 @@ internal fun fadeReach(transitions: List<UiTransition>, preview: UiTransition?, 
 }
 
 /** A caption's block in the timeline and its text (as the other clips: a quiet tone of its own hue). */
-private val CaptionBg = Color(0xFF1E3350)
+/** A caption's colors on the timeline (and simple mode's strip): a quiet blue block with light blue text. */
+internal val CaptionBg = Color(0xFF1E3350)
+internal val CaptionFg = Color(0xFFCFE3FF)
 private const val CaptionFgArgb = 0xFFCFE3FF.toInt()

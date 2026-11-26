@@ -1426,20 +1426,42 @@ private fun LaneClip(
     }
 }
 
-/** A caption on the captions' row: its words; a tap takes the playhead there (captions are edited in advanced mode). */
+/**
+ * A caption on the captions' row, in the timeline's caption colors (a blue block, light blue words, a captions mark when
+ * there is room). A tap selects it, as in advanced mode – the bar below then edits, splits or deletes it – and takes
+ * the playhead there; a second tap lets it go.
+ */
 @Composable
 private fun CaptionTile(state: EditorState, cap: UiCaption, pps: Float, sidePx: Float, y: androidx.compose.ui.unit.Dp) {
     val density = LocalDensity.current
+    val haptics = rememberHaptics()
     val desc = stringResource(R.string.simple_caption_lane, cap.text)
+    val selected = state.selectedCaption == cap.id
+    val w = with(density) { ((cap.end - cap.start) * pps).toDp() }.coerceAtLeast(2.dp)
     Box(
         Modifier.offset { IntOffset((sidePx + cap.start * pps).roundToInt(), y.roundToPx()) }
-            .width(with(density) { ((cap.end - cap.start) * pps).toDp() }.coerceAtLeast(2.dp)).height(LANE_H)
-            .clip(RoundedCornerShape(8.dp)).background(K.SurfaceHigh)
-            .semantics(mergeDescendants = true) { contentDescription = desc; role = Role.Button }
-            .clickable { state.playing = false; state.playhead = cap.start }
+            .width(w).height(LANE_H)
+            .clip(RoundedCornerShape(8.dp)).background(CaptionBg)
+            .then(if (selected) Modifier.border(2.5.dp, K.Primary, RoundedCornerShape(8.dp)) else Modifier)
+            .semantics(mergeDescendants = true) { contentDescription = desc; role = Role.Button; this.selected = selected }
+            .clickable {
+                haptics.tick()
+                state.playing = false
+                if (selected) state.selectedCaption = null
+                else {
+                    state.clearSelection()
+                    state.selectedCaption = cap.id
+                    state.playhead = cap.start
+                }
+            }
             .testTag("simpleCaption:${cap.id}"),
         contentAlignment = Alignment.CenterStart,
-    ) { Text(cap.text, color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(horizontal = 6.dp)) }
+    ) {
+        Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (w > 96.dp) Icon(Ic.Subs, null, tint = CaptionFg.copy(alpha = 0.75f), modifier = Modifier.padding(end = 4.dp).size(14.dp))
+            Text(cap.text.replace('\n', ' '), color = CaptionFg, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        }
+    }
 }
 
 /**
