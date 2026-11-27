@@ -328,7 +328,9 @@ public final class ExoPlayerAssetLoader implements AssetLoader {
       // The player position can become greater than the duration. This happens if the player is
       // using a StandaloneMediaClock because the renderers have ended.
       long positionMs = min(player.getCurrentPosition(), durationMs);
-      progressHolder.progress = percentInt(positionMs, durationMs);
+      // (Klipp) an item under a millisecond long – a clip's last fraction of a frame where the file ends, in a render's
+      // pre-roll – has no whole millisecond: Media3 divided by zero and the export failed ("Unexpected runtime error")
+      progressHolder.progress = durationMs > 0 ? percentInt(positionMs, durationMs) : 0;
     }
     return progressState;
   }
