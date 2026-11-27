@@ -270,13 +270,27 @@ object SimpleStripModel {
         return state.magMove(c, toStart, c.track, position = false)
     }
 
+    /**
+     * Whether [o]'s start is joined to the clip before it by a transition: no place to put a clip in – the transition
+     * would go (dropped between the two, a moved clip took their cross dissolve away without a word).
+     */
+    fun joinedAtStart(state: EditorState, o: Clip): Boolean = state.transitions.any { it.to == o.id && it.from != null }
+
     /** One place earlier ([steps] -1) or later (+1) in the storyline (the screen reader's move). */
     fun moveBy(state: EditorState, c: Clip, steps: Int): Boolean {
         val line = storyline(state)
         val i = line.indexOfFirst { it.id == c.id }
-        val other = line.getOrNull(i + steps) ?: return false
+        // (past places joined by a transition – see joinedAtStart)
+        var j = i + steps
+        while (true) {
+            val o = line.getOrNull(j) ?: return false
+            val after = if (steps < 0) o else line.getOrNull(j + 1)
+            if (after == null || after.id == c.id || !joinedAtStart(state, after)) break
+            j += steps
+        }
+        val other = line.getOrNull(j) ?: return false
         // earlier: where the clip before starts; later: after the next one, once the clip is out (the next starts where it did)
-        return move(state, c, if (steps < 0) other.start else c.start + other.length)
+        return move(state, c, if (steps < 0) other.start else other.end - c.length)
     }
 
     /** Trims [c]'s edge by [delta] (clamped) as one undo step; false = nothing changed. */
@@ -555,7 +569,9 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                 val inLine = others.size < line.size
                 // (in the storyline closed up without it)
                 fun shut(o: Clip) = if (inLine && o.start >= m.end - 1e-3f) o.start - m.length else o.start
-                val before = others.firstOrNull { (it.start + it.end) / 2f > tf }
+                var before = others.firstOrNull { (it.start + it.end) / 2f > tf }
+                // (not between two clips joined by a transition: the next place after it – see joinedAtStart)
+                while (before != null && SimpleStripModel.joinedAtStart(state, before)) before = others.getOrNull(others.indexOf(before) + 1)
                 val p = before?.let { shut(it) } ?: (others.maxOfOrNull { shut(it) + it.length } ?: 0f)
                 val film = others.associate { o -> o.id to (if (shut(o) >= p - 1e-3f) shut(o) + m.length else shut(o)) } + (m.id to p)
                 // the connected clips: with the storyline clip they hang on, as far as it moves

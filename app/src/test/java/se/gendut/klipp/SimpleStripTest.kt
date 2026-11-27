@@ -354,6 +354,25 @@ class SimpleStripTest {
         assertNull(SimpleStripModel.moveBlock(st, st.clip(1)))
     }
 
+    /**
+     * Two clips joined by a transition are no place to put a clip in (the transition would go – dropped between them on
+     * the vivo, a moved clip took their cross dissolve away without a word): a move one place on goes past them.
+     */
+    @Test fun aClipIsNotPutBetweenClipsJoinedByATransition() {
+        val st = simple()
+        st.transitions = listOf(UiTransition(90, 2, 12.5f, 13.5f, from = 2L, to = 3L))
+        assertTrue(SimpleStripModel.joinedAtStart(st, st.clip(3)))
+        assertFalse(SimpleStripModel.joinedAtStart(st, st.clip(2)))
+        // 4 one place earlier: not between 2 and 3 – before 2
+        assertTrue(SimpleStripModel.moveBy(st, st.clip(4), -1))
+        assertEquals(listOf(1L, 4L, 2L, 3L), order(st))
+        assertTrue(st.undo())
+        // 1 one place later: not between 2 and 3 – after 3
+        assertTrue(SimpleStripModel.moveBy(st, st.clip(1), 1))
+        assertEquals(listOf(2L, 3L, 1L, 4L), order(st))
+        assertEquals(30f, SimpleStripModel.storyline(st).last().end, 1e-3f)
+    }
+
     @Test fun holdingAndDraggingAClipMovesIt() {
         val st = simple()
         rule.setContent { KlippTheme { SimpleStrip(st) } }
