@@ -1,5 +1,7 @@
 package se.gendut.klipp
 
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.runtime.key
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.conflate
@@ -229,6 +231,11 @@ fun LivePreview(
     // the preview rests, so a new drag never starts with a picture from an earlier one
     val lastBottom = remember { arrayOfNulls<ImageBitmap>(1) }
     val lastBottomAt = remember { floatArrayOf(Float.NaN) }
+    // the last whole picture drawn (the clip with the layers over it and its titles), kept for the moment a clip just
+    // scrubbed into has no still yet: the bottom picture alone dropped the layers and titles for that moment – a frame of
+    // the clip under without its picture-in-picture or title, measured on the vivo scrubbing back over a cut
+    val lastScene = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    val hasScene = remember { booleanArrayOf(false) }
     // shown while dragging a slider/in the image/a color wheel, scrubbing, or when the player has no frame yet
     state.trimView?.let { SideEffect { if (state.pictureAt != null) state.pictureAt = null }; TrimFrame(controller, it, modifier); return }
     val live = state.live?.takeUnless { it.isAudio }
@@ -236,7 +243,7 @@ fun LivePreview(
         // the color page at rest: the still through the video chain is fetched ahead, so a drag starts with it
         if (gs?.active == true && !state.playing) DeepPrefetch(controller, state)
         // (no picture of its own: the titles follow the playhead; the last picture is forgotten)
-        SideEffect { if (state.pictureAt != null) state.pictureAt = null; lastBottom[0] = null; lastBottomAt[0] = Float.NaN }
+        SideEffect { if (state.pictureAt != null) state.pictureAt = null; lastBottom[0] = null; lastBottomAt[0] = Float.NaN; hasScene[0] = false }
         return
     }
     val q = controller.snapshot.playable().sequence ?: return
@@ -356,11 +363,16 @@ fun LivePreview(
     // a graded still for what is shown: the same frame, or (while a finger moves) the previous one – one frame late is
     // better than an ungraded flash, but another frame's picture is not shown when the player merely has no frame
     val moving = state.scrubbing || live != null || gs?.live != null
-    fun gradedFor(id: Long): ImageBitmap? = graded[id]?.second?.takeIf {
-        moving || (hits[id] ?: frames[id])?.first?.let { at -> kotlin.math.abs((gradedAt[id] ?: Double.NaN) - at) < 1e-3 } == true
+    // a clip's still must belong near the place shown: one from far away (a clip covered by a full-frame layer gets no
+    // new stills – coming out from under it, its last one was from before the layer, 1.5 s off) was a flash of another
+    // moment of the clip under; then the last whole picture stays (stale) until the place's own still is there
+    fun near(c: ClipSnap, at: Double?) = at != null && kotlin.math.abs(at - srcSec(c)) <= STILL_LAG_S * maxOf(1.0, kotlin.math.abs(c.speed))
+    fun stillFor(c: ClipSnap) = (hits[c.id] ?: frames[c.id])?.takeIf { near(c, it.first) }
+    fun gradedFor(c: ClipSnap): ImageBitmap? = graded[c.id]?.second?.takeIf {
+        (moving && near(c, gradedAt[c.id])) || (hits[c.id] ?: frames[c.id])?.first?.let { at -> kotlin.math.abs((gradedAt[c.id] ?: Double.NaN) - at) < 1e-3 } == true
     }
     val bottom = layers.firstOrNull { it.text == null }
-    val bottomImg = bottom?.let { b -> gradedFor(b.id) ?: (hits[b.id] ?: frames[b.id])?.second }
+    val bottomImg = bottom?.let { b -> stillFor(b)?.let { gradedFor(b) ?: it.second } }
     // write after composition, and drop images for clips no longer shown
     SideEffect {
         if (bottomImg != null) { lastBottom[0] = bottomImg; lastBottomAt[0] = t.toFloat() }
@@ -379,7 +391,7 @@ fun LivePreview(
     // (and every title's picture: without it the preview stood without its title for the moment it took to draw)
     val ready = force || layers.all { c ->
         if (c.text != null) titleFailed[c.id] == true || (halves[c.id]?.let { TitleBitmaps.cached(it, w / 2, h / 2) } ?: titles[c.id]) != null
-        else if (c.id in ungraded) (hits[c.id] ?: frames[c.id]) != null else gradedFor(c.id) != null
+        else if (c.id in ungraded) stillFor(c) != null else stillFor(c) != null && gradedFor(c) != null
     }
     // the picture behind the playhead (a clip just scrubbed into, its still not there yet): the last one stays, and the
     // titles over it are drawn for its time – not the player's older frame under the new place's titles
@@ -393,7 +405,10 @@ fun LivePreview(
     }
     if (!ready) {
         val img = lastBottom[0]
-        if (stale != null && img != null) Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
+        if (stale != null && hasScene[0]) Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
+            drawRect(Color.Black)
+            drawLayer(lastScene)
+        } else if (stale != null && img != null) Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
             drawRect(Color.Black)
             val s = size.width / w
             val f = min(w.toFloat() / img.width, h.toFloat() / img.height) * s
@@ -402,7 +417,11 @@ fun LivePreview(
         }
         return
     }
-    Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
+    Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview").drawWithContent {
+        lastScene.record { this@drawWithContent.drawContent() }
+        drawLayer(lastScene)
+        hasScene[0] = true
+    }) {
         drawRect(Color.Black)
         val s = size.width / w
         if (bottom != null && bottomImg == null) lastBottom[0]?.let { img ->
@@ -428,13 +447,13 @@ fun LivePreview(
                 else drawPlaced(img, placementOf(item, tt, w, h), w / 2, h / 2)
                 continue
             }
-            val shown = hits[c.id] ?: frames[c.id] ?: continue
+            val shown = stillFor(c) ?: continue
             val raw = shown.second
             // stabilized clip: the same correction as playback, for the still's source time
             val stab = gs?.grades?.get(c.id)?.stab?.transform(shown.first, raw.width.toFloat(), raw.height.toFloat())
             // the graded image; if it belongs to an older still (the next one is being graded right now) it is shown
             // anyway – better one frame late than an ungraded flash
-            val img = gradedFor(c.id) ?: raw
+            val img = gradedFor(c) ?: raw
             val f = min(w.toFloat() / img.width, h.toFloat() / img.height)
             val iw = img.width * f * s
             val ih = img.height * f * s
@@ -615,3 +634,6 @@ internal object LayerAlpha {
 internal fun previewClipAt(clips: List<se.gendut.klipp.engine.ClipSnap>, t: Double, filmEnd: Double): se.gendut.klipp.engine.ClipSnap? =
     clips.firstOrNull { t >= it.start - 5e-4 && t < it.end - 5e-4 }
         ?: clips.firstOrNull { t >= it.start - 5e-4 && t < it.end + 5e-4 && t >= filmEnd - 5e-4 }
+
+/** How far (source seconds, at normal speed) a clip's still may be from the place shown while scrubbing. */
+private const val STILL_LAG_S = 0.3
