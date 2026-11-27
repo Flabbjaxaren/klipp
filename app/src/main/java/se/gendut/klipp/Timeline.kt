@@ -2208,12 +2208,33 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                 val preview = transPreview
                 val shown = state.transitions.filter { it.id != preview?.id } + listOfNotNull(preview)
                 val carried = state.carriedTransitionIds
+                val clipById = state.clips.associateBy { it.id }
                 for (tr in shown) {
-                    val x0 = tr.start * pps - sx()
-                    val x1 = tr.end * pps - sx()
+                    // a transition goes where its clip is drawn: with a dragged clip if it goes with it (selected with
+                    // it, or between two dragged clips), otherwise with the clip that stays; and along while the
+                    // clips slide aside or settle – before, it stayed put during the drag and jumped after the drop
+                    val (dx, dRow) = if (tr === preview) 0f to 0f else {
+                        val fa = tr.from?.let { anims[it] }
+                        val ta = tr.to?.let { anims[it] }
+                        val fLift = fa != null && fa.lift.value > 0.01f
+                        val tLift = ta != null && ta.lift.value > 0.01f
+                        val goes = tr.id in carried
+                        val id = when {
+                            fLift && tLift -> tr.to
+                            fLift -> if (goes) tr.from else tr.to ?: tr.from
+                            tLift -> if (goes) tr.to else tr.from ?: tr.to
+                            else -> tr.to ?: tr.from
+                        }
+                        val an = id?.let { anims[it] }
+                        val cl = id?.let { clipById[it] }
+                        if (an == null || cl == null) 0f to 0f else (an.start.value - cl.start) to (an.track.value - cl.track)
+                    }
+                    val x0 = (tr.start + dx) * pps - sx()
+                    val x1 = (tr.end + dx) * pps - sx()
                     if (x1 < 0f || x0 > size.width || tr.end <= tr.start) continue
-                    val top = rulerPx + yOf(tr.track.toFloat()) - scrollY + 3.dp.toPx()
-                    val h = hOf(tr.track.toFloat()) - 6.dp.toPx()
+                    val row = tr.track + dRow
+                    val top = rulerPx + yOf(row) - scrollY + 3.dp.toPx()
+                    val h = hOf(row) - 6.dp.toPx()
                     if (top + h < rulerPx) continue
                     val sel = tr.id == state.selectedTransition || tr === preview || tr.id in carried
                     // cross dissolve = bow tie; fade in/out = wedge showing which way the picture comes
