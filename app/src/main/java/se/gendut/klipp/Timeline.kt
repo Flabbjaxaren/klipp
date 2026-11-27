@@ -921,7 +921,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                 val dx = ch.position.x - start.x
                                 if (!moved && abs(dx) > viewConfiguration.touchSlop) {
                                     moved = true
-                                    if (cap != null && !group) { haptics.tick(); state.playing = false; state.selectedCaption = cap.id; state.selected = null; state.multi = emptySet(); state.multiCaptions = emptySet(); state.selectedTransition = null; state.selectedCut = null }
+                                    if (cap != null && !group) { haptics.tick(); state.playing = false; state.selectedCaption = cap.id; state.selected = null; state.multi = emptySet(); state.multiCaptions = emptySet(); state.multiTransitions = emptySet(); state.selectedTransition = null; state.selectedCut = null }
                                     if (group) { haptics.tick(); state.playing = false; for (gc in groupClips) anims[gc.id]?.let { ga -> scope.launch { ga.lift.animateTo(1f, Springs.lift()) } } }
                                 }
                                 if (!moved) continue
@@ -1001,7 +1001,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                 }
                                 if (cap != null) {
                                     state.selectedCaption = if (state.selectedCaption == cap.id) null else cap.id
-                                    state.selected = null; state.multi = emptySet(); state.multiCaptions = emptySet(); state.selectedTransition = null; state.selectedCut = null
+                                    state.selected = null; state.multi = emptySet(); state.multiCaptions = emptySet(); state.multiTransitions = emptySet(); state.selectedTransition = null; state.selectedCut = null
                                     if (state.selectedCaption != null && !state.centerPlayhead) state.playhead = cap.start
                                 } else state.selectedCaption = null
                                 return@awaitEachGesture
@@ -1298,6 +1298,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                             state.playing = false
                             fun content(o: Offset) = Offset(o.x + sx(), o.y - rulerPx + scrollY)
                             val pts = arrayListOf(content(start))
+                            // (the magnetic timeline: transitions in the box are selected with the clips – they go with them)
+                            var transHits = emptySet<Long>()
                             lassoPts = pts.toList()
                             val rects = clipRects()
                             val add = state.groupSelected || state.selected != null || state.selectedCaption != null
@@ -1338,6 +1340,10 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                 lassoPts = box
                                 val drawnBox = abs(q.x - o.x) > 2f && abs(q.y - o.y) > 2f
                                 val hits = if (drawnBox) TimelineTools.lassoHits(box, rects) else emptySet()
+                                transHits = if (drawnBox && state.magnetic) TimelineTools.lassoHits(box, state.transitions.filter { it.anchor == 0 && it.end > it.start }.associate { tr ->
+                                    val ty = yOf(tr.track.toFloat())
+                                    tr.id to androidx.compose.ui.geometry.Rect(tr.start * pps, ty, tr.end * pps, ty + hOf(tr.track.toFloat()))
+                                }) else emptySet()
                                 // captions: the box (in screen height) reaches into the lane and covers part of the block
                                 val sy0 = min(o.y, q.y) + rulerPx - scrollY
                                 val sy1 = max(o.y, q.y) + rulerPx - scrollY
@@ -1364,7 +1370,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                 if (any) haptics.confirm()
                                 // a lasso from an empty area adds to what was already selected only if new items were enclosed
 
-                                if (any) state.lassoSelectAll(hits, capHits, add = add) else state.clearSelection()
+                                if (any) state.lassoSelectAll(hits, capHits, add = add, transitionIds = transHits) else state.clearSelection()
                             }
                             return@awaitEachGesture
                         }
@@ -1847,6 +1853,12 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                 is Hit.Fade, is Hit.Roll, is Hit.Cap, Hit.CapLane, is Hit.VolKey, is Hit.VolLine -> Unit
                                 is Hit.TransBody, is Hit.TransEdge -> {
                                     val id = if (hit is Hit.TransBody) hit.id else (hit as Hit.TransEdge).id
+                                    if (state.magnetic && state.multi.isNotEmpty()) {
+                                        // a group selected: the transition is added to it (or taken out) – it goes with the clips
+                                        state.toggleMultiTransition(id)
+                                        haptics.tick()
+                                        return@awaitEachGesture
+                                    }
                                     state.selected = null
                                     state.selectedTransition = if (state.selectedTransition == id) null else id
                                     haptics.tick()
@@ -2193,6 +2205,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                 }
                 val preview = transPreview
                 val shown = state.transitions.filter { it.id != preview?.id } + listOfNotNull(preview)
+                val carried = state.carriedTransitionIds
                 for (tr in shown) {
                     val x0 = tr.start * pps - sx()
                     val x1 = tr.end * pps - sx()
@@ -2200,7 +2213,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     val top = rulerPx + yOf(tr.track.toFloat()) - scrollY + 3.dp.toPx()
                     val h = hOf(tr.track.toFloat()) - 6.dp.toPx()
                     if (top + h < rulerPx) continue
-                    val sel = tr.id == state.selectedTransition || tr === preview
+                    val sel = tr.id == state.selectedTransition || tr === preview || tr.id in carried
                     // cross dissolve = bow tie; fade in/out = wedge showing which way the picture comes
                     val shape = scratchPath2.apply {
                         reset()

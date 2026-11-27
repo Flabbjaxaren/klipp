@@ -1271,8 +1271,42 @@ class ProjectController(
         val q0 = engine.snapshot().sequence ?: return null
         carryOutClips(p, q0)?.let { return it }
         restoreTransitions(q0)
+        carryTransitions(p)
         moveCaptions(p)
         return null
+    }
+
+    /**
+     * The selected transitions that go with the dragged clips (see [se.gendut.klipp.carryTargets]): put on the dragged
+     * clips' new cuts, as long as before and at the same place on the cut. One with too little footage there for it is
+     * left out and said. The selection then holds them (and those [restoreTransitions] put back) by their new ids.
+     */
+    private suspend fun carryTransitions(p: se.gendut.klipp.MPlan) {
+        if (p.carry.isEmpty()) return
+        val q = engine.snapshot().sequence ?: return
+        val fps = snapshot.fps.coerceAtLeast(1.0)
+        val spans = (q.video + q.audio).flatMap { t -> t.clips.map { se.gendut.klipp.TrackSpan(it.id, t.id, it.start, it.start + it.duration) } }
+        val have = (q.video + q.audio).flatMap { it.transitions }.map { it.from to it.to }.toSet()
+        val targets = se.gendut.klipp.carryTargets(p.carry, p.dragged, spans, 0.5 / fps)
+        var lost = 0
+        for ((l, r, x) in targets) {
+            if ((l to r) in have) continue
+            val frames = Math.round(x.duration * fps).toInt().coerceAtLeast(1)
+            val ok = engine.tryExec(if (x.audio) "sequence.applyAudioTransition" else "sequence.applyVideoTransition",
+                JSONObject().put("clip", r).put("effect", x.effect).put("frames", frames).put("edge", "in").put("reverse", x.reverse)).isSuccess
+            if (!ok) { lost++; se.gendut.klipp.CrashReport.note("magnetic: transition not carried to $l|$r"); continue }
+            val now = engine.snapshot().sequence ?: continue
+            val back = (if (x.audio) now.audio else now.video).flatMap { it.transitions }.firstOrNull { it.from == l && it.to == r } ?: continue
+            val cut = (now.video + now.audio).flatMap { it.clips }.firstOrNull { it.id == r }?.start ?: continue
+            val start = cut + x.offset
+            if (abs(back.start - start) > 1e-4 || abs(back.duration - x.duration) > 1e-4) {
+                engine.tryExec("sequence.setTransition", JSONObject().put("transition", back.id).put("start", secToTicks(start)).put("duration", secToTicks(x.duration.toDouble())))
+            }
+        }
+        if (lost > 0) onMessage(Str.t(R.string.magnetic_transition_not_carried))
+        val wanted = targets.map { it.first to it.second }.toSet() + p.carry.filter { it.from in p.dragged && it.to in p.dragged }.map { it.from to it.to }
+        val ids = engine.snapshot().sequence?.let { s -> (s.video + s.audio).flatMap { it.transitions }.filter { (it.from to it.to) in wanted }.map { it.id } }.orEmpty()
+        state.multiTransitions = ids.toSet()
     }
 
     /** The clips' part of [carryOut]. */

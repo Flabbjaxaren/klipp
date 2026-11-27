@@ -265,6 +265,99 @@ class MagneticEditTest {
         assertEquals(15f, st.c(3).start, 1e-4f)
     }
 
+    // ------------------------------------------------------------------ transitions selected with the clips
+
+    /** A backend that keeps the plan the engine would get. */
+    private fun EditorState.planned(): () -> MPlan? {
+        var got: MPlan? = null
+        val st = this
+        backend = object : EditBackend {
+            override fun move(clip: Clip, start: Float, track: Int, insert: Boolean) {}
+            override fun trim(old: Clip, updated: Clip, ripple: Boolean) {}
+            override fun split(id: Long, at: Float) {}
+            override fun remove(id: Long, ripple: Boolean) {}
+            override fun undo() {}
+            override fun redo() {}
+            override fun magnetic(label: String, plan: (MagTimeline) -> MPlan?) {
+                got = plan(magTimelineOf(st.clips, st.tracks, st.transitions, st.magSide))
+            }
+        }
+        return { got }
+    }
+
+    /** A–B and B–C joined by dissolves (1 s, centred on the cuts at 10 and 15). */
+    private fun withDissolves() = state().also {
+        it.transitions = listOf(
+            UiTransition(50, 2, 9.5f, 10.5f, from = 1, to = 2),
+            UiTransition(51, 2, 14.5f, 15.5f, from = 2, to = 3),
+        )
+    }
+
+    @Test fun aTransitionNotSelectedStaysBehind() {
+        val st = withDissolves()
+        val got = st.planned()
+        st.tapSelect(2)
+        assertTrue(st.magMove(st.c(2), 25f, 2, position = false))
+        assertTrue(got()!!.carry.isEmpty())
+    }
+
+    @Test fun transitionsCaughtWithTheClipGoWithIt() {
+        val st = withDissolves()
+        val got = st.planned()
+        // the marquee around B reaches into both dissolves
+        st.lassoSelectAll(setOf(2, 102), emptySet(), add = false, transitionIds = setOf(50, 51))
+        assertEquals(2L, st.selected)
+        assertEquals(setOf(50L, 51L), st.carriedTransitionIds)
+        assertTrue(st.magMove(st.c(2), 25f, 2, position = false))
+        val p = got()!!
+        assertEquals(setOf(2L, 102L), p.dragged)
+        assertEquals(listOf(
+            CarriedTransition(1, 2, "cross_dissolve", false, 1f, -0.5f, false),
+            CarriedTransition(2, 3, "cross_dissolve", false, 1f, -0.5f, false),
+        ), p.carry)
+    }
+
+    @Test fun aTransitionIsTakenIntoTheGroupAndOutAgain() {
+        val st = withDissolves()
+        st.lassoSelectAll(setOf(1, 2), emptySet(), add = false)
+        assertTrue(st.carriedTransitionIds.isEmpty())
+        st.toggleMultiTransition(51)
+        assertEquals(setOf(51L), st.carriedTransitionIds)
+        st.toggleMultiTransition(51)
+        assertTrue(st.carriedTransitionIds.isEmpty())
+        // a new selection starts without transitions
+        st.toggleMultiTransition(50)
+        st.tapSelect(3)
+        assertTrue(st.carriedTransitionIds.isEmpty())
+    }
+
+    @Test fun aSelectedTransitionAwayFromTheDraggedClipsStays() {
+        val st = withDissolves()
+        val got = st.planned()
+        st.lassoSelectAll(setOf(1), emptySet(), add = false, transitionIds = setOf(50))
+        st.multiTransitions = setOf(50, 51)
+        // 51 (B–C) touches no selected clip: not taken along
+        assertEquals(setOf(50L), st.carriedTransitionIds)
+        assertTrue(st.magMove(st.c(1), 30f, 2, position = false))
+        assertEquals(listOf(1L to 2L), got()!!.carry.map { it.from to it.to })
+    }
+
+    @Test fun carriedTransitionsLandOnTheDraggedClipsNewCuts() {
+        val d = CarriedTransition(1, 2, "cross_dissolve", false, 1f, -0.5f, false)
+        val e = CarriedTransition(2, 3, "push", true, 0.8f, -0.4f, false)
+        // B (2) moved to the end: A–C meet, B follows C
+        val after = listOf(TrackSpan(1, 7, 0.0, 10.0), TrackSpan(3, 7, 10.0, 20.0), TrackSpan(2, 7, 20.0, 25.0))
+        // the dissolve on B's head goes to C–B; the push on its tail has nothing after B and goes
+        assertEquals(listOf(Triple(3L, 2L, d)), carryTargets(listOf(d, e), setOf(2), after, 0.02))
+        // a clip after B at its new place: the push joins them
+        val after2 = after + TrackSpan(9, 7, 25.0, 30.0)
+        assertEquals(listOf(Triple(3L, 2L, d), Triple(2L, 9L, e)), carryTargets(listOf(d, e), setOf(2), after2, 0.02))
+        // both clips dragged: left to the put-back of transitions between clips that still meet
+        assertTrue(carryTargets(listOf(e), setOf(2, 3), after2, 0.02).isEmpty())
+        // a clip on another track that meets B is not its neighbour
+        assertTrue(carryTargets(listOf(e), setOf(2), after + TrackSpan(9, 8, 25.0, 30.0), 0.02).isEmpty())
+    }
+
     // ------------------------------------------------------------------ the plan as engine edits
 
     @Test fun stepsShrinkMoveThenExtend() {

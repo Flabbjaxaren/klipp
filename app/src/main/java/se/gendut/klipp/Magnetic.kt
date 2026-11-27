@@ -65,6 +65,9 @@ data class MPlan(
     val captionShift: Map<Long, Float> = emptyMap(),
     /** Captions that go with the clip they hang on. */
     val captionsRemoved: Set<Long> = emptySet(),
+    /** Selected transitions on the edges of the [dragged] clips: they go with them (see [carryTargets]). */
+    val carry: List<CarriedTransition> = emptyList(),
+    val dragged: Set<Long> = emptySet(),
 ) {
     fun clip(id: Long): MClip? = clips.firstOrNull { it.id == id }
 
@@ -108,6 +111,41 @@ data class MagSide(val disconnected: Set<Long> = emptySet(), val points: Map<Lon
             return MagSide(dis, pts)
         }
     }
+}
+
+/** A selected transition on an edge of a dragged clip: what it is and where it lies on its cut ([offset] = start − cut, s). */
+data class CarriedTransition(
+    val from: Long, val to: Long, val effect: String, val reverse: Boolean, val duration: Float, val offset: Float, val audio: Boolean,
+)
+
+/** A clip's place after an edit (for [carryTargets]): its track (the engine's id) and times (s). */
+data class TrackSpan(val id: Long, val track: Long, val start: Double, val end: Double)
+
+/**
+ * Where selected transitions go when their clip is dragged – as in other editing programs with a magnetic timeline,
+ * a transition selected with the clip goes with it, one not selected stays behind and goes. One on an edge of a dragged
+ * clip to a clip that stayed goes onto the same edge of the dragged clip at its new place, joining it to the clip that
+ * meets it there (none there: it goes). One between two dragged clips is put back wherever they still meet anyway.
+ * [after]: every clip after the edit; [half]: half a frame. Returns (clip before, clip after, transition), one per cut.
+ */
+fun carryTargets(carry: List<CarriedTransition>, dragged: Set<Long>, after: List<TrackSpan>, half: Double): List<Triple<Long, Long, CarriedTransition>> {
+    val byId = after.associateBy { it.id }
+    val out = LinkedHashMap<Pair<Long, Long>, CarriedTransition>()
+    for (t in carry) {
+        val toMoved = t.to in dragged
+        if (toMoved == (t.from in dragged)) continue
+        val pair = if (toMoved) {
+            val x = byId[t.to] ?: continue
+            val left = after.firstOrNull { it.track == x.track && it.id != x.id && abs(it.end - x.start) <= half } ?: continue
+            left.id to x.id
+        } else {
+            val x = byId[t.from] ?: continue
+            val right = after.firstOrNull { it.track == x.track && it.id != x.id && abs(it.start - x.end) <= half } ?: continue
+            x.id to right.id
+        }
+        out.putIfAbsent(pair, t)
+    }
+    return out.map { (k, v) -> Triple(k.first, k.second, v) }
 }
 
 /**

@@ -691,6 +691,21 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var multiCaptions by mutableStateOf<Set<Long>>(emptySet())
     /** Something is selected as a group (clips and/or captions). */
     val groupSelected: Boolean get() = multi.isNotEmpty() || multiCaptions.isNotEmpty()
+    /**
+     * Transitions selected with the clips (the magnetic timeline: by the marquee, or a tap while a group is selected).
+     * Dragged, a clip takes the selected transitions on its edges with it to its new place; the others stay and go.
+     */
+    var multiTransitions by mutableStateOf<Set<Long>>(emptySet())
+    /** The [multiTransitions] on an edge of a selected clip (or its partners): those a drag of the selection takes along. */
+    val carriedTransitionIds: Set<Long> get() {
+        if (multiTransitions.isEmpty()) return emptySet()
+        val sel = withPartners(multi + listOfNotNull(selected))
+        if (sel.isEmpty()) return emptySet()
+        return transitions.filter { it.id in multiTransitions && (it.from in sel || it.to in sel) }.map { it.id }.toSet()
+    }
+
+    /** Tap on a transition while a group is selected: add or remove it. */
+    fun toggleMultiTransition(id: Long) { multiTransitions = if (id in multiTransitions) multiTransitions - id else multiTransitions + id }
     var markers by mutableStateOf(listOf(9f, 31f))
     /** Snapping as the advanced mode has it (its toggle in the timeline's row); simple mode always snaps. */
     private var magnetSetting by mutableStateOf(true)
@@ -779,6 +794,7 @@ class EditorState(initial: List<Clip> = initialClips()) {
         val c = clips.firstOrNull { it.id == id } ?: return
         selectedTransition = null
         selectedCut = null
+        multiTransitions = emptySet()
         if (groupMembers(c).isNotEmpty()) {
             if (id in multi) clearSelection() else lassoSelect(setOf(id))
         } else {
@@ -826,13 +842,15 @@ class EditorState(initial: List<Clip> = initialClips()) {
         if (next.isEmpty()) { multi = emptySet(); selected = null }
     }
 
-    fun clearSelection() { selected = null; multi = emptySet(); multiCaptions = emptySet(); selectedTransition = null; selectedCaption = null; selectedCut = null; selectedGap = null }
+    fun clearSelection() { selected = null; multi = emptySet(); multiCaptions = emptySet(); multiTransitions = emptySet(); selectedTransition = null; selectedCaption = null; selectedCut = null; selectedGap = null }
 
     /**
-     * The selection marquee: clips [clipIds] and captions [captionIds]. A lone caption (no clips) becomes a normal
-     * selection; otherwise everything is selected as a group.
+     * The selection marquee: clips [clipIds], captions [captionIds] and transitions [transitionIds] (taken only with
+     * clips: they go with them when dragged). A lone caption (no clips) becomes a normal selection; otherwise everything
+     * is selected as a group.
      */
-    fun lassoSelectAll(clipIds: Set<Long>, captionIds: Set<Long>, add: Boolean) {
+    fun lassoSelectAll(clipIds: Set<Long>, captionIds: Set<Long>, add: Boolean, transitionIds: Set<Long> = emptySet()) {
+        multiTransitions = (if (add) multiTransitions else emptySet()) + (if (clipIds.isNotEmpty() || add) transitionIds else emptySet())
         val caps = if (add) multiCaptions + listOfNotNull(selectedCaption) + captionIds else captionIds
         if (caps.size == 1 && clipIds.isEmpty() && !(add && (multi.isNotEmpty() || selected != null))) {
             multiCaptions = emptySet(); multi = emptySet(); selected = null; selectedTransition = null

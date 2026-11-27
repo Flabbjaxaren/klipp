@@ -6,6 +6,7 @@
     <string name="magnetic_off">Magnetic timeline off – tracks as before</string>
     <string name="magnetic_tool_position">Position</string>
     <string name="magnetic_no_free_track">No free track for a connected clip – it stays on its own</string>
+    <string name="magnetic_transition_not_carried">A transition could not go with the clip: too little extra footage at its new place</string>
     <string name="magnetic_undo_delete">Delete</string>
     <string name="magnetic_undo_gap">Gap clip</string>
     <string name="magnetic_undo_connect">Connect</string>

@@ -103,7 +103,12 @@ fun EditorState.mag(): MagTimeline = magTimelineOf(clips.filter { it.id !in remo
  * A magnetic edit as one undo step. With the engine, [plan] is made again from the engine's timeline (the same clips
  * the UI shows); locally the plan is applied at once. False if nothing changes or a locked track is in the way.
  */
-fun EditorState.magEdit(label: String, plan: (MagTimeline) -> MPlan?): Boolean {
+fun EditorState.magEdit(
+    label: String,
+    carry: List<CarriedTransition> = emptyList(),
+    dragged: Set<Long> = emptySet(),
+    plan: (MagTimeline) -> MPlan?,
+): Boolean {
     val mt = mag()
     val p = plan(mt) ?: return false
     // a locked track: nothing on it may move, change or go
@@ -120,7 +125,7 @@ fun EditorState.magEdit(label: String, plan: (MagTimeline) -> MPlan?): Boolean {
         .mapNotNull { f -> if (f.level < (if (f.video) tracks.videoCount else tracks.audioCount)) tracks.rowOf(f.video, f.level) else null }
     if (lockedLanes.any { locked(it) }) { onNotice?.invoke(Str.t(R.string.model_track_locked)); return false }
     if (p.stuck > 0) onNotice?.invoke(Str.t(R.string.magnetic_no_free_track))
-    backend?.let { it.magnetic(label) { m -> plan(m) }; return true }
+    backend?.let { b -> b.magnetic(label) { m -> plan(m)?.let { x -> if (carry.isEmpty()) x else x.copy(carry = carry, dragged = dragged) } }; return true }
     val rows = if (p.videoLanes > tracks.videoCount || p.audioLanes > tracks.audioCount)
         trackRows(maxOf(p.videoLanes, tracks.videoCount), maxOf(p.audioLanes, tracks.audioCount)) else tracks
     val next = applyMagPlan(clips.filter { it.id !in removing }, p, rows, ::newId)
@@ -137,7 +142,8 @@ fun EditorState.magMove(orig: Clip, start: Float, track: Int, position: Boolean)
     if (locked(orig.track) || locked(track)) { onNotice?.invoke(Str.t(R.string.model_track_locked)); return false }
     val level = tracks.engineIndex(track)
     val keep = keepConnected
-    return magEdit(Str.t(R.string.projectcontroller_undo_move)) { m ->
+    val dragged = if (linkedSelection) withPartners(listOf(orig.id)) else setOf(orig.id)
+    return magEdit(Str.t(R.string.projectcontroller_undo_move), carried(dragged), dragged) { m ->
         if (position && m.isPrimary(orig.id) && level == orig.toMClip(tracks).level) m.positionMove(orig.id, start, keep)
         else m.move(orig.id, start, level, keep, alone = !linkedSelection)
     }
@@ -145,7 +151,20 @@ fun EditorState.magMove(orig: Clip, start: Float, track: Int, position: Boolean)
 
 /** The selected clips dragged together by [dt]. */
 fun EditorState.magMoveBlock(ids: Set<Long>, dt: Float): Boolean =
-    magEdit(Str.t(R.string.projectcontroller_undo_move)) { it.moveBlock(ids, dt, keepConnected) }
+    magEdit(Str.t(R.string.projectcontroller_undo_move), carried(ids), ids) { it.moveBlock(ids, dt, keepConnected) }
+
+/** The selected transitions ([EditorState.carriedTransitionIds]) on the edges of [dragged]: they go with the drag. */
+fun EditorState.carried(dragged: Set<Long>): List<CarriedTransition> {
+    val ids = carriedTransitionIds
+    if (ids.isEmpty()) return emptyList()
+    return transitions.filter { it.id in ids && it.anchor == 0 }.mapNotNull { t ->
+        val from = t.from ?: return@mapNotNull null
+        val to = t.to ?: return@mapNotNull null
+        if (from !in dragged && to !in dragged) return@mapNotNull null
+        val cut = clips.firstOrNull { it.id == to }?.start ?: t.cut
+        CarriedTransition(from, to, t.effect, t.reverse, t.end - t.start, t.start - cut, tracks.getOrNull(t.track)?.kind == TrackKind.AUDIO)
+    }
+}
 
 /** Delete clips: storyline clips close up and take their connected clips; [ripple] false = they become gap clips. */
 fun EditorState.magDelete(ids: Set<Long>, ripple: Boolean): Boolean =
