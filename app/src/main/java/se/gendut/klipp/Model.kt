@@ -1324,6 +1324,16 @@ class EditorState(initial: List<Clip> = initialClips()) {
         return out
     }
 
+    /**
+     * [nearestSnap] for one time that holds on to the point it is on ([held]): caught within [threshold], let go only
+     * past [STICKY_RELEASE] times it – a finger resting at the edge of the reach no longer catches and drops the point
+     * over and over (a buzz of clicks, the playhead jumping back and forth).
+     */
+    fun stickySnap(t: Float, candidates: List<Float>, threshold: Float, held: Float?): Pair<Float, Float>? {
+        if (held != null && abs(t - held) < threshold * STICKY_RELEASE && candidates.any { abs(it - held) < 1e-6f }) return Pair(held - t, held)
+        return nearestSnap(listOf(t), candidates, threshold)
+    }
+
     fun nearestSnap(times: List<Float>, candidates: List<Float>, threshold: Float): Pair<Float, Float>? {
         // Returns (offset to apply, snap point)
         var best: Pair<Float, Float>? = null
@@ -1380,3 +1390,6 @@ enum class DockRow { NONE, SPEED, FREEZE, VOLUME, LABEL, MORE, MAGNETIC, BADGES 
 /** What the row for an empty selection adds. */
 /** (FILTER and FORMAT: simple mode's bottom bar – the simple colour page in a sheet, and the project's format.) */
 enum class AddAction { MEDIA, SOUND, TITLE, CAPTIONS, VOICE, FILTER, FORMAT }
+
+/** A snap caught is let go this many times farther away than it catches (see EditorState.stickySnap). */
+const val STICKY_RELEASE = 1.8f

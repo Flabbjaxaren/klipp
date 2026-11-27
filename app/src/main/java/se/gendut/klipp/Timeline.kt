@@ -1704,7 +1704,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     val raw = scrubT.at(ch.position.x, ch.position.y, 1.0 / pps).toFloat().coerceAtLeast(0f)
                                     if (scrubT.changed) { scrubTier = scrubT.tier; haptics.tick() }
                                     // snapping only at full speed (slowed down = precise positioning)
-                                    val snap = if (state.magnet && scrubT.tier == 0) state.nearestSnap(listOf(raw), candidates.filter { it != state.playhead }, thr) else null
+                                    val snap = if (state.magnet && scrubT.tier == 0) state.stickySnap(raw, candidates.filter { it != state.playhead || it == lastSnap }, thr, lastSnap) else null
                                     applySnap(snap)
                                     scrubTo(raw + (snap?.first ?: 0f))
                                 }
@@ -1716,7 +1716,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                         // drag the timeline under the playhead (slower further down); snap to clip edges at full speed
                                         val raw = scrubT.at(ch.position.x, ch.position.y, -1.0 / pps).toFloat().coerceAtLeast(0f)
                                         if (scrubT.changed) { scrubTier = scrubT.tier; haptics.tick() }
-                                        val snap = if (state.magnet && scrubT.tier == 0) state.nearestSnap(listOf(raw), centerCands, thr) else null
+                                        val snap = if (state.magnet && scrubT.tier == 0) state.stickySnap(raw, centerCands, thr, lastSnap) else null
                                         applySnap(snap)
                                         scrubTo((raw + (snap?.first ?: 0f)).coerceAtLeast(0f))
                                     } else setScroll(scroll0 - d.x)

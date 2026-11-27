@@ -465,6 +465,35 @@ class SimpleStripTest {
         rule.onNodeWithTag("simpleStrip:snapFading").assertDoesNotExist()
     }
 
+    /** A finger resting at the edge of a cut's catch, trembling: caught once and held – not caught and let go each move. */
+    @Test fun aTremblingFingerAtACutIsCaughtOnce() {
+        val st = simple()
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        val ruler = rule.onNodeWithTag("simpleStrip:ruler").fetchSemanticsNode().boundsInRoot
+        val pps = rule.onNodeWithTag("simpleClip:2").fetchSemanticsNode().size.width / 5f
+        val reach = with(rule.density) { 16.dp.toPx() }
+        val y = ruler.center.y
+        st.playhead = 6f
+        rule.waitForIdle()
+        rule.onRoot().performTouchInput { down(Offset(300f, y)); advanceEventTime(16); moveTo(Offset(360f, y)) }
+        rule.waitForIdle()
+        // to the cut at 8 s (caught), then trembling ±0.1 of the reach around the edge of the catch
+        val atCut = 360f + (8f - st.playhead) * pps
+        rule.onRoot().performTouchInput { repeat(8) { advanceEventTime(16); moveTo(Offset(360f + (atCut - 360f) * (it + 1) / 8, y)) } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("simpleStrip:snap").assertExists()
+        var lost = 0
+        repeat(20) { i ->
+            val x = atCut + reach * CATCH + (if (i % 2 == 0) 0.1f else -0.1f) * reach
+            rule.onRoot().performTouchInput { advanceEventTime(16); moveTo(Offset(x, y)) }
+            rule.waitForIdle()
+            if (rule.onAllNodesWithTag("simpleStrip:snap").fetchSemanticsNodes().isEmpty()) lost++
+        }
+        assertEquals("held on the cut all through", 0, lost)
+        rule.onRoot().performTouchInput { up() }
+    }
+
     /**
      * A clip taken hold of and lifted out of the storyline: the others stay where they are (its place empty). Put down
      * on the storyline again, elsewhere: they show the film as it will be when it is let go. Lifted out again: back to

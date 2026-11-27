@@ -320,7 +320,7 @@ internal fun scrubDetent(state: EditorState, total: Float, t: Float, within: Flo
     val d = t - stop
     val u = abs(d) / within
     val k = u * u * (3f - 2f * u)
-    return (stop + d * k) to (if (u < 0.25f) stop else null)
+    return (stop + d * k) to (if (u < CATCH) stop else null)
 }
 
 /** The strip: the storyline's clips with their frames, the playhead, selection and the selected clip's trim handles. */
@@ -625,8 +625,12 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             }
             val caught = remember { floatArrayOf(Float.NaN) }
             fun scrubTo(raw: Float, within: Float): Float {
-                val (t, stop) = scrubDetent(state, total, raw, within)
-                if (stop != (if (caught[0].isNaN()) null else caught[0])) { if (stop != null) haptics.press(); caught[0] = stop ?: Float.NaN; snapAt = stop }
+                val (t, found) = scrubDetent(state, total, raw, within)
+                // (a cut caught stays caught until the finger is well away from it – resting at the edge of the catch
+                // it was caught and let go over and over: a buzz of clicks, the line flickering)
+                val held = if (caught[0].isNaN()) null else caught[0]
+                val stop = if (held != null && abs(raw - held) < within * CATCH * STICKY_RELEASE) held else found
+                if (stop != held) { if (stop != null) haptics.press(); caught[0] = stop ?: Float.NaN; snapAt = stop }
                 val was = state.playhead
                 state.playhead = t
                 return (t - was) * pps
@@ -1709,3 +1713,5 @@ private fun AdvancedOnly(text: String, onOpen: () -> Unit) {
 
 /** How far from a cut (or the film's start or end) the scrubbed playhead is drawn to it. */
 private val SNAP_REACH = 16.dp
+/** How near a cut (a part of the detent's reach) the playhead is caught by it. */
+internal const val CATCH = 0.25f
