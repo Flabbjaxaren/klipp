@@ -182,7 +182,10 @@ private fun LayerVideo(
     val segs = remember(layer) { layer.segs.filter { controller.uriOf(it.src.item) != null } }
     // the edit point layer starts each segment a little early, unseen (see HANDOFF_PREROLL_S): source ms before the
     // segment's start, per segment (0 = none)
-    val preMs = remember(segs, plan) { segs.indices.map { k -> if (handoff) handoffPreroll(segs, k, plan) else 0L } }
+    // (an upper layer's item begins a millisecond before its in point, as the main player's do (VIDEO_LEAD_US): a camera
+    // file's frame for the in point can lie a few µs before it – APV 2.999978 s for 3.000 – and an item starting exactly
+    // there never showed it: paused on an upper clip's first slot the layer showed its second frame, or none at all)
+    val preMs = remember(segs, plan) { segs.indices.map { k -> if (handoff) handoffPreroll(segs, k, plan) else layerLeadMs(segs[k]) } }
     fun preS(k: Int): Double = if (Preroll.off) 0.0 else (segs[k].src as? SegSrc.Media)?.takeIf { it.speed > 0 }?.let { preMs[k] / 1000.0 / it.speed } ?: 0.0
     // where the player waits for segment k: the pre-roll's start, or the segment's own start without pre-roll
     fun waitMs(k: Int): Long = if (Preroll.off) preMs[k] else 0L
@@ -889,6 +892,12 @@ internal object Preroll { @Volatile var off = false }
 private const val PREROLL_ARMED_MS = 1000L
 
 /** Source milliseconds of pre-roll for the edit point layer's segment [k] (see [HANDOFF_PREROLL_S]). */
+/** The millisecond an upper layer's item begins before its in point (none at the file's very start, nor for a still). */
+internal fun layerLeadMs(s: Seg): Long {
+    val m = s.src as? SegSrc.Media ?: return 0L
+    return if (m.speed > 0.0 && (m.srcIn * 1000).roundToLong() >= 1L) 1L else 0L
+}
+
 private fun handoffPreroll(segs: List<Seg>, k: Int, plan: LayerPlan): Long {
     val sg = segs[k]
     val m = sg.src as? SegSrc.Media ?: return 0L

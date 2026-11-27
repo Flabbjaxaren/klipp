@@ -116,4 +116,19 @@ class LayerSyncTest {
         assertTrue(LayerSync.startsFromShown(1_330_000, 1_400_000))     // held through a slot (25 fps on 60p)
         assertFalse(LayerSync.startsFromShown(1_250_000, 1_400_000))    // held long (a gap in a variable frame rate)
     }
+
+    /**
+     * An upper layer's item begins a millisecond before its in point: a camera file's frame for the in point can lie a
+     * few µs before it (APV: 2.999978 s for 3.000), and an item starting exactly there never showed it – paused on the
+     * clip's first slot the layer showed its second frame (or none). Not at the file's very start, nor for a still.
+     */
+    @Test fun anUpperLayersItemBeginsAMillisecondEarly() {
+        val seg = { srcIn: Double, speed: Double -> se.gendut.klipp.engine.Seg(10.0, 1.48, se.gendut.klipp.engine.SegSrc.Media(14, srcIn, speed), null) }
+        assertEquals(1L, layerLeadMs(seg(3.0, 1.0)))
+        assertEquals(1L, layerLeadMs(seg(3.0, 0.5)))
+        assertEquals("the file's start: nothing before it", 0L, layerLeadMs(seg(0.0, 1.0)))
+        assertEquals("a freeze frame (speed 0) holds its frame", 0L, layerLeadMs(seg(3.0, 0.0)))
+        // the target for the segment's start is then the frame the lead keeps, a millisecond into the item
+        assertEquals(1L, LayerSync.targetMs(10.0, seg(3.0, 1.0), 1L))
+    }
 }
