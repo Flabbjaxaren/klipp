@@ -170,6 +170,10 @@ object AppPrefs {
     fun addOnImport(c: Context): Boolean = p(c).getBoolean("addOnImport", false)
     fun setAddOnImport(c: Context, on: Boolean) { p(c).edit().putBoolean("addOnImport", on).apply() }
 
+    /** The media panel as a list with columns (instead of the grid of cards). */
+    fun mediaListView(c: Context): Boolean = p(c).getBoolean("mediaListView", false)
+    fun setMediaListView(c: Context, on: Boolean) { p(c).edit().putBoolean("mediaListView", on).apply() }
+
     /** How fine the timeline draws waveforms. */
     fun waveDetail(c: Context): WaveDetail = runCatching { WaveDetail.valueOf(p(c).getString("waveDetail", null) ?: "") }.getOrDefault(WaveDetail.NORMAL)
     fun setWaveDetail(c: Context, d: WaveDetail) { p(c).edit().putString("waveDetail", d.name).apply(); WaveDetail.current = d }

@@ -106,7 +106,7 @@ fun UpperLayers(
         // back-to-back segments (a dissolve's two halves, clips next to each other in an upper track): two players
         // taking turns, see Alternate
         for (layer in uppers) for (part in Alternate.split(layer)) key(part.name) { LayerVideo(part, plan, controller, state, main, gradeOf, look, planName = layer.name) }
-        if (titles && plan.overlays.isNotEmpty()) OverlayText(plan, state, controller)
+        if (titles && (plan.overlays.isNotEmpty() || PictureOverlays.any(controller, plan))) OverlayText(plan, state, controller)
     }
 }
 
@@ -133,7 +133,7 @@ fun rememberPreviewPlan(controller: ProjectController, gradeOf: (Long) -> se.gen
 @Composable
 fun ProgramTitles(controller: ProjectController, state: EditorState, gradeOf: (Long) -> se.gendut.klipp.engine.ClipGrade?, gradesKey: Any?) {
     val plan = rememberPreviewPlan(controller, gradeOf, gradesKey) ?: return
-    if (plan.overlays.isNotEmpty()) Box(Modifier.fillMaxSize().testTag("programTitles")) { OverlayText(plan, state, controller) }
+    if (plan.overlays.isNotEmpty() || PictureOverlays.any(controller, plan)) Box(Modifier.fillMaxSize().testTag("programTitles")) { OverlayText(plan, state, controller) }
 }
 
 @OptIn(UnstableApi::class)
@@ -179,7 +179,14 @@ private fun LayerVideo(
     val pickActive = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     val repick = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     suspend fun repaintLayer() { if (pickActive.get()) repick.intValue++ else repaint(player) }
-    val segs = remember(layer) { layer.segs.filter { controller.uriOf(it.src.item) != null } }
+    // a picture (Stills) plays as the short video made from it (HoldVideos): the layer's player reads videos only. From
+    // its start – the video lasts the segment and a little more, whatever part of the picture's clip this is
+    fun pictureOf(sg: Seg): java.io.File? = controller.uriOf(sg.src.item)?.takeIf { se.gendut.klipp.engine.Stills.isStillFile(it) }?.path?.let { java.io.File(it) }
+    val segs = remember(layer) {
+        // (a picture with transparency is drawn by the app over the picture, as a title – see PictureOverlays)
+        layer.segs.filter { controller.uriOf(it.src.item) != null && PictureOverlays.fileOf(controller, it) == null }
+            .map { sg -> if (pictureOf(sg) != null) sg.copy(src = SegSrc.Media(sg.src.item, 0.0, 1.0)) else sg }
+    }
     // the edit point layer starts each segment a little early, unseen (see HANDOFF_PREROLL_S): source ms before the
     // segment's start, per segment (0 = none)
     // (an upper layer's item begins a millisecond before its in point, as the main player's do (VIDEO_LEAD_US): a camera
@@ -236,12 +243,17 @@ private fun LayerVideo(
             clock.baseUs = clipStartMs.getOrNull(k)?.let { (it + player.currentPosition) * 1000 } ?: Long.MIN_VALUE
         }
     }
-    LaunchedEffect(segs, proxyRev, preMs) {
+    LaunchedEffect(segs, proxyRev, preMs, se.gendut.klipp.engine.HoldVideos.revision) {
+        // (the pictures' videos first: made in the background, the list is built once they are all there)
+        val pictures = segs.mapNotNull { sg -> pictureOf(sg)?.let { it to sg.dur } }
+        val waiting = pictures.filter { (f, d) -> se.gendut.klipp.engine.HoldVideos.file(f, d) == null }
+        if (waiting.isNotEmpty()) { waiting.forEach { (f, d) -> se.gendut.klipp.engine.HoldVideos.ensure(f, d) }; return@LaunchedEffect }
         player.stop()
         player.setMediaItems(segs.mapIndexed { k, seg ->
             // freeze frame: just the frame (the player stays paused on it for the whole segment, see below)
             val s = seg.src as? SegSrc.Media ?: (seg.src as SegSrc.Still).let { st -> SegSrc.Media(st.item, st.sec, 0.0) }
-            MediaItem.Builder().setUri(controller.uriOf(s.item)?.let { se.gendut.klipp.engine.Proxies.videoUri(it) })
+            val picture = pictureOf(seg)?.let { se.gendut.klipp.engine.HoldVideos.file(it, seg.dur) }
+            MediaItem.Builder().setUri(picture?.let { android.net.Uri.fromFile(it) } ?: controller.uriOf(s.item)?.let { se.gendut.klipp.engine.Proxies.videoUri(it) })
                 .setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder()
                         // start ≥ 0 and end after start (camera files can have a negative start time, see Playback.clipped)
@@ -964,6 +976,7 @@ private fun composeBlend(b: se.gendut.klipp.engine.BlendMode): androidx.compose.
 private fun OverlayText(plan: LayerPlan, state: EditorState, controller: ProjectController) {
     val hw = plan.width / 2
     val hh = plan.height / 2
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     Canvas(Modifier.fillMaxSize()) {
         // read in the draw phase: during playback only the drawing is redone, nothing is recomposed every frame
         // (at – or past – the timeline's very end: its last frame's titles and captions, as the picture under them – lastFrameAt)
@@ -971,6 +984,20 @@ private fun OverlayText(plan: LayerPlan, state: EditorState, controller: Project
         val t = (state.pictureAt ?: state.playhead).toDouble().let { p -> lastFrameAt(controller.snapshot)?.let { minOf(p, it) } ?: p }
         // titles that follow a tracked object are redrawn when the tracking or the link changes
         se.gendut.klipp.engine.TitleFollow.revision
+        // pictures with transparency in the tracks above the storyline (a logo), the lowest first: fitted in the frame,
+        // then the clip's motion and opacity – a layer's player shows video, without transparency (the export
+        // composes them itself, as it does the titles)
+        PictureOverlays.revision
+        for (l in plan.layers.dropLast(1).asReversed()) for (sg in l.segs) {
+            if (t < sg.start - 5e-4 || t >= sg.end) continue
+            val f = PictureOverlays.fileOf(controller, sg) ?: continue
+            val img = PictureOverlays.get(ctx, f, hw, hh) ?: continue
+            val c = sg.clip?.at(t)
+            val mx = if (c?.x != null) (c.x / plan.width * 2 - 1).toFloat() else 0f
+            val my = if (c?.y != null) (1 - c.y / plan.height * 2).toFloat() else 0f
+            val k = ((c?.scale ?: 100.0) / 100.0).toFloat()
+            drawPlaced(img, se.gendut.klipp.engine.Placement(0f, 0f, mx, my, k, -(c?.rotation ?: 0.0).toFloat(), sg.alpha(t)), hw, hh)
+        }
         for (captions in OVERLAY_KINDS) {
             // the playhead is a Float: a frame's time can come out a hair before the title's start – the same margin as the clips.
             // Titles: every one that shows (two during a dissolve), in start order. Captions: one per lane – a caption's
@@ -1459,4 +1486,46 @@ internal fun lastFrameAt(s: se.gendut.klipp.engine.Snapshot): Double? {
     val end = s.sequence?.duration ?: return null  // (as Playback: playable() keeps the duration)
     if (end <= 0.0) return null
     return (end - 1.0 / s.fps.coerceAtLeast(1.0)).coerceAtLeast(0.0)
+}
+
+
+/**
+ * Pictures with transparency (a PNG – Stills keeps transparency only there) in the tracks above the storyline, for the
+ * preview: the picture fitted into a transparent frame at the preview's half size, made in the background once.
+ */
+object PictureOverlays {
+    var revision by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+    private val cache = HashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
+    private val loading = HashSet<String>()
+
+    /** [sg]'s picture file if it is a picture with transparency, else null. */
+    fun fileOf(controller: ProjectController, sg: Seg): java.io.File? =
+        controller.uriOf(sg.src.item)?.takeIf { se.gendut.klipp.engine.Stills.isStillFile(it) && it.lastPathSegment.orEmpty().endsWith(".png", ignoreCase = true) }
+            ?.path?.let { java.io.File(it) }
+
+    /** Whether [plan] has such a picture above the storyline. */
+    fun any(controller: ProjectController, plan: LayerPlan): Boolean = plan.layers.dropLast(1).any { l -> l.segs.any { fileOf(controller, it) != null } }
+
+    /** The picture fitted into a [w]×[h] frame; null until it is made (the preview is redrawn then). */
+    fun get(ctx: android.content.Context, f: java.io.File, w: Int, h: Int): androidx.compose.ui.graphics.ImageBitmap? {
+        val key = "${f.path}@${w}x$h"
+        synchronized(cache) { cache[key]?.let { return it }; if (!loading.add(key)) return null }
+        val app = ctx.applicationContext
+        Thread {
+            val bmp = runCatching {
+                val src = se.gendut.klipp.engine.Stills.thumbnail(app, android.net.Uri.fromFile(f), maxOf(w, h)) ?: return@runCatching null
+                val out = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                val k = minOf(w.toFloat() / src.width, h.toFloat() / src.height)
+                val dw = src.width * k
+                val dh = src.height * k
+                android.graphics.Canvas(out).drawBitmap(src, null, android.graphics.RectF((w - dw) / 2f, (h - dh) / 2f, (w + dw) / 2f, (h + dh) / 2f), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                src.recycle()
+                out.asImageBitmap()
+            }.getOrNull()
+            synchronized(cache) { loading.remove(key); if (bmp != null) cache[key] = bmp }
+            android.os.Handler(android.os.Looper.getMainLooper()).post { revision++ }
+        }.start()
+        return null
+    }
 }

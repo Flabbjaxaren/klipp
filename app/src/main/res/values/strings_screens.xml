@@ -248,7 +248,7 @@
     <string name="medialibrary_import">Import</string>
     <string name="medialibrary_up">Up</string>
     <string name="medialibrary_folder_empty">The folder is empty – select media (hold on it) and choose Move</string>
-    <string name="medialibrary_empty">Import video from your phone to get started</string>
+    <string name="medialibrary_empty">Import video, pictures or sound from your phone to get started</string>
     <string name="medialibrary_nothing_here">Nothing here</string>
     <string name="medialibrary_footer_hint">Hold on a clip or folder to select it. Deleting here only removes it from the project – the file stays on your phone.</string>
     <string name="medialibrary_cancel">Cancel</string>
@@ -338,7 +338,7 @@
         <item quantity="one">Delete %1$d project?</item>
         <item quantity="other">Delete %1$d projects?</item>
     </plurals>
-    <string name="videopicker_title">Videos</string>
+    <string name="videopicker_title">Import</string>
     <string name="videopicker_close">Close</string>
     <string name="videopicker_all">All</string>
     <string name="videopicker_files_app">Files app</string>
@@ -356,4 +356,43 @@
     <string name="medialibrary_prores_queued">ProRes · waiting</string>
     <string name="medialibrary_prores_converting">ProRes · %1$d %%</string>
     <string name="medialibrary_prores_failed">ProRes · failed</string>
+    <string name="realmode_source_picture">Picture</string>
+    <string name="medialibrary_view_grid">Show as cards</string>
+    <string name="medialibrary_view_list">Show as a list</string>
+    <string name="medialibrary_filter_all">All</string>
+    <string name="medialibrary_filter_video">Video</string>
+    <string name="medialibrary_filter_images">Pictures</string>
+    <string name="medialibrary_filter_audio">Sound</string>
+    <string name="medialibrary_filter_none">Nothing of this kind here.</string>
+    <string name="medialibrary_col_name">Name</string>
+    <string name="medialibrary_col_kind">Kind</string>
+    <string name="medialibrary_col_length">Length</string>
+    <string name="medialibrary_col_size">Resolution</string>
+    <string name="medialibrary_col_fps">Frames/s</string>
+    <string name="medialibrary_col_codec">Codec</string>
+    <string name="medialibrary_col_audio">Sound</string>
+    <string name="medialibrary_col_format">Format</string>
+    <string name="medialibrary_col_file">File size</string>
+    <string name="medialibrary_col_used">Timeline</string>
+    <string name="medialibrary_kind_picture">Picture</string>
+    <string name="medialibrary_kind_video">Video</string>
+    <string name="medialibrary_kind_audio">Sound</string>
+    <string name="videopicker_kind_video">Videos</string>
+    <string name="videopicker_kind_images">Pictures</string>
+    <string name="videopicker_kind_audio">Sound</string>
+    <string name="videopicker_access_images">Allow access to your pictures to see them here, newest first. Or use the files app.</string>
+    <string name="videopicker_access_audio">Allow access to your music and sound files to see them here. Or use the files app.</string>
+    <string name="videopicker_none_images">No pictures found on the phone.</string>
+    <string name="videopicker_none_audio">No sound files found on the phone.</string>
+    <string name="videopicker_partial_images">Only the pictures you chose are shown.</string>
+    <string name="videopicker_choose_images">Choose pictures</string>
+    <string name="videopicker_none_chosen_images">No pictures chosen yet: tap Choose pictures.</string>
+    <plurals name="medialibrary_items">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <plurals name="medialibrary_used_clips">
+        <item quantity="one">%1$d clip</item>
+        <item quantity="other">%1$d clips</item>
+    </plurals>
 </resources>

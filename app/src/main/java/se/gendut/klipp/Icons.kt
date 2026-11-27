@@ -157,6 +157,8 @@ object Ic {
         "grid", "M5 3h4a2 2 0 012 2v4a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2z", "M15 3h4a2 2 0 012 2v4a2 2 0 01-2 2h-4a2 2 0 01-2-2V5a2 2 0 012-2z",
         "M5 13h4a2 2 0 012 2v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4a2 2 0 012-2z", "M15 13h4a2 2 0 012 2v4a2 2 0 01-2 2h-4a2 2 0 01-2-2v-4a2 2 0 012-2z",
     )
+    /** Rows with a dot each: a list. */
+    val ListView = stroke("listview", "M9 6h11", "M9 12h11", "M9 18h11", "M4.5 6h0.01", "M4.5 12h0.01", "M4.5 18h0.01")
     /** A picture split in two: compare. */
     val Compare = stroke("compare", "M5 5h14a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2z", "M12 3v18")
     /** A wave: the scopes. */

@@ -248,7 +248,7 @@
     <string name="medialibrary_import">Importera</string>
     <string name="medialibrary_up">Upp</string>
     <string name="medialibrary_folder_empty">Mappen är tom – markera media (håll på det) och välj Flytta</string>
-    <string name="medialibrary_empty">Importera video från telefonen för att börja</string>
+    <string name="medialibrary_empty">Importera video, bilder eller ljud från telefonen för att börja</string>
     <string name="medialibrary_nothing_here">Inget här</string>
     <string name="medialibrary_footer_hint">Håll på ett klipp eller en mapp för att markera. Att ta bort här tar bara bort det ur projektet – filen på telefonen ligger kvar.</string>
     <string name="medialibrary_cancel">Avbryt</string>
@@ -338,7 +338,7 @@
         <item quantity="one">Radera %1$d projekt?</item>
         <item quantity="other">Radera %1$d projekt?</item>
     </plurals>
-    <string name="videopicker_title">Videor</string>
+    <string name="videopicker_title">Importera</string>
     <string name="videopicker_close">Stäng</string>
     <string name="videopicker_all">Alla</string>
     <string name="videopicker_files_app">Filappen</string>
@@ -356,4 +356,43 @@
     <string name="medialibrary_prores_queued">ProRes · väntar</string>
     <string name="medialibrary_prores_converting">ProRes · %1$d %%</string>
     <string name="medialibrary_prores_failed">ProRes · misslyckades</string>
+    <string name="realmode_source_picture">Bild</string>
+    <string name="medialibrary_view_grid">Visa som kort</string>
+    <string name="medialibrary_view_list">Visa som lista</string>
+    <string name="medialibrary_filter_all">Allt</string>
+    <string name="medialibrary_filter_video">Video</string>
+    <string name="medialibrary_filter_images">Bilder</string>
+    <string name="medialibrary_filter_audio">Ljud</string>
+    <string name="medialibrary_filter_none">Inget av det slaget här.</string>
+    <string name="medialibrary_col_name">Namn</string>
+    <string name="medialibrary_col_kind">Typ</string>
+    <string name="medialibrary_col_length">Längd</string>
+    <string name="medialibrary_col_size">Upplösning</string>
+    <string name="medialibrary_col_fps">Bilder/s</string>
+    <string name="medialibrary_col_codec">Kodek</string>
+    <string name="medialibrary_col_audio">Ljud</string>
+    <string name="medialibrary_col_format">Format</string>
+    <string name="medialibrary_col_file">Filstorlek</string>
+    <string name="medialibrary_col_used">Tidslinje</string>
+    <string name="medialibrary_kind_picture">Bild</string>
+    <string name="medialibrary_kind_video">Video</string>
+    <string name="medialibrary_kind_audio">Ljud</string>
+    <string name="videopicker_kind_video">Videor</string>
+    <string name="videopicker_kind_images">Bilder</string>
+    <string name="videopicker_kind_audio">Ljud</string>
+    <string name="videopicker_access_images">Ge åtkomst till dina bilder för att se dem här, nyast först. Eller använd filappen.</string>
+    <string name="videopicker_access_audio">Ge åtkomst till din musik och dina ljudfiler för att se dem här. Eller använd filappen.</string>
+    <string name="videopicker_none_images">Inga bilder hittades på telefonen.</string>
+    <string name="videopicker_none_audio">Inga ljudfiler hittades på telefonen.</string>
+    <string name="videopicker_partial_images">Bara de bilder du valde visas.</string>
+    <string name="videopicker_choose_images">Välj bilder</string>
+    <string name="videopicker_none_chosen_images">Inga bilder valda ännu: tryck på Välj bilder.</string>
+    <plurals name="medialibrary_items">
+        <item quantity="one">%1$d objekt</item>
+        <item quantity="other">%1$d objekt</item>
+    </plurals>
+    <plurals name="medialibrary_used_clips">
+        <item quantity="one">%1$d klipp</item>
+        <item quantity="other">%1$d klipp</item>
+    </plurals>
 </resources>

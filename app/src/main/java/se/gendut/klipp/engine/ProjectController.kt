@@ -328,14 +328,20 @@ class ProjectController(
                         val craw = if (name.endsWith(".craw", ignoreCase = true)) CrawSource(pickedUri, crawSettings) else null
                         // developing takes a while (seconds per second of 4K): say so, once per import
                         if (craw != null && developed.isEmpty()) onMessage(Str.t(R.string.craw_developing))
+                        // a picture: upright, at most 4096 px, in a format the engine reads (see Stills)
+                        val image = craw == null && Stills.isImage(context, pickedUri)
                         val converted = craw?.let {
                             val output = newDevelopedFile(project)
                             developed += output
                             CrawImport.convert(context, pickedUri, output, it.settings)
                             output
-                        }
+                        } ?: if (image) Stills.normalize(context, pickedUri, mediaDirOf(project)).first.also { developed += it } else null
                         val uri = converted?.let(Uri::fromFile) ?: pickedUri
-                        val mime = if (converted != null) "video/mp4" else context.contentResolver.getType(uri)
+                        val mime = when {
+                            converted != null && image -> if (converted.name.endsWith(".png")) "image/png" else "image/jpeg"
+                            converted != null -> "video/mp4"
+                            else -> context.contentResolver.getType(uri)
+                        }
                         val fd = context.contentResolver.openFileDescriptor(uri, "r") ?: error("Cannot open $name")
                         opened += ImportSource(uri, fd, name, FdPath.of(fd.fd, converted?.name ?: name, mime), converted, craw)
                     } catch (e: CancellationException) {
@@ -379,7 +385,8 @@ class ProjectController(
                     probeProRes(used.map { opened[it].uri })
                     val snap = engine.snapshot()
                     if (snap.sequence == null) {
-                        val first = snap.media.firstOrNull { it.hasVideo }
+                        // (the first video's size and rate – not a picture's: a phone photo is 3:4 and has no frame rate)
+                        val first = snap.media.firstOrNull { it.hasVideo && !it.still }
                         val p = newSeqParams()
                         if (first != null && first.width > 0) {
                             // (the rate the frames are at, measured from the file: a file can state another – see MediaProbe.rateOf)
@@ -3423,7 +3430,8 @@ class ProjectController(
     private fun ClipSnap.toUi(track: Int, kind: ClipKind, m: MediaInfo?, lastRow: Int): Clip {
         // titles can be extended as far as you like
         // the file's length according to Media3 (same as the player) – the one that limits how far the clip can be extended
-        val total = if (isTitle) (sourceIn + duration + 3600).toFloat() else (MediaProbe.length(uriOf(item), m?.duration) ?: (sourceIn + duration)).toFloat()
+        // (a picture too: it lasts as long as its clip is made)
+        val total = if (isTitle || m?.still == true) (sourceIn + duration + 3600).toFloat() else (MediaProbe.length(uriOf(item), m?.duration) ?: (sourceIn + duration)).toFloat()
         return Clip(
             id = id,
             name = name,

@@ -287,11 +287,13 @@ object CompositionBuilder {
             val uri = uriOf(seg.src.item) ?: continue
             // freeze frame: the frame as an image (from the original, see FrameHolds); not ready yet = a gap until it is
             val holdSrc = seg.src as? SegSrc.Still
-            val still = holdSrc?.let { st -> FrameHolds.file(originalUriOf(st.item) ?: uri, st.sec) }
+            // a picture in the project (Stills): the image itself, as a freeze frame is shown, whatever part of it plays
+            val picture = (originalUriOf(seg.src.item) ?: uri).takeIf { Stills.isStillFile(it) }?.path?.let(::File)
+            val still = picture ?: holdSrc?.let { st -> FrameHolds.file(originalUriOf(st.item) ?: uri, st.sec) }
             if (holdSrc != null && still == null) continue
             // live playback with one renderer: the freeze frame as a short video, read on into by the same renderer (see
             // HoldVideos); made in the background – the image until it is there. Not next to HDR (the video is SDR).
-            val holdVideo = if (still == null || !oneRenderer || multi || cfr || Perf.cachedHdr(originalUriOf(holdSrc!!.item) ?: uri) == true) null
+            val holdVideo = if (still == null || !oneRenderer || multi || cfr || Perf.cachedHdr(originalUriOf(seg.src.item) ?: uri) == true) null
                 else HoldVideos.file(still, seg.dur).also { if (it == null) HoldVideos.ensure(still, seg.dur) }
             val src = seg.src as? SegSrc.Media ?: SegSrc.Media(seg.src.item, (seg.src as SegSrc.Still).sec, 1.0)
             // speed on the item (Media3's supported path). The old speed effect was driven by the audio –

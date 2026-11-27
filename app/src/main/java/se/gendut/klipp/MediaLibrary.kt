@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import se.gendut.klipp.engine.BinSnap
 import se.gendut.klipp.engine.MediaInfo
+import se.gendut.klipp.engine.MediaKindFilter
 
 /** The Media panel's data and actions (the engine in the app, a fake in tests). */
 interface MediaLibrary {
@@ -113,6 +116,11 @@ fun MediaSheet(
     var ask by remember { mutableStateOf<NameAsk?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var moveMenu by remember { mutableStateOf(false) }
+    val ctx0 = androidx.compose.ui.platform.LocalContext.current
+    // what is shown: every kind, or only videos, pictures or sound; as cards or as a list with columns (kept)
+    var filter by remember { mutableStateOf(MediaKindFilter.ALL) }
+    var listView by remember { mutableStateOf(AppPrefs.mediaListView(ctx0)) }
+    var sort by remember { mutableStateOf(MediaSort(MediaColumn.NAME, true)) }
     // the folder may have disappeared (undo, deleted)
     if (folder != null && lib.bins.none { it.id == folder }) folder = null
     val selecting = picked.isNotEmpty() || pickedBins.isNotEmpty()
@@ -215,6 +223,10 @@ fun MediaSheet(
                         RoundIcon(Ic.Plus, newFolder, modifier = Modifier.testTag("newBin")) {
                             ask = NameAsk(newFolder, newFolderName) { lib.newBin(it, folder) }
                         }
+                        RoundIcon(if (listView) Ic.Grid else Ic.ListView, stringResource(if (listView) R.string.medialibrary_view_grid else R.string.medialibrary_view_list),
+                            modifier = Modifier.testTag("mediaView")) {
+                            listView = !listView; AppPrefs.setMediaListView(ctx0, listView)
+                        }
                         BigButton(stringResource(if (lib.busy) R.string.medialibrary_importing else R.string.medialibrary_import), onImport)
                     }
                 }
@@ -241,18 +253,51 @@ fun MediaSheet(
                         }
                     }
                 }
+                // videos, pictures or sound only (folders stay: what they hold is found in them)
+                if (lib.media.isNotEmpty()) Row(
+                    Modifier.fillMaxWidth().sideScroll().padding(horizontal = 12.dp).padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    for (f in MediaKindFilter.entries) {
+                        val n = if (f == MediaKindFilter.ALL) lib.media.size else lib.media.count { it.panelKind == f }
+                        val label = stringResource(when (f) {
+                            MediaKindFilter.ALL -> R.string.medialibrary_filter_all
+                            MediaKindFilter.VIDEO -> R.string.medialibrary_filter_video
+                            MediaKindFilter.IMAGES -> R.string.medialibrary_filter_images
+                            MediaKindFilter.AUDIO -> R.string.medialibrary_filter_audio
+                        })
+                        ToggleChip("$label $n", filter == f, { haptics.tick(); filter = f }, Modifier.testTag("mediaFilter:${f.name}"))
+                    }
+                }
                 val bins = lib.bins.filter { it.parent == folder }.sortedBy { it.name.lowercase() }
-                val media = lib.media.filter { it.bin == folder }
+                val inFolder = lib.media.filter { it.bin == folder }
+                val media = inFolder.filter { filter == MediaKindFilter.ALL || it.panelKind == filter }
                 if (bins.isEmpty() && media.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             stringResource(
-                                if (folder != null) R.string.medialibrary_folder_empty
+                                if (inFolder.isNotEmpty()) R.string.medialibrary_filter_none
+                                else if (folder != null) R.string.medialibrary_folder_empty
                                 else if (lib.media.isEmpty()) R.string.medialibrary_empty else R.string.medialibrary_nothing_here
                             ),
                             color = K.OnSurfaceVar, fontSize = 14.sp, modifier = Modifier.padding(24.dp),
                         )
                     }
+                } else if (listView) {
+                    MediaTable(
+                        lib, bins, sortMedia(media, sort) { lib.usage(it) }, sort, { sort = it },
+                        picked, pickedBins,
+                        onBin = { b ->
+                            val on = b.id in pickedBins
+                            if (selecting) { pickedBins = if (on) pickedBins - b.id else pickedBins + b.id; haptics.tick() } else folder = b.id
+                        },
+                        onBinLong = { b -> haptics.heavy(); pickedBins = pickedBins + b.id },
+                        onMedia = { m ->
+                            val on = m.id in picked
+                            if (selecting) { picked = if (on) picked - m.id else picked + m.id; haptics.tick() } else onOpen(m)
+                        },
+                        onMediaLong = { m -> haptics.heavy(); picked = picked + m.id },
+                    )
                 } else {
                     LazyVerticalGrid(
                         GridCells.Fixed(2),
@@ -399,9 +444,12 @@ private fun MediaCard(m: MediaInfo, uri: Uri?, used: Int, picked: Boolean, proRe
             .testTag("media:${m.name}")
     ) {
         Box {
-            Thumb(uri, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+            // (a sound has no picture: a note; a picture has no length: its kind instead)
+            if (m.panelKind == MediaKindFilter.AUDIO) Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(K.SurfaceHighest), contentAlignment = Alignment.Center) {
+                androidx.compose.material3.Icon(Ic.Note, null, tint = K.OnSurfaceVar, modifier = Modifier.size(32.dp))
+            } else Thumb(uri, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
             Text(
-                durText(m.duration), color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
+                if (m.still) stringResource(R.string.medialibrary_kind_picture) else durText(m.duration), color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xAA000000)).padding(horizontal = 6.dp, vertical = 2.dp)
             )
             // has a transcript: can be picked by text in the source monitor
@@ -497,6 +545,163 @@ private fun TextEditingFiles(lib: MediaLibrary, onOpen: (MediaInfo) -> Unit) {
                 Text(durText(m.duration), color = K.OnSurfaceVar, fontSize = 12.sp)
             }
         }
+        item { Spacer(Modifier.height(60.dp)) }
+    }
+}
+
+/** The list view's columns (after the name, which stays in place while the others scroll sideways). */
+enum class MediaColumn(val width: Int) { NAME(0), KIND(70), LENGTH(64), SIZE(96), FPS(64), CODEC(92), AUDIO(108), FORMAT(64), FILE(76), USED(84) }
+
+/** The list's order: by [column], up or down. */
+data class MediaSort(val column: MediaColumn, val ascending: Boolean)
+
+/** [media] in the order of [sort] (the name breaks ties; [usage] = timeline clips using an item). */
+fun sortMedia(media: List<MediaInfo>, sort: MediaSort, usage: (Long) -> Int): List<MediaInfo> {
+    val byName = compareBy<MediaInfo> { it.name.lowercase() }
+    val key: Comparator<MediaInfo> = when (sort.column) {
+        MediaColumn.NAME -> byName
+        MediaColumn.KIND -> compareBy<MediaInfo> { it.panelKind.ordinal }.then(byName)
+        MediaColumn.LENGTH -> compareBy<MediaInfo> { if (it.still) -1.0 else it.duration }.then(byName)
+        MediaColumn.SIZE -> compareBy<MediaInfo> { it.width.toLong() * it.height }.then(byName)
+        MediaColumn.FPS -> compareBy<MediaInfo> { if (it.hasVideo && !it.still) it.fps else 0.0 }.then(byName)
+        MediaColumn.CODEC -> compareBy<MediaInfo> { (it.codec ?: it.audioCodec ?: "").lowercase() }.then(byName)
+        MediaColumn.AUDIO -> compareBy<MediaInfo> { it.sampleRate.toLong() * 100 + it.channels }.then(byName)
+        MediaColumn.FORMAT -> compareBy<MediaInfo> { (it.container ?: "").lowercase() }.then(byName)
+        MediaColumn.FILE -> compareBy<MediaInfo> { it.fileSize ?: 0L }.then(byName)
+        MediaColumn.USED -> compareBy<MediaInfo> { usage(it.id) }.then(byName)
+    }
+    return media.sortedWith(if (sort.ascending) key else key.reversed())
+}
+
+/** A file size as people read it: "820 kB", "12,4 MB", "1,3 GB" (the locale's decimal sign). */
+fun fileSizeText(bytes: Long?): String {
+    if (bytes == null || bytes <= 0) return "–"
+    val kb = bytes / 1000.0
+    return when {
+        kb < 1000 -> "%.0f kB".format(kb)
+        kb < 1_000_000 -> "%.1f MB".format(kb / 1000)
+        else -> "%.1f GB".format(kb / 1_000_000)
+    }
+}
+
+/** A frame rate without needless decimals: 25, 29,97, 59,94. */
+private fun fpsText(f: Double): String = if (kotlin.math.abs(f - Math.round(f)) < 0.005) "${Math.round(f)}" else "%.2f".format(f)
+
+/**
+ * The media panel as a list: a row per folder and file, the name (with a small picture) in place on the left and the
+ * columns – kind, length, size, frame rate, codec, sound, format, file size, use in the timeline – scrolling sideways
+ * together under one header. A tap on a column's name sorts by it, again the other way round.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MediaTable(
+    lib: MediaLibrary, bins: List<BinSnap>, media: List<MediaInfo>, sort: MediaSort, onSort: (MediaSort) -> Unit,
+    picked: Set<Long>, pickedBins: Set<Long>,
+    onBin: (BinSnap) -> Unit, onBinLong: (BinSnap) -> Unit, onMedia: (MediaInfo) -> Unit, onMediaLong: (MediaInfo) -> Unit,
+) {
+    val haptics = rememberHaptics()
+    // one sideways scroll for the header and every row: the columns stay under their names
+    val side = androidx.compose.foundation.rememberScrollState()
+    val nameW = 168.dp
+    val cols = MediaColumn.entries.drop(1)
+    @Composable
+    fun label(c: MediaColumn) = stringResource(when (c) {
+        MediaColumn.NAME -> R.string.medialibrary_col_name
+        MediaColumn.KIND -> R.string.medialibrary_col_kind
+        MediaColumn.LENGTH -> R.string.medialibrary_col_length
+        MediaColumn.SIZE -> R.string.medialibrary_col_size
+        MediaColumn.FPS -> R.string.medialibrary_col_fps
+        MediaColumn.CODEC -> R.string.medialibrary_col_codec
+        MediaColumn.AUDIO -> R.string.medialibrary_col_audio
+        MediaColumn.FORMAT -> R.string.medialibrary_col_format
+        MediaColumn.FILE -> R.string.medialibrary_col_file
+        MediaColumn.USED -> R.string.medialibrary_col_used
+    })
+    @Composable
+    fun head(c: MediaColumn, modifier: Modifier) {
+        val on = sort.column == c
+        Row(
+            modifier.clickable { haptics.tick(); onSort(if (on) sort.copy(ascending = !sort.ascending) else MediaSort(c, true)) }
+                .padding(horizontal = 6.dp, vertical = 8.dp).testTag("mediaCol:${c.name}"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label(c), color = if (on) K.Primary else K.OnSurfaceVar, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false))
+            if (on) Text(if (sort.ascending) " ↑" else " ↓", color = K.Primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+    val picture = stringResource(R.string.medialibrary_kind_picture)
+    val video = stringResource(R.string.medialibrary_kind_video)
+    val sound = stringResource(R.string.medialibrary_kind_audio)
+    androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp).testTag("mediaList")) {
+        stickyHeader {
+            Row(Modifier.fillMaxWidth().background(K.Surface), verticalAlignment = Alignment.CenterVertically) {
+                head(MediaColumn.NAME, Modifier.width(nameW))
+                Row(Modifier.weight(1f).horizontalScroll(side)) { for (c in cols) head(c, Modifier.width(c.width.dp)) }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(K.OutlineVar))
+        }
+        items(bins.size, key = { "b${bins[it].id}" }) { i ->
+            val b = bins[i]
+            val on = b.id in pickedBins
+            Row(
+                Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(10.dp)).background(if (on) K.Primary.copy(alpha = 0.18f) else Color.Transparent)
+                    .combinedClickable(onClick = { onBin(b) }, onLongClick = { onBinLong(b) }).testTag("binRow:${b.name}"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(Modifier.width(nameW).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(40.dp, 26.dp).clip(RoundedCornerShape(6.dp)).background(K.SurfaceHigh), contentAlignment = Alignment.Center) {
+                        androidx.compose.material3.Icon(Ic.Folder, null, tint = K.OnSurfaceVar, modifier = Modifier.size(16.dp))
+                    }
+                    Text(b.name, color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 8.dp))
+                }
+                val n = lib.bins.count { it.parent == b.id } + lib.media.count { it.bin == b.id }
+                Row(Modifier.weight(1f).horizontalScroll(side)) {
+                    Text(pluralStringResource(R.plurals.medialibrary_items, n, n), color = K.OnSurfaceVar, fontSize = 12.sp, maxLines = 1,
+                        modifier = Modifier.width(MediaColumn.KIND.width.dp + MediaColumn.LENGTH.width.dp).padding(horizontal = 6.dp))
+                }
+            }
+        }
+        items(media.size, key = { media[it].id }) { i ->
+            val m = media[i]
+            val on = m.id in picked
+            val used = lib.usage(m.id)
+            Row(
+                Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(10.dp)).background(if (on) K.Primary.copy(alpha = 0.18f) else Color.Transparent)
+                    .combinedClickable(onClick = { onMedia(m) }, onLongClick = { onMediaLong(m) }).testTag("mediaRow:${m.name}"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(Modifier.width(nameW).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(40.dp, 26.dp).clip(RoundedCornerShape(6.dp))) {
+                        if (m.panelKind == MediaKindFilter.AUDIO) Box(Modifier.fillMaxSize().background(K.SurfaceHigh), contentAlignment = Alignment.Center) {
+                            androidx.compose.material3.Icon(Ic.Note, null, tint = K.OnSurfaceVar, modifier = Modifier.size(15.dp))
+                        } else Thumb(lib.uriOf(m.id), Modifier.fillMaxSize())
+                    }
+                    Text(m.name, color = if (m.offline) K.Error else K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 8.dp))
+                }
+                Row(Modifier.weight(1f).horizontalScroll(side), verticalAlignment = Alignment.CenterVertically) {
+                    @Composable
+                    fun cell(c: MediaColumn, text: String, strong: Boolean = false) = Text(
+                        text, color = if (strong) K.Primary else K.OnSurfaceVar, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = if (strong) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.width(c.width.dp).padding(horizontal = 6.dp),
+                    )
+                    val isVideo = m.hasVideo && !m.still
+                    cell(MediaColumn.KIND, when (m.panelKind) { MediaKindFilter.IMAGES -> picture; MediaKindFilter.AUDIO -> sound; else -> video })
+                    cell(MediaColumn.LENGTH, if (m.still) "–" else durText(m.duration))
+                    cell(MediaColumn.SIZE, if (m.hasVideo && m.width > 0) "${m.width}×${m.height}" else "–")
+                    cell(MediaColumn.FPS, if (isVideo) fpsText(m.fps) else "–")
+                    cell(MediaColumn.CODEC, (if (m.hasVideo) m.codec else m.audioCodec)?.substringBefore(" (") ?: "–")
+                    cell(MediaColumn.AUDIO, if (m.hasAudio && m.sampleRate > 0) "${"%.1f".format(m.sampleRate / 1000.0)} kHz · ${m.channels} ch" else "–")
+                    cell(MediaColumn.FORMAT, m.container?.uppercase() ?: "–")
+                    cell(MediaColumn.FILE, fileSizeText(m.fileSize))
+                    cell(MediaColumn.USED, if (used > 0) pluralStringResource(R.plurals.medialibrary_used_clips, used, used) else "–", strong = used > 0)
+                }
+            }
+        }
+        item { Text(stringResource(R.string.medialibrary_footer_hint), color = K.Outline, fontSize = 11.sp, modifier = Modifier.padding(12.dp)) }
         item { Spacer(Modifier.height(60.dp)) }
     }
 }

@@ -123,10 +123,14 @@ object Thumbs {
     suspend fun load(context: Context, uri0: Uri, atSec: Double = 1.0): ImageBitmap? {
         // the proxy when there is one (1080p, dense keyframes) – much cheaper than the 4K original
         val uri = se.gendut.klipp.engine.Proxies.videoUri(uri0)
-        val key = "$uri0@${"%.1f".format(java.util.Locale.ROOT, atSec)}"
+        // (a picture is the same at every time: one entry)
+        val picture = se.gendut.klipp.engine.Stills.isStillFile(uri0)
+        val key = if (picture) "$uri0@still" else "$uri0@${"%.1f".format(java.util.Locale.ROOT, atSec)}"
         synchronized(cache) { cache[key] }?.let { return it }
         val img = withContext(worker) {
             synchronized(cache) { cache[key] }?.let { return@withContext it }
+            // a picture: the picture itself, small (the retriever reads only videos)
+            if (picture || se.gendut.klipp.engine.Stills.isImage(context, uri0)) return@withContext se.gendut.klipp.engine.Stills.thumbnail(context, uri0, 240)?.asImageBitmap()
             runCatching {
                 val r = retrievers.getOrPut(uri) {
                     // if setDataSource fails the retriever is released right away (otherwise it leaks)
@@ -605,9 +609,9 @@ private class OpenVideos : ActivityResultContracts.OpenMultipleDocuments() {
         }
 }
 
-// Video, and files the provider has no type for: that is how .CRAW comes (application/octet-stream) – "*/*" showed
-// every document, subtitles and packages among the videos
-fun videoRequest() = arrayOf("video/*", "application/octet-stream")
+// Video, pictures and sound, and files the provider has no type for: that is how .CRAW comes (application/octet-stream)
+// – "*/*" showed every document, subtitles and packages among the videos
+fun videoRequest() = arrayOf("video/*", "image/*", "audio/*", "application/octet-stream")
 
 // ------------------------------------------------------------------ source monitor
 
@@ -649,7 +653,8 @@ fun SourcePanel(
     LaunchedEffect(m) { state.sourceInText = false }
     var sentencesMarked by remember(m) { mutableStateOf<IntRange?>(null) }
 
-    LaunchedEffect(m) { state.playing = false; source.open(m.id, uri, pos) }
+    // (a picture has nothing to play: shown as an image, the player let go)
+    LaunchedEffect(m) { state.playing = false; if (m.still) source.close() else source.open(m.id, uri, pos) }
     LaunchedEffect(playing) {
         if (playing) {
             source.player.play()
@@ -681,13 +686,13 @@ fun SourcePanel(
             RoundIcon(Ic.Back, stringResource(R.string.realmode_close_source)) { playing = false; onClose() }
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.realmode_source_title, m.name), color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${m.width}×${m.height} · ${"%.2f".format(fps)} fps · ${durText(m.duration)}", color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1)
+                Text(if (m.still) "${m.width}×${m.height} · ${stringResource(R.string.realmode_source_picture)}" else "${m.width}×${m.height} · ${"%.2f".format(fps)} fps · ${durText(m.duration)}", color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1)
             }
             Text(
                 formatTc(pos.toFloat()), color = K.OnSurface, fontSize = 13.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(end = 4.dp)
             )
-            if (text != null) {
+            if (text != null && !m.still) {
                 val bg by androidx.compose.animation.animateColorAsState(if (textMode) K.Primary else Color.Transparent, label = "tx")
                 Box(
                     Modifier.padding(end = 6.dp).size(40.dp).clip(RoundedCornerShape(20.dp)).background(bg)
@@ -700,7 +705,7 @@ fun SourcePanel(
         // Image (or the clip as text)
         val area = Modifier.fillMaxWidth().then(if (fill) Modifier.weight(1f) else if (textMode) Modifier.height(300.dp) else Modifier.aspectRatio(16f / 9f))
         Box(area.background(Color.Black)) {
-            FitPlayerSurface(source.player, Modifier.fillMaxSize())
+            if (m.still) StillPreview(uri, Modifier.fillMaxSize()) else FitPlayerSurface(source.player, Modifier.fillMaxSize())
             if (textMode && text != null) SourceTextView(
                 m.id, m.duration, frame, text, pos, Modifier.fillMaxSize(),
                 selection = sentencesMarked, onSelect = { sentencesMarked = it },
@@ -708,8 +713,8 @@ fun SourcePanel(
                 onSeek = { playing = false; seek(it) },
             )
         }
-        // Scrub bar with in/out
-        ScrubBar(
+        // Scrub bar with in/out (not for a picture: it has no time – its clip gets the default length, then trimmed)
+        if (!m.still) ScrubBar(
             duration = m.duration, pos = pos, markIn = markIn, markOut = markOut,
             onScrub = { playing = false; seek(it) },
             onMoveIn = { markIn = it; sentencesMarked = null }, onMoveOut = { markOut = it; sentencesMarked = null },
@@ -717,7 +722,7 @@ fun SourcePanel(
         )
         val len = ((markOut ?: m.duration) - (markIn ?: 0.0)).coerceAtLeast(0.0) + if (markOut != null) frame else 0.0
         // Transport + insert/overwrite in one row
-        Row(
+        if (!m.still) Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(56.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -741,6 +746,18 @@ fun SourcePanel(
             EditButton(stringResource(R.string.realmode_overwrite), Ic.Overwrite, K.SurfaceHigh, K.OnSurface, RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = if (replace != null) 6.dp else 24.dp, bottomEnd = if (replace != null) 6.dp else 24.dp), Modifier.weight(1f), compact = connect != null) { doEdit(true) }
             if (replace != null) EditButton(stringResource(R.string.realmode_replace), Ic.Copy, K.SurfaceHigh, K.OnSurface, RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 24.dp, bottomEnd = 24.dp), Modifier.weight(1f).testTag("source:replace"), compact = true) { doEdit(false, replacing = true) }
         }
+    }
+}
+
+/** A picture in the source monitor: the whole picture, fitted. */
+@Composable
+private fun StillPreview(uri: Uri, modifier: Modifier) {
+    val ctx = LocalContext.current
+    val img by produceState<ImageBitmap?>(null, uri) {
+        value = withContext(kotlinx.coroutines.Dispatchers.IO) { se.gendut.klipp.engine.Stills.thumbnail(ctx, uri, 1600)?.asImageBitmap() }
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
     }
 }
 

@@ -63,45 +63,63 @@ import kotlinx.coroutines.withContext
  * RAW chip lists the .mcraw files of MotionCam's folder ([McrawPanel]), developed into log clips on import.
  */
 object VideoLibrary {
+    /** What the picker lists: the phone's videos, pictures or sound files (each with its own read permission). */
+    enum class Kind { VIDEO, IMAGES, AUDIO }
+
     data class Video(
         val uri: Uri, val name: String, val durationMs: Long, val width: Int, val height: Int,
         /** Newest first: when it was taken (ms), else when the file changed. */
         val time: Long, val folder: String,
+        val kind: Kind = Kind.VIDEO,
     )
 
-    /** The read permission(s) to ask for: videos (Android 13+), or storage before that. */
-    fun permissions(): Array<String> = when {
-        Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-        Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_VIDEO)
+    /** The read permission(s) to ask for: the kind's (Android 13+, with "select some" on 14+), or storage before that. */
+    fun permissions(kind: Kind = Kind.VIDEO): Array<String> = when {
+        Build.VERSION.SDK_INT >= 33 && kind == Kind.AUDIO -> arrayOf(Manifest.permission.READ_MEDIA_AUDIO)
+        Build.VERSION.SDK_INT >= 34 -> arrayOf(own(kind), Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        Build.VERSION.SDK_INT >= 33 -> arrayOf(own(kind))
         else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
 
-    /** Full access, or (Android 14+) access to the videos the user chose. */
-    fun hasAccess(c: Context): Boolean = permissions().any { ContextCompat.checkSelfPermission(c, it) == PackageManager.PERMISSION_GRANTED }
+    private fun own(kind: Kind) = when (kind) {
+        Kind.VIDEO -> Manifest.permission.READ_MEDIA_VIDEO
+        Kind.IMAGES -> Manifest.permission.READ_MEDIA_IMAGES
+        Kind.AUDIO -> Manifest.permission.READ_MEDIA_AUDIO
+    }
 
-    /** Android 14+ "select some": only the videos the user chose are visible (asking again lets them choose more). */
-    fun isPartial(c: Context): Boolean = Build.VERSION.SDK_INT >= 34 &&
-        ContextCompat.checkSelfPermission(c, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED &&
+    /** Full access, or (Android 14+) access to the files the user chose. */
+    fun hasAccess(c: Context, kind: Kind = Kind.VIDEO): Boolean = permissions(kind).any { ContextCompat.checkSelfPermission(c, it) == PackageManager.PERMISSION_GRANTED }
+
+    /** Android 14+ "select some": only the files the user chose are visible (asking again lets them choose more). */
+    fun isPartial(c: Context, kind: Kind = Kind.VIDEO): Boolean = Build.VERSION.SDK_INT >= 34 && kind != Kind.AUDIO &&
+        ContextCompat.checkSelfPermission(c, own(kind)) != PackageManager.PERMISSION_GRANTED &&
         ContextCompat.checkSelfPermission(c, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
 
-    fun query(c: Context): List<Video> {
+    fun query(c: Context, kind: Kind = Kind.VIDEO): List<Video> {
         val out = ArrayList<Video>()
+        val table = when (kind) {
+            Kind.VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            Kind.IMAGES -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            Kind.AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        }
+        // (the same columns in the three tables; a picture has no duration, a sound no size)
         val cols = arrayOf(
-            MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.DURATION,
-            MediaStore.Video.Media.WIDTH, MediaStore.Video.Media.HEIGHT, MediaStore.Video.Media.DATE_TAKEN,
-            MediaStore.Video.Media.DATE_MODIFIED, MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+            if (kind == Kind.IMAGES) MediaStore.MediaColumns._ID else MediaStore.MediaColumns.DURATION,
+            MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.DATE_TAKEN,
+            MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
         )
         runCatching {
-            c.contentResolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cols, null, null, null)?.use { k ->
+            c.contentResolver.query(table, cols, null, null, null)?.use { k ->
                 while (k.moveToNext()) {
                     val name = k.getString(1) ?: continue
                     // leftovers of unfinished recordings and hidden files
                     if (name.startsWith(".")) continue
                     val taken = k.getLong(5)
                     out += Video(
-                        android.content.ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, k.getLong(0)),
-                        name, k.getLong(2), k.getInt(3), k.getInt(4),
-                        if (taken > 0) taken else k.getLong(6) * 1000, k.getString(7) ?: "",
+                        android.content.ContentUris.withAppendedId(table, k.getLong(0)),
+                        name, if (kind == Kind.IMAGES) 0L else k.getLong(2), k.getInt(3), k.getInt(4),
+                        if (taken > 0) taken else k.getLong(6) * 1000, k.getString(7) ?: "", kind,
                     )
                 }
             }
@@ -117,29 +135,35 @@ private const val MCRAW_FOLDER = "\u0000mcraw"
 fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val haptics = rememberHaptics()
-    var access by remember { mutableStateOf(VideoLibrary.hasAccess(ctx)) }
-    var partial by remember { mutableStateOf(VideoLibrary.isPartial(ctx)) }
+    // videos, pictures or sound: each its own list and permission
+    var kind by remember { mutableStateOf(VideoLibrary.Kind.VIDEO) }
+    var access by remember { mutableStateOf(VideoLibrary.hasAccess(ctx, kind)) }
+    var partial by remember { mutableStateOf(VideoLibrary.isPartial(ctx, kind)) }
     var reload by remember { mutableIntStateOf(0) }
     // when the Allow access button asked (0 = the request on opening): an answer within a moment came without a dialog
     val tapped = remember { longArrayOf(0L) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        access = VideoLibrary.hasAccess(ctx); partial = VideoLibrary.isPartial(ctx); reload++
+        access = VideoLibrary.hasAccess(ctx, kind); partial = VideoLibrary.isPartial(ctx, kind); reload++
         // refused for good (or "Allow none" in the selection), the system no longer shows its dialog: the app's settings
         if (!access && tapped[0] > 0 && android.os.SystemClock.elapsedRealtime() - tapped[0] < 500) openAppSettings(ctx)
         tapped[0] = 0L
     }
     // asked once on opening; after a refusal the page offers it again (or the files app)
-    LaunchedEffect(Unit) { if (!access) ask.launch(VideoLibrary.permissions()) }
+    LaunchedEffect(kind) {
+        access = VideoLibrary.hasAccess(ctx, kind); partial = VideoLibrary.isPartial(ctx, kind)
+        if (!access) ask.launch(VideoLibrary.permissions(kind))
+    }
     // back from the phone's settings (where Allow access may send, and where the chosen videos can be changed): access
     // and the list are read anew – the page kept asking for access that had been given there
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
-        val a = VideoLibrary.hasAccess(ctx)
-        val p = VideoLibrary.isPartial(ctx)
+        val a = VideoLibrary.hasAccess(ctx, kind)
+        val p = VideoLibrary.isPartial(ctx, kind)
         if (a != access || p != partial || p) { access = a; partial = p; reload++ }
         onPauseOrDispose {}
     }
-    val videos by produceState<List<VideoLibrary.Video>?>(null, access, reload) {
-        value = if (access) withContext(Dispatchers.IO) { VideoLibrary.query(ctx) } else emptyList()
+    val videos by produceState<List<VideoLibrary.Video>?>(null, access, reload, kind) {
+        value = null
+        value = if (access) withContext(Dispatchers.IO) { VideoLibrary.query(ctx, kind) } else emptyList()
     }
     val all = stringResource(R.string.videopicker_all)
     var folder by remember { mutableStateOf<String?>(null) }
@@ -153,11 +177,17 @@ fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onC
             Text(stringResource(R.string.videopicker_title), color = K.OnSurface, fontSize = 28.sp, lineHeight = 36.sp, fontFamily = Type.Heavy, modifier = Modifier.weight(1f))
             PillButton(stringResource(R.string.videopicker_files_app), { onFilesApp() }, icon = Ic.Folder, filled = false, modifier = Modifier.padding(end = 8.dp).testTag("videoPicker:files"))
         }
+        // what to list: videos, pictures or sound (picked files of every kind stay picked across the tabs)
+        ToolTabs(listOf(
+            ToolTab(stringResource(R.string.videopicker_kind_video), Ic.Film, "videoPicker:kind:0"),
+            ToolTab(stringResource(R.string.videopicker_kind_images), Ic.Still, "videoPicker:kind:1"),
+            ToolTab(stringResource(R.string.videopicker_kind_audio), Ic.Note, "videoPicker:kind:2"),
+        ), kind.ordinal, { if (it != kind.ordinal) { haptics.tick(); kind = VideoLibrary.Kind.entries[it]; folder = null } }, Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp))
         // with "select some" (Android 14+) only the chosen videos are listed; asking again opens the system's
         // selection, where more can be chosen
         if (access && partial) Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.videopicker_partial), color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.weight(1f))
-            PillButton(stringResource(R.string.videopicker_choose), { ask.launch(VideoLibrary.permissions()) }, filled = false,
+            Text(stringResource(if (kind == VideoLibrary.Kind.IMAGES) R.string.videopicker_partial_images else R.string.videopicker_partial), color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            PillButton(stringResource(if (kind == VideoLibrary.Kind.IMAGES) R.string.videopicker_choose_images else R.string.videopicker_choose), { ask.launch(VideoLibrary.permissions(kind)) }, filled = false,
                 modifier = Modifier.padding(start = 8.dp).testTag("videoPicker:choose"))
         }
         val list = videos
@@ -167,7 +197,7 @@ fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onC
         if (list != null || !access) {
             LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { ToggleChip(all, folder == null, { folder = null }) }
-                item { ToggleChip(stringResource(R.string.mcraw_chip), folder == MCRAW_FOLDER, { folder = MCRAW_FOLDER }, Modifier.testTag("videoPicker:mcraw")) }
+                if (kind == VideoLibrary.Kind.VIDEO) item { ToggleChip(stringResource(R.string.mcraw_chip), folder == MCRAW_FOLDER, { folder = MCRAW_FOLDER }, Modifier.testTag("videoPicker:mcraw")) }
                 items(folders) { f -> ToggleChip(f, folder == f, { folder = f }) }
             }
             Spacer(Modifier.height(8.dp))
@@ -175,15 +205,25 @@ fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onC
         when {
             folder == MCRAW_FOLDER -> McrawPanel(picked) { u -> haptics.tick(); picked = if (u in picked) picked - u else picked + u }
             !access -> Column(Modifier.fillMaxWidth().weight(1f).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text(stringResource(R.string.videopicker_access), color = K.OnSurfaceVar, fontSize = 15.sp)
+                Text(stringResource(when (kind) {
+                    VideoLibrary.Kind.VIDEO -> R.string.videopicker_access
+                    VideoLibrary.Kind.IMAGES -> R.string.videopicker_access_images
+                    VideoLibrary.Kind.AUDIO -> R.string.videopicker_access_audio
+                }), color = K.OnSurfaceVar, fontSize = 15.sp)
                 PillButton(stringResource(R.string.videopicker_allow), {
                     // asks again; when the system answers at once without a dialog, the app's settings open (above)
-                    tapped[0] = android.os.SystemClock.elapsedRealtime(); ask.launch(VideoLibrary.permissions())
+                    tapped[0] = android.os.SystemClock.elapsedRealtime(); ask.launch(VideoLibrary.permissions(kind))
                 }, filled = true)
             }
             list == null -> Box(Modifier.fillMaxWidth().weight(1f))
             list.isEmpty() -> Box(Modifier.fillMaxWidth().weight(1f).padding(24.dp)) {
-                Text(stringResource(if (partial) R.string.videopicker_none_chosen else R.string.videopicker_none), color = K.OnSurfaceVar, fontSize = 15.sp)
+                Text(stringResource(when {
+                    partial && kind == VideoLibrary.Kind.IMAGES -> R.string.videopicker_none_chosen_images
+                    partial -> R.string.videopicker_none_chosen
+                    kind == VideoLibrary.Kind.IMAGES -> R.string.videopicker_none_images
+                    kind == VideoLibrary.Kind.AUDIO -> R.string.videopicker_none_audio
+                    else -> R.string.videopicker_none
+                }), color = K.OnSurfaceVar, fontSize = 15.sp)
             }
             else -> {
                 val shown = if (folder == null) list else list.filter { it.folder == folder }
@@ -219,8 +259,11 @@ private fun VideoCard(v: VideoLibrary.Video, order: Int, onClick: () -> Unit) {
             .clickable(onClick = onClick).testTag("video:${v.name}")
     ) {
         Box {
-            Thumb(v.uri, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-            Text(
+            // (a sound has no picture: a note instead)
+            if (v.kind == VideoLibrary.Kind.AUDIO) Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(K.SurfaceHighest), contentAlignment = Alignment.Center) {
+                androidx.compose.material3.Icon(Ic.Note, null, tint = K.OnSurfaceVar, modifier = Modifier.size(32.dp))
+            } else Thumb(v.uri, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+            if (v.kind != VideoLibrary.Kind.IMAGES) Text(
                 durText(v.durationMs / 1000.0), color = K.OnSurface, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(6.dp)).background(K.Bg.copy(alpha = 0.7f)).padding(horizontal = 6.dp, vertical = 2.dp),
             )

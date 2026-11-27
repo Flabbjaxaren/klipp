@@ -172,7 +172,8 @@ object Proxies {
      * ([heavy]: APV/ProRes, no hardware decoder, very high bitrate) at any resolution.
      */
     fun needs(m: MediaInfo, hdr: Boolean = false, heavy: Boolean = false, short: Int = SHORT_SIDE): Boolean {
-        if (!m.hasVideo) return false
+        // (a picture has no proxy: it is a file of Klipp's own at most 4096 px – see Stills)
+        if (!m.hasVideo || m.still) return false
         if (heavy) return true
         if (m.width <= 0 || m.height <= 0) return false
         val s = minOf(m.width, m.height)
@@ -192,7 +193,7 @@ object Proxies {
     fun ensure(context: Context, media: List<Pair<Uri, MediaInfo>>) {
         init(context)
         lastMedia = media
-        val todo = media.filter { (u, m) -> val k = key(u); !progress.containsKey(k) && k !in failed && k !in checked && m.hasVideo }
+        val todo = media.filter { (u, m) -> val k = key(u); !progress.containsKey(k) && k !in failed && k !in checked && m.hasVideo && !m.still }
         if (todo.isEmpty()) return
         // marked right away: every edit calls ensure – otherwise the same files were probed over and over
         todo.forEach { (u, _) -> checked += key(u) }
