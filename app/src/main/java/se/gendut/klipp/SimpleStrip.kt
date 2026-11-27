@@ -664,6 +664,10 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             var scrubX by remember { mutableStateOf<Float?>(null) }
             // (the scrubbed playhead's own place before the detents, s)
             val scrubRaw = remember { floatArrayOf(0f) }
+            // (which way the finger last moved: +1 right, −1 left – the edge carries only a finger going into it or resting
+            // there, not one on its way out: dragged back from the right edge the carry pushed the playhead forward while
+            // the finger pulled it back, and at a cut the picture flickered between the clips on both sides)
+            val scrubDir = remember { floatArrayOf(0f) }
             fun keepInView(moved: Float) {
                 val margin = with(density) { 40.dp.toPx() }
                 val x = sidePx + state.playhead * pps - scrollPx()
@@ -685,7 +689,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                         fx > viewPx - edge -> ((fx - (viewPx - edge)) / edge).coerceIn(0f, 1f)
                         fx < edge -> -((edge - fx) / edge).coerceIn(0f, 1f)
                         else -> 0f
-                    }
+                    }.let { d -> if (d * scrubDir[0] < 0f) 0f else d }
                     val ease = (heldFrames / 20f).coerceAtMost(1f)
                     val step = most * kotlin.math.sign(depth) * depth * depth * ease
                     val next = (scrubRaw[0] + step / pps).coerceIn(0f, total)
@@ -793,6 +797,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                                     val lineX = sidePx + state.playhead * pps - scrollPx()
                                     scrubRaw[0] = if (lineX < 0f || lineX > viewPx) ((scrollPx() + lastX - sidePx) / pps).coerceIn(0f, total) else state.playhead
                                     fun to(x: Float) {
+                                        if (kotlin.math.abs(x - lastX) > 0.5f) scrubDir[0] = kotlin.math.sign(x - lastX)
                                         scrubRaw[0] = (scrubRaw[0] + (x - lastX) / pps).coerceIn(0f, total); lastX = x
                                         scrubX = x
                                         keepInView(scrubTo(scrubRaw[0], within))

@@ -586,6 +586,43 @@ class SimpleStripTest {
         rule.waitForIdle()
     }
 
+    /**
+     * A finger in the edge but moving out of it (dragged back from the right edge): no carry the other way – the edge
+     * pushed the playhead forward between the finger's moves while the finger pulled it back, and at a cut the picture
+     * flickered between the clips on both sides (measured on the vivo).
+     */
+    @Test fun aFingerLeavingTheEdgeIsNotCarriedTheOtherWay() {
+        val st = simple()
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        val ruler = rule.onNodeWithTag("simpleStrip:ruler").fetchSemanticsNode().boundsInRoot
+        val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        val y = ruler.center.y
+        // dragged into the right edge and held a moment (carried on, as it should), then slowly back to the left while
+        // still inside the edge – with pauses between the moves
+        val x0 = root.width - 8f
+        // (the clock by hand: the carry runs every frame, and an idle wait would let it run to the film's end)
+        rule.mainClock.autoAdvance = false
+        rule.onRoot().performTouchInput {
+            down(Offset(x0 - 150f, y))
+            repeat(10) { advanceEventTime(16); moveTo(Offset(x0 - 150f + 15f * (it + 1), y)) }
+        }
+        rule.mainClock.advanceTimeBy(100)
+        rule.waitForIdle()
+        val seen = mutableListOf(st.playhead)
+        repeat(6) { i ->
+            rule.onRoot().performTouchInput { advanceEventTime(16); moveTo(Offset(x0 - 3f * (i + 1), y)) }
+            rule.mainClock.advanceTimeBy(120)
+            rule.waitForIdle()
+            seen += st.playhead
+        }
+        rule.onRoot().performTouchInput { up() }
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        assertTrue("well before the film's end: $seen", seen[0] < 29f)
+        for (k in 1 until seen.size) assertTrue("never carried forward while the finger goes back: $seen", seen[k] <= seen[k - 1] + 1e-4f)
+    }
+
     /** With the centred line the strip's drag snaps too: drawn to the cut at 8 s while the finger is down, on it when let go. */
     @Test fun theCentredStripSnapsToACutWhileDragged() {
         val st = simple().apply { centerPlayhead = true }
