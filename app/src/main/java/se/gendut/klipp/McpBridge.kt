@@ -422,7 +422,7 @@ object McpBridge {
                         finally { if (count) se.gendut.klipp.engine.PassTimes.enabled = was }
                     val ms = android.os.SystemClock.elapsedRealtime() - t0
                     val passes = if (count) " passes ${se.gendut.klipp.engine.PassTimes.counts().toSortedMap()}" else ""
-                    texts(r.fold({ "rendered ${out.path} (${out.length()} bytes) in $ms ms$passes" }, { "failed: ${it.message}" }))
+                    texts(r.fold({ "rendered ${out.path} (${out.length()} bytes) in $ms ms$passes" }, { "failed: ${it.message}" + generateSequence(it.cause) { c -> c.cause }.take(6).joinToString("") { c -> "\n  caused by ${c.javaClass.name}: ${c.message}\n    at " + c.stackTrace.take(6).joinToString("\n    at ") } }))
                 }
                 else -> error("op is live, resume, chunks, copy or render")
             }

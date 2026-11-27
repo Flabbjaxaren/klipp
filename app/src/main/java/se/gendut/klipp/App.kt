@@ -683,6 +683,7 @@ private fun KlippAppContent(
                 r.onFailure { e ->
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     se.gendut.klipp.CrashReport.note("pre-render: ${e.message}")
+                    android.util.Log.w("Klipp", "pre-render failed", e)
                     se.gendut.klipp.engine.RenderCache.renderAll = false
                     se.gendut.klipp.engine.RenderCache.renderRange = null
                     toaster.show(Str.t(R.string.app_render_failed, e.message ?: e.javaClass.simpleName))
