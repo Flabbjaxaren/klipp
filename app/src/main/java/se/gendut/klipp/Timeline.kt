@@ -1340,9 +1340,11 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                 lassoPts = box
                                 val drawnBox = abs(q.x - o.x) > 2f && abs(q.y - o.y) > 2f
                                 val hits = if (drawnBox) TimelineTools.lassoHits(box, rects) else emptySet()
+                                // (a transition is narrow: a box that comes within a finger's breadth of it catches it)
+                                val reach = 8.dp.toPx()
                                 transHits = if (drawnBox && state.magnetic) TimelineTools.lassoHits(box, state.transitions.filter { it.anchor == 0 && it.end > it.start }.associate { tr ->
                                     val ty = yOf(tr.track.toFloat())
-                                    tr.id to androidx.compose.ui.geometry.Rect(tr.start * pps, ty, tr.end * pps, ty + hOf(tr.track.toFloat()))
+                                    tr.id to androidx.compose.ui.geometry.Rect(tr.start * pps - reach, ty, tr.end * pps + reach, ty + hOf(tr.track.toFloat()))
                                 }) else emptySet()
                                 // captions: the box (in screen height) reaches into the lane and covers part of the block
                                 val sy0 = min(o.y, q.y) + rulerPx - scrollY
@@ -2226,7 +2228,10 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     if (tr.anchor == 0) {
                         drawRoundRect(K.Surface.copy(alpha = 0.8f), Offset(x0, top), Size(x1 - x0, h), CornerRadius(6.dp.toPx()))
                         drawPath(shape, K.Mark.copy(alpha = if (sel) 0.75f else 0.55f))
-                        drawRoundRect(K.Mark, Offset(x0, top), Size(x1 - x0, h), CornerRadius(6.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke((if (sel) 2.5f else 1.5f).dp.toPx()))
+                        // (selected with the clips – it goes with them: framed as they are)
+                        val withClips = tr.id in carried
+                        drawRoundRect(if (withClips) K.Primary else K.Mark, Offset(x0, top), Size(x1 - x0, h), CornerRadius(6.dp.toPx()),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke((if (withClips) 3f else if (sel) 2.5f else 1.5f).dp.toPx()))
                     } else {
                         // a fade lies on its clip: the part of the picture that is not there yet (or no longer) is darkened
                         // and a line follows the picture's strength – the clip under it stays in sight. Selected (or being
