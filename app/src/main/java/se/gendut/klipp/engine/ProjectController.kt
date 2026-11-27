@@ -1229,15 +1229,31 @@ class ProjectController(
         if (p.captionsRemoved.isNotEmpty()) engine.tryExec("captions.delete", JSONObject().put("captions", JSONArray(p.captionsRemoved.toList())))
             .onFailure { se.gendut.klipp.CrashReport.note("magnetic: captions not deleted: ${it.message}") }
         if (p.captionShift.isEmpty()) return
-        val starts = engine.snapshot().sequence?.let { q -> (q.captions + q.hiddenCaptions).associate { it.id to it.start } }.orEmpty()
-        val groups = p.captionShift.entries.filter { it.key in starts }.groupBy { frames(it.value) }.filterKeys { it != 0L }
-        // those going back first, from the earliest; then those going on, from the latest (none lands on one still to go)
-        val order = groups.entries.sortedWith(compareBy({ if (it.key < 0) 0 else 1 }, { g ->
-            if (g.key < 0) g.value.minOf { starts.getValue(it.key) } else -g.value.maxOf { starts.getValue(it.key) }
-        }))
-        for ((f, list) in order) {
-            engine.tryExec("captions.move", JSONObject().put("captions", JSONArray(list.map { it.key })).put("deltaFrames", f))
-                .onFailure { se.gendut.klipp.CrashReport.note("magnetic: captions not moved: ${it.message}") }
+        val q = engine.snapshot().sequence ?: return
+        val fps = snapshot.fps.takeIf { it > 0.0 } ?: return
+        val caps = (q.captions + q.hiddenCaptions).associateBy { it.id }
+        val moves = p.captionShift.entries.mapNotNull { (id, d) -> caps[id]?.let { c -> Triple(c, frames(d), Math.round(c.start * fps)) } }.filter { it.second != 0L }
+        if (moves.isEmpty()) return
+        // Each caption to its place by its times: the engine's move stops a caption at its neighbour on the track, so
+        // captions changing order (one going on past another going back – a clip moved back before the clips after a
+        // freeze frame) stayed where they were. First all of them out of the way, past the film's end and every
+        // caption, then each to its place: none meets one still to go.
+        val park = Math.round((maxOf(q.duration, (q.captions + q.hiddenCaptions).maxOfOrNull { it.end } ?: 0.0) + 100.0) * fps)
+        val lens = moves.associate { (c, _, f0) -> c.id to (Math.round(c.end * fps) - f0).coerceAtLeast(1L) }
+        var at = park
+        for ((c, _, _) in moves) {
+            engine.tryExec("captions.setTimes", JSONObject().put("caption", c.id).put("startFrame", at).put("endFrame", at + lens.getValue(c.id)))
+                .onFailure { se.gendut.klipp.CrashReport.note("magnetic: caption ${c.id} not set aside: ${it.message}") }
+            at += lens.getValue(c.id) + fps.toLong()
+        }
+        for ((c, f, f0) in moves) {
+            val to = (f0 + f).coerceAtLeast(0L)
+            engine.tryExec("captions.setTimes", JSONObject().put("caption", c.id).put("startFrame", to).put("endFrame", to + lens.getValue(c.id)))
+                .onFailure {
+                    se.gendut.klipp.CrashReport.note("magnetic: caption ${c.id} not moved: ${it.message}")
+                    // (back where it was rather than left past the end)
+                    engine.tryExec("captions.setTimes", JSONObject().put("caption", c.id).put("startFrame", f0).put("endFrame", f0 + lens.getValue(c.id)))
+                }
         }
     }
 

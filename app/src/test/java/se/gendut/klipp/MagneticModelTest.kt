@@ -598,6 +598,25 @@ class MagneticModelTest {
         assertFalse(500L in r.captionShift)
     }
 
+    /**
+     * The vivo's real-material timeline: a clip moved back to just before a freeze frame – the captions over the clip
+     * after the freeze go on with it, as its connected clip does.
+     */
+    @Test fun captionsOverTheClipsThatMoveOnGoWithThem() {
+        val t = MagTimeline(
+            listOf(
+                v(17, 0f, 4f), v(20, 4f, 4f), v(23, 8f, 5f), v(26, 13f, 4f), v(29, 17f, 1f), v(61, 18f, 1f), v(62, 19f, 3f),
+                v(32, 22f, 4f), v(35, 26f, 8f), v(38, 34f, 4f), v(55, 20f, 2f, level = 1),
+            ),
+            listOf(20L to 23L, 26L to 29L),
+            captions = listOf(MCaption(78, 19f, 19.72f), MCaption(69, 20.48f, 22.96f), MCaption(79, 23.6f, 24.4f), MCaption(70, 27f, 29.48f)),
+        )
+        val p = t.move(32, 18.4f, 0)!!
+        near(18f, p.start(32)); near(23f, p.start(62)); near(24f, p.start(55))
+        near(4f, p.captionShift[78L] ?: 0f, "78"); near(4f, p.captionShift[69L] ?: 0f, "69"); near(-4f, p.captionShift[79L] ?: 0f, "79")
+        assertFalse(70L in p.captionShift)
+    }
+
     @Test fun captionsDoNotTakeTracksOrConnections() {
         val t = captioned()
         assertTrue(t.connections().none { it.clip in setOf(500L, 501L, 502L) })
