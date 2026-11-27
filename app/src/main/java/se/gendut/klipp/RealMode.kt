@@ -441,7 +441,10 @@ fun PlaybackSync(controller: ProjectController, playback: ProgramPlayback, state
                 val p = playback.player
                 val pos = playback.positionSec
                 playback.hint(pos)
-                if (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_ENDED) { state.playhead = pos.toFloat(); loopHead[0] = state.playhead }
+                // (never past the film's end: played to the end the player's position ran on a little (a sound or an
+                // upper layer's hidden tail is longer) – the playhead stood after the end and the picture went black)
+                val end = controller.snapshot.sequence?.duration?.takeIf { it > 0.0 }
+                if (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_ENDED) { state.playhead = (if (end != null) minOf(pos, end) else pos).toFloat(); loopHead[0] = state.playhead }
                 when {
                     p.playbackState == Player.STATE_ENDED -> state.playing = false
                     // the player paused itself (e.g. headphones unplugged) – not while its start waits for the first frame
@@ -468,7 +471,8 @@ fun PlaybackSync(controller: ProjectController, playback: ProgramPlayback, state
                 // than the playhead, so an edit after a pause landed elsewhere than what was seen). The playhead goes to the
                 // nearest frame and the paused player is sought there – a paused seek shows exactly that frame
                 val fps = controller.snapshot.fps.takeIf { it > 0.0 } ?: 25.0
-                val snapped = playheadSec((Math.round(playback.positionSec * fps) / fps).toFloat(), fps)
+                val end = controller.snapshot.sequence?.duration?.takeIf { it > 0.0 } ?: Double.MAX_VALUE
+                val snapped = playheadSec((Math.round(minOf(playback.positionSec, end) * fps) / fps).toFloat(), fps)
                 pauseSnap = snapped.toFloat()
                 state.playhead = snapped.toFloat()
                 playback.seek(snapped)
