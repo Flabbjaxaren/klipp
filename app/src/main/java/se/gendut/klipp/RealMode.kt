@@ -187,6 +187,12 @@ fun Modifier.redrawOnResize(playback: ProgramPlayback, state: EditorState): Modi
         if (!state.playing) playback.redraw()
         kotlinx.coroutines.delay(350)
         if (!state.playing) playback.redraw()
+        // a paused pick under way (a project just opened, its frame being chosen): the frame it ends with can still be
+        // drawn for the old size – once it is done, a frame is drawn again (on the vivo the picture stayed a narrow strip
+        // of the old monitor's shape after a portrait project, until the playhead moved)
+        kotlinx.coroutines.withTimeoutOrNull(4000) { snapshotFlow { playback.picking }.first { !it } }
+        kotlinx.coroutines.delay(250)
+        if (!state.playing) playback.redraw()
     }
     return this.then(Modifier.onSizeChanged { size = it })
 }
