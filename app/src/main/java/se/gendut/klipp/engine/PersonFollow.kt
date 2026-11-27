@@ -22,15 +22,17 @@ data class PersonBox(val l: Float, val t: Float, val r: Float, val b: Float, val
 
     /**
      * Where a frame that follows the person aims: the middle of the box sideways, and the upper body – a third down
-     * from its top – so the head has room above it and the frame doesn't sit on the legs (the box's own middle is the
-     * hips of someone standing).
+     * from its top, but never more than [AIM_DOWN_MOST] of the picture below it – so the head stays in the frame (the
+     * box's own middle is the hips of someone standing). Without the limit a tall box – someone close, or standing in
+     * a portrait clip framed for a landscape film – put the frame on the chest and cut the face off at its top (on
+     * the vivo only the chin showed).
      */
     val aimX: Float get() = cx
-    val aimY: Float get() = t + h * AIM_DOWN
+    val aimY: Float get() = t + minOf(h * AIM_DOWN, AIM_DOWN_MOST)
 
     fun contains(x: Float, y: Float) = x in l..r && y in t..b
 
-    companion object { const val AIM_DOWN = 0.3f }
+    companion object { const val AIM_DOWN = 0.3f; const val AIM_DOWN_MOST = 0.12f }
 }
 
 /**

@@ -60,11 +60,15 @@ class PersonFollowTest {
     }
 
     @Test fun theFrameAimsAtTheUpperBody() {
-        val b = PersonBox(0.4f, 0.2f, 0.6f, 1.0f)
+        val b = PersonBox(0.4f, 0.5f, 0.6f, 0.9f)
         assertEquals(0.5f, b.aimX, 1e-6f)
         // a third down from the top of the box: above its middle (the hips), below the head
-        assertEquals(0.44f, b.aimY, 1e-6f)
-        assertEquals(listOf(Triple(1.0, 0.5f, 0.44f)), PersonFollow.centers(listOf(1.0 to b)))
+        assertEquals(0.62f, b.aimY, 1e-6f)
+        assertEquals(listOf(Triple(1.0, 0.5f, 0.62f)), PersonFollow.centers(listOf(1.0 to b)))
+        // a tall box (someone close, or standing in a portrait clip): at most 0.12 below its top – the face stays in a
+        // frame a third of the picture high
+        assertEquals(0.12f, PersonBox(0.04f, 0.0f, 0.99f, 0.97f).aimY, 1e-6f)
+        assertEquals(0.32f, PersonBox(0.4f, 0.2f, 0.6f, 1.0f).aimY, 1e-6f)
     }
 
     @Test fun theBoxBetweenTwoAnalysedFramesIsInBetween() {
