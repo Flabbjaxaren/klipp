@@ -738,7 +738,7 @@ fun SourcePanel(
             // the magnetic timeline: connect above the storyline first (as its edits go: connect, insert, overwrite)
             if (connect != null) EditButton(stringResource(R.string.magnetic_connect), Ic.LiftUp, K.SurfaceHighest, K.OnSurface, RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 6.dp, bottomEnd = 6.dp), Modifier.weight(1f).testTag("source:connect"), compact = true) { doEdit(false, connecting = true) }
             EditButton(stringResource(R.string.realmode_insert), Ic.Split, K.SurfaceHighest, K.OnSurface, RoundedCornerShape(topStart = if (connect != null) 6.dp else 24.dp, bottomStart = if (connect != null) 6.dp else 24.dp, topEnd = 6.dp, bottomEnd = 6.dp), Modifier.weight(1f), compact = connect != null) { doEdit(false) }
-            EditButton(stringResource(R.string.realmode_overwrite), Ic.Edit, K.SurfaceHigh, K.OnSurface, RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = if (replace != null) 6.dp else 24.dp, bottomEnd = if (replace != null) 6.dp else 24.dp), Modifier.weight(1f), compact = connect != null) { doEdit(true) }
+            EditButton(stringResource(R.string.realmode_overwrite), Ic.Overwrite, K.SurfaceHigh, K.OnSurface, RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = if (replace != null) 6.dp else 24.dp, bottomEnd = if (replace != null) 6.dp else 24.dp), Modifier.weight(1f), compact = connect != null) { doEdit(true) }
             if (replace != null) EditButton(stringResource(R.string.realmode_replace), Ic.Copy, K.SurfaceHigh, K.OnSurface, RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 24.dp, bottomEnd = 24.dp), Modifier.weight(1f).testTag("source:replace"), compact = true) { doEdit(false, replacing = true) }
         }
     }

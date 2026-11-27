@@ -67,7 +67,10 @@ object Ic {
     val Razor = shifted("razor", 0.5f, 0f, "M6 3a3 3 0 1 0 0.01 0", "M6 15a3 3 0 1 0 0.01 0", "M8.5 7.5L20 18", "M8.5 16.5L20 6")
     val Plus = stroke("plus", "M12 5v14", "M5 12h14")
     val Media = stroke("media", "M6 5h12a3 3 0 013 3v8a3 3 0 01-3 3H6a3 3 0 01-3-3V8a3 3 0 013-3z", "M3 9h18")
-    val Edit = stroke("edit", "M4 7h16", "M4 12h16", "M4 17h16")
+    /** Overwrite (the source monitor's edit buttons): the lines the edit page had. */
+    val Overwrite = stroke("overwrite", "M4 7h16", "M4 12h16", "M4 17h16")
+    /** The edit page: clips on two tracks of a timeline (three lines read as a menu). */
+    val Edit = stroke("edit", "M4.5 5H10.5A1.5 1.5 0 0 1 12 6.5V8.5A1.5 1.5 0 0 1 10.5 10H4.5A1.5 1.5 0 0 1 3 8.5V6.5A1.5 1.5 0 0 1 4.5 5Z", "M16.5 5H19.5A1.5 1.5 0 0 1 21 6.5V8.5A1.5 1.5 0 0 1 19.5 10H16.5A1.5 1.5 0 0 1 15 8.5V6.5A1.5 1.5 0 0 1 16.5 5Z", "M8.5 14H15.5A1.5 1.5 0 0 1 17 15.5V17.5A1.5 1.5 0 0 1 15.5 19H8.5A1.5 1.5 0 0 1 7 17.5V15.5A1.5 1.5 0 0 1 8.5 14Z")
     /** A pencil: writing by hand. */
     val Pencil = stroke("pencil", "M4 20l1-5L16 4l4 4L9 19z", "M13.5 6.5l4 4")
     val Color_ = stroke("color", "M12 3a9 9 0 1 0 0.01 0", "M12 3v18")

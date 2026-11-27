@@ -72,7 +72,7 @@ internal fun CaptionDock(state: EditorState) {
                 val id = c?.id ?: return@DockItem
                 state.selectedCaption = null; state.props?.deleteCaption(id)
             },
-            DockItem(Ic.Edit, stringResource(R.string.captionui_edit), "cap:Redigera") {
+            DockItem(Ic.Pencil, stringResource(R.string.captionui_edit), "cap:Redigera") {
                 // the picture shows what is typed: the playhead into the caption when it stands outside it
                 state.captions.firstOrNull { it.id == state.selectedCaption }?.let { c ->
                     if (state.playhead < c.start || state.playhead >= c.end) { state.playing = false; state.playhead = c.start }
