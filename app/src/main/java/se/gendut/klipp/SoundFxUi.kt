@@ -77,14 +77,14 @@ fun SoundFxSheet(
             // (Done closes it: a docked sheet isn't swiped away)
             SheetHeader(title ?: stringResource(R.string.sfx_title)) { close() }
             if (tab < 1) Text(stringResource(R.string.sfx_license_note), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+            // (the phone's own music and sound files are imported in Media, with the videos and pictures)
+            if (tab < 1) Text(stringResource(R.string.sfx_own_files_in_media), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("sfx:ownFiles"))
             val tabs = listOf(ToolTab(stringResource(R.string.sfx_tab_packs), Ic.Note, "sfxTab:0")) +
-                (if (speech) listOf(ToolTab(stringResource(R.string.sfx_tab_speech), Ic.Mic, "sfxTab:1")) else emptyList()) +
-                ToolTab(stringResource(R.string.sfx_tab_files), Ic.Folder, "sfxTab:${if (speech) 2 else 1}")
-            ToolTabs(tabs, tab, { tab = it; preview.stop() }, Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                (if (speech) listOf(ToolTab(stringResource(R.string.sfx_tab_speech), Ic.Mic, "sfxTab:1")) else emptyList())
+            if (tabs.size > 1) ToolTabs(tabs, tab, { tab = it; preview.stop() }, Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             Column(Modifier.fillMaxWidth().weight(1f)) {
                 when (tab) {
                     0 -> PacksTab(preview, onAdd)
-                    tabs.lastIndex -> FilesTab(onAdd)
                     else -> TextToSpeechCard(onAdd)
                 }
             }
@@ -93,29 +93,6 @@ fun SoundFxSheet(
         MessageHost(Modifier.align(Alignment.TopCenter).padding(top = 6.dp))
         }
     }
-}
-
-/** The phone's own music and sounds: a file is copied into the app (the project keeps working if it is moved) and added. */
-@Composable
-private fun FilesTab(onAdd: (File, String, Double) -> Unit) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        busy = true; error = null
-        scope.launch {
-            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { SoundFx.copyAudio(ctx, uri) } }
-            busy = false
-            r.onSuccess { (file, name, secs) -> onAdd(file, name, secs) }
-                .onFailure { error = Str.t(R.string.sfx_file_failed) }
-        }
-    }
-    Text(stringResource(R.string.sfx_files_hint), color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-    error?.let { Text(it, color = K.Error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("sfx:fileError")) }
-    PillButton(stringResource(if (busy) R.string.sfx_file_busy else R.string.sfx_file_choose), { if (!busy) picker.launch(arrayOf("audio/*")) },
-        Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("sfx:file"))
 }
 
 /** Plays one sound at a time (a file or a URL). */

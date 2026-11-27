@@ -195,15 +195,13 @@ class DesignRowsTest {
         }
     }
 
-    /** The sound sheet has a fourth tab for the phone's own audio files (narrow phone: all four tabs fit). */
+    /** The sound sheet sends the phone's own audio files to Media (they are imported there, with the videos and pictures). */
     @Config(qualifiers = "sv-w360dp-h792dp-xxhdpi")
-    @Test fun theSoundSheetTakesThePhonesOwnAudioFiles() {
+    @Test fun theSoundSheetSendsThePhonesOwnAudioFilesToMedia() {
         rule.setContent { KlippTheme { SoundFxSheet(onDismiss = {}, speech = true) { _, _, _ -> } } }
         rule.waitForIdle()
         rule.onNodeWithText(t(R.string.sfx_tab_speech)).assertIsDisplayed()
-        rule.onNodeWithText(t(R.string.sfx_tab_files)).assertIsDisplayed().performClick()
-        rule.waitForIdle()
-        rule.onNodeWithTag("sfx:file").assertIsDisplayed()
+        rule.onNodeWithTag("sfx:ownFiles").assertIsDisplayed()
         rule.onRoot().captureRoboImage("build/shots/66_ljud_filer.png")
     }
 }

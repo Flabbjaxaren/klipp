@@ -4,11 +4,6 @@
     <string name="sfx_license_note">Alla ljud är CC0 – fria att använda i vilken film som helst, utan namnangivelse.</string>
     <string name="sfx_tab_packs">Paket</string>
     <string name="sfx_tab_speech">Text till tal</string>
-    <string name="sfx_tab_files">Filer</string>
-    <string name="sfx_files_hint">Musik eller ett ljud från telefonen. Det kopieras in i Klipp och läggs vid spelhuvudet.</string>
-    <string name="sfx_file_choose">Välj en ljudfil</string>
-    <string name="sfx_file_busy">Kopierar…</string>
-    <string name="sfx_file_failed">Filen gick inte att läsa som ljud</string>
     <string name="sfx_size_mb">%1$.1f MB</string>
     <string name="sfx_download">Installera</string>
     <string name="sfx_download_failed">Det gick inte att installera paketet: %1$s</string>
@@ -32,4 +27,5 @@
     <string name="sfx_freesound_earlier">%1$d ljud hämtade tidigare · CC0 · sökningen finns inte längre i Klipp</string>
     <string name="sfx_pack_unavailable">Finns inte i appen</string>
     <string name="sfx_packs_moving">Vissa paket finns inte i den här versionen av appen. Ljud du redan har finns kvar, och dina projekt fortsätter att använda dem.</string>
+    <string name="sfx_own_files_in_media">Egen musik och egna ljudfiler importerar du under Media.</string>
 </resources>
