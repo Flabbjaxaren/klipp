@@ -104,7 +104,13 @@ object PersonFollow {
         return PersonBox(mix(a.l, b.l), mix(a.t, b.t), mix(a.r, b.r), mix(a.b, b.b), mix(a.score, b.score))
     }
 
-    /** The persons of a frame worth showing: sure enough, not tiny, the most certain first, at most [most]. */
+    /**
+     * The persons of a frame worth showing to choose from: sure enough ([SHOWN_SCORE] – a blurred room with no one in it
+     * came out as a "person" filling the frame at 0.48, real persons at 0.84–0.89 on the vivo; following one through
+     * the clip still takes the detector's lower scores), not tiny, the most certain first, at most [most].
+     */
     fun shown(boxes: List<PersonBox>, most: Int = 6): List<PersonBox> =
-        boxes.filter { it.h >= 0.08f && it.w >= 0.02f }.sortedByDescending { it.score }.take(most).sortedBy { it.cx }
+        boxes.filter { it.score >= SHOWN_SCORE && it.h >= 0.08f && it.w >= 0.02f }.sortedByDescending { it.score }.take(most).sortedBy { it.cx }
+
+    const val SHOWN_SCORE = 0.55f
 }

@@ -79,9 +79,14 @@ class PersonFollowTest {
 
     @Test fun thePersonsShownAreTheSureOnesLeftToRight() {
         val tiny = PersonBox(0.1f, 0.1f, 0.12f, 0.14f, 0.9f)
-        val shown = PersonFollow.shown(listOf(box(0.8f).copy(score = 0.5f), tiny, box(0.2f).copy(score = 0.9f)))
+        val shown = PersonFollow.shown(listOf(box(0.8f).copy(score = 0.6f), tiny, box(0.2f).copy(score = 0.9f)))
         assertEquals(2, shown.size)
         assertEquals(0.2f, shown[0].cx, 1e-4f)
         assertEquals(0.8f, shown[1].cx, 1e-4f)
+        // not sure enough to offer: the "person" a blurred empty room gave on the vivo (0.48, filling the frame)
+        val room = PersonBox(0.0f, 0.0f, 0.97f, 0.85f, 0.48f)
+        val sure = PersonFollow.shown(listOf(room, box(0.2f).copy(score = 0.84f)))
+        assertEquals(1, sure.size)
+        assertEquals(0.2f, sure[0].cx, 1e-4f)
     }
 }
