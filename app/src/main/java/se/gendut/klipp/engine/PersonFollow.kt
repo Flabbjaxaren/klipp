@@ -107,12 +107,16 @@ object PersonFollow {
     }
 
     /**
-     * The persons of a frame worth showing to choose from: sure enough ([SHOWN_SCORE] – a blurred room with no one in it
-     * came out as a "person" filling the frame at 0.48, real persons at 0.84–0.89 on the vivo; following one through
-     * the clip still takes the detector's lower scores), not tiny, the most certain first, at most [most].
+     * The persons of a frame worth showing to choose from: sure enough ([SHOWN_SCORE]; a box filling most of the frame
+     * [WHOLE_SCORE] – a blurred room with no one in it came out as a "person" filling the frame at 0.48 on the vivo,
+     * while a real person filling it scored 0.89 and one seated in profile against the light less than 0.55), not tiny,
+     * the most certain first, at most [most]. Following one through the clip still takes the detector's lower scores.
      */
     fun shown(boxes: List<PersonBox>, most: Int = 6): List<PersonBox> =
-        boxes.filter { it.score >= SHOWN_SCORE && it.h >= 0.08f && it.w >= 0.02f }.sortedByDescending { it.score }.take(most).sortedBy { it.cx }
+        boxes.filter { it.score >= (if (it.w * it.h >= WHOLE_AREA) WHOLE_SCORE else SHOWN_SCORE) && it.h >= 0.08f && it.w >= 0.02f }
+            .sortedByDescending { it.score }.take(most).sortedBy { it.cx }
 
-    const val SHOWN_SCORE = 0.55f
+    const val SHOWN_SCORE = 0.4f
+    const val WHOLE_SCORE = 0.6f
+    const val WHOLE_AREA = 0.7f
 }

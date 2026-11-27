@@ -92,5 +92,9 @@ class PersonFollowTest {
         val sure = PersonFollow.shown(listOf(room, box(0.2f).copy(score = 0.84f)))
         assertEquals(1, sure.size)
         assertEquals(0.2f, sure[0].cx, 1e-4f)
+        // a smaller box is shown from 0.4 (someone seated in profile against the light); one filling the frame from 0.6
+        assertEquals(1, PersonFollow.shown(listOf(box(0.5f).copy(score = 0.45f))).size)
+        assertEquals(0, PersonFollow.shown(listOf(box(0.5f).copy(score = 0.35f))).size)
+        assertEquals(1, PersonFollow.shown(listOf(PersonBox(0.04f, 0.0f, 0.99f, 0.97f, 0.89f))).size)
     }
 }
