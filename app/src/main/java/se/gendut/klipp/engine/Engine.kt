@@ -160,7 +160,30 @@ data class MediaInfo(
     val offline: Boolean = false,
     /** Words in the item's transcript (0 = none). */
     val words: Int = 0,
-)
+    /** What the file is: "movie", "audio" (sound only), "still" (a picture), "sequence" (numbered pictures), "synthetic". */
+    val kind: String = if (hasVideo) "movie" else "audio",
+    /** The video's codec, the container, the file's size (bytes) and the video's bitrate (bits/s), when known. */
+    val codec: String? = null,
+    val container: String? = null,
+    val fileSize: Long? = null,
+    val bitrate: Long? = null,
+    /** The first sound stream: codec, sample rate (Hz) and channels (0 = none). */
+    val audioCodec: String? = null,
+    val sampleRate: Int = 0,
+    val channels: Int = 0,
+) {
+    /** A picture (not a video): it lasts as long as it is made on the timeline. */
+    val still: Boolean get() = kind == "still"
+    /** The media panel's kind: video, picture or sound. */
+    val panelKind: MediaKindFilter get() = when {
+        still -> MediaKindFilter.IMAGES
+        hasVideo -> MediaKindFilter.VIDEO
+        else -> MediaKindFilter.AUDIO
+    }
+}
+
+/** The media panel's filter. */
+enum class MediaKindFilter { ALL, VIDEO, IMAGES, AUDIO }
 
 /** A bin in the media panel. */
 data class BinSnap(val id: Long, val name: String, val parent: Long?)
@@ -455,6 +478,14 @@ data class Snapshot(
                     bin = if (it.isNull("bin") || !it.has("bin")) null else it.optLong("bin"),
                     offline = it.optBoolean("offline"),
                     words = it.optInt("words"),
+                    kind = it.optString("kind").ifEmpty { if (it.optBoolean("hasVideo")) "movie" else "audio" },
+                    codec = it.optString("codec").takeIf { s -> s.isNotEmpty() && !it.isNull("codec") },
+                    container = it.optString("container").takeIf { s -> s.isNotEmpty() && !it.isNull("container") },
+                    fileSize = if (it.isNull("fileSize") || !it.has("fileSize")) null else it.optLong("fileSize"),
+                    bitrate = if (it.isNull("bitrate") || !it.has("bitrate")) null else it.optLong("bitrate"),
+                    audioCodec = it.optString("audioCodec").takeIf { s -> s.isNotEmpty() && !it.isNull("audioCodec") },
+                    sampleRate = it.optInt("sampleRate"),
+                    channels = it.optInt("channels"),
                 )
             }
             val seq = o.optJSONObject("sequence")?.let { q ->
