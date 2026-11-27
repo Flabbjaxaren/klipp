@@ -95,7 +95,6 @@
     <string name="simple_blocked_locked_title">Spåret är låst</string>
     <string name="simple_blocked_locked">Inget på ett låst spår ändras. Öppna avancerat läge för att låsa upp det.</string>
     <string name="simple_only_other_tracks">Filmen ligger på andra spår än huvudspåret. Enkelt läge visar bara huvudspåret och lämnar därför filmen som den är – öppna avancerat läge för att redigera den.</string>
-    <string name="simple_blocked_move_transition">En övergång binder ihop klippet med det bredvid, och att flytta klippet skulle bryta den. Enkelt läge lämnar övergångar som de är – öppna avancerat läge för att flytta klippet.</string>
     <string name="simple_move_hint">Släpp där det ska ligga – upp i filmen eller på en rad</string>
     <string name="simple_move_earlier">Flytta tidigare</string>
     <string name="simple_move_later">Flytta senare</string>

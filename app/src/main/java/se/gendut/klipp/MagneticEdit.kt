@@ -138,12 +138,12 @@ fun EditorState.magEdit(
 }
 
 /** Drag a clip to [start] on row [track]: magnetic, or – [position] mode – overwriting and leaving a gap clip. */
-fun EditorState.magMove(orig: Clip, start: Float, track: Int, position: Boolean): Boolean {
+fun EditorState.magMove(orig: Clip, start: Float, track: Int, position: Boolean, allTransitions: Boolean = false): Boolean {
     if (locked(orig.track) || locked(track)) { onNotice?.invoke(Str.t(R.string.model_track_locked)); return false }
     val level = tracks.engineIndex(track)
     val keep = keepConnected
     val dragged = if (linkedSelection) withPartners(listOf(orig.id)) else setOf(orig.id)
-    return magEdit(Str.t(R.string.projectcontroller_undo_move), carried(dragged), dragged) { m ->
+    return magEdit(Str.t(R.string.projectcontroller_undo_move), carried(dragged, allTransitions), dragged) { m ->
         if (position && m.isPrimary(orig.id) && level == orig.toMClip(tracks).level) m.positionMove(orig.id, start, keep)
         else m.move(orig.id, start, level, keep, alone = !linkedSelection)
     }
@@ -153,9 +153,13 @@ fun EditorState.magMove(orig: Clip, start: Float, track: Int, position: Boolean)
 fun EditorState.magMoveBlock(ids: Set<Long>, dt: Float): Boolean =
     magEdit(Str.t(R.string.projectcontroller_undo_move), carried(ids), ids) { it.moveBlock(ids, dt, keepConnected) }
 
-/** The selected transitions ([EditorState.carriedTransitionIds]) on the edges of [dragged]: they go with the drag. */
-fun EditorState.carried(dragged: Set<Long>): List<CarriedTransition> {
-    val ids = carriedTransitionIds
+/**
+ * The transitions that go with a drag of [dragged]: those selected with it ([EditorState.carriedTransitionIds]), or –
+ * [all] (simple mode, where transitions are not selected: a clip takes its cross dissolves along) – every one between a
+ * dragged clip and its neighbour.
+ */
+fun EditorState.carried(dragged: Set<Long>, all: Boolean = false): List<CarriedTransition> {
+    val ids = if (all) transitions.map { it.id }.toSet() else carriedTransitionIds
     if (ids.isEmpty()) return emptyList()
     return transitions.filter { it.id in ids && it.anchor == 0 }.mapNotNull { t ->
         val from = t.from ?: return@mapNotNull null

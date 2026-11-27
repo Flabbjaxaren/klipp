@@ -344,14 +344,26 @@ class SimpleStripTest {
         assertEquals(listOf(2L, 3L, 1L, 4L), order(st))
     }
 
-    @Test fun aClipJoinedByATransitionIsNotMoved() {
+    @Test fun aClipJoinedByATransitionMovesAndTakesItAlong() {
         val st = simple()
         st.transitions = listOf(UiTransition(90, 2, 12.5f, 13.5f, from = 2L, to = 3L))
-        val before = st.clips
-        assertEquals(SimpleStripModel.Block.MOVE_TRANSITION, SimpleStripModel.moveBlock(st, st.clip(2)))
-        assertFalse(SimpleStripModel.moveBy(st, st.clip(2), 1))
-        assertEquals(before, st.clips)
-        assertNull(SimpleStripModel.moveBlock(st, st.clip(1)))
+        var got: MPlan? = null
+        st.backend = object : EditBackend {
+            override fun move(clip: Clip, start: Float, track: Int, insert: Boolean) {}
+            override fun trim(old: Clip, updated: Clip, ripple: Boolean) {}
+            override fun split(id: Long, at: Float) {}
+            override fun remove(id: Long, ripple: Boolean) {}
+            override fun undo() {}
+            override fun redo() {}
+            override fun magnetic(label: String, plan: (MagTimeline) -> MPlan?) {
+                got = plan(magTimelineOf(st.clips, st.tracks, st.transitions, st.magSide))
+            }
+        }
+        // simple mode has no transition to select: the clip's own cross dissolve goes with it
+        assertNull(SimpleStripModel.moveBlock(st, st.clip(2)))
+        assertTrue(SimpleStripModel.moveBy(st, st.clip(2), -1))
+        assertEquals(listOf(2L to 3L), got!!.carry.map { it.from to it.to })
+        assertTrue(2L in got!!.dragged)
     }
 
     /**

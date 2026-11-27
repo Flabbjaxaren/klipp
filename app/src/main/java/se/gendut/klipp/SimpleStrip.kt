@@ -188,7 +188,10 @@ object SimpleStripModel {
     fun moveTo(state: EditorState, c: Clip, toStart: Float, level: Int): Boolean {
         if (moveBlock(state, c) != null) return false
         if (c.kind.track == TrackKind.AUDIO) pinInTime(state, listOf(c.id))
-        return state.magEdit(Str.t(R.string.projectcontroller_undo_move)) { it.move(c.id, toStart.coerceAtLeast(0f), level, state.keepConnected) }
+        val dragged = if (state.linkedSelection) state.withPartners(listOf(c.id)) else setOf(c.id)
+        return state.magEdit(Str.t(R.string.projectcontroller_undo_move), state.carried(dragged, all = true), dragged) {
+            it.move(c.id, toStart.coerceAtLeast(0f), level, state.keepConnected)
+        }
     }
 
     /** The storyline's edit point nearest to [t] (where a clip dropped there goes in). */
@@ -227,7 +230,7 @@ object SimpleStripModel {
     fun lengthAfter(c: Clip, startEdge: Boolean, delta: Float): Float = if (startEdge) c.length - delta else c.length + delta
 
     /** Why simple mode leaves an edge or a clip alone (null = it can be trimmed / moved). */
-    enum class Block { TRANSITION, LOCKED, MOVE_TRANSITION }
+    enum class Block { TRANSITION, LOCKED }
 
     fun block(state: EditorState, c: Clip, startEdge: Boolean): Block? {
         if (state.locked(c.track)) return Block.LOCKED
@@ -242,12 +245,11 @@ object SimpleStripModel {
         return if (at) Block.TRANSITION else null
     }
 
-    /** Why [c] can't be moved in simple mode: its track is locked, or a transition joins it to a neighbour. */
-    fun moveBlock(state: EditorState, c: Clip): Block? = when {
-        state.locked(c.track) -> Block.LOCKED
-        block(state, c, true) == Block.TRANSITION || block(state, c, false) == Block.TRANSITION -> Block.MOVE_TRANSITION
-        else -> null
-    }
+    /**
+     * Why [c] can't be moved in simple mode: its track is locked. A clip joined to a neighbour by a transition moves and
+     * takes the transition along, onto the same edge at its new place (see [carryTargets]) – it used to be refused.
+     */
+    fun moveBlock(state: EditorState, c: Clip): Block? = if (state.locked(c.track)) Block.LOCKED else null
 
     /**
      * Where [c] goes back in when dropped with its start at [toStart]: the magnetic timeline takes it out, closes up and
@@ -267,7 +269,7 @@ object SimpleStripModel {
     /** Moves [c] so that it starts near [toStart] (the nearest edit point), as one undo step; false = nothing changed. */
     fun move(state: EditorState, c: Clip, toStart: Float): Boolean {
         if (moveBlock(state, c) != null) return false
-        return state.magMove(c, toStart, c.track, position = false)
+        return state.magMove(c, toStart, c.track, position = false, allTransitions = true)
     }
 
     /**
@@ -1018,7 +1020,6 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             title = { Text(stringResource(if (b == SimpleStripModel.Block.LOCKED) R.string.simple_blocked_locked_title else R.string.simple_blocked_transition_title)) },
             text = { Text(stringResource(when (b) {
                 SimpleStripModel.Block.TRANSITION -> R.string.simple_blocked_transition
-                SimpleStripModel.Block.MOVE_TRANSITION -> R.string.simple_blocked_move_transition
                 SimpleStripModel.Block.LOCKED -> R.string.simple_blocked_locked
             })) },
             confirmButton = { PillButton(stringResource(R.string.simple_open_advanced), { blocked = null; state.switchMode(false) }, Modifier.testTag("simpleStrip:openAdvanced")) },

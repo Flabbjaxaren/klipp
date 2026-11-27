@@ -95,7 +95,6 @@
     <string name="simple_blocked_locked_title">The track is locked</string>
     <string name="simple_blocked_locked">Nothing on a locked track changes. Open advanced mode to unlock it.</string>
     <string name="simple_only_other_tracks">This film is on other tracks than the main one. Simple mode shows the main track only, so it leaves the film as it is – open advanced mode to edit it.</string>
-    <string name="simple_blocked_move_transition">A transition joins this clip to the one beside it, and moving the clip would break it. Simple mode leaves transitions as they are – open advanced mode to move this clip.</string>
     <string name="simple_move_hint">Drop it where it should go – up into the film or on a row</string>
     <string name="simple_move_earlier">Move earlier</string>
     <string name="simple_move_later">Move later</string>
