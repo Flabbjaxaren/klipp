@@ -511,7 +511,10 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                 return if (a >= 0) RULER_H + LANE_STEP * a else underTop + LANE_STEP * under.indexOf(lane)
             }
             // all the rows, however many: the strip scrolls up and down when they don't fit
-            val contentH = maxOf(maxHeight, underTop + LANE_STEP * under.size)
+            // (with something selected the selection's chip lies over the strip's foot: room under the last row, so it can
+            // come up over the chip – the captions' row lay half under it, its start handle hidden)
+            val chipRoom = if (state.selected != null || state.selectedCaption != null || state.groupSelected) CHIP_ROOM else 0.dp
+            val contentH = maxOf(maxHeight, underTop + LANE_STEP * under.size + chipRoom)
             // (the playhead's line runs down through the rows)
             val lineH = contentH - 22.dp
             val rulerPx = with(density) { RULER_H.toPx() }
@@ -760,6 +763,16 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             LaunchedEffect(above.size, viewH) {
                 val needed = mainTopPx + with(density) { (MAIN_H + 16.dp).toPx() } - viewH
                 if (needed > vscroll.value) vscroll.scrollTo(needed.roundToInt())
+            }
+            // a row's clip or caption selected: its row comes up into view, clear of the selection's chip
+            LaunchedEffect(state.selected, state.selectedCaption) {
+                val lane = lanes.firstOrNull { l -> l.clips.any { it.id == state.selected } || l.captions.any { it.id == state.selectedCaption } }
+                    ?.takeIf { it in under } ?: return@LaunchedEffect
+                // (a frame for the room under the rows to be laid out)
+                withFrameNanos { }
+                val bottom = with(density) { (laneY(lane) + LANE_H + 6.dp).toPx() }
+                val clear = viewH - with(density) { CHIP_ROOM.toPx() }
+                if (bottom > vscroll.value + clear) vscroll.animateScrollTo((bottom - clear).roundToInt())
             }
             // where each layer hangs on the storyline: a pin and a thin line to the clip (music added here has none –
             // it stays where it is in the film)
@@ -1734,5 +1747,7 @@ private fun AdvancedOnly(text: String, onOpen: () -> Unit) {
 
 /** How far from a cut (or the film's start or end) the scrubbed playhead is drawn to it. */
 private val SNAP_REACH = 16.dp
+/** The room the selection's chip takes over the strip's foot (its 44 dp and a little). */
+private val CHIP_ROOM = 48.dp
 /** How near a cut (a part of the detent's reach) the playhead is caught by it. */
 internal const val CATCH = 0.25f
