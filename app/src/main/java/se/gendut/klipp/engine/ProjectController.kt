@@ -1209,6 +1209,8 @@ class ProjectController(
     private suspend fun restoreTransitions(before: SequenceSnap) {
         val now = engine.snapshot().sequence ?: return
         val half = 0.5 / snapshot.fps.coerceAtLeast(1.0)
+        // (put back where the two clips still meet, but the engine refused it – too little footage past the edit point now)
+        var lost = 0
         for ((audio, tracks) in listOf(false to before.video, true to before.audio)) for (t in tracks) for (x in t.transitions) {
             val from = x.from ?: continue
             val to = x.to ?: continue
@@ -1222,13 +1224,14 @@ class ProjectController(
             val frames = Math.round(x.duration * snapshot.fps).toInt().coerceAtLeast(1)
             val ok = engine.tryExec(if (audio) "sequence.applyAudioTransition" else "sequence.applyVideoTransition",
                 JSONObject().put("clip", to).put("effect", x.effect).put("frames", frames).put("edge", "in").put("reverse", x.reverse)).isSuccess
-            if (!ok) { se.gendut.klipp.CrashReport.note("magnetic: transition $from|$to not put back"); continue }
+            if (!ok) { se.gendut.klipp.CrashReport.note("magnetic: transition $from|$to not put back"); lost++; continue }
             val back = engine.snapshot().sequence?.let { q -> (if (audio) q.audio else q.video).flatMap { it.transitions } }?.firstOrNull { it.from == from && it.to == to } ?: continue
             val start = r.start + (x.start - cutBefore)
             if (abs(back.start - start) > 1e-4 || abs(back.duration - x.duration) > 1e-4) {
                 engine.tryExec("sequence.setTransition", JSONObject().put("transition", back.id).put("start", secToTicks(start)).put("duration", secToTicks(x.duration)))
             }
         }
+        if (lost > 0) onMessage(Str.t(R.string.magnetic_transition_not_kept))
     }
 
     /** The captions the plan moves or takes away (best effort: a caption that cannot go is noted, the edit stands). */

@@ -7,6 +7,7 @@
     <string name="magnetic_tool_position">Position</string>
     <string name="magnetic_no_free_track">Inget ledigt spår för ett anslutet klipp – det ligger kvar på sitt</string>
     <string name="magnetic_transition_not_carried">En övergång kunde inte följa med klippet: för lite extra material på dess nya plats</string>
+    <string name="magnetic_transition_not_kept">En övergång kunde inte vara kvar: för lite extra material vid skarven efter ändringen</string>
     <string name="magnetic_undo_delete">Radera</string>
     <string name="magnetic_undo_gap">Mellanrum</string>
     <string name="magnetic_undo_connect">Anslut</string>
