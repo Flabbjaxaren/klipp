@@ -1341,7 +1341,8 @@ internal fun TransitionCard(state: EditorState, modifier: Modifier) {
             if (state.simple && !audio) {
                 val reversed = type.directional && between && tr.reverse
                 val blurred = type.blurs && from != null && to != null && between && abs(TransitionLooks.blurOf(from, to) - 1f) > 0.02f
-                val offCentre = between && abs(tr.cut - (tr.start + tr.end) / 2f) > 0.02f
+                // (more than a frame off the edit point: an odd number of frames is half a frame off in the middle)
+                val offCentre = between && abs(tr.cut - (tr.start + tr.end) / 2f) > 1f / projectFps.toFloat().coerceAtLeast(1f) + 1e-3f
                 if (reversed || blurred || offCentre) Row(
                     Modifier.padding(start = 16.dp, end = 12.dp, top = 4.dp).testTag("transition:more"),
                     verticalAlignment = Alignment.CenterVertically,
