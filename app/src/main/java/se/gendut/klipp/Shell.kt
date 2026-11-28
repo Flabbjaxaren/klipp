@@ -552,13 +552,16 @@ internal fun EditPage(
             // simple mode: the film as one strip of clips (SimpleStrip.kt) – the same clips, edits and undo steps
             else if (state.simple) SimpleStrip(state, Modifier.fillMaxSize().padding(bottom = bar))
             else Timeline(state, tool, Modifier.fillMaxSize())
-            // (simple mode's strip has none of them: the render chip lay over its Advanced button and the playhead time)
-            if (overlays && !inTranscript && !state.simple) {
+            // (simple mode's strip has no render chip: it lay over its Advanced button and the playhead time)
+            if (overlays && !inTranscript) {
                 // (the chip first: a card that reaches up to it lies over it, not under)
                 // (the selected clips' stretch: the chip can render just that)
-                val sel = (state.multi + listOfNotNull(state.selected)).let { ids -> state.clips.filter { it.id in ids } }
-                RenderChip(Modifier.align(Alignment.TopEnd).padding(top = 34.dp, end = 10.dp),
-                    selection = if (sel.isEmpty()) null else sel.minOf { it.start }.toDouble()..sel.maxOf { it.end }.toDouble())
+                if (!state.simple) {
+                    val sel = (state.multi + listOfNotNull(state.selected)).let { ids -> state.clips.filter { it.id in ids } }
+                    RenderChip(Modifier.align(Alignment.TopEnd).padding(top = 34.dp, end = 10.dp),
+                        selection = if (sel.isEmpty()) null else sel.minOf { it.start }.toDouble()..sel.maxOf { it.end }.toDouble())
+                }
+                // (in simple mode too: the strip's marks on the edit points select a transition or an edit point)
                 TransitionCard(state, Modifier.align(Alignment.BottomCenter).padding(bottom = barPad, start = 12.dp, end = 12.dp))
                 CutBar(state, Modifier.align(Alignment.BottomCenter).padding(bottom = barPad, start = 12.dp, end = 12.dp))
             }
@@ -1333,6 +1336,19 @@ internal fun TransitionCard(state: EditorState, modifier: Modifier) {
                     stringResource(R.string.design_transition_blur), TransitionLooks.blurOf(from, to) * 100f, 0f, TransitionLooks.MAX_BLUR * 100f, 100f,
                     { "%.0f %%".format(it) }, tag = "transition:blur", onLive = { TransitionLooks.setBlur(from, to, it / 100f) },
                 ) { TransitionLooks.setBlur(from, to, it / 100f) }
+            }
+            // simple mode: what it has that only advanced mode shows (kept as it is – a new type or length leaves it be)
+            if (state.simple && !audio) {
+                val reversed = type.directional && between && tr.reverse
+                val blurred = type.blurs && from != null && to != null && between && abs(TransitionLooks.blurOf(from, to) - 1f) > 0.02f
+                val offCentre = between && abs(tr.cut - (tr.start + tr.end) / 2f) > 0.02f
+                if (reversed || blurred || offCentre) Row(
+                    Modifier.padding(start = 16.dp, end = 12.dp, top = 4.dp).testTag("transition:more"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.simple_transition_more), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.weight(1f).padding(end = 8.dp))
+                    PillButton(stringResource(R.string.simple_advanced_button), { state.switchMode(false) }, Modifier.testTag("transition:advanced"), filled = false)
+                }
             }
         }
     }

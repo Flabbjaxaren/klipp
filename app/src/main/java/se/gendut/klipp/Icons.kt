@@ -108,6 +108,8 @@ object Ic {
     val Speed = stroke("speed", "M12 5a8 8 0 1 0 0.01 0", "M12 13l4-4", "M10 3h4")
     val Sliders = stroke("sliders", "M4 7h10", "M18 7h2", "M16 5v4", "M4 17h4", "M12 17h8", "M10 15v4")
     val Fade = stroke("fade", "M3 19L12 5l9 14", "M7.5 12h9")
+    /** A transition between two clips: two halves meeting at the edit point (a bow tie). */
+    val Transition = stroke("transition", "M4 6l8 6-8 6z", "M20 6l-8 6 8 6z")
     val Subs = stroke("subs", "M4 6h16v12H4z", "M7 14h4", "M13 14h4", "M7 11h10")
     val Stopwatch = stroke("stopwatch", "M12 7a7 7 0 1 0 0.01 0", "M12 14V10", "M10 3h4", "M12 3v4")
     val KfPrev = shifted("kfprev", 0.5f, 0f, "M14 7l-5 5 5 5")

@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.pinch
@@ -196,16 +197,66 @@ class SimpleStripTest {
         assertEquals(0f, SimpleStripModel.hiddenTail(c), 1e-4f)
     }
 
-    @Test fun anEdgeWithATransitionIsLeftAlone() {
+    /**
+     * In the storyline an edge with a transition trims: the clips still meet afterwards (the trim ripples) and the
+     * transition is put back, so the trim only keeps what the transition needs – the part of each clip it covers, and
+     * the footage it shows past the edit point.
+     */
+    @Test fun aStorylineEdgeWithATransitionTrimsAndKeepsWhatTheTransitionNeeds() {
         val st = simple()
+        // (clip 2 is 8–13 s, clip 3 13–22 s; each has 2 s before it and 4 s after it in its file)
         st.transitions = listOf(UiTransition(90, 2, 12.5f, 13.5f, from = 2L, to = 3L))
+        assertNull(SimpleStripModel.block(st, st.clip(2), false))
+        assertNull(SimpleStripModel.block(st, st.clip(3), true))
+        // lengthened: the 0.5 s the transition shows of clip 2 past the cut stays in the file
+        assertEquals(3.5f, SimpleStripModel.clamp(st, st.clip(2), false, 10f), 1e-4f)
+        assertEquals(-1.5f, SimpleStripModel.clamp(st, st.clip(3), true, -10f), 1e-4f)
+        // shortened: the 0.5 s the transition covers of the clip stays in it (and the shortest clip)
+        assertEquals(-(5f - 0.5f - SimpleStripModel.MIN_LEN), SimpleStripModel.clamp(st, st.clip(2), false, -10f), 1e-4f)
+        assertEquals(9f - 0.5f - SimpleStripModel.MIN_LEN, SimpleStripModel.clamp(st, st.clip(3), true, 10f), 1e-4f)
+        // the clip's other edge, without a transition: as before
+        assertEquals(-2f, SimpleStripModel.clamp(st, st.clip(2), true, -10f), 1e-4f)
+        // a trim and a restore are held the same way
+        val undo0 = st.undoCount
+        assertTrue(SimpleStripModel.restore(st, st.clip(3), true))
+        assertEquals(undo0 + 1, st.undoCount)
+        assertEquals(0.5f, st.clip(3).srcIn, 1e-4f)
+        assertEquals("what is before it still meets it", st.clip(2).end, st.clip(3).start, 1e-3f)
+    }
+
+    /** On a row a trim parts two clips joined by a transition: it is left alone, and the transition can be taken away. */
+    @Test fun aRowEdgeWithATransitionIsLeftAlone() {
+        val st = simple()
+        // (A1: clip 7 at 0–8 s, clip 8 moved to meet it)
+        st.commit(st.clips.map { if (it.id == 8L) it.copy(start = 8f) else it })
+        st.transitions = listOf(UiTransition(91, 3, 7.5f, 8.5f, from = 7L, to = 8L))
         val before = st.clips
-        assertEquals(SimpleStripModel.Block.TRANSITION, SimpleStripModel.block(st, st.clip(2), false))
-        assertEquals(SimpleStripModel.Block.TRANSITION, SimpleStripModel.block(st, st.clip(3), true))
-        assertNull("the other edge is free", SimpleStripModel.block(st, st.clip(2), true))
-        assertFalse(SimpleStripModel.trim(st, st.clip(2), false, -1f))
+        assertEquals(SimpleStripModel.Block.TRANSITION, SimpleStripModel.block(st, st.clip(7), false))
+        assertEquals(SimpleStripModel.Block.TRANSITION, SimpleStripModel.block(st, st.clip(8), true))
+        assertEquals(listOf(91L), SimpleStripModel.blockingTransitions(st, st.clip(7), false).map { it.id })
+        assertNull("the other edge is free", SimpleStripModel.block(st, st.clip(7), true))
+        assertFalse(SimpleStripModel.trim(st, st.clip(7), false, -1f))
         assertEquals(before, st.clips)
-        assertEquals(before, st.clips.also { SimpleStripModel.restore(st, st.clip(3), true) })
+        // a fade (nothing on its other side) goes with its edge
+        st.transitions = listOf(UiTransition(92, 3, 16f, 17f, anchor = 1, from = 8L, to = null))
+        assertNull(SimpleStripModel.block(st, st.clip(8), false))
+    }
+
+    /** The strip's marks: every edit point (with its transition or none), and the fades on their clip's edge. */
+    @Test fun theJointsAreTheEditPointsAndTheFades() {
+        val st = simple()
+        val v1 = st.tracks.videoRow(0)
+        st.transitions = listOf(
+            UiTransition(90, v1, 12.5f, 13.5f, from = 2L, to = 3L),
+            UiTransition(93, v1, 0f, 1f, anchor = -1, from = null, to = 1L),
+            UiTransition(94, v1, 29f, 30f, anchor = 1, from = 4L, to = null),
+            // (another row's: not this one's)
+            UiTransition(95, 3, 7f, 8f, anchor = 1, from = 7L, to = null),
+        )
+        val j = SimpleStripModel.joints(st, v1, SimpleStripModel.storyline(st))
+        assertEquals(listOf(0f, 8f, 13f, 22f, 30f), j.map { it.t })
+        assertEquals(listOf(93L, null, 90L, null, 94L), j.map { it.transition?.id })
+        assertEquals(listOf(null to 1L, 1L to 2L, 2L to 3L, 3L to 4L, 4L to null), j.map { it.left to it.right })
     }
 
     @Test fun aLockedTrackIsLeftAlone() {
@@ -285,9 +336,60 @@ class SimpleStripTest {
         assertEquals(undo0 + 2, st.undoCount)
     }
 
-    @Test fun aBlockedHandleExplainsAndOffersAdvancedMode() {
+    @Test fun aRowEdgeJoinedByATransitionExplainsAndOffersToRemoveIt() {
         val st = simple()
-        st.transitions = listOf(UiTransition(90, 2, 12.5f, 13.5f, from = 2L, to = 3L))
+        val fake = FakeProps()
+        st.props = fake
+        st.commit(st.clips.map { if (it.id == 8L) it.copy(start = 8f) else it })
+        st.transitions = listOf(UiTransition(91, 3, 7.5f, 8.5f, from = 7L, to = 8L))
+        st.selected = 7L
+        val before = st.clips
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("simpleHandle:end").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("simpleStrip:removeTransition").assertIsDisplayed()
+        rule.onRoot().captureRoboImage("build/shots/s22_enkel_overgang.png")
+        rule.onNodeWithTag("simpleStrip:removeTransition").performClick()
+        rule.waitForIdle()
+        assertTrue(fake.log.contains("remove 91"))
+        assertEquals(before, st.clips)
+    }
+
+    /** The transitions show on the edit points: a tap selects one (its card comes up), a + selects an edit point to add one. */
+    @Test fun aTransitionIsShownOnItsEditPointAndATapSelectsIt() {
+        val st = simple()
+        st.props = FakeProps()
+        val v1 = st.tracks.videoRow(0)
+        // (between clips 1 and 2, at 8 s: in view)
+        st.transitions = listOf(UiTransition(90, v1, 7.5f, 8.5f, from = 1L, to = 2L))
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("simpleJoint:90").assertIsDisplayed()
+        rule.onNodeWithTag("simpleJoint:90").performClick()
+        rule.waitForIdle()
+        assertEquals(90L, st.selectedTransition)
+        rule.onNodeWithTag("simpleJoint:span").assertExists()
+        rule.onRoot().captureRoboImage("build/shots/s22b_enkel_overgang_vald.png")
+        // a tap again lets go of it
+        rule.onNodeWithTag("simpleJoint:90").performClick()
+        rule.waitForIdle()
+        assertNull(st.selectedTransition)
+        // the + (further on, at 13 s): the edit point between clips 2 and 3 is selected (the transitions to choose come up)
+        rule.onNodeWithTag("simpleJoint:add:3").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        assertEquals(UiCut(v1, 13f, 2L, 3L), st.selectedCut)
+        // a selected clip has its trim handles on its edges: no marks there
+        st.clearSelection(); st.selected = 2L
+        rule.waitForIdle()
+        rule.onNodeWithTag("simpleJoint:90").assertDoesNotExist()
+        rule.onNodeWithTag("simpleJoint:add:3").assertDoesNotExist()
+        rule.onNodeWithTag("simpleJoint:add:4").assertExists()
+    }
+
+    @Test fun aLockedHandleExplainsAndOffersAdvancedMode() {
+        val st = simple()
+        st.setTrackFlag(st.clip(2).track, "locked", true)
         st.selected = 2L
         val before = st.clips
         rule.setContent { KlippTheme { SimpleStrip(st) } }
@@ -295,7 +397,6 @@ class SimpleStripTest {
         rule.onNodeWithTag("simpleHandle:end").performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("simpleStrip:openAdvanced").assertIsDisplayed()
-        rule.onRoot().captureRoboImage("build/shots/s22_enkel_overgang.png")
         rule.onNodeWithTag("simpleStrip:openAdvanced").performClick()
         rule.waitForIdle()
         assertFalse(st.simple)

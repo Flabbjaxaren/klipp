@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -86,6 +87,7 @@ import kotlin.math.abs
 import kotlin.math.min
 import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
+import se.gendut.klipp.engine.TransitionType
 
 /*
  * Simple mode's clip strip (first stage of the beginner editor, docs/simple-mode.md): the film as one row of clips –
@@ -226,6 +228,27 @@ object SimpleStripModel {
         if (startEdge) delta.coerceInSafe(-hiddenHead(c), c.length - MIN_LEN)
         else delta.coerceInSafe(-(c.length - MIN_LEN), hiddenTail(c))
 
+    /**
+     * [clamp], and held to the clip's transitions: what a transition takes of the clip stays in it (shortened, a
+     * transition at each end still fits), and a transition into the next clip keeps the extra footage it shows past
+     * the edit point (lengthened, the edge stops where that footage begins). The trim ripples, the clips still meet,
+     * and the transition is put back where it was ([ProjectController]'s restore after a magnetic edit).
+     */
+    fun clamp(state: EditorState, c: Clip, startEdge: Boolean, delta: Float): Float {
+        val d = clamp(c, startEdge, delta)
+        val trs = state.transitions.filter { it.track == c.track && (it.to == c.id || it.from == c.id) }
+        if (trs.isEmpty()) return d
+        // (what of the clip the transitions at its start and its end cover, and what they show of it past its edges)
+        val inT = trs.firstOrNull { it.to == c.id }
+        val outT = trs.firstOrNull { it.from == c.id }
+        val inside = (inT?.let { it.end - c.start } ?: 0f).coerceAtLeast(0f) + (outT?.let { c.end - it.start } ?: 0f).coerceAtLeast(0f)
+        val before = inT?.takeIf { it.from != null }?.let { c.start - it.start }?.coerceAtLeast(0f) ?: 0f
+        val after = outT?.takeIf { it.to != null }?.let { it.end - c.end }?.coerceAtLeast(0f) ?: 0f
+        val shortest = (inside + MIN_LEN).coerceAtMost(c.length)
+        return if (startEdge) d.coerceInSafe(-(hiddenHead(c) - before).coerceAtLeast(0f), c.length - shortest)
+        else d.coerceInSafe(-(c.length - shortest), (hiddenTail(c) - after).coerceAtLeast(0f))
+    }
+
     /** The clip's length after the trim. */
     fun lengthAfter(c: Clip, startEdge: Boolean, delta: Float): Float = if (startEdge) c.length - delta else c.length + delta
 
@@ -234,15 +257,22 @@ object SimpleStripModel {
 
     fun block(state: EditorState, c: Clip, startEdge: Boolean): Block? {
         if (state.locked(c.track)) return Block.LOCKED
+        return if (blockingTransitions(state, c, startEdge).isNotEmpty()) Block.TRANSITION else null
+    }
+
+    /**
+     * The transitions that keep [c]'s edge from being trimmed in simple mode. In the storyline none: the trim ripples,
+     * the two clips still meet and the transition stays ([clamp] keeps the footage it needs). On a row a trim parts the
+     * clip from the one it is joined to – their transition would go. A fade in or out (nothing on its other side) goes
+     * with its edge. And one on the track over the edge without clips of its own (the engine's from/to unknown).
+     */
+    fun blockingTransitions(state: EditorState, c: Clip, startEdge: Boolean): List<UiTransition> {
         val edge = if (startEdge) c.start else c.end
-        // a transition at the edge: the engine's from/to, or (without them) one on the track over the edge. A sound's
-        // own fade in or out (nothing on its other side, e.g. *Fade out at the end*) goes with its edge: not a block
-        val sound = state.tracks.getOrNull(c.track)?.kind == TrackKind.AUDIO
-        val at = state.transitions.any { t ->
-            (if (startEdge) t.to == c.id && !(sound && t.from == null) else t.from == c.id && !(sound && t.to == null)) ||
+        val inLine = c.track == state.tracks.videoRow(0) && c.kind.track == TrackKind.VIDEO
+        return state.transitions.filter { t ->
+            (!inLine && (if (startEdge) t.to == c.id && t.from != null else t.from == c.id && t.to != null)) ||
                 (t.from == null && t.to == null && t.track == c.track && edge >= t.start - 1e-3f && edge <= t.end + 1e-3f)
         }
-        return if (at) Block.TRANSITION else null
     }
 
     /**
@@ -278,6 +308,37 @@ object SimpleStripModel {
      */
     fun joinedAtStart(state: EditorState, o: Clip): Boolean = state.transitions.any { it.to == o.id && it.from != null }
 
+    /**
+     * A place on a row where the strip shows a transition, or offers to add one: an edit point – two clips that meet
+     * ([left] ends where [right] starts, at [t]) – with its transition or none, or a clip's fade in or out (the side
+     * with nothing on it null).
+     */
+    data class Joint(val track: Int, val t: Float, val left: Long?, val right: Long?, val transition: UiTransition?)
+
+    /** The [Joint]s of the row [track] holding [clips], in time order: every transition on it is one of them. */
+    fun joints(state: EditorState, track: Int, clips: List<Clip>): List<Joint> {
+        val trs = state.transitions.filter { it.track == track }
+        val sorted = clips.sortedBy { it.start }
+        val out = ArrayList<Joint>()
+        val shown = HashSet<Long>()
+        for (i in 0 until sorted.size - 1) {
+            val a = sorted[i]
+            val b = sorted[i + 1]
+            if (abs(a.end - b.start) >= 0.02f) continue
+            // (the transition between the two; or a fade at the edit point – into nothing – shown on it)
+            val tr = trs.firstOrNull { it.from == a.id && it.to == b.id } ?: trs.firstOrNull { it.id !in shown && (it.to == b.id || it.from == a.id) }
+            tr?.let { shown += it.id }
+            out += Joint(track, b.start, a.id, b.id, tr)
+        }
+        val ids = sorted.map { it.id }.toSet()
+        for (tr in trs) {
+            if (tr.id in shown || ids.none { it == tr.from || it == tr.to }) continue
+            val t = when (tr.anchor) { -1 -> tr.start; 1 -> tr.end; else -> tr.cut }
+            out += Joint(track, t, tr.from, tr.to, tr)
+        }
+        return out.sortedBy { it.t }
+    }
+
     /** One place earlier ([steps] -1) or later (+1) in the storyline (the screen reader's move). */
     fun moveBy(state: EditorState, c: Clip, steps: Int): Boolean {
         val line = storyline(state)
@@ -298,7 +359,7 @@ object SimpleStripModel {
     /** Trims [c]'s edge by [delta] (clamped) as one undo step; false = nothing changed. */
     fun trim(state: EditorState, c: Clip, startEdge: Boolean, delta: Float): Boolean {
         if (block(state, c, startEdge) != null) return false
-        val d = clamp(c, startEdge, delta)
+        val d = clamp(state, c, startEdge, delta)
         if (abs(d) < 1e-4f) return false
         if (c.kind.track == TrackKind.AUDIO) pinInTime(state, listOf(c.id))
         return state.magTrim(c.id, startEdge, d)
@@ -353,6 +414,8 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
     // (a clip in the storyline or on a row: its handles and the line over the strip)
     val selected = line.firstOrNull { it.id == state.selected } ?: laneClips.firstOrNull { it.id == state.selected }
     var blocked by remember { mutableStateOf<SimpleStripModel.Block?>(null) }
+    // the edge a block was met at (clip, its start edge): what the dialog's Remove takes away
+    var blockedEdge by remember { mutableStateOf<Pair<Long, Boolean>?>(null) }
     // the edge being dragged and how far (clamped), for the live feedback; null = no drag
     var dragEdge by remember { mutableStateOf<Boolean?>(null) }
     var dragDelta by remember { mutableFloatStateOf(0f) }
@@ -926,8 +989,17 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                                     onDrop = { cancelled -> drop(c.id, cancelled) },
                                     onKnife = { t, on -> knife = if (t != null) KnifeMark(t, y, LANE_H, true, on) else knife?.copy(held = false) },
                                 ) }
-                                LaneMarks(state, lane, y, with(density) { scrollPx().toDp() }) { b -> haptics.heavy(); blocked = b }
+                                LaneMarks(state, lane, y, with(density) { scrollPx().toDp() }) { b -> haptics.heavy(); blocked = b; blockedEdge = null }
                             }
+                        }
+                    }
+                    // the transitions on the edit points and the fades, and a + where two clips meet without one (not
+                    // while a clip is held, trimmed or landing: the clips aren't where the marks would be)
+                    if (movingId == null && preview.isEmpty() && landingStarts.isEmpty() && dragEdge == null) {
+                        val rows = listOf(Triple(state.tracks.videoRow(0), line, mainTop to MAIN_H)) +
+                            (above + under).filter { it.kind != SimpleStripModel.LaneKind.CAPTIONS }.map { Triple(it.track, it.clips, laneY(it) to LANE_H) }
+                        for ((track, clips, place) in rows) for (j in SimpleStripModel.joints(state, track, clips)) key("joint", track, j.left, j.right) {
+                            JointMark(state, j, clips, pps, sidePx, place.first, place.second)
                         }
                     }
                     // a swipe down's cut: the red line on the row (as the timeline's knife)
@@ -986,7 +1058,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                             top = if (inLine || lane == null) mainTop - 6.dp else laneY(lane) - 4.dp,
                             height = if (inLine || lane == null) MAIN_H + 12.dp else LANE_H + 8.dp,
                             snap = snapTrim(selected),
-                            onBlocked = { b -> haptics.heavy(); blocked = b },
+                            onBlocked = { b -> haptics.heavy(); blocked = b; blockedEdge = selected.id to startEdge },
                             onDrag = { d -> dragEdge = startEdge; dragDelta = d },
                             onEnd = { dragEdge = null; dragDelta = 0f },
                             onLanded = { t -> landing = t },
@@ -1015,6 +1087,9 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
         )
     }
     blocked?.let { b ->
+        // a transition in the way: it can be taken away here (then the edge trims); a locked track only in advanced mode
+        val edge = blockedEdge?.let { (id, startEdge) -> state.clips.firstOrNull { it.id == id }?.let { it to startEdge } }
+        val removable = if (b == SimpleStripModel.Block.TRANSITION && edge != null) SimpleStripModel.blockingTransitions(state, edge.first, edge.second) else emptyList()
         AlertDialog(
             onDismissRequest = { blocked = null },
             title = { Text(stringResource(if (b == SimpleStripModel.Block.LOCKED) R.string.simple_blocked_locked_title else R.string.simple_blocked_transition_title)) },
@@ -1022,7 +1097,13 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                 SimpleStripModel.Block.TRANSITION -> R.string.simple_blocked_transition
                 SimpleStripModel.Block.LOCKED -> R.string.simple_blocked_locked
             })) },
-            confirmButton = { PillButton(stringResource(R.string.simple_open_advanced), { blocked = null; state.switchMode(false) }, Modifier.testTag("simpleStrip:openAdvanced")) },
+            confirmButton = {
+                if (removable.isNotEmpty()) PillButton(stringResource(R.string.simple_blocked_remove_transition), {
+                    blocked = null; haptics.confirm()
+                    for (t in removable) state.props?.removeTransition(t.id)
+                }, Modifier.testTag("simpleStrip:removeTransition"))
+                else PillButton(stringResource(R.string.simple_open_advanced), { blocked = null; state.switchMode(false) }, Modifier.testTag("simpleStrip:openAdvanced"))
+            },
             dismissButton = { PillButton(stringResource(android.R.string.cancel), { blocked = null }, filled = false) },
         )
     }
@@ -1055,8 +1136,9 @@ private fun StripInfo(
                         color = K.OnSurfaceVar, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.testTag("simpleStrip:releaseHint"))
                 }
                 selected != null -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val head = SimpleStripModel.hiddenHead(selected)
-                    val tail = SimpleStripModel.hiddenTail(selected)
+                    // (what can come back: up to the footage a transition at the edge shows past it)
+                    val head = -SimpleStripModel.clamp(state, selected, true, -SimpleStripModel.hiddenHead(selected))
+                    val tail = SimpleStripModel.clamp(state, selected, false, SimpleStripModel.hiddenTail(selected))
                     val file = SimpleStripModel.canExtend(selected)
                     val canStart = file && head > 0.05f && SimpleStripModel.block(state, selected, true) == null
                     val canEnd = file && tail > 0.05f && SimpleStripModel.block(state, selected, false) == null
@@ -1204,6 +1286,68 @@ private fun StripClip(
     }
 }
 
+/**
+ * A [SimpleStripModel.Joint] on its row: a transition (or a fade) as a round mark on the edit point – a tap selects it,
+ * and its card (type and length) and the bar's Remove come up, as in advanced mode; selected, the part of the film it
+ * covers is lit. Where two clips meet without one, a + adds one (the edit point selected: the transitions to choose
+ * from come up). Not on the selected clip's edges – its trim handles are there – and no + between clips too narrow for it.
+ */
+@Composable
+private fun JointMark(state: EditorState, j: SimpleStripModel.Joint, clips: List<Clip>, pps: Float, sidePx: Float, top: androidx.compose.ui.unit.Dp, rowH: androidx.compose.ui.unit.Dp) {
+    val sel = state.selected
+    if (sel != null && (sel == j.left || sel == j.right)) return
+    val density = LocalDensity.current
+    val haptics = rememberHaptics()
+    val tr = j.transition
+    val left = clips.firstOrNull { it.id == j.left }
+    val right = clips.firstOrNull { it.id == j.right }
+    if (tr == null && (left == null || right == null || minOf(left.length, right.length) * pps < with(density) { 40.dp.toPx() })) return
+    val small = rowH < 60.dp
+    val on = tr != null && tr.id == state.selectedTransition
+    val cutOn = tr == null && state.selectedCut?.let { it.left == j.left && it.right == j.right } == true
+    // the part of the film a selected transition covers
+    if (on) Box(
+        Modifier.offset { IntOffset((sidePx + tr!!.start * pps).roundToInt(), top.roundToPx()) }.zIndex(2f)
+            .width(with(density) { ((tr!!.end - tr.start) * pps).toDp() }.coerceAtLeast(2.dp)).height(rowH)
+            .clip(RoundedCornerShape(if (small) 8.dp else 12.dp)).background(K.Primary.copy(alpha = 0.22f))
+            .border(2.dp, K.Primary, RoundedCornerShape(if (small) 8.dp else 12.dp)).testTag("simpleJoint:span")
+    )
+    val desc = when {
+        tr == null -> stringResource(R.string.simple_joint_add, left!!.name, right!!.name)
+        left != null && right != null -> stringResource(R.string.simple_joint_transition, TransitionType.of(tr.effect).label, left.name, right.name)
+        else -> stringResource(R.string.simple_joint_fade, stringResource(if (left == null) R.string.app_fade_in else R.string.app_fade_out), (right ?: left)?.name ?: "")
+    }
+    val touch = if (small) 32.dp else 40.dp
+    val mark = when { tr == null -> if (small) 20.dp else 24.dp; small -> 22.dp; else -> 28.dp }
+    val x = sidePx + j.t * pps
+    val bg = when { on || cutOn -> K.Primary; tr != null -> K.OnSurface; else -> K.SurfaceHighest.copy(alpha = 0.92f) }
+    val fg = when { on || cutOn -> K.OnPrimary; tr != null -> K.Surface; else -> K.OnSurface }
+    Box(
+        Modifier.offset { IntOffset((x - touch.toPx() / 2).roundToInt(), (top.toPx() + (rowH.toPx() - touch.toPx()) / 2).roundToInt()) }
+            .zIndex(3.5f).size(touch).clip(CircleShape)
+            .clickable(role = Role.Button) {
+                haptics.press(); state.playing = false
+                if (tr != null) {
+                    val again = on
+                    state.clearSelection()
+                    if (!again) state.selectedTransition = tr.id
+                } else {
+                    state.clearSelection()
+                    if (!cutOn) state.selectedCut = UiCut(j.track, j.t, j.left!!, j.right!!)
+                }
+            }
+            .semantics { contentDescription = desc; selected = on || cutOn }
+            .testTag(if (tr != null) "simpleJoint:${tr.id}" else "simpleJoint:add:${j.right}"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(mark).shadow(3.dp, CircleShape).clip(CircleShape).background(bg)
+                .then(if (tr == null && !cutOn) Modifier.border(1.dp, K.Outline, CircleShape) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) { Icon(if (tr != null) Ic.Transition else Ic.Plus, null, tint = fg, modifier = Modifier.size(mark * 0.6f)) }
+    }
+}
+
 /** A gap in the storyline: dashed, not selectable here. */
 @Composable
 private fun StripGap(start: Float, length: Float, pps: Float, side: androidx.compose.ui.unit.Dp, top: androidx.compose.ui.unit.Dp) {
@@ -1271,10 +1415,10 @@ private fun TrimHandle(
                 var caught: Float? = null
                 fun trimOf(r: Float): Float {
                     val edge = if (startEdge) c0.start else c0.end
-                    val d = SimpleStripModel.clamp(c0, startEdge, r)
+                    val d = SimpleStripModel.clamp(state, c0, startEdge, r)
                     val e = snapNow(edge + d)
                     if (e != caught) { caught = e; if (e != null) haptics.press() }
-                    return if (e != null) SimpleStripModel.clamp(c0, startEdge, e - edge) else d
+                    return if (e != null) SimpleStripModel.clamp(state, c0, startEdge, e - edge) else d
                 }
                 try {
                     detectHorizontalDragGestures(

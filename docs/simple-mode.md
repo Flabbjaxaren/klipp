@@ -96,8 +96,15 @@ In simple mode the edit page shows a clip strip (`SimpleStrip.kt`) in place of t
 - **Reorder:** hold a clip and drag it along the strip. A lime line shows where it will go in, and it is dropped at the
   storyline's edit point nearest to where its start is. This is the magnetic timeline's own reorder
   (`MagTimeline.move`): the gap it leaves closes, nothing is overwritten, its linked sound and connected clips go
-  with it, and it is one undo step. A clip joined to a neighbour by a transition is not moved; it explains why and
-  offers advanced mode. Screen readers get *Move earlier / later* on each clip.
+  with it, and it is one undo step. A clip joined to a neighbour by a transition takes the transition along, onto the
+  same edge at its new place. Screen readers get *Move earlier / later* on each clip.
+- **Transitions.** Each transition shows as a round mark on its edit point (a fade on its clip's edge), on the
+  storyline and on the rows. A tap selects it: the transition card comes up with its type and length, and the bar has
+  *Remove*, as in advanced mode; the part of the film it covers is lit. Where two clips meet without a transition a
+  small + adds one: it selects the edit point, and the transitions to choose from come up. Settings only advanced mode
+  shows (a reversed direction, a changed motion blur, a transition placed off the edit point) are kept when the type or
+  length changes, and the card says the transition has more settings there. The marks are not shown on the selected
+  clip's edges, where its trim handles are, and there is no + between clips too narrow for it.
 - **Advanced.** A button that is always visible switches to advanced mode, the same switch as in the ⋯ menu and
   Settings.
 - **Undo and redo** are the editor's own buttons, always shown.
@@ -132,7 +139,7 @@ A trim of a storyline clip follows the magnetic timeline's rules (`Magnetic.kt`)
 | Its linked sound (its own audio, a file's further audio streams) | Trimmed with it. |
 | Clips on other tracks connected to it (titles, B-roll, music starting on it) | They stay on their frame of the trimmed clip. Those connected to later clips move with those clips. |
 | Captions | They hang on the storyline like connected clips and stay with their words. |
-| Transitions | Not changed. An edge with a transition can't be trimmed in simple mode (see below). |
+| Transitions | Kept. The clips still meet after the trim, and the transition is put back where it was. The trim stops where the transition would run out of footage: it keeps the part of the clip it covers, and the extra footage it shows past the edit point. |
 | The clip's own settings (grade, effects, keyframes, speed, volume) | Kept. The clip is the same clip; only its edges move. |
 
 ### What simple mode leaves alone
@@ -140,8 +147,9 @@ A trim of a storyline clip follows the magnetic timeline's rules (`Magnetic.kt`)
 When an edit can't be made safely in simple mode, the timeline stays exactly as it is. The strip says why and offers
 advanced mode, and nothing is simplified automatically.
 
-- **An edge with a transition.** Trimming there would change the transition, so the handle shows a lock. Touching it
-  explains and offers advanced mode.
+- **An edge on a row joined to the next clip by a transition.** Clips on a row don't ripple, so a trim would part
+  the two and the transition would go. The handle shows a lock; touching it explains and offers to remove the
+  transition, after which the edge trims. (A fade, with nothing on its other side, goes with its edge.)
 - **A clip on a locked track.** Nothing on a locked track changes, as in advanced mode.
 - **A film that is only on other tracks** (nothing on V1). The strip can't show it, so it says so and offers advanced
   mode.
@@ -158,11 +166,12 @@ advanced mode, and nothing is simplified automatically.
 - trimming the end (ripple, connected clips follow, one undo step, undo and redo);
 - cutting the start;
 - bringing back trimmed-off material;
-- edges with a transition and locked tracks;
+- edges with a transition (the storyline's trimmed within what the transition needs, a row's left alone) and locked
+  tracks; the transition marks on the edit points, selecting one, and the + selecting an edit point;
 - switching modes repeatedly: clips, tracks, transitions, magnetic side data, clip settings, grades and the undo
   history unchanged, and a trim in simple mode keeping the clip's own settings;
 - on screen: the strip in place of the timeline, the visible undo, redo and advanced buttons, a drag being one trim
-  and one undo step, the screen reader action, the blocked handle's dialog, and a film on other tracks.
+  and one undo step, the screen reader action, the blocked handles' dialogs (a row's transition offered for removal), and a film on other tracks.
 
 `SimpleModeTest` covers the mode setting, the dock, the badges, colour (and the filter on all clips) and export (Good
 and Best). `SimpleSoundsTest` covers the Sounds switches, `AddSheetsFlowTest` the Text sheet and `ExportDialogTest` the

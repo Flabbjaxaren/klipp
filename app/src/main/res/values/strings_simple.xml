@@ -91,7 +91,12 @@
     <string name="simple_advanced_button">Advanced</string>
     <string name="simple_open_advanced">Open advanced mode</string>
     <string name="simple_blocked_transition_title">This edge has a transition</string>
-    <string name="simple_blocked_transition">Shortening the clip here would change the transition, and simple mode leaves transitions as they are. Open advanced mode to trim this edge.</string>
+    <string name="simple_blocked_transition">A transition joins this clip to the one next to it. Trimming the edge here would part the two and the transition would go. Remove the transition to trim the edge.</string>
+    <string name="simple_blocked_remove_transition">Remove the transition</string>
+    <string name="simple_joint_transition">%1$s between %2$s and %3$s</string>
+    <string name="simple_joint_fade">%1$s on %2$s</string>
+    <string name="simple_joint_add">Add a transition between %1$s and %2$s</string>
+    <string name="simple_transition_more">This transition has more settings in advanced mode</string>
     <string name="simple_blocked_locked_title">The track is locked</string>
     <string name="simple_blocked_locked">Nothing on a locked track changes. Open advanced mode to unlock it.</string>
     <string name="simple_only_other_tracks">This film is on other tracks than the main one. Simple mode shows the main track only, so it leaves the film as it is – open advanced mode to edit it.</string>

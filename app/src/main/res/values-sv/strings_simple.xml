@@ -91,7 +91,12 @@
     <string name="simple_advanced_button">Avancerat</string>
     <string name="simple_open_advanced">Öppna avancerat läge</string>
     <string name="simple_blocked_transition_title">Kanten har en övergång</string>
-    <string name="simple_blocked_transition">Att korta klippet här skulle ändra övergången, och enkelt läge lämnar övergångar som de är. Öppna avancerat läge för att trimma den här kanten.</string>
+    <string name="simple_blocked_transition">En övergång binder ihop klippet med klippet bredvid. Att trimma kanten här skulle skilja dem åt, och övergången skulle försvinna. Ta bort övergången för att trimma kanten.</string>
+    <string name="simple_blocked_remove_transition">Ta bort övergången</string>
+    <string name="simple_joint_transition">%1$s mellan %2$s och %3$s</string>
+    <string name="simple_joint_fade">%1$s på %2$s</string>
+    <string name="simple_joint_add">Lägg till en övergång mellan %1$s och %2$s</string>
+    <string name="simple_transition_more">Övergången har fler inställningar i avancerat läge</string>
     <string name="simple_blocked_locked_title">Spåret är låst</string>
     <string name="simple_blocked_locked">Inget på ett låst spår ändras. Öppna avancerat läge för att låsa upp det.</string>
     <string name="simple_only_other_tracks">Filmen ligger på andra spår än huvudspåret. Enkelt läge visar bara huvudspåret och lämnar därför filmen som den är – öppna avancerat läge för att redigera den.</string>

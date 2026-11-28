@@ -53,8 +53,9 @@ class SimpleSoundsTest {
         assertNull(SimpleStripModel.block(st, st.clip(10), false))
         assertNull(SimpleStripModel.block(st, st.clip(10), true))
         assertNull(SimpleStripModel.moveBlock(st, st.clip(10)))
-        // a picture's transition still does
-        st.transitions = listOf(UiTransition(3, 2, 7.5f, 8.5f, from = 1L, to = 2L))
-        assertEquals(SimpleStripModel.Block.TRANSITION, SimpleStripModel.block(st, st.clip(1), false))
+        // a crossfade joining two sounds on their row still does (a trim would part them – SimpleStripTest)
+        st.commit(st.clips.map { if (it.id == 10L) it.copy(start = 13f) else it })
+        st.transitions = listOf(UiTransition(3, 4, 12.5f, 13.5f, from = 9L, to = 10L))
+        assertEquals(SimpleStripModel.Block.TRANSITION, SimpleStripModel.block(st, st.clip(9), false))
     }
 }
