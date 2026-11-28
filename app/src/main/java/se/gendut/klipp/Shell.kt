@@ -1272,7 +1272,7 @@ internal fun TransitionCard(state: EditorState, modifier: Modifier) {
         val tr = kept[0] ?: return@AnimatedVisibility
         val type = TransitionType.of(tr.effect)
         val between = tr.anchor == 0
-        val audio = tr.track >= 3
+        val audio = state.tracks.getOrNull(tr.track)?.kind == TrackKind.AUDIO
         Column(
             Modifier.fillMaxWidth().shadow(8.dp, RoundedCornerShape(24.dp)).clip(RoundedCornerShape(24.dp)).background(K.SurfaceHigh)
                 .padding(vertical = 8.dp).testTag("transitionCard"),
