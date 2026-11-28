@@ -1143,10 +1143,23 @@ private fun StripInfo(
                     val canStart = file && head > 0.05f && SimpleStripModel.block(state, selected, true) == null
                     val canEnd = file && tail > 0.05f && SimpleStripModel.block(state, selected, false) == null
                     if (!canStart && !canEnd) Text(stringResource(R.string.simple_trim_hint), color = K.OnSurfaceVar, fontSize = 13.sp)
-                    if (canStart) PillButton(stringResource(R.string.simple_trim_restore_start, SimpleStripModel.clock(head)),
-                        { SimpleStripModel.restore(state, selected, true) }, Modifier.testTag("simpleStrip:restoreStart"), filled = false)
-                    if (canEnd) PillButton(stringResource(R.string.simple_trim_restore_end, SimpleStripModel.clock(tail)),
-                        { SimpleStripModel.restore(state, selected, false) }, Modifier.testTag("simpleStrip:restoreEnd"), filled = false)
+                    val both = canStart && canEnd
+                    val startLong = stringResource(R.string.simple_trim_restore_start, SimpleStripModel.clock(head))
+                    val endLong = stringResource(R.string.simple_trim_restore_end, SimpleStripModel.clock(tail))
+                    // (both: one button and the two ways in its menu – side by side the second was cut off at Advanced)
+                    if (both) Box {
+                        var open by remember { mutableStateOf(false) }
+                        PillButton(stringResource(R.string.simple_trim_restore_menu), { open = true }, Modifier.testTag("simpleStrip:restore"), filled = false)
+                        androidx.compose.material3.DropdownMenu(open, { open = false }, shape = RoundedCornerShape(20.dp), containerColor = K.SurfaceHighest) {
+                            for ((label, startEdge) in listOf(startLong to true, endLong to false)) androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(label, color = K.OnSurface, fontWeight = FontWeight.Medium) },
+                                onClick = { open = false; SimpleStripModel.restore(state, selected, startEdge) },
+                                modifier = Modifier.testTag(if (startEdge) "simpleStrip:restoreStart" else "simpleStrip:restoreEnd"),
+                            )
+                        }
+                    }
+                    else if (canStart) PillButton(startLong, { SimpleStripModel.restore(state, selected, true) }, Modifier.testTag("simpleStrip:restoreStart"), filled = false)
+                    else if (canEnd) PillButton(endLong, { SimpleStripModel.restore(state, selected, false) }, Modifier.testTag("simpleStrip:restoreEnd"), filled = false)
                 }
                 else -> Text(stringResource(R.string.simple_strip_hint), color = K.OnSurfaceVar, fontSize = 13.sp)
             }

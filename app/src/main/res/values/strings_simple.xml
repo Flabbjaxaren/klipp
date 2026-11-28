@@ -81,6 +81,7 @@
     <string name="simple_trim_left">%1$s left (was %2$s)</string>
     <string name="simple_trim_restore_start">Bring back start (+%1$s)</string>
     <string name="simple_trim_restore_end">Bring back end (+%1$s)</string>
+    <string name="simple_trim_restore_menu">Bring back…</string>
     <string name="simple_handle_start">Start of %1$s</string>
     <string name="simple_handle_end">End of %1$s</string>
     <string name="simple_a11y_shorten">Shorten by half a second</string>

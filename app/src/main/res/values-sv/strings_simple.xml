@@ -81,6 +81,7 @@
     <string name="simple_trim_left">%1$s kvar (var %2$s)</string>
     <string name="simple_trim_restore_start">Ta tillbaka början (+%1$s)</string>
     <string name="simple_trim_restore_end">Ta tillbaka slutet (+%1$s)</string>
+    <string name="simple_trim_restore_menu">Ta tillbaka…</string>
     <string name="simple_handle_start">Början av %1$s</string>
     <string name="simple_handle_end">Slutet av %1$s</string>
     <string name="simple_a11y_shorten">Korta en halv sekund</string>
