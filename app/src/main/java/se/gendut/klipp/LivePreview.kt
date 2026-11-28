@@ -61,7 +61,14 @@ private data class GradeReq(
     val keyNode: Int?, val interacting: Boolean,
     /** The still's source time. */
     val at: Double = 0.0,
+    /** Scrubbing: graded small ([SCRUB_GRADE_PX]) – fast enough to keep up with the finger. */
+    val scrub: Boolean = false,
+    /** The still belonged near the place shown when it was asked for (see [GradedStill.ok]). */
+    val near: Boolean = true,
 )
+
+/** A graded still: the image, what it was graded from (the request's tag), its source time, and when it was asked for. */
+private class GradedStill(val tag: Any, val img: ImageBitmap, val at: Double, val near: Boolean, val askedMs: Long)
 
 object Frames {
     // kept by size, not count: a 1920 px frame is 8 MB (16 MB in floating point), a scrub frame a fraction of that
@@ -92,6 +99,20 @@ object Frames {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Uri, android.media.MediaExtractor>?): Boolean {
             if (size > 3) { runCatching { eldest?.value?.release() }; return true }
             return false
+        }
+    }
+
+    /** Pictures (a photo, a logo): the same image at every time, decoded once. */
+    private val pictures = object : LinkedHashMap<Uri, ImageBitmap>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Uri, ImageBitmap>?) = size > 6
+    }
+    fun cachedPicture(uri: Uri): ImageBitmap? = synchronized(pictures) { pictures[uri] }
+    /** A picture's image at the preview's size (see [se.gendut.klipp.engine.Stills]). */
+    suspend fun loadPicture(context: Context, uri: Uri): ImageBitmap? {
+        cachedPicture(uri)?.let { return it }
+        return withContext(worker) {
+            cachedPicture(uri) ?: se.gendut.klipp.engine.Stills.thumbnail(context, uri, se.gendut.klipp.engine.Perf.previewWidth())?.asImageBitmap()
+                ?.also { synchronized(pictures) { pictures[uri] = it } }
         }
     }
 
@@ -187,6 +208,8 @@ object GradeWorker {
     val dispatcher = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "grade").apply { isDaemon = true } }.asCoroutineDispatcher()
     /** At most ~15 graded preview frames per second while dragging – always the latest request. */
     const val MIN_GAP_MS = 66L
+    /** While scrubbing (small stills, a few milliseconds each): up to ~30 a second, so the picture keeps up with the finger. */
+    const val SCRUB_GAP_MS = 33L
     @Volatile var lastRun = 0L
     fun <T> hinted(block: () -> T): T = se.gendut.klipp.engine.Perf.gradeHint?.run(block) ?: block()
 }
@@ -221,9 +244,8 @@ fun LivePreview(
     // rebuilt after a change (no frame for a moment, see [force]) the last graded still is shown at once instead of the
     // ungraded (log) one while the new grade is worked out – with a film node on the CPU that took a few hundred ms, a
     // visible flash every time a value was changed
-    val graded = remember { mutableStateMapOf<Long, Pair<Any, ImageBitmap>>() }
-    // the source time of each graded still: an older one is only shown for the same frame (or while dragging/scrubbing)
-    val gradedAt = remember { HashMap<Long, Double>() }
+    // (with its source time: an older one is only shown for the same frame, or while dragging/scrubbing)
+    val graded = remember { mutableStateMapOf<Long, GradedStill>() }
     // (gone: the titles follow the playhead again)
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { state.pictureAt = null } }
     // the last image shown at the bottom: shown instead of black until a new clip's first frame is decoded – and the
@@ -261,9 +283,23 @@ fun LivePreview(
     // stills already in the cache (written into frames after composition)
     val hits = HashMap<Long, Pair<Double, ImageBitmap>>()
     // the source time is kept within the clip's in/out (never material that was trimmed away)
+    // pictures (a photo, a logo): one image for every time – without it a picture had no still, and while one was in
+    // sight the preview never had a whole picture: it stood still on the last one (or an ungraded one) until the finger rested
+    val pictures = HashSet<Long>()
     fun srcSec(c: ClipSnap) = c.sourceAt(c.start + (t - c.start).coerceIn(0.0, (c.duration - 0.04).coerceAtLeast(0.0)))
+    // a clip's still must belong near the place shown: one from far away (a clip covered by a full-frame layer gets no
+    // new stills – coming out from under it, its last one was from before the layer, 1.5 s off) was a flash of another
+    // moment of the clip under; then the last whole picture stays (stale) until the place's own still is there
+    // (a picture is the same at every time)
+    fun near(c: ClipSnap, at: Double?) = at != null && (c.id in pictures || kotlin.math.abs(at - srcSec(c)) <= STILL_LAG_S * maxOf(1.0, kotlin.math.abs(c.speed)))
     for (c in layers) if (c.text == null) {
         val media = controller.uriOf(c.item) ?: continue
+        if (se.gendut.klipp.engine.Stills.isStillFile(media)) {
+            pictures += c.id
+            Frames.cachedPicture(media)?.let { hits[c.id] = 0.0 to it }
+            LaunchedEffect(media) { Frames.loadPicture(ctx, media)?.let { frames[c.id] = 0.0 to it } }
+            continue
+        }
         // the proxy when there is one: 1080p with dense keyframes = much faster stills while scrubbing
         val uri = se.gendut.klipp.engine.Proxies.videoUri(media)
         // (the clip as playback reads it: its in point on its own frames, see FrameSnap – the still is playback's frame)
@@ -321,25 +357,35 @@ fun LivePreview(
             // one grading at a time per clip, always of the latest request; a grading in progress is never cancelled –
             // with a slow chain (a heavy node chain at full size) and a finger that keeps moving, cancelling meant that
             // nothing was ever shown until the finger stopped
-            val req by androidx.compose.runtime.rememberUpdatedState(GradeReq(tag, src, g, lk, keyNode, interacting, srcTime))
+            val req by androidx.compose.runtime.rememberUpdatedState(GradeReq(tag, src, g, lk, keyNode, interacting, srcTime, scrub = state.scrubbing, near = near(c, srcTime)))
             val filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(controller.uriOf(c.item))
             LaunchedEffect(Unit) {
-                snapshotFlow { req }.distinctUntilChanged().conflate().collect { r ->
+                var done: GradeReq? = null
+                snapshotFlow { req }.distinctUntilChanged().conflate().collect { first ->
                     // the time limit counts from the previous frame: during a drag the latest position is graded every
-                    // 66 ms at most instead of on every pointer event (less garbage, no queue)
-                    val wait = GradeWorker.lastRun + GradeWorker.MIN_GAP_MS - android.os.SystemClock.uptimeMillis()
+                    // 66 ms at most instead of on every pointer event (less garbage, no queue); scrubbing, every 33 ms
+                    val gap = if (first.scrub) GradeWorker.SCRUB_GAP_MS else GradeWorker.MIN_GAP_MS
+                    val wait = GradeWorker.lastRun + gap - android.os.SystemClock.uptimeMillis()
                     if (wait > 0) kotlinx.coroutines.delay(wait)
-                    GradeWorker.lastRun = android.os.SystemClock.uptimeMillis()
+                    // the latest request after the wait – not the one that started it: grading the older one put the
+                    // picture a wait behind the finger, past the still's lag when scrubbing fast, and it wasn't shown
+                    val r = req
+                    if (r == done) return@collect
+                    done = r
+                    val asked = android.os.SystemClock.uptimeMillis()
+                    GradeWorker.lastRun = asked
                     val out = kotlinx.coroutines.withContext(GradeWorker.dispatcher) { GradeWorker.hinted {
-                        val b = r.src.asAndroidBitmap()
+                        // scrubbing: always at the same small size – the film's programs are made for one size (a new
+                        // size rebuilt them), and a full frame through the film took 70–100 ms on the OnePlus (a scrub
+                        // still about 10): the picture stood still or showed the ungraded one meanwhile
+                        val b = r.src.asAndroidBitmap().let { if (r.scrub) scrubSized(it) else it }
                         se.gendut.klipp.engine.GpuGrade.apply(b, r.g, r.look, r.keyNode, filmColorOnly = true, filmRef = filmRef)?.asImageBitmap() ?: run {
                             var small = android.graphics.Bitmap.createScaledBitmap(b, 480, (480f * b.height / b.width).roundToInt().coerceAtLeast(1), true)
                             if (r.g != null) small = r.g.applyTo(small, r.keyNode)
                             r.look.applyTo(small).asImageBitmap()
                         }
                     } }
-                    gradedAt[c.id] = r.at
-                    graded[c.id] = r.tag to out
+                    graded[c.id] = GradedStill(r.tag, out, r.at, r.near, asked)
                 }
             }
         }
@@ -363,16 +409,18 @@ fun LivePreview(
     // a graded still for what is shown: the same frame, or (while a finger moves) the previous one – one frame late is
     // better than an ungraded flash, but another frame's picture is not shown when the player merely has no frame
     val moving = state.scrubbing || live != null || gs?.live != null
-    // a clip's still must belong near the place shown: one from far away (a clip covered by a full-frame layer gets no
-    // new stills – coming out from under it, its last one was from before the layer, 1.5 s off) was a flash of another
-    // moment of the clip under; then the last whole picture stays (stale) until the place's own still is there
-    fun near(c: ClipSnap, at: Double?) = at != null && kotlin.math.abs(at - srcSec(c)) <= STILL_LAG_S * maxOf(1.0, kotlin.math.abs(c.speed))
     fun stillFor(c: ClipSnap) = (hits[c.id] ?: frames[c.id])?.takeIf { near(c, it.first) }
-    fun gradedFor(c: ClipSnap): ImageBitmap? = graded[c.id]?.second?.takeIf {
-        (moving && near(c, gradedAt[c.id])) || (hits[c.id] ?: frames[c.id])?.first?.let { at -> kotlin.math.abs((gradedAt[c.id] ?: Double.NaN) - at) < 1e-3 } == true
-    }
+    // scrubbing fast, the place moves on further than the still's lag while a still is graded: a graded still asked for
+    // at most [GRADE_FRESH_MS] ago (of a still near its place then) is the newest there is – shown, never the ungraded one
+    val now = android.os.SystemClock.uptimeMillis()
+    fun gradedFor(c: ClipSnap): ImageBitmap? = graded[c.id]?.takeIf { gr ->
+        showGraded(moving, state.scrubbing, near(c, gr.at), gr.near, now - gr.askedMs,
+            sameFrame = (hits[c.id] ?: frames[c.id])?.first?.let { at -> kotlin.math.abs(gr.at - at) < 1e-3 } == true)
+    }?.img
     val bottom = layers.firstOrNull { it.text == null }
-    val bottomImg = bottom?.let { b -> stillFor(b)?.let { gradedFor(b) ?: it.second } }
+    // (only a picture as it is shown: graded, or a clip without a grade – the last picture is shown when the next isn't
+    // ready, and an ungraded one there was a flash of the ungraded clip at the start of every scrub)
+    val bottomImg = bottom?.let { b -> stillFor(b)?.let { gradedFor(b) ?: it.second.takeIf { b.id in ungraded } } }
     // write after composition, and drop images for clips no longer shown
     SideEffect {
         if (bottomImg != null) { lastBottom[0] = bottomImg; lastBottomAt[0] = t.toFloat() }
@@ -637,3 +685,27 @@ internal fun previewClipAt(clips: List<se.gendut.klipp.engine.ClipSnap>, t: Doub
 
 /** How far (source seconds, at normal speed) a clip's still may be from the place shown while scrubbing. */
 private const val STILL_LAG_S = 0.3
+
+/** How long after it was asked for a graded still is shown while scrubbing, wherever the playhead has gone since. */
+private const val GRADE_FRESH_MS = 250L
+
+/**
+ * Whether a clip's graded still is shown: for its own frame always; while a finger moves, one of a still near the place
+ * shown ([nearNow]), and while scrubbing also the newest one asked for at most [GRADE_FRESH_MS] ago ([ageMs]) of a still
+ * that was near its place then ([nearThen]) – scrubbing fast, the place moved on further than the still's lag while it
+ * was graded, and the ungraded still was shown instead.
+ */
+internal fun showGraded(moving: Boolean, scrubbing: Boolean, nearNow: Boolean, nearThen: Boolean, ageMs: Long, sameFrame: Boolean): Boolean =
+    sameFrame || (moving && (nearNow || (scrubbing && nearThen && ageMs <= GRADE_FRESH_MS)))
+
+/** The long side stills are graded at while scrubbing. */
+internal const val SCRUB_GRADE_PX = 640
+
+/** [b] at [SCRUB_GRADE_PX] on its long side (a scrub frame scaled up too: one size for every still of a scrub). */
+internal fun scrubSized(b: android.graphics.Bitmap): android.graphics.Bitmap {
+    val long = maxOf(b.width, b.height)
+    if (long == SCRUB_GRADE_PX) return b
+    val src = if (b.config == android.graphics.Bitmap.Config.HARDWARE) b.copy(android.graphics.Bitmap.Config.ARGB_8888, false) else b
+    val k = SCRUB_GRADE_PX.toFloat() / long
+    return android.graphics.Bitmap.createScaledBitmap(src, (src.width * k).roundToInt().coerceAtLeast(1), (src.height * k).roundToInt().coerceAtLeast(1), true)
+}
