@@ -1,0 +1,40 @@
+package se.gendut.klipp
+
+import android.net.Uri
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import se.gendut.klipp.engine.ExportPlace
+
+/** Where exports are saved, and how the place is named in the dialog and in "Saved to …". */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ExportPlaceTest {
+    private val c = RuntimeEnvironment.getApplication()
+    private fun tree(id: String) = Uri.parse("content://com.android.externalstorage.documents/tree/" + Uri.encode(id))
+
+    @Test fun aFolderIsNamedByItsPath() {
+        Str.init(c)
+        assertEquals("DCIM/Exporter", ExportPlace.label(c, tree("primary:DCIM/Exporter")))
+        assertEquals("Telefonens lagring", ExportPlace.label(c, tree("primary:")))
+        // an SD card: its volume, then the path
+        assertEquals("1A2B-3C4D/Film", ExportPlace.label(c, tree("1A2B-3C4D:Film")))
+        assertEquals("Filmer/Klipp", ExportPlace.label(c, null))
+    }
+
+    @Test fun aFileInMoviesIsSaidToBeInMovies() {
+        Str.init(c)
+        assertEquals("Filmer/Klipp", ExportPlace.labelOf(c, Uri.parse("content://media/external/video/media/12")))
+    }
+
+    @Test fun aFolderWithoutItsGrantIsNotUsed() {
+        Str.init(c)
+        // chosen once, the grant since taken back (or never held): the export goes to Movies/Klipp
+        c.getSharedPreferences("export_place", android.content.Context.MODE_PRIVATE).edit().putString("tree", tree("primary:Borta").toString()).commit()
+        assertNull(ExportPlace.usable(c))
+    }
+}

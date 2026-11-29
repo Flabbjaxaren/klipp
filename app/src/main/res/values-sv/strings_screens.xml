@@ -123,6 +123,12 @@
     <string name="exportui_mono">Mono</string>
     <string name="exportui_title">Exportera</string>
     <string name="exportui_file_name">Filnamn</string>
+    <string name="exportui_place">Spara i</string>
+    <string name="exportui_place_change">Ändra</string>
+    <string name="exportui_place_reset">Använd Filmer/Klipp</string>
+    <string name="exportui_place_default">Filmer/Klipp</string>
+    <string name="exportui_place_phone">Telefonens lagring</string>
+    <string name="exportui_place_failed">Den mappen går inte att spara i</string>
     <string name="exportui_go">Exportera</string>
     <string name="exportui_cancel">Avbryt</string>
     <string name="projectsscreen_preset_landscape_hd">Liggande HD</string>

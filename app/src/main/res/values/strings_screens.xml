@@ -123,6 +123,12 @@
     <string name="exportui_mono">Mono</string>
     <string name="exportui_title">Export</string>
     <string name="exportui_file_name">File name</string>
+    <string name="exportui_place">Save to</string>
+    <string name="exportui_place_change">Change</string>
+    <string name="exportui_place_reset">Use Movies/Klipp</string>
+    <string name="exportui_place_default">Movies/Klipp</string>
+    <string name="exportui_place_phone">Phone storage</string>
+    <string name="exportui_place_failed">That folder can’t be used for saving</string>
     <string name="exportui_go">Export</string>
     <string name="exportui_cancel">Cancel</string>
     <string name="projectsscreen_preset_landscape_hd">Landscape HD</string>

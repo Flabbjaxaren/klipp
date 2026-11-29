@@ -255,8 +255,11 @@ internal object MediaStoreEntries : ExportGuard.Entries {
         }
     }
 
+    // (a file in a folder the user chose is a document, not a MediaStore entry: it has no pending mark – not noted as
+    // published, it is taken as half written)
     override fun pending(c: Context, uri: Uri): Boolean? =
-        query(c, uri, null, null)?.use { if (it.moveToFirst()) it.getInt(1) == 1 else null }
+        if (uri.authority != MediaStore.AUTHORITY) true
+        else query(c, uri, null, null)?.use { if (it.moveToFirst()) it.getInt(1) == 1 else null }
 
     override fun ownPending(c: Context): List<Uri> {
         val base = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
@@ -267,6 +270,7 @@ internal object MediaStoreEntries : ExportGuard.Entries {
     }
 
     override fun delete(c: Context, uri: Uri) {
-        c.contentResolver.delete(uri, null, null)
+        if (uri.authority != MediaStore.AUTHORITY) android.provider.DocumentsContract.deleteDocument(c.contentResolver, uri)
+        else c.contentResolver.delete(uri, null, null)
     }
 }

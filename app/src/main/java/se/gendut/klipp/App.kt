@@ -352,7 +352,7 @@ private fun KlippAppContent(
         androidx.compose.material3.AlertDialog(
             onDismissRequest = close,
             title = { Text(stringResource(when { n.saved -> R.string.app_export_saved_late_title; n.failure != null -> R.string.app_export_failed_title; else -> R.string.app_export_interrupted_title })) },
-            text = { androidx.compose.foundation.layout.Column { Text(if (n.failure != null) stringResource(R.string.app_export_failed, n.failure) else stringResource(if (n.saved) R.string.app_export_saved_late else R.string.app_export_interrupted, n.name))
+            text = { androidx.compose.foundation.layout.Column { Text(if (n.failure != null) stringResource(R.string.app_export_failed, n.failure) else if (n.saved) stringResource(R.string.app_export_saved_late, n.name, se.gendut.klipp.engine.ExportPlace.label(context)) else stringResource(R.string.app_export_interrupted, n.name))
                 // a message (an action refused, an error) shows in the dialog, not behind it
                 MessageHost(inline = true)
             } },
@@ -429,7 +429,7 @@ private fun KlippAppContent(
         val j = exportJob ?: return@LaunchedEffect
         when (j.phase) {
             se.gendut.klipp.engine.ExportJobs.Phase.SAVED -> {
-                haptics.confirm(); toaster.show(Str.t(R.string.app_export_saved) + (j.message?.let { " · $it" } ?: ""))
+                haptics.confirm(); toaster.show(Str.t(R.string.app_export_saved, se.gendut.klipp.engine.ExportPlace.labelOf(context, j.uri)) + (j.message?.let { " · $it" } ?: ""))
                 // simple mode's Save and share: the phone's share sheet for the file
                 if (shareNext) j.uri?.let { u -> runCatching {
                     context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)

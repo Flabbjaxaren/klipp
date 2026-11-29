@@ -48,13 +48,13 @@
     <string name="app_luts_imported">LUTs imported: %1$d (failed: %2$d)</string>
     <string name="app_export_needs_clips">Export needs real clips</string>
     <string name="app_timeline_empty">The timeline is empty</string>
-    <string name="app_export_saved">Saved to Movies/Klipp</string>
+    <string name="app_export_saved">Saved to %1$s</string>
     <string name="app_export_failed">Export failed: %1$s</string>
     <string name="app_export_interrupted">The export of “%1$s” was stopped before it was done. No file was saved – export it again.</string>
     <string name="app_ok">OK</string>
     <string name="app_export_interrupted_title">Export interrupted</string>
     <string name="app_export_saved_late_title">Export saved</string>
-    <string name="app_export_saved_late">“%1$s” was saved to Movies/Klipp.</string>
+    <string name="app_export_saved_late">“%1$s” was saved to %2$s.</string>
     <string name="app_export_cancelled">Export cancelled – no file was saved</string>
     <string name="app_export_time_limit">Export stopped: Android\'s time limit for work in the background was reached. No file was saved.</string>
     <string name="app_export_denied_title">The export couldn\'t start</string>

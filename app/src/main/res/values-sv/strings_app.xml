@@ -48,13 +48,13 @@
     <string name="app_luts_imported">LUT:ar importerade: %1$d (misslyckades: %2$d)</string>
     <string name="app_export_needs_clips">Export kräver riktiga klipp</string>
     <string name="app_timeline_empty">Tidslinjen är tom</string>
-    <string name="app_export_saved">Sparad i Filmer/Klipp</string>
+    <string name="app_export_saved">Sparad i %1$s</string>
     <string name="app_export_failed">Export misslyckades: %1$s</string>
     <string name="app_export_interrupted">Exporten av ”%1$s” stoppades innan den var klar. Ingen fil sparades – exportera igen.</string>
     <string name="app_ok">OK</string>
     <string name="app_export_interrupted_title">Exporten avbröts</string>
     <string name="app_export_saved_late_title">Exporten sparades</string>
-    <string name="app_export_saved_late">”%1$s” sparades i Filmer/Klipp.</string>
+    <string name="app_export_saved_late">”%1$s” sparades i %2$s.</string>
     <string name="app_export_cancelled">Exporten avbröts – ingen fil sparades</string>
     <string name="app_export_time_limit">Exporten stoppades: Androids tidsgräns för arbete i bakgrunden nåddes. Ingen fil sparades.</string>
     <string name="app_export_denied_title">Exporten kunde inte starta</string>

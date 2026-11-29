@@ -26,8 +26,9 @@
     <string name="playback_nothing_to_play">Nothing to play yet – add a clip to the timeline</string>
     <string name="playback_timeline_empty">The timeline is empty</string>
     <string name="playback_export_size_mismatch">asked for %1$d×%2$d – the phone’s encoder couldn’t make that size</string>
-    <string name="playback_create_file_failed">Could not create the file in Movies</string>
-    <string name="playback_write_file_failed">Could not write the file in Movies</string>
+    <string name="playback_create_file_failed">Could not create the file</string>
+    <string name="playback_write_file_failed">Could not write the file</string>
+    <string name="playback_place_unreachable">%1$s could not be reached – saved to Movies/Klipp instead</string>
     <!-- ProRes import (engine/ProRes.kt) -->
     <string name="prores_converting">Converting %1$s from ProRes – the phone can\'t play ProRes as it is</string>
     <string name="prores_ready">%1$s is converted and ready to edit</string>

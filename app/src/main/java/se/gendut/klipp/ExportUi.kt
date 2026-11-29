@@ -306,6 +306,7 @@ fun ExportDialog(
                 Column(if (low) Modifier else Modifier.weight(1f, fill = false).then(if (simple) Modifier.heightIn(max = 420.dp) else Modifier.height(420.dp)).verticalScroll(rememberScrollState())) {
                     // (simple mode: the file gets the date as its name)
                     if (!simple) TextInput(stringResource(R.string.exportui_file_name), name) { name = it.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80) }
+                    ExportPlaceRow()
                     ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, hlgSdrNote) { s = it }
                 }
                 Text(
@@ -466,6 +467,32 @@ private fun QualityCard(label: String, hint: String, on: Boolean, recommended: B
                     modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(6.dp)).background(K.Primary).padding(horizontal = 6.dp, vertical = 2.dp))
             }
             Text(hint, color = K.OnSurfaceVar, fontSize = 12.sp)
+        }
+    }
+}
+
+/** Where the file is saved: Movies/Klipp or a folder chosen with the phone's folder picker (kept for every project). */
+@Composable
+private fun ExportPlaceRow() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val tree = se.gendut.klipp.engine.ExportPlace.tree.also { se.gendut.klipp.engine.ExportPlace.load(ctx) }
+    val failed = stringResource(R.string.exportui_place_failed)
+    val toaster = LocalToaster.current
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) runCatching { se.gendut.klipp.engine.ExportPlace.choose(ctx, uri) }.onFailure { toaster?.show(failed) }
+    }
+    val label = remember(tree) { se.gendut.klipp.engine.ExportPlace.label(ctx, tree) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag("exp:place")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.exportui_place), color = K.OnSurfaceVar, fontSize = 12.sp)
+                Text(label, color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.testTag("exp:placeName"))
+            }
+            FlatTextButton(onClick = { runCatching { pick.launch(tree) } }, modifier = Modifier.testTag("exp:placeChange")) { Text(stringResource(R.string.exportui_place_change)) }
+        }
+        if (tree != null) FlatTextButton(onClick = { se.gendut.klipp.engine.ExportPlace.choose(ctx, null) }, modifier = Modifier.testTag("exp:placeReset")) {
+            Text(stringResource(R.string.exportui_place_reset), fontSize = 13.sp)
         }
     }
 }

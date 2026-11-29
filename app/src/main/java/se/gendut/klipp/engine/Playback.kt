@@ -1569,8 +1569,44 @@ object Exporter {
         // stays and the export counts as saved even if a cancel comes after (ExportGuard knows – ExportJobs says it)
         return withContext(Dispatchers.IO) {
             val job = coroutineContext[kotlinx.coroutines.Job]
-            runCatching { saveToMovies(context, out, name) { job?.isActive == false } }
+            runCatching {
+                // the folder chosen for exports; one that can't be reached (its grant taken back, the card out, the
+                // folder gone) is said, and the file goes to Movies/Klipp rather than being lost after the whole render
+                val tree = ExportPlace.load(context)
+                val usable = ExportPlace.usable(context)
+                val folder = usable?.let { t -> runCatching { createInFolder(context, t, name) }.onFailure { se.gendut.klipp.CrashReport.note("export: chosen folder not written: ${it.message}") }.getOrNull() }
+                if (folder != null) saveToFolder(context, folder, out) { job?.isActive == false }
+                else {
+                    if (tree != null) lastResult = listOfNotNull(lastResult, Str.t(R.string.playback_place_unreachable, ExportPlace.label(context, tree))).joinToString(" · ")
+                    saveToMovies(context, out, name) { job?.isActive == false }
+                }
+            }
         }
+    }
+
+    /** A new file [name].mp4 in the chosen folder [tree] (Android adds " (1)" to a name already taken). */
+    private fun createInFolder(context: Context, tree: Uri, name: String): Uri {
+        val dir = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree))
+        return android.provider.DocumentsContract.createDocument(context.contentResolver, dir, "video/mp4", "$name.mp4")
+            ?: error(Str.t(R.string.playback_create_file_failed))
+    }
+
+    /** [file] → the new document [uri] in the chosen folder; a half file is removed (as from Movies). */
+    private fun saveToFolder(context: Context, uri: Uri, file: File, cancelled: () -> Boolean): Uri {
+        val resolver = context.contentResolver
+        // recorded before a byte is written: if the process dies in the copy, the next start removes the half file
+        ExportGuard.writing(context, uri)
+        try {
+            (resolver.openOutputStream(uri, "w") ?: error(Str.t(R.string.playback_write_file_failed))).use { o -> file.inputStream().use { copyFile(it, o, file.length(), cancelled) } }
+            ExportLatch.atPublished()
+            ExportGuard.published(context)
+        } catch (e: Exception) {
+            runCatching { android.provider.DocumentsContract.deleteDocument(resolver, uri) }
+            throw e
+        } finally {
+            file.delete()
+        }
+        return uri
     }
 
     /**
