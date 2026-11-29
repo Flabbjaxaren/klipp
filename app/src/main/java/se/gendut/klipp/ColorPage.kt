@@ -337,6 +337,14 @@ data class ColorClip(
 )
 
 /** The clip the color page works on: the selected one, else the topmost under the playhead, else the first. */
+/** The clips the color page grades: the video clips of all video tracks, in timeline order. */
+internal fun colorClipsOf(controller: se.gendut.klipp.engine.ProjectController): List<ColorClip> {
+    val q = controller.snapshot.sequence ?: return emptyList()
+    return q.video.flatMapIndexed { k, t ->
+        t.clips.filter { it.text == null }.map { c -> ColorClip(c.id, c.name, c.start.toFloat(), c.end.toFloat(), controller.uriOf(c.item), c.sourceIn, q.video.size - 1 - k, c.speed, c.hold, c.reverse, item = c.item) }
+    }.sortedBy { it.start }
+}
+
 internal fun currentColorClip(clips: List<ColorClip>, state: EditorState): ColorClip? =
     clips.firstOrNull { it.id == state.selected }
         ?: clips.filter { state.playhead >= it.start && state.playhead < it.end }.minByOrNull { it.track }

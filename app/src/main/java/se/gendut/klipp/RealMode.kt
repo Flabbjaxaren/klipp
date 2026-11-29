@@ -400,7 +400,17 @@ fun BigButton(label: String, onClick: () -> Unit, color: Color = K.SurfaceHighes
 /** Syncs playback with the timeline: playhead, play/pause and reloading after edits. */
 @OptIn(FlowPreview::class)
 @Composable
-fun PlaybackSync(controller: ProjectController, playback: ProgramPlayback, state: EditorState, onError: (String) -> Unit) {
+fun PlaybackSync(
+    controller: ProjectController, playback: ProgramPlayback, state: EditorState,
+    /**
+     * The stretch of the timeline playback goes round in, or null: the whole timeline (the color page: the clip being
+     * graded – a grade is judged over its clip, not by playing on into the next one). Asked at the start, and again when
+     * [loopKey] changes (another clip chosen, the page turned).
+     */
+    loopRange: () -> ClosedFloatingPointRange<Double>? = { null },
+    loopKey: () -> Any? = { null },
+    onError: (String) -> Unit,
+) {
     // always the latest callback (not the one from the first composition)
     val onErrorNow by androidx.compose.runtime.rememberUpdatedState(onError)
     LaunchedEffect(playback) {
@@ -435,6 +445,11 @@ fun PlaybackSync(controller: ProjectController, playback: ProgramPlayback, state
         se.gendut.klipp.engine.ScrubFrames.paused = state.playing
         if (state.playing) {
             runCatching { if (playback.player.isScrubbingModeEnabled) playback.player.isScrubbingModeEnabled = false }
+            val fps0 = controller.snapshot.fps.takeIf { it > 0.0 } ?: 25.0
+            var key = loopKey()
+            var range = loopRange()
+            // (outside the stretch, or on its last frame: from its start)
+            range?.let { r -> if (state.playhead < r.start || state.playhead >= r.endInclusive - 1.0 / fps0) state.playhead = r.start.toFloat() }
             val err = playback.start(state.playhead.toDouble())
             if (err != null) { onError(err); state.playing = false; return@LaunchedEffect }
             var lastPos = -1.0
@@ -449,6 +464,17 @@ fun PlaybackSync(controller: ProjectController, playback: ProgramPlayback, state
                 // upper layer's hidden tail is longer) – the playhead stood after the end and the picture went black)
                 val end = controller.snapshot.sequence?.duration?.takeIf { it > 0.0 }
                 if (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_ENDED) { state.playhead = (if (end != null) minOf(pos, end) else pos).toFloat(); loopHead[0] = state.playhead }
+                // going round in a stretch: another clip chosen (or the page turned) asks anew; at the stretch's end – half
+                // a frame early, so the next clip's first frame never shows – back to its start, still playing
+                val k = loopKey()
+                if (k != key) { key = k; range = loopRange() }
+                val r = range
+                if (r != null && p.playbackState != Player.STATE_IDLE && (pos < r.start - 0.5 / fps0 || pos >= r.endInclusive - 0.5 / fps0)) {
+                    state.playhead = r.start.toFloat(); loopHead[0] = state.playhead
+                    if (p.playbackState == Player.STATE_ENDED) playback.start(r.start) else playback.seek(r.start)
+                    lastPos = -1.0; stuckFrames = 0
+                    continue
+                }
                 when {
                     p.playbackState == Player.STATE_ENDED -> state.playing = false
                     // the player paused itself (e.g. headphones unplugged) – not while its start waits for the first frame

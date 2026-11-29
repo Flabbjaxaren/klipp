@@ -500,7 +500,10 @@ private fun KlippAppContent(
         ) { st, name -> exportAsk = false; shareNext = false; runExport(st, name) }
         }
     }
-    if (controller != null && playback != null) PlaybackSync(controller, playback, state) { toaster.show(it) }
+    // on the color page playback goes round in the clip being graded, never on through the timeline
+    if (controller != null && playback != null) PlaybackSync(controller, playback, state,
+        loopRange = { if (!gs.active) null else currentColorClip(colorClipsOf(controller), state)?.let { it.start.toDouble()..it.end.toDouble() } },
+        loopKey = { gs.active to state.selected }) { toaster.show(it) }
     // voice-over: countdown, recording while the timeline plays muted, then the file is placed on the track
     val voice = remember { VoiceOverUi() }
     val recorder = remember(context) { VoiceOverRecorder(context) }
@@ -1022,11 +1025,7 @@ private fun KlippAppContent(
         fun colorClips(): List<ColorClip> {
             val q = controller?.snapshot?.sequence
             val revision = controller?.revision
-            return remember(q, revision) {
-                q?.video?.flatMapIndexed { k, t ->
-                    t.clips.filter { it.text == null }.map { c -> ColorClip(c.id, c.name, c.start.toFloat(), c.end.toFloat(), controller.uriOf(c.item), c.sourceIn, q.video.size - 1 - k, c.speed, c.hold, c.reverse, item = c.item) }
-                }.orEmpty().sortedBy { it.start }
-            }
+            return remember(q, revision) { controller?.let { colorClipsOf(it) }.orEmpty() }
         }
 
         @Composable
