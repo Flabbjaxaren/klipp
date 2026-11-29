@@ -7,6 +7,7 @@
     <string name="colortools_lut_strength">LUT strength</string>
     <string name="colortools_drt_title">Display transform · OpenDRT</string>
     <string name="colortools_drt_intro">Turns log footage into a finished image. Put it in the last node of the chain and grade in the nodes before it – then you grade in log.</string>
+    <string name="colortools_drt_after_film">Has no effect here: a whole film before this point (or in this node) already makes the finished picture. Put OpenDRT in a node before the film, or set the film to Effects only.</string>
     <string name="colortools_off">Off</string>
     <string name="colortools_on">On</string>
     <string name="colortools_shot_in">Shot in</string>

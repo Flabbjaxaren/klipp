@@ -85,7 +85,9 @@ import kotlin.math.roundToInt
 /** LUT in the selected node (this clip only). The LUT is applied after the node's other adjustments. */
 @Composable
 fun NodeLutEditor(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (GradeNode) -> Unit, onImport: (((String) -> Unit) -> Unit)?, preview: LutPreview? = null,
-                  logHint: se.gendut.klipp.engine.OpenDrt.Input? = null) {
+                  logHint: se.gendut.klipp.engine.OpenDrt.Input? = null,
+                  /** The node's OpenDRT does nothing: a whole film renders the picture before it (ClipGrade.afterFilm). */
+                  drtIgnored: Boolean = false) {
     // the LUT is read (and OpenDRT baked, 33³ points) on a background thread before the node is committed – never on the main thread
     val bake = rememberCoroutineScope()
     val pending = androidx.compose.runtime.remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
@@ -118,7 +120,7 @@ fun NodeLutEditor(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (GradeNod
                 // with OpenDRT the LUT is baked together with the transform – it is rebuilt when the finger lifts
                 onLive = { if (n.drt == null) onLive(n.copy(lutMix = it)) }) { onCommit(n.copy(lutMix = it)) }
         }
-        DrtEditor(n, onCommit, logHint)
+        DrtEditor(n, onCommit, logHint, drtIgnored)
     }
 }
 
@@ -127,12 +129,17 @@ fun NodeLutEditor(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (GradeNod
  * color rendering. Applied after the node's adjustments and LUT – put it in the last node for an "output transform".
  */
 @Composable
-private fun DrtEditor(n: GradeNode, onCommit: (GradeNode) -> Unit, logHint: se.gendut.klipp.engine.OpenDrt.Input? = null) {
+private fun DrtEditor(n: GradeNode, onCommit: (GradeNode) -> Unit, logHint: se.gendut.klipp.engine.OpenDrt.Input? = null, ignored: Boolean = false) {
     val d = n.drt
     SectionTitle(stringResource(R.string.colortools_drt_title))
     Text(
         stringResource(R.string.colortools_drt_intro),
         color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+    )
+    // on, but left out: a whole film before it (or in this node) already renders the picture for the display
+    if (ignored && d != null) Text(
+        stringResource(R.string.colortools_drt_after_film),
+        color = K.Error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp).testTag("drt:ignored"),
     )
     Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ToggleChip(stringResource(R.string.colortools_off), d == null, { onCommit(n.copy(drt = null)) }, Modifier.testTag("drt:off"))

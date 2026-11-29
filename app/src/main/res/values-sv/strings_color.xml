@@ -7,6 +7,7 @@
     <string name="colortools_lut_strength">LUT-styrka</string>
     <string name="colortools_drt_title">Bildomvandling · OpenDRT</string>
     <string name="colortools_drt_intro">Gör om loggmaterial till färdig bild. Lägg den i nodkedjans sista nod och färga i noderna före – då graderar du i loggen.</string>
+    <string name="colortools_drt_after_film">Gör ingenting här: en hel film före (eller i den här noden) gör redan den färdiga bilden. Lägg OpenDRT i en nod före filmen, eller ställ filmen på Bara effekter.</string>
     <string name="colortools_off">Av</string>
     <string name="colortools_on">På</string>
     <string name="colortools_shot_in">Filmat i</string>

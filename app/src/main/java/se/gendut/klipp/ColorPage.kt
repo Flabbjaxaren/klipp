@@ -248,7 +248,9 @@ class GradeState {
      * (the film's halation, grain, diffusion). The values are prepared off the main thread, only the latest is used
      * (a drag never queues up); no undo step – the commit follows.
      */
-    fun previewNode(clip: Long, n: GradeNode) {
+    fun previewNode(clip: Long, n0: GradeNode) {
+        // as the chain computes it: an OpenDRT a whole film makes idle stays out while dragging too (ClipGrade.afterFilm)
+        val n = if (n0.drt != null && ClipGrade.drtIgnored(of(clip).let { g -> g.copy(nodes = g.nodes.map { if (it.id == n0.id) n0 else it }) }, n0.id)) n0.copy(drt = null) else n0
         previewNext.set(clip to n)
         if (!previewRunning.compareAndSet(false, true)) return
         Thread({
@@ -718,7 +720,8 @@ private fun NodeTools(
                             }
                         }
                     })
-                    3 -> NodeLutEditor(node, onLive = ::live, onCommit = ::commit, onImport = onImportLut, preview = lutPreview, logHint = logHint)
+                    3 -> NodeLutEditor(node, onLive = ::live, onCommit = ::commit, onImport = onImportLut, preview = lutPreview, logHint = logHint,
+                        drtIgnored = ClipGrade.drtIgnored(gs.of(current.id), node.id))
                     6 -> FilmEditor(node, onCommit = ::commit, onLive = { gs.previewNode(current.id, it) }, logHint = logHint)
                     4 -> QualifierEditor(current.id, node, gs, onLive = ::live, onCommit = ::commit, onPick = {
                         if (gs.pick != null) { gs.pick = null; return@QualifierEditor }
