@@ -917,18 +917,31 @@ data class ClipGrade(
          * An OpenDRT in the same node as a whole film (not "Effects only") or in a node after it is left out. The film
          * already renders the picture for the display (negative, print and scan); OpenDRT after it read that picture as
          * log footage and rendered it a second time (crushed blacks, clipped saturated color, and an HLG export stretched
-         * to 1000 nits). With the film as the last rendering, the clip isn't [hlgReady]: an HLG export converts its
+         * to 1000 nits). In the film's own node the OpenDRT comes first and the film then read a display picture as the
+         * log it is set to. With the film as the last rendering, the clip isn't [hlgReady]: an HLG export converts its
          * picture from SDR (see SdrHlg), as for an ungraded clip.
+         *
+         * Only a film over the whole picture counts: a film limited by a window or a qualifier leaves the rest of the
+         * picture log, which the OpenDRT after it still has to render.
          */
         fun afterFilm(ns: List<GradeNode>): List<GradeNode> {
             var film = false
             return ns.map { n ->
-                val whole = n.film?.effectsOnly == false && n.enabled && n.mix > 0.0001f
+                val whole = rendersFilm(n)
                 // the same node too: its OpenDRT comes before its film
                 val m = if ((film || whole) && n.drt != null) n.copy(drt = null) else n
                 if (whole) film = true  // "Effects only" keeps the image's own colors
                 m
             }
+        }
+
+        /** The node's film renders the whole picture for the display (see [afterFilm]). */
+        fun rendersFilm(n: GradeNode): Boolean = n.film?.effectsOnly == false && n.enabled && n.mix > 0.0001f && !n.hasKey
+
+        /** The node [id]'s OpenDRT is left out in [g] (a whole film renders the picture before it, see [afterFilm]). */
+        fun drtIgnored(g: ClipGrade, id: Int): Boolean {
+            val n = g.nodes.firstOrNull { it.id == id } ?: return false
+            return n.drt != null && afterFilm(g.nodes).firstOrNull { it.id == id }?.drt == null
         }
 
         /** Older projects may have "input" (removed log conversion) – it is ignored. */
