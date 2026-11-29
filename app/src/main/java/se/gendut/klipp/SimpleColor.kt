@@ -68,12 +68,16 @@ fun SimpleColorPage(
         Spacer(Modifier.height(6.dp))
         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(K.Surface).padding(top = 10.dp)) {
             if (current == null) { NoClip(); return@Box }
-            Column(Modifier.fillMaxSize().verticalScroll(remember(current.id) { androidx.compose.foundation.ScrollState(0) }).padding(bottom = LocalBarSpace.current + 20.dp).testTag("colorScroll")) {
-                // (decided on the stored grade: a drag's live values never switch the page to the advanced card)
-                if (!SimpleGrade.fits(gs.grades[current.id])) AdvancedColorCard(state, gs, current)
-                else SimpleColorTools(state, gs, current, onImportLut, clips)
-                if (timelineLook) Text(stringResource(R.string.simple_color_timeline_look), color = K.OnSurfaceVar, fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp).testTag("simpleColor:timelineLook"))
+            Column(Modifier.fillMaxSize()) {
+                // the playhead within the clip: a look is judged over the clip, not on one frame
+                ClipScrubber(state, current, null, Modifier.padding(bottom = 6.dp))
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(remember(current.id) { androidx.compose.foundation.ScrollState(0) }).padding(bottom = LocalBarSpace.current + 20.dp).testTag("colorScroll")) {
+                    // (decided on the stored grade: a drag's live values never switch the page to the advanced card)
+                    if (!SimpleGrade.fits(gs.grades[current.id])) AdvancedColorCard(state, gs, current)
+                    else SimpleColorTools(state, gs, current, onImportLut, clips)
+                    if (timelineLook) Text(stringResource(R.string.simple_color_timeline_look), color = K.OnSurfaceVar, fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp).testTag("simpleColor:timelineLook"))
+                }
             }
         }
     }

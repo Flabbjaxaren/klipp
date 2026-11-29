@@ -407,7 +407,12 @@ fun ColorPage(
             when {
                 more -> ColorMore(state, gs, clips, current, look, setNode = { nodeId = it }, onStillMenu = { haptics.heavy(); stillMenu = it }, onDone = { more = false }, timeline = timeline)
                 current == null || node == null -> NoClip()
-                else -> NodeTools(state, gs, current, node, editor, { editor = it }, onImportLut, setNode = { nodeId = it })
+                else -> Column(Modifier.fillMaxSize()) {
+                    // the playhead within the clip, for every tool: a grade is judged over the clip, not on one frame
+                    // (the Window tool also marks the stretch its tracking covers)
+                    ClipScrubber(state, current, node.win.takeIf { editor == 5 && it.on }?.track?.let { it.t0..it.end }, Modifier.padding(bottom = 6.dp))
+                    NodeTools(state, gs, current, node, editor, { editor = it }, onImportLut, setNode = { nodeId = it })
+                }
             }
         }
     }
@@ -721,8 +726,6 @@ private fun NodeTools(
                         }
                     })
                     5 -> Column {
-                        // the window follows over time: the playhead for the clip, with the tracked stretch marked
-                        ClipScrubber(state, current, node.win.takeIf { it.on }?.track?.let { it.t0..it.end }, Modifier.padding(bottom = 6.dp))
                         WindowEditor(current.id, node, gs, onLive = ::live, onCommit = ::commit, colorClip = current, playhead = { state.playhead }, seek = { state.playing = false; state.playhead = it })
                     }
                     else -> Flush {
