@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -368,12 +369,23 @@ object McpBridge {
             texts(Thread.getAllStackTraces().entries.filter { want.isEmpty() || it.key.name.contains(want, true) }.sortedBy { it.key.name }
                 .joinToString("\n\n") { (t, st) -> "${t.name} (${t.state})\n" + st.take(40).joinToString("\n") { "  at $it" } })
         },
-        Tool("import_files", "Import files by path (e.g. the app's external files dir) through the app's own import, as the picker does.",
+        Tool("import_files", "Import files by path (e.g. the app's external files dir) through the app's own import, as the picker does " +
+                "(a MotionCam .mcraw is developed first, as from the MotionCam picker: its placeholder at once, the develop in its place).",
             JSONObject().put("paths", JSONObject().put("type", "array").put("items", prop("string", "absolute path")))) { a ->
             val arr = a.getJSONArray("paths")
             val uris = (0 until arr.length()).map { android.net.Uri.fromFile(java.io.File(arr.getString(it))) }
-            ctl().import(uris)
-            texts("importing ${uris.size} files")
+            val c = ctl()
+            if (uris.any { it.path.orEmpty().endsWith(".mcraw", ignoreCase = true) }) {
+                val ctx = activity ?: error("no activity")
+                @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+                kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                    importMcraw(ctx, uris, onEach = { c.import(it) }) { msg -> CrashReport.note("bridge import: $msg") }
+                }
+                texts("importing ${uris.size} files (MotionCam developed first; see mcraw_log.txt)")
+            } else {
+                c.import(uris)
+                texts("importing ${uris.size} files")
+            }
         },
         Tool("render_diag", "Pre-render diagnostics: op=live deletes the renders (of every project) and holds rendering (the timeline plays live), op=resume lets it render again; op=hold holds rendering and keeps the renders; op=status: what is being made (pre-render progress, proxies and node caches in progress); op=rebuild makes the player build its composition again (nothing deleted); op=chunks lists the timeline's chunks (a, b, ready); op=copy copies the chunk and joined files that exist to the app's external files/diag; op=render renders a..b into files/diag/<name>.mp4 without the cache (mode chunk: as a chunk, from the proxies; export: export settings from the originals; grades: overrides for this render only).",
             JSONObject().put("op", prop("string", "live | resume | hold | rebuild | status | chunks | copy | render")).put("a", prop("number", "s")).put("b", prop("number", "s"))
