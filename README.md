@@ -39,12 +39,14 @@ version and keep your projects. Requires Android 10+ on a 64-bit ARM phone.
   tap the ones you want to insert – one transcript per clip, shared by both. Automatic captions.
 - 🎨 **Color:** node-based grading (wheels, curves, qualifiers, power windows with object and face tracking), LUTs,
   scopes, spektrafilm film simulation, OpenDRT, floating point through the whole video chain. Log input from phones and
-  cinema cameras: Apple Log, vivo Log, S-Log3, V-Log, LogC3/LogC4, F-Log2, Log3G10, DaVinci Intermediate, ACEScct, T-Log.
+  cinema cameras: Apple Log, vivo Log, DJI D-Log and D-Log2 (recognized from the clip), S-Log3, V-Log, LogC3/LogC4, F-Log2, Log3G10,
+  DaVinci Intermediate, ACEScct, T-Log. On the Color page playback loops the clip being graded, with a scrub strip for it.
 - 🎞️ **Video layers:** transitions, titles and templates, captions, blend modes, masks with keyframes and tracking,
   keyframed motion, opacity and volume – linear, easy ease, ease in/out or hold, and a value graph with bezier
   handles (evaluated with the engine's own curve math, so preview and export match). Auto reframe: a clip is zoomed to
   fill the frame and follows the face (e.g. 16:9 footage in a 9:16 project) – or a person you tap in the picture, also
-  one seen from behind (Follow person).
+  one seen from behind (Follow person). Motion blur per pixel from the clip's own motion (optical flow), as from a
+  180° shutter.
 - 🎧 **Audio:** volume lines on the clips in the timeline (tap for a keyframe, drag the line or a keyframe, double tap
   to delete), mixer with automation, effects (noise reduction, speech enhance, EQ, compressor …), ducking under
   speech, loudness measurement, voice-over, text to speech (the phone's voices), built-in sound effect packs.
@@ -183,6 +185,10 @@ replace an installed Klipp.
   Rec.709 LUT.
 - Speech recognition runs on the CPU (the GPU path was tried and dropped: unstable drivers, slower on phones).
 - HLG export works, but the preview on the phone stays SDR.
+- DJI D-Log M has no published curve and is not offered as an input yet (D-Log and D-Log2 are).
+- Motion blur's motion analysis stays on the phone that made it: a project package opened on another phone offers
+  to analyze the clip again (until then the blur follows the camera only).
+- Exports are saved in Movies/Klipp, or in a folder chosen under **Save to** in the export dialog.
 
 ## 🧪 Tests
 
