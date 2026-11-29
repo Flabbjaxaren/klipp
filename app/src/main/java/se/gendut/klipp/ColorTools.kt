@@ -1087,6 +1087,9 @@ object StabService {
     var target by androidx.compose.runtime.mutableStateOf<Long?>(null)
         private set
     var message by androidx.compose.runtime.mutableStateOf<String?>(null)
+    /** The work running (or last run) analyzes for motion blur, not for stabilization: its card shows the meter and the message. */
+    var forBlur by androidx.compose.runtime.mutableStateOf(false)
+        private set
     private val scope = kotlinx.coroutines.MainScope()
     private var job: kotlinx.coroutines.Job? = null
 
@@ -1099,6 +1102,7 @@ object StabService {
         target = c.id
         progress = 0f
         message = null
+        forBlur = blurOnly
         job = scope.launch {
             try {
                 val t0 = System.nanoTime()
@@ -1122,10 +1126,10 @@ object StabService {
                 message = Str.t(R.string.colortools_stabilized, path.end - path.t0, (System.nanoTime() - t0) / 1e9, (z - 1f) * 100f) +
                     (if (z >= st.maxZoom - 0.001f && st.maxZoom > 1f) " " + Str.t(R.string.colortools_stab_zoom_cap) else "")
             } catch (e: kotlinx.coroutines.CancellationException) {
-                message = Str.t(R.string.colortools_stab_cancelled)
+                message = Str.t(if (blurOnly) R.string.colortools_motion_blur_cancelled else R.string.colortools_stab_cancelled)
                 throw e
             } catch (e: Throwable) {
-                message = Str.t(R.string.colortools_stab_failed, e.message ?: e.javaClass.simpleName)
+                message = Str.t(if (blurOnly) R.string.colortools_motion_blur_failed else R.string.colortools_stab_failed, e.message ?: e.javaClass.simpleName)
             } finally {
                 progress = null
                 target = null
@@ -1155,16 +1159,19 @@ fun StabilizeCard(gs: GradeState, clip: ColorClip, blurOnly: Boolean = false, st
     val haptics = rememberHaptics()
     val st = gs.of(clip.id).stab
     val busy = StabService.target == clip.id
+    // (which card the running analysis belongs to: its meter and its message are shown there)
+    val stabBusy = busy && !StabService.forBlur
+    val blurBusy = busy && StabService.forBlur
     if (!blurOnly) PanelCard(Modifier.padding(top = 12.dp), title = stringResource(R.string.colortools_stabilization)) {
-        if (st == null && !busy) {
+        if (st == null && !stabBusy) {
             Text(stringResource(R.string.colortools_stab_intro),
                 color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp))
         }
         val p = StabService.progress
-        if (busy && p != null) {
+        if (stabBusy && p != null) {
             androidx.compose.material3.LinearProgressIndicator(progress = { p }, Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp), color = K.Primary)
             PillButton(stringResource(R.string.colortools_cancel), { StabService.cancel() }, Modifier.padding(horizontal = 14.dp, vertical = 4.dp).testTag("stab:cancel"), icon = Ic.Close, filled = false)
-        } else {
+        } else if (!busy) {
             androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton(if (st == null) stringResource(R.string.colortools_stabilize_clip) else stringResource(R.string.colortools_restabilize), { haptics.confirm(); StabService.start(ctx, gs, clip, st?.strength ?: 0.6f, st?.mode ?: 0, st?.maxZoom ?: 1.2f) },
                     Modifier.testTag("stab:start"), icon = Ic.Target)
@@ -1193,10 +1200,18 @@ fun StabilizeCard(gs: GradeState, clip: ColorClip, blurOnly: Boolean = false, st
             PropSlider(stringResource(R.string.colortools_max_zoom), (st.maxZoom - 1f) * 100, 0f, 40f, 20f, { "%.0f %%".format(it) }, "stabZoom", lane = false,
                 onLive = {}) { apply(st.withMaxZoom(1f + it / 100)) }
         }
-        StabService.message?.takeIf { !busy }?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp).testTag("stab:msg")) }
+        StabService.message?.takeIf { !busy && !StabService.forBlur }?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp).testTag("stab:msg")) }
     }
     val mb = gs.of(clip.id).mblur
     if (!stabOnly) PanelCard(Modifier.padding(top = 12.dp), title = stringResource(R.string.colortools_motion_blur)) {
+        // the analysis running: how far it has come, and a way out
+        val p = StabService.progress
+        if (blurBusy && p != null) {
+            Text(stringResource(R.string.colortools_motion_blur_analyzing, (p * 100).toInt().coerceIn(0, 100)), color = K.OnSurface, fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 18.dp).padding(top = 6.dp).testTag("mblur:progress"))
+            androidx.compose.material3.LinearProgressIndicator(progress = { p }, Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp), color = K.Primary)
+            PillButton(stringResource(R.string.colortools_cancel), { StabService.cancel() }, Modifier.padding(horizontal = 14.dp, vertical = 4.dp).testTag("mblur:cancel"), icon = Ic.Close, filled = false)
+        }
         if (mb == null) {
             Text(stringResource(R.string.colortools_motion_blur_intro),
                 color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp))
@@ -1216,9 +1231,10 @@ fun StabilizeCard(gs: GradeState, clip: ColorClip, blurOnly: Boolean = false, st
             }
             PropSlider(stringResource(R.string.colortools_shutter_angle), mb.shutter, se.gendut.klipp.engine.MotionBlur.MIN_SHUTTER, se.gendut.klipp.engine.MotionBlur.MAX_SHUTTER, 180f, { "%.0f°".format(it) }, "mblurShutter", lane = false,
                 onLive = {}) { gs.set(clip.id, gs.of(clip.id).copy(mblur = mb.withShutter(it))) }
-            PillButton(stringResource(R.string.colortools_remove), { haptics.tick(); gs.set(clip.id, gs.of(clip.id).copy(mblur = null)) },
+            if (!blurBusy) PillButton(stringResource(R.string.colortools_remove), { haptics.tick(); gs.set(clip.id, gs.of(clip.id).copy(mblur = null)) },
                 Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("mblur:remove"))
         }
+        StabService.message?.takeIf { !busy && StabService.forBlur }?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp).testTag("mblur:msg")) }
     }
 }
 

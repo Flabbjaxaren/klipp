@@ -168,6 +168,9 @@
     <string name="colortools_motion_blur_intro">Gives phone footage the look of a 180° shutter: every part of the picture is smeared along its own movement – the camera\'s and what moves in the picture. The clip\'s motion is analyzed first.</string>
     <string name="colortools_motion_blur_camera_only">This blur follows only the camera\'s movement. Analyze the clip again to blur everything that moves.</string>
     <string name="colortools_motion_blur_analyze">Analyze motion</string>
+    <string name="colortools_motion_blur_analyzing">Analyzing motion … %1$d%%</string>
+    <string name="colortools_motion_blur_cancelled">Motion analysis canceled</string>
+    <string name="colortools_motion_blur_failed">Motion analysis failed: %1$s</string>
     <string name="colortools_motion_blur_add">Add motion blur</string>
     <string name="colortools_shutter_angle">Shutter angle</string>
     <string name="colorui_drag_to_scrub">Drag to scrub</string>
