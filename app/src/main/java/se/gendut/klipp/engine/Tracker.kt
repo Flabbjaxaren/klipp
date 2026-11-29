@@ -483,8 +483,10 @@ object WindowTracker {
      * every frame, LK, RANSAC similarity – see track.rs `global_step`), chained from [lo]. The result is a track of the
      * frame center: offset (fraction of the frame), scale and rotation relative to the first frame.
      * Frames without an estimate (too little structure) reuse the previous motion for at most two frames, then no motion.
+     * With [flow], the same frames also give the motion of every part of the picture (dense optical flow, for motion
+     * blur, see [MotionFlow]); the caller closes the writer.
      */
-    suspend fun cameraPath(context: Context, uri: Uri, lo: Double, hi: Double, onProgress: (Float) -> Unit): WindowTrack {
+    suspend fun cameraPath(context: Context, uri: Uri, lo: Double, hi: Double, flow: ((rotation: Int) -> MotionFlow.Writer)? = null, onProgress: (Float) -> Unit): Pair<WindowTrack, MotionFlow.Writer?> {
         val pool = Executors.newSingleThreadExecutor { r -> Thread(r, "stabilization").apply { isDaemon = true } }.asCoroutineDispatcher()
         try {
             return withContext(pool) {
@@ -498,12 +500,22 @@ object WindowTracker {
                     var ca = 1.0; var cb = 0.0; var ctx = 0.0; var cty = 0.0
                     var lastM: FloatArray? = null
                     var misses = 0
+                    val writer = flow?.invoke(v.rotation)
+                    var flowH = 0L
+                    var flowT = 0.0
                     try {
                         decode(v, lo, hi) { t, img ->
                             val p = img.planes[0]
                             val (w, h) = size ?: workSize(img.width, img.height).also { size = it }
                             val tr = tracker ?: Native(w, h).also { tracker = it }
                             val r = hint.run { Engine.nativeMotionFrame(tr.h, p.buffer, p.buffer.position(), p.rowStride, p.pixelStride, img.width, img.height) }
+                            if (writer != null) {
+                                if (flowH == 0L) flowH = Engine.nativeFlowNew(w, h).also { if (it == 0L) error("the motion analysis could not be started") }
+                                // (the response is the previous frame's: its velocity needs the frame after it)
+                                val g = hint.run { Engine.nativeFlowFrame(flowH, p.buffer, p.buffer.position(), p.rowStride, p.pixelStride, img.width, img.height) }
+                                if (g != null && g.isNotEmpty()) writer.add(flowT, g, w, h)
+                                flowT = t
+                            }
                             var q = 1f
                             if (out.isNotEmpty()) {
                                 val m = r?.takeIf { it.size >= 6 }?.also { lastM = it; misses = 0 } ?: run { q = 0f; if (++misses <= 2) lastM else null }
@@ -522,10 +534,12 @@ object WindowTracker {
                             out += Sample(t, dx, dy, kotlin.math.hypot(ca, cb).toFloat(), q, null, kotlin.math.atan2(cb, ca).toFloat())
                             onProgress(((t - lo) / (hi - lo).coerceAtLeast(1e-3)).toFloat().coerceIn(0f, 1f))
                         }
+                        if (flowH != 0L) Engine.nativeFlowFinish(flowH)?.let { g -> size?.let { (w, h) -> writer?.add(flowT, g, w, h) } }
                     } finally {
                         tracker?.close()
+                        if (flowH != 0L) Engine.nativeFlowFree(flowH)
                     }
-                    merge(out)
+                    merge(out) to writer
                 } finally {
                     v.ex.release()
                 }

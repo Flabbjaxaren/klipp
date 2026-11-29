@@ -165,7 +165,9 @@
     <string name="colortools_softness_at_cap">Mjukhet där taket nås</string>
     <string name="colortools_max_zoom">Max förstoring</string>
     <string name="colortools_motion_blur">Rörelseoskärpa</string>
-    <string name="colortools_motion_blur_intro">Ger mobilfilm känslan av 180° slutare: bilden smetas ut längs kamerans rörelse. Det som rör sig inne i bilden förblir skarpt.</string>
+    <string name="colortools_motion_blur_intro">Ger mobilfilm känslan av 180° slutare: varje del av bilden smetas ut längs sin egen rörelse – kamerans och det som rör sig i bilden. Klippets rörelser analyseras först.</string>
+    <string name="colortools_motion_blur_camera_only">Den här oskärpan följer bara kamerans rörelse. Analysera klippet igen för att göra allt som rör sig oskarpt.</string>
+    <string name="colortools_motion_blur_analyze">Analysera rörelsen</string>
     <string name="colortools_motion_blur_add">Lägg till rörelseoskärpa</string>
     <string name="colortools_shutter_angle">Slutarvinkel</string>
     <string name="colorui_drag_to_scrub">Dra för att spola</string>

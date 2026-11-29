@@ -1103,8 +1103,17 @@ object StabService {
             try {
                 val t0 = System.nanoTime()
                 // whole-image motion frame by frame (new points in every frame, across the whole image)
-                val path = se.gendut.klipp.engine.WindowTracker.cameraPath(ctx, uri, lo, hi) { p -> scope.launch { progress = p } }
-                if (blurOnly) { gs.set(c.id, gs.of(c.id).copy(mblur = se.gendut.klipp.engine.MotionBlur(path.withSmooth(0f)))); return@launch }
+                if (blurOnly) {
+                    // motion blur: the camera path and the motion of every part of the picture, from the same frames
+                    val id = se.gendut.klipp.engine.MotionFlow.newId()
+                    val (path, w) = se.gendut.klipp.engine.WindowTracker.cameraPath(ctx, uri, lo, hi,
+                        flow = { rot -> se.gendut.klipp.engine.MotionFlow.Writer(se.gendut.klipp.engine.MotionFlow.file(ctx, id), rot) }) { p -> scope.launch { progress = p } }
+                    val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { w?.close() == true }
+                    val shutter = gs.of(c.id).mblur?.shutter ?: 180f
+                    gs.set(c.id, gs.of(c.id).copy(mblur = se.gendut.klipp.engine.MotionBlur(path.withSmooth(0f), shutter, if (saved) id else null)))
+                    return@launch
+                }
+                val path = se.gendut.klipp.engine.WindowTracker.cameraPath(ctx, uri, lo, hi) { p -> scope.launch { progress = p } }.first
                 val st = se.gendut.klipp.engine.Stabilization(path.withSmooth(0f), strength, mode, maxZoom)
                 // the path is solved (and the zoom computed) here, not when the first frame is drawn
                 val aspect = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { aspectOf(ctx, uri) } ?: (16f / 9f)
@@ -1193,11 +1202,18 @@ fun StabilizeCard(gs: GradeState, clip: ColorClip, blurOnly: Boolean = false, st
                 color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp))
             if (!busy) PillButton(stringResource(R.string.colortools_motion_blur_add), {
                 haptics.tick()
-                // a stabilized clip's camera path is already known
-                if (st != null) gs.set(clip.id, gs.of(clip.id).copy(mblur = se.gendut.klipp.engine.MotionBlur(st.path)))
-                else StabService.start(ctx, gs, clip, 0f, blurOnly = true)
+                // (also for a stabilized clip, whose camera path is known: the blur follows every part of the picture)
+                StabService.start(ctx, gs, clip, 0f, blurOnly = true)
             }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("mblur:add"), icon = Ic.Target)
         } else {
+            // made before the blur followed every part of the picture (or its analysis is not on this phone): offered again
+            val flowHere = remember(mb.flow) { mb.flow?.let { se.gendut.klipp.engine.MotionFlow.file(ctx, it).isFile } == true }
+            if (!flowHere && !busy) {
+                Text(stringResource(R.string.colortools_motion_blur_camera_only), color = K.OnSurfaceVar, fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp).testTag("mblur:cameraOnly"))
+                PillButton(stringResource(R.string.colortools_motion_blur_analyze), { haptics.tick(); StabService.start(ctx, gs, clip, 0f, blurOnly = true) },
+                    Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("mblur:analyze"), icon = Ic.Target, filled = false)
+            }
             PropSlider(stringResource(R.string.colortools_shutter_angle), mb.shutter, se.gendut.klipp.engine.MotionBlur.MIN_SHUTTER, se.gendut.klipp.engine.MotionBlur.MAX_SHUTTER, 180f, { "%.0f°".format(it) }, "mblurShutter", lane = false,
                 onLive = {}) { gs.set(clip.id, gs.of(clip.id).copy(mblur = mb.withShutter(it))) }
             PillButton(stringResource(R.string.colortools_remove), { haptics.tick(); gs.set(clip.id, gs.of(clip.id).copy(mblur = null)) },

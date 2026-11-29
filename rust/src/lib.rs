@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 pub mod audio;
 pub mod face;
+pub mod flow;
 pub mod fds;
 pub mod offline;
 pub mod render;
@@ -1096,6 +1097,84 @@ mod jni_track {
             if reset != 0 { t.reset(cx, cy, rx, ry) } else { t.step() }
         }));
         let Ok(out) = out else { return null };
+        let Ok(arr) = env.new_float_array(out.len() as i32) else { return null };
+        if env.set_float_array_region(&arr, 0, &out).is_err() {
+            return null;
+        }
+        arr.into_raw()
+    }
+
+    /// Dense optical flow (flow.rs) for motion blur: an estimator for a `w`×`h` work image.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_se_gendut_klipp_engine_Engine_nativeFlowNew(_env: JNIEnv, _c: JClass, w: jint, h: jint) -> jlong {
+        super::jni_api::install_panic_hook();
+        if !(16..=4096).contains(&w) || !(16..=4096).contains(&h) {
+            return 0;
+        }
+        catch_unwind(|| Box::into_raw(Box::new(super::flow::Flow::new(w as usize, h as usize))) as jlong).unwrap_or(0)
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_se_gendut_klipp_engine_Engine_nativeFlowFree(_env: JNIEnv, _c: JClass, h: jlong) {
+        if h == 0 {
+            return;
+        }
+        // SAFETY: h comes from nativeFlowNew and is freed only once (Kotlin zeroes the handle).
+        let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(h as *mut super::flow::Flow) })));
+    }
+
+    /// Loads a luma plane; the response is the PREVIOUS frame's velocity on the flow grid (`[gw, gh, dx, dy, …]`, px per
+    /// frame at the work size, buffer orientation), an empty array after the first frame, null on invalid arguments.
+    #[unsafe(no_mangle)]
+    #[allow(clippy::too_many_arguments)]
+    pub extern "system" fn Java_se_gendut_klipp_engine_Engine_nativeFlowFrame<'a>(
+        env: JNIEnv<'a>, _c: JClass<'a>, h: jlong, buf: JByteBuffer<'a>, offset: jint, row_stride: jint, pixel_stride: jint, src_w: jint, src_h: jint,
+    ) -> jfloatArray {
+        let null = std::ptr::null_mut();
+        if h == 0 || offset < 0 || row_stride <= 0 || pixel_stride <= 0 || src_w <= 0 || src_h <= 0 {
+            return null;
+        }
+        let Ok(ptr) = env.get_direct_buffer_address(&buf) else { return null };
+        let Ok(cap) = env.get_direct_buffer_capacity(&buf) else { return null };
+        if ptr.is_null() {
+            return null;
+        }
+        let (off, rs, ps, sw, sh) = (offset as usize, row_stride as usize, pixel_stride as usize, src_w as usize, src_h as usize);
+        let last = (sh - 1).checked_mul(rs).and_then(|a| (sw - 1).checked_mul(ps).and_then(|b| a.checked_add(b))).and_then(|a| a.checked_add(off));
+        let Some(last) = last.filter(|&l| l < cap) else { return null };
+        // SAFETY: as in nativeTrackFrame – the region lies within the buffer and is not written during the call.
+        let bytes = unsafe { std::slice::from_raw_parts(ptr.add(off) as *const u8, last + 1 - off) };
+        let out = catch_unwind(AssertUnwindSafe(|| {
+            // SAFETY: the handle lives as long as the estimator in Kotlin; calls come from one thread at a time.
+            let f = unsafe { &mut *(h as *mut super::flow::Flow) };
+            if !f.load(bytes, rs, ps, sw, sh) {
+                return None;
+            }
+            let (gw, gh) = f.grid();
+            Some(f.step().map(|g| [gw as f32, gh as f32].into_iter().chain(g).collect::<Vec<f32>>()).unwrap_or_default())
+        }));
+        let Ok(Some(out)) = out else { return null };
+        let Ok(arr) = env.new_float_array(out.len() as i32) else { return null };
+        if env.set_float_array_region(&arr, 0, &out).is_err() {
+            return null;
+        }
+        arr.into_raw()
+    }
+
+    /// The last frame's velocity (as nativeFlowFrame's response), after the last frame; null if there is none.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_se_gendut_klipp_engine_Engine_nativeFlowFinish<'a>(env: JNIEnv<'a>, _c: JClass<'a>, h: jlong) -> jfloatArray {
+        let null = std::ptr::null_mut();
+        if h == 0 {
+            return null;
+        }
+        let out = catch_unwind(AssertUnwindSafe(|| {
+            // SAFETY: as in nativeFlowFrame.
+            let f = unsafe { &mut *(h as *mut super::flow::Flow) };
+            let (gw, gh) = f.grid();
+            f.finish().map(|g| [gw as f32, gh as f32].into_iter().chain(g).collect::<Vec<f32>>())
+        }));
+        let Ok(Some(out)) = out else { return null };
         let Ok(arr) = env.new_float_array(out.len() as i32) else { return null };
         if env.set_float_array_region(&arr, 0, &out).is_err() {
             return null;

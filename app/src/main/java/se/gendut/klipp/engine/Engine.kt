@@ -132,6 +132,11 @@ class Engine {
         @JvmStatic external fun nativeTrackDensity(h: Long, d: Float)
         @JvmStatic external fun nativeTrackFrame(h: Long, buf: java.nio.ByteBuffer, offset: Int, rowStride: Int, pixelStride: Int, srcW: Int, srcH: Int, reset: Boolean, cx: Float, cy: Float, rx: Float, ry: Float, shape: Int): FloatArray?
         @JvmStatic external fun nativeMotionFrame(h: Long, buf: java.nio.ByteBuffer, offset: Int, rowStride: Int, pixelStride: Int, srcW: Int, srcH: Int): FloatArray?
+        // dense optical flow for motion blur (rust/src/flow.rs)
+        @JvmStatic external fun nativeFlowNew(w: Int, h: Int): Long
+        @JvmStatic external fun nativeFlowFree(h: Long)
+        @JvmStatic external fun nativeFlowFrame(h: Long, buf: java.nio.ByteBuffer, offset: Int, rowStride: Int, pixelStride: Int, srcW: Int, srcH: Int): FloatArray?
+        @JvmStatic external fun nativeFlowFinish(h: Long): FloatArray?
         @JvmStatic external fun nativeFaceNew(w: Int, h: Int, rotation: Int): Long
         @JvmStatic external fun nativeFaceFree(h: Long)
         @JvmStatic external fun nativeFaceFrame(h: Long, buf: java.nio.ByteBuffer, offset: Int, rowStride: Int, pixelStride: Int, srcW: Int, srcH: Int, reset: Boolean, cx: Float, cy: Float, rx: Float, ry: Float): FloatArray?

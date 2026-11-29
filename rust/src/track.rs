@@ -127,12 +127,12 @@ impl Sim {
 }
 
 #[derive(Default)]
-struct Level {
-    w: usize,
-    h: usize,
-    img: Vec<f32>,
-    gx: Vec<f32>,
-    gy: Vec<f32>,
+pub(crate) struct Level {
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) img: Vec<f32>,
+    pub(crate) gx: Vec<f32>,
+    pub(crate) gy: Vec<f32>,
 }
 
 /// The window in the reference frame, in working pixels.
@@ -1047,7 +1047,7 @@ impl Tracker {
 }
 
 /// Gaussian 5-tap [1 4 6 4 1]/16, separable, only at decimated positions.
-fn pyr_down(s: &Level, d: &mut Level, tmp: &mut Vec<f32>) {
+pub(crate) fn pyr_down(s: &Level, d: &mut Level, tmp: &mut Vec<f32>) {
     let (w, h, w2, h2) = (s.w, s.h, d.w, d.h);
     tmp.resize(h * w2, 0.0);
     const K: [f32; 5] = [1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0];
@@ -1076,7 +1076,7 @@ fn pyr_down(s: &Level, d: &mut Level, tmp: &mut Vec<f32>) {
 }
 
 /// Scharr gradients (normalized, intensity/px); the edge is zeroed.
-fn gradients(l: &mut Level) {
+pub(crate) fn gradients(l: &mut Level) {
     let (w, h) = (l.w, l.h);
     let n = w - 2;
     l.gx[..w].fill(0.0);

@@ -1104,11 +1104,15 @@ class StabMatrix(private val stab: Stabilization, private val clock: (Long) -> D
 
 /**
  * Motion blur as from a slower shutter: phone footage is exposed for a fraction of the frame, so a pan stays sharp and
- * stutters. Each frame is smeared along the camera's movement ([path], see [WindowTracker.cameraPath]) for [shutter] degrees
- * of the frame (180° = half the frame's time). With stabilization, only the movement left after it counts.
- * The camera only: what moves within the picture stays sharp.
+ * stutters. Each part of the picture is smeared along its own movement for [shutter] degrees of the frame (180° = half
+ * the frame's time): [flow] names the clip's dense motion (see [MotionFlow]), and [MotionBlurEffect] blurs every pixel
+ * along it – the camera's movement, what moves in the picture, zoom and turns alike. With stabilization, only the
+ * movement left after it counts.
+ *
+ * Without the flow (a blur made before it, or a project brought from another phone) the whole frame is smeared along
+ * the camera's movement ([path], see [WindowTracker.cameraPath]) in one direction.
  */
-class MotionBlur(val path: WindowTrack, val shutter: Float = 180f) {
+class MotionBlur(val path: WindowTrack, val shutter: Float = 180f, val flow: String? = null) {
     /** The smear at source time [src] for an image of [aspect]: [x, y] as fractions of the image, y down. */
     fun at(src: Double, stab: Stabilization?, aspect: Float): FloatArray {
         val a: FloatArray; val b: FloatArray
@@ -1121,10 +1125,10 @@ class MotionBlur(val path: WindowTrack, val shutter: Float = 180f) {
         return floatArrayOf(x * cut, y * cut)
     }
 
-    fun withShutter(v: Float) = MotionBlur(path, v.coerceIn(MIN_SHUTTER, MAX_SHUTTER))
-    fun toJson(): JSONObject = JSONObject().put("path", path.toJson()).put("shutter", shutter.toDouble())
-    override fun equals(other: Any?) = other is MotionBlur && other.path == path && other.shutter == shutter
-    override fun hashCode() = path.hashCode() * 31 + shutter.hashCode()
+    fun withShutter(v: Float) = MotionBlur(path, v.coerceIn(MIN_SHUTTER, MAX_SHUTTER), flow)
+    fun toJson(): JSONObject = JSONObject().put("path", path.toJson()).put("shutter", shutter.toDouble()).apply { flow?.let { put("flow", it) } }
+    override fun equals(other: Any?) = other is MotionBlur && other.path == path && other.shutter == shutter && other.flow == flow
+    override fun hashCode() = (path.hashCode() * 31 + shutter.hashCode()) * 31 + (flow?.hashCode() ?: 0)
 
     companion object {
         const val MIN_SHUTTER = 45f
@@ -1133,7 +1137,7 @@ class MotionBlur(val path: WindowTrack, val shutter: Float = 180f) {
         const val MAX = 0.08f
         fun fromJson(o: JSONObject?): MotionBlur? {
             val p = WindowTrack.fromJson(o?.optJSONObject("path")) ?: return null
-            return MotionBlur(p, o!!.optDouble("shutter", 180.0).toFloat().coerceIn(MIN_SHUTTER, MAX_SHUTTER))
+            return MotionBlur(p, o!!.optDouble("shutter", 180.0).toFloat().coerceIn(MIN_SHUTTER, MAX_SHUTTER), o.optString("flow").takeIf { it.isNotEmpty() })
         }
     }
 }
@@ -1141,7 +1145,8 @@ class MotionBlur(val path: WindowTrack, val shutter: Float = 180f) {
 /** [MotionBlur] as a Media3 effect: [clock] = the frame's source time. */
 @OptIn(UnstableApi::class)
 class MotionBlurEffect(private val blur: MotionBlur, private val stab: Stabilization?, private val clock: (Long) -> Double?) : androidx.media3.effect.GlEffect {
-    override fun toGlShaderProgram(context: Context, useHdr: Boolean): androidx.media3.effect.GlShaderProgram = Program(blur, stab, clock, useHdr)
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): androidx.media3.effect.GlShaderProgram =
+        blur.flow?.let { MotionFlow.open(context, it) }?.let { FlowBlurProgram(it, blur.shutter, stab, clock, useHdr) } ?: Program(blur, stab, clock, useHdr)
 
     private class Program(private val blur: MotionBlur, private val stab: Stabilization?, private val clock: (Long) -> Double?, useHdr: Boolean) : androidx.media3.effect.BaseGlShaderProgram(useHdr, 1) {
         private val program = androidx.media3.common.util.GlProgram(TetraShaders.VERTEX, FRAGMENT).apply {
