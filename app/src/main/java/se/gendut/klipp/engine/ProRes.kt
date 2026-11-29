@@ -168,7 +168,7 @@ object ProRes {
         sizes[k] = pfd.statSize
         // (the stream owns the descriptor and closes it once – a FileInputStream on pfd.fileDescriptor would close it twice)
         val r = android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { ins -> runCatching { QtBoxes.of(ins.channel) }.getOrNull() }
-        CameraLog.remember(uri, r?.let { CameraLog.detect(it.texts) })
+        CameraLog.remember(uri, r?.let { CameraLog.detect(it.texts, it.meta) })
         val pro = r != null && r.video.any { ProResPlan.isProRes(it) }
         known[k] = pro
         // a file replaced at the same address (another size): its old intermediate goes, it is converted anew

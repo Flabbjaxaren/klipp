@@ -9,8 +9,10 @@ import java.util.concurrent.ConcurrentHashMap
  * com.panasonic.SemiPro.metadata.xml). Used only as a suggestion: a new OpenDRT or film node starts from it, and the
  * node's panel offers it when another input is chosen (ColorTools) – nothing is graded by it on its own.
  *
- * Known: Panasonic's XML (<CaptureGamma>V-Log</CaptureGamma>, <CaptureGamut>V-Gamut</CaptureGamut>) and Sony's
- * NonRealTimeMeta (CaptureGammaEquation s-log3 / s-log3-cine with CaptureColorPrimaries S-Gamut3 / S-Gamut3.Cine).
+ * Known: Panasonic's XML (<CaptureGamma>V-Log</CaptureGamma>, <CaptureGamut>V-Gamut</CaptureGamut>), Sony's
+ * NonRealTimeMeta (CaptureGammaEquation s-log3 / s-log3-cine with CaptureColorPrimaries S-Gamut3 / S-Gamut3.Cine) and
+ * DJI's QuickTime key com.dji.camera.ColorGammaSxS ("D-Log", "D-Log2"; "D-Log M" has no published curve – nothing is
+ * suggested for it). DJI's colour tags say BT.709 whatever was recorded.
  */
 object CameraLog {
     private val byUri = ConcurrentHashMap<String, OpenDrt.Input>()
@@ -33,8 +35,14 @@ object CameraLog {
 
     private fun norm(s: String?) = s?.lowercase()?.replace(Regex("[^a-z0-9]"), "")
 
-    /** The log input the camera metadata in [texts] names, or null. */
-    fun detect(texts: List<String>): OpenDrt.Input? {
+    /** The log input the camera metadata names – [meta]: named values (QuickTime keys), [texts]: XML documents – or null. */
+    fun detect(texts: List<String>, meta: Map<String, String> = emptyMap()): OpenDrt.Input? {
+        meta.entries.firstOrNull { it.key.lowercase().endsWith("colorgammasxs") }?.let { e ->
+            when (norm(e.value)) {
+                "dlog" -> return OpenDrt.Input.DLOG
+                "dlog2" -> return OpenDrt.Input.DLOG2
+            }
+        }
         for (t in texts) {
             if ('<' !in t) continue
             val gamma = norm(tag(t, "CaptureGamma") ?: item(t, "CaptureGammaEquation"))

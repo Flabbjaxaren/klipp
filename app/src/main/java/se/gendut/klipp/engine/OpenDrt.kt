@@ -62,6 +62,8 @@ object OpenDrt {
         REC709("rec709", "Rec.709 video", -1, M.REC709_TO_XYZ, R.string.opendrt_input_rec709),
         APPLE("apple", "Apple Log", -2, M.REC2020_TO_XYZ),
         VIVO("vivo", "vivo Log", 10, M.VIVOWG_TO_XYZ),
+        DLOG("dlog", "DJI D-Log", 11, M.DGAMUT_TO_XYZ),
+        DLOG2("dlog2", "DJI D-Log2", 12, M.DGAMUT2_TO_XYZ),
         SLOG3("slog3", "Sony S-Log3 / S-Gamut3.Cine", 8, M.SGAMUT3CINE_TO_XYZ),
         SLOG3SG("slog3sg", "Sony S-Log3 / S-Gamut3", 8, M.SGAMUT3_TO_XYZ),
         VLOG("vlog", "Panasonic V-Log", 7, M.VGAMUT_TO_XYZ),
@@ -263,8 +265,18 @@ object OpenDrt {
         9 -> if (x < 0.100686685370811f) (x - 0.092864f) / 8.799461f else exp10((x - 0.384316f) / 0.245281f) / 5.555556f - 0.064829f / 5.555556f
         // vivo Log (Klipp): measured (no published spec)
         10 -> if (x < 0.1285f) (x - 0.0928143f) / 5.775449f else exp2((x - 0.5805397f) / 0.08001879f) - 0.01377708f
+        // DJI D-Log (DJI's D-Log / D-Gamut white paper): 0 % at code 95, 18 % at 408, 90 % at 586 (of 1023)
+        11 -> if (x <= 0.14f) (x - 0.0929f) / 6.025f else (exp10(3.89616f * x - 2.27752f) - 0.0108f) / 0.9892f
+        // DJI D-Log2 (DJI's own transform for it): a straight toe up to code 0.148, pure log2 through 18 % grey at code
+        // 312 (of 1023) up to 0.305, then a curve that meets it smoothly and reaches 475 at code 1; black at code 64
+        12 -> when {
+            x >= 0.304985337243402f -> DLOG2_H * (exp2(16.285770761945304f * x) - 1f)
+            x >= 0.148314799066323f -> exp2((x - 0.304985337243402f) / 0.059439938321493f) * 0.18f
+            else -> (x - 0.148314799066323f) / 2.960935245492250f + 0.028961695254132f
+        }
         else -> x
     }
+    private val DLOG2_H = (475.0 / (Math.pow(2.0, 16.285770761945304) - 1.0)).toFloat()
 
     private fun compressHyperbolicPower(x: Float, s: Float, p: Float) = spowf(x / (x + s), p)
     private fun compressToeQuadratic(x: Float, toe: Float, inv: Boolean): Float {
@@ -322,6 +334,10 @@ object OpenDrt {
          * magentas up to 50 % more saturated than vivo's LUT.
          */
         val VIVOWG_TO_XYZ = floatArrayOf(0.5394539457861591f, 0.28440850331415873f, 0.1265934779513537f, 0.26419108870193925f, 0.7659440642856059f, -0.030135152987545277f, 0.01924798196292471f, 0.0925889804707227f, 0.977220788326231f)
+        /** DJI D-Gamut: R 0.71 0.31, G 0.21 0.88, B 0.09 −0.08, D65 (DJI's white paper). */
+        val DGAMUT_TO_XYZ = floatArrayOf(0.6481719686338149f, 0.19405814982075517f, 0.10822580859710147f, 0.28300466236124316f, 0.813196056391736f, -0.09620071875297909f, -0.018258365313628556f, -0.08316777849460934f, 1.1904838945681162f)
+        /** DJI D-Gamut2: R 0.7347 0.2653, G 0.16 0.84, B 0.09 −0.08, D65 (DJI's transform for D-Log2). */
+        val DGAMUT2_TO_XYZ = floatArrayOf(0.6917939060644411f, 0.1596567709181506f, 0.09900525006907986f, 0.24980661940778032f, 0.8381980473202906f, -0.08800466672807099f, 0f, 0f, 1.0890577507598784f)
         val DWG_TO_XYZ = floatArrayOf(0.700622392093671609f, 0.148774815123196763f, 0.101058719834803246f, 0.274118510906649016f, 0.873631895940436665f, -0.147750406847085763f, -0.0989629128832311411f, -0.137895325075543307f, 1.32591598871865268f)
         val P3D65_TO_XYZ = floatArrayOf(0.486570948648216151f, 0.265667693169093f, 0.198217285234362467f, 0.228974564069748754f, 0.691738521836506193f, 0.079286914093744984f, -4.00000000000000029e-17f, 0.0451133818589026167f, 1.04394436890097575f)
         val XYZ_TO_P3D65 = floatArrayOf(2.49349691194142542f, -0.93138361791912383f, -0.402710784450716841f, -0.829488969561574696f, 1.76266406031834655f, 0.0236246858419435941f, 0.0358458302437844531f, -0.0761723892680418041f, 0.956884524007687309f)
