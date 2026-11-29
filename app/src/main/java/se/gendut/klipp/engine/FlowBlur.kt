@@ -158,6 +158,8 @@ internal class FlowBlurProgram(
     }
 
     /** Uploads [v] (rows top to bottom, uv units: x / w, −y / h) bottom row first – texture coordinates have y up. */
+    // (the half floats' bits go into the short buffer of a GL_HALF_FLOAT texture on purpose)
+    @android.annotation.SuppressLint("HalfFloat")
     private fun upload(id: Int, v: FloatArray, comps: Int, gw: Int, gh: Int, full: Boolean, reuse: ShortBuffer?): ShortBuffer {
         val b = reuse?.takeIf { it.capacity() == gw * gh * 4 } ?: ByteBuffer.allocateDirect(gw * gh * 4 * 2).order(ByteOrder.nativeOrder()).asShortBuffer()
         b.clear()
