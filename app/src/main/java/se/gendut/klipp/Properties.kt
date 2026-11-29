@@ -386,6 +386,11 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             FadeRow(stringResource(R.string.properties_fade_in), "In", p.fadeIn) { haptics.confirm(); backend.setTransition(p.id, true, it) }
             FadeRow(stringResource(R.string.properties_fade_out), "Ut", p.fadeOut) { haptics.confirm(); backend.setTransition(p.id, false, it) }
         }
+        // a clip's picture is judged over the clip, as on the color page: the playhead within it, and playback goes
+        // round in it (see the app's loop range)
+        val scrubClip = if (p.isTitle || p.isAudio) null
+            else remember(p.id, gsNow?.clipInfo, state.clips.firstOrNull { it.id == p.id }) { gsNow?.clipInfo?.invoke(p.id) }
+        if (scrubClip != null) ClipScrubber(state, scrubClip, null, Modifier.padding(bottom = 6.dp).testTag("props:scrub"))
         Row(Modifier.weight(1f).fillMaxWidth()) {
         ToolRail(tabs, current, { tab = it })
         Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) {

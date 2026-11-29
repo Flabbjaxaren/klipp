@@ -500,10 +500,18 @@ private fun KlippAppContent(
         ) { st, name -> exportAsk = false; shareNext = false; runExport(st, name) }
         }
     }
-    // on the color page playback goes round in the clip being graded, never on through the timeline
+    // on the color page playback goes round in the clip being graded, never on through the timeline; so too while a
+    // video clip's own panel (its picture) is open
     if (controller != null && playback != null) PlaybackSync(controller, playback, state,
-        loopRange = { if (!gs.active) null else currentColorClip(colorClipsOf(controller), state)?.let { it.start.toDouble()..it.end.toDouble() } },
-        loopKey = { gs.active to state.selected }) { toaster.show(it) }
+        loopRange = {
+            val clip = when {
+                gs.active -> currentColorClip(colorClipsOf(controller), state)
+                state.inspecting -> colorClipsOf(controller).firstOrNull { it.id == state.selected }
+                else -> null
+            }
+            clip?.let { it.start.toDouble()..it.end.toDouble() }
+        },
+        loopKey = { Triple(gs.active, state.inspecting, state.selected) }) { toaster.show(it) }
     // voice-over: countdown, recording while the timeline plays muted, then the file is placed on the track
     val voice = remember { VoiceOverUi() }
     val recorder = remember(context) { VoiceOverRecorder(context) }
