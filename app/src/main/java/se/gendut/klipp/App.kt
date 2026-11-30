@@ -1025,7 +1025,16 @@ private fun KlippAppContent(
         // remembered once was the landscape one when the app started on its side, and the portrait picture was then twice
         // as tall
         var userMonitorH by remember(shapeKey) { mutableStateOf(AppPrefs.monitorHeightFor(context, shapeKey).takeIf { it > 0f }?.dp) }
-        val monitorH = userMonitorH ?: defaultMonitorH
+        // the color page keeps a height of its own (a smaller picture leaves room for the wheels and the nodes); until it
+        // is dragged there it follows the other pages, and a double tap there makes it follow them again
+        val colorKey = "color_$shapeKey"
+        var colorMonitorH by remember(shapeKey) { mutableStateOf(AppPrefs.monitorHeightFor(context, colorKey).takeIf { it > 0f }?.dp) }
+        val onColor by remember { derivedStateOf { page.value.roundToInt() == 1 } }
+        var draggingMonitor by remember { mutableStateOf(false) }
+        // the picture changes height when the page is passed (smoothly), follows the finger at once while dragged
+        val monitorH by androidx.compose.animation.core.animateDpAsState(
+            (if (onColor) colorMonitorH else null) ?: userMonitorH ?: defaultMonitorH,
+            if (draggingMonitor) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(220), label = "monitorH")
         // the picture's scrub speed while it is dragged (shown as a badge on the picture)
         var monitorTier by remember { mutableIntStateOf(0) }
         /** The clips the color page grades: the video clips of all video tracks, in timeline order. */
@@ -1216,9 +1225,22 @@ private fun KlippAppContent(
             topBar()
             TopArea(fill = false, monitorMod = Modifier.fillMaxWidth().height(monitorH.coerceIn(MIN_MONITOR_H, maxMonitorH.coerceAtLeast(MIN_MONITOR_H))))
             if (sourceMedia == null && !state.typingInPanel) MonitorHandle(
-                onDrag = { dy -> userMonitorH = ((userMonitorH ?: defaultMonitorH) + with(density) { dy.toDp() }).coerceIn(MIN_MONITOR_H, maxMonitorH.coerceAtLeast(MIN_MONITOR_H)) },
-                onEnd = { AppPrefs.setMonitorHeightFor(context, shapeKey, (userMonitorH ?: defaultMonitorH).value) },
-                onReset = { haptics.tick(); userMonitorH = null; AppPrefs.setMonitorHeightFor(context, shapeKey, 0f) },
+                onDrag = { dy ->
+                    draggingMonitor = true
+                    fun next(h: androidx.compose.ui.unit.Dp) = (h + with(density) { dy.toDp() }).coerceIn(MIN_MONITOR_H, maxMonitorH.coerceAtLeast(MIN_MONITOR_H))
+                    if (onColor) colorMonitorH = next(colorMonitorH ?: userMonitorH ?: defaultMonitorH)
+                    else userMonitorH = next(userMonitorH ?: defaultMonitorH)
+                },
+                onEnd = {
+                    draggingMonitor = false
+                    if (onColor) colorMonitorH?.let { AppPrefs.setMonitorHeightFor(context, colorKey, it.value) }
+                    else AppPrefs.setMonitorHeightFor(context, shapeKey, (userMonitorH ?: defaultMonitorH).value)
+                },
+                onReset = {
+                    haptics.tick()
+                    if (onColor) { colorMonitorH = null; AppPrefs.setMonitorHeightFor(context, colorKey, 0f) }
+                    else { userMonitorH = null; AppPrefs.setMonitorHeightFor(context, shapeKey, 0f) }
+                },
             )
             Pages(Modifier.weight(1f).fillMaxWidth())
         }
