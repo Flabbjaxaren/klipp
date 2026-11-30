@@ -38,6 +38,8 @@ data class AudioPiece(
     val channels: List<Int> = emptyList(),
     /** The item whose file's streams [stream] counts (the clip's own unless it plays a reversed or rendered file). */
     val layoutItem: Long = item,
+    /** The track's effects this piece plays after its own; null = the track's ([ClipSnap.trackAfx]). */
+    val trackAfx: List<AfxSnap>? = null,
 ) {
     val end get() = start + dur
     fun gain(t: Double): Float = ramps.fold(1f) { g, r -> g * r.gain(t) }
@@ -53,7 +55,7 @@ object AudioPlanner {
     private const val EPS = 1e-6
 
     /** The clip's stream and channels on its piece (a crossfade's extra pieces too). */
-    private fun AudioPiece.sound(c: ClipSnap) = copy(stream = c.audioStream, channels = c.sourceChannels, layoutItem = c.layoutItem ?: c.item)
+    private fun AudioPiece.sound(c: ClipSnap) = copy(stream = c.audioStream, channels = c.sourceChannels, layoutItem = c.layoutItem ?: c.item, trackAfx = c.trackAfx)
 
     fun plan(t: TrackSnap, mediaDur: (Long) -> Double?): AudioTrackPlan {
         val clips = t.clips.sortedBy { it.start }

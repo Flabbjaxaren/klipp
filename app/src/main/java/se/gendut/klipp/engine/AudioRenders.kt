@@ -25,7 +25,10 @@ import java.util.concurrent.CountDownLatch
  * the whole range first and clean under the speech too.
  *
  * The rack's effects up to and including the last rendered one ([split]) go into the file (other effects in front of
- * them run there in the engine's DSP, in order); the effects after it play live on the file. A clip's range is
+ * them run there in the engine's DSP, in order); the effects after it play live on the file. A rendered effect on the
+ * track (its inserts) is rendered the same way, into each of the track's clips: the file then holds the clip's effects
+ * and the track's up to its last rendered one, and the clip plays only the track's effects after that – the track's
+ * effects run per clip anyway (a chain per piece, see Playback), so the sound is the one the live chain would make. A clip's range is
  * rendered with a margin (transitions' pre-roll, small trims) once its effects are in place – started when the
  * timeline changes ([ensure]), shown in the effect's card ([statusOf]). Until a file is ready the clip plays the effects
  * live; the export waits for the files ([await]). The files have their own ids ([ID_BASE] and down).
@@ -98,31 +101,53 @@ object AudioRenders {
 
     val any: Boolean get() = ready.isNotEmpty()
 
-    /** The rendered part of a rack (the effects that are on, up to and including the last rendered one) and the rest. */
-    fun split(afx: List<AfxSnap>): Pair<List<AfxSnap>, List<AfxSnap>>? {
+    /**
+     * What a clip's file holds and what it plays after it: [pre] (rendered, in order), the clip's effects after it
+     * ([rest]) and the track's ([trackRest], null = the track's whole rack, unchanged).
+     */
+    data class Split(val pre: List<AfxSnap>, val rest: List<AfxSnap>, val trackRest: List<AfxSnap>?)
+
+    /** In a rendered chain the track's effects are numbered after the clip's (a number names an effect in a chain). */
+    private const val TRACK_INDEX = 1000
+
+    /**
+     * The rendered part of a clip's sound (the effects that are on, up to and including the last rendered one – the
+     * track's rack after the clip's) and the rest.
+     */
+    fun split(afx: List<AfxSnap>, track: List<AfxSnap> = emptyList()): Split? {
+        val lastTrack = track.indexOfLast { it.on && it.id in RENDERED }
+        if (lastTrack >= 0) return Split(
+            afx.filter { it.on } + track.subList(0, lastTrack + 1).filter { it.on }.map { it.copy(index = TRACK_INDEX + it.index) },
+            emptyList(), track.subList(lastTrack + 1, track.size),
+        )
         val last = afx.indexOfLast { it.on && it.id in RENDERED }
         if (last < 0) return null
-        return afx.subList(0, last + 1).filter { it.on } to afx.subList(last + 1, afx.size)
+        return Split(afx.subList(0, last + 1).filter { it.on }, afx.subList(last + 1, afx.size), null)
     }
 
-    fun hasRendered(c: ClipSnap): Boolean = c.afx.any { it.on && it.id in RENDERED }
+    /** The clip has a rendered effect, its own or its track's ([track]). */
+    fun hasRendered(c: ClipSnap, track: TrackSnap? = null): Boolean =
+        c.afx.any { it.on && it.id in RENDERED } || track?.afx?.any { it.on && it.id in RENDERED } == true
 
     private fun rangeOf(c: ClipSnap): Pair<Double, Double> = c.sourceIn to c.sourceIn + c.duration * kotlin.math.abs(c.speed)
 
     private fun covering(uri: String, chain: String, s0: Double, s1: Double): Rendition? =
         ready.firstOrNull { it.uri == uri && it.chain == chain && it.a <= s0 + 1e-3 && it.b >= s1 - 1e-3 && it.file.exists() }
 
-    /** An audio clip as it plays: from its rendered file (when ready) with the rest of its effects, otherwise unchanged. */
-    fun rewrite(c: ClipSnap): ClipSnap {
+    /**
+     * An audio clip (on [track]) as it plays: from its rendered file (when ready) with the rest of its effects – and of
+     * the track's, when the track's are in the file – otherwise unchanged.
+     */
+    fun rewrite(c: ClipSnap, track: TrackSnap? = null): ClipSnap {
         if (c.reverse || c.hold != null || c.text != null) return c
-        val (pre, rest) = split(c.afx) ?: return c
+        val sp = split(c.afx, track?.afx.orEmpty()) ?: return c
         val picked = clipSources[c.id]
         val uri = picked ?: itemUris[c.item] ?: return c
         val (s0, s1) = rangeOf(c)
-        val r = covering(uri, AfxSnap.chainJson(pre), s0, s1) ?: return c
+        val r = covering(uri, AfxSnap.chainJson(sp.pre), s0, s1) ?: return c
         // a file of picked channels is the clip's own sound: nothing more to pick from it
-        return if (picked != null) c.copy(item = r.id, sourceIn = (c.sourceIn - r.a).coerceAtLeast(0.0), afx = rest, audioStream = 0, sourceChannels = emptyList(), layoutItem = null)
-        else c.copy(item = r.id, sourceIn = (c.sourceIn - r.a).coerceAtLeast(0.0), afx = rest, layoutItem = c.layoutItem ?: c.item)
+        return if (picked != null) c.copy(item = r.id, sourceIn = (c.sourceIn - r.a).coerceAtLeast(0.0), afx = sp.rest, audioStream = 0, sourceChannels = emptyList(), layoutItem = null, trackAfx = sp.trackRest)
+        else c.copy(item = r.id, sourceIn = (c.sourceIn - r.a).coerceAtLeast(0.0), afx = sp.rest, layoutItem = c.layoutItem ?: c.item, trackAfx = sp.trackRest)
     }
 
     /**
@@ -133,16 +158,26 @@ object AudioRenders {
         return progress[key] ?: 1f
     }
 
+    /**
+     * The track's rendered effect's card line: over all its clips – [FAILED] if one failed, else the least worked out
+     * (1 = all ready), null = none of its clips rendered.
+     */
+    fun statusOfTrack(t: TrackSnap): Float? {
+        val all = t.clips.mapNotNull { statusOf(it.id) }
+        if (all.isEmpty()) return null
+        return if (all.any { it == FAILED }) FAILED else all.min()
+    }
+
     /** The files the timeline's clips need and don't have (the clip's id with each). */
     private fun jobsOf(context: Context, s: Snapshot, uriOf: (Long) -> Uri?): List<Pair<Long, Job?>> {
         val q = s.sequence ?: return emptyList()
         val out = ArrayList<Pair<Long, Job?>>()
         for (t in q.audio) for (c0 in t.clips) {
-            if (!c0.enabled || !hasRendered(c0)) continue
+            if (!c0.enabled || !hasRendered(c0, t)) continue
             // a reversed clip renders its reversed file (once that exists)
             val c = if (c0.reverse) Reversals.rewrite(c0, true) else c0
             if (c.reverse || c.hold != null || c.text != null) continue
-            val (pre, _) = split(c.afx) ?: continue
+            val pre = split(c.afx, t.afx)?.pre ?: continue
             val file = uriOf(c.item) ?: continue
             // the clip's own stream and channels (a camera's microphone track): rendered from just those
             val pick = AudioChannels.resolve(file, uriOf(c.layoutItem ?: c.item) ?: file, c.audioStream, c.sourceChannels) ?: continue
@@ -163,7 +198,7 @@ object AudioRenders {
     /** Works out the missing files in the background (playback; the cards show the progress). */
     fun ensure(context: Context, s: Snapshot, uriOf: (Long) -> Uri?) {
         val app = context.applicationContext
-        if (s.sequence?.audio?.any { t -> t.clips.any { it.enabled && hasRendered(it) } } != true) {
+        if (s.sequence?.audio?.any { t -> t.clips.any { it.enabled && hasRendered(it, t) } } != true) {
             if (clipJobs.isNotEmpty()) main.post { clipJobs.clear() }
             wanted = emptySet()
             return
@@ -190,7 +225,7 @@ object AudioRenders {
     /** The export: missing files are made now. One that can't be made plays its effects live (as before). */
     suspend fun await(context: Context, s: Snapshot, uriOf: (Long) -> Uri?) = withContext(Dispatchers.IO) {
         val app = context.applicationContext
-        if (s.sequence?.audio?.any { t -> t.clips.any { it.enabled && hasRendered(it) } } != true) return@withContext
+        if (s.sequence?.audio?.any { t -> t.clips.any { it.enabled && hasRendered(it, t) } } != true) return@withContext
         val done = CountDownLatch(1)
         worker.execute {
             try {

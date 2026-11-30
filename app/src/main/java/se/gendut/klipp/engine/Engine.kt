@@ -234,6 +234,11 @@ data class ClipSnap(
      * streams [audioStream] counts (the made file keeps that file's first audio track).
      */
     val layoutItem: Long? = null,
+    /**
+     * The track's effects this clip plays after its own, when not the track's (null): a clip whose file holds the
+     * track's rendered effects too plays only the track's effects after them ([AudioRenders.rewrite]).
+     */
+    val trackAfx: List<AfxSnap>? = null,
 ) {
     /**
      * The source time (s in the file) shown at timeline time [t] – freeze frame, reverse and speed included
@@ -428,16 +433,16 @@ fun Snapshot.playable(): Snapshot {
     val q = sequence ?: return this
     val anyOff = !(q.video + q.audio).all { t -> t.clips.all { it.enabled } }
     val anyRev = Reversals.any && (q.video + q.audio).any { t -> t.clips.any { it.reverse && it.hold == null } }
-    val anyAr = AudioRenders.any && q.audio.any { t -> t.clips.any { AudioRenders.hasRendered(it) } }
+    val anyAr = AudioRenders.any && q.audio.any { t -> t.clips.any { AudioRenders.hasRendered(it, t) } }
     if (!anyOff && !anyRev && !anyAr) return this
     fun TrackSnap.on(audio: Boolean): TrackSnap {
         val rev = anyRev && clips.any { it.reverse }
-        val ar = audio && anyAr && clips.any { AudioRenders.hasRendered(it) }
+        val ar = audio && anyAr && clips.any { AudioRenders.hasRendered(it, this) }
         if (clips.all { it.enabled } && !rev && !ar) return this
         val off = clips.filter { !it.enabled }.mapTo(HashSet()) { it.id }
         return copy(
             clips = clips.filter { it.enabled }.let { cl -> if (rev) cl.map { Reversals.rewrite(it, audio) } else cl }
-                .let { cl -> if (ar) cl.map { AudioRenders.rewrite(it) } else cl },
+                .let { cl -> if (ar) cl.map { AudioRenders.rewrite(it, this) } else cl },
             transitions = transitions.filter { x -> (x.from == null || x.from !in off) && (x.to == null || x.to !in off) },
         )
     }

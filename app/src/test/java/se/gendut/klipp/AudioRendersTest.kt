@@ -12,6 +12,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import se.gendut.klipp.engine.AfxSnap
+import se.gendut.klipp.engine.AudioPlanner
 import se.gendut.klipp.engine.AudioRenders
 import se.gendut.klipp.engine.Snapshot
 import se.gendut.klipp.engine.playable
@@ -59,5 +60,49 @@ class AudioRendersTest {
         AudioRenders.clearForTest()
         AudioRenders.putForTest(orig.item, "content://a", orig.sourceIn - 1.0, orig.sourceIn + orig.duration + 1.0, AfxSnap.chainJson(pre.map { it.copy(params = mapOf("amount" to 90.0)) }), wav)
         assertEquals(orig.item, s.playable().sequence!!.audio[0].clips[1].item)
+    }
+
+    @Test fun aTracksRenderedEffectGoesIntoEachClipsFile() {
+        // the clip's effects that are on, then the track's up to its last rendered one (numbered after the clip's)
+        val sp = AudioRenders.split(listOf(fx(0, "parametric_eq"), fx(1, "hard_limiter", on = false)),
+            listOf(fx(0, "compressor"), fx(1, "denoise"), fx(2, "studio_reverb")))!!
+        assertEquals(listOf("parametric_eq", "compressor", "denoise"), sp.pre.map { it.id })
+        assertEquals(listOf(0, 1000, 1001), sp.pre.map { it.index })
+        assertTrue(sp.rest.isEmpty())
+        // the track's effects after it still play, live, after the file
+        assertEquals(listOf("studio_reverb"), sp.trackRest!!.map { it.id })
+        // a track without one: the clip's own split, the track's rack untouched
+        assertNull(AudioRenders.split(listOf(fx(0, "denoise")), listOf(fx(0, "compressor")))!!.trackRest)
+    }
+
+    private fun trackSnap(): Snapshot {
+        val o = JSONObject(javaClass.classLoader!!.getResource("snapshot_fx.json")!!.readText())
+        o.getJSONObject("sequence").getJSONArray("audio").getJSONObject(0)
+            .put("afx", JSONArray().put(JSONObject().put("i", 0).put("id", "speech_enhance").put("on", true).put("p", JSONObject().put("amount", 50.0)))
+                .put(JSONObject().put("i", 1).put("id", "hard_limiter").put("on", true).put("p", JSONObject())))
+        return Snapshot.parse(o)
+    }
+
+    @Test fun aClipPlaysItsTracksRenderedEffectFromItsFile() {
+        val s = trackSnap()
+        val t = s.sequence!!.audio[0]
+        val orig = t.clips[1]
+        assertTrue(AudioRenders.hasRendered(orig, t))
+        // without a file: unchanged – the track's effects play live
+        assertSame(s, s.playable())
+        val pre = AudioRenders.split(orig.afx, t.afx)!!.pre
+        val wav = File.createTempFile("afxt", ".wav").apply { deleteOnExit() }
+        val id = AudioRenders.putForTest(orig.item, "content://a", orig.sourceIn - 1.0, orig.sourceIn + orig.duration + 1.0, AfxSnap.chainJson(pre), wav)
+        val pt = s.playable().sequence!!.audio[0]
+        val c = pt.clips[1]
+        assertEquals(id, c.item)
+        // played after the file: only the track's effects after the rendered one
+        assertEquals(listOf("hard_limiter"), c.trackAfx!!.map { it.id })
+        // the other clip has no file yet: it keeps the track's whole rack
+        assertNull(pt.clips[0].trackAfx)
+        // and the pieces carry it to the player
+        val pieces = AudioPlanner.plan(pt) { 100.0 }.base
+        assertEquals(listOf("hard_limiter"), pieces.first { it.clip == orig.id }.trackAfx!!.map { it.id })
+        assertNull(pieces.first { it.clip == t.clips[0].id }.trackAfx)
     }
 }
