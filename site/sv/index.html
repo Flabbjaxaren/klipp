@@ -151,7 +151,7 @@
       <div class="rise">
         <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17"/></svg>Färg</span>
         <h2>Färgsätt som en kolorist.</h2>
-        <p class="lead">Färgkorrigering med noder: färghjul, kurvor, kvalificerare och masker som följer föremål och ansikten. LUT:ar, scopes, filmsimulering och OpenDRT – med flyttal genom hela kedjan, så att loggmaterial behåller sitt omfång.</p>
+        <p class="lead">Färgkorrigering med noder: färghjul, kurvor, kvalificerare och masker som följer föremål och ansikten. LUT:ar, scopes, <a href="#film" class="lime">filmsimulering</a> och OpenDRT – med flyttal genom hela kedjan, så att loggmaterial behåller sitt omfång.</p>
         <p class="tags-label">Logg- och RAW-material, läst som det filmades</p>
         <ul class="tags">
           <li>Apple Log</li><li>vivo Log</li><li>DJI D-Log</li><li>S-Log3</li><li>V-Log</li><li>LogC3 / LogC4</li><li>F-Log2</li><li>Log3G10</li><li>DaVinci Intermediate</li><li>ACEScct</li><li>ProRes</li><li>MotionCam RAW</li><li>HDR och 10 bitar</li>
@@ -159,6 +159,45 @@
       </div>
       <div class="split-media rise">
         <div class="phone"><img src="../assets/img/color.webp" width="720" height="1487" loading="lazy" alt="Färgsidan: tidslinjens klipp, en nod och färghjulen för lift, gamma, gain och offset"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="film">
+    <div class="wrap">
+      <div class="film-head rise">
+        <div>
+          <span class="chip chip-quiet">Filmsimulering</span>
+          <h2 style="margin-top:22px">Film, simulerad från ljuset och upp.</h2>
+        </div>
+        <p class="lead">Filmnoden bygger på spektrafilm. Den lägger inte på en LUT. Din bild blir ljus som exponerar ett färgnegativ, som framkallas och kopieras på papper, eller en diafilm som skannas direkt. Färgen kommer från varje films uppmätta spektrala känslighet, färgämnestäthet och framkallningskurvor.</p>
+      </div>
+      <ol class="chain rise" aria-label="Det ljuset går igenom">
+        <li><div class="node"><small>01</small><b>Exponering</b><span>Ditt klipp, läst som ljus från scenen – även loggmaterial</span></div></li>
+        <li><div class="node lit"><small>02</small><b>Negativ</b><span>20 filmer, 16 negativ och 4 dia</span></div></li>
+        <li><div class="node"><small>03</small><b>Framkallning</b><span>Kurvor, och kopplare mellan färgskikten</span></div></li>
+        <li><div class="node"><small>04</small><b>Förstoringsapparat</b><span>Kopieringsexponering och Y- / M-filter i CC</span></div></li>
+        <li><div class="node"><small>05</small><b>Kopia</b><span>8 papper, med glans i papperet</span></div></li>
+      </ol>
+      <div class="grid film-grid">
+        <article class="card rise"><h3>Korn</h3><p>Riktigt korn i varje färgskikt, tre storlekar i vart och ett. Ställ in kornytan i µm², mängden, färgen och oskärpan. Det rör sig från bildruta till bildruta, som film gör.</p></article>
+        <article class="card rise" style="--c: var(--coral)"><h3>Halation</h3><p>Det röda skenet runt ljusa partier, från ljus som studsar tillbaka genom filmbasen. Högdagerlyftet återställer ljuset som videon klippte, så att skenet har något att arbeta med.</p></article>
+        <article class="card rise" style="--c: var(--violet)"><h3>Spridning och diffusion</h3><p>Ljus som sprids i emulsionen, med mängd och storlek. Diffusionsfilter kan sitta på kameran eller på förstoringsapparaten.</p></article>
+        <article class="card rise" style="--c: var(--blue)"><h3>Kopiering och skanning</h3><p>Kopieringsexponering, filter och kopians kontrast, som i ett mörkrum. Linsoskärpa i skannern och skärpa på slutet.</p></article>
+        <article class="card rise" style="--c: var(--teal)"><h3>Bara effekter</h3><p>Behåll din egen färgsättning och lägg bara till korn, halation, diffusion, glans och skärpa. I det läget kan noden ligga var som helst i kedjan.</p></article>
+        <article class="card rise" style="--c: var(--pink)"><h3>Samma i exporten</h3><p>Den körs på telefonens GPU i förhandsvisningen och i exporten. Den är kontrollerad mot spektrafilms egna resultat, på några få kodvärden när.</p></article>
+      </div>
+      <div class="formats rise">
+        <p class="tags-label">Filmformat, i skala</p>
+        <p class="muted" style="margin:6px 0 0;max-width:40em">Korn och halation har en fysisk storlek. På en mindre bildruta blir de större i förhållande till bilden, så formatet ändrar utseendet.</p>
+        <div class="formats-row" aria-hidden="true">
+          <div class="fmt" style="--mm:5.8;--ar:1.44;--g:5px"><i></i><b>Super 8</b><span>5,8 mm</span></div>
+          <div class="fmt" style="--mm:12.5;--ar:1.69;--g:5px"><i></i><b>Super 16</b><span>12,5 mm</span></div>
+          <div class="fmt" style="--mm:24.9;--ar:1.78;--g:5px"><i></i><b>Super 35</b><span>24,9 mm</span></div>
+          <div class="fmt" style="--mm:35;--ar:1.5;--g:5px"><i></i><b>35 mm</b><span>35 mm</span></div>
+          <div class="fmt" style="--mm:52.5;--ar:2.2;--g:5px"><i></i><b>65 mm</b><span>52,5 mm</span></div>
+          <div class="fmt" style="--mm:70;--ar:1.25;--g:5px"><i></i><b>Mellanformat</b><span>70 mm</span></div>
+        </div>
       </div>
     </div>
   </section>
