@@ -48,7 +48,8 @@ version and keep your projects. Requires Android 10+ on a 64-bit ARM phone.
   one seen from behind (Follow person). Motion blur per pixel from the clip's own motion (optical flow), as from a
   180° shutter.
 - 🎧 **Audio:** volume lines on the clips in the timeline (tap for a keyframe, drag the line or a keyframe, double tap
-  to delete), mixer with automation, effects (noise reduction, speech enhance, EQ, compressor …), ducking under
+  to delete), mixer with automation, effects on clips and tracks (noise reduction and speech enhance worked out ahead
+  over the whole clip, EQ, compressor …), ducking under
   speech, loudness measurement, voice-over, text to speech (the phone's voices), built-in sound effect packs.
 - 📷 **RAW and pro formats:** ProRes import, MotionCam RAW (`.mcraw`) and Cinematic RAW Studio (`.CRAW`) developed on
   the phone into an editable log copy (see Known limitations).
@@ -170,8 +171,8 @@ replace an installed Klipp.
 
 - MotionCam RAW `.mcraw` video: in the video picker, tap **MotionCam RAW** and choose MotionCam's folder once (usually
   `Documents/MotionCam`). Klipp develops each take on the GPU into a 10-bit HEVC log copy with its sound; a quick
-  half-size copy goes on the timeline first and the full one replaces it by itself. **MotionCam RAW development** on
-  the Color page develops it again with another log or exposure index. MotionCam clips start with an OpenDRT node
+  half-size copy goes on the timeline first and the full one replaces it by itself. The **RAW** chip at the start of
+  the Color page's node chain develops it again with another log or exposure index. MotionCam clips start with an OpenDRT node
   from the log they are developed into, as CRAW clips do, and stand as they were shot (portrait, landscape or turned
   round). Thanks to Paulo Gonçalves ([@utalpt](https://github.com/utalpt)) for
   the developer this is built on.
