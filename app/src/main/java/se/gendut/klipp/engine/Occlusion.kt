@@ -84,7 +84,7 @@ object Occlusion {
         return box(frameW, frameH, videoW, videoH, scale, dx, dy, rotation).contains(Box(0.0, 0.0, frameW, frameH))
     }
 
-    /** The display size (rotation applied) of each video file, read once in the background; null until known. */
+    /** The display size (rotation applied) of each video file or picture, read once in the background; null until known. */
     object Sizes {
         private val known = ConcurrentHashMap<String, Pair<Int, Int>>()
         private val asked = ConcurrentHashMap<String, Boolean>()
@@ -101,6 +101,18 @@ object Occlusion {
                         val rot = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
                         if (w != null && h != null && w > 0 && h > 0) known[k] = if (rot % 180 != 0) h to w else w to h
                     } finally { r.release() }
+                }
+                // not a video: a picture – its size as shown (a photo's EXIF orientation turns it)
+                if (known[k] == null) runCatching {
+                    val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+                    if (o.outWidth > 0 && o.outHeight > 0) {
+                        val turn = runCatching {
+                            context.contentResolver.openInputStream(uri)?.use { android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) }
+                        }.getOrNull() ?: 1
+                        // 5–8: turned a quarter (transposed, 90°, transversed, 270°)
+                        known[k] = if (turn in 5..8) o.outHeight to o.outWidth else o.outWidth to o.outHeight
+                    }
                 }
             }, "videosize").apply { isDaemon = true }.start()
             return null
