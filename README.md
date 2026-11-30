@@ -172,8 +172,11 @@ replace an installed Klipp.
   `Documents/MotionCam`). Klipp develops each take on the GPU into a 10-bit HEVC log copy with its sound; a quick
   half-size copy goes on the timeline first and the full one replaces it by itself. **MotionCam RAW development** on
   the Color page develops it again with another log or exposure index. MotionCam clips start with an OpenDRT node
-  from the log they are developed into, as CRAW clips do. Thanks to Paulo Gonçalves ([@utalpt](https://github.com/utalpt)) for
+  from the log they are developed into, as CRAW clips do, and stand as they were shot (portrait, landscape or turned
+  round). Thanks to Paulo Gonçalves ([@utalpt](https://github.com/utalpt)) for
   the developer this is built on.
+- A film over the whole picture already makes the finished picture: an OpenDRT in its node or after it does nothing
+  (the Color page says so). Put OpenDRT before the film, or set the film to Effects only.
 - Cinematic RAW Studio `.CRAW` video opens through **Import → Files app** on devices with a compatible
   10-bit HEVC encoder. Klipp develops an editable log copy with AAC audio when present and keeps the source
   linked. The editing copy is scaled to fit the encoder when needed. Use **CRAW development** on the Color
