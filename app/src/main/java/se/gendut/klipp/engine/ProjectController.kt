@@ -2070,7 +2070,7 @@ class ProjectController(
         } catch (e: Exception) {
             // a half-written file that this export created is no use: removed (a file that was there before is left)
             if (ours) runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, to) }
-            onMessage(Str.t(R.string.projectcontroller_export_project_failed, e.message.orEmpty()))
+            onMessage(Str.t(R.string.projectcontroller_export_project_failed, if (e is PackageTooLarge) Str.t(R.string.projectcontroller_package_too_large) else e.message.orEmpty()))
         } finally {
             packProgress = null
         }
@@ -2090,7 +2090,7 @@ class ProjectController(
         val media = if (!withMedia) emptyList() else links.map { (item, u) -> ProjectPackage.Media(item, displayName(u)) { context.contentResolver.openInputStream(u) } }
         val size = pf.length() + (if (withMedia) links.sumOf { sizeOf(it.second) } else 0L)
         fun pack(o: java.io.OutputStream) =
-            ProjectPackage.write(o, pf.readBytes(), side, thumbFile(id).takeIf { it.exists() }?.readBytes(), media, se.gendut.klipp.BuildConfigShim.version, progressOf(size))
+            ProjectPackage.write(o, pf.readBytes(), side, thumbFile(id).takeIf { it.exists() }?.readBytes(), media, se.gendut.klipp.BuildConfigShim.version, progress = progressOf(size))
         val written = if (replacing) {
             val tmp = File(context.cacheDir, "package_${System.currentTimeMillis()}.klipp")
             try {
@@ -2166,7 +2166,7 @@ class ProjectController(
         } catch (e: Exception) {
             // only the new file is removed; earlier backups were never opened
             doc?.let { d -> runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, d) } }
-            onMessage(Str.t(R.string.projectcontroller_backup_failed, e.message.orEmpty()))
+            onMessage(Str.t(R.string.projectcontroller_backup_failed, if (e is PackageTooLarge) Str.t(R.string.projectcontroller_package_too_large) else e.message.orEmpty()))
         } finally {
             packProgress = null
         }
@@ -2179,17 +2179,26 @@ class ProjectController(
 
     fun setBackupFolder(tree: Uri) { Backups.setFolder(context, tree); projectsRevision++ }
 
-    /** Reads a package (from [from]) as a new project; its media files are unpacked into the app. */
+    /**
+     * Reads a package (from [from]) as a new project; its media files are unpacked into the app. A failed or cancelled
+     * import removes what it made – a new project id, so nothing that was there before is touched.
+     */
     fun importProject(from: Uri) = scope.launch {
         if (packProgress != null) return@launch
-        val nid = "p" + System.currentTimeMillis()
+        var t = System.currentTimeMillis()
+        while (listOf(File(projectDir, "p$t.fcproj"), File(projectDir, "p$t.media.json"), thumbFile("p$t"), mediaDirOf("p$t")).any { it.exists() }) t++
+        val nid = "p$t"
         val dir = mediaDirOf(nid)
+        fun undo() = runCatching { dir.deleteRecursively(); File(projectDir, "$nid.fcproj").delete(); File(projectDir, "$nid.media.json").delete(); thumbFile(nid).delete() }
         packProgress = 0f
         try {
             val name = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val job = coroutineContext[kotlinx.coroutines.Job]
                 val size = sizeOf(from)
+                // media are stored as they are: unpacked, about the package's size
+                if (size > 0 && File(context.filesDir, "media").apply { mkdirs() }.usableSpace < size + (100L shl 20)) throw ProjectPackage.NoSpace()
                 val u = (context.contentResolver.openInputStream(from) ?: throw java.io.IOException(Str.t(R.string.projectcontroller_package_read_failed)))
-                    .use { ProjectPackage.read(it, dir, progressOf(size)) }
+                    .use { ProjectPackage.read(it, dir, check = { job?.ensureActive() }, progress = progressOf(size)) }
                 val side = ProjectPackage.relinked(u.side, u.media.mapValues { Uri.fromFile(it.value).toString() })
                 side.optJSONObject("exportSettings")?.let { ExportSettings.save(context, nid, ExportSettings.fromJson(it)) }
                 side.remove("exportSettings")
@@ -2207,10 +2216,16 @@ class ProjectController(
             projectsRevision++
             onMessage(if (name.second > 0) Str.t(R.string.projectcontroller_imported_incomplete, name.first, name.second) else Str.t(R.string.projectcontroller_imported, name.first))
         } catch (e: CancellationException) {
+            undo()
             throw e
         } catch (e: Exception) {
-            runCatching { dir.deleteRecursively(); File(projectDir, "$nid.fcproj").delete(); File(projectDir, "$nid.media.json").delete() }
-            onMessage(Str.t(R.string.projectcontroller_import_project_failed, (e as? ProjectPackage.NotAPackage)?.let { Str.t(R.string.projectcontroller_not_a_package) } ?: e.message.orEmpty()))
+            undo()
+            onMessage(Str.t(R.string.projectcontroller_import_project_failed, when (e) {
+                is ProjectPackage.NotAPackage -> Str.t(R.string.projectcontroller_not_a_package)
+                is ProjectPackage.NoSpace -> Str.t(R.string.projectcontroller_import_no_space)
+                is PackageTooLarge -> Str.t(R.string.projectcontroller_package_too_large)
+                else -> e.message.orEmpty()
+            }))
         } finally {
             packProgress = null
         }
