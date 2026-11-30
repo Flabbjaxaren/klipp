@@ -176,7 +176,7 @@
           <span class="chip chip-quiet">Film simulation</span>
           <h2 style="margin-top:22px">Film, simulated from the light up.</h2>
         </div>
-        <p class="lead">The film node is built on spektrafilm. It does not apply a LUT. Your picture becomes light that exposes a color negative, which is developed and printed on paper, or a slide film that is scanned directly. Color comes from each stock's measured spectral sensitivities, dye densities and development curves.</p>
+        <p class="lead">The film node is built on <a href="https://github.com/andreavolpato/spektrafilm" class="lime">spektrafilm</a> by Andrea Volpato. It does not apply a LUT. Your picture becomes light that exposes a color negative, which is developed and printed on paper, or a slide film that is scanned directly. Color comes from each stock's measured spectral sensitivities, dye densities and development curves.</p>
       </div>
       <ol class="chain rise" aria-label="What the light goes through">
         <li><div class="node"><small>01</small><b>Exposure</b><span>Your clip, read as scene light – from log footage too</span></div></li>
@@ -204,6 +204,13 @@
           <div class="fmt" style="--mm:52.5;--ar:2.2;--g:5px"><i></i><b>65 mm</b><span>52.5 mm</span></div>
           <div class="fmt" style="--mm:70;--ar:1.25;--g:5px"><i></i><b>Medium format</b><span>70 mm</span></div>
         </div>
+      </div>
+      <div class="thanks rise">
+        <div>
+          <b>Thank you, Andrea Volpato</b>
+          <p>spektrafilm is Andrea Volpato's open-source, spectral simulation of analog film. Klipp's film node follows its model and settings, and the film and paper profiles are derived from spektrafilm under CC BY-SA 4.0.</p>
+        </div>
+        <a class="btn btn-tonal" href="https://github.com/andreavolpato/spektrafilm">spektrafilm on GitHub</a>
       </div>
     </div>
   </section>
@@ -325,11 +332,16 @@
   <section class="closing">
     <div class="wrap rise">
       <h2>Your next film is in your pocket.</h2>
-      <p class="lead">Klipp is coming to Google Play. Until then, the signed APK is on GitHub.</p>
+      <p class="lead">Klipp is coming to Google Play. The source code and every release are on GitHub.</p>
       <div class="cta">
-        <a class="btn btn-primary" href="https://github.com/Flabbjaxaren/klipp/releases/latest">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>
-          Download the APK
+        <!-- When Klipp is on Google Play: link this to the store page. -->
+        <span class="btn btn-soon" aria-disabled="true">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+          Google Play <small>coming soon</small>
+        </span>
+        <a class="btn btn-primary" href="https://github.com/Flabbjaxaren/klipp">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7 3 12l5 5M16 7l5 5-5 5M14 4l-4 16"/></svg>
+          Klipp on GitHub
         </a>
       </div>
     </div>

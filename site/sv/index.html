@@ -170,7 +170,7 @@
           <span class="chip chip-quiet">Filmsimulering</span>
           <h2 style="margin-top:22px">Film, simulerad från ljuset och upp.</h2>
         </div>
-        <p class="lead">Filmnoden bygger på spektrafilm. Den lägger inte på en LUT. Din bild blir ljus som exponerar ett färgnegativ, som framkallas och kopieras på papper, eller en diafilm som skannas direkt. Färgen kommer från varje films uppmätta spektrala känslighet, färgämnestäthet och framkallningskurvor.</p>
+        <p class="lead">Filmnoden bygger på <a href="https://github.com/andreavolpato/spektrafilm" class="lime">spektrafilm</a> av Andrea Volpato. Den lägger inte på en LUT. Din bild blir ljus som exponerar ett färgnegativ, som framkallas och kopieras på papper, eller en diafilm som skannas direkt. Färgen kommer från varje films uppmätta spektrala känslighet, färgämnestäthet och framkallningskurvor.</p>
       </div>
       <ol class="chain rise" aria-label="Det ljuset går igenom">
         <li><div class="node"><small>01</small><b>Exponering</b><span>Ditt klipp, läst som ljus från scenen – även loggmaterial</span></div></li>
@@ -198,6 +198,13 @@
           <div class="fmt" style="--mm:52.5;--ar:2.2;--g:5px"><i></i><b>65 mm</b><span>52,5 mm</span></div>
           <div class="fmt" style="--mm:70;--ar:1.25;--g:5px"><i></i><b>Mellanformat</b><span>70 mm</span></div>
         </div>
+      </div>
+      <div class="thanks rise">
+        <div>
+          <b>Tack, Andrea Volpato</b>
+          <p>spektrafilm är Andrea Volpatos spektrala simulering av analog film, med öppen källkod. Klipps filmnod följer dess modell och inställningar, och film- och pappersprofilerna är härledda från spektrafilm under CC BY-SA 4.0.</p>
+        </div>
+        <a class="btn btn-tonal" href="https://github.com/andreavolpato/spektrafilm">spektrafilm på GitHub</a>
       </div>
     </div>
   </section>
@@ -313,11 +320,16 @@
   <section class="closing">
     <div class="wrap rise">
       <h2>Din nästa film finns redan i fickan.</h2>
-      <p class="lead">Klipp kommer till Google Play. Till dess finns den signerade APK:n på GitHub.</p>
+      <p class="lead">Klipp kommer till Google Play. Källkoden och alla versioner finns på GitHub.</p>
       <div class="cta">
-        <a class="btn btn-primary" href="https://github.com/Flabbjaxaren/klipp/releases/latest">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>
-          Ladda ner APK:n
+        <!-- When Klipp is on Google Play: link this to the store page. -->
+        <span class="btn btn-soon" aria-disabled="true">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+          Google Play <small>kommer snart</small>
+        </span>
+        <a class="btn btn-primary" href="https://github.com/Flabbjaxaren/klipp">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7 3 12l5 5M16 7l5 5-5 5M14 4l-4 16"/></svg>
+          Klipp på GitHub
         </a>
       </div>
     </div>
