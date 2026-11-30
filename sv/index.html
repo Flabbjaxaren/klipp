@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Klipp – videoredigerare för Android</title>
+<meta name="description" content="Klipp är en videoredigerare med flera spår för Android-telefoner, gjord för pekskärm: en riktig tidslinje, färgkorrigering med noder, undertexter från tal och en fullständig ljudmixer. Allt körs på telefonen.">
+<meta name="theme-color" content="#0F1012">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/icon-180.png" sizes="180x180" type="image/png">
+<link rel="alternate" hreflang="en" href="https://flabbjaxaren.github.io/klipp/">
+<link rel="alternate" hreflang="sv" href="https://flabbjaxaren.github.io/klipp/sv/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Klipp – videoredigerare för Android">
+<meta property="og:description" content="En riktig videoredigerare, gjord för pekskärm. Tidslinje, färg, undertexter och ljud – allt på telefonen.">
+<meta property="og:image" content="https://flabbjaxaren.github.io/klipp/assets/og.png">
+<meta property="og:url" content="https://flabbjaxaren.github.io/klipp/sv/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="../assets/fonts/klipp-heavy.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/klipp-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/site.css">
+<script>document.documentElement.classList.add("js")</script>
+</head>
+<body>
+<a class="skip" href="#main">Hoppa till innehållet</a>
+
+<header class="topbar">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Klipp, till början">
+      <span class="brand-icon"><img src="../assets/mark.svg" alt="" width="30" height="28"></span>
+      <span class="brand-name">Klipp</span>
+    </a>
+    <nav class="tabs" aria-label="Avsnitt">
+      <a class="tab" href="#edit" data-for="edit" aria-current="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        <span class="label">Redigera</span>
+      </a>
+      <a class="tab" href="#color" data-for="color" aria-current="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17"/></svg>
+        <span class="label">Färg</span>
+      </a>
+      <a class="tab" href="#audio" data-for="audio" aria-current="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3"/></svg>
+        <span class="label">Ljud</span>
+      </a>
+    </nav>
+    <div class="top-actions">
+      <a class="lang" href="../" hreflang="en" lang="en">English</a>
+      <a class="get" href="#get" aria-label="Hämta Klipp">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>
+      </a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <span id="top"></span>
+
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="chip"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>Videoredigerare för Android</span>
+        <h1>En riktig videoredigerare, <span class="lime">gjord för pekskärm.</span></h1>
+        <p class="lead">Klipp ger dig en tidslinje med flera spår, färgkorrigering med noder, undertexter från tal och en fullständig ljudmixer – i telefonen. Allt körs på enheten, så ditt material lämnar den aldrig.</p>
+        <div class="cta" id="get">
+          <!-- När Klipp finns på Google Play: gör den här till huvudknappen, länkad till butikssidan. -->
+          <span class="btn btn-soon" aria-disabled="true">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+            Google Play <small>kommer snart</small>
+          </span>
+          <a class="btn btn-primary" href="https://github.com/Flabbjaxaren/klipp/releases/latest">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>
+            Ladda ner APK:n
+          </a>
+        </div>
+        <ul class="facts">
+          <li>Android 10 eller senare</li>
+          <li>64-bitarstelefoner</li>
+          <li>Öppen källkod, GPL-3.0</li>
+          <li>Svenska och engelska</li>
+        </ul>
+      </div>
+      <div class="hero-phone">
+        <div class="phone"><img src="../assets/img/edit.webp" width="720" height="1487" alt="Klipps redigeringssida: bilden med en titel och en undertext, uppspelningsknapparna och en tidslinje med undertexter, en titel, video och två ljudspår"></div>
+      </div>
+    </div>
+
+    <div class="timeline" aria-hidden="true">
+      <div class="tl" data-timeline data-length="27">
+        <div class="tl-heads"><span>·</span><span>V2</span><span>V1</span><span>A1</span><span>A2</span></div>
+        <div class="tl-view"><div class="tl-body">
+          <div class="ruler"></div>
+          <div class="lane"><div class="clip title" data-in="1" data-out="6.6"><span class="name">T&nbsp; Titel</span></div></div>
+          <div class="lane">
+            <div class="clip video" data-in="0" data-out="9.4"><span class="thumbs" style="background-image:url(../assets/img/thumb-sunset.webp)"></span><span class="name">sunset.mp4</span></div>
+            <div class="clip video selected" data-in="9.4" data-out="18.6"><span class="thumbs" style="background-image:url(../assets/img/thumb-mountains.webp)"></span><span class="name">mountains.mp4</span></div>
+            <div class="clip video" data-in="18.6" data-out="27"><span class="thumbs" style="background-image:url(../assets/img/thumb-sea.webp)"></span><span class="name">sea.mp4</span></div>
+          </div>
+          <div class="lane">
+            <div class="clip audio" data-in="0" data-out="9.4" data-wave="speech"><span class="name">sunset.mp4</span></div>
+            <div class="clip audio" data-in="9.4" data-out="18.6" data-wave="speech"><span class="name">mountains.mp4</span></div>
+            <div class="clip audio" data-in="18.6" data-out="27" data-wave="speech"><span class="name">sea.mp4</span></div>
+          </div>
+          <div class="lane"><div class="clip music" data-in="0" data-out="27" data-wave="music"><span class="name">music.m4a</span></div></div>
+          <div class="playhead"><span class="time">00:00:03:18</span></div>
+        </div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="edit">
+    <div class="wrap split">
+      <div class="rise">
+        <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Redigera</span>
+        <h2>Klipp med fingrarna, inte med en mus.</h2>
+        <p class="lead">Upp till sex videospår och tio ljudspår, med verktygen från en datorredigerare – ripple, roll, slip, rakblad, länkat ljud, sammansatta klipp, markörer och ångra för allt. Alla gjorda för en tumme.</p>
+        <ul class="points">
+          <li><span><strong>Dra nedåt genom ett klipp</strong> för att klippa det. Dra tillbaka uppåt innan du släpper, så har inget hänt.</span></li>
+          <li style="--c: var(--violet)"><span><strong>Dra i en kant för att trimma</strong> – med lupp och en vy över klippet, två bildrutor sida vid sida.</span></li>
+          <li style="--c: var(--blue)"><span><strong>Skrubba på linjalen eller bilden</strong>, och dra fingret nedåt för ½, ¼ eller ⅛ hastighet.</span></li>
+          <li style="--c: var(--coral)"><span><strong>Tryck med två fingrar för att ångra</strong>, tre för att göra om. Håll inne för att lyfta ett klipp, nyp för att zooma.</span></li>
+        </ul>
+      </div>
+      <div class="split-media rise">
+        <figure class="panel-shot"><img src="../assets/img/edit-timeline.webp" width="720" height="827" loading="lazy" alt="Tidslinjen på nära håll: undertexter, en titel på V2, video på V1, dess ljud på A1 och musik på A2, med verktygsraden ovanför och knapparna för att lägga till nedanför"></figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="words">
+    <div class="wrap split flip">
+      <div class="rise">
+        <span class="chip chip-quiet">Tal, undertexter och titlar</span>
+        <h2>Redigera orden. Videon följer med.</h2>
+        <p class="lead">Taligenkänningen körs på telefonen och gör om det som sägs till text – på svenska, engelska och många andra språk. Ta bort ett ord, så är klippet gjort. Ta bort pauserna och alla ”öh” på en gång, och få undertexter från samma text.</p>
+        <ul class="points">
+          <li><span><strong>Textbaserad redigering</strong> på tidslinjen och i källvisaren: läs ett klipp som meningar och tryck på dem du vill ha.</span></li>
+          <li style="--c: var(--teal)"><span><strong>Automatiska undertexter</strong>, eller skriv en rad så hamnar den vid spelhuvudet.</span></li>
+          <li style="--c: var(--violet)"><span><strong>Titlar och mallar</strong> med förhandsvisning, nyckelbildsrörelse och blandningslägen.</span></li>
+        </ul>
+      </div>
+      <div class="split-media two rise">
+        <div class="phone"><img src="../assets/img/captions.webp" width="720" height="1487" loading="lazy" alt="Lägg till › Undertexter: skriv en rad så hamnar den vid spelhuvudet"></div>
+        <div class="phone"><img src="../assets/img/title.webp" width="720" height="1487" loading="lazy" alt="Lägg till › Titel: förhandsvisning, sedan texten, sedan utseendet"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="color">
+    <div class="wrap split">
+      <div class="rise">
+        <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17"/></svg>Färg</span>
+        <h2>Färgsätt som en kolorist.</h2>
+        <p class="lead">Färgkorrigering med noder: färghjul, kurvor, kvalificerare och masker som följer föremål och ansikten. LUT:ar, scopes, filmsimulering och OpenDRT – med flyttal genom hela kedjan, så att loggmaterial behåller sitt omfång.</p>
+        <p class="tags-label">Logg- och RAW-material, läst som det filmades</p>
+        <ul class="tags">
+          <li>Apple Log</li><li>vivo Log</li><li>DJI D-Log</li><li>S-Log3</li><li>V-Log</li><li>LogC3 / LogC4</li><li>F-Log2</li><li>Log3G10</li><li>DaVinci Intermediate</li><li>ACEScct</li><li>ProRes</li><li>MotionCam RAW</li><li>HDR och 10 bitar</li>
+        </ul>
+      </div>
+      <div class="split-media rise">
+        <div class="phone"><img src="../assets/img/color.webp" width="720" height="1487" loading="lazy" alt="Färgsidan: tidslinjens klipp, en nod och färghjulen för lift, gamma, gain och offset"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="audio">
+    <div class="wrap split flip">
+      <div class="rise">
+        <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3"/></svg>Ljud</span>
+        <h2>Ljud som håller.</h2>
+        <p class="lead">Volymlinjer direkt på klippen, en mixer med automation och effekter på både klipp och hela spår. Brusreducering och röstförbättring räknas fram i förväg över hela klippet, så att de låter rätt från första ordet.</p>
+        <ul class="points">
+          <li><span><strong>Duckning under tal</strong> och loudnessmätning för en mix som sitter.</span></li>
+          <li style="--c: var(--violet)"><span><strong>Speakerröst och text till tal</strong> med telefonens egna röster.</span></li>
+          <li style="--c: var(--blue)"><span><strong>Inbyggda ljudeffekter</strong>, EQ, kompressor och markörer på musikens takt.</span></li>
+        </ul>
+      </div>
+      <div class="split-media rise">
+        <div class="rack" role="img" aria-label="En illustration av en effektrad för ljud: brusreducering, röstförbättring, EQ och kompressor, med nivåmätare">
+          <div class="rack-head"><b>A1 · Effekter</b><span>−14 LUFS</span></div>
+          <div class="fx"><b>Brusreducering</b><small>Räknas fram i förväg · 40 %</small><span class="sw"></span><span class="bar"><i style="--v:40%"></i></span></div>
+          <div class="fx"><b>Röstförbättring</b><small>Räknas fram i förväg</small><span class="sw"></span></div>
+          <div class="fx"><b>EQ</b><small>På</small><span class="sw"></span></div>
+          <div class="fx"><b>Kompressor</b><small>Av</small><span class="sw off"></span></div>
+          <div class="meters" aria-hidden="true">
+            <i style="--h:62%;--d:.1"></i><i style="--h:80%;--d:.5"></i><i style="--h:54%;--d:.9"></i><i style="--h:92%;--d:.3"></i><i style="--h:70%;--d:1.2"></i><i style="--h:46%;--d:.7"></i><i style="--h:84%;--d:1.4"></i><i style="--h:58%;--d:.2"></i><i style="--h:76%;--d:1.0"></i><i style="--h:66%;--d:.6"></i><i style="--h:88%;--d:1.3"></i><i style="--h:50%;--d:.4"></i>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="more">
+    <div class="wrap">
+      <div class="section-head rise">
+        <h2>Och resten av en riktig redigerare.</h2>
+      </div>
+      <div class="grid">
+        <article class="card rise"><h3>Lager och övergångar</h3><p>Videolager med masker, blandningslägen och övergångar, med titlar och mallar ovanpå.</p></article>
+        <article class="card rise" style="--c: var(--violet)"><h3>Nyckelbilder med kurvor</h3><p>Rörelse, opacitet och volym – linjärt, mjukt eller håll, med värdegraf och bezierhandtag.</p></article>
+        <article class="card rise" style="--c: var(--blue)"><h3>Automatisk beskärning</h3><p>16:9-material i ett 9:16-projekt, inzoomat och följande ansiktet – eller en person du trycker på.</p></article>
+        <article class="card rise" style="--c: var(--teal)"><h3>Rörelseoskärpa</h3><p>Oskärpa per pixel från klippets egen rörelse, som från en 180°-slutare.</p></article>
+        <article class="card rise" style="--c: var(--coral)"><h3>Passar alla format</h3><p>16:9, 9:16, 4:3 och fler. Stående och liggande, tre gränssnittsstorlekar, helskärm.</p></article>
+        <article class="card rise" style="--c: var(--pink)"><h3>Snabb på en telefon</h3><p>Proxyfiler, förrendering av tunga delar och en renderingscache håller uppspelningen jämn.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="private">
+    <div class="wrap">
+      <div class="band rise">
+        <div>
+          <h2>Ditt material förblir ditt.</h2>
+          <p class="lead" style="margin-top:20px">Inget konto, ingen reklam, ingen spårning. Klipp gör sitt arbete på telefonen och samlar inte in några uppgifter om dig eller det du gör.</p>
+          <a class="btn btn-tonal" href="integritet.html">Läs integritetspolicyn</a>
+        </div>
+        <ul class="points">
+          <li><span><strong>Bearbetas på enheten</strong> – redigering, effekter, taligenkänning och export.</span></li>
+          <li style="--c: var(--violet)"><span><strong>Fungerar utan nät.</strong> Nätet används bara för att ladda ner de talmodeller du väljer.</span></li>
+          <li style="--c: var(--blue)"><span><strong>Ingen analys, inga kraschuppladdningar.</strong> Om Klipp kraschar stannar rapporten på telefonen tills du själv väljer att dela den.</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="source">
+    <div class="wrap">
+      <div class="section-head rise">
+        <h2>Öppen källkod. Hela vägen.</h2>
+        <p class="lead" style="margin-top:20px">Klipp är fri programvara under GNU GPL 3.0. Läs koden, bygg den själv, rapportera ett fel eller skicka en ändring.</p>
+        <div class="cta" style="margin-top:28px">
+          <a class="btn btn-tonal" href="https://github.com/Flabbjaxaren/klipp">Källkoden på GitHub</a>
+          <a class="btn btn-tonal" href="https://github.com/Flabbjaxaren/klipp/issues/new/choose">Rapportera ett problem</a>
+        </div>
+      </div>
+      <div class="credits rise">
+        <a class="credit" href="https://github.com/storytold/filmcraft"><b>FilmCraft</b><span>Redigeringsmotorn, i Rust</span></a>
+        <a class="credit" href="https://developer.android.com/media/media3"><b>Media3</b><span>Uppspelning och export</span></a>
+        <a class="credit" href="https://github.com/andreavolpato/spektrafilm"><b>spektrafilm</b><span>Filmsimulering</span></a>
+        <a class="credit" href="https://github.com/jedypod/open-display-transform"><b>OpenDRT</b><span>Visningstransform</span></a>
+        <a class="credit" href="https://github.com/ggerganov/whisper.cpp"><b>whisper.cpp</b><span>Taligenkänning</span></a>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="faq">
+    <div class="wrap">
+      <h2 class="rise">Frågor</h2>
+      <div class="faq rise">
+        <details>
+          <summary>Vilka telefoner fungerar Klipp på?</summary>
+          <div><p>Android 10 eller senare på en 64-bitarstelefon. Klipp testas på en vivo X300 Ultra och en OnePlus 12. Redigering fungerar på de flesta telefoner; filmsimulering i 4K och de stora talmodellerna trivs bäst på en ny toppmodell.</p></div>
+        </details>
+        <details>
+          <summary>Behöver jag internet?</summary>
+          <div><p>Nej. Klipp fungerar utan nät. Det enda som laddas ner är modellerna för taligenkänning, och bara när du väljer en.</p></div>
+        </details>
+        <details>
+          <summary>Var sparas mina projekt och videor?</summary>
+          <div><p>Projekten sparas i Klipps lagring på telefonen. Du kan välja en mapp för säkerhetskopior och flytta ett projekt till en annan telefon som ett enda projektpaket. Exporterade videor hamnar i mappen du väljer – Movies/Klipp om du inte väljer en annan.</p></div>
+        </details>
+        <details>
+          <summary>Behåller uppdateringar mina projekt?</summary>
+          <div><p>Ja. En uppdatering installeras över den gamla versionen och behåller alla projekt. Om du avinstallerar appen försvinner dess projekt, så ställ in en mapp för säkerhetskopior eller exportera de projekt du vill ha kvar först.</p></div>
+        </details>
+        <details>
+          <summary>Hur rapporterar jag ett fel eller önskar en funktion?</summary>
+          <div><p>Använd de korta formulären på <a href="https://github.com/Flabbjaxaren/klipp/issues/new/choose" class="lime">GitHub</a>. Om Klipp har kraschat visas rapporten nästa gång appen startar, så att du kan kopiera in den.</p></div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="closing">
+    <div class="wrap rise">
+      <h2>Din nästa film finns redan i fickan.</h2>
+      <p class="lead">Klipp kommer till Google Play. Till dess finns den signerade APK:n på GitHub.</p>
+      <div class="cta">
+        <a class="btn btn-primary" href="https://github.com/Flabbjaxaren/klipp/releases/latest">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>
+          Ladda ner APK:n
+        </a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="#top"><span class="brand-icon"><img src="../assets/mark.svg" alt="" width="30" height="28"></span>Klipp</a>
+    <nav aria-label="Sidfot">
+      <a href="integritet.html">Integritetspolicy</a>
+      <a href="https://github.com/Flabbjaxaren/klipp">Källkod</a>
+      <a href="https://github.com/Flabbjaxaren/klipp/releases">Versioner</a>
+      <a href="https://github.com/Flabbjaxaren/klipp/issues/new/choose">Rapportera ett problem</a>
+      <a href="../" hreflang="en" lang="en">English</a>
+    </nav>
+    <p class="fine">Klipp är fri programvara under GNU General Public License 3.0. Typsnitt: Google Sans Flex och Roboto Flex, under SIL Open Font License 1.1. Android är ett varumärke som tillhör Google LLC; övriga namn tillhör sina ägare.</p>
+  </div>
+</footer>
+<script src="../assets/site.js" defer></script>
+</body>
+</html>
