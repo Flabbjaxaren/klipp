@@ -26,7 +26,7 @@ import kotlin.math.roundToInt
  * Scrub frames: small images (long side [SIZE] px, [PER_SEC] per second) from each clip, decoded once in the
  * background (hardware decoder, sequentially – no seeks) and stored as JPEG in the app's cache.
  *
- * Most mobile editors do this (LumaFusion, CapCut, VN): while the finger drags, a low-res image is shown straight
+ * While the finger drags, a low-res image is shown straight
  * from the cache – never black, no waiting for the decoder – and the exact full-resolution frame when the finger
  * rests or lifts. Without a cache (yet) the nearest keyframe is used as before.
  */
