@@ -84,7 +84,7 @@ object Occlusion {
         return box(frameW, frameH, videoW, videoH, scale, dx, dy, rotation).contains(Box(0.0, 0.0, frameW, frameH))
     }
 
-    /** The display size (rotation applied) of each video file, read once in the background; null until known. */
+    /** The display size (rotation applied) of each video file or picture, read once in the background; null until known. */
     object Sizes {
         private val known = ConcurrentHashMap<String, Pair<Int, Int>>()
         private val asked = ConcurrentHashMap<String, Boolean>()
@@ -93,6 +93,13 @@ object Occlusion {
             known[k]?.let { return it }
             if (asked.putIfAbsent(k, true) == null) Thread({
                 runCatching {
+                    // a picture: its own size (pictures are stored upright, see Stills.normalize)
+                    if (Stills.isStillFile(uri)) {
+                        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        android.graphics.BitmapFactory.decodeFile(uri.path, o)
+                        if (o.outWidth > 0 && o.outHeight > 0) known[k] = o.outWidth to o.outHeight
+                        return@runCatching
+                    }
                     val r = android.media.MediaMetadataRetriever()
                     try {
                         r.setDataSource(context, uri)

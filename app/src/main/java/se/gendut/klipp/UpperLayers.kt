@@ -222,9 +222,18 @@ private fun LayerVideo(
                 TRACE.log("itemTransition", "layer=${layer.name} reason=$reason idx=${player.currentMediaItemIndex} pos=${player.currentPosition}")
             }
         }
+        // the player may already have its picture (a layer player is kept across rebuilds): its size is only reported
+        // when it changes, so it is read here – left unknown, the layer counted as covering the whole frame
+        player.videoSize.takeIf { it.width > 0 && it.height > 0 }?.let { videoSize = it }
         player.addListener(l)
         onDispose { player.removeListener(l) }
     }
+    // the size of the picture segment [sg] shows, for what it covers (see coverBox): the player's own when it reports one –
+    // with video effects set it doesn't, the effects fit the picture into the surface themselves – otherwise its file's
+    // (a picture's, or a video's display size), read once in the background; unknown = covers nothing
+    fun shownSize(sg: Seg): VideoSize = videoSize.takeIf { it.width > 0 && it.height > 0 }
+        ?: controller.uriOf(sg.src.item)?.let { se.gendut.klipp.engine.Occlusion.Sizes.of(ctx, it) }?.let { (w, h) -> VideoSize(w, h) }
+        ?: VideoSize.UNKNOWN
     // the image from the proxy when there is one (swapped when a proxy is ready – once playback has stopped: reloading
     // the layer's items while it plays made it seek and wait mid-play)
     var proxyRev by remember { mutableIntStateOf(se.gendut.klipp.engine.Proxies.revision) }
@@ -469,7 +478,8 @@ private fun LayerVideo(
                 val sg = segs[i]
                 val ahead = t + se.gendut.klipp.engine.Occlusion.LEAD_S
                 val full = se.gendut.klipp.engine.Occlusion.Box(0.0, 0.0, plan.width.toDouble(), plan.height.toDouble())
-                if (ahead < sg.end && coverBox(sg, t, plan, videoSize, gradeOf)?.contains(full) == true && coverBox(sg, ahead, plan, videoSize, gradeOf)?.contains(full) == true) {
+                val shown = shownSize(sg)
+                if (ahead < sg.end && coverBox(sg, t, plan, shown, gradeOf)?.contains(full) == true && coverBox(sg, ahead, plan, shown, gradeOf)?.contains(full) == true) {
                     mainLayer?.at(t)?.clip?.id?.let { c -> se.gendut.klipp.engine.Occlusion.hideMain(c); handHid += c }
                 }
             }
@@ -478,8 +488,9 @@ private fun LayerVideo(
             if (i >= 0 && below.isNotEmpty() && state.playing && drawnIndex == i && player.isPlaying) {
                 val sg = segs[i]
                 val ahead = t + se.gendut.klipp.engine.Occlusion.LEAD_S
-                val cover = if (ahead < sg.end) coverBox(sg, t, plan, videoSize, gradeOf) else null
-                val coverAhead = cover?.let { coverBox(sg, ahead, plan, videoSize, gradeOf) }
+                val shown = shownSize(sg)
+                val cover = if (ahead < sg.end) coverBox(sg, t, plan, shown, gradeOf) else null
+                val coverAhead = cover?.let { coverBox(sg, ahead, plan, shown, gradeOf) }
                 if (cover != null && coverAhead != null) {
                     val nowMs = android.os.SystemClock.uptimeMillis()
                     for (l in below) {
@@ -487,6 +498,8 @@ private fun LayerVideo(
                         val id = bs.clip?.id ?: continue
                         val size = controller.uriOf(bs.src.item)?.let { se.gendut.klipp.engine.Occlusion.Sizes.of(ctx, it) } ?: continue
                         val inside = listOf(t, ahead).all { at -> clipBox(bs, at, plan, size)?.let { b -> (if (at == t) cover else coverAhead).contains(b) } == true }
+                        if (TRACE.on) TRACE.log("cover", "layer=${layer.name} t=${"%.3f".format(t)} shown=${shown.width}x${shown.height} video=${videoSize.width}x${videoSize.height} " +
+                            "cover=$cover below=${bs.clip?.id} size=$size box=${clipBox(bs, t, plan, size)} inside=$inside")
                         if (inside) se.gendut.klipp.engine.Occlusion.hide(id, nowMs)
                     }
                 }
@@ -938,9 +951,11 @@ private const val HANDOFF_CALM_MS = 250L
 
 /** Segment [sg]'s box at [t] if it is an opaque rectangle there (see Occlusion.opaque); null otherwise. */
 private fun coverBox(sg: Seg, t: Double, plan: LayerPlan, video: VideoSize, gradeOf: (Long) -> se.gendut.klipp.engine.ClipGrade?): se.gendut.klipp.engine.Occlusion.Box? {
-    // (a size not reported yet: the layer is drawn in the frame's shape, as LayerVideo's box does)
-    val vw = if (video.width > 0) video.width * video.pixelWidthHeightRatio.toDouble() else plan.width.toDouble()
-    val vh = if (video.height > 0) video.height.toDouble() else plan.height.toDouble()
+    // a size not known (yet): nothing is covered – taken as the whole frame, a picture or a clip that left the clip
+    // below partly in view had that clip's film skipped, and it was seen without it
+    if (video.width <= 0 || video.height <= 0) return null
+    val vw = video.width * video.pixelWidthHeightRatio.toDouble()
+    val vh = video.height.toDouble()
     val c = sg.clip?.at(t)
     val lfx = sg.clip?.let { gradeOf(it.id)?.layer }
     if (!se.gendut.klipp.engine.Occlusion.opaque(c?.rotation ?: 0.0, sg.alpha(t),
