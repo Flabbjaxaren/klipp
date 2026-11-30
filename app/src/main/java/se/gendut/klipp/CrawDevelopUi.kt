@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import se.gendut.klipp.engine.CrawSettings
@@ -17,10 +18,8 @@ import se.gendut.klipp.engine.SequenceSnap
 @Composable
 internal fun CrawDevelopButton(settings: CrawSettings, busy: Boolean, develop: (CrawSettings) -> Unit) {
     var open by remember(settings) { mutableStateOf(false) }
-    PillButton(
-        stringResource(R.string.craw_develop_settings), { open = true },
-        Modifier.padding(horizontal = 12.dp, vertical = 2.dp), filled = false, enabled = !busy,
-    )
+    // the first chip of the node chain (see RawChip)
+    RawChip(stringResource(R.string.craw_develop_settings), busy = busy, { if (!busy) open = true }, Modifier.testTag("craw:open"))
     if (open) CrawDevelopDialog(settings, importing = false, onClose = { open = false }, develop)
 }
 

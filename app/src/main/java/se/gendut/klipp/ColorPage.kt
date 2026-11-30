@@ -48,6 +48,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.platform.LocalDensity
@@ -398,9 +399,10 @@ fun ColorPage(
             state.playing = false
             if (state.playhead < c.start || state.playhead >= c.end) state.playhead = (c.start + c.end) / 2
         }
-        current?.let { rawControls(it) }
         NodeRow(
             current, g, node?.id, more,
+            // a RAW clip's develop comes before node 1: its chip leads the chain (no row of its own above the nodes)
+            lead = { current?.let { rawControls(it) } },
             onPick = { haptics.tick(); nodeId = it; more = false },
             onMenu = { haptics.heavy(); nodeMenu = it },
             onAdd = {
@@ -571,11 +573,13 @@ private fun ClipThumb(n: Int, c: ColorClip, selected: Boolean, graded: Boolean, 
 @Composable
 private fun NodeRow(
     clip: ColorClip?, g: ClipGrade?, selected: Int?, more: Boolean,
+    lead: @Composable () -> Unit,
     onPick: (Int) -> Unit, onMenu: (GradeNode) -> Unit, onAdd: () -> Unit, onMore: () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).sideScroll(), verticalAlignment = Alignment.CenterVertically) {
             if (clip != null && g != null) {
+                lead()
                 val cacheStatus = se.gendut.klipp.engine.NodeCache.status(clip.id)
                 for ((i, n) in g.nodes.withIndex()) key(n.id) {
                     if (i > 0) Wire()
@@ -604,6 +608,26 @@ private fun NodeRow(
 
 @Composable
 private fun Wire() = Box(Modifier.width(8.dp).height(2.dp).background(K.OutlineVar))
+
+/**
+ * A RAW clip's develop (MotionCam, CRAW) as the first chip of the node chain, wired to node 1: outlined, as it is not a
+ * node. [busy]: a develop is running (a small spinner). [label] says what opens (screen readers).
+ */
+@Composable
+internal fun RawChip(label: String, busy: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val src = remember { MutableInteractionSource() }
+    Row(
+        Modifier.pressPop(src, 0.92f).height(44.dp).clip(RoundedCornerShape(14.dp)).border(1.5.dp, K.Outline, RoundedCornerShape(14.dp))
+            .clickable(interactionSource = src, indication = null, role = Role.Button, onClickLabel = label, onClick = onClick)
+            .semantics { contentDescription = label }
+            .padding(horizontal = 12.dp).then(modifier),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(14.dp), color = K.Primary, strokeWidth = 2.dp)
+        Text("RAW", color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
+    Wire()
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

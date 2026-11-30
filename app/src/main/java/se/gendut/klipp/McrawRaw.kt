@@ -30,7 +30,7 @@ import se.gendut.klipp.engine.McrawStore
 import se.gendut.klipp.engine.OpenDrt
 
 /**
- * The RAW settings of a MotionCam clip, on the Color page (above the nodes, as the CRAW development). The clip on the
+ * The RAW settings of a MotionCam clip, on the Color page (the first chip of the node chain, as the CRAW development). The clip on the
  * timeline is a develop of its .mcraw (see [McrawStore]); the EI it was developed at and its output (log curve and
  * gamut) can be changed at any time: the .mcraw is developed again in the background and the clip switches to the new
  * develop when it is done (same length, the grade stays), with its OpenDRT and film nodes reading the new log.
@@ -43,12 +43,10 @@ internal fun McrawRawButton(gs: GradeState, clips: List<ColorClip>, current: Col
     }
     val i = info ?: return
     var open by remember(i) { mutableStateOf(false) }
-    var msg by remember(current.uri) { mutableStateOf<String?>(null) }
+    val toaster = LocalToaster.current
     val working = McrawStore.working
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        PillButton(stringResource(R.string.mcraw_settings), { open = true }, Modifier.testTag("raw:open"), filled = false, enabled = working == null)
-        (working ?: msg)?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, maxLines = 2, modifier = Modifier.weight(1f).padding(start = 10.dp)) }
-    }
+    // the first chip of the node chain; while a develop runs it spins, and a tap says how far it has come
+    RawChip(stringResource(R.string.mcraw_settings), busy = working != null, { if (working != null) toaster?.show(working) else open = true }, Modifier.testTag("raw:open"))
     if (!open) return
     // 0 = Auto
     var ei by remember(i) { mutableIntStateOf(if (i.auto) 0 else i.ei) }
@@ -75,10 +73,9 @@ internal fun McrawRawButton(gs: GradeState, clips: List<ColorClip>, current: Col
                 val old = current.uri ?: return@PillButton
                 val ids = clips.filter { it.uri == old }.map { it.id }.ifEmpty { listOf(current.id) }
                 val newEi = ei; val newOut = out
-                msg = null
                 McrawStore.redevelop(ctx, old, i, newEi, newOut) { uri, summary ->
-                    if (uri == null) { msg = Str.t(R.string.mcraw_not_developed, i.name, summary.lineSequence().firstOrNull().orEmpty()); return@redevelop }
-                    msg = Str.t(R.string.mcraw_developed, McrawFolder.eiLabel(newEi), OpenDrt.Input.of(newOut).label)
+                    if (uri == null) { toaster?.show(Str.t(R.string.mcraw_not_developed, i.name, summary.lineSequence().firstOrNull().orEmpty())); return@redevelop }
+                    toaster?.show(Str.t(R.string.mcraw_developed, McrawFolder.eiLabel(newEi), OpenDrt.Input.of(newOut).label))
                     // the clips' OpenDRT and film nodes read the develop's new log (no undo step: the relink has none)
                     if (newOut != i.out) gs.setAll(ids.associateWith { followDevelop(gs.of(it), i.out, newOut) }, record = false)
                 }
