@@ -307,10 +307,14 @@ object McpBridge {
             texts("selected $id")
         },
         Tool("projects", "Projects: op=list (id, name, modified, current), op=open (id; the current one is saved first), " +
-                "op=new (name, width, height, fps: an empty project with one sequence, opened). For test runs that work in a " +
-                "project of their own and reopen the user's afterwards.",
-            JSONObject().put("op", prop("string", "list | open | new")).put("id", prop("string", "project id (open)"))
-                .put("name", prop("string", "new")).put("width", prop("number", "new")).put("height", prop("number", "new")).put("fps", prop("number", "new")),
+                "op=new (name, width, height, fps: an empty project with one sequence, opened), op=export_package (id, path, " +
+                "media: as Projects → Export, to a file path), op=import_package (path; cancel_ms: cancel the import that long " +
+                "after it starts), op=files (the app's project files and unpacked media folders, to see what an import left). " +
+                "For test runs that work in a project of their own and reopen the user's afterwards.",
+            JSONObject().put("op", prop("string", "list | open | new | export_package | import_package | files")).put("id", prop("string", "project id (open, export_package)"))
+                .put("name", prop("string", "new")).put("width", prop("number", "new")).put("height", prop("number", "new")).put("fps", prop("number", "new"))
+                .put("path", prop("string", "export_package, import_package")).put("media", prop("boolean", "export_package"))
+                .put("cancel_ms", prop("number", "import_package")),
             listOf("op")) { a ->
             val c = ctl()
             when (a.getString("op")) {
@@ -326,7 +330,31 @@ object McpBridge {
                     runBlocking { c.newProject(a.optString("name"), a.optInt("width", 1920), a.optInt("height", 1080), a.optDouble("fps", 25.0)).join() }
                     texts(JSONObject().put("current", c.currentId).toString())
                 }
-                else -> error("op is list, open or new")
+                "export_package" -> {
+                    val f = java.io.File(a.getString("path"))
+                    runBlocking { c.exportProject(a.getString("id"), a.optBoolean("media", true), android.net.Uri.fromFile(f)).join() }
+                    texts(JSONObject().put("path", f.path).put("exists", f.exists()).put("size", f.length()).toString())
+                }
+                "import_package" -> {
+                    val before = c.listProjects().map { it.id }.toSet()
+                    val cancel = a.optLong("cancel_ms", 0L)
+                    val t0 = System.currentTimeMillis()
+                    val cancelled = runBlocking {
+                        val job = c.importProject(android.net.Uri.fromFile(java.io.File(a.getString("path"))))
+                        if (cancel > 0) { kotlinx.coroutines.delay(cancel); val was = job.isActive; job.cancel(); job.join(); was } else { job.join(); false }
+                    }
+                    val added = c.listProjects().filter { it.id !in before }.map { JSONObject().put("id", it.id).put("name", it.name) }
+                    texts(JSONObject().put("ms", System.currentTimeMillis() - t0).put("cancelled", cancelled).put("added", JSONArray(added)).toString())
+                }
+                "files" -> {
+                    val fd = (activity ?: error("no activity")).filesDir
+                    texts(JSONObject()
+                        .put("projekt", JSONArray(java.io.File(fd, "projekt").list().orEmpty().sorted()))
+                        .put("media", JSONArray(java.io.File(fd, "media").listFiles().orEmpty().sortedBy { it.name }.map { d ->
+                            JSONObject().put("dir", d.name).put("files", d.list()?.size ?: 0).put("bytes", d.walkTopDown().filter { it.isFile }.sumOf { it.length() }) }))
+                        .put("free", fd.usableSpace).toString())
+                }
+                else -> error("op is list, open, new, export_package, import_package or files")
             }
         },
         Tool("grade", "A clip's grade: op=get (the grade as JSON, with its node cache's status), op=set (grade: JSON as get " +
