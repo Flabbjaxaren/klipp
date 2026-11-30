@@ -156,7 +156,7 @@
       <div class="rise">
         <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17"/></svg>Color</span>
         <h2>Grade like a colorist.</h2>
-        <p class="lead">Node-based grading with color wheels, curves, qualifiers and power windows that follow objects and faces. LUTs, scopes, film simulation and OpenDRT – in floating point through the whole chain, so log footage keeps its range.</p>
+        <p class="lead">Node-based grading with color wheels, curves, qualifiers and power windows that follow objects and faces. LUTs, scopes, <a href="#film" class="lime">film simulation</a> and OpenDRT – in floating point through the whole chain, so log footage keeps its range.</p>
         <p class="tags-label">Log and RAW footage, read as it was shot</p>
         <ul class="tags">
           <li>Apple Log</li><li>vivo Log</li><li>DJI D-Log</li><li>S-Log3</li><li>V-Log</li><li>LogC3 / LogC4</li><li>F-Log2</li><li>Log3G10</li><li>DaVinci Intermediate</li><li>ACEScct</li><li>ProRes</li><li>MotionCam RAW</li><li>HDR and 10-bit</li>
@@ -164,6 +164,46 @@
       </div>
       <div class="split-media rise">
         <div class="phone"><img src="assets/img/color.webp" width="720" height="1487" loading="lazy" alt="The color page: the clips of the timeline, a node, and the color wheels for lift, gamma, gain and offset"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- film -->
+  <section class="block" id="film">
+    <div class="wrap">
+      <div class="film-head rise">
+        <div>
+          <span class="chip chip-quiet">Film simulation</span>
+          <h2 style="margin-top:22px">Film, simulated from the light up.</h2>
+        </div>
+        <p class="lead">The film node is built on spektrafilm. It does not apply a LUT. Your picture becomes light that exposes a color negative, which is developed and printed on paper, or a slide film that is scanned directly. Color comes from each stock's measured spectral sensitivities, dye densities and development curves.</p>
+      </div>
+      <ol class="chain rise" aria-label="What the light goes through">
+        <li><div class="node"><small>01</small><b>Exposure</b><span>Your clip, read as scene light – from log footage too</span></div></li>
+        <li><div class="node lit"><small>02</small><b>Negative</b><span>20 stocks, 16 negative and 4 slide</span></div></li>
+        <li><div class="node"><small>03</small><b>Development</b><span>Curves, and couplers between the color layers</span></div></li>
+        <li><div class="node"><small>04</small><b>Enlarger</b><span>Print exposure and Y / M filters in CC</span></div></li>
+        <li><div class="node"><small>05</small><b>Print</b><span>8 papers, with glare in the paper</span></div></li>
+      </ol>
+      <div class="grid film-grid">
+        <article class="card rise"><h3>Grain</h3><p>Real grain in every color layer, three sizes each. Set the grain area in µm², the amount, the color and the blur. It moves frame to frame, as film does.</p></article>
+        <article class="card rise" style="--c: var(--coral)"><h3>Halation</h3><p>The red glow around bright areas, from light that bounces back through the film base. Highlight boost brings back the light video clipped, so the glow has something to work with.</p></article>
+        <article class="card rise" style="--c: var(--violet)"><h3>Scatter and diffusion</h3><p>Light spreading inside the emulsion, with its amount and size. Diffusion filters can go on the camera or on the enlarger.</p></article>
+        <article class="card rise" style="--c: var(--blue)"><h3>Print and scan</h3><p>Print exposure, enlarger filters and print contrast, the way a darkroom grades. Lens blur on the scanner and sharpening at the end.</p></article>
+        <article class="card rise" style="--c: var(--teal)"><h3>Effects only</h3><p>Keep your own grade and add only grain, halation, diffusion, glare and sharpness. In this mode the node can go anywhere in the chain.</p></article>
+        <article class="card rise" style="--c: var(--pink)"><h3>The same in export</h3><p>It runs on the phone's GPU in the preview and in the export. It is checked against spektrafilm's own output, to within a few code values.</p></article>
+      </div>
+      <div class="formats rise">
+        <p class="tags-label">Film format, drawn to scale</p>
+        <p class="muted" style="margin:6px 0 0;max-width:40em">Grain and halation have a physical size. On a smaller frame they are larger relative to the picture, so the format changes the look.</p>
+        <div class="formats-row" aria-hidden="true">
+          <div class="fmt" style="--mm:5.8;--ar:1.44;--g:5px"><i></i><b>Super 8</b><span>5.8 mm</span></div>
+          <div class="fmt" style="--mm:12.5;--ar:1.69;--g:5px"><i></i><b>Super 16</b><span>12.5 mm</span></div>
+          <div class="fmt" style="--mm:24.9;--ar:1.78;--g:5px"><i></i><b>Super 35</b><span>24.9 mm</span></div>
+          <div class="fmt" style="--mm:35;--ar:1.5;--g:5px"><i></i><b>35 mm</b><span>35 mm</span></div>
+          <div class="fmt" style="--mm:52.5;--ar:2.2;--g:5px"><i></i><b>65 mm</b><span>52.5 mm</span></div>
+          <div class="fmt" style="--mm:70;--ar:1.25;--g:5px"><i></i><b>Medium format</b><span>70 mm</span></div>
+        </div>
       </div>
     </div>
   </section>
