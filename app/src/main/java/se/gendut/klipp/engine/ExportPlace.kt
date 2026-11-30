@@ -28,12 +28,15 @@ object ExportPlace {
         return tree
     }
 
-    /** [uri] (a tree from the folder picker) becomes the place, or Movies/Klipp again when null; the old grant is let go. */
+    /**
+     * [uri] (a tree from the folder picker) becomes the place, or Movies/Klipp again when null. The old folder's grant
+     * is kept: a lasting grant belongs to the app, not to this choice, and the same folder may be the backup folder,
+     * the MotionCam folder, one media were linked again from, or where an export is being written right now – letting
+     * it go took all of those away. The grant is taken first: when that fails, the place stays as it was.
+     */
     fun choose(c: Context, uri: Uri?) {
-        val old = load(c)
-        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        if (uri != null) c.contentResolver.takePersistableUriPermission(uri, flags)
-        if (old != null && old != uri) runCatching { c.contentResolver.releasePersistableUriPermission(old, flags) }
+        load(c)
+        if (uri != null) c.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         prefs(c).edit().apply { if (uri == null) remove(KEY) else putString(KEY, uri.toString()) }.apply()
         tree = uri
     }

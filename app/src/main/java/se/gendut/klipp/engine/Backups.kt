@@ -28,9 +28,12 @@ object Backups {
         prefs(c).edit().putString("folder", tree.toString()).apply()
     }
 
-    /** Forgets the folder (its permission is gone): the next backup asks for one again. */
+    /**
+     * Forgets the folder (it couldn't be reached): the next backup asks for one again. Its grant is not let go – it is
+     * the app's, and the same folder may be the export folder, the MotionCam folder or one media were linked again
+     * from; a folder that was only away for a while (an SD card taken out) works for those again when it is back.
+     */
     fun clearFolder(c: Context) {
-        folder(c)?.let { t -> runCatching { c.contentResolver.releasePersistableUriPermission(t, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
         prefs(c).edit().remove("folder").apply()
     }
 

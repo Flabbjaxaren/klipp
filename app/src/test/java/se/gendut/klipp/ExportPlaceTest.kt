@@ -3,11 +3,13 @@ package se.gendut.klipp
 import android.net.Uri
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import se.gendut.klipp.engine.Backups
 import se.gendut.klipp.engine.ExportPlace
 
 /** Where exports are saved, and how the place is named in the dialog and in "Saved to …". */
@@ -36,5 +38,27 @@ class ExportPlaceTest {
         // chosen once, the grant since taken back (or never held): the export goes to Movies/Klipp
         c.getSharedPreferences("export_place", android.content.Context.MODE_PRIVATE).edit().putString("tree", tree("primary:Borta").toString()).commit()
         assertNull(ExportPlace.usable(c))
+    }
+
+    private fun granted(t: Uri) = c.contentResolver.persistedUriPermissions.any { it.uri == t && it.isReadPermission && it.isWritePermission }
+
+    @Test fun aFolderSharedWithBackupsKeepsItsGrant() {
+        // one folder for exports and backups (and maybe MotionCam or linked-again media): the grant is the app's
+        val shared = tree("primary:Delad")
+        val other = tree("primary:Annan")
+        ExportPlace.choose(c, shared)
+        Backups.setFolder(c, shared)
+        ExportPlace.choose(c, other)
+        assertTrue("backups still reach the folder", granted(shared))
+        ExportPlace.choose(c, null)
+        assertTrue(granted(shared))
+        assertTrue(granted(other))
+        // a backup that lost its folder forgets it, and leaves the grant to the others
+        ExportPlace.choose(c, shared)
+        Backups.clearFolder(c)
+        assertNull(Backups.folder(c))
+        assertTrue("exports still reach the folder", granted(shared))
+        assertEquals(shared, ExportPlace.usable(c))
+        ExportPlace.choose(c, null)
     }
 }
