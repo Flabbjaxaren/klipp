@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Integritetspolicy – Klipp</title>
+<meta name="description" content="Klipps integritetspolicy: Klipp samlar inte in några personuppgifter. Redigering, effekter och taligenkänning körs på telefonen.">
+<meta name="theme-color" content="#0F1012">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/icon-180.png" sizes="180x180" type="image/png">
+<link rel="alternate" hreflang="en" href="https://flabbjaxaren.github.io/klipp/privacy.html">
+<link rel="alternate" hreflang="sv" href="https://flabbjaxaren.github.io/klipp/sv/integritet.html">
+<link rel="preload" href="../assets/fonts/klipp-heavy.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/klipp-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Hoppa till innehållet</a>
+<header class="topbar">
+  <div class="wrap">
+    <a class="brand" href="./" aria-label="Klipp, startsidan"><span class="brand-icon"><img src="../assets/mark.svg" alt="" width="30" height="28"></span><span class="brand-name">Klipp</span></a>
+    <div class="top-actions">
+      <a class="lang" href="../privacy.html" hreflang="en" lang="en">English</a>
+      <a class="btn btn-tonal" href="./" style="min-height:44px;padding:0 18px;font-size:15px">Startsidan</a>
+    </div>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+  <article class="doc">
+    <h1>Integritetspolicy</h1>
+    <p class="updated">Gäller från 30 november 2026</p>
+
+    <div class="summary-box">
+      <ul class="points">
+        <li><span><strong>Klipp samlar inte in några personuppgifter.</strong> Det finns inget konto, ingen reklam, ingen analys och ingen spårning.</span></li>
+        <li style="--c: var(--violet)"><span><strong>Ditt material stannar på telefonen.</strong> Redigering, effekter, taligenkänning och export körs på enheten.</span></li>
+        <li style="--c: var(--blue)"><span><strong>Nätet används till en sak:</strong> att ladda ner de talmodeller du väljer.</span></li>
+      </ul>
+    </div>
+
+    <h2>Vad policyn gäller</h2>
+    <p>Policyn gäller videoredigeraren Klipp för Android (”Klipp”, ”appen”), utgiven av Flabbjaxaren, i alla versioner: från Google Play och från GitHub. Klipp har öppen källkod, så allt som står här kan kontrolleras i <a href="https://github.com/Flabbjaxaren/klipp">källkoden</a>.</p>
+
+    <h2>Vad Klipp samlar in</h2>
+    <p>Ingenting. Klipp samlar inte in, lagrar inte på någon server, säljer inte och delar inte personuppgifter eller användningsdata. Appen har inga bibliotek för analys eller reklam, och utvecklaren får ingen information om dig, din telefon eller det du gör.</p>
+
+    <h2>Det som stannar på telefonen</h2>
+    <p>Allt du arbetar med bearbetas och sparas bara på enheten:</p>
+    <ul>
+      <li><strong>Dina videor, bilder och ljud.</strong> Klipp läser filerna du lägger till i ett projekt. De laddas inte upp någonstans.</li>
+      <li><strong>Dina projekt.</strong> De sparas i appens egen lagring. Om du väljer en mapp för säkerhetskopior skrivs de dit; om du exporterar ett projektpaket sparas det där du väljer.</li>
+      <li><strong>Exporterade videor.</strong> De sparas i mappen du väljer (Movies/Klipp som standard) och delas bara om du själv delar dem.</li>
+      <li><strong>Taligenkänning.</strong> Tal görs om till text på telefonen. Inget ljud skickas någonstans.</li>
+      <li><strong>Speakerröst.</strong> Inspelningar med mikrofonen går direkt in i ditt projekt.</li>
+      <li><strong>Kraschrapporter.</strong> Om Klipp kraschar sparas orsaken på telefonen och visas vid nästa start. Den lämnar telefonen bara om du själv kopierar och skickar den.</li>
+    </ul>
+
+    <h2>När Klipp använder nätet</h2>
+    <p>Klipp fungerar utan nät. Appen ansluter till internet bara när du ber den ladda ner en modell för taligenkänning eller för ordtider. Filerna laddas ner från Hugging Face (huggingface.co). Som vid all nedladdning får Hugging Face din IP-adress och vanliga tekniska uppgifter om förfrågan, enligt <a href="https://huggingface.co/privacy">deras integritetspolicy</a>. Klipp skickar ingen information om dig eller dina projekt med förfrågan.</p>
+    <p>Länkar i appen, till exempel till källkoden eller formuläret för felrapporter, öppnas i din webbläsare och omfattas av den webbplatsens egen policy.</p>
+
+    <h2>Behörigheter</h2>
+    <table class="perm">
+      <tr><th>Bilder, videor och ljud</th><td>För att lägga till ditt material i projekt. I nyare Android-versioner kan du ge tillgång till bara de filer du väljer.</td></tr>
+      <tr><th>Mikrofon</th><td>Bara för att spela in speakerröst, och bara medan du spelar in.</td></tr>
+      <tr><th>Internet</th><td>Bara för att ladda ner modellerna som beskrivs ovan.</td></tr>
+      <tr><th>Aviseringar</th><td>För att visa förloppet för en export eller annat långt arbete.</td></tr>
+      <tr><th>Köra i bakgrunden</th><td>Så att en export eller rendering kan bli klar när du lämnar appen.</td></tr>
+      <tr><th>Vibration</th><td>För de små haptiska klickarna medan du redigerar.</td></tr>
+    </table>
+
+    <h2>Text till tal</h2>
+    <p>Text till tal använder röstmotorn som finns installerad på din telefon. Den motorn hör till telefonen och följer sina egna villkor; vissa motorer kan använda nätet för vissa röster.</p>
+
+    <h2>Google Play</h2>
+    <p>Om du hämtar Klipp från Google Play sköter Google köp, nedladdning och uppdateringar enligt <a href="https://policies.google.com/privacy">Googles integritetspolicy</a>. Klipp får inga personuppgifter från Google Play.</p>
+
+    <h2>Ta bort dina uppgifter</h2>
+    <p>Alla Klipps uppgifter finns på din telefon. Ta bort ett projekt i appen, eller avinstallera Klipp för att ta bort alla projekt och inställningar. Videor du har exporterat och säkerhetskopior i en mapp du valt är dina egna filer och finns kvar tills du tar bort dem.</p>
+
+    <h2>Barn</h2>
+    <p>Klipp är en videoredigerare för alla. Den samlar inte in uppgifter från någon, inte heller från barn.</p>
+
+    <h2>Ändringar</h2>
+    <p>Om policyn ändras publiceras den nya versionen på den här sidan med nytt datum. Historiken över alla ändringar finns i det <a href="https://github.com/Flabbjaxaren/klipp">öppna kodförrådet</a>.</p>
+
+    <h2>Kontakt</h2>
+    <p>Frågor om integritet kan skickas via <a href="https://github.com/Flabbjaxaren/klipp/issues/new/choose">formuläret på GitHub</a>.</p>
+  </article>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="./"><span class="brand-icon"><img src="../assets/mark.svg" alt="" width="30" height="28"></span>Klipp</a>
+    <nav aria-label="Sidfot">
+      <a href="./">Startsidan</a>
+      <a href="https://github.com/Flabbjaxaren/klipp">Källkod</a>
+      <a href="https://github.com/Flabbjaxaren/klipp/issues/new/choose">Rapportera ett problem</a>
+      <a href="../privacy.html" hreflang="en" lang="en">English</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

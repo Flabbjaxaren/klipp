@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Klipp – video editor for Android</title>
+<meta name="description" content="Klipp is a multi-track video editor for Android phones, built for touch: a real timeline, node-based color grading, captions from speech and a full audio mixer. Everything runs on the phone.">
+<meta name="theme-color" content="#0F1012">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/icon-180.png" sizes="180x180" type="image/png">
+<link rel="alternate" hreflang="en" href="https://flabbjaxaren.github.io/klipp/">
+<link rel="alternate" hreflang="sv" href="https://flabbjaxaren.github.io/klipp/sv/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Klipp – video editor for Android">
+<meta property="og:description" content="A real video editor, built for touch. Timeline, color grading, captions and sound – all on your phone.">
+<meta property="og:image" content="https://flabbjaxaren.github.io/klipp/assets/og.png">
+<meta property="og:url" content="https://flabbjaxaren.github.io/klipp/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="assets/fonts/klipp-heavy.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/klipp-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<script>document.documentElement.classList.add("js")</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Klipp, to the top">
+      <span class="brand-icon"><img src="assets/mark.svg" alt="" width="30" height="28"></span>
+      <span class="brand-name">Klipp</span>
+    </a>
+    <nav class="tabs" aria-label="Sections">
+      <a class="tab" href="#edit" data-for="edit" aria-current="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        <span class="label">Edit</span>
+      </a>
+      <a class="tab" href="#color" data-for="color" aria-current="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17"/></svg>
+        <span class="label">Color</span>
+      </a>
+      <a class="tab" href="#audio" data-for="audio" aria-current="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3"/></svg>
+        <span class="label">Audio</span>
+      </a>
+    </nav>
+    <div class="top-actions">
+      <a class="lang" href="sv/" hreflang="sv" lang="sv">Svenska</a>
+      <a class="get" href="#get" aria-label="Get Klipp">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>
+      </a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <span id="top"></span>
+
+  <!-- hero -->
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="chip"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>Video editor for Android</span>
+        <h1>A real video editor, <span class="lime">built for touch.</span></h1>
+        <p class="lead">Klipp puts a multi-track timeline, node-based color grading, captions from speech and a full audio mixer on your phone. Everything runs on the device – your footage never leaves it.</p>
+        <div class="cta" id="get">
+          <!-- When Klipp is on Google Play: make this the primary button, linked to the store page. -->
+          <span class="btn btn-soon" aria-disabled="true">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+            Google Play <small>coming soon</small>
+          </span>
+          <a class="btn btn-primary" href="https://github.com/Flabbjaxaren/klipp/releases/latest">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>
+            Download the APK
+          </a>
+        </div>
+        <ul class="facts">
+          <li>Android 10 or newer</li>
+          <li>64-bit phones</li>
+          <li>Open source, GPL-3.0</li>
+          <li>English and Swedish</li>
+        </ul>
+      </div>
+      <div class="hero-phone">
+        <div class="phone"><img src="assets/img/edit.webp" width="720" height="1487" alt="Klipp's edit page: the picture with a title and a caption, the transport, and a timeline with captions, a title, video and two audio tracks"></div>
+      </div>
+    </div>
+
+    <!-- the timeline band -->
+    <div class="timeline" aria-hidden="true">
+      <div class="tl" data-timeline data-length="27">
+        <div class="tl-heads"><span>·</span><span>V2</span><span>V1</span><span>A1</span><span>A2</span></div>
+        <div class="tl-view"><div class="tl-body">
+          <div class="ruler"></div>
+          <div class="lane"><div class="clip title" data-in="1" data-out="6.6"><span class="name">T&nbsp; Title</span></div></div>
+          <div class="lane">
+            <div class="clip video" data-in="0" data-out="9.4"><span class="thumbs" style="background-image:url(assets/img/thumb-sunset.webp)"></span><span class="name">sunset.mp4</span></div>
+            <div class="clip video selected" data-in="9.4" data-out="18.6"><span class="thumbs" style="background-image:url(assets/img/thumb-mountains.webp)"></span><span class="name">mountains.mp4</span></div>
+            <div class="clip video" data-in="18.6" data-out="27"><span class="thumbs" style="background-image:url(assets/img/thumb-sea.webp)"></span><span class="name">sea.mp4</span></div>
+          </div>
+          <div class="lane">
+            <div class="clip audio" data-in="0" data-out="9.4" data-wave="speech"><span class="name">sunset.mp4</span></div>
+            <div class="clip audio" data-in="9.4" data-out="18.6" data-wave="speech"><span class="name">mountains.mp4</span></div>
+            <div class="clip audio" data-in="18.6" data-out="27" data-wave="speech"><span class="name">sea.mp4</span></div>
+          </div>
+          <div class="lane"><div class="clip music" data-in="0" data-out="27" data-wave="music"><span class="name">music.m4a</span></div></div>
+          <div class="playhead"><span class="time">00:00:03:18</span></div>
+        </div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- edit -->
+  <section class="block" id="edit">
+    <div class="wrap split">
+      <div class="rise">
+        <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Edit</span>
+        <h2>Cut with your fingers, not a mouse.</h2>
+        <p class="lead">Up to six video and ten audio tracks, with the tools of a desktop editor – ripple, roll, slip, razor, linked audio, compound clips, markers and undo for everything. Every one of them made for a thumb.</p>
+        <ul class="points">
+          <li><span><strong>Swipe down through a clip</strong> to cut it. Slide back up before you let go, and nothing happened.</span></li>
+          <li style="--c: var(--violet)"><span><strong>Drag any edge to trim</strong> – with a loupe and a two-frame view of the cut.</span></li>
+          <li style="--c: var(--blue)"><span><strong>Scrub on the ruler or the picture</strong>, and slide the finger down for ½, ¼ or ⅛ speed.</span></li>
+          <li style="--c: var(--coral)"><span><strong>Tap with two fingers to undo</strong>, three to redo. Long-press to lift a clip, pinch to zoom.</span></li>
+        </ul>
+      </div>
+      <div class="split-media rise">
+        <figure class="panel-shot"><img src="assets/img/edit-timeline.webp" width="720" height="827" loading="lazy" alt="The timeline close up: captions, a title on V2, video on V1, its sound on A1 and music on A2, with the tool row above and the Add buttons below"></figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- words -->
+  <section class="block" id="words">
+    <div class="wrap split flip">
+      <div class="rise">
+        <span class="chip chip-quiet">Speech, captions and titles</span>
+        <h2>Edit the words. The video follows.</h2>
+        <p class="lead">Speech recognition runs on the phone and turns what is said into text – in Swedish, English and many other languages. Delete a word and the cut is made. Remove the pauses and the “um”s in one go, and get captions from the same text.</p>
+        <ul class="points">
+          <li><span><strong>Text-based editing</strong> on the timeline and in the source viewer: read a clip as sentences and tap the ones you want.</span></li>
+          <li style="--c: var(--teal)"><span><strong>Automatic captions</strong>, or write a line and it goes in at the playhead.</span></li>
+          <li style="--c: var(--violet)"><span><strong>Titles and templates</strong> with a live preview, keyframed motion and blend modes.</span></li>
+        </ul>
+      </div>
+      <div class="split-media two rise">
+        <div class="phone"><img src="assets/img/captions.webp" width="720" height="1487" loading="lazy" alt="Add › Captions: write a line and it goes in at the playhead"></div>
+        <div class="phone"><img src="assets/img/title.webp" width="720" height="1487" loading="lazy" alt="Add › Title: a preview, then the text, then the look"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- color -->
+  <section class="block" id="color">
+    <div class="wrap split">
+      <div class="rise">
+        <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17"/></svg>Color</span>
+        <h2>Grade like a colorist.</h2>
+        <p class="lead">Node-based grading with color wheels, curves, qualifiers and power windows that follow objects and faces. LUTs, scopes, film simulation and OpenDRT – in floating point through the whole chain, so log footage keeps its range.</p>
+        <p class="tags-label">Log and RAW footage, read as it was shot</p>
+        <ul class="tags">
+          <li>Apple Log</li><li>vivo Log</li><li>DJI D-Log</li><li>S-Log3</li><li>V-Log</li><li>LogC3 / LogC4</li><li>F-Log2</li><li>Log3G10</li><li>DaVinci Intermediate</li><li>ACEScct</li><li>ProRes</li><li>MotionCam RAW</li><li>HDR and 10-bit</li>
+        </ul>
+      </div>
+      <div class="split-media rise">
+        <div class="phone"><img src="assets/img/color.webp" width="720" height="1487" loading="lazy" alt="The color page: the clips of the timeline, a node, and the color wheels for lift, gamma, gain and offset"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- audio -->
+  <section class="block" id="audio">
+    <div class="wrap split flip">
+      <div class="rise">
+        <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3"/></svg>Audio</span>
+        <h2>Sound that holds up.</h2>
+        <p class="lead">Volume lines right on the clips, a mixer with automation, and effects on clips and whole tracks. Noise reduction and speech enhancement are worked out ahead over the whole clip, so they sound right from the first word.</p>
+        <ul class="points">
+          <li><span><strong>Ducking under speech</strong> and loudness measurement for a mix that sits right.</span></li>
+          <li style="--c: var(--violet)"><span><strong>Voice-over and text to speech</strong> with the phone's own voices.</span></li>
+          <li style="--c: var(--blue)"><span><strong>Built-in sound effects</strong>, EQ, compressor and markers on the music's beat.</span></li>
+        </ul>
+      </div>
+      <div class="split-media rise">
+        <div class="rack" role="img" aria-label="An illustration of an audio effect rack: noise reduction, speech enhance, EQ and compressor, with level meters">
+          <div class="rack-head"><b>A1 · Effects</b><span>−14 LUFS</span></div>
+          <div class="fx"><b>Noise reduction</b><small>Worked out ahead · 40 %</small><span class="sw"></span><span class="bar"><i style="--v:40%"></i></span></div>
+          <div class="fx"><b>Speech enhance</b><small>Worked out ahead</small><span class="sw"></span></div>
+          <div class="fx"><b>EQ</b><small>On</small><span class="sw"></span></div>
+          <div class="fx"><b>Compressor</b><small>Off</small><span class="sw off"></span></div>
+          <div class="meters" aria-hidden="true">
+            <i style="--h:62%;--d:.1"></i><i style="--h:80%;--d:.5"></i><i style="--h:54%;--d:.9"></i><i style="--h:92%;--d:.3"></i><i style="--h:70%;--d:1.2"></i><i style="--h:46%;--d:.7"></i><i style="--h:84%;--d:1.4"></i><i style="--h:58%;--d:.2"></i><i style="--h:76%;--d:1.0"></i><i style="--h:66%;--d:.6"></i><i style="--h:88%;--d:1.3"></i><i style="--h:50%;--d:.4"></i>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- more -->
+  <section class="block" id="more">
+    <div class="wrap">
+      <div class="section-head rise">
+        <h2>And the rest of a real editor.</h2>
+      </div>
+      <div class="grid">
+        <article class="card rise"><h3>Layers and transitions</h3><p>Video layers with masks, blend modes and transitions, titles and templates on top.</p></article>
+        <article class="card rise" style="--c: var(--violet)"><h3>Keyframes with curves</h3><p>Motion, opacity and volume – linear, ease or hold, with a value graph and bezier handles.</p></article>
+        <article class="card rise" style="--c: var(--blue)"><h3>Auto reframe</h3><p>16:9 footage in a 9:16 project, zoomed to fill and following the face – or a person you tap.</p></article>
+        <article class="card rise" style="--c: var(--teal)"><h3>Motion blur</h3><p>Blur per pixel from the clip's own motion, as from a 180° shutter.</p></article>
+        <article class="card rise" style="--c: var(--coral)"><h3>Fits any shape</h3><p>16:9, 9:16, 4:3 and more. Portrait and landscape, three interface sizes, full screen.</p></article>
+        <article class="card rise" style="--c: var(--pink)"><h3>Fast on a phone</h3><p>Proxies, pre-rendering of heavy parts and a render cache keep playback smooth.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <!-- privacy -->
+  <section class="block" id="private">
+    <div class="wrap">
+      <div class="band rise">
+        <div>
+          <h2>Your footage stays yours.</h2>
+          <p class="lead" style="margin-top:20px">No account, no ads, no tracking. Klipp does its work on the phone and collects no data about you or what you make.</p>
+          <a class="btn btn-tonal" href="privacy.html">Read the privacy policy</a>
+        </div>
+        <ul class="points">
+          <li><span><strong>Processed on the device</strong> – editing, effects, speech recognition and export.</span></li>
+          <li style="--c: var(--violet)"><span><strong>Works offline.</strong> The network is only used to download the speech models you ask for.</span></li>
+          <li style="--c: var(--blue)"><span><strong>No analytics, no crash uploads.</strong> If Klipp crashes, the report stays on the phone until you choose to share it.</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- open source -->
+  <section class="block" id="source">
+    <div class="wrap">
+      <div class="section-head rise">
+        <h2>Open source. All of it.</h2>
+        <p class="lead" style="margin-top:20px">Klipp is free software under the GNU GPL 3.0. Read the code, build it yourself, report a bug or send a change.</p>
+        <div class="cta" style="margin-top:28px">
+          <a class="btn btn-tonal" href="https://github.com/Flabbjaxaren/klipp">Source code on GitHub</a>
+          <a class="btn btn-tonal" href="https://github.com/Flabbjaxaren/klipp/issues/new/choose">Report a problem</a>
+        </div>
+      </div>
+      <div class="credits rise">
+        <a class="credit" href="https://github.com/storytold/filmcraft"><b>FilmCraft</b><span>The editing engine, in Rust</span></a>
+        <a class="credit" href="https://developer.android.com/media/media3"><b>Media3</b><span>Playback and export</span></a>
+        <a class="credit" href="https://github.com/andreavolpato/spektrafilm"><b>spektrafilm</b><span>Film simulation</span></a>
+        <a class="credit" href="https://github.com/jedypod/open-display-transform"><b>OpenDRT</b><span>Display transform</span></a>
+        <a class="credit" href="https://github.com/ggerganov/whisper.cpp"><b>whisper.cpp</b><span>Speech recognition</span></a>
+      </div>
+    </div>
+  </section>
+
+  <!-- questions -->
+  <section class="block" id="faq">
+    <div class="wrap">
+      <h2 class="rise">Questions</h2>
+      <div class="faq rise">
+        <details>
+          <summary>Which phones does Klipp run on?</summary>
+          <div><p>Android 10 or newer on a 64-bit phone. Klipp is tested on a vivo X300 Ultra and a OnePlus 12. Editing works on most phones; film simulation at 4K and long speech models are happiest on a recent high-end phone.</p></div>
+        </details>
+        <details>
+          <summary>Do I need an internet connection?</summary>
+          <div><p>No. Klipp works offline. The only downloads are the speech recognition models, and only when you choose one.</p></div>
+        </details>
+        <details>
+          <summary>Where are my projects and videos kept?</summary>
+          <div><p>Projects are kept in Klipp's storage on the phone. You can choose a backup folder, and move a project to another phone as a single project package. Exported videos go to the folder you pick – Movies/Klipp unless you choose another.</p></div>
+        </details>
+        <details>
+          <summary>Will updates keep my projects?</summary>
+          <div><p>Yes. An update installs over the old version and keeps every project. Uninstalling the app removes its projects, so keep a backup folder or export the ones you care about first.</p></div>
+        </details>
+        <details>
+          <summary>How do I report a bug or ask for a feature?</summary>
+          <div><p>Use the short forms on <a href="https://github.com/Flabbjaxaren/klipp/issues/new/choose" class="lime">GitHub</a>. If Klipp crashed, it shows the report on the next start so you can copy it in.</p></div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- closing -->
+  <section class="closing">
+    <div class="wrap rise">
+      <h2>Your next film is in your pocket.</h2>
+      <p class="lead">Klipp is coming to Google Play. Until then, the signed APK is on GitHub.</p>
+      <div class="cta">
+        <a class="btn btn-primary" href="https://github.com/Flabbjaxaren/klipp/releases/latest">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>
+          Download the APK
+        </a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="#top"><span class="brand-icon"><img src="assets/mark.svg" alt="" width="30" height="28"></span>Klipp</a>
+    <nav aria-label="Footer">
+      <a href="privacy.html">Privacy policy</a>
+      <a href="https://github.com/Flabbjaxaren/klipp">Source code</a>
+      <a href="https://github.com/Flabbjaxaren/klipp/releases">Releases</a>
+      <a href="https://github.com/Flabbjaxaren/klipp/issues/new/choose">Report a problem</a>
+      <a href="sv/" hreflang="sv" lang="sv">Svenska</a>
+    </nav>
+    <p class="fine">Klipp is free software under the GNU General Public License 3.0. Typefaces: Google Sans Flex and Roboto Flex, under the SIL Open Font License 1.1. Android is a trademark of Google LLC; other names belong to their owners.</p>
+  </div>
+</footer>
+<script src="assets/site.js" defer></script>
+</body>
+</html>
