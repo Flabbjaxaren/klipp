@@ -10,7 +10,7 @@ Plain HTML, one stylesheet and one small script; no build step. The look is the 
 - **Preview:** open the pages through any static file server (fonts are not loaded from `file://`).
 - **Publish:** GitHub Pages serves the `gh-pages` branch, made from this folder:
   `git subtree split --prefix site -b gh-pages` and push that branch.
-- **When Klipp is on Google Play:** in `index.html` and `sv/index.html`, turn the “coming soon” pill in the hero into
-  the primary button linked to the store page, and change the closing section's line.
+- **When Klipp is on Google Play:** in `index.html` and `sv/index.html`, link the two “coming soon” pills (hero and
+  closing section) to the store page and make them the primary buttons.
 - **Screenshots:** `assets/img/*.webp`, made from `docs/screenshots` (720 px wide); the timeline band's thumbnails are
   crops of the same pictures.
