@@ -115,7 +115,8 @@ fun SourceTextView(
             modifier = Modifier.padding(start = 16.dp, top = 6.dp).testTag("sourceText:title"))
         val busy = ac.progress
         when {
-            busy != null && ac.item == item -> Column(Modifier.padding(16.dp)) {
+            // this clip being transcribed, or a model downloading (the download button below starts it)
+            busy != null && (ac.item == item || ac.downloading) -> Column(Modifier.padding(16.dp)) {
                 Text(ac.phase, color = K.OnSurface, fontSize = 13.sp)
                 androidx.compose.material3.LinearProgressIndicator(progress = { busy }, Modifier.fillMaxWidth().padding(vertical = 8.dp), color = K.Primary)
                 PillButton(stringResource(R.string.titleui_cancel), { ac.cancel() }, icon = Ic.Close, filled = false)

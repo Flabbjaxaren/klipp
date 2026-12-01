@@ -500,6 +500,9 @@ object AutoCaptions {
     var running by mutableStateOf(false)
         private set
     private var job: Job? = null
+    /** The job running is a model download (not a transcription of some clip). */
+    var downloading by mutableStateOf(false)
+        private set
 
     /** Downloads the model (a separate step, so you see the size before anything is downloaded). */
     fun download(context: Context, model: SpeechModel) {
@@ -508,6 +511,7 @@ object AutoCaptions {
         progress = 0f
         phase = Str.t(R.string.transcribe_downloading, model.bytes / 1_000_000)
         running = true
+        downloading = true
         job = scope.launch {
             try {
                 SpeechModels.download(context, model) { p -> scope.launch { progress = p } }
@@ -522,6 +526,7 @@ object AutoCaptions {
                 progress = null
                 phase = ""
                 running = false
+                downloading = false
             }
         }
     }
@@ -545,6 +550,7 @@ object AutoCaptions {
         val total = model.bytes + WordAligner.BYTES
         phase = Str.t(R.string.transcribe_downloading, total / 1_000_000)
         running = true
+        downloading = true
         job = scope.launch {
             try {
                 SpeechModels.download(context, model) { p -> scope.launch { progress = p * model.bytes / total } }
@@ -560,6 +566,7 @@ object AutoCaptions {
                 progress = null
                 phase = ""
                 running = false
+                downloading = false
             }
         }
     }
@@ -571,6 +578,7 @@ object AutoCaptions {
         progress = 0f
         phase = Str.t(R.string.transcribe_downloading, WordAligner.BYTES / 1_000_000)
         running = true
+        downloading = true
         job = scope.launch {
             try {
                 WordAligner.download(context) { p -> scope.launch { progress = p } }
@@ -585,6 +593,7 @@ object AutoCaptions {
                 progress = null
                 phase = ""
                 running = false
+                downloading = false
             }
         }
     }
