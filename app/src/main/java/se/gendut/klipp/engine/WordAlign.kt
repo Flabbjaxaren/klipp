@@ -1,6 +1,9 @@
 package se.gendut.klipp.engine
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -37,9 +40,16 @@ object WordAligner {
     fun ready(c: Context) = PARTS.all { p -> File(dir(c), p.name).let { it.isFile && it.length() == p.bytes } }
     fun delete(c: Context) { dir(c).deleteRecursively() }
 
+    /** The switch as set in this run (null: not changed yet, read from the settings); state, so download buttons that
+     *  count this model's size follow it. */
+    private var switch by mutableStateOf<Boolean?>(null)
+
     /** Whether the user turned exact word edges on (the model is downloaded on demand). */
-    fun enabled(c: Context) = c.getSharedPreferences("klipp", Context.MODE_PRIVATE).getBoolean("alignWords", true)
-    fun setEnabled(c: Context, on: Boolean) = c.getSharedPreferences("klipp", Context.MODE_PRIVATE).edit().putBoolean("alignWords", on).apply()
+    fun enabled(c: Context) = switch ?: c.getSharedPreferences("klipp", Context.MODE_PRIVATE).getBoolean("alignWords", true)
+    fun setEnabled(c: Context, on: Boolean) {
+        c.getSharedPreferences("klipp", Context.MODE_PRIVATE).edit().putBoolean("alignWords", on).apply()
+        switch = on
+    }
 
     /** Downloads both files (resumable, checked against the pinned hashes). [onProgress] 0..1 over all bytes. */
     suspend fun download(c: Context, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {

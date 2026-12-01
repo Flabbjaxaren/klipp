@@ -530,6 +530,10 @@ object AutoCaptions {
     fun needsAligner(context: Context, model: SpeechModel, language: String): Boolean =
         SpeechChoice.whisperLanguage(model, language) == WordAligner.LANGUAGE && WordAligner.enabled(context) && !WordAligner.ready(context)
 
+    /** What [downloadForWords] fetches: the speech model, plus the word-edge model when it is switched on and missing. */
+    fun downloadBytes(context: Context, model: SpeechModel, language: String): Long =
+        model.bytes + if (needsAligner(context, model, language)) WordAligner.BYTES else 0L
+
     /** Everything a word transcript needs, in one go: the speech model, then the word-edge model when it is wanted. */
     fun downloadForWords(context: Context, model: SpeechModel, language: String) {
         if (running) return
