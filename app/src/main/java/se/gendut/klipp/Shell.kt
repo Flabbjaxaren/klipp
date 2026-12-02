@@ -1320,13 +1320,14 @@ internal fun TransitionCard(state: EditorState, modifier: Modifier) {
                     val label = when {
                         between -> ty.label
                         ty == TransitionType.DIP_WHITE -> stringResource(R.string.app_to_white)
+                        ty == TransitionType.DIP_BLACK -> stringResource(R.string.transitions_fade_cinema)
                         else -> stringResource(R.string.app_to_black)
                     }
                     ChoiceTile(label, ty == type, "transition:${ty.effect}", Modifier.inViewWhen(ty == type)) { haptics.confirm(); state.props?.setTransitionType(tr.id, ty.effect, tr.reverse) }
                 }
             }
             PropSlider(
-                stringResource(R.string.app_length), tr.end - tr.start, 0.2f, 3f, 1f, { Str.t(R.string.design_seconds_decimal, it) }, tag = "transition:length",
+                stringResource(R.string.app_length), tr.end - tr.start, 0.2f, if (between) 3f else 6f, 1f, { Str.t(R.string.design_seconds_decimal, it) }, tag = "transition:length",
             ) { sec -> haptics.confirm(); state.props?.resizeTransition(tr.id, sec) }
             // how much the picture smears while it moves (the default is 100 %)
             val from = tr.from; val to = tr.to

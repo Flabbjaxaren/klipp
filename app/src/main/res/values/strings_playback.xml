@@ -3,6 +3,7 @@
     <!-- Transitions.kt: TransitionType labels -->
     <string name="transitions_cross_dissolve">Cross dissolve</string>
     <string name="transitions_dip_to_black">Dip to black</string>
+    <string name="transitions_fade_cinema">Cinema (night falls)</string>
     <string name="transitions_dip_to_white">Dip to white</string>
     <string name="transitions_push">Push</string>
     <string name="transitions_zoom">Zoom</string>

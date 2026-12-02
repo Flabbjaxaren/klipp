@@ -3,6 +3,7 @@
     <!-- Transitions.kt: TransitionType labels -->
     <string name="transitions_cross_dissolve">Korstoning</string>
     <string name="transitions_dip_to_black">Via svart</string>
+    <string name="transitions_fade_cinema">Cinema (natten faller)</string>
     <string name="transitions_dip_to_white">Via vitt</string>
     <string name="transitions_push">Skjut</string>
     <string name="transitions_zoom">Zoom</string>

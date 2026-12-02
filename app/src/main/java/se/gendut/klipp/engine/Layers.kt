@@ -192,8 +192,10 @@ object LayerPlanner {
                     continue
                 }
                 // dip to white: a color tint (fx) instead of opacity toward black
-                val whiteIn = fadeIn?.takeIf { TransitionType.of(it.effect) == TransitionType.DIP_WHITE }
-                val whiteOut = fadeOut?.takeIf { TransitionType.of(it.effect) == TransitionType.DIP_WHITE }
+                // (the cinema fade – DIP_BLACK as a fade – goes the same way, as an fx)
+                fun fxFade(x: TransitionSnap) = TransitionType.of(x.effect).let { it == TransitionType.DIP_WHITE || it == TransitionType.DIP_BLACK }
+                val whiteIn = fadeIn?.takeIf { fxFade(it) }
+                val whiteOut = fadeOut?.takeIf { fxFade(it) }
                 // split the clip into segments so that each has at most one ramp
                 var cur = c.start
                 val cuts = sortedSetOf(c.start, c.end)
@@ -209,8 +211,8 @@ object LayerPlanner {
                             else -> null
                         }
                         val fx = when {
-                            inFade && whiteIn != null -> SegFx(TransitionType.DIP_WHITE, true, false, whiteIn.start, whiteIn.end, whiteIn.start, false)
-                            outFade && whiteOut != null -> SegFx(TransitionType.DIP_WHITE, false, false, whiteOut.start, whiteOut.end, whiteOut.end, false)
+                            inFade && whiteIn != null -> SegFx(TransitionType.of(whiteIn.effect), true, false, whiteIn.start, whiteIn.end, whiteIn.start, false, fade = true)
+                            outFade && whiteOut != null -> SegFx(TransitionType.of(whiteOut.effect), false, false, whiteOut.start, whiteOut.end, whiteOut.end, false, fade = true)
                             else -> null
                         }
                         base += Seg(cur, edge - cur, shift(src, cur - c.start), c, ramp, fx)

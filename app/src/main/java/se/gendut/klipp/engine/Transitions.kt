@@ -49,7 +49,12 @@ enum class TransitionType(val effect: String, @StringRes val labelRes: Int, val 
         /** Types that were removed: what a saved transition of that kind shows as now. */
         private val RETIRED = mapOf("zoom_blur" to ZOOM, "spin_3d" to WHIP, "slide" to PUSH, "wipe" to PUSH, "iris_round" to CROSS)
         /** The types a fade in/out (against nothing) can have. */
-        val FADES = listOf(CROSS, DIP_WHITE)
+        /**
+         * And DIP_BLACK, which as a fade (against nothing) is the cinema fade: to black as night falls – the color goes
+         * first, cooling, the darks before the highlights (see [SegFx.geom]). The engine knows only its own effects, so
+         * the cinema fade is stored as "dip_to_black".
+         */
+        val FADES = listOf(CROSS, DIP_WHITE, DIP_BLACK)
     }
 }
 
@@ -74,13 +79,15 @@ data class Geom(
     val turn: Float = 0f, val blurY: Float = 0f, val blurTurn: Float = 0f, val leak: Float = 0f,
     /** How far the light leak's clouds have drifted (the transition's progress, 0..1). */
     val drift: Float = 0f,
+    /** The cinema fade's look (0..1): color drained and cooled, the darks going before the highlights. */
+    val film: Float = 0f,
     /**
      * The smear soft (Gaussian) instead of even (a camera's shutter): the same spread,
      * reaching √3 times as far and fading out – no hard edges or copies of the picture at the smear's ends.
      */
     val softBlur: Boolean = false,
 ) {
-    val identity get() = dx == 0f && dy == 0f && scale == 1f && mask == null && tint == 0f && blurX == 0f && blurZoom == 0f && turn == 0f && blurY == 0f && blurTurn == 0f && leak == 0f
+    val identity get() = dx == 0f && dy == 0f && scale == 1f && mask == null && tint == 0f && film == 0f && blurX == 0f && blurZoom == 0f && turn == 0f && blurY == 0f && blurTurn == 0f && leak == 0f
     /** Needs the expensive shader. */
     val heavy get() = mirror || blurX > 0f || blurZoom > 0f || blurY > 0f || blurTurn > 0f || leak > 0f
 }
@@ -93,6 +100,8 @@ data class SegFx(
     val type: TransitionType, val incoming: Boolean, val over: Boolean, val t0: Double, val t1: Double, val cut: Double, val reverse: Boolean,
     /** The motion blur, times the default ([TransitionLooks]). */
     val blur: Float = 1f,
+    /** A fade in or out (against nothing), not between two clips: DIP_BLACK is then the cinema fade. */
+    val fade: Boolean = false,
 ) {
     fun progress(t: Double): Float = if (t1 <= t0) 1f else ((t - t0) / (t1 - t0)).coerceIn(0.0, 1.0).toFloat()
 
@@ -105,6 +114,11 @@ data class SegFx(
         // through the edit point (dips through a color, zoom): 0 at the edges, 1 at the edit point
         val pc = if (t1 > t0) ((cut - t0) / (t1 - t0)).toFloat().coerceIn(0.001f, 0.999f) else 0.5f
         val k = (if (t < cut) (p / pc) else ((1f - p) / (1f - pc))).coerceIn(0f, 1f)
+        // the cinema fade (a fade in or out, never between clips): eased, the color leaving first
+        if (fade && type == TransitionType.DIP_BLACK) {
+            val q = if (incoming) 1f - p else p
+            return Geom(tint = q * q * (3f - 2f * q), film = (q * 1.6f).coerceAtMost(1f))
+        }
         return when (type) {
             TransitionType.CROSS -> Geom()
             // into the color slowly, ever faster, black at the edit point; out of it at once and then a long soft tail (the
@@ -363,6 +377,7 @@ class TransitionFxEffect(private val seg: Seg, private val timeOf: (Long) -> Dou
                 program.setFloatUniform("uAspect", aspect)
                 program.setFloatUniform("uTint", g.tint)
                 program.setFloatUniform("uTintWhite", if (g.tintWhite) 1f else 0f)
+                program.setFloatUniform("uFilm", g.film)
                 if (heavy) {
                     program.setFloatUniform("uBlurX", g.blurX)
                     program.setFloatUniform("uBlurZoom", g.blurZoom)
@@ -401,6 +416,7 @@ uniform float uMaskV;
 uniform float uAspect;
 uniform float uTint;
 uniform float uTintWhite;
+uniform float uFilm;
 varying vec2 vTexSamplingCoord;
 void main() {
   vec2 o = vTexSamplingCoord;
@@ -419,6 +435,12 @@ void main() {
     if (uMaskKind < 3.5) { if (!inside) a = 0.0; } else { if (inside) a = 0.0; }
   }
   vec3 rgb = mix(c.rgb, vec3(uTintWhite), uTint);
+  if (uFilm > 0.0) {
+    // the cinema fade: drained toward a cool grey, then each pixel dimmed by its own level (the darks first)
+    float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+    vec3 f = mix(c.rgb, vec3(l) * vec3(0.90, 0.97, 1.10), 0.85 * uFilm);
+    rgb = f * pow(max(1.0 - uTint, 0.0), mix(2.2, 1.0, clamp(l, 0.0, 1.0)));
+  }
   gl_FragColor = vec4(rgb * (a > 0.0 ? 1.0 : 0.0), a);
 }
 """
@@ -434,6 +456,7 @@ uniform float uMaskV;
 uniform float uAspect;
 uniform float uTint;
 uniform float uTintWhite;
+uniform float uFilm;
 uniform float uBlurX;
 uniform float uBlurZoom;
 uniform float uMirror;
@@ -506,6 +529,11 @@ void main() {
     color /= wsum;
   }
   vec3 rgb = mix(color, vec3(uTintWhite), uTint);
+  if (uFilm > 0.0) {
+    float l = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    vec3 f = mix(color, vec3(l) * vec3(0.90, 0.97, 1.10), 0.85 * uFilm);
+    rgb = f * pow(max(1.0 - uTint, 0.0), mix(2.2, 1.0, clamp(l, 0.0, 1.0)));
+  }
   if (uLeak > 0.0) {
     // turbulent clouds of light drifting across, warm orange to pink with a hot yellow core
     // screen blend of a warm-to-pink glow sweeping in from the right; at the edit point almost all white

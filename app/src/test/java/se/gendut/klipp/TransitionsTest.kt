@@ -376,4 +376,20 @@ class TransitionsTest {
         assertEquals(TransitionType.CROSS, TransitionType.of("iris_round"))
         assertEquals(TransitionType.ROTATE, TransitionType.of("radial_blur"))
     }
+
+    @Test fun theCinemaFadeDrainsTheColourFirstAndEndsInBlack() {
+        // a fade out over 2–4 s: nothing at its start, the color gone before the picture is dark, black at its end
+        val out = SegFx(TransitionType.DIP_BLACK, false, false, 2.0, 4.0, 4.0, false, fade = true)
+        assertEquals(0f, out.at(2.0).tint, 1e-4f); assertEquals(0f, out.at(2.0).film, 1e-4f)
+        val mid = out.at(3.0)
+        assertEquals(0.5f, mid.tint, 1e-3f)
+        assertEquals(0.8f, mid.film, 1e-3f)
+        assertEquals(1f, out.at(4.0).tint, 1e-4f)
+        // a fade in is the same backwards
+        val inn = SegFx(TransitionType.DIP_BLACK, true, false, 0.0, 2.0, 0.0, false, fade = true)
+        assertEquals(1f, inn.at(0.0).tint, 1e-4f); assertEquals(0f, inn.at(2.0).tint, 1e-4f)
+        // between two clips Dip to black is as before: no cinema look
+        assertEquals(0f, fx(TransitionType.DIP_BLACK, false, false).at(2.5).film, 0f)
+        assertTrue(TransitionType.DIP_BLACK in TransitionType.FADES)
+    }
 }

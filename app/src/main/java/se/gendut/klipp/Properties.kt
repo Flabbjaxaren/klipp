@@ -977,7 +977,8 @@ private fun FadeRow(label: String, tag: String, current: Float?, set: (Float?) -
     ) {
         Text(label, color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.width(32.dp))
         SpringChip(stringResource(R.string.properties_off), current == null, { set(null) }, Modifier.weight(1f), selectedColor = K.SurfaceHighest, selectedText = K.OnSurface, tight = true)
-        for (s in listOf(0.5f, 1f, 2f)) {
+        // 3 and 5 s too (a slow fade at the end of a film)
+        for (s in listOf(0.5f, 1f, 2f, 3f, 5f)) {
             val on = current != null && abs(current - s) < 0.03f
             SpringChip(if (s < 1f) stringResource(R.string.properties_fade_half) else "${s.roundToInt()} s", on, { set(s) }, Modifier.weight(1f).testTag("fade$tag$s"), tight = true)
         }
