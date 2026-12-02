@@ -686,6 +686,20 @@ fn edit_round_groups_nests_render() {
     let r = ok(&mut b, "klipp.endGroup", json!({}));
     assert_eq!(r["merged"], 0, "a group without a start does nothing");
 
+    // withLast: a follow-up to the step just made is undone with it (a cut, then the app's change to a piece)
+    let before = b.session.history.undo.len();
+    ok(&mut b, "timeline.razor", json!({"time": 3 * tps}));
+    let label = b.session.history.undo.last().unwrap().0.clone();
+    ok(&mut b, "klipp.beginGroup", json!({"withLast": true}));
+    ok(&mut b, "timeline.razor", json!({"time": 5 * tps}));
+    let r = ok(&mut b, "klipp.endGroup", json!({}));
+    assert_eq!(r["merged"], 2);
+    assert_eq!(b.session.history.undo.len(), before + 1);
+    assert_eq!(b.session.history.undo.last().unwrap().0, label, "the step keeps the edit's own name");
+    ok(&mut b, "edit.undo", json!({}));
+    let snap: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    assert_eq!(snap["sequence"]["video"][0]["clips"].as_array().unwrap().len(), 2, "one undo takes back the edit and its follow-up");
+
     // reverse and freeze frame show in the snapshot
     let v1: Vec<u64> = snap["sequence"]["video"][0]["clips"].as_array().unwrap().iter().map(|c| c["id"].as_u64().unwrap()).collect();
     ok(&mut b, "clip.speedDuration", json!({"clips": [v1[1]], "speed": 100, "reverse": true, "ripple": false}));

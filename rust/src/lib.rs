@@ -150,7 +150,11 @@ impl Bridge {
         match id {
             "klipp.beginGroup" => {
                 if self.depth == 0 {
-                    self.group = Some(self.session.history.undo.len());
+                    // withLast: the group takes in the step just made too (the app's follow-up to an edit – a new clip
+                    // scaled to fill the frame – is undone with it, as one step)
+                    let len = self.session.history.undo.len();
+                    let with_last = params["withLast"].as_bool().unwrap_or(false) && len > 0;
+                    self.group = Some(if with_last { len - 1 } else { len });
                     // full history (200 steps): otherwise the engine removes the oldest step on every new one, the length
                     // stays put and the group couldn't be merged – as FilmCraft itself does in its groups
                     let h = &mut self.session.history;
