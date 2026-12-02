@@ -2,6 +2,249 @@
 <resources>
     <string name="help_tap_to_close">Tap to close</string>
     <string name="help_loop">At the film\'s end, playback starts again from the start. The button is lit while it\'s on.</string>
+    <!-- color page: the tools -->
+    <string name="help_editor_hjul">The color wheels. Primaries: Lift for the darks, Gamma for the midtones, Gain for the brights and Offset for every tone at once. Log: shadows, midtones and highlights with ranges you set – made for log footage.</string>
+    <string name="help_editor_kurvor">Curves for brightness and for red, green and blue, and the hue and saturation curves (such as Hue vs Sat) to change one color range. The dropper finds a color from the picture on the curve.</string>
+    <string name="help_editor_justera">Sliders for white balance, contrast, saturation, hue, film density, noise reduction and the node\'s mix.</string>
+    <string name="help_editor_lut">Puts a LUT in this node, and turns on the display transform (OpenDRT) that makes log footage a finished picture – keep that one in the last node.</string>
+    <string name="help_editor_kvalificerare">Limits the node to one color: pick it with the dropper (sky, skin) and narrow it by hue, saturation and brightness. Show key shows what is selected.</string>
+    <string name="help_editor_fonster">Limits the node to part of the picture, inside a circle or rectangle – brighten a face, make a vignette, or blur or pixelate something. The window can follow a face or an object through the clip.</string>
+    <string name="help_editor_film">Analog film simulated from real film and paper data. Whole film gives the whole look and is the final rendering; Effects only adds just the grain, halation, diffusion and sharpness to your own grade.</string>
+    <!-- color page: wheels and adjust -->
+    <string name="help_master">Brightens or darkens only the chosen range (Lift, Gamma, Gain, Offset or a log range) without changing its color.</string>
+    <string name="help_log_low">Where the log shadow range ends and the midtones begin. Lower it to keep the shadow wheel to the very darkest parts.</string>
+    <string name="help_log_high">Where the midtones end and the log highlight range begins. Raise it to keep the highlight wheel to the brightest parts.</string>
+    <string name="help_temp">Shifts the picture between warm (orange) and cool (blue). For a neutral start, use the white balance dropper on something white or gray.</string>
+    <string name="help_tint">Shifts the picture between green and magenta – for a color cast that Temperature can\'t fix, such as fluorescent light.</string>
+    <string name="help_contrast">Spreads the tones apart (more contrast) or pulls them together around the pivot. 1.00 leaves the picture as it is.</string>
+    <string name="help_pivot">The brightness that Contrast turns around: tones above it get brighter, tones below darker. Move it to where your picture\'s mid gray is.</string>
+    <string name="help_sat">How colorful the picture is: 0 is black and white, 50 as it was and 100 doubles the color.</string>
+    <string name="help_hue">Turns every color around the color wheel (±180°). A little moves all colors together; a lot gives unreal colors.</string>
+    <string name="help_density">Richer colors the way film dye makes them: colors get deeper by losing light, never by gaining it, and gray stays gray.</string>
+    <string name="help_denoise">Smooths out noise and grain while keeping edges sharp. It works before the node\'s color changes.</string>
+    <string name="help_mix">How much of this node\'s change is used: 100 % is all of it, lower blends back towards the picture coming into the node.</string>
+    <!-- color page: LUT and display transform -->
+    <string name="help_node_lut_mix">How strong the LUT is: 100 % is the LUT as it is, lower mixes it with the picture under it.</string>
+    <string name="help_drt_cwp_lm">How far into the darker tones the creative white point reaches: 0 shifts the whole picture, higher keeps the shift more to the brights.</string>
+    <string name="help_drt_grey">How bright mid gray comes out on the screen, in nits (3–25, default 10). Higher gives a brighter picture overall.</string>
+    <!-- color page: qualifier -->
+    <string name="help_q_hue">The center of the selected colors on the color wheel. The dropper sets it from the picture.</string>
+    <string name="help_q_hue_w">How wide a range of hues around the center is selected. At 360° every hue is in.</string>
+    <string name="help_q_sat_lo">The least saturated color that is still selected. Raise it to leave out grays and pale colors.</string>
+    <string name="help_q_sat_hi">The most saturated color that is still selected. Lower it to leave out the strongest colors.</string>
+    <string name="help_q_lum_lo">The darkest tone that is still selected. Raise it to leave out the shadows.</string>
+    <string name="help_q_lum_hi">The brightest tone that is still selected. Lower it to leave out the highlights.</string>
+    <string name="help_q_soft">Softens the edges of the selection, so the change fades out instead of stopping sharply.</string>
+    <!-- color page: window -->
+    <string name="help_w_x">Moves the window\'s center sideways. You can also drag the window in the picture.</string>
+    <string name="help_w_y">Moves the window\'s center up or down. You can also drag the window in the picture.</string>
+    <string name="help_w_rx">The window\'s width. Pinching in the picture changes the size too.</string>
+    <string name="help_w_ry">The window\'s height. Pinching in the picture changes the size too.</string>
+    <string name="help_w_soft">How softly the window\'s edge fades out, so the change blends into the rest of the picture.</string>
+    <string name="help_w_angle">Turns the window (±180°), for example along a tilted face or horizon.</string>
+    <string name="help_w_blur">How strongly the inside of the window is blurred – for example to hide a face or a sign.</string>
+    <string name="help_w_pix">The size of the blocks the inside of the window is pixelated into. Larger blocks hide more.</string>
+    <string name="help_w_smooth">Smooths the tracked path so the window moves steadily. Higher is calmer but follows quick moves less closely.</string>
+    <!-- film -->
+    <string name="help_film_input">How the clip is encoded – its log curve and color space – so the film gets the right light. A log clip read as Rec.709 comes out flat and pale.</string>
+    <string name="help_film_ev">Exposes the negative more or less, in stops (±3 EV). With Print auto-compensation on, the brightness stays about the same and the negative\'s density, grain and contrast change; off, the picture gets brighter or darker.</string>
+    <string name="help_film_lens">Softens the picture as a soft lens would, measured on the film (µm). 0 is a perfectly sharp lens.</string>
+    <string name="help_film_gamma">The negative\'s contrast: below 1 flatter, above 1 harder.</string>
+    <string name="help_film_dir">How strongly the film\'s DIR couplers work: the color layers hold each other back during development, which gives richer colors and crisper edges. 0 turns them off.</string>
+    <string name="help_film_hal">The reddish glow around bright areas, from light that bounces back through the film. 1× is the film\'s own; 0 turns it off.</string>
+    <string name="help_film_hal_size">How far the halation glow spreads, as a multiple of the film\'s own.</string>
+    <string name="help_film_scatter">Light that scatters inside the emulsion: a soft, tight glow close around bright edges. 1× is the film\'s own.</string>
+    <string name="help_film_scatter_size">How far the scattered light spreads, as a multiple of the film\'s own.</string>
+    <string name="help_film_boost">Brings back light that the video clipped at white, so halation and the glow around highlights get their full strength. Only tones above the protected range are lifted; 0 is off.</string>
+    <string name="help_film_protect">How many stops above mid gray Highlight boost leaves untouched. Raise it to lift only the very brightest parts.</string>
+    <string name="help_film_boost_range">How quickly the highlight boost ramps up above the protected range (0–1).</string>
+    <string name="help_film_grain">The size of the grain particles: larger grain is coarser, as in a faster film (about 0.1 µm² for ISO 100, 0.4 for ISO 400).</string>
+    <string name="help_film_grain_blur">Softens the grain, in pixels. Lower gives crisper grain, higher smoother.</string>
+    <string name="help_film_grain_amount">Makes the grain stronger or weaker. 1× is the film\'s own grain; 0 turns it off.</string>
+    <string name="help_film_clouds">Adds grain as soft color clouds of 10–25 µm, like the dye clouds of color film. 0 is off.</string>
+    <string name="help_film_grain_color">How colored the grain is. 100 %: each color layer has its own grain; 0 %: brightness grain only.</string>
+    <string name="help_film_print">How much light the paper gets in the enlarger: more makes the print darker, less makes it lighter.</string>
+    <string name="help_film_y">The enlarger\'s yellow filter, in CC units: shifts the print\'s color between yellow and blue, as when color-balancing a print in the darkroom.</string>
+    <string name="help_film_m">The enlarger\'s magenta filter, in CC units: shifts the print\'s color between magenta and green.</string>
+    <string name="help_film_enlarger_diffusion">A diffusion filter in the enlarger while printing: it softens the print. Each kind of filter spreads the light in its own way.</string>
+    <string name="help_film_enlarger_strength">How strong the enlarger\'s diffusion filter is, in grades as marked on such filters (1/8 is mild, 2 is strong).</string>
+    <string name="help_film_print_gamma">The paper\'s contrast: above 1 harder, below 1 softer.</string>
+    <string name="help_film_glare">Stray light in the paper, as a percentage of the light: it softens the deepest blacks a little.</string>
+    <string name="help_film_glare_rough">How uneven the glare is across the picture: 0 is even, higher varies more from place to place.</string>
+    <string name="help_film_scan_blur">The softness of the scanner\'s lens, in pixels. 0 is a perfectly sharp scan.</string>
+    <string name="help_film_sharp">Sharpening added by the scanner. 0 is none; a lot gives bright edges around details.</string>
+    <!-- stabilization and motion blur -->
+    <string name="help_stab_strength">Smooth camera: how smooth the steadied movement is – higher smooths more and may need more zoom. Tripod: how softly the picture gives way where Max zoom isn\'t enough to hold it still.</string>
+    <string name="help_stab_zoom">The most the picture may be zoomed in to hide the moving edges. When it isn\'t enough, the movement follows the camera more where it shakes most.</string>
+    <string name="help_mblur_shutter">How long each frame\'s smear is, as a film camera\'s shutter angle: 180° is the classic film look, 360° smears the most and 45° the least.</string>
+    <!-- timeline look -->
+    <string name="help_look_lut">How strong the LUT of the timeline\'s look is: 100 % is the LUT as it is.</string>
+    <string name="help_look_exposure">Brightens or darkens the timeline\'s look, over every clip.</string>
+    <string name="help_look_contrast">More or less contrast in the timeline\'s look, over every clip.</string>
+    <string name="help_look_temp">Warms or cools the timeline\'s look, over every clip.</string>
+    <string name="help_look_tint">Shifts the timeline\'s look between green and magenta, over every clip.</string>
+    <string name="help_look_sat">More or less color in the timeline\'s look, over every clip.</string>
+    <!-- simple mode color -->
+    <string name="help_simple_lut_mix">How strong the look is: 100 % is the look as it is, lower blends it with the clip.</string>
+    <string name="help_simple_exposure">Makes the clip brighter or darker. Double-tap the slider to go back to 0.</string>
+    <string name="help_simple_contrast">More contrast makes the darks darker and the brights brighter; less makes the picture flatter.</string>
+    <string name="help_simple_warmth">Makes the clip warmer (orange) or cooler (blue).</string>
+    <string name="help_simple_sat">How colorful the clip is: 0 is black and white, 50 as it was and 100 doubles the color.</string>
+    <!-- properties: the tabs -->
+    <string name="help_prop_tab_motion">Where the clip sits: position, size and rotation, and Follow face or Follow person to keep someone in the frame.</string>
+    <string name="help_prop_tab_crop">Cuts away the clip\'s edges, or crops it to a format such as 9:16 or 1:1.</string>
+    <string name="help_prop_tab_blend">How the clip lies over the tracks below: its opacity and blend mode.</string>
+    <string name="help_prop_tab_key">Removes a green or blue background (green screen) so the tracks below show through.</string>
+    <string name="help_prop_tab_mask">Shows only part of the clip, inside an ellipse or rectangle. The mask can track an object through the clip.</string>
+    <string name="help_prop_tab_stab">Steadies shaky handheld footage. The picture is zoomed in a little so the edges don\'t show; Tripod holds the camera completely still.</string>
+    <string name="help_prop_tab_mblur">Smears each part of the picture along its own movement, as a film camera\'s shutter does. The clip\'s motion is analysed first.</string>
+    <string name="help_prop_tab_fade">Fades the clip in at its start and out at its end, 0.5 to 5 seconds each.</string>
+    <string name="help_prop_tab_volume">The clip\'s own volume. With keyframes the volume can change over time.</string>
+    <string name="help_prop_tab_afx">Effects on this clip\'s sound only, such as EQ or noise reduction. They are heard right away.</string>
+    <string name="help_title_tab_0">What the title says: type or change its text here.</string>
+    <string name="help_title_tab_1">How the title looks: template, size, color, font and spacing, and in advanced mode its plate, outline and shadow.</string>
+    <string name="help_title_tab_place">Where the title sits in the picture. In advanced mode it can also follow a tracked object or be pinned to a surface by its corners.</string>
+    <string name="help_title_tab_anim">How the title comes in, and in advanced mode how it fades in and out.</string>
+    <!-- properties: the sliders -->
+    <string name="help_x">Moves the clip sideways, in pixels of the project\'s frame. You can also drag it in the picture.</string>
+    <string name="help_y">Moves the clip up or down, in pixels of the project\'s frame. You can also drag it in the picture.</string>
+    <string name="help_scale">Makes the clip bigger or smaller (0–400 %). Pinching in the picture does the same.</string>
+    <string name="help_rotation">Turns the clip around its center (±180°). Twisting two fingers in the picture does the same.</string>
+    <string name="help_opacity">How see-through the clip is: 100 % is solid, 0 % invisible. What is on the tracks below shows through.</string>
+    <string name="help_volume">The clip\'s own volume, in dB (−40 to +15). The tracks\' volumes are set in the mixer.</string>
+    <string name="help_level">The selected clip\'s volume in dB, heard while you drag; for a video clip it sets its sound. With volume keyframes it sets the keyframe at the playhead.</string>
+    <string name="help_key_tol">How far from the key color a color may be and still be removed. Raise it until the background is gone, but not into the subject.</string>
+    <string name="help_key_soft">Softens the edge between what is kept and what is removed – for hair and motion blur.</string>
+    <string name="help_key_spill">Removes the green or blue glow that the screen casts onto the subject.</string>
+    <string name="help_crop_l">Cuts away part of the clip from its left edge.</string>
+    <string name="help_crop_r">Cuts away part of the clip from its right edge.</string>
+    <string name="help_crop_t">Cuts away part of the clip from its top edge.</string>
+    <string name="help_crop_b">Cuts away part of the clip from its bottom edge.</string>
+    <string name="help_crop_feather">Softens the cropped edges so the clip fades into what is below.</string>
+    <string name="help_mask_x">Moves the mask sideways over the clip.</string>
+    <string name="help_mask_y">Moves the mask up or down over the clip.</string>
+    <string name="help_mask_w">The mask\'s width, as a share of the clip\'s.</string>
+    <string name="help_mask_h">The mask\'s height, as a share of the clip\'s.</string>
+    <string name="help_mask_feather">Softens the mask\'s edge so the clip fades out gradually.</string>
+    <!-- transitions -->
+    <string name="help_transition_length">How long the transition lasts: up to 3 s between two clips, up to 6 s for a fade at a clip\'s start or end.</string>
+    <string name="help_transition_blur">How much the picture smears while it moves in the transition: 100 % is the default, 0 none, up to 300.</string>
+    <!-- titles -->
+    <string name="help_size">The title\'s text size in pixels. The slider gives the small sizes more room.</string>
+    <string name="help_title_opacity">How see-through the title\'s text is: 100 % is solid.</string>
+    <string name="help_title_tracking">The space between the letters. Below 0 packs them closer.</string>
+    <string name="help_title_leading">The space between the title\'s lines: 100 % is normal, higher spreads them apart.</string>
+    <string name="help_title_stroke">How thick the outline around the letters is.</string>
+    <string name="help_plate_opacity">How see-through the plate behind the text is.</string>
+    <string name="help_plate_radius">How rounded the plate\'s corners are: 0 is square.</string>
+    <string name="help_plate_padding">The room between the text and the plate\'s edges.</string>
+    <string name="help_sh_opacity">How strong the shadow is: 0 is invisible.</string>
+    <string name="help_sh_angle">Which way the shadow falls from the text, as an angle.</string>
+    <string name="help_sh_distance">How far from the text the shadow falls.</string>
+    <string name="help_sh_blur">How soft the shadow\'s edge is: 0 is a sharp copy of the text.</string>
+    <string name="help_sh_spread">Makes the shadow thicker than the letters, before it is softened.</string>
+    <!-- captions -->
+    <string name="help_cap_tab_styles">Ready-made caption styles. A style changes only the look, and your own look is kept under Own.</string>
+    <string name="help_cap_tab_look">The captions\' font, size, color, outline and background, for the whole caption track.</string>
+    <string name="help_cap_tab_place">Where the captions sit – top, middle, below the middle or bottom – and their alignment, distance from the edge and line width.</string>
+    <string name="help_cap_tab_words">Marks the word being spoken in a color of its own, and sets how many words show at once. Needs word times from the speech.</string>
+    <string name="help_caps_part_existing">The captions that are already in the project, line by line.</string>
+    <string name="help_caps_part_write">Type captions yourself: each line goes in at the playhead and the next follows on. An SRT or VTT file can be imported here too.</string>
+    <string name="help_caps_part_speech">Makes captions from the speech in the clips, transcribed on the phone. Pick the spoken language for the best result.</string>
+    <string name="help_caps_part_style">How the captions look and where they sit, for the whole caption track.</string>
+    <string name="help_cap_size">The captions\' text size in pixels (16–160), for every line on the caption track.</string>
+    <string name="help_cap_outline">An outline around the letters, so the captions stand out from the picture. 0 is off.</string>
+    <string name="help_cap_words">How many words are shown at once. 1 shows one word at a time; the far end shows the whole caption.</string>
+    <string name="help_cap_zoom">Makes the word being spoken bigger (100–200 %) while word marking is on.</string>
+    <string name="help_cap_height">How far down the captions sit, measured from the top of the picture.</string>
+    <string name="help_cap_margin">The distance between the captions and the top or bottom edge of the picture.</string>
+    <string name="help_cap_wrap">How wide a caption line may be before it breaks onto the next line.</string>
+    <string name="help_cap_redigera">Type the selected caption\'s text. The playhead moves into it, so you see it in the picture.</string>
+    <string name="help_cap_dela">Splits the caption in two at the playhead (the playhead must be inside it).</string>
+    <string name="help_cap_ny">Adds a new caption at the playhead and opens it for typing.</string>
+    <string name="help_safe_zone_alpha">How clearly the safe zones show over the picture. They are only a guide in the preview, never in the export.</string>
+    <!-- audio -->
+    <string name="help_audio_tab_mixer">Faders for each audio track\'s volume and for the whole mix. A clip\'s own volume is set on the clip.</string>
+    <string name="help_audio_tab_effects">Effects on a whole audio track: they apply to every clip on it, after each clip\'s own effects.</string>
+    <string name="help_audio_tab_loudness">Measures the mix\'s loudness and normalizes it to a target, such as −14 LUFS for streaming or −23 for TV, without letting the peaks go above −1 dBTP.</string>
+    <string name="help_audio_tab_ducking">Lowers the music automatically while someone speaks (with a transcript: under the words).</string>
+    <string name="help_eq_q">How wide the band is: a low Q changes a broad range of frequencies, a high Q a narrow one – for taking out a single tone.</string>
+    <string name="help_eq_q_shelf">How steep the shelf\'s slope is: a higher Q gives a sharper step between the frequencies it changes and those it leaves.</string>
+    <!-- dock: add -->
+    <string name="help_add_media">The project\'s media: import videos, pictures and sound from the phone, and pick what goes on the timeline.</string>
+    <string name="help_add_sound">The sound library: sound effects free to use in any film, and text read aloud by a voice.</string>
+    <string name="help_add_title">Adds a title at the playhead: choose a template and type the text.</string>
+    <string name="help_add_captions">Captions: make them from the speech, write them yourself or import a file, and set how they look.</string>
+    <string name="help_add_voice">Records a voice-over from the playhead while the timeline plays (muted, so the speaker isn\'t picked up), onto the selected track.</string>
+    <string name="help_add_filter">Color for the clips: a ready-made look and simple sliders for exposure, contrast, warmth and saturation.</string>
+    <string name="help_add_format">The film\'s format – its size and shape, such as landscape, portrait or square – in the project settings.</string>
+    <!-- dock: a selected clip -->
+    <string name="help_ctx_split">Cuts the clip in two at the playhead.</string>
+    <string name="help_ctx_speed">Plays the clip faster or slower (25–400 %). A high-frame-rate clip also gets Slow-mo, which uses every frame once at the project\'s rate.</string>
+    <string name="help_ctx_volume">A slider for the clip\'s volume, heard while you drag.</string>
+    <string name="help_ctx_afx">Effects on this clip\'s sound, such as EQ or noise reduction.</string>
+    <string name="help_ctx_picture">The clip\'s picture: position and size, crop and stabilizing – in advanced mode also blending, keying, mask and motion blur.</string>
+    <string name="help_ctx_filter">The clip\'s color: a ready-made look and simple sliders for exposure, contrast, warmth and saturation.</string>
+    <string name="help_ctx_edit_text">Opens the title to change its text, look, placement and animation.</string>
+    <string name="help_ctx_copy">Shows the clip\'s media in Source with the clip\'s In and Out, so the same part can be put in somewhere else.</string>
+    <string name="help_ctx_beats">Puts markers on the beat of the clip\'s sound, within the clip – for cutting to the music.</string>
+    <string name="help_ctx_reframe">Lets the clip fill the frame and pans with the face, as Position keyframes you can adjust.</string>
+    <string name="help_ctx_follow_person">Pick a person in the picture: the clip is zoomed to fill the frame and panned to keep them in it, as Position keyframes – also when the face isn\'t in view.</string>
+    <string name="help_ctx_label">Gives the clip a color label, so clips that belong together are easy to see on the timeline.</string>
+    <string name="help_ctx_power">Turns the clip off or on. A clip that is off stays in place but is neither seen nor heard.</string>
+    <string name="help_ctx_badges">What was made on this clip in advanced mode, which simple mode has no controls for. Tap to turn it off or on, remove it or open it in advanced mode.</string>
+    <string name="help_badge">Made in advanced mode – simple mode has no controls for it. Tap to turn it off or on, remove it or open it in advanced mode.</string>
+    <string name="help_ctx_magnetic">The storyline commands: lift the clip out, replace it with a gap, or move a connected clip into the storyline and set where it connects.</string>
+    <!-- dock: magnetic timeline -->
+    <string name="help_mag_lift">Takes the clip out of the storyline: it becomes a connected clip at the same time and leaves a gap of its length, so nothing moves.</string>
+    <string name="help_mag_gap">Replaces the clip with a gap of the same length, so the clips after it stay where they are.</string>
+    <string name="help_mag_disconnect_all">Disconnects the clips connected to this one: they stay where they are when it moves. Each can be reconnected from its own row.</string>
+    <string name="help_mag_primary">Puts the connected clip down into the storyline where it is, over what is there. The sound of the clips it covers stays.</string>
+    <string name="help_mag_disconnect">Disconnects or reconnects the clip. Disconnected, it no longer follows the storyline clip it hangs on.</string>
+    <string name="help_mag_point">Moves the clip\'s connection point to the playhead: the frame where it hangs on the storyline clip below.</string>
+    <string name="help_gap_delete">Closes the gap: what follows moves back, and the clips connected to it go along.</string>
+    <!-- dock: several clips -->
+    <string name="help_multi_power">Turns the selected clips off or on. Clips that are off stay in place but are neither seen nor heard.</string>
+    <string name="help_multi_label">Gives all the selected clips the same color label.</string>
+    <string name="help_sync_audio">Lines up the selected clips by their sound – for example a camera and a separate recorder. The lowest video stays put.</string>
+    <!-- media, sounds and speech -->
+    <string name="help_media_tab_1">Edit by text: a file is transcribed once, then you mark the sentences you want and they go onto the timeline at the playhead.</string>
+    <string name="help_sfx_tab_0">Packs of sound effects, all free to use in any film without credit. Your own sound files are imported in Media.</string>
+    <string name="help_sfx_tab_1">Type what the voice should say, and it is read aloud as a sound clip.</string>
+    <string name="help_speech_lang">The language spoken in the clips. Swedish and English have speech models of their own; with automatic detection the model works it out itself.</string>
+    <!-- export -->
+    <string name="help_exp_preset">Ready-made export settings: Best compatibility plays everywhere, Smaller file saves space and High quality keeps the most. Custom is your own choices in the tabs.</string>
+    <string name="help_exp_res">The size of the exported video. Project keeps the timeline\'s size; a larger size is upscaled and gains no detail.</string>
+    <string name="help_exp_fps">Frames per second in the file: the project\'s rate or lower, never higher – frames aren\'t invented.</string>
+    <string name="help_exp_codec">The video codec, among those the phone can encode: H.264 plays almost everywhere, HEVC and AV1 make smaller files. HDR and HLG need HEVC.</string>
+    <string name="help_exp_bits">8 or 10 bits per color. 10-bit gives smoother gradients and holds up to more grading; Auto picks 10-bit when any clip is.</string>
+    <string name="help_exp_q">How many megabits per second the video gets: higher is better quality and a larger file. Auto uses the default for the format.</string>
+    <string name="help_exp_bitrate">Your own bitrate in megabits per second: higher gives better quality and a larger file.</string>
+    <string name="help_exp_key">How often the file stores a whole picture (a keyframe). Denser makes the file easier to cut in, but larger.</string>
+    <string name="help_exp_akbps">The bitrate of the AAC sound: 96 kbps is enough for speech, 192 or more suits music.</string>
+    <string name="help_exp_sr">The sample rate of the exported sound: Project keeps the project\'s, or choose 44.1 or 48 kHz.</string>
+    <!-- project settings and proxies -->
+    <string name="help_fmt">The film\'s size and shape: a preset, Like the first clip (its resolution and frame rate), a cinema format or any width × height.</string>
+    <string name="help_fps">The project\'s frames per second. Match your footage; clips with a higher frame rate can then play as slow motion.</string>
+    <string name="help_sr">The sample rate the project\'s sound is mixed at: 48 kHz is the video standard, 44.1 kHz suits music.</string>
+    <string name="help_proxy_size">The resolution of the lighter proxy files made for 4K, high frame rates and HDR. Playback uses them; the export always uses the originals.</string>
+    <string name="help_proxy_quality">The proxy files\' bitrate: higher looks better while you edit but takes more space.</string>
+    <string name="help_proxy_bits">The proxies\' bit depth: Auto makes 10-bit proxies of 10-bit or HDR originals; 8-bit H.264 plays most easily.</string>
+    <!-- settings -->
+    <string name="help_base">The app\'s background: Dark, Black or Graphite. Black saves battery on OLED screens.</string>
+    <string name="help_set_ui_scale">Makes the whole interface smaller so more fits on the screen: Normal, Compact or Small.</string>
+    <string name="help_set_title_sec">How long a new title is when it is added. Credits get double.</string>
+    <string name="help_set_cap_sec">How long a new caption line is when you write it yourself.</string>
+    <string name="help_set_wave_detail">How finely the sound\'s waveforms are drawn on the timeline: Normal is calmest, Max draws a value per pixel.</string>
+    <string name="help_set_preview_short">The size playback is computed at before nodes, film and look. Lower plays heavy grades and 4K smoothly; the export always uses full resolution.</string>
+    <string name="help_set_render_full">The size of the timeline\'s pre-rendered parts: as the preview, or the timeline\'s full resolution – sharper when you zoom in, but slower to render and larger files.</string>
+    <string name="help_set_tone_map">How HDR clips are turned into SDR: OpenGL keeps 10 bits in floating point; Phone decoder uses the phone\'s own tone mapping (Android 13+).</string>
+    <!-- raw development -->
+    <string name="help_craw_log">The log curve and color space the CRAW file is developed into; grade the clip as that log.</string>
+    <string name="help_craw_ei">How bright the raw file is developed: a higher EI gives a brighter picture. Auto chooses for you.</string>
+    <string name="help_craw_quality">The developed file\'s bitrate: High is about 1.6 times Standard – more detail, bigger files.</string>
+    <string name="help_mcraw_out">The log curve and color space that MotionCam raw files are developed into when imported.</string>
+    <string name="help_raw_out">The log curve and color space this raw clip is developed into. Developing again replaces the clip\'s file.</string>
     <string name="guide_title">Grading for beginners</string>
     <string name="guide_cat">From log footage to a finished picture, step by step</string>
     <string name="guide_tab_steps">Steps</string>
@@ -9,21 +252,21 @@
     <string name="guide_tab_luts">LUTs</string>
     <string name="guide_tab_tips">Tips</string>
     <string name="guide_step1_title">1 · Is the clip log?</string>
-    <string name="guide_step1">Log footage looks flat and grey on purpose: it keeps the most light in the file. Klipp often recognises the camera\'s log curve and suggests it. Otherwise pick the curve you shot in where the picture is turned into a display image (step 4). A clip that already looks normal (Rec.709) skips that.</string>
+    <string name="guide_step1">Log footage looks flat and gray on purpose: it keeps the most light in the file. Klipp often recognizes the camera\'s log curve and suggests it. Otherwise pick the curve you shot in where the picture is turned into a display image (step 4). A clip that already looks normal (Rec.709) skips that.</string>
     <string name="guide_step2_title">2 · Node 1 – correct</string>
-    <string name="guide_step2">Get the base right first. In Wheels, Offset moves every tone together – on log footage that is the exposure. Lift sets the darks, Gamma the midtones and Gain the brights. White balance: tap the button, then something in the picture that should be white or grey.</string>
+    <string name="guide_step2">Get the base right first. In Wheels, Offset moves every tone together – on log footage that is the exposure. Lift sets the darks, Gamma the midtones and Gain the brights. White balance: tap the button, then something in the picture that should be white or gray.</string>
     <string name="guide_step3_title">3 · Node 2 – the look (if you want one)</string>
-    <string name="guide_step3">Add a node with + for the creative part: Curves, saturation in Adjust, or a Qualifier to change one colour only (skin, sky). Nodes work left to right, each on the result of the one before, so a correction stays apart from the look.</string>
+    <string name="guide_step3">Add a node with + for the creative part: Curves, saturation in Adjust, or a Qualifier to change one color only (skin, sky). Nodes work left to right, each on the result of the one before, so a correction stays apart from the look.</string>
     <string name="guide_step4_title">4 · Last node – OpenDRT</string>
     <string name="guide_step4">LUT → Display transform On, in the last node. OpenDRT turns the log picture into the finished one for the screen; choose the curve the clip was shot in as its input. Keep it last and at full mix – the nodes before it work on the log picture.</string>
     <string name="guide_step5_title">5 · Export</string>
     <string name="guide_step5">The same grade gives SDR or HLG. HLG (HDR on phones and TVs) needs every graded clip to end in OpenDRT – the export says which clip doesn\'t.</string>
     <string name="guide_film1_title">Whole film or Effects only</string>
-    <string name="guide_film1">Whole film makes the whole look – the film\'s and paper\'s colours and contrast, with grain, halation and diffusion. It is the last rendering, so no OpenDRT with or after it, and the export is SDR. Effects only adds just the grain, halation, diffusion and sharpness to your own grade: OpenDRT keeps the colours, and HLG works.</string>
+    <string name="guide_film1">Whole film makes the whole look – the film\'s and paper\'s colors and contrast, with grain, halation and diffusion. It is the last rendering, so no OpenDRT with or after it, and the export is SDR. Effects only adds just the grain, halation, diffusion and sharpness to your own grade: OpenDRT keeps the colors, and HLG works.</string>
     <string name="guide_film2_title">Choosing a film</string>
     <string name="guide_film2">The cards show the current frame through each film, paper and filter. Tap one to use it, or hold it to see it on the big picture without changing anything. A film needs the right input: a log clip read as Rec.709 comes out flat and pale.</string>
     <string name="guide_lut1_title">Careful with LUTs</string>
-    <string name="guide_lut1">A LUT that turns log into Rec.709 does OpenDRT\'s job: with both, the picture is converted twice – too much contrast and colour. Try a LUT alone first: if the flat picture turns normal, it is a conversion LUT. Use it instead of OpenDRT, not with it (SDR only).</string>
+    <string name="guide_lut1">A LUT that turns log into Rec.709 does OpenDRT\'s job: with both, the picture is converted twice – too much contrast and color. Try a LUT alone first: if the flat picture turns normal, it is a conversion LUT. Use it instead of OpenDRT, not with it (SDR only).</string>
     <string name="guide_lut2_title">Creative LUTs</string>
     <string name="guide_lut2">A creative LUT made for log footage goes in a node before OpenDRT. Mix sets how strong it is; 100 % is the LUT as it is.</string>
     <string name="guide_tip1_title">Hold to see</string>

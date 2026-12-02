@@ -2,6 +2,249 @@
 <resources>
     <string name="help_tap_to_close">Tryck för att stänga</string>
     <string name="help_loop">När filmen är slut börjar uppspelningen om från början. Knappen lyser medan den är på.</string>
+    <!-- color page: the tools -->
+    <string name="help_editor_hjul">Färghjulen. Primärer: Lift för de mörka partierna, Gamma för mellantonerna, Gain för de ljusa och Offset för alla toner på en gång. Log: skuggor, mellantoner och högdagrar med gränser du ställer själv – gjort för log-material.</string>
+    <string name="help_editor_kurvor">Kurvor för ljushet och för rött, grönt och blått, och nyans- och mättnadskurvorna (som Nyans mot mättnad) för att ändra ett enskilt färgområde. Pipetten hittar en färg ur bilden på kurvan.</string>
+    <string name="help_editor_justera">Reglage för vitbalans, kontrast, mättnad, nyans, filmdensitet, brusreducering och nodens mix.</string>
+    <string name="help_editor_lut">Lägger en LUT i den här noden och slår på bildomvandlingen (OpenDRT) som gör log-material till en färdig bild – låt den ligga i sista noden.</string>
+    <string name="help_editor_kvalificerare">Begränsar noden till en färg: välj den med pipetten (himmel, hud) och smalna av med nyans, mättnad och ljushet. Visa nyckel visar vad som är valt.</string>
+    <string name="help_editor_fonster">Begränsar noden till en del av bilden, inuti en cirkel eller rektangel – ljusa upp ett ansikte, gör en vinjett eller gör något suddigt eller pixlat. Fönstret kan följa ett ansikte eller föremål genom klippet.</string>
+    <string name="help_editor_film">Analog film simulerad från riktiga film- och pappersdata. Hela filmen ger hela looken och är den sista återgivningen; Bara effekter lägger bara till korn, halation, diffusion och skärpa på din egen färgsättning.</string>
+    <!-- color page: wheels and adjust -->
+    <string name="help_master">Gör bara det valda området ljusare eller mörkare (Lift, Gamma, Gain, Offset eller ett log-område) utan att ändra dess färg.</string>
+    <string name="help_log_low">Var log-hjulens skuggområde slutar och mellantonerna börjar. Sänk den för att hålla skugghjulet till de allra mörkaste partierna.</string>
+    <string name="help_log_high">Var mellantonerna slutar och log-hjulens högdagerområde börjar. Höj den för att hålla högdagerhjulet till de ljusaste partierna.</string>
+    <string name="help_temp">Flyttar bilden mellan varmt (orange) och kallt (blått). För en neutral start: använd vitbalansens pipett på något vitt eller grått.</string>
+    <string name="help_tint">Flyttar bilden mellan grönt och magenta – för en färgton som Temperatur inte rättar, som lysrörsljus.</string>
+    <string name="help_contrast">Drar isär tonerna (mer kontrast) eller för ihop dem kring pivot-punkten. 1,00 lämnar bilden som den är.</string>
+    <string name="help_pivot">Ljusheten som Kontrast vrider kring: toner över den blir ljusare, toner under mörkare. Flytta den dit bildens mellangrå ligger.</string>
+    <string name="help_sat">Hur färgstark bilden är: 0 är svartvitt, 50 som förut och 100 dubblar färgen.</string>
+    <string name="help_hue">Vrider alla färger runt färghjulet (±180°). Lite flyttar alla färger tillsammans; mycket ger overkliga färger.</string>
+    <string name="help_density">Mustigare färger så som filmens färgämnen ger dem: färgerna blir djupare genom att förlora ljus, aldrig genom att få mer, och grått förblir grått.</string>
+    <string name="help_denoise">Jämnar ut brus och korn men håller kanterna skarpa. Den verkar före nodens färgändringar.</string>
+    <string name="help_mix">Hur mycket av nodens ändring som används: 100 % är allt, lägre blandar tillbaka mot bilden som kommer in i noden.</string>
+    <!-- color page: LUT and display transform -->
+    <string name="help_node_lut_mix">Hur stark LUT:en är: 100 % är LUT:en som den är, lägre blandar den med bilden under.</string>
+    <string name="help_drt_cwp_lm">Hur långt ner i de mörkare tonerna den kreativa vitpunkten når: 0 flyttar hela bilden, högre håller förskjutningen mer till de ljusa partierna.</string>
+    <string name="help_drt_grey">Hur ljust mellangrått blir på skärmen, i nits (3–25, standard 10). Högre ger en ljusare bild överlag.</string>
+    <!-- color page: qualifier -->
+    <string name="help_q_hue">Mitten av de valda färgerna på färghjulet. Pipetten ställer den från bilden.</string>
+    <string name="help_q_hue_w">Hur brett nyansområde runt mitten som väljs. Vid 360° är alla nyanser med.</string>
+    <string name="help_q_sat_lo">Den minst mättade färg som fortfarande väljs. Höj den för att utesluta grått och bleka färger.</string>
+    <string name="help_q_sat_hi">Den mest mättade färg som fortfarande väljs. Sänk den för att utesluta de starkaste färgerna.</string>
+    <string name="help_q_lum_lo">Den mörkaste ton som fortfarande väljs. Höj den för att utesluta skuggorna.</string>
+    <string name="help_q_lum_hi">Den ljusaste ton som fortfarande väljs. Sänk den för att utesluta högdagrarna.</string>
+    <string name="help_q_soft">Mjukar upp urvalets kanter, så att ändringen tonar ut i stället för att sluta tvärt.</string>
+    <!-- color page: window -->
+    <string name="help_w_x">Flyttar fönstrets mitt i sidled. Du kan också dra fönstret i bilden.</string>
+    <string name="help_w_y">Flyttar fönstrets mitt upp eller ner. Du kan också dra fönstret i bilden.</string>
+    <string name="help_w_rx">Fönstrets bredd. Du kan också nypa i bilden för att ändra storleken.</string>
+    <string name="help_w_ry">Fönstrets höjd. Du kan också nypa i bilden för att ändra storleken.</string>
+    <string name="help_w_soft">Hur mjukt fönstrets kant tonar ut, så att ändringen smälter in i resten av bilden.</string>
+    <string name="help_w_angle">Vrider fönstret (±180°), till exempel efter ett lutande ansikte eller en horisont.</string>
+    <string name="help_w_blur">Hur kraftigt det inuti fönstret görs suddigt – till exempel för att dölja ett ansikte eller en skylt.</string>
+    <string name="help_w_pix">Storleken på rutorna som det inuti fönstret pixlas till. Större rutor döljer mer.</string>
+    <string name="help_w_smooth">Jämnar ut den spårade banan så att fönstret rör sig lugnt. Högre är lugnare men följer snabba rörelser sämre.</string>
+    <!-- film -->
+    <string name="help_film_input">Hur klippet är kodat – dess log-kurva och färgrymd – så att filmen får rätt ljus. Ett log-klipp som läses som Rec.709 blir platt och blekt.</string>
+    <string name="help_film_ev">Exponerar negativet mer eller mindre, i steg (±3 EV). Med kopieringens autokompensation på står ljusheten nästan still och negativets densitet, korn och kontrast ändras; av blir bilden ljusare eller mörkare.</string>
+    <string name="help_film_lens">Gör bilden mjukare som ett mjukt objektiv, mätt på filmen (µm). 0 är ett helt skarpt objektiv.</string>
+    <string name="help_film_gamma">Negativets kontrast: under 1 flackare, över 1 hårdare.</string>
+    <string name="help_film_dir">Hur starkt filmens DIR-kopplare verkar: färglagren håller tillbaka varandra under framkallningen, vilket ger mustigare färger och skarpare kanter. 0 stänger av dem.</string>
+    <string name="help_film_hal">Det rödaktiga skenet runt ljusa partier, från ljus som studsar tillbaka genom filmen. 1× är filmens eget; 0 stänger av det.</string>
+    <string name="help_film_hal_size">Hur långt halationens sken sprider sig, som en multipel av filmens eget.</string>
+    <string name="help_film_scatter">Ljus som sprids inne i emulsionen: ett mjukt, tätt sken nära runt ljusa kanter. 1× är filmens eget.</string>
+    <string name="help_film_scatter_size">Hur långt det spridda ljuset når, som en multipel av filmens eget.</string>
+    <string name="help_film_boost">Återställer ljus som videon klippte vid vitt, så att halation och skenet runt högdagrar får full styrka. Bara toner över det skyddade området lyfts; 0 är av.</string>
+    <string name="help_film_protect">Hur många steg över mellangrått som Lyft av högdagrar lämnar orörda. Höj den för att bara lyfta de allra ljusaste partierna.</string>
+    <string name="help_film_boost_range">Hur snabbt lyftet av högdagrar ökar över det skyddade området (0–1).</string>
+    <string name="help_film_grain">Kornens storlek: större korn är grövre, som i en känsligare film (ungefär 0,1 µm² för ISO 100, 0,4 för ISO 400).</string>
+    <string name="help_film_grain_blur">Mjukar upp kornet, i pixlar. Lägre ger skarpare korn, högre jämnare.</string>
+    <string name="help_film_grain_amount">Gör kornet starkare eller svagare. 1× är filmens eget korn; 0 stänger av det.</string>
+    <string name="help_film_clouds">Lägger till korn som mjuka färgmoln på 10–25 µm, som färgämnesmolnen i färgfilm. 0 är av.</string>
+    <string name="help_film_grain_color">Hur färgat kornet är. 100 %: varje färglager har eget korn; 0 %: bara ljushetskorn.</string>
+    <string name="help_film_print">Hur mycket ljus papperet får i förstoringsapparaten: mer gör kopian mörkare, mindre gör den ljusare.</string>
+    <string name="help_film_y">Förstoringsapparatens gula filter, i CC-enheter: flyttar kopians färg mellan gult och blått, som när man färgbalanserar en kopia i mörkrummet.</string>
+    <string name="help_film_m">Förstoringsapparatens magentafilter, i CC-enheter: flyttar kopians färg mellan magenta och grönt.</string>
+    <string name="help_film_enlarger_diffusion">Ett diffusionsfilter i förstoringsapparaten under kopieringen: det mjukar upp kopian. Varje sorts filter sprider ljuset på sitt eget sätt.</string>
+    <string name="help_film_enlarger_strength">Hur starkt förstoringsapparatens diffusionsfilter är, i grader som på sådana filter (1/8 är svagt, 2 är starkt).</string>
+    <string name="help_film_print_gamma">Papperets kontrast: över 1 hårdare, under 1 mjukare.</string>
+    <string name="help_film_glare">Ströljus i papperet, i procent av ljuset: det mjukar upp de djupaste svärtorna en aning.</string>
+    <string name="help_film_glare_rough">Hur ojämnt ströljuset är över bilden: 0 är jämnt, högre varierar mer från ställe till ställe.</string>
+    <string name="help_film_scan_blur">Skannerobjektivets mjukhet, i pixlar. 0 är en helt skarp skanning.</string>
+    <string name="help_film_sharp">Skärpning som skannern lägger på. 0 är ingen; mycket ger ljusa kanter runt detaljer.</string>
+    <!-- stabilization and motion blur -->
+    <string name="help_stab_strength">Jämn kamera: hur jämn den stabiliserade rörelsen blir – högre jämnar ut mer och kan behöva förstora mer. Stativ: hur mjukt bilden ger efter där Max förstoring inte räcker för att hålla den still.</string>
+    <string name="help_stab_zoom">Hur mycket bilden högst får förstoras för att dölja de rörliga kanterna. Räcker det inte följer rörelsen kameran mer där det skakar mest.</string>
+    <string name="help_mblur_shutter">Hur lång utsmetningen i varje bildruta är, som en filmkameras slutarvinkel: 180° är den klassiska filmkänslan, 360° smetar ut mest och 45° minst.</string>
+    <!-- timeline look -->
+    <string name="help_look_lut">Hur stark LUT:en i tidslinjens look är: 100 % är LUT:en som den är.</string>
+    <string name="help_look_exposure">Gör tidslinjens look ljusare eller mörkare, över alla klipp.</string>
+    <string name="help_look_contrast">Mer eller mindre kontrast i tidslinjens look, över alla klipp.</string>
+    <string name="help_look_temp">Värmer eller kyler tidslinjens look, över alla klipp.</string>
+    <string name="help_look_tint">Flyttar tidslinjens look mellan grönt och magenta, över alla klipp.</string>
+    <string name="help_look_sat">Mer eller mindre färg i tidslinjens look, över alla klipp.</string>
+    <!-- simple mode colour -->
+    <string name="help_simple_lut_mix">Hur stark looken är: 100 % är looken som den är, lägre blandar den med klippet.</string>
+    <string name="help_simple_exposure">Gör klippet ljusare eller mörkare. Dubbeltryck på reglaget för att gå tillbaka till 0.</string>
+    <string name="help_simple_contrast">Mer kontrast gör det mörka mörkare och det ljusa ljusare; mindre gör bilden flackare.</string>
+    <string name="help_simple_warmth">Gör klippet varmare (orange) eller kallare (blått).</string>
+    <string name="help_simple_sat">Hur färgstarkt klippet är: 0 är svartvitt, 50 som förut och 100 dubblar färgen.</string>
+    <!-- properties: the tabs -->
+    <string name="help_prop_tab_motion">Var klippet ligger: position, storlek och vridning, och Följ ansikte eller Följ person för att hålla någon i bild.</string>
+    <string name="help_prop_tab_crop">Skär bort klippets kanter, eller beskär det till ett format som 9:16 eller 1:1.</string>
+    <string name="help_prop_tab_blend">Hur klippet ligger över spåren under: dess opacitet och blandning.</string>
+    <string name="help_prop_tab_key">Tar bort en grön eller blå bakgrund (grön skärm) så att spåren under syns igenom.</string>
+    <string name="help_prop_tab_mask">Visar bara en del av klippet, inuti en ellips eller rektangel. Masken kan spåra ett föremål genom klippet.</string>
+    <string name="help_prop_tab_stab">Stabiliserar skakig handhållen film. Bilden förstoras lite så att kanterna inte syns; Stativ håller kameran helt still.</string>
+    <string name="help_prop_tab_mblur">Smetar ut varje del av bilden längs sin egen rörelse, som en filmkameras slutare gör. Klippets rörelse analyseras först.</string>
+    <string name="help_prop_tab_fade">Tonar in klippet i början och ut i slutet, 0,5 till 5 sekunder vardera.</string>
+    <string name="help_prop_tab_volume">Klippets egen volym. Med nyckelbilder kan volymen ändras över tid.</string>
+    <string name="help_prop_tab_afx">Effekter på bara det här klippets ljud, som EQ eller brusreducering. De hörs direkt.</string>
+    <string name="help_title_tab_0">Vad titeln säger: skriv eller ändra texten här.</string>
+    <string name="help_title_tab_1">Hur titeln ser ut: mall, storlek, färg, typsnitt och avstånd, och i avancerat läge dess platta, kontur och skugga.</string>
+    <string name="help_title_tab_place">Var titeln ligger i bilden. I avancerat läge kan den också följa ett spårat föremål eller fästas vid en yta med sina hörn.</string>
+    <string name="help_title_tab_anim">Hur titeln kommer in, och i avancerat läge hur den tonar in och ut.</string>
+    <!-- properties: the sliders -->
+    <string name="help_x">Flyttar klippet i sidled, i pixlar av projektets bild. Du kan också dra det i bilden.</string>
+    <string name="help_y">Flyttar klippet upp eller ner, i pixlar av projektets bild. Du kan också dra det i bilden.</string>
+    <string name="help_scale">Gör klippet större eller mindre (0–400 %). Att nypa i bilden gör samma sak.</string>
+    <string name="help_rotation">Vrider klippet kring sin mitt (±180°). Att vrida med två fingrar i bilden gör samma sak.</string>
+    <string name="help_opacity">Hur genomskinligt klippet är: 100 % är heltäckande och 0 % är osynligt. Det som ligger på spåren under syns igenom.</string>
+    <string name="help_volume">Klippets egen volym, i dB (−40 till +15). Spårens volym ställs i mixern.</string>
+    <string name="help_level">Det markerade klippets volym i dB, som hörs medan du drar; för ett videoklipp ställer den dess ljud. Med nyckelbilder för volymen ställer den nyckelbilden vid spelhuvudet.</string>
+    <string name="help_key_tol">Hur långt från nyckelfärgen en färg får ligga och ändå tas bort. Höj tills bakgrunden är borta, men inte in i motivet.</string>
+    <string name="help_key_soft">Mjukar upp kanten mellan det som behålls och det som tas bort – för hår och rörelseoskärpa.</string>
+    <string name="help_key_spill">Tar bort det gröna eller blå skimmer som skärmen kastar på motivet.</string>
+    <string name="help_crop_l">Skär bort en del av klippet från vänsterkanten.</string>
+    <string name="help_crop_r">Skär bort en del av klippet från högerkanten.</string>
+    <string name="help_crop_t">Skär bort en del av klippet från överkanten.</string>
+    <string name="help_crop_b">Skär bort en del av klippet från nederkanten.</string>
+    <string name="help_crop_feather">Mjukar upp de beskurna kanterna så att klippet tonar in i det som ligger under.</string>
+    <string name="help_mask_x">Flyttar masken i sidled över klippet.</string>
+    <string name="help_mask_y">Flyttar masken upp eller ner över klippet.</string>
+    <string name="help_mask_w">Maskens bredd, som andel av klippets.</string>
+    <string name="help_mask_h">Maskens höjd, som andel av klippets.</string>
+    <string name="help_mask_feather">Mjukar upp maskens kant så att klippet tonar ut gradvis.</string>
+    <!-- transitions -->
+    <string name="help_transition_length">Hur länge övergången varar: upp till 3 s mellan två klipp, upp till 6 s för en toning i början eller slutet av ett klipp.</string>
+    <string name="help_transition_blur">Hur mycket bilden smetas ut medan den rör sig i övergången: 100 % är standard, 0 ingen, upp till 300.</string>
+    <!-- titles -->
+    <string name="help_size">Titelns textstorlek i pixlar. Reglaget ger de små storlekarna mer plats.</string>
+    <string name="help_title_opacity">Hur genomskinlig titelns text är: 100 % är heltäckande.</string>
+    <string name="help_title_tracking">Avståndet mellan bokstäverna. Under 0 packas de tätare.</string>
+    <string name="help_title_leading">Avståndet mellan titelns rader: 100 % är normalt, högre glesar ut dem.</string>
+    <string name="help_title_stroke">Hur tjock konturen runt bokstäverna är.</string>
+    <string name="help_plate_opacity">Hur genomskinlig plattan bakom texten är.</string>
+    <string name="help_plate_radius">Hur rundade plattans hörn är: 0 är fyrkantigt.</string>
+    <string name="help_plate_padding">Utrymmet mellan texten och plattans kanter.</string>
+    <string name="help_sh_opacity">Hur kraftig skuggan är: 0 är osynlig.</string>
+    <string name="help_sh_angle">Åt vilket håll skuggan faller från texten, som en vinkel.</string>
+    <string name="help_sh_distance">Hur långt från texten skuggan faller.</string>
+    <string name="help_sh_blur">Hur mjuk skuggans kant är: 0 är en skarp kopia av texten.</string>
+    <string name="help_sh_spread">Gör skuggan tjockare än bokstäverna, innan den mjukas upp.</string>
+    <!-- captions -->
+    <string name="help_cap_tab_styles">Färdiga stilar för undertexterna. En stil ändrar bara utseendet, och ditt eget utseende sparas under Egen.</string>
+    <string name="help_cap_tab_look">Undertexternas typsnitt, storlek, färg, kontur och bakgrund, för hela undertextspåret.</string>
+    <string name="help_cap_tab_place">Var undertexterna ligger – överst, i mitten, under mitten eller nederst – och deras justering, avstånd från kanten och radbredd.</string>
+    <string name="help_cap_tab_words">Markerar ordet som sägs med en egen färg och ställer hur många ord som visas åt gången. Kräver ordtider från talet.</string>
+    <string name="help_caps_part_existing">Undertexterna som redan finns i projektet, rad för rad.</string>
+    <string name="help_caps_part_write">Skriv undertexter själv: varje rad läggs in vid spelhuvudet och nästa följer efter. Här kan du också importera en SRT- eller VTT-fil.</string>
+    <string name="help_caps_part_speech">Gör undertexter av talet i klippen, transkriberat i telefonen. Välj det talade språket för bäst resultat.</string>
+    <string name="help_caps_part_style">Hur undertexterna ser ut och var de ligger, för hela undertextspåret.</string>
+    <string name="help_cap_size">Undertexternas textstorlek i pixlar (16–160), för varje rad på undertextspåret.</string>
+    <string name="help_cap_outline">En kontur runt bokstäverna, så att undertexterna syns tydligt mot bilden. 0 är av.</string>
+    <string name="help_cap_words">Hur många ord som visas åt gången. 1 visar ett ord i taget; längst ut visas hela undertexten.</string>
+    <string name="help_cap_zoom">Gör ordet som sägs större (100–200 %) när ordmarkering är på.</string>
+    <string name="help_cap_height">Hur långt ner undertexterna ligger, mätt från bildens överkant.</string>
+    <string name="help_cap_margin">Avståndet mellan undertexterna och bildens över- eller nederkant.</string>
+    <string name="help_cap_wrap">Hur bred en undertextrad får vara innan den bryts till nästa rad.</string>
+    <string name="help_cap_redigera">Skriv den markerade undertextens text. Spelhuvudet flyttas in i den, så att du ser den i bilden.</string>
+    <string name="help_cap_dela">Delar undertexten i två vid spelhuvudet (spelhuvudet måste stå inne i den).</string>
+    <string name="help_cap_ny">Lägger till en ny undertext vid spelhuvudet och öppnar den för skrivning.</string>
+    <string name="help_safe_zone_alpha">Hur tydligt de säkra zonerna syns över bilden. De är bara en hjälp i förhandsvisningen, aldrig i exporten.</string>
+    <!-- audio -->
+    <string name="help_audio_tab_mixer">Reglage för varje ljudspårs volym och för hela mixen. Ett klipps egen volym ställs på klippet.</string>
+    <string name="help_audio_tab_effects">Effekter på ett helt ljudspår: de gäller alla klipp på det, efter varje klipps egna effekter.</string>
+    <string name="help_audio_tab_loudness">Mäter mixens loudness och normaliserar den till ett mål, som −14 LUFS för strömning eller −23 för tv, utan att topparna går över −1 dBTP.</string>
+    <string name="help_audio_tab_ducking">Sänker musiken automatiskt medan någon pratar (med transkript: under orden).</string>
+    <string name="help_eq_q">Hur brett bandet är: lågt Q ändrar ett brett frekvensområde, högt Q ett smalt – för att ta bort en enstaka ton.</string>
+    <string name="help_eq_q_shelf">Hur brant hyllans lutning är: högre Q ger ett skarpare steg mellan frekvenserna den ändrar och dem den lämnar.</string>
+    <!-- dock: add -->
+    <string name="help_add_media">Projektets media: importera videor, bilder och ljud från telefonen, och välj vad som ska på tidslinjen.</string>
+    <string name="help_add_sound">Ljudbiblioteket: ljudeffekter som är fria att använda i vilken film som helst, och text som läses upp av en röst.</string>
+    <string name="help_add_title">Lägger till en titel vid spelhuvudet: välj en mall och skriv texten.</string>
+    <string name="help_add_captions">Undertexter: gör dem av talet, skriv dem själv eller importera en fil, och ställ in hur de ser ut.</string>
+    <string name="help_add_voice">Spelar in en berättarröst från spelhuvudet medan tidslinjen spelas (tyst, så att högtalaren inte hörs), på det valda spåret.</string>
+    <string name="help_add_filter">Färg för klippen: en färdig look och enkla reglage för exponering, kontrast, värme och mättnad.</string>
+    <string name="help_add_format">Filmens format – dess storlek och form, som liggande, stående eller kvadratisk – i projektinställningarna.</string>
+    <!-- dock: a selected clip -->
+    <string name="help_ctx_split">Delar klippet i två vid spelhuvudet.</string>
+    <string name="help_ctx_speed">Spelar klippet snabbare eller långsammare (25–400 %). Ett klipp med hög bildfrekvens får också Slow-mo, som använder varje bildruta en gång i projektets takt.</string>
+    <string name="help_ctx_volume">Ett reglage för klippets volym, som hörs medan du drar.</string>
+    <string name="help_ctx_afx">Effekter på klippets ljud, som EQ eller brusreducering.</string>
+    <string name="help_ctx_picture">Klippets bild: position och storlek, beskärning och stabilisering – i avancerat läge även blandning, nyckling, mask och rörelseoskärpa.</string>
+    <string name="help_ctx_filter">Klippets färg: en färdig look och enkla reglage för exponering, kontrast, värme och mättnad.</string>
+    <string name="help_ctx_edit_text">Öppnar titeln för att ändra text, utseende, placering och animation.</string>
+    <string name="help_ctx_copy">Visar klippets media i källan med klippets in- och utpunkt, så att samma del kan läggas in någon annanstans.</string>
+    <string name="help_ctx_beats">Sätter markörer på takten i klippets ljud, inom klippet – för att klippa i takt med musiken.</string>
+    <string name="help_ctx_reframe">Låter klippet fylla bilden och panorerar med ansiktet, som nyckelbilder för Position som du kan justera.</string>
+    <string name="help_ctx_follow_person">Välj en person i bilden: klippet zoomas så att det fyller bilden och panoreras så att personen hålls kvar, som nyckelbilder för Position – även när ansiktet inte syns.</string>
+    <string name="help_ctx_label">Ger klippet en färgetikett, så att klipp som hör ihop syns lätt på tidslinjen.</string>
+    <string name="help_ctx_power">Slår av eller på klippet. Ett avslaget klipp ligger kvar men varken syns eller hörs.</string>
+    <string name="help_ctx_badges">Det som gjorts på klippet i avancerat läge och som enkelt läge saknar reglage för. Tryck för att slå av eller på, ta bort eller öppna i avancerat läge.</string>
+    <string name="help_badge">Gjort i avancerat läge – enkelt läge saknar reglage för det. Tryck för att slå av eller på, ta bort eller öppna i avancerat läge.</string>
+    <string name="help_ctx_magnetic">Berättelsens kommandon: lyft ur klippet, ersätt det med ett mellanrum, eller flytta ett anslutet klipp in i berättelsen och välj var det ansluter.</string>
+    <!-- dock: magnetic timeline -->
+    <string name="help_mag_lift">Tar ut klippet ur berättelsen: det blir ett anslutet klipp på samma tid och lämnar ett lika långt mellanrum, så att inget flyttas.</string>
+    <string name="help_mag_gap">Ersätter klippet med ett lika långt mellanrum, så att klippen efter ligger kvar där de är.</string>
+    <string name="help_mag_disconnect_all">Kopplar loss klippen som är anslutna till det här: de ligger kvar när det flyttas. Vart och ett kan kopplas på igen från sin egen rad.</string>
+    <string name="help_mag_primary">Lägger ner det anslutna klippet i berättelsen där det ligger, över det som finns där. Ljudet från klippen det täcker blir kvar.</string>
+    <string name="help_mag_disconnect">Kopplar loss eller på klippet. Losskopplat följer det inte längre berättelseklippet det hänger på.</string>
+    <string name="help_mag_point">Flyttar klippets anslutningspunkt till spelhuvudet: bildrutan där det hänger på berättelseklippet under.</string>
+    <string name="help_gap_delete">Stänger mellanrummet: det som följer flyttas bakåt, och klippen som är anslutna följer med.</string>
+    <!-- dock: several clips -->
+    <string name="help_multi_power">Slår av eller på de markerade klippen. Avslagna klipp ligger kvar men varken syns eller hörs.</string>
+    <string name="help_multi_label">Ger alla markerade klipp samma färgetikett.</string>
+    <string name="help_sync_audio">Ställer upp de markerade klippen efter deras ljud – till exempel en kamera och en separat inspelare. Den lägsta videon ligger kvar.</string>
+    <!-- media, sounds and speech -->
+    <string name="help_media_tab_1">Redigera med text: en fil transkriberas en gång, sedan markerar du meningarna du vill ha och de hamnar på tidslinjen vid spelhuvudet.</string>
+    <string name="help_sfx_tab_0">Paket med ljudeffekter, alla fria att använda i vilken film som helst utan namnangivelse. Dina egna ljudfiler importeras i Media.</string>
+    <string name="help_sfx_tab_1">Skriv vad rösten ska säga, så läses det upp som ett ljudklipp.</string>
+    <string name="help_speech_lang">Språket som talas i klippen. Svenska och engelska har egna talmodeller; med automatiskt val avgör modellen själv.</string>
+    <!-- export -->
+    <string name="help_exp_preset">Färdiga exportinställningar: Bäst kompatibilitet spelas överallt, Mindre fil sparar plats och Hög kvalitet behåller mest. Anpassat är dina egna val i flikarna.</string>
+    <string name="help_exp_res">Den exporterade videons storlek. Projektets behåller tidslinjens storlek; en större storlek skalas upp och får inga nya detaljer.</string>
+    <string name="help_exp_fps">Bildrutor per sekund i filen: projektets eller lägre, aldrig högre – inga bildrutor hittas på.</string>
+    <string name="help_exp_codec">Videokodeken, bland dem telefonen kan koda: H.264 spelas nästan överallt, HEVC och AV1 ger mindre filer. HDR och HLG kräver HEVC.</string>
+    <string name="help_exp_bits">8 eller 10 bitar per färg. 10 bitar ger mjukare övergångar och tål mer färgsättning; Auto väljer 10 bitar när något klipp är det.</string>
+    <string name="help_exp_q">Hur många megabit per sekund videon får: högre ger bättre kvalitet och större fil. Auto använder standarden för formatet.</string>
+    <string name="help_exp_bitrate">Din egen datahastighet i megabit per sekund: högre ger bättre kvalitet och större fil.</string>
+    <string name="help_exp_key">Hur ofta filen lagrar en hel bild (en nyckelbild). Tätare gör filen lättare att klippa i, men större.</string>
+    <string name="help_exp_akbps">AAC-ljudets datahastighet: 96 kbit/s räcker för tal, 192 eller mer passar musik.</string>
+    <string name="help_exp_sr">Det exporterade ljudets samplingsfrekvens: Projektets behåller projektets, eller välj 44,1 eller 48 kHz.</string>
+    <!-- project settings and proxies -->
+    <string name="help_fmt">Filmens storlek och form: ett förval, Som första klippet (dess upplösning och bildfrekvens), ett bioformat eller valfri bredd × höjd.</string>
+    <string name="help_fps">Projektets bildrutor per sekund. Välj samma som materialet; klipp med högre bildfrekvens kan då spelas som slow motion.</string>
+    <string name="help_sr">Samplingsfrekvensen som projektets ljud mixas i: 48 kHz är standard för video, 44,1 kHz passar musik.</string>
+    <string name="help_proxy_size">Upplösningen på de lättare proxyfilerna som görs för 4K, hög bildfrekvens och HDR. Uppspelningen använder dem; exporten använder alltid originalen.</string>
+    <string name="help_proxy_quality">Proxyfilernas datahastighet: högre ser bättre ut medan du redigerar men tar mer plats.</string>
+    <string name="help_proxy_bits">Proxyfilernas bitdjup: Auto gör 10-bitars proxy av 10-bitars- eller HDR-original; 8 bitar H.264 spelas lättast.</string>
+    <!-- settings -->
+    <string name="help_base">Appens bakgrund: Mörk, Svart eller Grafit. Svart sparar batteri på OLED-skärmar.</string>
+    <string name="help_set_ui_scale">Gör hela gränssnittet mindre så att mer får plats på skärmen: Normal, Kompakt eller Liten.</string>
+    <string name="help_set_title_sec">Hur lång en ny titel är när den läggs till. Eftertexter får dubbelt.</string>
+    <string name="help_set_cap_sec">Hur lång en ny undertextrad är när du skriver den själv.</string>
+    <string name="help_set_wave_detail">Hur detaljerat ljudets vågformer ritas på tidslinjen: Normal är lugnast, Max ritar ett värde per pixel.</string>
+    <string name="help_set_preview_short">Storleken som uppspelningen räknas i innan noder, film och look. Lägre spelar tunga grades och 4K jämnt; exporten använder alltid full upplösning.</string>
+    <string name="help_set_render_full">Storleken på tidslinjens förrenderade delar: som förhandsvisningen, eller tidslinjens fulla upplösning – skarpare när du zoomar in, men långsammare att rendera och större filer.</string>
+    <string name="help_set_tone_map">Hur HDR-klipp görs om till SDR: OpenGL behåller 10 bitar i flyttal; Telefonens avkodare använder telefonens egen tonmappning (Android 13+).</string>
+    <!-- raw development -->
+    <string name="help_craw_log">Log-kurvan och färgrymden som CRAW-filen framkallas till; färgsätt klippet som den loggen.</string>
+    <string name="help_craw_ei">Hur ljust råfilen framkallas: högre EI ger en ljusare bild. Auto väljer åt dig.</string>
+    <string name="help_craw_quality">Den framkallade filens datahastighet: Hög är ungefär 1,6 gånger Standard – mer detaljer, större filer.</string>
+    <string name="help_mcraw_out">Log-kurvan och färgrymden som MotionCam-råfiler framkallas till vid import.</string>
+    <string name="help_raw_out">Log-kurvan och färgrymden som det här råklippet framkallas till. En ny framkallning ersätter klippets fil.</string>
     <string name="guide_title">Färgsättning för nybörjare</string>
     <string name="guide_cat">Från log-material till färdig bild, steg för steg</string>
     <string name="guide_tab_steps">Steg</string>
