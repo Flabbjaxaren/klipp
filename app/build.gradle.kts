@@ -199,6 +199,28 @@ abstract class LicenseAssets : DefaultTask() {
 val licenseAssets = tasks.register<LicenseAssets>("licenseAssets") { licenses.set(rootProject.layout.projectDirectory.dir("LICENSES")) }
 
 /**
+ * The native libraries built outside Gradle (app/src/main/jniLibs is not in the repository): the engine bridge (cargo
+ * ndk in rust/) and the ProRes import (tools/ffmpeg/build.sh). A release without one of them still builds, installs and
+ * runs, and fails only when the feature is used – 0.22.1 and 0.23.0-alpha.4/alpha.5 went out without the ProRes import.
+ * So a release build stops here instead.
+ */
+abstract class CheckNativeLibs : DefaultTask() {
+    @get:Input abstract val names: ListProperty<String>
+    @get:Internal abstract val dir: DirectoryProperty
+    @TaskAction fun check() {
+        val missing = names.get().filter { !dir.file(it).get().asFile.isFile }
+        if (missing.isNotEmpty()) throw GradleException(
+            "Missing from app/src/main/jniLibs/arm64-v8a: ${missing.joinToString()} – build them first " +
+                "(libklipp_bridge.so: cargo ndk in rust/, see README; libklipp_prores.so: tools/ffmpeg/build.sh)")
+    }
+}
+val checkNativeLibs = tasks.register<CheckNativeLibs>("checkNativeLibs") {
+    names.set(listOf("libklipp_bridge.so", "libklipp_prores.so"))
+    dir.set(layout.projectDirectory.dir("src/main/jniLibs/arm64-v8a"))
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkNativeLibs) }
+
+/**
  * MediaPipe Tasks sends usage statistics (the app's id and version, the task, its running times) to Google through the
  * Firebase transport libraries, from TasksStatsLoggerFactory.create. Klipp sends nothing: that call is rewritten in the
  * bytecode to MediaPipe's own TasksStatsDummyLogger.create (same arguments; every method a no-op), and the transport
