@@ -681,6 +681,7 @@ private fun NodeTools(
     val logHint = se.gendut.klipp.engine.CameraLog.of(current.uri)
     // previews for the LUT browser – the frame at the playhead (small), graded with each LUT in this node
     val lutPreview = rememberLutPreview(state, gs, current, node.id, editor == 3)
+    val (filmPreview, filmDetail) = rememberFilmPreviews(state, gs, current, node.id, editor == 6)
     // the window can be dragged in the image when the window tab is open; key/dropper apply only to the selected clip and node
     androidx.compose.runtime.DisposableEffect(current.id, node.id, editor) {
         gs.windowEdit = if (editor == 5) current.id to node.id else null
@@ -746,7 +747,14 @@ private fun NodeTools(
                     })
                     3 -> NodeLutEditor(node, onLive = ::live, onCommit = ::commit, onImport = onImportLut, preview = lutPreview, logHint = logHint,
                         drtIgnored = ClipGrade.drtIgnored(gs.of(current.id), node.id))
-                    6 -> FilmEditor(node, onCommit = ::commit, onLive = { gs.previewNode(current.id, it) }, logHint = logHint)
+                    6 -> FilmEditor(node, onCommit = ::commit, onLive = { gs.previewNode(current.id, it) }, logHint = logHint,
+                        preview = filmPreview, detail = filmDetail,
+                        // a held card: as a dragged control – the still on the picture is the grade with that film (the
+                        // project's matte stays over it: LivePreview draws it too)
+                        onHold = { held ->
+                            if (held != null) { gs.liveNode(current.id, held); gs.previewNode(current.id, held) }
+                            else { gs.liveNode(current.id, node); gs.previewNode(current.id, node); scope.launch { gs.endLive() } }
+                        })
                     4 -> QualifierEditor(current.id, node, gs, onLive = ::live, onCommit = ::commit, onPick = {
                         if (gs.pick != null) { gs.pick = null; return@QualifierEditor }
                         val clip = current
@@ -818,6 +826,69 @@ internal fun rememberLutPreview(state: EditorState, gs: GradeState, current: Col
             }
         }
         p
+    }
+}
+
+/**
+ * Previews for the film browser's cards: the same small frame as the LUT browser's through each film (or paper) in node
+ * [nodeId]; [detail] the brightest third of a bigger frame (640 px), where the format's halation and the diffusion
+ * filters show. A film is baked first (about 36,000 points through spektrafilm's chain), two at a time, kept in
+ * [FilmPreviewCache] while the frame and the rest of the grade stay the same.
+ */
+@Composable
+internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: ColorClip, nodeId: Int, active: Boolean): Pair<FilmPreview?, FilmPreview?> {
+    val ctx = LocalContext.current
+    val tick = remember(current) { derivedStateOf { (current.srcAt(state.playhead) * 2).roundToInt() } }.value
+    val frames by produceState<Pair<Bitmap, Pair<Bitmap, android.graphics.Rect>>?>(null, current.uri, tick, active, state.playing) {
+        if (!active || state.playing) return@produceState
+        val uri = current.uri ?: return@produceState
+        val f = Frames.load(ctx, uri, current.srcAt(state.playhead), exact = false) ?: return@produceState
+        value = withContext(Dispatchers.Default) {
+            val b = f.asAndroidBitmap()
+            val small = Bitmap.createScaledBitmap(b, 192, (192f * b.height / b.width).roundToInt().coerceAtLeast(1), true)
+            val w = 640; val h = (640f * b.height / b.width).roundToInt().coerceAtLeast(9)
+            val big = Bitmap.createScaledBitmap(b, w, h, true)
+            // the brightest third (its squared luminance summed): where a filter's glow and the halation show
+            val cw = w / 3; val ch = (cw * 9 / 16).coerceAtMost(h)
+            val px = IntArray(w * h).also { big.getPixels(it, 0, w, 0, 0, w, h) }
+            var best = -1.0; var bx = 0; var by = 0
+            for (y in 0..(h - ch) step 8) for (x in 0..(w - cw) step 8) {
+                var sum = 0.0
+                for (yy in y until y + ch step 6) for (xx in x until x + cw step 6) {
+                    val c = px[yy * w + xx]
+                    val l = 0.2126 * ((c shr 16) and 255) + 0.7152 * ((c shr 8) and 255) + 0.0722 * (c and 255)
+                    sum += l * l
+                }
+                if (sum > best) { best = sum; bx = x; by = y }
+            }
+            small to (big to android.graphics.Rect(bx, by, bx + cw, by + ch))
+        }
+    }
+    val base = gs.of(current.id).let { g -> g.copy(nodes = g.nodes.map { if (it.id == nodeId) it.copy(film = null) else it }) }
+    return remember(frames, base, nodeId) {
+        val (small, bigRect) = frames ?: return@remember null to null
+        val (big, rect) = bigRect
+        val sec = current.srcAt(state.playhead)
+        val where = "${current.uri}|$tick"
+        val gate = kotlinx.coroutines.sync.Semaphore(2)
+        fun make(frame: Bitmap, crop: android.graphics.Rect?): FilmPreview = { film ->
+            val key = FilmPreviewCache.Key(where, base, nodeId, film, crop != null)
+            FilmPreviewCache.get(key) ?: gate.withPermit {
+                FilmPreviewCache.get(key) ?: withContext(Dispatchers.Default) {
+                    val g = base.copy(nodes = base.nodes.map { if (it.id == nodeId) it.copy(film = film) else it })
+                    // (the browser goes through every film: its setups aren't kept, see FilmFx.noCache)
+                    se.gendut.klipp.engine.FilmFx.noCache.set(true)
+                    val out = try { runCatching { g.at(sec).applyTo(frame) }.getOrNull() } finally { se.gendut.klipp.engine.FilmFx.noCache.set(false) }
+                    out?.let { o ->
+                        if (crop == null) o.asImageBitmap() else {
+                            val r = android.graphics.Rect(crop.left * o.width / frame.width, crop.top * o.height / frame.height, crop.right * o.width / frame.width, crop.bottom * o.height / frame.height)
+                            Bitmap.createBitmap(o, r.left, r.top, r.width().coerceAtLeast(1), r.height().coerceAtLeast(1)).asImageBitmap()
+                        }
+                    }?.also { FilmPreviewCache.put(key, it) }
+                }
+            }
+        }
+        make(small, null) to make(big, rect)
     }
 }
 

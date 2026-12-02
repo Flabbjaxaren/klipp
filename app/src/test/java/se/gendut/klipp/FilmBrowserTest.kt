@@ -1,0 +1,29 @@
+package se.gendut.klipp
+
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import se.gendut.klipp.engine.Film
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "sv-w411dp-h891dp-xxhdpi")
+class FilmBrowserTest {
+    @get:Rule val rule = createComposeRule()
+
+    @Test fun aTapPicksACardAndAHoldShowsItUntilReleased() {
+        val items = listOf("a", "b").map { FilmCardItem(it, it.uppercase(), null, Film(film = it), null) }
+        val log = mutableListOf<String>()
+        rule.setContent { KlippTheme { FilmBrowser(items, "a", null, { log += "pick ${it.key}" }, { f -> log += "hold ${f?.film}" }, "film:stock") } }
+        rule.onNodeWithTag("film:stock:b").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("film:stock:b").performTouchInput { longClick() }; rule.waitForIdle()
+        assertEquals(listOf("pick b", "hold b", "hold null"), log)
+    }
+}
