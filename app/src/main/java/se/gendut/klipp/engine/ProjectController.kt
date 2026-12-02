@@ -3006,9 +3006,28 @@ class ProjectController(
         refresh()
     }
 
+    /**
+     * The whole motion back to the start: position at the frame's center, scale 100 %, no rotation, opacity 100 % – and
+     * their keyframes gone (a value set on an animated property only changed the keyframe at the playhead, so Reset
+     * seemed to do nothing on a clip with a zoom preset). One undo step.
+     */
     override fun resetMotion(id: Long) {
-        val q = snapshot.sequence ?: return
-        setProps(id, q.width / 2f, q.height / 2f, 100f, 0f, 100f)
+        scope.launch { editLock.withLock {
+            val c = find(id)?.first ?: return@launch
+            val q = snapshot.sequence ?: return@launch
+            group(Str.t(R.string.properties_reset)) {
+                for (key in listOf(KfKeys.POSITION, KfKeys.SCALE, KfKeys.ROTATION, KfKeys.OPACITY)) {
+                    if (!c.kf.containsKey(key)) continue
+                    val (eff, param) = KfKeys.engine(key)
+                    engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", id).put("effect", eff).put("param", param)).onFailure { onMessage(friendly(it.message)) }
+                }
+                setParam(id, "motion", "position", JSONArray().put(q.width / 2.0).put(q.height / 2.0))
+                setParam(id, "motion", "scale", 100.0)
+                setParam(id, "motion", "rotation", 0.0)
+                setParam(id, "opacity", "opacity", 100.0)
+            }
+            refresh()
+        } }
     }
 
     override fun deleteKeyframe(id: Long, key: String, mt: Long) {
