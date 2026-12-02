@@ -82,6 +82,7 @@ class FakeProps : PropsBackend {
     override fun moveKeyframe(id: Long, key: String, mt: Long, to: Float) { log += "move $key $mt -> $to" }
     override fun setInterpolation(id: Long, key: String, mt: Long, interp: String) { log += "interp $key $mt $interp" }
     override fun setEase(id: Long, key: String, mt: Long, ease: String) { log += "ease $key $mt $ease" }
+    override fun deleteKeyframe(id: Long, key: String, mt: Long) { log += "delkf $key $mt" }
     override fun setInfluence(id: Long, key: String, mt: Long, inInf: Double?, outInf: Double?, interp: String?) {
         log += "infl $key $mt $inInf $outInf" + (interp?.let { " $it" } ?: "")
     }
@@ -415,6 +416,12 @@ class PropertiesUiTest {
         rule.waitForIdle()
         assertEquals("ease scale 400 easy", fake.log.last())
         rule.onNodeWithTag("kfmenu:scale").assertDoesNotExist()
+        // the same menu removes the keyframe
+        rule.onNodeWithTag("lane:scale").performTouchInput { longClick(Offset(width * 4f / 8f, height / 2f)) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("kfdelete").performClick()
+        rule.waitForIdle()
+        assertEquals("delkf scale 400", fake.log.last())
         // tap the lane = move the playhead there
         rule.onNodeWithTag("lane:scale").performTouchInput { click(Offset(width * 7f / 8f, height / 2f)) }
         assertEquals(7f, st.playhead, 0.1f)

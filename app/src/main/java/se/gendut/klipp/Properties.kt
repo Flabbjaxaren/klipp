@@ -283,6 +283,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             onEase = { k, ease -> backend.setEase(p.id, key, k.mt, ease) },
             onInfluence = { k, i, o, interp -> backend.setInfluence(p.id, key, k.mt, i, o, interp) },
             onValue = { k, v -> backend.setKeyframeValue(p.id, key, k.mt, v) },
+            onDelete = { k -> backend.deleteKeyframe(p.id, key, k.mt) },
             format = when (key) {
                 "level" -> { v -> "%+.1f dB".format(v).replace('-', '−') }
                 "scale", "opacity" -> { v -> fmtNum(v, " %") }
@@ -616,6 +617,7 @@ private fun boxAnim(
             }
         },
         view = view,
+        onDelete = { k -> box.keys.firstOrNull { Math.round(it.t * 1e6) == k.mt }?.let { mk -> put(box.copy(keys = box.keys - mk)) } },
     )
 }
 

@@ -116,6 +116,8 @@ class AnimUi(
     val onValue: ((UiKf, List<Double>) -> Unit)? = null,
     /** The value as shown next to the slider (while dragging a point in the graph). */
     val format: (Float) -> String = { "%.1f".format(it) },
+    /** Removes a keyframe (from its long-press menu). Null = no such item. */
+    val onDelete: ((UiKf) -> Unit)? = null,
 ) {
     val animated get() = keys.isNotEmpty()
     /** The clip fraction of timeline time [t]. */
@@ -138,7 +140,13 @@ private fun EaseMenu(k: UiKf, anim: AnimUi, onDismiss: () -> Unit, onPick: (Stri
         modifier = Modifier.testTag("kfmenu:${anim.key}")) {
         Text(stringResource(R.string.keyframeui_interp_title), color = K.OnSurfaceVar, fontSize = 12.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-        for ((ease, label) in listOf(
+        // (a lane without eases – a mask's or a crop's: its interpolation steps on, as a long press did before)
+        if (anim.onEase == null) androidx.compose.material3.DropdownMenuItem(
+            text = { Text(stringResource(R.string.keyframeui_next_interp), color = K.OnSurface, fontSize = 14.sp) },
+            onClick = { onDismiss(); anim.onInterp(k) },
+            modifier = Modifier.testTag("kfnextinterp"),
+        )
+        if (anim.onEase != null) for ((ease, label) in listOf(
             se.gendut.klipp.engine.KfEase.LINEAR to R.string.keyframeui_linear,
             se.gendut.klipp.engine.KfEase.EASY to R.string.keyframeui_easy_ease,
             se.gendut.klipp.engine.KfEase.IN to R.string.keyframeui_ease_in,
@@ -150,6 +158,15 @@ private fun EaseMenu(k: UiKf, anim: AnimUi, onDismiss: () -> Unit, onPick: (Stri
                 leadingIcon = { EaseIcon(ease, ease == cur) },
                 onClick = { onPick(ease) },
                 modifier = Modifier.testTag("kfease:$ease"),
+            )
+        }
+        anim.onDelete?.let { del ->
+            androidx.compose.material3.HorizontalDivider(color = K.OutlineVar)
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text(stringResource(R.string.keyframeui_remove_keyframe), color = K.Error, fontSize = 14.sp) },
+                leadingIcon = { Icon(Ic.Delete, null, tint = K.Error, modifier = Modifier.size(20.dp)) },
+                onClick = { onDismiss(); del(k) },
+                modifier = Modifier.testTag("kfdelete"),
             )
         }
         if (anim.onValue != null) {
@@ -219,7 +236,7 @@ fun Stopwatch(anim: AnimUi) {
 
 /**
  * The keyframe lane under an animated slider: the clip's length, keyframes as diamonds (smooth = round,
- * hold = square), the playhead. Tap = jump there, drag a keyframe = move it, long-press = change interpolation.
+ * hold = square), the playhead. Tap = jump there, drag a keyframe = move it, long-press = its menu (interpolation, remove).
  * ◀ ▶ jump between keyframes, ◆ adds or removes the keyframe at the playhead.
  */
 /** The lanes, graphs and zoom bar start this far in: room for the graph button. */
@@ -288,7 +305,7 @@ fun KeyframeLane(anim: AnimUi) {
                                 } else awaitPointerEvent()
                                 if (ev == null) {
                                     haptics.confirm(); cancelled = true
-                                    if (a.onEase != null) menu = hit!! to xOf(hit.t) else a.onInterp(hit!!)
+                                    if (a.onEase != null || a.onDelete != null) menu = hit!! to xOf(hit.t) else a.onInterp(hit!!)
                                     while (awaitPointerEvent().changes.any { it.pressed }) { }
                                     break
                                 }

@@ -44,4 +44,5 @@
     <string name="keyframeui_hide_graph">Hide graph</string>
     <string name="keyframeui_graph_hint">Drag a point = value · drag a handle = softer/sharper</string>
     <string name="keyframeui_influence">Influence %1$d %%</string>
+    <string name="keyframeui_next_interp">Next interpolation (linear, smooth, hold)</string>
 </resources>

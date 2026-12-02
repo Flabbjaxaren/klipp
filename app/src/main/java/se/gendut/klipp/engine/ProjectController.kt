@@ -3011,6 +3011,15 @@ class ProjectController(
         setProps(id, q.width / 2f, q.height / 2f, 100f, 0f, 100f)
     }
 
+    override fun deleteKeyframe(id: Long, key: String, mt: Long) {
+        scope.launch { editLock.withLock {
+            val (eff, param) = KfKeys.engine(key)
+            engine.tryExec("effects.deleteKeyframe", JSONObject().put("clip", id).put("effect", eff).put("param", param).put("mediaTime", mt))
+                .onFailure { onMessage(friendly(it.message)) }
+            refresh()
+        } }
+    }
+
     override fun setTransition(id: Long, edgeIn: Boolean, seconds: Float?) {
         scope.launch { editLock.withLock {
             val (_, t, audio) = find(id) ?: return@launch

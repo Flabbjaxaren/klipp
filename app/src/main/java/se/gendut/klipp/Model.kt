@@ -345,6 +345,8 @@ interface PropsBackend {
     /** A ready-made movement on clip [id] as Scale keyframes: [zoomIn] true = a slow push in over the whole clip, false = out. */
     fun applyZoomPreset(id: Long, zoomIn: Boolean) {}
     fun moveKeyframe(id: Long, key: String, mt: Long, to: Float) {}
+    /** Removes the keyframe [mt] (its media time) of property [key]. */
+    fun deleteKeyframe(id: Long, key: String, mt: Long) {}
     fun setInterpolation(id: Long, key: String, mt: Long, interp: String) {}
     /**
      * The keyframe's ease (see KfEase): linear, easy ease (both sides, 33 % influence), ease in, ease out or hold.
