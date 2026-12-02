@@ -173,20 +173,43 @@ h3 { font: 650 21px/1.25 var(--sans); font-stretch: 88%; margin: 0 0 6px; letter
 .facts { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--text-3); font-size: 15px; margin: 0; padding: 0; list-style: none; }
 .facts li { display: inline-flex; align-items: center; gap: 8px; }
 .facts li::before { content: ""; width: 6px; height: 6px; border-radius: 3px; background: var(--line); }
-.hero-phone { justify-self: center; }
+.hero-phone { justify-self: center; width: min(100%, 360px); }   /* the phone sizes by its width, not its content */
 @media (max-width: 880px) {
   .hero-grid { grid-template-columns: 1fr; }
   .hero-phone { max-width: 320px; }
 }
 
-/* a phone: the screenshot in a dark rounded body */
+/* a phone: the screenshot on a 20:9 screen in a thin metal body – every size is a share of the phone's
+   width (cqw), so the corners, bezel, status bar and camera keep a real phone's proportions at any size */
 .phone {
   position: relative; width: 100%; max-width: 360px;
-  padding: 10px; border-radius: 46px;
-  background: linear-gradient(160deg, #2a2b30, #141518 40%, #1d1e22);
-  box-shadow: 0 0 0 1px #34353b, 0 40px 80px -30px rgba(0,0,0,.8), 0 0 120px -40px rgba(213,241,94,.18);
+  container-type: inline-size;
+  /* 13 % of the width, as a share of the height (the phone is 2.124 widths tall) */
+  border-radius: 13% / 6.12%;
+  background: linear-gradient(160deg, #3a3b41, #1a1b1f 30%, #141518 70%, #2a2b30);
+  box-shadow: 0 0 0 1px #3d3e45, 0 40px 80px -30px rgba(0,0,0,.8), 0 0 120px -40px rgba(213,241,94,.18);
 }
-.phone img { width: 100%; height: auto; border-radius: 36px; background: var(--bg); aspect-ratio: 720 / 1487; }
+.phone img {
+  display: block; box-sizing: content-box;
+  width: calc(100cqw - 5.2cqw); height: auto; aspect-ratio: 720 / 1487;
+  margin: 2.6cqw;
+  padding: 7cqw 0 4.4cqw;            /* status bar above the app, gesture bar below */
+  border-radius: 10.4cqw;
+  background: #0f1112;               /* the app's own top colour */
+}
+/* the punch-hole camera in the status bar */
+.phone::before {
+  content: ""; position: absolute; left: 50%; top: calc(2.6cqw + 3.5cqw);
+  width: 3.2cqw; height: 3.2cqw; transform: translate(-50%, -50%); border-radius: 50%;
+  background: radial-gradient(circle at 38% 36%, #3a4150 0, #0b0c10 45%, #020203 70%);
+  box-shadow: 0 0 0 .45cqw #060708;
+}
+/* the gesture bar */
+.phone::after {
+  content: ""; position: absolute; left: 50%; bottom: calc(2.6cqw + 1.6cqw);
+  width: 30cqw; height: 1.1cqw; transform: translateX(-50%); border-radius: 1cqw;
+  background: rgba(237, 237, 240, .6);
+}
 
 /* ---------- the timeline band (the app icon's idea at full size: clips, their sound, the playhead) ---------- */
 .timeline {
