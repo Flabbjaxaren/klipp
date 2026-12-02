@@ -2720,6 +2720,33 @@ class ProjectController(
         } }
     }
 
+    /**
+     * Zoom in / Zoom out: Scale from the clip's own (its first keyframe, else its fixed value – so a preset applied again
+     * doesn't add up) to 115 % of it over the whole clip, linear – a steady push; out is the same backwards. Ordinary
+     * keyframes, one undo step.
+     */
+    override fun applyZoomPreset(id: Long, zoomIn: Boolean) {
+        scope.launch { editLock.withLock {
+            val (c, _, _) = find(id) ?: return@launch
+            if (c.text != null) return@launch
+            val (eff, param) = KfKeys.engine(KfKeys.SCALE)
+            val s0 = c.kf[KfKeys.SCALE]?.firstOrNull()?.v?.firstOrNull() ?: c.scale
+            val (a, b) = if (zoomIn) s0 to s0 * 1.15 else s0 * 1.15 to s0
+            group(Str.t(if (zoomIn) R.string.properties_preset_zoom_in else R.string.properties_preset_zoom_out)) {
+                // the clip's own scale animation goes; then a keyframe at its start and one on its last frame
+                if (c.kf.containsKey(KfKeys.SCALE)) engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", id).put("effect", eff).put("param", param))
+                engine.tryExec("effects.setParam", JSONObject().put("clip", id).put("effect", eff).put("param", param).put("value", s0))
+                for ((t, v) in listOf(c.start to a, clampIn(c, c.end) to b))
+                    engine.tryExec("effects.setParam", JSONObject().put("clip", id).put("effect", eff).put("param", param)
+                        .put("value", v).put("keyframe", true).put("time", frameTicks(clampIn(c, t)))).onFailure { onMessage(friendly(it.message)) }
+                val now = engine.snapshot().sequence?.let { q -> (q.video + q.audio).flatMap { it.clips }.firstOrNull { it.id == id } }
+                for (k in now?.kf?.get(KfKeys.SCALE).orEmpty()) engine.tryExec("effects.setInterpolation", JSONObject().put("clip", id).put("effect", eff)
+                    .put("param", param).put("mediaTime", k.mt).put("interpolation", "linear"))
+            }
+            refresh()
+        } }
+    }
+
     override fun moveKeyframe(id: Long, key: String, mt: Long, to: Float) {
         scope.launch { editLock.withLock {
             val (c, _, _) = find(id) ?: return@launch

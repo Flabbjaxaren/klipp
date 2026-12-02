@@ -166,4 +166,8 @@
     <string name="followperson_none">personen gick inte att följa</string>
     <string name="followperson_failed">Kunde inte följa personen: %1$s</string>
     <string name="followperson_note">Klippet zoomas så att det fyller bilden och panoreras så att personen hålls kvar i den. Ramarna är bara en hjälp här – de finns inte i filmen.</string>
+    <string name="properties_presets">Rörelse</string>
+    <string name="properties_preset_zoom_in">Zooma in</string>
+    <string name="properties_preset_zoom_out">Zooma ut</string>
+    <string name="properties_presets_hint">En långsam zoom över hela klippet, som nyckelbildrutor för Skala som du kan ändra</string>
 </resources>

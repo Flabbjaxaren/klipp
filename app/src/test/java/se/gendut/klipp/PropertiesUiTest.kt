@@ -78,6 +78,7 @@ class FakeProps : PropsBackend {
     override fun addCaption(at: Float, text: String?, track: Long?, seconds: Float?, onAdded: (Long) -> Unit) { log += "addcaption @$at ${text ?: "-"} ${track ?: "-"}" + (seconds?.let { " %.2fs".format(java.util.Locale.ROOT, it) } ?: ""); beforeAdded?.invoke(); onAdded(nextCaption) }
     override fun toggleAnimation(id: Long, key: String, at: Float) { log += "anim $key @$at" }
     override fun toggleKeyframe(id: Long, key: String, at: Float) { log += "kf $key @$at" }
+    override fun applyZoomPreset(id: Long, zoomIn: Boolean) { log += "zoom ${if (zoomIn) "in" else "out"}" }
     override fun moveKeyframe(id: Long, key: String, mt: Long, to: Float) { log += "move $key $mt -> $to" }
     override fun setInterpolation(id: Long, key: String, mt: Long, interp: String) { log += "interp $key $mt $interp" }
     override fun setEase(id: Long, key: String, mt: Long, ease: String) { log += "ease $key $mt $ease" }
@@ -503,5 +504,16 @@ class PropertiesUiTest {
         assertTrue(inn, inn.startsWith("infl scale 400 ") && inn.endsWith(" null EaseIn"))
         // the hold keyframe at 6 s has no outgoing handle (a step has no curve) – nothing beyond it to drag
         assertEquals(2, fake.log.count { it.startsWith("infl") })
+    }
+
+    @Test
+    fun zoomPresetsSitUnderThePositionAndAskForOneMove() {
+        val fake = FakeProps()
+        val st = state(fake)
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { st.inspecting = false } } } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("preset:zoomIn").performScrollTo().performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("preset:zoomOut").performScrollTo().performClick(); rule.waitForIdle()
+        assertEquals(listOf("zoom in", "zoom out"), fake.log.filter { it.startsWith("zoom") })
     }
 }

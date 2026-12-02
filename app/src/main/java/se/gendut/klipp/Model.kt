@@ -342,6 +342,8 @@ interface PropsBackend {
     fun toggleAnimation(id: Long, key: String, at: Float) {}
     /** Add a keyframe at [at] with the current value, or remove the keyframe already there. */
     fun toggleKeyframe(id: Long, key: String, at: Float) {}
+    /** A ready-made movement on clip [id] as Scale keyframes: [zoomIn] true = a slow push in over the whole clip, false = out. */
+    fun applyZoomPreset(id: Long, zoomIn: Boolean) {}
     fun moveKeyframe(id: Long, key: String, mt: Long, to: Float) {}
     fun setInterpolation(id: Long, key: String, mt: Long, interp: String) {}
     /**

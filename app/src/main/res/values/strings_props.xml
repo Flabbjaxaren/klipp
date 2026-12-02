@@ -166,4 +166,8 @@
     <string name="followperson_none">the person couldn\'t be followed</string>
     <string name="followperson_failed">Couldn\'t follow the person: %1$s</string>
     <string name="followperson_note">The clip is zoomed to fill the frame and panned to keep the person in it. The frames are only a guide here – they are not in the film.</string>
+    <string name="properties_presets">Movement</string>
+    <string name="properties_preset_zoom_in">Zoom in</string>
+    <string name="properties_preset_zoom_out">Zoom out</string>
+    <string name="properties_presets_hint">A slow zoom over the whole clip, as Scale keyframes you can still change</string>
 </resources>

@@ -382,6 +382,15 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
                 }
             }
         }
+        // ready-made movement: Scale keyframes over the whole clip (they can still be changed)
+        @Composable fun presets() = PanelCard(Modifier.padding(top = 10.dp), title = stringResource(R.string.properties_presets)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((zoomIn, label) in listOf(true to R.string.properties_preset_zoom_in, false to R.string.properties_preset_zoom_out))
+                    SpringChip(stringResource(label), false, { haptics.confirm(); backend.applyZoomPreset(p.id, zoomIn) }, Modifier.weight(1f).testTag("preset:${if (zoomIn) "zoomIn" else "zoomOut"}"))
+            }
+            Text(stringResource(R.string.properties_presets_hint), color = K.OnSurfaceVar, fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        }
         @Composable fun fade() = PanelCard(Modifier.padding(top = 10.dp), title = stringResource(R.string.properties_fade)) {
             FadeRow(stringResource(R.string.properties_fade_in), "In", p.fadeIn) { haptics.confirm(); backend.setTransition(p.id, true, it) }
             FadeRow(stringResource(R.string.properties_fade_out), "Ut", p.fadeOut) { haptics.confirm(); backend.setTransition(p.id, false, it) }
@@ -414,7 +423,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
                 if (current == 3 && !simple) fade()
             }
             else -> when (val t = tabs[current].tag) {
-                "propTab:motion" -> motion()
+                "propTab:motion" -> { motion(); if (!p.isTitle) presets() }
                 "propTab:crop" -> gsNow?.let { CropSection(it, p, state, backend) }
                 "propTab:fade" -> fade()
                 // stabilization and motion blur used to be on the color page; one card here holds both
