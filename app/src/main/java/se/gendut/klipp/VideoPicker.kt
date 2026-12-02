@@ -71,6 +71,8 @@ object VideoLibrary {
         /** Newest first: when it was taken (ms), else when the file changed. */
         val time: Long, val folder: String,
         val kind: Kind = Kind.VIDEO,
+        /** The file's size (bytes; 0 = unknown), for sorting. */
+        val bytes: Long = 0,
     )
 
     /** The read permission(s) to ask for: the kind's (Android 13+, with "select some" on 14+), or storage before that. */
@@ -107,7 +109,7 @@ object VideoLibrary {
             MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
             if (kind == Kind.IMAGES) MediaStore.MediaColumns._ID else MediaStore.MediaColumns.DURATION,
             MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.DATE_TAKEN,
-            MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+            MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
         )
         runCatching {
             c.contentResolver.query(table, cols, null, null, null)?.use { k ->
@@ -119,12 +121,49 @@ object VideoLibrary {
                     out += Video(
                         android.content.ContentUris.withAppendedId(table, k.getLong(0)),
                         name, if (kind == Kind.IMAGES) 0L else k.getLong(2), k.getInt(3), k.getInt(4),
-                        if (taken > 0) taken else k.getLong(6) * 1000, k.getString(7) ?: "", kind,
+                        if (taken > 0) taken else k.getLong(6) * 1000, k.getString(7) ?: "", kind, k.getLong(8),
                     )
                 }
             }
         }
         return out.sortedByDescending { it.time }
+    }
+}
+
+/** How the picker's cards are sorted, kept between visits. */
+enum class PickSort(@androidx.annotation.StringRes val label: Int) {
+    NEWEST(R.string.videopicker_sort_newest), OLDEST(R.string.videopicker_sort_oldest), NAME(R.string.videopicker_sort_name),
+    LONGEST(R.string.videopicker_sort_longest), LARGEST(R.string.videopicker_sort_largest);
+
+    fun apply(l: List<VideoLibrary.Video>): List<VideoLibrary.Video> = when (this) {
+        NEWEST -> l.sortedByDescending { it.time }
+        OLDEST -> l.sortedBy { it.time }
+        NAME -> l.sortedBy { it.name.lowercase() }
+        LONGEST -> l.sortedByDescending { it.durationMs }
+        LARGEST -> l.sortedByDescending { it.bytes }
+    }
+
+    companion object {
+        private fun p(c: Context) = c.getSharedPreferences("klipp", Context.MODE_PRIVATE)
+        fun load(c: Context) = runCatching { valueOf(p(c).getString("pickSort", null) ?: "") }.getOrDefault(NEWEST)
+        fun save(c: Context, s: PickSort) { p(c).edit().putString("pickSort", s.name).apply() }
+    }
+}
+
+@Composable
+private fun PickSortButton(sort: PickSort, onChange: (PickSort) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        PillButton(stringResource(sort.label), { open = true }, icon = Ic.ChevronDown, filled = false, modifier = Modifier.padding(end = 6.dp).testTag("videoPicker:sort"))
+        androidx.compose.material3.DropdownMenu(open, { open = false }, containerColor = K.SurfaceHighest) {
+            PickSort.entries.forEach { s ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(stringResource(s.label), color = if (s == sort) K.Primary else K.OnSurface, fontSize = 14.sp, fontWeight = if (s == sort) FontWeight.Bold else FontWeight.Normal) },
+                    onClick = { open = false; onChange(s) },
+                    modifier = Modifier.testTag("videoPicker:sort:${s.name}"),
+                )
+            }
+        }
     }
 }
 
@@ -153,18 +192,23 @@ fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onC
         access = VideoLibrary.hasAccess(ctx, kind); partial = VideoLibrary.isPartial(ctx, kind)
         if (!access) ask.launch(VideoLibrary.permissions(kind))
     }
-    // back from the phone's settings (where Allow access may send, and where the chosen videos can be changed): access
-    // and the list are read anew – the page kept asking for access that had been given there
+    // back in the app (from the phone's settings, where Allow access may send and the chosen videos can be changed, or
+    // from the camera with a new clip): access and the list are read anew
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
-        val a = VideoLibrary.hasAccess(ctx, kind)
-        val p = VideoLibrary.isPartial(ctx, kind)
-        if (a != access || p != partial || p) { access = a; partial = p; reload++ }
+        access = VideoLibrary.hasAccess(ctx, kind); partial = VideoLibrary.isPartial(ctx, kind); reload++
         onPauseOrDispose {}
     }
+    // pulled down: read again
+    var refreshing by remember { mutableStateOf(false) }
+    val listed = remember { arrayOf<VideoLibrary.Kind?>(null) }
     val videos by produceState<List<VideoLibrary.Video>?>(null, access, reload, kind) {
-        value = null
+        // (another kind empties the page while it loads; reading the same list again keeps it in view)
+        if (listed[0] != kind) value = null
         value = if (access) withContext(Dispatchers.IO) { VideoLibrary.query(ctx, kind) } else emptyList()
+        listed[0] = kind
+        refreshing = false
     }
+    var sort by remember { mutableStateOf(PickSort.load(ctx)) }
     val all = stringResource(R.string.videopicker_all)
     var folder by remember { mutableStateOf<String?>(null) }
     // picked, in the order they were picked
@@ -174,7 +218,8 @@ fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onC
     Column(Modifier.fillMaxSize().background(K.Bg).pointerInput(Unit) {}.safeArea().testTag("videoPicker")) {
         Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundIcon(Ic.Close, stringResource(R.string.videopicker_close)) { onClose() }
-            Text(stringResource(R.string.videopicker_title), color = K.OnSurface, fontSize = 28.sp, lineHeight = 36.sp, fontFamily = Type.Heavy, modifier = Modifier.weight(1f))
+            Text(stringResource(R.string.videopicker_title), color = K.OnSurface, fontSize = 28.sp, lineHeight = 36.sp, fontFamily = Type.Heavy, maxLines = 1, modifier = Modifier.weight(1f))
+            if (folder != MCRAW_FOLDER) PickSortButton(sort) { sort = it; PickSort.save(ctx, it) }
             PillButton(stringResource(R.string.videopicker_files_app), { onFilesApp() }, icon = Ic.Folder, filled = false, modifier = Modifier.padding(end = 8.dp).testTag("videoPicker:files"))
         }
         // what to list: videos, pictures or sound (picked files of every kind stay picked across the tabs)
@@ -202,6 +247,9 @@ fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onC
             }
             Spacer(Modifier.height(8.dp))
         }
+        // the cards shown (in the chosen order), which Select all takes
+        val shown = list?.let { l -> sort.apply(if (folder == null) l else l.filter { it.folder == folder }) }.orEmpty()
+        val selectable = if (folder == MCRAW_FOLDER || !access) emptyList() else shown.map { it.uri }
         when {
             folder == MCRAW_FOLDER -> McrawPanel(picked) { u -> haptics.tick(); picked = if (u in picked) picked - u else picked + u }
             !access -> Column(Modifier.fillMaxWidth().weight(1f).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -226,25 +274,40 @@ fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onC
                 }), color = K.OnSurfaceVar, fontSize = 15.sp)
             }
             else -> {
-                val shown = if (folder == null) list else list.filter { it.folder == folder }
-                LazyVerticalGrid(
-                    GridCells.Adaptive(150.dp), Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(shown, key = { it.uri.toString() }) { v ->
-                        val n = picked.indexOf(v.uri) + 1
-                        VideoCard(v, n) {
-                            haptics.tick()
-                            picked = if (n > 0) picked - v.uri else picked + v.uri
+                // a new sort or folder starts at the top
+                val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+                LaunchedEffect(sort, folder) { grid.scrollToItem(0) }
+                @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+                androidx.compose.material3.pulltorefresh.PullToRefreshBox(refreshing, { refreshing = true; reload++ }, Modifier.fillMaxWidth().weight(1f).testTag("videoPicker:refresh")) {
+                    LazyVerticalGrid(
+                        GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), state = grid,
+                        contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(shown, key = { it.uri.toString() }) { v ->
+                            val n = picked.indexOf(v.uri) + 1
+                            VideoCard(v, n) {
+                                haptics.tick()
+                                picked = if (n > 0) picked - v.uri else picked + v.uri
+                            }
                         }
                     }
                 }
             }
         }
-        if (picked.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            PillButton(stringResource(R.string.videopicker_clear), { picked = emptyList() }, filled = false)
-            Spacer(Modifier.size(10.dp))
-            PillButton(stringResource(R.string.videopicker_import, picked.size), { haptics.confirm(); onImport(picked) }, filled = true, on = true,
+        // Select all adds every card shown that isn't picked yet – newest first shown, they go in oldest first (the order
+        // they were shot); any other sort, in the order shown
+        val rest = selectable.filter { it !in picked }.let { if (sort == PickSort.NEWEST) it.reversed() else it }
+        if (picked.isNotEmpty() || rest.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (picked.isNotEmpty()) {
+                PillButton(stringResource(R.string.videopicker_clear), { picked = emptyList() }, filled = false)
+                Spacer(Modifier.size(10.dp))
+            }
+            if (rest.isNotEmpty()) {
+                PillButton(stringResource(R.string.videopicker_select_all), { haptics.tick(); picked = picked + rest }, filled = false,
+                    modifier = Modifier.testTag("videoPicker:selectAll"))
+                Spacer(Modifier.size(10.dp))
+            }
+            if (picked.isNotEmpty()) PillButton(stringResource(R.string.videopicker_import, picked.size), { haptics.confirm(); onImport(picked) }, filled = true, on = true,
                 modifier = Modifier.weight(1f).testTag("videoPicker:import"))
         }
     }

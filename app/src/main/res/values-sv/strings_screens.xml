@@ -407,4 +407,10 @@
     <string name="settings_storage_warn">Varna när Klipp använder mer än</string>
     <string name="settings_storage_warn_hint">Kontrolleras när ett projekt öppnas</string>
     <string name="storage_warning">Klipp använder %1$.1f GB, mer än dina %2$d GB (proxyfiler %3$.1f · cache %4$.1f · renderingar %5$.1f · övrigt %6$.1f GB). Inställningar → Uppspelning för att rensa.</string>
+    <string name="videopicker_sort_newest">Nyast</string>
+    <string name="videopicker_sort_oldest">Äldst</string>
+    <string name="videopicker_sort_name">Namn</string>
+    <string name="videopicker_sort_longest">Längst</string>
+    <string name="videopicker_sort_largest">Störst</string>
+    <string name="videopicker_select_all">Markera alla</string>
 </resources>
