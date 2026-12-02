@@ -869,15 +869,14 @@ fun ProjectSettingsDialog(
     extra: @Composable () -> Unit = {},
     /** The largest picture among the clips (their files' size): the cinema formats are cut from it; null = from the frame. */
     source: Pair<Int, Int>? = null,
-    /** [fill]: the clips fill the new frame (cropped) or fit inside it (bars); null = left as they are. */
-    onApply: (name: String, w: Int, h: Int, fps: Double, sampleRate: Int, fill: Boolean?) -> Unit,
+    /** The project's setting: its clips fill the frame (cropped) or fit inside it (bars) – also clips added later. */
+    fill: Boolean = false,
+    onApply: (name: String, w: Int, h: Int, fps: Double, sampleRate: Int, fill: Boolean) -> Unit,
 ) {
     var n by remember { mutableStateOf(name) }
     val cinema = remember(source, width, height) { source?.let { cinemaPresets(it.first, it.second, fromSource = true) } ?: cinemaPresets(width, height) }
     var preset by remember(cinema) { mutableStateOf((PRESETS + cinema).firstOrNull { it.w == width && it.h == height }) }
-    // a new shape: the clips fill the frame (cropped, as a cinema crop – the default) or fit inside it (bars); the same
-    // shape: as they are, unless asked
-    var fillSet by remember { mutableStateOf<Boolean?>(null) }
+    var fillSet by remember { mutableStateOf(fill) }
     var w by remember { mutableStateOf(width.toString()) }
     var h by remember { mutableStateOf(height.toString()) }
     var f by remember { mutableStateOf<Double?>(FRAME_RATES.minByOrNull { kotlin.math.abs(it - fps) }) }
@@ -894,14 +893,13 @@ fun ProjectSettingsDialog(
                     TextInput(stringResource(R.string.projectsscreen_width), w, Modifier.weight(1f), stacked = true, number = true) { w = it.filter(Char::isDigit).take(5); preset = null }
                     TextInput(stringResource(R.string.projectsscreen_height), h, Modifier.weight(1f), stacked = true, number = true) { h = it.filter(Char::isDigit).take(5); preset = null }
                 }
-                val nw = w.toIntOrNull() ?: width; val nh = h.toIntOrNull() ?: height
-                val reshaped = nw > 0 && nh > 0 && kotlin.math.abs(nw.toDouble() / nh - width.toDouble() / height) > 0.01
-                val fill = fillSet ?: if (reshaped) true else null
+                // the clips in the frame: a project setting, also for clips added later
+                Text(stringResource(R.string.projectsscreen_clips_title), color = K.OnSurfaceVar, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
                 androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!reshaped) SpringChip(stringResource(R.string.projectsscreen_clips_keep), fill == null, { fillSet = null }, Modifier.testTag("fmtKeep"))
-                    SpringChip(stringResource(R.string.projectsscreen_clips_fill), fill == true, { fillSet = true }, Modifier.testTag("fmtFill"))
-                    SpringChip(stringResource(R.string.projectsscreen_clips_fit), fill == false, { fillSet = false }, Modifier.testTag("fmtFit"))
+                    SpringChip(stringResource(R.string.projectsscreen_clips_fit), !fillSet, { fillSet = false }, Modifier.testTag("fmtFit"))
+                    SpringChip(stringResource(R.string.projectsscreen_clips_fill), fillSet, { fillSet = true }, Modifier.testTag("fmtFill"))
                 }
+                Text(stringResource(R.string.projectsscreen_clips_hint), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp))
                 FpsPicker(f, auto = false) { f = it }
                 SampleRatePicker(sr) { sr = it }
                 Text(
@@ -917,8 +915,7 @@ fun ProjectSettingsDialog(
             FlatTextButton(onClick = {
                 val ww = (w.toIntOrNull() ?: width).coerceIn(16, 8192) / 2 * 2
                 val hh = (h.toIntOrNull() ?: height).coerceIn(16, 8192) / 2 * 2
-                val reshaped = kotlin.math.abs(ww.toDouble() / hh - width.toDouble() / height) > 0.01
-                onApply(n.ifBlank { name }, ww, hh, f ?: fps, sr, fillSet ?: if (reshaped) true else null)
+                onApply(n.ifBlank { name }, ww, hh, f ?: fps, sr, fillSet)
             }, modifier = Modifier.testTag("applySettings")) { Text(stringResource(R.string.projectsscreen_save)) }
         },
         dismissButton = { FlatTextButton(onClick = onDismiss) { Text(stringResource(R.string.projectsscreen_cancel)) } },

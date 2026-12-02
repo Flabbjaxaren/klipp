@@ -1465,7 +1465,7 @@ class ProjectController(
         // leftover grade on such an id must not follow the new clip (the split's inheritance is set afterwards)
         val fresh = newClips(snapshot, snap, edited = revision > 0 || snap.media.any { it.id in crawSources }, restoring = restoring)
         snapshot = snap
-        if (fresh.isNotEmpty()) onNewClips(fresh)
+        if (fresh.isNotEmpty()) { onNewClips(fresh); if (ProjectFit.fill) fillNewClips(fresh) }
         se.gendut.klipp.projectFps = snap.fps.takeIf { it.isFinite() && it >= 1.0 } ?: 25.0
         // (no sequence yet, e.g. a new project: not the previous project's line)
         state.subtitle = snap.sequence?.let { q -> "${q.width}×${q.height} · ${"%.2f".format(snap.fps).trimEnd('0').trimEnd('.', ',')}p · ${Str.p(R.plurals.projectcontroller_media_count, snap.media.size, snap.media.size)}" }
@@ -2299,6 +2299,31 @@ class ProjectController(
                 .put("mediaTime", k.mt).put("value", (k.v.firstOrNull() ?: base) * ns / base))
         }
     }
+
+    /**
+     * The project fills the frame ([ProjectFit]): new video clips placed as fitted (Scale 100 %) are scaled to fill it,
+     * as part of the edit that added them (one undo step with it, see the engine's klipp.beginGroup withLast).
+     */
+    private fun fillNewClips(ids: List<Long>) = scope.launch { editLock.withLock {
+        val q = snapshot.sequence ?: return@launch
+        val todo = ids.mapNotNull { id -> find(id)?.takeIf { (c, _, audio) -> !audio && c.text == null && !c.kf.containsKey(KfKeys.SCALE) && kotlin.math.abs(c.scale - 100.0) < 0.5 }?.first }
+        if (todo.isEmpty()) return@launch
+        val scales = withContext(Dispatchers.IO) {
+            todo.mapNotNull { c ->
+                val sz = itemPictureSize(c.item) ?: return@mapNotNull null
+                val fx = q.width.toDouble() / sz.first; val fy = q.height.toDouble() / sz.second
+                (c.id to 100.0 * maxOf(fx, fy) / minOf(fx, fy)).takeIf { it.second > 100.05 }
+            }
+        }
+        if (scales.isEmpty()) return@launch
+        engine.tryExec("klipp.beginGroup", JSONObject().put("withLast", true))
+        try {
+            for ((id, s) in scales) engine.tryExec("effects.setParam", JSONObject().put("clip", id).put("effect", "motion").put("param", "scale").put("value", s))
+        } finally {
+            withContext(NonCancellable) { engine.tryExec("klipp.endGroup", JSONObject()) }
+        }
+        refresh()
+    } }
 
     /** The largest picture among the timeline's video clips (rotation applied), from their files – the cinema formats' base. */
     suspend fun largestSource(): Pair<Int, Int>? = withContext(Dispatchers.IO) {

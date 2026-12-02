@@ -739,6 +739,7 @@ private fun KlippAppContent(
             .put("transitionBlur", se.gendut.klipp.engine.TransitionLooks.toJson())
             .put("safeZone", org.json.JSONObject().put("platform", state.safeZone ?: "").put("alpha", state.safeZoneAlpha.toDouble()))
             .put("matte", se.gendut.klipp.engine.ProjectMatte.toJson())
+            .put("fit", se.gendut.klipp.engine.ProjectFit.toJson())
             .put("magnetic", state.magSide.toJson()) }
         // the pieces get the clip's grade as part of the split (undone with it) – no separate color step
         controller.onSplit = { old, fresh ->
@@ -779,6 +780,7 @@ private fun KlippAppContent(
             se.gendut.klipp.engine.RenderCache.halted = false
             se.gendut.klipp.engine.TransitionLooks.load(o.optJSONObject("transitionBlur"))
             se.gendut.klipp.engine.ProjectMatte.load(o.optJSONObject("matte"))
+            se.gendut.klipp.engine.ProjectFit.load(o)
             o.optJSONObject("safeZone").let { z ->
                 state.safeZone = se.gendut.klipp.engine.SafeZones.byKey(z?.optString("platform"))?.key
                 state.safeZoneAlpha = (z?.optDouble("alpha", 0.45) ?: 0.45).toFloat().coerceIn(0.1f, 0.9f)
@@ -1383,6 +1385,7 @@ private fun KlippAppContent(
                     controller.currentName, q?.width ?: 1920, q?.height ?: 1080, controller.snapshot.fps, q?.sampleRate ?: 48000,
                     onDismiss = { showSettings = false },
                     source = source,
+                    fill = se.gendut.klipp.engine.ProjectFit.fill,
                     extra = {
                         MatteSection(matte, state.playhead) { matte = it }
                         PresetRow(stringResource(R.string.app_render_timeline), stringResource(R.string.app_render_timeline_hint), false) {
@@ -1395,9 +1398,12 @@ private fun KlippAppContent(
                     showSettings = false
                     if (matte != se.gendut.klipp.engine.ProjectMatte.value) { se.gendut.klipp.engine.ProjectMatte.value = matte; controller.requestSave() }
                     if (n != controller.currentName) controller.renameProject(controller.currentId, n)
+                    // the clips follow the project's Fill / Fit: on a new frame, or when the setting changes (a setting kept for clips added
+                    // later too)
+                    val fitChanged = fill != se.gendut.klipp.engine.ProjectFit.fill
+                    if (fitChanged) { se.gendut.klipp.engine.ProjectFit.fill = fill; controller.requestSave() }
                     if (q == null || w != q.width || h != q.height || kotlin.math.abs(f - controller.snapshot.fps) > 0.001 || sr != q.sampleRate) controller.setSequenceSettings(w, h, f, sr, fill = fill)
-                    // the same frame, but the clips asked to fill it (crop) or fit inside it (bars)
-                    else if (fill != null) controller.refitToFrame(fill)
+                    else if (fitChanged) controller.refitToFrame(fill)
                 }
             }
         }

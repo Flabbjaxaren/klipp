@@ -423,7 +423,8 @@
     <string name="matte_reveal_when">From %1$s, over %2$d s</string>
     <string name="projectsscreen_cinema_format">Cinema %1$s · %2$s</string>
     <string name="projectsscreen_cinema_from">Cinema formats cut from the clips\' %1$d×%2$d</string>
-    <string name="projectsscreen_clips_keep">Clips as they are</string>
     <string name="projectsscreen_clips_fill">Fill the frame (crop)</string>
     <string name="projectsscreen_clips_fit">Fit inside (bars)</string>
+    <string name="projectsscreen_clips_title">Clips in the frame</string>
+    <string name="projectsscreen_clips_hint">For every clip, also the ones you add later. A clip you scale by hand keeps its own size.</string>
 </resources>
