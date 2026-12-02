@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="help_tap_to_close">Tryck för att stänga</string>
+    <string name="help_loop">När filmen är slut börjar uppspelningen om från början. Knappen lyser medan den är på.</string>
+    <string name="guide_title">Färgsättning för nybörjare</string>
+    <string name="guide_cat">Från log-material till färdig bild, steg för steg</string>
+    <string name="guide_tab_steps">Steg</string>
+    <string name="guide_tab_film">Film</string>
+    <string name="guide_tab_luts">LUT:ar</string>
+    <string name="guide_tab_tips">Tips</string>
+    <string name="guide_step1_title">1 · Är klippet log?</string>
+    <string name="guide_step1">Log-material ser platt och grått ut med flit: det sparar mest ljus i filen. Klipp känner ofta igen kamerans log-kurva och föreslår den. Annars väljer du kurvan du filmade i där bilden görs om till en färdig bild (steg 4). Ett klipp som redan ser normalt ut (Rec.709) hoppar över det.</string>
+    <string name="guide_step2_title">2 · Nod 1 – korrigera</string>
+    <string name="guide_step2">Få grunden rätt först. I Hjul flyttar Offset alla toner tillsammans – på log-material är det exponeringen. Lift ställer de mörka partierna, Gamma mellantonerna och Gain de ljusa. Vitbalans: tryck på knappen och sedan på något i bilden som ska vara vitt eller grått.</string>
+    <string name="guide_step3_title">3 · Nod 2 – looken (om du vill ha en)</string>
+    <string name="guide_step3">Lägg till en nod med + för den kreativa delen: Kurvor, mättnad i Justera eller Urval för att ändra en enda färg (hud, himmel). Noderna verkar från vänster till höger, var och en på resultatet av den före, så korrigeringen hålls isär från looken.</string>
+    <string name="guide_step4_title">4 · Sista noden – OpenDRT</string>
+    <string name="guide_step4">LUT → Bildomvandling På, i sista noden. OpenDRT gör om log-bilden till den färdiga bilden för skärmen; välj kurvan klippet filmades i som indata. Låt den ligga sist och med full mix – noderna före den arbetar på log-bilden.</string>
+    <string name="guide_step5_title">5 · Exportera</string>
+    <string name="guide_step5">Samma färgsättning ger SDR eller HLG. HLG (HDR på telefoner och tv-apparater) kräver att varje färgsatt klipp slutar i OpenDRT – exporten säger vilket klipp som inte gör det.</string>
+    <string name="guide_film1_title">Hela filmen eller Bara effekter</string>
+    <string name="guide_film1">Hela filmen ger hela looken – filmens och papprets färger och kontrast, med korn, halation och diffusion. Den är den sista återgivningen, så ingen OpenDRT med eller efter den, och exporten blir SDR. Bara effekter lägger bara till korn, halation, diffusion och skärpa på din egen färgsättning: OpenDRT behåller färgerna, och HLG fungerar.</string>
+    <string name="guide_film2_title">Välja film</string>
+    <string name="guide_film2">Korten visar aktuell bild genom varje film, papper och filter. Tryck på ett för att använda det, eller håll på det för att se det i stora bilden utan att något ändras. En film behöver rätt indata: ett log-klipp som läses som Rec.709 blir platt och blekt.</string>
+    <string name="guide_lut1_title">Var försiktig med LUT:ar</string>
+    <string name="guide_lut1">En LUT som gör om log till Rec.709 gör samma jobb som OpenDRT: med båda omvandlas bilden två gånger – för mycket kontrast och färg. Prova en LUT ensam först: blir den platta bilden normal är det en omvandlings-LUT. Använd den i stället för OpenDRT, inte tillsammans med den (bara SDR).</string>
+    <string name="guide_lut2_title">Kreativa LUT:ar</string>
+    <string name="guide_lut2">En kreativ LUT gjord för log-material läggs i en nod före OpenDRT. Mix ställer hur stark den är; 100 % är LUT:en som den är.</string>
+    <string name="guide_tip1_title">Håll för att se</string>
+    <string name="guide_tip1">Håll en stund på ett reglages namn, ett verktyg eller en knapp för att se vad den gör.</string>
+    <string name="guide_tip2_title">Jämför och mätare</string>
+    <string name="guide_tip2">Jämför delar bilden mot en stillbild eller klippet utan färgsättning. Mätarna (vågform, RGB-parad, vektorskop) visar nivåerna ärligt när ögonen har vant sig vid en look.</string>
+    <string name="guide_tip3_title">En färgsättning för många klipp</string>
+    <string name="guide_tip3">Kopiera grade på ett klipp och Klistra in grade på de andra: klipp från samma inspelning behöver oftast samma grund.</string>
+</resources>

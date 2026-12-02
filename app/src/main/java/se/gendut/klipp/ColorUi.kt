@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -158,7 +159,8 @@ fun ToolTabs(tabs: List<ToolTab>, selected: Int, onSelect: (Int) -> Unit, modifi
                 val name by animateColorAsState(if (on) K.Primary else K.OnSurfaceVar, label = "tn")
                 Column(
                     Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab) {
+                        .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab,
+                            onLongClick = longHelp(t.label, HelpTexts.of(t.tag))) {
                             if (!on) haptics.tick(); onSelect(i)
                         }
                         .testTag(t.tag),

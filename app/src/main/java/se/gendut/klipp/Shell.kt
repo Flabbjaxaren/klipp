@@ -17,6 +17,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.horizontalDrag
@@ -276,7 +277,7 @@ internal fun Transport(state: EditorState) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             // loop: at the end, playback starts again from the start (the accent while on)
             RoundIcon(Ic.Loop, stringResource(if (state.loop) R.string.app_loop_off else R.string.app_loop), tint = if (state.loop) K.Primary else K.OnSurfaceVar,
-                modifier = Modifier.size(40.dp).testTag("loop").semantics { selected = state.loop }) { state.loop = !state.loop }
+                modifier = Modifier.size(40.dp).testTag("loop").semantics { selected = state.loop }, helpTag = "loop") { state.loop = !state.loop }
             RoundIcon(Ic.Prev, stringResource(R.string.app_prev_frame), tint = K.OnSurfaceVar, modifier = Modifier.size(42.dp)) {
                 state.playing = false; state.playhead = snapFrame((state.playhead - FRAME).coerceAtLeast(0f))
             }
@@ -656,7 +657,10 @@ internal fun DockAction(item: DockItem, modifier: Modifier = Modifier) {
         modifier.height(64.dp).pressPop(src, 0.88f)
             .then(if (item.tag != null) Modifier.testTag(item.tag) else Modifier)
             .semantics { selected = item.primary; item.desc?.let { contentDescription = it } }
-            .clickable(interactionSource = src, indication = null) { if (item.strong) haptics.heavy() else haptics.press(); item.onClick() },
+            // a long press: what it does (its help text, else its description)
+            .combinedClickable(interactionSource = src, indication = null, onLongClick = longHelp(item.label, HelpTexts.of(item.tag) ?: item.desc)) {
+                if (item.strong) haptics.heavy() else haptics.press(); item.onClick()
+            },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {

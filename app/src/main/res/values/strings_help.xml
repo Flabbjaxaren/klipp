@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="help_tap_to_close">Tap to close</string>
+    <string name="help_loop">At the film\'s end, playback starts again from the start. The button is lit while it\'s on.</string>
+    <string name="guide_title">Grading for beginners</string>
+    <string name="guide_cat">From log footage to a finished picture, step by step</string>
+    <string name="guide_tab_steps">Steps</string>
+    <string name="guide_tab_film">Film</string>
+    <string name="guide_tab_luts">LUTs</string>
+    <string name="guide_tab_tips">Tips</string>
+    <string name="guide_step1_title">1 · Is the clip log?</string>
+    <string name="guide_step1">Log footage looks flat and grey on purpose: it keeps the most light in the file. Klipp often recognises the camera\'s log curve and suggests it. Otherwise pick the curve you shot in where the picture is turned into a display image (step 4). A clip that already looks normal (Rec.709) skips that.</string>
+    <string name="guide_step2_title">2 · Node 1 – correct</string>
+    <string name="guide_step2">Get the base right first. In Wheels, Offset moves every tone together – on log footage that is the exposure. Lift sets the darks, Gamma the midtones and Gain the brights. White balance: tap the button, then something in the picture that should be white or grey.</string>
+    <string name="guide_step3_title">3 · Node 2 – the look (if you want one)</string>
+    <string name="guide_step3">Add a node with + for the creative part: Curves, saturation in Adjust, or a Qualifier to change one colour only (skin, sky). Nodes work left to right, each on the result of the one before, so a correction stays apart from the look.</string>
+    <string name="guide_step4_title">4 · Last node – OpenDRT</string>
+    <string name="guide_step4">LUT → Display transform On, in the last node. OpenDRT turns the log picture into the finished one for the screen; choose the curve the clip was shot in as its input. Keep it last and at full mix – the nodes before it work on the log picture.</string>
+    <string name="guide_step5_title">5 · Export</string>
+    <string name="guide_step5">The same grade gives SDR or HLG. HLG (HDR on phones and TVs) needs every graded clip to end in OpenDRT – the export says which clip doesn\'t.</string>
+    <string name="guide_film1_title">Whole film or Effects only</string>
+    <string name="guide_film1">Whole film makes the whole look – the film\'s and paper\'s colours and contrast, with grain, halation and diffusion. It is the last rendering, so no OpenDRT with or after it, and the export is SDR. Effects only adds just the grain, halation, diffusion and sharpness to your own grade: OpenDRT keeps the colours, and HLG works.</string>
+    <string name="guide_film2_title">Choosing a film</string>
+    <string name="guide_film2">The cards show the current frame through each film, paper and filter. Tap one to use it, or hold it to see it on the big picture without changing anything. A film needs the right input: a log clip read as Rec.709 comes out flat and pale.</string>
+    <string name="guide_lut1_title">Careful with LUTs</string>
+    <string name="guide_lut1">A LUT that turns log into Rec.709 does OpenDRT\'s job: with both, the picture is converted twice – too much contrast and colour. Try a LUT alone first: if the flat picture turns normal, it is a conversion LUT. Use it instead of OpenDRT, not with it (SDR only).</string>
+    <string name="guide_lut2_title">Creative LUTs</string>
+    <string name="guide_lut2">A creative LUT made for log footage goes in a node before OpenDRT. Mix sets how strong it is; 100 % is the LUT as it is.</string>
+    <string name="guide_tip1_title">Hold to see</string>
+    <string name="guide_tip1">Hold a slider\'s name, a tool or a button for a moment to see what it does.</string>
+    <string name="guide_tip2_title">Compare and scopes</string>
+    <string name="guide_tip2">Compare splits the picture against a still or the clip without its grade. The scopes (waveform, parade, vectorscope) show the levels honestly when your eyes have got used to a look.</string>
+    <string name="guide_tip3_title">One grade for many clips</string>
+    <string name="guide_tip3">Copy grade on one clip, then Paste grade on the others: clips from the same shoot usually need the same base.</string>
+</resources>

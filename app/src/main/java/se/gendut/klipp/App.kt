@@ -18,6 +18,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -200,6 +201,8 @@ fun KlippApp(
 ) {
     // the sheets and dialogs show messages in their own window (MessageHost), not behind themselves
     CompositionLocalProvider(LocalToaster provides toaster) { KlippAppContent(state, ui, controller, toaster) }
+    // long-press help (one card for the whole app)
+    HelpHost()
 }
 
 @OptIn(kotlinx.coroutines.FlowPreview::class)
@@ -1469,6 +1472,8 @@ fun RoundIcon(
     icon: ImageVector, desc: String, enabled: Boolean = true, tint: Color = K.OnSurface, modifier: Modifier = Modifier,
     /** The key click on a press; off where the action gives its own (it may end in a refusal instead). */
     haptic: Boolean = true,
+    /** The long-press help's tag (see [HelpTexts]); null = none. */
+    helpTag: String? = null,
     onClick: () -> Unit,
 ) {
     val haptics = rememberHaptics()
@@ -1477,7 +1482,7 @@ fun RoundIcon(
     Box(
         modifier.size(48.dp).pressPop(src, 0.8f).graphicsLayer { this.alpha = alpha }
             .clip(RoundedCornerShape(24.dp))
-            .clickable(enabled = enabled, interactionSource = src, indication = null) {
+            .combinedClickable(enabled = enabled, interactionSource = src, indication = null, onLongClick = longHelp(desc, HelpTexts.of(helpTag))) {
                 if (haptic) haptics.press()
                 onClick()
             },

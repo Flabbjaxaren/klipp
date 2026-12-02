@@ -3,6 +3,7 @@ package se.gendut.klipp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,7 +56,7 @@ fun <T> DropField(
             Row(
                 Modifier.fillMaxWidth().clip(shape).background(K.SurfaceHighest)
                     .border(1.dp, if (open) K.Primary else K.OutlineVar, shape)
-                    .clickable(onClickLabel = label) { haptics.tick(); open = true }
+                    .combinedClickable(onClickLabel = label, onLongClick = longHelp(label ?: cur?.label.orEmpty(), HelpTexts.of(tag))) { haptics.tick(); open = true }
                     .padding(horizontal = 14.dp, vertical = 10.dp)
                     .testTag(tag),
                 verticalAlignment = Alignment.CenterVertically,
