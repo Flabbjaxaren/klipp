@@ -57,6 +57,8 @@ COMMON=(
   --disable-debug --enable-static --disable-shared --enable-pic
   # ProRes 422 (apco apcs apcn apch) and 4444 (ap4h ap4x)
   --enable-decoder=prores
+  # CineForm (CFHD, in MOV): its YUV 4:2:2 pictures go through the same conversion
+  --enable-decoder=cfhd
   # camera audio beside ProRes: PCM in every width and byte order a MOV carries
   --enable-decoder=pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_s8,pcm_u8
   --enable-demuxer=mov

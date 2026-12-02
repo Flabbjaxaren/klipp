@@ -51,7 +51,7 @@ version and keep your projects. Requires Android 10+ on a 64-bit ARM phone.
   to delete), mixer with automation, effects on clips and tracks (noise reduction and speech enhance worked out ahead
   over the whole clip, EQ, compressor …), ducking under
   speech, loudness measurement, voice-over, text to speech (the phone's voices), built-in sound effect packs.
-- 📷 **RAW and pro formats:** ProRes import, MotionCam RAW (`.mcraw`) and Cinematic RAW Studio (`.CRAW`) developed on
+- 📷 **RAW and pro formats:** ProRes and CineForm import, MotionCam RAW (`.mcraw`) and Cinematic RAW Studio (`.CRAW`) developed on
   the phone into an editable log copy (see Known limitations).
 - 📱 **Fits the screen:** the picture follows the project's shape (16:9, 9:16, 4:3 …) and its height is kept per
   shape; in landscape the divider between the picture and the timeline can be dragged (double tap = back). Interface
@@ -228,7 +228,7 @@ Parts from other projects:
   Klipp's own (`tools/spectra`, after Jakob & Hanika 2019).
 - **OpenDRT** (Jed Smith, https://github.com/jedypod/open-display-transform) – GPL-3.0, in `engine/OpenDrt.kt`.
 - **FilmCraft** (the editing engine, Rust), **Media3** (Apache-2.0), **whisper.cpp** (MIT), **FFmpeg** (LGPL-2.1+,
-  only its ProRes decoder and MOV reading/writing, for the ProRes import).
+  only its ProRes and CineForm decoders and MOV reading/writing, for the ProRes import).
 - **DeepFilterNet** (noise reduction and speech enhance), **MediaPipe** and **YuNet** (face following), **Beat This!**
   (beat markers), **ONNX Runtime** (word edges, beat markers), **Silero VAD**, the **Cinematic RAW Studio** and
   **MotionCam** decoders – licenses in `THIRD_PARTY.md`.

@@ -364,7 +364,7 @@ object ProRes {
                 h = ProResNative.open(pfd.fd)
                 val info = JSONObject(ProResNative.info(h))
                 val v = info.optJSONObject("video") ?: error("the file has no picture")
-                if (v.optString("codec") != "prores") error("the picture is ${v.optString("codec")}, not ProRes")
+                if (v.optString("codec") != "prores" && v.optString("codec") != "cfhd") error("the picture is ${v.optString("codec")}, not ProRes or CineForm")
                 val w = v.getInt("width")
                 val ht = v.getInt("height")
                 val fps = ProResPlan.fps(v.optInt("fpsNum"), v.optInt("fpsDen"))

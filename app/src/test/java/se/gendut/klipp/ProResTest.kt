@@ -37,7 +37,7 @@ class ProResTest {
     // ------------------------------------------------------------------ detection
 
     @Test fun everyProResFlavourIsProResAndNothingElseIs() {
-        for (t in listOf("apco", "apcs", "apcn", "apch", "ap4h", "ap4x", "APCN")) assertTrue(t, ProResPlan.isProRes(t))
+        for (t in listOf("apco", "apcs", "apcn", "apch", "ap4h", "ap4x", "APCN", "cfhd", "CFHD")) assertTrue(t, ProResPlan.isProRes(t))
         for (t in listOf("avc1", "hvc1", "hev1", "apv1", "aprn", "aprh", "AVdh", "mp4v", "", null)) assertFalse("$t", ProResPlan.isProRes(t))
         assertTrue(ProResPlan.isProResMime("video/prores"))
         assertFalse(ProResPlan.isProResMime("video/hevc"))
