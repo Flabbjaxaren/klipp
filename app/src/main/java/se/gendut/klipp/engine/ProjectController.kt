@@ -2235,7 +2235,9 @@ class ProjectController(
     }
 
     /** Project settings: resolution, frame rate, audio sample rate. */
-    fun setSequenceSettings(width: Int, height: Int, fps: Double, sampleRate: Int?, scaleMotion: Boolean = false) = scope.launch { editLock.withLock {
+    fun setSequenceSettings(width: Int, height: Int, fps: Double, sampleRate: Int?, scaleMotion: Boolean = false, fill: Boolean? = null) = scope.launch { editLock.withLock {
+        val old = snapshot.sequence?.let { it.width to it.height }
+        val before = snapshot.sequence?.video.orEmpty().flatMap { it.clips }
         val p = JSONObject().put("width", width).put("height", height).put("fps", fps).put("scaleMotion", scaleMotion)
         sampleRate?.let { p.put("sampleRate", it) }
         val q0 = snapshot.sequence
@@ -2250,17 +2252,59 @@ class ProjectController(
                         for ((mt, v) in m.keys) engine.tryExec("effects.setKeyframe", JSONObject().put("clip", m.clip).put("effect", "motion")
                             .put("param", "position").put("mediaTime", mt).put("value", JSONArray().put(v[0]).put(v[1])))
                     }
+                    // then each clip fills the new frame (cropped) or fits inside it (bars), as asked
+                    if (old != null && fill != null) refitClips(before, old.first, old.second, width, height, fill)
                 }
         }
         refresh()
         onMessage(Str.t(R.string.projectcontroller_sequence_now, width, height, "%.3f".format(fps).trimEnd('0').trimEnd(',', '.')))
     } }
 
+    /** The clips fill the frame (cropped) or fit inside it (bars), the frame unchanged – one undo step. */
+    fun refitToFrame(fill: Boolean) = scope.launch { editLock.withLock {
+        val q = snapshot.sequence ?: return@withLock
+        group(Str.t(if (fill) R.string.projectsscreen_clips_fill else R.string.projectsscreen_clips_fit)) {
+            refitClips(q.video.flatMap { it.clips }, q.width, q.height, q.width, q.height, fill)
+        }
+        refresh()
+    } }
+
+    /**
+     * The clips' scale after a new frame [w1]×[h1] (from [w0]×[h0]): a clip's Scale 100 % is its picture fitted into the
+     * frame, so [fill] scales a clip that was fitted or filling to fill the new frame (cropped – the cinema crop), else to
+     * fit it (bars). A scale set by hand, and clips with position or scale keyframes, stay as they are (positions are
+     * moved by FormatChange). The engine's own "scale motion" isn't used: it scales Scale as if it were in source pixels.
+     */
+    private suspend fun refitClips(clips: List<ClipSnap>, w0: Int, h0: Int, w1: Int, h1: Int, fill: Boolean) {
+        fun fillRatio(item: Long, w: Int, h: Int): Double? {
+            val sz = itemPictureSize(item) ?: return null
+            val fx = w.toDouble() / sz.first; val fy = h.toDouble() / sz.second
+            return maxOf(fx, fy) / minOf(fx, fy)
+        }
+        for (c in clips) {
+            if (c.text != null || c.kf.containsKey(KfKeys.POSITION) || c.kf.containsKey(KfKeys.SCALE)) continue
+            val r0 = fillRatio(c.item, w0, h0) ?: continue
+            val fitted = kotlin.math.abs(c.scale - 100.0) < 0.5; val filling = kotlin.math.abs(c.scale - 100.0 * r0) < 0.5
+            if (!fitted && !filling) continue
+            val r1 = fillRatio(c.item, w1, h1) ?: continue
+            val ns = if (fill) 100.0 * r1 else 100.0
+            if (kotlin.math.abs(ns - c.scale) > 0.01) engine.tryExec("effects.setParam", JSONObject().put("clip", c.id).put("effect", "motion").put("param", "scale").put("value", ns))
+        }
+    }
+
+    /** The largest picture among the timeline's video clips (rotation applied), from their files – the cinema formats' base. */
+    suspend fun largestSource(): Pair<Int, Int>? = withContext(Dispatchers.IO) {
+        snapshot.sequence?.video.orEmpty().flatMap { it.clips }.filter { it.text == null }.map { it.item }.distinct()
+            .mapNotNull { itemPictureSize(it) }.maxByOrNull { it.first.toLong() * it.second }
+    }
+
+    private fun itemPictureSize(item: Long): Pair<Int, Int>? = pictureSizes[item] ?: pictureSize(item)?.also { pictureSizes[item] = it }
+
     /** A video clip's (or still's) picture size as shown – its rotation applied – read from its file; null = unknown or a title. */
     suspend fun clipPictureSize(clipId: Long): Pair<Int, Int>? = withContext(Dispatchers.IO) {
         val item = snapshot.sequence?.video.orEmpty().flatMap { it.clips }.firstOrNull { it.id == clipId && it.text == null }?.item
             ?: return@withContext null
-        pictureSizes.getOrPut(item) { pictureSize(item) ?: return@withContext null }
+        itemPictureSize(item)
     }
     private val pictureSizes = java.util.concurrent.ConcurrentHashMap<Long, Pair<Int, Int>>()
 

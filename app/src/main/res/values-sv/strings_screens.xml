@@ -421,4 +421,9 @@
     <string name="matte_reveal_close">Stäng vid spelhuvudet</string>
     <string name="matte_seconds">%1$d s</string>
     <string name="matte_reveal_when">Från %1$s, under %2$d s</string>
+    <string name="projectsscreen_cinema_format">Bio %1$s · %2$s</string>
+    <string name="projectsscreen_cinema_from">Bioformaten är beskurna ur klippens %1$d×%2$d</string>
+    <string name="projectsscreen_clips_keep">Klippen som de är</string>
+    <string name="projectsscreen_clips_fill">Fyll rutan (beskär)</string>
+    <string name="projectsscreen_clips_fit">Passa in (svarta kanter)</string>
 </resources>

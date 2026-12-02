@@ -146,8 +146,10 @@ data class NewProjectSpec(
  * Resolution preset (the null preset = like the first clip). [key] is stable (Swedish, used in test tags and
  * for selection); [label] and [hint] are localized when read.
  */
-data class Preset(val key: String, @StringRes val labelRes: Int, val w: Int, val h: Int, private val hintText: String, @StringRes val hintRes: Int = 0) {
-    val label: String get() = Str.t(labelRes)
+data class Preset(val key: String, @StringRes val labelRes: Int, val w: Int, val h: Int, private val hintText: String, @StringRes val hintRes: Int = 0,
+                  /** A label made in code (the cinema formats, sized from the clips) when [labelRes] is 0. */
+                  private val labelText: String = "") {
+    val label: String get() = if (labelRes != 0) Str.t(labelRes) else labelText
     val hint: String get() = if (hintRes != 0) Str.t(hintRes) else hintText
 }
 
@@ -166,6 +168,27 @@ val PRESETS = listOf(
     Preset("Flat 1.85", R.string.projectsscreen_preset_flat_185, 1998, 1080, "", R.string.projectsscreen_preset_flat_185_hint),
     Preset("Klassisk 4:3", R.string.projectsscreen_preset_classic, 1440, 1080, "4:3 · 1440×1080"),
 )
+/**
+ * The cinema formats, cut from a picture [w]×[h0]: the largest that fits in it at each ratio – the same width for the
+ * wide ones, the same height for the taller ones – so they keep the clips' resolution (4096×2560 → 2.39 at 4096×1712).
+ * Sides even, the height of a wide one a multiple of 8. [fromSource]: [h0] is the clips' own picture (a MotionCam open
+ * gate 4096×3072 – crops of the whole sensor); else the project's frame, taken as at least 16:9 tall (a project already
+ * in a wide format doesn't shrink the taller ones).
+ */
+fun cinemaPresets(w: Int, h0: Int, fromSource: Boolean = false): List<Preset> {
+    if (w <= 0 || h0 <= 0) return emptyList()
+    val h = if (fromSource) h0 else maxOf(h0, w * 9 / 16)
+    val list = listOf(
+        "1.43" to "IMAX 70 mm", "1.66" to "European widescreen", "1.85" to "Flat", "1.90" to "DCI / IMAX digital",
+        "2.00" to "Univisium", "2.20" to "70 mm Todd-AO", "2.39" to "Scope", "2.76" to "Ultra Panavision 70", "2.71" to "XPan 65:24",
+    )
+    return list.map { (r, name) ->
+        val a = r.toDouble()
+        val (cw, ch) = if (a >= w.toDouble() / h) w to ((w / a).toInt() / 8 * 8) else ((h * a).toInt() / 2 * 2) to h
+        Preset("cine$r", 0, cw, ch, "$r:1 · ${cw}×$ch", labelText = if (r == "2.71") "XPan $r" else Str.t(R.string.projectsscreen_cinema_format, r, name))
+    }
+}
+
 val FRAME_RATES = listOf(23.976, 24.0, 25.0, 29.97, 30.0, 48.0, 50.0, 59.94, 60.0, 100.0, 120.0)
 val SEQ_SAMPLE_RATES = listOf(44_100, 48_000, 96_000)
 
@@ -768,10 +791,12 @@ fun NewProjectDialog(onDismiss: () -> Unit, onCreate: (NewProjectSpec) -> Unit) 
 
 /** Format: the presets, "like the first clip" ([auto]) and a custom format. onPick(preset, custom). */
 @Composable
-fun FormatPicker(selected: Preset?, custom: Boolean, auto: Boolean, onPick: (Preset?, Boolean) -> Unit) {
+fun FormatPicker(selected: Preset?, custom: Boolean, auto: Boolean, cinema: List<Preset> = emptyList(), onPick: (Preset?, Boolean) -> Unit) {
+    val all = PRESETS + cinema
     val opts = buildList {
         if (auto) add(Opt("auto", Str.t(R.string.projectsscreen_like_first_clip), Str.t(R.string.projectsscreen_like_first_clip_hint), key = "auto"))
         PRESETS.forEach { add(Opt(it.key, it.label, it.hint, key = it.key)) }
+        cinema.forEach { add(Opt(it.key, it.label, it.hint, key = it.key)) }
         add(Opt("custom", Str.t(R.string.projectsscreen_custom_format), Str.t(R.string.projectsscreen_custom_format_hint), key = "custom"))
     }
     val sel = if (custom || (!auto && selected == null)) "custom" else selected?.key ?: "auto"
@@ -779,7 +804,7 @@ fun FormatPicker(selected: Preset?, custom: Boolean, auto: Boolean, onPick: (Pre
         when (v) {
             "auto" -> onPick(null, false)
             "custom" -> onPick(null, true)
-            else -> onPick(PRESETS.first { it.key == v }, false)
+            else -> onPick(all.first { it.key == v }, false)
         }
     }
 }
@@ -842,10 +867,17 @@ fun ProjectSettingsDialog(
     onDismiss: () -> Unit,
     /** Extra section at the end (e.g. proxy/cache). */
     extra: @Composable () -> Unit = {},
-    onApply: (name: String, w: Int, h: Int, fps: Double, sampleRate: Int) -> Unit,
+    /** The largest picture among the clips (their files' size): the cinema formats are cut from it; null = from the frame. */
+    source: Pair<Int, Int>? = null,
+    /** [fill]: the clips fill the new frame (cropped) or fit inside it (bars); null = left as they are. */
+    onApply: (name: String, w: Int, h: Int, fps: Double, sampleRate: Int, fill: Boolean?) -> Unit,
 ) {
     var n by remember { mutableStateOf(name) }
-    var preset by remember { mutableStateOf(PRESETS.firstOrNull { it.w == width && it.h == height }) }
+    val cinema = remember(source, width, height) { source?.let { cinemaPresets(it.first, it.second, fromSource = true) } ?: cinemaPresets(width, height) }
+    var preset by remember(cinema) { mutableStateOf((PRESETS + cinema).firstOrNull { it.w == width && it.h == height }) }
+    // a new shape: the clips fill the frame (cropped, as a cinema crop – the default) or fit inside it (bars); the same
+    // shape: as they are, unless asked
+    var fillSet by remember { mutableStateOf<Boolean?>(null) }
     var w by remember { mutableStateOf(width.toString()) }
     var h by remember { mutableStateOf(height.toString()) }
     var f by remember { mutableStateOf<Double?>(FRAME_RATES.minByOrNull { kotlin.math.abs(it - fps) }) }
@@ -856,10 +888,19 @@ fun ProjectSettingsDialog(
         text = { androidx.compose.foundation.layout.Column {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 TextInput(stringResource(R.string.projectsscreen_name), n) { n = it }
-                FormatPicker(preset, preset == null, auto = false) { p, _ -> preset = p; if (p != null) { w = p.w.toString(); h = p.h.toString() } }
+                FormatPicker(preset, preset == null, auto = false, cinema = cinema) { p, _ -> preset = p; if (p != null) { w = p.w.toString(); h = p.h.toString() } }
+                if (source != null) Text(stringResource(R.string.projectsscreen_cinema_from, source.first, source.second), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp))
                 Row {
                     TextInput(stringResource(R.string.projectsscreen_width), w, Modifier.weight(1f), stacked = true, number = true) { w = it.filter(Char::isDigit).take(5); preset = null }
                     TextInput(stringResource(R.string.projectsscreen_height), h, Modifier.weight(1f), stacked = true, number = true) { h = it.filter(Char::isDigit).take(5); preset = null }
+                }
+                val nw = w.toIntOrNull() ?: width; val nh = h.toIntOrNull() ?: height
+                val reshaped = nw > 0 && nh > 0 && kotlin.math.abs(nw.toDouble() / nh - width.toDouble() / height) > 0.01
+                val fill = fillSet ?: if (reshaped) true else null
+                androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!reshaped) SpringChip(stringResource(R.string.projectsscreen_clips_keep), fill == null, { fillSet = null }, Modifier.testTag("fmtKeep"))
+                    SpringChip(stringResource(R.string.projectsscreen_clips_fill), fill == true, { fillSet = true }, Modifier.testTag("fmtFill"))
+                    SpringChip(stringResource(R.string.projectsscreen_clips_fit), fill == false, { fillSet = false }, Modifier.testTag("fmtFit"))
                 }
                 FpsPicker(f, auto = false) { f = it }
                 SampleRatePicker(sr) { sr = it }
@@ -876,7 +917,8 @@ fun ProjectSettingsDialog(
             FlatTextButton(onClick = {
                 val ww = (w.toIntOrNull() ?: width).coerceIn(16, 8192) / 2 * 2
                 val hh = (h.toIntOrNull() ?: height).coerceIn(16, 8192) / 2 * 2
-                onApply(n.ifBlank { name }, ww, hh, f ?: fps, sr)
+                val reshaped = kotlin.math.abs(ww.toDouble() / hh - width.toDouble() / height) > 0.01
+                onApply(n.ifBlank { name }, ww, hh, f ?: fps, sr, fillSet ?: if (reshaped) true else null)
             }, modifier = Modifier.testTag("applySettings")) { Text(stringResource(R.string.projectsscreen_save)) }
         },
         dismissButton = { FlatTextButton(onClick = onDismiss) { Text(stringResource(R.string.projectsscreen_cancel)) } },

@@ -1374,9 +1374,12 @@ private fun KlippAppContent(
                 val q = controller.snapshot.sequence
                 // the matte, applied with Save
                 var matte by remember { mutableStateOf(se.gendut.klipp.engine.ProjectMatte.value) }
+                // the clips' largest picture, for the cinema formats (read from the files, off the main thread)
+                val source by androidx.compose.runtime.produceState<Pair<Int, Int>?>(null, controller.revision) { value = controller.largestSource() }
                 ProjectSettingsDialog(
                     controller.currentName, q?.width ?: 1920, q?.height ?: 1080, controller.snapshot.fps, q?.sampleRate ?: 48000,
                     onDismiss = { showSettings = false },
+                    source = source,
                     extra = {
                         MatteSection(matte, state.playhead) { matte = it }
                         PresetRow(stringResource(R.string.app_render_timeline), stringResource(R.string.app_render_timeline_hint), false) {
@@ -1385,11 +1388,13 @@ private fun KlippAppContent(
                         // (rendering automatically and deleting renders apply to every project: they are in the app's settings)
                         PresetRow(stringResource(R.string.app_app_settings), stringResource(R.string.app_render_defaults_hint), false) { showSettings = false; showAppSettings = true }
                     },
-                ) { n, w, h, f, sr ->
+                ) { n, w, h, f, sr, fill ->
                     showSettings = false
                     if (matte != se.gendut.klipp.engine.ProjectMatte.value) { se.gendut.klipp.engine.ProjectMatte.value = matte; controller.requestSave() }
                     if (n != controller.currentName) controller.renameProject(controller.currentId, n)
-                    if (q == null || w != q.width || h != q.height || kotlin.math.abs(f - controller.snapshot.fps) > 0.001 || sr != q.sampleRate) controller.setSequenceSettings(w, h, f, sr)
+                    if (q == null || w != q.width || h != q.height || kotlin.math.abs(f - controller.snapshot.fps) > 0.001 || sr != q.sampleRate) controller.setSequenceSettings(w, h, f, sr, fill = fill)
+                    // the same frame, but the clips asked to fill it (crop) or fit inside it (bars)
+                    else if (fill != null) controller.refitToFrame(fill)
                 }
             }
         }
