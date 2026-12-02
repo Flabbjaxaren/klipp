@@ -574,6 +574,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
             playheadAt = v
         }
     var playing by mutableStateOf(false)
+    /** Loop: at the film's end, playback starts again from the start. */
+    var loop by mutableStateOf(false)
     var selected by mutableStateOf<Long?>(null)
     /** The sequence's tracks as the timeline's rows (see Tracks.kt): V_n … V1, A1 … A_m. Set with [setTrackRows]. */
     var tracks by mutableStateOf(DEFAULT_TRACKS)

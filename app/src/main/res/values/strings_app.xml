@@ -197,4 +197,6 @@
     </plurals>
     <string name="app_export_prores_failed">%1$s couldn\'t be converted from ProRes, so it can\'t be exported: %2$s</string>
     <string name="app_source_still_converting">%1$s is still being converted – it opens when it\'s ready</string>
+    <string name="app_loop">Loop: play the film again from the start</string>
+    <string name="app_loop_off">Loop is on – tap to turn it off</string>
 </resources>

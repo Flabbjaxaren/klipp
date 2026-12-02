@@ -318,4 +318,14 @@ class ShellTest {
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("$dir/70_skal_bla_bild.png")
     }
+
+    @Test fun theLoopButtonSitsInTheTransportAndTurnsLoopOnAndOff() {
+        val st = EditorState()
+        app(st)
+        assertTrue(!st.loop)
+        rule.onNodeWithTag("loop").assertIsDisplayed().performClick(); rule.waitForIdle()
+        assertTrue(st.loop)
+        rule.onNodeWithTag("loop").performClick(); rule.waitForIdle()
+        assertTrue(!st.loop)
+    }
 }

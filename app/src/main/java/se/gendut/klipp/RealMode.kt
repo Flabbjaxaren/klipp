@@ -476,7 +476,12 @@ fun PlaybackSync(
                     continue
                 }
                 when {
-                    p.playbackState == Player.STATE_ENDED -> state.playing = false
+                    // at the end: stop, or with Loop on from the start again
+                    p.playbackState == Player.STATE_ENDED -> if (state.loop && state.projectEnd > 0f) {
+                        state.playhead = 0f; loopHead[0] = 0f
+                        playback.start(0.0)?.let { e -> onError(e); state.playing = false }
+                        lastPos = -1.0; stuckFrames = 0
+                    } else state.playing = false
                     // the player paused itself (e.g. headphones unplugged) – not while its start waits for the first frame
                     !p.playWhenReady -> if (!playback.startPending) state.playing = false
                     // after a reload the player is idle for a moment before it starts buffering – that is not a
