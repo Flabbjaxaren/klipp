@@ -401,4 +401,7 @@
         <item quantity="one">%1$d klipp</item>
         <item quantity="other">%1$d klipp</item>
     </plurals>
+    <string name="exportui_file_date">Datum</string>
+    <string name="exportui_date_first_clip">Första klippet</string>
+    <string name="exportui_date_export">Exporttid</string>
 </resources>

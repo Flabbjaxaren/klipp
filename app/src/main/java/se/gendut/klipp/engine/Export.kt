@@ -47,10 +47,15 @@ data class ExportSettings(
      * bitrate is above it; not saved). An encoder that refuses fails at the start and the export runs again capped.
      */
     val uncapped: Boolean = false,
+    /**
+     * The file's date (the one galleries sort by): false = the first clip's recording date, so the export sits beside
+     * that footage; true = the export's own, so it comes first.
+     */
+    val exportDate: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject().put("h", height).put("fps", fps).put("codec", codec).put("mbps", bitrateMbps.toDouble())
         .put("cbr", cbr).put("key", keyframeSec.toDouble()).put("high", highProfile).put("hdr", hdr)
-        .put("audio", audio).put("akbps", audioKbps).put("sr", sampleRate).put("mono", mono).put("bits", bitDepth).put("hlg", hlg)
+        .put("audio", audio).put("akbps", audioKbps).put("sr", sampleRate).put("mono", mono).put("bits", bitDepth).put("hlg", hlg).put("now", exportDate)
 
     /** Output frame size for a [w]×[h] project (even dimensions, as encoders require). */
     fun outputSize(w: Int, h: Int): Pair<Int, Int> {
@@ -95,6 +100,7 @@ data class ExportSettings(
                 o.optInt("sr", 0).coerceIn(0, 192_000), o.optBoolean("mono", false),
                 o.optInt("bits", 0).let { if (it == 8 || it == 10) it else 0 },
                 o.optBoolean("hlg", false),
+                exportDate = o.optBoolean("now", false),
             )
         }
 

@@ -1504,13 +1504,20 @@ object Exporter {
         val listed = if (st.bitrateMbps > 0f) EncoderCaps.maxMbps(st.codec) else null
         if (listed != null && st.bitrateMbps > listed + 0.5) st = st.copy(uncapped = true)
         // the temporary file is deleted whatever happens (error, cancel, failed first HDR attempt, done)
+        // the file's date: the first video clip's recording time, written into the file (Media3 copies the first input's,
+        // which may be a pre-rendered piece's or none), or the export's own
+        val firstDate = if (st.exportDate) null else runCatching {
+            q?.video.orEmpty().flatMap { it.clips }.filter { it.text == null && it.item > 0 }.minByOrNull { it.start }
+                ?.let { uriOf(it.item) }?.let { recordedAt(context, it) }
+        }.getOrNull()
+        val date = if (st.exportDate) System.currentTimeMillis() else firstDate
         try {
-            val r = exportTo(context, comp, out, name, st, tenBit, expect, onProgress)
+            val r = exportTo(context, comp, out, name, st, tenBit, expect, onProgress, date)
             val e = r.exceptionOrNull() as? androidx.media3.transformer.ExportException
             if (st.uncapped && e != null && e.errorCode in androidx.media3.transformer.ExportException.ERROR_CODE_ENCODER_INIT_FAILED..androidx.media3.transformer.ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED) {
                 se.gendut.klipp.CrashReport.note("export: the encoder refused ${st.bitrateMbps} Mbit/s (lists $listed) – again at its highest")
                 out.delete()
-                return exportTo(context, comp, out, name, st.copy(uncapped = false), tenBit, expect, onProgress)
+                return exportTo(context, comp, out, name, st.copy(uncapped = false), tenBit, expect, onProgress, date)
             }
             return r
         } finally {
@@ -1574,9 +1581,25 @@ object Exporter {
         }.getOrDefault(false)
     }
 
-    private suspend fun exportTo(context: Context, comp: Composition, out: File, name: String, st: ExportSettings, tenBit: Boolean, expect: Pair<Int, Int>?, onProgress: (Int) -> Unit): Result<Uri> {
+    /** When a video was recorded (its own creation time), ms; null if it doesn't say. */
+    private fun recordedAt(context: Context, uri: Uri): Long? {
+        val r = android.media.MediaMetadataRetriever()
+        return try {
+            r.setDataSource(context, uri)
+            val d = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DATE) ?: return null
+            // "yyyyMMddTHHmmss.SSSZ" (sometimes without the milliseconds); 1904 and 1970 = no date
+            val digits = d.filter { it.isDigit() }
+            if (digits.length < 14 || digits.startsWith("1904") || digits.startsWith("1970")) return null
+            val f = java.text.SimpleDateFormat("yyyyMMddHHmmss", java.util.Locale.ROOT).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+            f.parse(digits.substring(0, 14))?.time
+        } catch (_: Exception) { null } finally { runCatching { r.release() } }
+    }
+
+    private suspend fun exportTo(context: Context, comp: Composition, out: File, name: String, st: ExportSettings, tenBit: Boolean, expect: Pair<Int, Int>?, onProgress: (Int) -> Unit, date: Long? = null): Result<Uri> {
         val result = transform(context, comp, out, st, tenBit, expect = expect, onProgress = onProgress)
         result.exceptionOrNull()?.let { return Result.failure(it) }
+        // the file's date as chosen (see ExportSettings.exportDate)
+        if (date != null) runCatching { Mp4Date.set(out, date) }.onFailure { se.gendut.klipp.CrashReport.note("export date: ${it.message}") }
         // the copy stops at a cancel (its half entry removed) up to the moment it is published; once published, the file
         // stays and the export counts as saved even if a cancel comes after (ExportGuard knows – ExportJobs says it)
         return withContext(Dispatchers.IO) {

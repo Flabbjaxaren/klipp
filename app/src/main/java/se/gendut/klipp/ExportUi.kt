@@ -307,6 +307,15 @@ fun ExportDialog(
                     // (simple mode: the file gets the date as its name)
                     if (!simple) TextInput(stringResource(R.string.exportui_file_name), name) { name = it.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80) }
                     ExportPlaceRow()
+                    // the file's date (galleries sort by it): the first clip's recording date, so the export sits beside
+                    // that footage, or the export's own, so it comes first (simple mode: as it is)
+                    if (!simple) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(stringResource(R.string.exportui_file_date), color = K.OnSurfaceVar, fontSize = 13.sp)
+                        ConnectedToggleGroup(listOf(stringResource(R.string.exportui_date_first_clip), stringResource(R.string.exportui_date_export)),
+                            if (s.exportDate) 1 else 0, { s = s.copy(exportDate = it == 1) },
+                            Modifier.weight(1f), height = 40.dp, tag = { if (it == 0) "exp:dateFirst" else "exp:dateNow" })
+                    }
                     ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, hlgSdrNote) { s = it }
                 }
                 Text(
