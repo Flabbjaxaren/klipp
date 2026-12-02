@@ -2256,6 +2256,34 @@ class ProjectController(
         onMessage(Str.t(R.string.projectcontroller_sequence_now, width, height, "%.3f".format(fps).trimEnd('0').trimEnd(',', '.')))
     } }
 
+    /** A video clip's (or still's) picture size as shown – its rotation applied – read from its file; null = unknown or a title. */
+    suspend fun clipPictureSize(clipId: Long): Pair<Int, Int>? = withContext(Dispatchers.IO) {
+        val item = snapshot.sequence?.video.orEmpty().flatMap { it.clips }.firstOrNull { it.id == clipId && it.text == null }?.item
+            ?: return@withContext null
+        pictureSizes.getOrPut(item) { pictureSize(item) ?: return@withContext null }
+    }
+    private val pictureSizes = java.util.concurrent.ConcurrentHashMap<Long, Pair<Int, Int>>()
+
+    private fun pictureSize(item: Long): Pair<Int, Int>? {
+        val u = uriOf(item) ?: return null
+        val video = runCatching {
+            val m = android.media.MediaMetadataRetriever()
+            try {
+                m.setDataSource(context, u)
+                val w = m.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+                val h = m.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+                val rot = m.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                if (w == null || h == null) null else if (rot % 180 != 0) h to w else w to h
+            } finally { m.release() }
+        }.getOrNull()
+        // a still: its bounds (stills are stored upright on import)
+        return (video ?: runCatching {
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(u)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+            if (o.outWidth > 0 && o.outHeight > 0) o.outWidth to o.outHeight else null
+        }.getOrNull())?.takeIf { it.first > 0 && it.second > 0 }
+    }
+
     /** Linked selection on/off (the engine doesn't save it in the project, so it goes in the side file). */
     fun setLinkedSelection(on: Boolean) = scope.launch { editLock.withLock {
         engine.tryExec("sequence.linkedSelection", JSONObject().put("on", on)).onFailure { onMessage(friendly(it.message)) }

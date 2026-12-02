@@ -1028,6 +1028,13 @@ fun MotionOverlay(state: EditorState, modifier: Modifier = Modifier) {
         c.snapshot.sequence?.video?.firstNotNullOfOrNull { tr -> tr.clips.firstOrNull { it.id == id && it.text != null } }
     }
     val titleNow by rememberUpdatedState(titleSnap)
+    // a video clip's picture size (as shown), for the soft stop at the frame's edge (EdgeStop); not for a cropped one,
+    // whose visible part is smaller than its picture
+    val picture by androidx.compose.runtime.produceState<Pair<Int, Int>?>(null, id, controller) {
+        value = if (p.isTitle) null else controller?.clipPictureSize(id)
+    }
+    val cropped = LocalGradeState.current?.shown(id)?.layer?.crop != null
+    val pictureNow by rememberUpdatedState(picture.takeUnless { cropped })
     // a title held at the middle of the picture (across / up and down): drawn as a lime line
     var midX by remember { mutableStateOf(false) }
     var midY by remember { mutableStateOf(false) }
@@ -1040,6 +1047,8 @@ fun MotionOverlay(state: EditorState, modifier: Modifier = Modifier) {
                     active = true
                     scope.launch { glow.animateTo(1f, Springs.pop()) }
                     var rawX = x; var rawY = y; var rawK = k; var rawR = r
+                    var edgeHeld = false
+                    val slack = 40.dp.toPx() / s
                     var snapX = rawX > w / 2; var snapY = rawY > h / 2; var snapK = rawK > 100f; var snapR = kotlin.math.floor(rawR / 90f).roundToInt()
                     // a title: where its text's middle lies from its position (the text box's center, as drawn now)
                     val textMid = if (!pNow.isTitle) null else (titleNow?.let { c ->
@@ -1076,6 +1085,13 @@ fun MotionOverlay(state: EditorState, modifier: Modifier = Modifier) {
                             if (sx != snapX || sy != snapY || sk != snapK || sr != snapR) haptics.tick()
                             snapX = sx; snapY = sy; snapK = sk; snapR = sr
                             x = rawX; y = rawY; k = rawK; r = rawR
+                            // a picture that covers the frame stops softly at its edge (a tick as it catches)
+                            pictureNow?.let { (pw, ph) ->
+                                val held = EdgeStop.hold(rawX, rawY, rawR, w, h, EdgeStop.limits(pw, ph, rawK, rawR, w, h), slack)
+                                if (held.held && !edgeHeld) haptics.tick()
+                                edgeHeld = held.held
+                                x = held.x; y = held.y
+                            }
                             // a title near the middle: held there (with a tick as it catches)
                             if (textMid != null) {
                                 val mx = abs(rawX + textMid.x - w / 2) < near
