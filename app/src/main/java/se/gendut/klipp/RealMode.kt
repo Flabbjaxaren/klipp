@@ -1039,7 +1039,8 @@ fun ProgramStack(
         UpperLayers(controller, state, playback.player, gradeOf = { gs?.grades?.get(it) },
             look = if (wholeLook) se.gendut.klipp.engine.Look.NONE else playback.look, gradesKey = gs?.revision, titles = !wholeLook)
     }
-    if (wholeLook) ProgramTitles(controller, state, { gs?.grades?.get(it) }, gs?.revision)
+    // (the matte outside the look, as in the export: its bars stay black)
+    if (wholeLook) { MatteOverlay(state); ProgramTitles(controller, state, { gs?.grades?.get(it) }, gs?.revision) }
 }
 
 @OptIn(UnstableApi::class)

@@ -735,6 +735,7 @@ private fun KlippAppContent(
         controller.extraSave = { gradeToJson(grade, mix).put("linkedSelection", state.linkedSelection).put("grades", gs.toJson())
             .put("transitionBlur", se.gendut.klipp.engine.TransitionLooks.toJson())
             .put("safeZone", org.json.JSONObject().put("platform", state.safeZone ?: "").put("alpha", state.safeZoneAlpha.toDouble()))
+            .put("matte", se.gendut.klipp.engine.ProjectMatte.toJson())
             .put("magnetic", state.magSide.toJson()) }
         // the pieces get the clip's grade as part of the split (undone with it) – no separate color step
         controller.onSplit = { old, fresh ->
@@ -774,6 +775,7 @@ private fun KlippAppContent(
             se.gendut.klipp.engine.RenderCache.renderAll = false
             se.gendut.klipp.engine.RenderCache.halted = false
             se.gendut.klipp.engine.TransitionLooks.load(o.optJSONObject("transitionBlur"))
+            se.gendut.klipp.engine.ProjectMatte.load(o.optJSONObject("matte"))
             o.optJSONObject("safeZone").let { z ->
                 state.safeZone = se.gendut.klipp.engine.SafeZones.byKey(z?.optString("platform"))?.key
                 state.safeZoneAlpha = (z?.optDouble("alpha", 0.45) ?: 0.45).toFloat().coerceIn(0.1f, 0.9f)
@@ -1370,10 +1372,13 @@ private fun KlippAppContent(
             }
             if (showSettings) {
                 val q = controller.snapshot.sequence
+                // the matte, applied with Save
+                var matte by remember { mutableStateOf(se.gendut.klipp.engine.ProjectMatte.value) }
                 ProjectSettingsDialog(
                     controller.currentName, q?.width ?: 1920, q?.height ?: 1080, controller.snapshot.fps, q?.sampleRate ?: 48000,
                     onDismiss = { showSettings = false },
                     extra = {
+                        MatteSection(matte, state.playhead) { matte = it }
                         PresetRow(stringResource(R.string.app_render_timeline), stringResource(R.string.app_render_timeline_hint), false) {
                             showSettings = false; se.gendut.klipp.engine.RenderCache.halted = false; se.gendut.klipp.engine.RenderCache.renderAll = true
                         }
@@ -1382,6 +1387,7 @@ private fun KlippAppContent(
                     },
                 ) { n, w, h, f, sr ->
                     showSettings = false
+                    if (matte != se.gendut.klipp.engine.ProjectMatte.value) { se.gendut.klipp.engine.ProjectMatte.value = matte; controller.requestSave() }
                     if (n != controller.currentName) controller.renameProject(controller.currentId, n)
                     if (q == null || w != q.width || h != q.height || kotlin.math.abs(f - controller.snapshot.fps) > 0.001 || sr != q.sampleRate) controller.setSequenceSettings(w, h, f, sr)
                 }

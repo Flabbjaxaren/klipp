@@ -106,6 +106,8 @@ fun UpperLayers(
         // back-to-back segments (a dissolve's two halves, clips next to each other in an upper track): two players
         // taking turns, see Alternate
         for (layer in uppers) for (part in Alternate.split(layer)) key(part.name) { LayerVideo(part, plan, controller, state, main, gradeOf, look, planName = layer.name) }
+        // the project's matte over the pictures, under the titles and captions (as the export draws it)
+        if (titles) MatteOverlay(state)
         if (titles && (plan.overlays.isNotEmpty() || PictureOverlays.any(controller, plan))) OverlayText(plan, state, controller)
     }
 }

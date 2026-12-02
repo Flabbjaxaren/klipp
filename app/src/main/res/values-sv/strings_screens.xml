@@ -413,4 +413,12 @@
     <string name="videopicker_sort_longest">Längst</string>
     <string name="videopicker_sort_largest">Störst</string>
     <string name="videopicker_select_all">Markera alla</string>
+    <string name="matte_title">Filmband (svarta band)</string>
+    <string name="matte_hint">Svarta band över hela bilden; rutan behåller sin storlek, titlar och undertexter ligger ovanpå</string>
+    <string name="matte_reveal">Glid in/ut</string>
+    <string name="matte_reveal_none">Ingen</string>
+    <string name="matte_reveal_open">Öppna vid spelhuvudet</string>
+    <string name="matte_reveal_close">Stäng vid spelhuvudet</string>
+    <string name="matte_seconds">%1$d s</string>
+    <string name="matte_reveal_when">Från %1$s, under %2$d s</string>
 </resources>

@@ -462,6 +462,7 @@ fun LivePreview(
             val f = min(w.toFloat() / img.width, h.toFloat() / img.height) * s
             val iw = img.width * f; val ih = img.height * f
             drawImage(img, dstOffset = IntOffset(((size.width - iw) / 2).roundToInt(), ((size.height - ih) / 2).roundToInt()), dstSize = IntSize(iw.roundToInt().coerceAtLeast(1), ih.roundToInt().coerceAtLeast(1)))
+            drawMatte(se.gendut.klipp.engine.ProjectMatte.value, stale.toDouble())
         }
         return
     }
@@ -477,9 +478,15 @@ fun LivePreview(
             val iw = img.width * f; val ih = img.height * f
             drawImage(img, dstOffset = IntOffset(((size.width - iw) / 2).roundToInt(), ((size.height - ih) / 2).roundToInt()), dstSize = IntSize(iw.roundToInt().coerceAtLeast(1), ih.roundToInt().coerceAtLeast(1)))
         }
+        // the project's matte: over the pictures, under the titles and captions (as in the export) – drawn here too, so
+        // it never flashes away while this picture stands in for the player's
+        val matte = se.gendut.klipp.engine.ProjectMatte.value
+        val matteAt = (stale ?: t.toFloat()).toDouble()
+        var matteDrawn = matte == null
         for (c in layers) {
             val text = c.text
             if (text != null) {
+                if (!matteDrawn) { drawMatte(matte, matteAt); matteDrawn = true }
                 val half = halves[c.id]
                 val img = half?.let { TitleBitmaps.cached(it, w / 2, h / 2) } ?: titles[c.id] ?: continue
                 // (the picture behind the playhead: the titles of its time – not one of the new place over it)
@@ -533,6 +540,7 @@ fun LivePreview(
                 }
             }
         }
+        if (!matteDrawn) drawMatte(matte, matteAt)
         // captions on top, with the track's style (same drawing as playback and export)
         // (at the timeline's very end: its last frame's captions, as playback shows – lastFrameAt)
         val tc = lastFrameAt(controller.snapshot)?.let { minOf(t, it) } ?: t

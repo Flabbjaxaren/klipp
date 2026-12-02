@@ -413,4 +413,12 @@
     <string name="videopicker_sort_longest">Longest</string>
     <string name="videopicker_sort_largest">Largest</string>
     <string name="videopicker_select_all">Select all</string>
+    <string name="matte_title">Matte (cinema bars)</string>
+    <string name="matte_hint">Black bars over the whole picture; the frame keeps its size, titles and captions stay on top</string>
+    <string name="matte_reveal">Reveal</string>
+    <string name="matte_reveal_none">None</string>
+    <string name="matte_reveal_open">Open at the playhead</string>
+    <string name="matte_reveal_close">Close at the playhead</string>
+    <string name="matte_seconds">%1$d s</string>
+    <string name="matte_reveal_when">From %1$s, over %2$d s</string>
 </resources>

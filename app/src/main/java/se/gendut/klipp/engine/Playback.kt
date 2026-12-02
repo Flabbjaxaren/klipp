@@ -636,6 +636,9 @@ object CompositionBuilder {
         if (hasVideo && plan != null) {
             val fx = ArrayList<androidx.media3.common.Effect>(videoEffects(look))
             if (!multi && plan.blackFades.isNotEmpty()) fx += BlackFade(plan.blackFades, TimeBase(plan.length, plan.origin).also { times += it }, plan.rendered)
+            // the project's matte over the whole picture, before the titles and captions (which stay on top) – only in the
+            // finished picture (the export): the preview draws it itself (MatteOverlay), and pre-rendered pieces don't hold it
+            if (overlays && range == null) ProjectMatte.value?.let { m -> fx += MatteEffect(m, TimeBase(plan.length, plan.origin).also { times += it }) }
             if (overlays && plan.overlays.isNotEmpty()) {
                 if (!multi) fx.add(0, androidx.media3.effect.Presentation.createForWidthAndHeight(plan.width, plan.height, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT))
                 // titles and captions as separate overlays (they can show at the same time); captions on top
