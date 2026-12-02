@@ -11,7 +11,7 @@ import java.io.DataOutputStream
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "sv")
 class Mp4DateTest {
     private fun box(type: String, vararg body: ByteArray): ByteArray {
         val inner = body.fold(ByteArray(0)) { a, b -> a + b }

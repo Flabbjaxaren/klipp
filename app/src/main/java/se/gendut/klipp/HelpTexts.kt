@@ -5,7 +5,7 @@ package se.gendut.klipp
  * The texts are string resources (strings_help.xml), so they follow the app's language.
  */
 object HelpTexts {
-    fun of(tag: String?): String? = idOf(tag)?.let { Str.t(it) }
+    fun of(tag: String?): String? = idOf(tag)?.let { Str.raw(it) }
     fun idOf(tag: String?): Int? = tag?.let { BY_TAG[it] }
 
     /** Every tag with help (for the test that each has its text in both languages). */

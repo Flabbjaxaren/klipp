@@ -8,7 +8,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "sv")
 class PickSortTest {
     private fun v(name: String, time: Long, ms: Long, bytes: Long) =
         VideoLibrary.Video(Uri.parse("content://media/$name"), name, ms, 1920, 1080, time, "Camera", bytes = bytes)

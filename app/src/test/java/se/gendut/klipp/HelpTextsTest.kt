@@ -8,7 +8,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "sv")
 class HelpTextsTest {
     private fun texts(locale: String): Map<String, String> {
         val c = ApplicationProvider.getApplicationContext<android.content.Context>()
@@ -25,6 +25,8 @@ class HelpTextsTest {
             assertTrue("$tag sv", sv.getValue(tag).length > 10)
             assertTrue("$tag is translated", en.getValue(tag) != sv.getValue(tag))
         }
+        // shown as they are (never formatted: a plain % in a text must not break the control it belongs to)
+        for (tag in HelpTexts.tags) assertTrue(tag, HelpTexts.of(tag)!!.isNotEmpty())
         // other programs are never named
         val banned = Regex("(?i)final cut|premiere|capcut|resolve|davinci(?! intermediate)|apple(?! log)|mister horse")
         for ((tag, t) in en + sv.mapKeys { it.key + " sv" }) assertTrue("$tag: $t", !banned.containsMatchIn(t))

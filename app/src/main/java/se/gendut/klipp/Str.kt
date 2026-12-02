@@ -21,6 +21,9 @@ object Str {
 
     fun t(@StringRes id: Int, vararg args: Any): String = ctx.getString(id, *args)
 
+    /** The text as it is, never formatted (a plain % in it stays as it is: the help texts). */
+    fun raw(@StringRes id: Int): String = ctx.getString(id)
+
     fun p(@PluralsRes id: Int, count: Int, vararg args: Any): String = ctx.resources.getQuantityString(id, count, *args)
 
     /**

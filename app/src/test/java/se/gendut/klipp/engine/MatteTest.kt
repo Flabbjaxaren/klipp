@@ -8,7 +8,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "sv")
 class MatteTest {
     @Test fun aWiderShapeLeavesBarsAtTheTopAndBottomANarrowerOneAtTheSides() {
         val (kx, ky) = Matte(2.39f).keep(5.0, 16f / 9f)
