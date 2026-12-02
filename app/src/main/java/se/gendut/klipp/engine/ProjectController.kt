@@ -2272,8 +2272,8 @@ class ProjectController(
     /**
      * The clips' scale after a new frame [w1]×[h1] (from [w0]×[h0]): a clip's Scale 100 % is its picture fitted into the
      * frame, so [fill] scales a clip that was fitted or filling to fill the new frame (cropped – the cinema crop), else to
-     * fit it (bars). A scale set by hand, and clips with position or scale keyframes, stay as they are (positions are
-     * moved by FormatChange). The engine's own "scale motion" isn't used: it scales Scale as if it were in source pixels.
+     * fit it (bars); a clip whose scale moves has every keyframe scaled alike. A scale set by hand stays as it is
+     * (positions are moved by FormatChange). The engine's own "scale motion" isn't used: it scales Scale as if it were in source pixels.
      */
     private suspend fun refitClips(clips: List<ClipSnap>, w0: Int, h0: Int, w1: Int, h1: Int, fill: Boolean) {
         fun fillRatio(item: Long, w: Int, h: Int): Double? {
@@ -2282,13 +2282,21 @@ class ProjectController(
             return maxOf(fx, fy) / minOf(fx, fy)
         }
         for (c in clips) {
-            if (c.text != null || c.kf.containsKey(KfKeys.POSITION) || c.kf.containsKey(KfKeys.SCALE)) continue
+            if (c.text != null) continue
+            // a scale that moves (a zoom preset, keyframes): its first keyframe says whether the clip was fitted or filling,
+            // and every keyframe is scaled by the same factor – the movement stays, the picture fills (or fits) the new
+            // frame (they were left as they were, so a zoomed clip showed bars at the sides of a wider format)
+            val keys = c.kf[KfKeys.SCALE].orEmpty()
+            val base = keys.firstOrNull()?.v?.firstOrNull() ?: c.scale
             val r0 = fillRatio(c.item, w0, h0) ?: continue
-            val fitted = kotlin.math.abs(c.scale - 100.0) < 0.5; val filling = kotlin.math.abs(c.scale - 100.0 * r0) < 0.5
+            val fitted = kotlin.math.abs(base - 100.0) < 0.5; val filling = kotlin.math.abs(base - 100.0 * r0) < 0.5
             if (!fitted && !filling) continue
             val r1 = fillRatio(c.item, w1, h1) ?: continue
             val ns = if (fill) 100.0 * r1 else 100.0
-            if (kotlin.math.abs(ns - c.scale) > 0.01) engine.tryExec("effects.setParam", JSONObject().put("clip", c.id).put("effect", "motion").put("param", "scale").put("value", ns))
+            if (kotlin.math.abs(ns - base) <= 0.01) continue
+            if (keys.isEmpty()) engine.tryExec("effects.setParam", JSONObject().put("clip", c.id).put("effect", "motion").put("param", "scale").put("value", ns))
+            else for (k in keys) engine.tryExec("effects.setKeyframe", JSONObject().put("clip", c.id).put("effect", "motion").put("param", "scale")
+                .put("mediaTime", k.mt).put("value", (k.v.firstOrNull() ?: base) * ns / base))
         }
     }
 
