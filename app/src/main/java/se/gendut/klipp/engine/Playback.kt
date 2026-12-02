@@ -1499,9 +1499,20 @@ object Exporter {
             }
         }
         val out = File(context.cacheDir, "export_${System.currentTimeMillis()}.mp4")
+        // a bitrate above what the encoder lists goes on as chosen (encoders often take more); if the encoder refuses it,
+        // the export runs again with the listed highest
+        val listed = if (st.bitrateMbps > 0f) EncoderCaps.maxMbps(st.codec) else null
+        if (listed != null && st.bitrateMbps > listed + 0.5) st = st.copy(uncapped = true)
         // the temporary file is deleted whatever happens (error, cancel, failed first HDR attempt, done)
         try {
-            return exportTo(context, comp, out, name, st, tenBit, expect, onProgress)
+            val r = exportTo(context, comp, out, name, st, tenBit, expect, onProgress)
+            val e = r.exceptionOrNull() as? androidx.media3.transformer.ExportException
+            if (st.uncapped && e != null && e.errorCode in androidx.media3.transformer.ExportException.ERROR_CODE_ENCODER_INIT_FAILED..androidx.media3.transformer.ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED) {
+                se.gendut.klipp.CrashReport.note("export: the encoder refused ${st.bitrateMbps} Mbit/s (lists $listed) – again at its highest")
+                out.delete()
+                return exportTo(context, comp, out, name, st.copy(uncapped = false), tenBit, expect, onProgress)
+            }
+            return r
         } finally {
             out.delete()
         }
@@ -1552,7 +1563,7 @@ object Exporter {
             .setEnableFallback(true)
             .setRequestedVideoEncoderSettings(v.build())
             .setRequestedAudioEncoderSettings(androidx.media3.transformer.AudioEncoderSettings.Builder().setBitrate(st.audioKbps * 1000).build())
-            .build()
+            .build().also { it.ignoreBitrateCap = st.uncapped }
     }
 
     private val avcHighSupported: Boolean by lazy {

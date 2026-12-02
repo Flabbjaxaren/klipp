@@ -229,6 +229,12 @@ public final class DefaultEncoderFactory implements Codec.EncoderFactory {
   private final @C.Priority int codecPriority;
   private final boolean enableFormatFallback;
 
+  /**
+   * Klipp: pass the requested video bitrate on as it is, above the range the picked encoder lists (set right after
+   * build, before the factory is used).
+   */
+  public volatile boolean ignoreBitrateCap = false;
+
   private DefaultEncoderFactory(Builder builder) {
     this.context = builder.context;
     this.videoEncoderSelector = builder.videoEncoderSelector;
@@ -346,7 +352,8 @@ public final class DefaultEncoderFactory implements Codec.EncoderFactory {
             enableFallback,
             enableFormatFallback,
             enableCodecDbLite,
-            enableCodecDbLiteBitrate);
+            enableCodecDbLiteBitrate,
+            ignoreBitrateCap);
 
     if (encoderConfiguration == null) {
       throw createExportException(
@@ -500,7 +507,8 @@ public final class DefaultEncoderFactory implements Codec.EncoderFactory {
             /* enableFallback= */ true,
             /* enableFormatFallback= */ false,
             enableCodecDbLite,
-            enableCodecDbLiteBitrate);
+            enableCodecDbLiteBitrate,
+            /* ignoreBitrateCap= */ false);
 
     return encoderConfiguration != null;
   }
@@ -530,7 +538,8 @@ public final class DefaultEncoderFactory implements Codec.EncoderFactory {
       boolean enableFallback,
       boolean enableFormatFallback,
       boolean enableCodecDbLite,
-      boolean enableCodecDbLiteBitrate) {
+      boolean enableCodecDbLiteBitrate,
+      boolean ignoreBitrateCap) {
     String mimeType = checkNotNull(requestedFormat.sampleMimeType);
     ImmutableList<MediaCodecInfo> filteredEncoderInfos =
         encoderSelector.selectEncoderInfos(mimeType);
@@ -639,8 +648,12 @@ public final class DefaultEncoderFactory implements Codec.EncoderFactory {
     }
 
     MediaCodecInfo pickedEncoderInfo = filteredEncoderInfos.get(0);
+    // Klipp: with ignoreBitrateCap the bitrate asked for goes on above the range the encoder lists (encoders often take
+    // more than their media_codecs entry says); one that refuses fails at configure, and Klipp exports again capped
     int closestSupportedBitrate =
-        EncoderUtil.getSupportedBitrateRange(pickedEncoderInfo, mimeType).clamp(requestedBitrate);
+        ignoreBitrateCap
+            ? max(1, requestedBitrate)
+            : EncoderUtil.getSupportedBitrateRange(pickedEncoderInfo, mimeType).clamp(requestedBitrate);
     settingsBuilder.setBitrate(closestSupportedBitrate);
     encoderSupportedFormatBuilder.setAverageBitrate(closestSupportedBitrate);
 

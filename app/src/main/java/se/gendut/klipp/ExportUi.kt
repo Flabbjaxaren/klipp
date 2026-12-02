@@ -201,7 +201,7 @@ fun ExportOptions(
             else -> { custom = false; onChange(s.copy(bitrateMbps = levels[v].toFloat())) }
         }
     }
-    if (qSel == CUSTOM_Q) PropSlider(stringResource(R.string.exportui_mbps_unit), if (s.bitrateMbps > 0f) s.bitrateMbps else levels[ExportPresets.STANDARD].toFloat(), 1f, 200f, levels[ExportPresets.STANDARD].toFloat(),
+    if (qSel == CUSTOM_Q) PropSlider(stringResource(R.string.exportui_mbps_unit), if (s.bitrateMbps > 0f) s.bitrateMbps else levels[ExportPresets.STANDARD].toFloat(), 1f, 300f, levels[ExportPresets.STANDARD].toFloat(),
         { "%.0f".format(it) }, "expBitrate", lane = false) { onChange(s.copy(bitrateMbps = Math.round(it).toFloat())) }
     Chips {
         Choice(stringResource(R.string.exportui_vbr), !s.cbr, true, "exp:vbr") { onChange(s.copy(cbr = false)) }

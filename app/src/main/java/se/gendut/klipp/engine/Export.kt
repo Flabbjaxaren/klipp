@@ -42,6 +42,11 @@ data class ExportSettings(
     val mono: Boolean = false,
     val bitDepth: Int = 0,
     val hlg: Boolean = false,
+    /**
+     * The bitrate goes to the encoder as chosen, above the range the encoder lists (set by the export when the chosen
+     * bitrate is above it; not saved). An encoder that refuses fails at the start and the export runs again capped.
+     */
+    val uncapped: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject().put("h", height).put("fps", fps).put("codec", codec).put("mbps", bitrateMbps.toDouble())
         .put("cbr", cbr).put("key", keyframeSec.toDouble()).put("high", highProfile).put("hdr", hdr)
@@ -153,6 +158,11 @@ object EncoderCaps {
     fun sizeSupported(mime: String, w: Int, h: Int): Boolean = runCatching {
         EncoderUtil.getSupportedEncoders(mime).any { EncoderUtil.isSizeSupported(it, mime, w, h) }
     }.getOrDefault(false)
+
+    /** The highest bitrate (Mbit/s) the phone's first encoder for [mime] lists – Media3 caps the bitrate there. null = unknown. */
+    fun maxMbps(mime: String): Double? = runCatching {
+        EncoderUtil.getSupportedEncoders(mime).firstOrNull()?.let { EncoderUtil.getSupportedBitrateRange(it, mime).upper / 1e6 }
+    }.getOrNull()
 
     /** Can the phone encode HDR (HLG or PQ, 10-bit) with HEVC? */
     val hdrSupported: Boolean by lazy {
