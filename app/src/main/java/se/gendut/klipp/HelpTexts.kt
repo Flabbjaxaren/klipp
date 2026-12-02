@@ -14,6 +14,7 @@ object HelpTexts {
     private val BY_TAG: Map<String, Int> = mapOf(
         // playback
         "loop" to R.string.help_loop,
+        "videoPicker:files" to R.string.help_videopicker_files,
         // color page: the tools
         "editor:Hjul" to R.string.help_editor_hjul,
         "editor:Kurvor" to R.string.help_editor_kurvor,

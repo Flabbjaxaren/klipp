@@ -220,7 +220,9 @@ fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onC
             RoundIcon(Ic.Close, stringResource(R.string.videopicker_close)) { onClose() }
             Text(stringResource(R.string.videopicker_title), color = K.OnSurface, fontSize = 28.sp, lineHeight = 36.sp, fontFamily = Type.Heavy, maxLines = 1, modifier = Modifier.weight(1f))
             if (folder != MCRAW_FOLDER) PickSortButton(sort) { sort = it; PickSort.save(ctx, it) }
-            PillButton(stringResource(R.string.videopicker_files_app), { onFilesApp() }, icon = Ic.Folder, filled = false, modifier = Modifier.padding(end = 8.dp).testTag("videoPicker:files"))
+            // the files app as a folder icon (with the sort pill, the title and close a pill with a name made the row tight;
+            // a long press says what it opens)
+            RoundIcon(Ic.Folder, stringResource(R.string.videopicker_files_app), modifier = Modifier.testTag("videoPicker:files"), helpTag = "videoPicker:files") { onFilesApp() }
         }
         // what to list: videos, pictures or sound (picked files of every kind stay picked across the tabs)
         ToolTabs(listOf(

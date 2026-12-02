@@ -275,4 +275,5 @@
     <string name="guide_tip2">Compare splits the picture against a still or the clip without its grade. The scopes (waveform, parade, vectorscope) show the levels honestly when your eyes have got used to a look.</string>
     <string name="guide_tip3_title">One grade for many clips</string>
     <string name="guide_tip3">Copy grade on one clip, then Paste grade on the others: clips from the same shoot usually need the same base.</string>
+    <string name="help_videopicker_files">Opens the phone\'s files app, for anything this list doesn\'t show: files on a memory card, in the cloud or in other folders.</string>
 </resources>

@@ -275,4 +275,5 @@
     <string name="guide_tip2">Jämför delar bilden mot en stillbild eller klippet utan färgsättning. Mätarna (vågform, RGB-parad, vektorskop) visar nivåerna ärligt när ögonen har vant sig vid en look.</string>
     <string name="guide_tip3_title">En färgsättning för många klipp</string>
     <string name="guide_tip3">Kopiera grade på ett klipp och Klistra in grade på de andra: klipp från samma inspelning behöver oftast samma grund.</string>
+    <string name="help_videopicker_files">Öppnar telefonens filapp, för det som listan inte visar: filer på minneskort, i molnet eller i andra mappar.</string>
 </resources>
