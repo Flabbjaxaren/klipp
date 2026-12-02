@@ -255,6 +255,12 @@ private fun KlippAppContent(
     // the clip whose "Follow person" sheet is open
     var followPersonFor by remember { mutableStateOf<Long?>(null) }
     var sourceMedia by remember { mutableStateOf<se.gendut.klipp.engine.MediaInfo?>(null) }
+    // a ProRes / CineForm item opens in the source once converted (before that it has no file to show); a message says so
+    fun openableSource(m: se.gendut.klipp.engine.MediaInfo): Boolean {
+        if (controller == null || controller.uriOf(m.id) != null) return true
+        toaster.show(Str.t(R.string.app_source_still_converting, m.name))
+        return false
+    }
     /** The export job (it belongs to the export service, not to this screen: a new screen finds it running). */
     val exportJob = se.gendut.klipp.engine.ExportJobs.status
     var confirmNew by remember { mutableStateOf(false) }
@@ -1251,7 +1257,10 @@ private fun KlippAppContent(
         // At the bottom: undo/redo and the dock (the actions for what is selected, or the page's tabs), with what is
         // selected named above. Hidden on the edit page while the source is open – the timeline is needed then.
         // In landscape it sits under the picture on the left.
-        val bottomBar by remember { derivedStateOf { sourceMedia == null || page.value.roundToInt() != 0 } }
+        // hidden only while the source is shown: a source with no file yet (a ProRes clip still converting) leaves the
+        // program monitor in view, and the bar with it
+        val sourceShown = sourceMedia?.let { m -> controller?.let { c -> c.revision; c.uriOf(m.id) } } != null
+        val bottomBar by remember(sourceShown) { derivedStateOf { !sourceShown || page.value.roundToInt() != 0 } }
         AnimatedVisibility(
             bottomBar,
             enter = slideInVertically(spring(0.7f, 400f)) { it } + fadeIn(),
@@ -1326,8 +1335,8 @@ private fun KlippAppContent(
         }
 
         if (controller != null && sourcePlayback != null) {
-            MediaSheet(mediaOpen, remember(controller) { controllerLibrary(controller) }, ::openImport, onOpen = { state.playing = false; playback?.player?.pause(); sourceMedia = it; mediaOpen = false; goTo(0) }, onClose = { mediaOpen = false },
-                onOpenText = { state.sourceInText = true; state.playing = false; playback?.player?.pause(); sourceMedia = it; mediaOpen = false; goTo(0) })
+            MediaSheet(mediaOpen, remember(controller) { controllerLibrary(controller) }, ::openImport, onOpen = { if (openableSource(it)) { state.playing = false; playback?.player?.pause(); sourceMedia = it; mediaOpen = false; goTo(0) } }, onClose = { mediaOpen = false },
+                onOpenText = { if (openableSource(it)) { state.sourceInText = true; state.playing = false; playback?.player?.pause(); sourceMedia = it; mediaOpen = false; goTo(0) } })
             ExportOverlay(exportJob?.takeIf { it.active }?.percent) { se.gendut.klipp.engine.ExportJobs.cancel(se.gendut.klipp.engine.ExportJobs.Reason.USER) }
         }
 

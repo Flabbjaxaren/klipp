@@ -196,4 +196,5 @@
         <item quantity="other">%1$d graded clips go in as SDR (white at 75 %%) – e.g. %2$s</item>
     </plurals>
     <string name="app_export_prores_failed">%1$s couldn\'t be converted from ProRes, so it can\'t be exported: %2$s</string>
+    <string name="app_source_still_converting">%1$s is still being converted – it opens when it\'s ready</string>
 </resources>
