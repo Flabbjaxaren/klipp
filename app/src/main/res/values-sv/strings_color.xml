@@ -278,4 +278,5 @@
     <string name="craw_develop_quality">Kvalitet</string>
     <string name="craw_quality_standard">Standard</string>
     <string name="craw_quality_high">Hög – större filer</string>
+    <string name="film_card_preview">Förhandsvisning</string>
 </resources>

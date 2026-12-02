@@ -25,5 +25,12 @@ class FilmBrowserTest {
         rule.onNodeWithTag("film:stock:b").performClick(); rule.waitForIdle()
         rule.onNodeWithTag("film:stock:b").performTouchInput { longClick() }; rule.waitForIdle()
         assertEquals(listOf("pick b", "hold b", "hold null"), log)
+        // while held, the card says it is only a preview; released, the mark goes
+        rule.onNodeWithTag("film:stock:a").performTouchInput { down(center); advanceEventTime(1000); move() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("film:stock:a:preview", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("film:stock:a").performTouchInput { up() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("film:stock:a:preview", useUnmergedTree = true).assertDoesNotExist()
     }
 }

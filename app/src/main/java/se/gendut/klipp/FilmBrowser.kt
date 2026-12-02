@@ -21,11 +21,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -80,6 +83,9 @@ private fun FilmCard(item: FilmCardItem, on: Boolean, preview: FilmPreview?, onT
     val hold by rememberUpdatedState(onHold)
     val film by rememberUpdatedState(item.film)
     val shape = RoundedCornerShape(10.dp)
+    // held: the film is only being tried on the big picture – a dashed frame and a "Preview" mark, unlike the chosen
+    // card's solid one
+    var holding by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     Column(Modifier.width(112.dp)) {
         Text(
             item.group ?: "", color = K.Primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
@@ -87,16 +93,23 @@ private fun FilmCard(item: FilmCardItem, on: Boolean, preview: FilmPreview?, onT
         )
         Box(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape).background(K.SurfaceHigh)
-                .then(if (on) Modifier.border(2.dp, K.Primary, shape) else Modifier)
+                .then(if (on && !holding) Modifier.border(2.dp, K.Primary, shape) else Modifier)
+                .then(if (holding) Modifier.drawWithContent {
+                    drawContent()
+                    val w = 2.5.dp.toPx()
+                    drawRoundRect(androidx.compose.ui.graphics.Color.White, topLeft = androidx.compose.ui.geometry.Offset(w / 2, w / 2),
+                        size = androidx.compose.ui.geometry.Size(size.width - w, size.height - w), cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(w, pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 4.dp.toPx()))))
+                } else Modifier)
                 .pointerInput(Unit) {
                     var held = false
                     detectTapGestures(
                         onPress = {
                             held = false
                             tryAwaitRelease()
-                            if (held) { held = false; hold(null) }
+                            if (held) { held = false; holding = false; hold(null) }
                         },
-                        onLongPress = { held = true; haptics.tick(); hold(film) },
+                        onLongPress = { held = true; holding = true; haptics.tick(); hold(film) },
                         onTap = { tap() },
                     )
                 }
@@ -106,7 +119,16 @@ private fun FilmCard(item: FilmCardItem, on: Boolean, preview: FilmPreview?, onT
             val i = img
             if (i != null) Image(i, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else Text(item.label, color = K.OnSurfaceVar, fontSize = 11.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(6.dp))
-            if (on) Box(
+            if (holding) Row(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).clip(RoundedCornerShape(8.dp)).background(K.Bg.copy(alpha = 0.75f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp).testTag("$tag:preview"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Ic.Eye, null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(12.dp))
+                Text(androidx.compose.ui.res.stringResource(R.string.film_card_preview), color = androidx.compose.ui.graphics.Color.White, fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.padding(start = 3.dp))
+            }
+            if (on && !holding) Box(
                 Modifier.align(Alignment.TopEnd).padding(4.dp).size(18.dp).clip(RoundedCornerShape(9.dp)).background(K.Primary),
                 contentAlignment = Alignment.Center,
             ) { Icon(Ic.Check, null, tint = K.Surface, modifier = Modifier.size(12.dp)) }
