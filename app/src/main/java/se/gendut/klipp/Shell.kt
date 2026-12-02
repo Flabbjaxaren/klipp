@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.widthIn
@@ -275,13 +276,16 @@ internal fun Transport(state: EditorState) {
     val playR by animateDpAsState(if (state.playing) 24.dp else 18.dp, spring(0.45f, 500f), label = "pr")
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            // loop: at the end, playback starts again from the start (the accent while on)
+            // loop: at the end, playback starts again from the start (the accent while on). The three share the space
+            // left of the edit buttons evenly, each at most 44 dp – on a narrow phone they all get smaller, rather than
+            // the last one squeezed to a sliver
+            val each = Modifier.weight(1f, fill = false).sizeIn(maxWidth = 44.dp, maxHeight = 44.dp)
             RoundIcon(Ic.Loop, stringResource(if (state.loop) R.string.app_loop_off else R.string.app_loop), tint = if (state.loop) K.Primary else K.OnSurfaceVar,
-                modifier = Modifier.size(40.dp).testTag("loop").semantics { selected = state.loop }, helpTag = "loop") { state.loop = !state.loop }
-            RoundIcon(Ic.Prev, stringResource(R.string.app_prev_frame), tint = K.OnSurfaceVar, modifier = Modifier.size(42.dp)) {
+                modifier = each.testTag("loop").semantics { selected = state.loop }, helpTag = "loop") { state.loop = !state.loop }
+            RoundIcon(Ic.Prev, stringResource(R.string.app_prev_frame), tint = K.OnSurfaceVar, modifier = each) {
                 state.playing = false; state.playhead = snapFrame((state.playhead - FRAME).coerceAtLeast(0f))
             }
-            RoundIcon(Ic.Next, stringResource(R.string.app_next_frame), tint = K.OnSurfaceVar, modifier = Modifier.size(42.dp)) {
+            RoundIcon(Ic.Next, stringResource(R.string.app_next_frame), tint = K.OnSurfaceVar, modifier = each) {
                 state.playing = false; state.playhead = snapFrame(state.playhead + FRAME)
             }
         }

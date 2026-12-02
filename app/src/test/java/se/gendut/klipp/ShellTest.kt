@@ -327,5 +327,9 @@ class ShellTest {
         assertTrue(st.loop)
         rule.onNodeWithTag("loop").performClick(); rule.waitForIdle()
         assertTrue(!st.loop)
+        // the loop and the frame steps share their room: none is squeezed (the last one was 10 dp wide on a phone)
+        val widths = listOf(rule.onNodeWithTag("loop"), rule.onNodeWithContentDescription("Föregående bildruta"), rule.onNodeWithContentDescription("Nästa bildruta"))
+            .map { it.getUnclippedBoundsInRoot().let { b -> (b.right - b.left).value } }
+        assertTrue("$widths", widths.all { it >= 28f } && widths.max() - widths.min() < 2f)
     }
 }
