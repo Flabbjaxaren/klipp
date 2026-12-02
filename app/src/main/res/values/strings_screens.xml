@@ -404,4 +404,7 @@
     <string name="exportui_file_date">Date</string>
     <string name="exportui_date_first_clip">First clip</string>
     <string name="exportui_date_export">Export time</string>
+    <string name="settings_storage_warn">Warn when Klipp uses more than</string>
+    <string name="settings_storage_warn_hint">Checked when a project is opened</string>
+    <string name="storage_warning">Klipp is using %1$.1f GB, over your %2$d GB (proxies %3$.1f · cache %4$.1f · renders %5$.1f · other %6$.1f GB). Settings → Playback to clear.</string>
 </resources>

@@ -533,29 +533,30 @@ private fun AccentTones() {
  */
 @Composable
 private fun StorageSummary(ctx: android.content.Context) {
-    data class Use(val proxies: Long, val cache: Long, val renders: Long, val other: Long, val free: Long, val mcraw: Long)
-    var use by remember { mutableStateOf<Use?>(null) }
+    var use by remember { mutableStateOf<se.gendut.klipp.engine.StorageUse.Use?>(null) }
     androidx.compose.runtime.LaunchedEffect(se.gendut.klipp.engine.Proxies.revision, se.gendut.klipp.engine.NodeCache.revision,
         se.gendut.klipp.engine.RenderCache.revision, se.gendut.klipp.engine.HoldVideos.revision, se.gendut.klipp.engine.McrawStore.revision) {
-        use = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            fun dirSize(name: String) = java.io.File(ctx.filesDir, name).walkBottomUp().filter { it.isFile }.sumOf { it.length() }
-            Use(
-                se.gendut.klipp.engine.Proxies.size(ctx), se.gendut.klipp.engine.NodeCache.size(ctx), se.gendut.klipp.engine.RenderCache.bytes(),
-                dirSize("holds") + dirSize("reversed") + dirSize("prores"),
-                runCatching { android.os.StatFs(ctx.filesDir.path).availableBytes }.getOrDefault(0L),
-                // the MotionCam develops count in the total (their own row below says how much)
-                dirSize("mcraw"),
-            )
-        }
+        // (the MotionCam develops count in the total; their own row below says how much)
+        use = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { se.gendut.klipp.engine.StorageUse.use(ctx) }
     }
     val u = use ?: return
     val gb = { b: Long -> b / 1e9 }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("set:storage")) {
-        Text(stringResource(R.string.settings_storage_summary, gb(u.proxies + u.cache + u.renders + u.other + u.mcraw), gb(u.free)),
+        Text(stringResource(R.string.settings_storage_summary, gb(u.total), gb(u.free)),
             color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Text(stringResource(R.string.settings_storage_parts, gb(u.proxies), gb(u.cache), gb(u.renders), gb(u.other)),
             color = K.OnSurfaceVar, fontSize = 12.sp)
         if (u.free < LOW_SPACE) Text(stringResource(R.string.settings_storage_low), color = K.Error, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+    }
+    // the warning's limit: said when a project is opened
+    var lim by remember { mutableStateOf(se.gendut.klipp.engine.StorageUse.limitGb(ctx)) }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Text(stringResource(R.string.settings_storage_warn), color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(stringResource(R.string.settings_storage_warn_hint), color = K.OnSurfaceVar, fontSize = 12.sp)
+        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (v in se.gendut.klipp.engine.StorageUse.LIMITS_GB)
+                ToggleChip(if (v == 0) stringResource(R.string.properties_off) else "$v GB", lim == v, { lim = v; se.gendut.klipp.engine.StorageUse.setLimitGb(ctx, v) }, Modifier.testTag("set:warnGb$v"))
+        }
     }
 }
 

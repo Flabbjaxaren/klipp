@@ -1905,8 +1905,11 @@ class ProjectController(
         }
         }
         projectsRevision++
-        // MotionCam develops no project uses any more go
-        withContext(Dispatchers.IO) { runCatching { McrawStore.clean(context, projectDir) } }
+        // MotionCam develops no project uses any more go; and a word when Klipp's files pass the user's limit
+        withContext(Dispatchers.IO) {
+            runCatching { McrawStore.clean(context, projectDir) }
+            runCatching { StorageUse.check(context) }.getOrNull()
+        }?.let { onMessage(it) }
     }
 
     fun renameProject(id: String, name: String) = scope.launch {
