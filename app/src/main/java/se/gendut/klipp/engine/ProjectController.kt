@@ -2506,6 +2506,7 @@ class ProjectController(
      */
     fun speedRamp(clipId: Long, ramp: SpeedRamp) = scope.launch {
         var grouped = false
+        var made = emptyList<Long>()
         editLock.withLock {
             group(Str.t(R.string.projectcontroller_undo_speed_ramp)) {
                 val q0 = snapshot.sequence ?: return@group
@@ -2526,8 +2527,7 @@ class ProjectController(
                 val q = cur
                 val all = (q.video + q.audio).flatMap { it.clips }
                 val pieces = (q.video + q.audio).first { it.id == tr.id }.clips.filter { it.start >= c.start - 1e-4 && it.start < c.start + c.duration - 1e-4 }.sortedBy { it.start }
-                val fresh = all.map { it.id }.filter { it !in before }
-                if (fresh.isNotEmpty()) onSplit(clipId, fresh)
+                made = all.map { it.id }.filter { it !in before }
                 // speed per piece (back to front, so ripple doesn't move pieces that haven't got their speed yet)
                 for ((i, p) in pieces.withIndex().reversed()) {
                     val speed = plan.speeds.getOrNull(i) ?: continue
@@ -2550,6 +2550,10 @@ class ProjectController(
             }
         }
         refresh()
+        // the pieces keep the clip's grade, key and the rest – handed on after the timeline is read, not before: the read
+        // takes a grade found on a new clip's id for a leftover of an older clip and clears it, so handed on inside the
+        // edit every piece but the first came out ungraded
+        if (made.isNotEmpty()) onSplit(clipId, made)
         // (the clip was selected alone: now the ramp is)
         if (grouped && state.selected == clipId) state.lassoSelect(setOf(clipId))
     }
