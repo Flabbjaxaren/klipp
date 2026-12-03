@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -697,10 +698,19 @@ private fun AutoCaptionsCard(controller: se.gendut.klipp.engine.ProjectControlle
             }
         }
         val p = ac.progress
+        // the progress and the result are the last things in the sheet, and can lie below its edge (a model's note or a
+        // third track row pushes the button to the bottom): they are scrolled into view – a run that had finished looked
+        // as if nothing had happened
+        val runShown = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+        val resultShown = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+        androidx.compose.runtime.LaunchedEffect(p != null, ac.message) {
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { if (p != null) runShown.bringIntoView() else if (ac.message != null) resultShown.bringIntoView() }
+        }
         if (p != null) {
             Text(ac.phase, color = K.OnSurface, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
             androidx.compose.material3.LinearProgressIndicator(progress = { p }, Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp), color = K.Primary)
-            PillButton(stringResource(R.string.titleui_cancel), { haptics.tick(); ac.cancel() }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:cancel"), icon = Ic.Close, filled = false)
+            PillButton(stringResource(R.string.titleui_cancel), { haptics.tick(); ac.cancel() }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:cancel").bringIntoViewRequester(runShown), icon = Ic.Close, filled = false)
         } else if (!ready) {
             PillButton(stringResource(R.string.titleui_download_model, model.bytes / 1_000_000), { haptics.confirm(); ac.download(ctx, model) },
                 Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:download"), icon = Ic.Download, filled = false)
@@ -723,7 +733,7 @@ private fun AutoCaptionsCard(controller: se.gendut.klipp.engine.ProjectControlle
                 containerColor = K.SurfaceHigh,
             )
         }
-        ac.message?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp).testTag("asr:msg")) }
+        ac.message?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp).testTag("asr:msg").bringIntoViewRequester(resultShown)) }
     }
 }
 
