@@ -58,4 +58,20 @@ object EdgeStop {
         du = stop(du, l.u); dv = stop(dv, l.v)
         return Held(w / 2 + du * c - dv * s, h / 2 + du * s + dv * c, held)
     }
+
+    /**
+     * Where the finger "is" when a drag begins with the picture at [x], [y]: the raw position [hold] shows as that one.
+     * A picture already out past an edge (placed there before) starts beyond the slack, so it follows the finger from
+     * the first pixel – with the picture's own position as the start it jumped back the slack's length when touched.
+     */
+    fun start(x: Float, y: Float, rotation: Float, w: Float, h: Float, l: Limits, slack: Float): Pair<Float, Float> {
+        if (l.u == null && l.v == null) return x to y
+        val a = Math.toRadians(rotation.toDouble())
+        val c = cos(a).toFloat(); val s = sin(a).toFloat()
+        val dx = x - w / 2; val dy = y - h / 2
+        fun raw(d: Float, lim: Float?): Float = if (lim == null || abs(d) <= lim + 0.5f) d else sign(d) * (abs(d) + slack)
+        val du = raw(dx * c + dy * s, l.u)
+        val dv = raw(-dx * s + dy * c, l.v)
+        return (w / 2 + du * c - dv * s) to (h / 2 + du * s + dv * c)
+    }
 }

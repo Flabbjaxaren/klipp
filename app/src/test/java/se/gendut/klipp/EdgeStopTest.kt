@@ -58,4 +58,26 @@ class EdgeStopTest {
             kotlin.math.abs(u) <= pw / 2 + 0.5 && kotlin.math.abs(v) <= ph / 2 + 0.5
         }
     }
+
+    @Test fun aPictureAlreadyOutPastTheEdgeFollowsTheFingerAtOnce() {
+        // 16:9 picture at 200 % in a 1920×1080 frame: it may go 960 px sideways, 540 px up and down
+        val l = EdgeStop.limits(1920, 1080, 200f, 0f, 1920f, 1080f)
+        val slack = 100f
+        // placed 300 px past the right-hand stop (by a slider): the drag starts where the picture is …
+        val x0 = 960f + 960f + 300f; val y0 = 540f
+        val (rx, ry) = EdgeStop.start(x0, y0, 0f, 1920f, 1080f, l, slack)
+        val shown = EdgeStop.hold(rx, ry, 0f, 1920f, 1080f, l, slack)
+        assertEquals(x0, shown.x, 0.01f); assertEquals(y0, shown.y, 0.01f)
+        // … and follows the finger from the first pixel (it jumped back the slack's length)
+        val moved = EdgeStop.hold(rx - 50f, ry, 0f, 1920f, 1080f, l, slack)
+        assertEquals(x0 - 50f, moved.x, 0.01f)
+        // inside the stops, or at one: the start is the picture's own position
+        assertEquals(1000f to 500f, EdgeStop.start(1000f, 500f, 0f, 1920f, 1080f, l, slack))
+        assertEquals(1920f to 540f, EdgeStop.start(1920f, 540f, 0f, 1920f, 1080f, l, slack))
+        // a turned picture: along its own axes
+        val t = EdgeStop.limits(1920, 1080, 300f, 30f, 1920f, 1080f)
+        val (tx, ty) = EdgeStop.start(4200f, 2400f, 30f, 1920f, 1080f, t, slack)
+        val back = EdgeStop.hold(tx, ty, 30f, 1920f, 1080f, t, slack)
+        assertEquals(4200f, back.x, 0.05f); assertEquals(2400f, back.y, 0.05f)
+    }
 }

@@ -1054,6 +1054,11 @@ fun MotionOverlay(state: EditorState, modifier: Modifier = Modifier) {
                     var rawX = x; var rawY = y; var rawK = k; var rawR = r
                     var edgeHeld = false
                     val slack = 40.dp.toPx() / s
+                    // (a picture already out past the frame's edge follows the finger at once, see EdgeStop.start)
+                    pictureNow?.let { (pw, ph) ->
+                        val (sx0, sy0) = EdgeStop.start(x, y, r, w, h, EdgeStop.limits(pw, ph, k, r, w, h), slack)
+                        rawX = sx0; rawY = sy0
+                    }
                     var snapX = rawX > w / 2; var snapY = rawY > h / 2; var snapK = rawK > 100f; var snapR = kotlin.math.floor(rawR / 90f).roundToInt()
                     // a title: where its text's middle lies from its position (the text box's center, as drawn now)
                     val textMid = if (!pNow.isTitle) null else (titleNow?.let { c ->
