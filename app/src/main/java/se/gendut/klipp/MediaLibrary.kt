@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,7 +94,8 @@ interface MediaLibrary {
 }
 
 /** A rename or a new folder: dialog with a text field. */
-private data class NameAsk(val title: String, val initial: String, val done: (String) -> Unit)
+/** [fresh]: [initial] is only a suggestion (a new folder) – it is selected, so typing replaces it. */
+private data class NameAsk(val title: String, val initial: String, val fresh: Boolean = false, val done: (String) -> Unit)
 
 /**
  * The Media panel: folders (bins) as in other editing programs, tap = open in the Source monitor, hold = select (multiple).
@@ -221,7 +223,7 @@ fun MediaSheet(
                         val newFolder = stringResource(R.string.medialibrary_new_folder)
                         val newFolderName = stringResource(R.string.medialibrary_new_folder_name)
                         RoundIcon(Ic.Plus, newFolder, modifier = Modifier.testTag("newBin")) {
-                            ask = NameAsk(newFolder, newFolderName) { lib.newBin(it, folder) }
+                            ask = NameAsk(newFolder, newFolderName, fresh = true) { lib.newBin(it, folder) }
                         }
                         RoundIcon(if (listView) Ic.Grid else Ic.ListView, stringResource(if (listView) R.string.medialibrary_view_grid else R.string.medialibrary_view_list),
                             modifier = Modifier.testTag("mediaView")) {
@@ -340,7 +342,15 @@ fun MediaSheet(
 
     // name (new folder, rename): a card in the same window (not a dialog), the keyboard pushes it up
     ask?.let { a ->
-        var text by remember(a) { mutableStateOf(a.initial) }
+        // the field takes the keyboard at once (as the other name dialogs): the caret after a name being changed, a
+        // suggested name selected
+        var field by remember(a) {
+            mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(a.initial,
+                if (a.fresh) androidx.compose.ui.text.TextRange(0, a.initial.length) else androidx.compose.ui.text.TextRange(a.initial.length)))
+        }
+        val text = field.text
+        val requester = remember { androidx.compose.ui.focus.FocusRequester() }
+        LaunchedEffect(a) { runCatching { requester.requestFocus() } }
         val focus = androidx.compose.ui.platform.LocalFocusManager.current
         fun close() { focus.clearFocus(); ask = null }
         Box(
@@ -357,10 +367,11 @@ fun MediaSheet(
                 Text(a.title, color = K.OnSurface, fontSize = 22.sp, lineHeight = 28.sp, fontFamily = Type.Heavy)
                 Spacer(Modifier.height(14.dp))
                 androidx.compose.foundation.text.BasicTextField(
-                    value = text, onValueChange = { text = it }, singleLine = true,
+                    value = field, onValueChange = { field = it }, singleLine = true,
                     textStyle = androidx.compose.ui.text.TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(K.Primary),
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(K.Surface).padding(horizontal = 14.dp, vertical = 12.dp).testTag("nameField"),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(K.Surface).padding(horizontal = 14.dp, vertical = 12.dp)
+                        .focusRequester(requester).testTag("nameField"),
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
