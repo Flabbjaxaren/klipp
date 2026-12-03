@@ -1631,6 +1631,9 @@ class ProjectController(
             .put("duration", q?.duration ?: 0.0).put("width", q?.width ?: 0).put("height", q?.height ?: 0).put("fps", snap.fps)
             .put("clips", (q?.video?.sumOf { it.clips.size } ?: 0) + (q?.audio?.sumOf { it.clips.size } ?: 0))
         val side = JSONObject().put("media", arr).put("extra", extraSave()).put("meta", meta).toString()
+        // the playhead where it stands: the engine knows only where its own edits left it (after an insert, the inserted
+        // clip's end), so a project opened there instead of where it was left
+        if (q != null) engine.tryExec("playhead.set", JSONObject().put("time", frameTicks(state.playhead.toDouble().coerceIn(0.0, q.duration.coerceAtLeast(0.0)))))
         engine.tryExec("file.save", JSONObject().put("path", pf.absolutePath)).onFailure {
             onMessage(Str.t(R.string.projectcontroller_save_failed, it.message.orEmpty()))
             return
