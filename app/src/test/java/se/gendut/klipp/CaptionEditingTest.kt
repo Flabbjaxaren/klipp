@@ -136,6 +136,32 @@ class CaptionEditingTest {
     }
 
     /**
+     * Opening a caption puts the playhead on its start: that is what is said under the buttons – it read "the playhead is
+     * before the caption's start". The same on its end. (The tests run in Swedish.)
+     */
+    @Test fun thePlayheadOnTheCaptionsOwnEdgeIsSaidAsThat() {
+        val fake = FakeProps()
+        val st = inspector(fake)
+        fun note() = rule.onAllNodesWithTag("captionEdgeWhy").fetchSemanticsNodes().map { n -> n.config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString("") { it.text } }
+        // (the playhead is a Float: 0.5 s here, a hair under the start with other values)
+        rule.runOnUiThread { st.playhead = 0.5f }
+        rule.waitForIdle()
+        assertEquals(listOf(Str.t(R.string.captionui_edge_at_start)), note())
+        rule.runOnUiThread { st.playhead = 2.0f }
+        rule.waitForIdle()
+        assertEquals(listOf(Str.t(R.string.captionui_edge_at_end)), note())
+        // neither button does anything there
+        rule.onNodeWithTag("captionSetStart").performClick()
+        rule.onNodeWithTag("captionSetEnd").performClick()
+        rule.waitForIdle()
+        assertEquals(0, fake.log.count { it.startsWith("trimcaption") })
+        // inside the caption nothing needs saying
+        rule.runOnUiThread { st.playhead = 1.0f }
+        rule.waitForIdle()
+        assertEquals(emptyList<String>(), note())
+    }
+
+    /**
      * The overview follows one track: the first with lines until another is chosen in the picker ("name · lines",
      * "Empty"); its lines only, its own visibility, an empty track says so. Choosing a track shows or hides nothing.
      */

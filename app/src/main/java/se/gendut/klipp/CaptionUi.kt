@@ -12,6 +12,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
@@ -134,25 +135,35 @@ private fun CaptionTimes(state: EditorState, c: UiCaption, backend: PropsBackend
     )
     val start = captionEdgeTo(c, state.captions, state.playhead, inEdge = true, minLen = FRAME)
     val end = captionEdgeTo(c, state.captions, state.playhead, inEdge = false, minLen = FRAME)
+    // one row: "Set at the playhead: [Start] [End]" (two buttons with the whole phrase each took a row each, and what is
+    // said under them ran in under undo and redo on a phone's screen)
+    val startSays = stringResource(R.string.captionui_set_start)
+    val endSays = stringResource(R.string.captionui_set_end)
     androidx.compose.foundation.layout.FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        PillButton(stringResource(R.string.captionui_set_start), { haptics.confirm(); backend.trimCaption(c.id, true, start.dt) },
-            Modifier.testTag("captionSetStart"), filled = false, enabled = start.ok)
-        PillButton(stringResource(R.string.captionui_set_end), { haptics.confirm(); backend.trimCaption(c.id, false, end.dt) },
-            Modifier.testTag("captionSetEnd"), filled = false, enabled = end.ok)
+        Text(stringResource(R.string.captionui_set_at_playhead), color = K.OnSurfaceVar, fontSize = 14.sp, modifier = Modifier.align(Alignment.CenterVertically))
+        PillButton(stringResource(R.string.captionui_start_short), { haptics.confirm(); backend.trimCaption(c.id, true, start.dt) },
+            Modifier.testTag("captionSetStart").semantics { contentDescription = startSays }, filled = false, enabled = start.ok)
+        PillButton(stringResource(R.string.captionui_end_short), { haptics.confirm(); backend.trimCaption(c.id, false, end.dt) },
+            Modifier.testTag("captionSetEnd").semantics { contentDescription = endSays }, filled = false, enabled = end.ok)
     }
-    // why a button can't be used (not when the playhead is simply where the edge is)
-    val why = listOfNotNull(start.problem, end.problem).filter { it != CaptionEdgeProblem.ALREADY_THERE }.distinct().map { p ->
-        stringResource(when (p) {
-            CaptionEdgeProblem.AFTER_END -> R.string.captionui_edge_after_end
-            CaptionEdgeProblem.BEFORE_START -> R.string.captionui_edge_before_start
-            CaptionEdgeProblem.TOO_SHORT -> R.string.captionui_edge_too_short
-            CaptionEdgeProblem.INTO_PREVIOUS -> R.string.captionui_edge_into_previous
-            CaptionEdgeProblem.INTO_NEXT -> R.string.captionui_edge_into_next
-            CaptionEdgeProblem.ALREADY_THERE -> R.string.captionui_edge_already
-        })
+    // why a button can't be used. The playhead on one of the caption's own edges – where opening a caption puts it – is
+    // said as that (it read "the playhead is before the caption's start" with the playhead on the start)
+    val why = when {
+        start.problem == CaptionEdgeProblem.ALREADY_THERE -> listOf(stringResource(R.string.captionui_edge_at_start))
+        end.problem == CaptionEdgeProblem.ALREADY_THERE -> listOf(stringResource(R.string.captionui_edge_at_end))
+        else -> listOfNotNull(start.problem, end.problem).distinct().map { p ->
+            stringResource(when (p) {
+                CaptionEdgeProblem.AFTER_END -> R.string.captionui_edge_after_end
+                CaptionEdgeProblem.BEFORE_START -> R.string.captionui_edge_before_start
+                CaptionEdgeProblem.TOO_SHORT -> R.string.captionui_edge_too_short
+                CaptionEdgeProblem.INTO_PREVIOUS -> R.string.captionui_edge_into_previous
+                CaptionEdgeProblem.INTO_NEXT -> R.string.captionui_edge_into_next
+                CaptionEdgeProblem.ALREADY_THERE -> R.string.captionui_edge_already
+            })
+        }
     }
     for (w in why) Text(w, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp).testTag("captionEdgeWhy"))
     Text(stringResource(R.string.captionui_drag_hint), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))

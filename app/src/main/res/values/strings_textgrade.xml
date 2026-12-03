@@ -75,7 +75,7 @@
     <string name="captionui_blank_not_saved">An empty caption isn\'t saved – remove it with Delete.</string>
     <string name="captionui_caption">Caption</string>
     <string name="captionui_select_caption">Select a caption in the timeline</string>
-    <string name="captionui_drag_hint">Or drag the block in the timeline: the whole to move it, an edge to change its length.</string>
+    <string name="captionui_drag_hint">Or drag the block or its edges in the timeline.</string>
     <string name="captionui_font_error">Couldn\'t read the font: %1$s</string>
     <string name="captionui_font">Font</string>
     <string name="captionui_fonts_all">All %1$d</string>
@@ -191,6 +191,11 @@
     <string name="captionui_time">Start %1$s · End %2$s</string>
     <string name="captionui_set_start">Set start at the playhead</string>
     <string name="captionui_set_end">Set end at the playhead</string>
+    <string name="captionui_set_at_playhead">Set at the playhead:</string>
+    <string name="captionui_start_short">Start</string>
+    <string name="captionui_end_short">End</string>
+    <string name="captionui_edge_at_start">The playhead is at the caption\'s start – move it to where the caption should start or end.</string>
+    <string name="captionui_edge_at_end">The playhead is at the caption\'s end – move it to where the caption should start or end.</string>
     <string name="captionui_edge_already">The playhead is already there.</string>
     <string name="captionui_edge_after_end">The playhead is after the caption\'s end – move it inside the caption to set the start.</string>
     <string name="captionui_edge_before_start">The playhead is before the caption\'s start – move it inside or after the caption to set the end.</string>
