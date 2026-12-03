@@ -116,7 +116,13 @@ object Frames {
         }
     }
 
-    fun key(uri: Uri, sec: Double, exact: Boolean) = "$uri@${(sec * 25).roundToInt()}${if (exact) "e" else "s"}"
+    /**
+     * The cache's name for a frame. An exact frame goes by its time to the millisecond: the name counted 25ths of a second,
+     * so in a 50 or 60 fps clip two frames next to each other had one name – a step of one frame showed the same
+     * picture again, and a grade or a tracked window was judged on the frame beside the one asked for. (A frame only
+     * roughly placed – not [exact] – may share one within a 25th.)
+     */
+    fun key(uri: Uri, sec: Double, exact: Boolean) = if (exact) "$uri@${Math.round(sec * 1000.0)}e" else "$uri@${(sec * 25).roundToInt()}s"
     fun cached(uri: Uri, sec: Double): ImageBitmap? = synchronized(cache) { cache[key(uri, sec, true)] }
     /** The still through the video chain ([loadDeep]), if it is in the cache. */
     fun cachedDeep(uri: Uri, sec: Double): ImageBitmap? = synchronized(cache) { cache[key(uri, sec, true) + "d"] }
