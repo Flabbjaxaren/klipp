@@ -140,6 +140,16 @@ object Frames {
     }
 
     /**
+     * A frame to grade on the CPU – the LUT and film cards, the scopes at rest, the colour pickers, gallery stills: the
+     * still through the video chain playback uses ([loadDeep]), so it has the numbers the monitor grades; the frame
+     * grabber's still only where that chain can't make one. Android's frame grabber decodes some files with another
+     * YUV matrix than their own: a RAW develop (BT.2020) came out with too little blue, and the LUT cards' OpenDRT made
+     * it orange and saturated next to the monitor.
+     */
+    suspend fun gradeFrame(context: Context, uri: Uri, sec: Double, exact: Boolean = true): ImageBitmap? =
+        loadDeep(context, uri, sec)?.second ?: load(context, uri, sec, exact)
+
+    /**
      * Nearest keyframe to [sec] within the clip's part of the source ([lo], [hi]) – so a fast scrub frame never
      * shows material that was trimmed away. null = no keyframe nearby (the exact frame is used instead).
      */

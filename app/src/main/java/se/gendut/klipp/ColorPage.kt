@@ -806,7 +806,7 @@ internal fun rememberLutPreview(state: EditorState, gs: GradeState, current: Col
     val lutFrame by produceState<Bitmap?>(null, current.uri, lutTick, active, state.playing) {
         if (!active || state.playing) return@produceState
         val uri = current.uri ?: return@produceState
-        val f = Frames.load(ctx, uri, current.srcAt(state.playhead), exact = false) ?: return@produceState
+        val f = Frames.gradeFrame(ctx, uri, current.srcAt(state.playhead), exact = false) ?: return@produceState
         value = withContext(Dispatchers.Default) {
             val b = f.asAndroidBitmap()
             Bitmap.createScaledBitmap(b, 192, (192f * b.height / b.width).roundToInt().coerceAtLeast(1), true)
@@ -842,7 +842,7 @@ internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: C
     val frames by produceState<Pair<Bitmap, Pair<Bitmap, android.graphics.Rect>>?>(null, current.uri, tick, active, state.playing) {
         if (!active || state.playing) return@produceState
         val uri = current.uri ?: return@produceState
-        val f = Frames.load(ctx, uri, current.srcAt(state.playhead), exact = false) ?: return@produceState
+        val f = Frames.gradeFrame(ctx, uri, current.srcAt(state.playhead), exact = false) ?: return@produceState
         value = withContext(Dispatchers.Default) {
             val b = f.asAndroidBitmap()
             val small = Bitmap.createScaledBitmap(b, 192, (192f * b.height / b.width).roundToInt().coerceAtLeast(1), true)
@@ -1720,7 +1720,7 @@ private fun Scopes(c: ColorClip, state: EditorState, gs: GradeState, kind: Int, 
         val uri = c.uri ?: return@produceState
         delay(60)
         val sec = c.srcAt(state.playhead)
-        val frame = Frames.load(ctx, uri, sec, exact = false) ?: return@produceState
+        val frame = Frames.gradeFrame(ctx, uri, sec, exact = false) ?: return@produceState
         value = withContext(Dispatchers.Default) {
             val small = Bitmap.createScaledBitmap(frame.asAndroidBitmap(), 256, (256f * frame.height / frame.width).roundToInt().coerceAtLeast(1), true)
             val graded = grade?.at(sec)?.applyTo(small) ?: small
@@ -1808,7 +1808,7 @@ suspend fun pickWhite(ctx: android.content.Context, c: ColorClip, playhead: Floa
 suspend fun pickInput(ctx: android.content.Context, c: ColorClip, playhead: Float, g: ClipGrade, nodeId: Int, x: Float, y: Float): FloatArray? {
     val uri = c.uri ?: return null
     val sec = c.srcAt(playhead)
-    val frame = Frames.load(ctx, uri, sec, exact = true) ?: return null
+    val frame = Frames.gradeFrame(ctx, uri, sec) ?: return null
     return withContext(Dispatchers.Default) {
         val b = frame.asAndroidBitmap()
         val before = g.at(sec).chain.takeWhile { it.id != nodeId }.filter { !it.isNeutral }.map { it.params() }
@@ -1841,7 +1841,7 @@ suspend fun pickInput(ctx: android.content.Context, c: ColorClip, playhead: Floa
 suspend fun grabStill(ctx: android.content.Context, c: ColorClip, playhead: Float, g: ClipGrade, look: se.gendut.klipp.engine.Look): Bitmap? {
     val uri = c.uri ?: return null
     val sec = c.srcAt(playhead)
-    val frame = Frames.load(ctx, uri, sec, exact = true) ?: return null
+    val frame = Frames.gradeFrame(ctx, uri, sec) ?: return null
     return withContext(Dispatchers.Default) {
         val b = frame.asAndroidBitmap()
         val w = min(960, b.width)
