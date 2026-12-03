@@ -456,9 +456,6 @@ fun AudioPanel(mix: AudioMix, state: EditorState, tools: AudioTools? = null, doc
                 // the strips take the room above the dock, so the values and M/S under the faders show without scrolling
                 val above = if (dockTabs) 10.dp else 122.dp
                 val stripHeight = (pageHeight - above - (if (bar > 0.dp) bar + 8.dp else 12.dp)).coerceIn(216.dp, 280.dp)
-                // what each fader is: the tracks' volume and the whole mix; the clip's own volume is on the clip. Above the
-                // strips: under them its second line lay beneath the dock
-                Text(stringResource(R.string.panels_faders_scope), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 6.dp).testTag("mixer:scope"))
                 // a strip per audio track and the mix; more than three tracks: their strips scroll sideways, the mix stays
                 val strips = (if (tracks.isEmpty()) DEFAULT_AUDIO_TRACKS else tracks.size).coerceAtMost(AudioMix.MASTER)
                 Row(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(stripHeight), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -469,6 +466,8 @@ fun AudioPanel(mix: AudioMix, state: EditorState, tools: AudioTools? = null, doc
                     }
                     ChannelStrip("Mix", AudioMix.MASTER, mix, scope, Modifier.weight(1f).fillMaxHeight())
                 }
+                // what each fader is: the tracks' volume and the whole mix; the clip's own volume is on the clip
+                Text(stringResource(R.string.panels_faders_scope), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("mixer:scope"))
                 if (tracks.any { it.volKf.isNotEmpty() }) Text(stringResource(R.string.panels_auto_meaning), color = K.OnSurfaceVar, fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("mixer:auto"))
                 // volume is drawn on each clip in the timeline now (double-tap an audio track); a track that still has
