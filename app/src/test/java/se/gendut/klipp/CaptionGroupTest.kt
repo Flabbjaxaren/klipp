@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -70,6 +71,27 @@ class CaptionGroupTest {
         st.removeGroup(false)
         assertTrue(st.captions.none { it.id == 101L })
         assertTrue(st.multiCaptions.isEmpty())
+    }
+
+    /** A tap on an empty stretch of the caption lane lets go of whatever is selected – a clip too, not only a caption. */
+    @Test fun aTapOnTheEmptyCaptionLaneDeselectsAClip() {
+        val st = state()
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { Timeline(st, Tool.SELECT, Modifier.fillMaxSize()) } } }
+        rule.waitForIdle()
+        val d = rule.density.density
+        fun at(sec: Float, yDp: Float) = Offset(sec * 16f * d, yDp * d)
+        val free = (0..40).map { it * 0.5f }.first { t -> st.captions.none { t > it.start - 0.4f && t < it.end + 0.4f } }
+        st.selected = st.clips.first().id
+        rule.waitForIdle()
+        rule.onNodeWithTag("timeline").performTouchInput { click(at(free, 43f)) }
+        rule.waitForIdle()
+        assertNull("the clip is let go of", st.selected)
+        // a group (clips and captions) too
+        st.lassoSelectAll(setOf(3L), setOf(101L), add = false)
+        rule.waitForIdle()
+        rule.onNodeWithTag("timeline").performTouchInput { click(at(free, 43f)) }
+        rule.waitForIdle()
+        assertTrue(st.multi.isEmpty()); assertTrue(st.multiCaptions.isEmpty())
     }
 
     @Test fun boxFromATrackUpIntoTheCaptionLaneThenDragTheGroup() {

@@ -1003,7 +1003,11 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     state.selectedCaption = if (state.selectedCaption == cap.id) null else cap.id
                                     state.selected = null; state.multi = emptySet(); state.multiCaptions = emptySet(); state.multiTransitions = emptySet(); state.selectedTransition = null; state.selectedCut = null
                                     if (state.selectedCaption != null && !state.centerPlayhead) state.playhead = cap.start
-                                } else state.selectedCaption = null
+                                }
+                                // an empty stretch of the lane: nothing selected any more, as on an empty stretch of a track –
+                                // it cleared a selected caption only, and a clip stayed selected under the tap (the lane is the
+                                // first empty space under the ruler: the place a tap to let go of a clip lands)
+                                else state.clearSelection()
                                 return@awaitEachGesture
                             }
                             val d = capDrag
