@@ -476,7 +476,9 @@ fun placementOf(item: OverlayItem, t: Double, w: Int, h: Int): Placement {
     // outside the clip (a dissolve's overhang): the pose of its first/last moment
     val dur = item.end - item.start
     val tl = (t - item.start).coerceIn(0.0, (dur - 1e-4).coerceAtLeast(0.0))
-    val pose = TitleMotion.pose(title.t.look, tl, dur, w, h, TitleArt.rollHeight(title.t, w, h))
+    // (a roll scrolls by its text's height, not its picture's: a few lines' picture is a whole frame high, and scrolling
+    // that out left the last quarter of the clip empty)
+    val pose = TitleMotion.pose(title.t.look, tl, dur, w, h, TitleArt.rollTextHeight(title.t, w, h))
     // follows a tracked object: the displacement since the title's start (fraction of the image, y down → NDC)
     val f = item.clip?.let { TitleFollow.offset(it.id, item.start, t, w, h) }
     val fx = (f?.get(0) ?: 0f) * 2f

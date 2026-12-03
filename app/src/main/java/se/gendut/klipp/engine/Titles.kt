@@ -179,12 +179,14 @@ object TitleMotion {
     private fun spring(p: Double, damping: Double, freq: Double): Double =
         1 - exp(-damping * p) * cos(freq * p)
 
+    /** [rollHeight]: how far down its picture a credits roll's text reaches ([TitleArt.rollTextHeight]). */
     fun pose(look: TitleLook, t: Double, dur: Double, w: Int, h: Int, rollHeight: Int = h): TitlePose {
         val anchor = anchorOf(look.template, w, h)
         // the exit fades only with an entrance animation ("none" = the title is simply there, start to end)
         val outA = if (look.anim != TitleAnim.NONE && dur > IN + OUT && t > dur - OUT) ((dur - t) / OUT).coerceIn(0.0, 1.0).toFloat() else 1f
         if (look.template == TitleTemplate.ROLL) {
-            // the credits roll glides from below the frame to above it over the whole clip
+            // the credits roll glides from below the frame to above it over the whole clip: its first line comes in as the
+            // clip starts and its last line leaves as the clip ends
             val p = (t / max(dur, 0.01)).coerceIn(0.0, 1.0).toFloat()
             val travel = 2f + 2f * rollHeight / h
             return TitlePose(0f, 1f, 0f, -1f + p * travel - 1f, 1f, 1f)
@@ -217,11 +219,15 @@ object TitleMotion {
 
 /** Draws titles per template. Lines: first = main text, the rest = subtitle/lines. */
 object TitleArt {
-    fun rollHeight(t: TextSnap, w: Int, h: Int): Int {
+    /** The height of a credits roll's lines, from the top of its picture. */
+    fun rollTextHeight(t: TextSnap, w: Int, h: Int): Int {
         val lines = t.text.split('\n').size
         val size = t.size.toFloat().coerceIn(8f, h * 0.2f)
-        return max(h, (lines * size * 1.5f * t.look.leading + size).toInt())
+        return (lines * size * 1.5f * t.look.leading + size).toInt()
     }
+
+    /** The height of a credits roll's picture: its lines, and never less than the frame. */
+    fun rollHeight(t: TextSnap, w: Int, h: Int): Int = max(h, rollTextHeight(t, w, h))
 
     fun draw(t: TextSnap, w: Int, h: Int): Bitmap = draw(t, w, h, 1f, null)
 
