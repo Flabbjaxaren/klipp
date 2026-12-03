@@ -54,6 +54,16 @@ class RawVideoTest {
         assertEquals(listOf("A.rraw", "b.mcraw", "c"), names(PickSort.LARGEST))
     }
 
+    @Test fun aCrawTakeOnTheCpuGetsTheRawTabsSettings() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        // no settings dialog of its own: the RAW tab's EI, and its log when the CPU develop makes that one
+        McrawFolder.setEi(ctx, 1600); McrawFolder.setOut(ctx, se.gendut.klipp.engine.OpenDrt.Input.SLOG3.key)
+        assertEquals(se.gendut.klipp.engine.CrawSettings(se.gendut.klipp.engine.OpenDrt.Input.SLOG3, 1600), McrawFolder.crawSettings(ctx))
+        // a log it can't make: DaVinci Intermediate
+        McrawFolder.setOut(ctx, se.gendut.klipp.engine.OpenDrt.Input.LOGC3.key)
+        assertEquals(se.gendut.klipp.engine.OpenDrt.Input.DI, McrawFolder.crawSettings(ctx).log)
+    }
+
     @Test fun withoutSourcesTheRawTabSaysWhatToAdd() {
         rule.setContent { Column { RawPanel(emptyList(), PickSort.NEWEST, 0, {}) {} } }
         rule.onNodeWithTag("raw:addFirst").assertIsDisplayed()

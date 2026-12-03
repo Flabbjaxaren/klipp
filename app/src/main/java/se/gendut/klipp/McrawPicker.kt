@@ -72,6 +72,11 @@ object McrawFolder {
     /** The output the files are developed into (an OpenDrt.Input key; S-Log3 / S-Gamut3.Cine by default). */
     fun out(c: Context): String = p(c).getString("out", null)?.let { k -> OUTS.firstOrNull { it.key == k }?.key } ?: OpenDrt.Input.SLOG3.key
     fun setOut(c: Context, k: String) { p(c).edit().putString("out", k).apply() }
+    /** The same settings for an RGB-cell .CRAW take ([se.gendut.klipp.engine.CrawImport]): its log, or DaVinci Intermediate when it can't make that one. */
+    fun crawSettings(c: Context) = se.gendut.klipp.engine.CrawSettings(
+        log = OpenDrt.Input.of(out(c)).takeIf { it in se.gendut.klipp.engine.CrawSettings.LOGS } ?: OpenDrt.Input.DI,
+        ei = ei(c),
+    )
     /** The logs a develop can go into (every input OpenDRT reads but Rec.709 video). */
     val OUTS get() = OpenDrt.Input.entries.filter { it != OpenDrt.Input.REC709 }
 

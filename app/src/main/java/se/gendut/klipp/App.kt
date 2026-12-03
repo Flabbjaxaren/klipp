@@ -295,8 +295,9 @@ private fun KlippAppContent(
     // release the source decoder only when the source is actually closed (not when the phone rotates)
     LaunchedEffect(sourceMedia) { if (sourceMedia == null) sourcePlayback?.close() }
     // (with "add imported clips to the timeline" the clips are on the timeline already – the media panel stays shut)
-    // a picked MotionCam .mcraw is developed into a log clip first (importMcraw: a placeholder at once, its develop in its
-    // place when ready); the progress shows in a strip that takes no touches
+    // picked RAW video (.mcraw, .rraw, .CRAW, a folder of DNGs) is developed into a log clip first, at the RAW tab's
+    // settings (importMcraw: a placeholder at once, its develop in its place when ready); the progress shows in a strip
+    // that takes no touches
     var mcrawProgress by remember { mutableStateOf<String?>(null) }
     fun importPicked(uris: List<android.net.Uri>, raw: se.gendut.klipp.engine.CrawSettings = se.gendut.klipp.engine.CrawSettings()) {
         val c = controller ?: return
@@ -306,19 +307,14 @@ private fun KlippAppContent(
         }
         if (!AppPrefs.addOnImport(context)) mediaOpen = true
     }
-    var pendingCrawImport by remember(controller, controller?.currentId) { mutableStateOf<List<android.net.Uri>?>(null) }
-    /** Picked files (the system picker or Klipp's own): .CRAW asks its develop settings first, the rest goes in. */
+    /**
+     * Picked files (the system picker or Klipp's own) go in; RAW video at the RAW tab's settings, .CRAW too – no settings
+     * dialog of its own (an RGB-cell take, developed on the CPU, gets the same EI and the nearest log it can make).
+     */
     fun pick(uris: List<android.net.Uri>) {
-        if (controller != null && uris.isNotEmpty()) scope.launch {
-            if (controller.hasCraw(uris)) pendingCrawImport = uris else importPicked(uris)
-        }
+        if (controller != null && uris.isNotEmpty()) importPicked(uris, McrawFolder.crawSettings(context))
     }
     val picker = rememberVideoPicker { uris -> pick(uris) }
-    pendingCrawImport?.let { files ->
-        CrawDevelopDialog(se.gendut.klipp.engine.CrawSettings(), importing = true, onClose = { pendingCrawImport = null }) {
-            importPicked(files, it)
-        }
-    }
     // Klipp's own video picker (previews of log video, newest first); its "Files app" opens the system one
     var videoPicker by remember { mutableStateOf(false) }
     fun openImport() { videoPicker = true }
