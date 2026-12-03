@@ -389,7 +389,10 @@ object CompositionBuilder {
             val maskFx = layer?.let { LayerFxEffect(it, liveId, LayerFxEffect.MASK, if (upper) LayerFxEffect.STRAIGHT else LayerFxEffect.FLATTEN, clock, slotClock) }
             // (the fill after the downscale – it only resizes – and before everything that depends on the time)
             // a file stored with headroom (proxy, cache, reversed clip): its values back first (see Headroom)
-            val headroomFix = Headroom.decodeFor(itemUri)
+            // (only where that file is what plays: a freeze frame plays its image or the short video made of it – values as
+            // they are; with the proxy's fix on top it had 16 % more contrast in the preview, the lens's own vignetting
+            // showed more than in the clip around it)
+            val headroomFix = if (still != null) null else Headroom.decodeFor(itemUri)
             // one renderer across the items (LiveCuts): the item's frames from its keyframe on reach the chain – those
             // before its start are dropped first, before any work is done on them
             val preroll = if (oneRenderer && (still == null || holdVideo != null)) PrerollDrop(Math.round((seg.start - plan.origin) * 1e6)) else null
