@@ -720,7 +720,8 @@ fun SourcePanel(
                 Text(if (m.still) "${m.width}×${m.height} · ${stringResource(R.string.realmode_source_picture)}" else "${m.width}×${m.height} · ${"%.2f".format(fps)} fps · ${durText(m.duration)}", color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1)
             }
             Text(
-                formatTc(pos.toFloat()), color = K.OnSurface, fontSize = 13.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold,
+                // (in the clip's own frame rate: at the project's, a frame step in a 30 fps clip often showed the same number)
+                formatTcAt(pos, fps), color = K.OnSurface, fontSize = 13.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(end = 4.dp)
             )
             if (text != null && !m.still) {
@@ -768,7 +769,7 @@ fun SourcePanel(
             RoundIcon(Ic.Next, stringResource(R.string.realmode_next_frame)) { playing = false; seek(pos + frame) }
             RoundIcon(Ic.MarkOut, stringResource(R.string.realmode_mark_out), haptic = false) { markOut = pos; if (markIn != null && markIn!! > pos) markIn = null; haptics.confirm(); pushMarks() }
             Spacer(Modifier.weight(1f))
-            Text(formatTc(len.toFloat()).substring(3), color = K.OnSurfaceVar, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            Text(formatTcAt(len, fps, nearest = true).substring(3), color = K.OnSurfaceVar, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             // the magnetic timeline: connect above the storyline first (as its edits go: connect, insert, overwrite)

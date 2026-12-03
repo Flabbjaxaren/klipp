@@ -111,6 +111,19 @@ fun formatTc(sec: Float): String {
 }
 
 /**
+ * Timecode at a clip's own frame rate [fps] (the source monitor: a 30 fps clip in a 25 fps project counts 30 frames a
+ * second there, so a frame step always moves the frame number). [nearest]: a length – the nearest whole frame instead
+ * of the frame begun (an out point one frame on, in seconds, falls a hair short of the frame).
+ */
+fun formatTcAt(sec: Double, fps: Double, nearest: Boolean = false): String {
+    val rate = if (fps > 1.0) fps else projectFps
+    val n = kotlin.math.round(rate).toInt().coerceAtLeast(1)
+    val s0 = sec.coerceAtLeast(0.0)
+    val totalFrames = if (nearest) Math.round(s0 * rate).toInt() else (s0 * rate + 1e-4).toInt()
+    return "%02d:%02d:%02d:%02d".format(totalFrames / n / 3600, (totalFrames / n / 60) % 60, (totalFrames / n) % 60, totalFrames % n)
+}
+
+/**
  * A typed timecode → seconds (null = not a time). Digits only are read as in other editing programs, filled from the right
  * (hhmmssff: "1512" = 15 s 12 frames); with separators (: . , ;) the groups are read from the right (ss:ff, mm:ss:ff,
  * hh:mm:ss:ff). A leading + or - moves relative to [from].
