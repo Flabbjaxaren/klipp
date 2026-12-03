@@ -285,6 +285,26 @@ class GradeState {
         liveNode(clip, n)
         return n
     }
+    /** Which project's grades these are: another number each time a project's grades are loaded ([load]). */
+    var session = 0
+        private set
+
+    /**
+     * A film change lands, perhaps a moment after it was made (its table is worked out in the background, and that goes
+     * on when the tool, the clip or the project is left): only in the project it was made in ([session]), on a clip
+     * and a node that are still there, and only the film – what else was changed on the node meanwhile stays (the whole
+     * node as it was when the change began was written back). False = nothing was changed.
+     */
+    fun commitFilm(session: Int, clip: Long, nodeId: Int, n: GradeNode): Boolean {
+        if (session != this.session) return false
+        // (clipInfo knows the timeline's clips while the editor is open; without it – tests – the grade decides)
+        if (clipInfo?.let { it(clip) == null } == true) return false
+        val g = of(clip)
+        if (g.nodes.none { it.id == nodeId }) return false
+        set(clip, g.copy(nodes = g.nodes.map { if (it.id == nodeId) it.copy(film = n.film, filmOff = n.filmOff) else it }))
+        return true
+    }
+
     suspend fun endLive() {
         val t = liveToken
         delay(900)
@@ -329,6 +349,10 @@ class GradeState {
         if (pins.isNotEmpty()) o.put("_pin", JSONObject().also { f -> pins.forEach { (t, v) -> f.put(t.toString(), v.toJson()) } })
     }
     fun load(o: JSONObject?) {
+        // (another project: a film change still being worked out for the last one must not land here, and no held or
+        // dragged state of its clip stays on the same clip number)
+        session++
+        live = null
         grades.clear()
         follows.clear()
         pins.clear()
@@ -761,9 +785,11 @@ private fun NodeTools(
                     3 -> NodeLutEditor(node, onLive = ::live, onCommit = ::commit, onImport = onImportLut, preview = lutPreview, logHint = logHint,
                         drtIgnored = ClipGrade.drtIgnored(gs.of(current.id), node.id))
                     6 -> {
+                        // the film's own target, fixed here: its changes land later (see GradeState.commitFilm)
+                        val session = gs.session
                         val clipId = current.id
                         val nodeId = node.id
-                        FilmEditor(node, onCommit = ::commit,
+                        FilmEditor(node, onCommit = { nn -> if (gs.commitFilm(session, clipId, nodeId, nn)) scope.launch { gs.endLive() } },
                             onLive = { gs.previewNode(clipId, it) }, logHint = logHint,
                             preview = filmPreview, detail = filmDetail,
                             // a held card: as a dragged control – the still on the picture is the grade with that film (the
