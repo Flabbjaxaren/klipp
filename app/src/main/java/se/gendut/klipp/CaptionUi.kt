@@ -167,7 +167,8 @@ private fun CaptionTimes(state: EditorState, c: UiCaption, backend: PropsBackend
         }
     }
     for (w in why) Text(w, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp).testTag("captionEdgeWhy"))
-    Text(stringResource(R.string.captionui_drag_hint), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+    // the tip about dragging when nothing else is said there (under a note it ran in beneath undo and redo)
+    if (why.isEmpty()) Text(stringResource(R.string.captionui_drag_hint), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
 }
 
 /**
