@@ -7,6 +7,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -133,6 +136,24 @@ class CaptionEditingTest {
         rule.waitForIdle()
         assertEquals(2, fake.log.count { it.startsWith("trimcaption") })
         assertTrue(rule.onAllNodesWithTag("captionEdgeWhy").fetchSemanticsNodes().size == 2)
+    }
+
+    /** A caption just added holds a placeholder: its editor takes the keyboard with the text selected, so typing replaces it. */
+    @Test fun aNewCaptionTakesTheKeyboardWithItsPlaceholderSelected() {
+        val fake = FakeProps()
+        val st = EditorState().apply {
+            props = fake; captions = listOf(UiCaption(1, 0.5f, 2f, "Ny undertext")); selectedCaption = 1L; freshCaption = 1L; editingCaption = true
+        }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { CaptionInspector(st) } } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("captionText").assertIsFocused()
+        assertEquals("the flag is used once", null, st.freshCaption)
+        rule.onNodeWithTag("captionText").performTextInput("Hamnen")
+        rule.waitForIdle()
+        rule.onNodeWithTag("captionText").assertTextEquals("Hamnen")
+        // a caption opened for editing keeps its text and gets no keyboard by itself
+        val st2 = EditorState().apply { props = fake; captions = listOf(UiCaption(1, 0.5f, 2f, "Första raden")); selectedCaption = 1L; editingCaption = true }
+        assertEquals(null, st2.freshCaption)
     }
 
     /**

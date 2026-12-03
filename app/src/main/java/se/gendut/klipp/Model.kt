@@ -569,6 +569,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
     /** Selected caption in the timeline, and whether its editor is open. */
     var selectedCaption by mutableStateOf<Long?>(null)
     var editingCaption by mutableStateOf(false)
+    /** A caption just added with the placeholder text: its editor takes the keyboard with the text selected (typing replaces it). */
+    var freshCaption by mutableStateOf<Long?>(null)
     /** The caption track the overview's style applies to, when there are several (see captionStyleTrack). */
     var captionTrack by mutableStateOf<Long?>(null)
     /** Add › Title being made: the text typed first, then its look (kept if the sheet closes; cleared when added). */

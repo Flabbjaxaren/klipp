@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -86,7 +87,7 @@ internal fun CaptionDock(state: EditorState) {
                 state.props?.splitCaption(cap.id, state.playhead)
             },
             DockItem(Ic.Plus, stringResource(R.string.captionui_new), "cap:Ny") {
-                state.props?.addCaption(state.playhead) { id -> state.selectedCaption = id; state.editingCaption = true }
+                state.props?.addCaption(state.playhead) { id -> state.selectedCaption = id; state.freshCaption = id; state.editingCaption = true }
             },
         ),
         Modifier.testTag("captionBar"),
@@ -111,7 +112,7 @@ fun CaptionInspector(state: EditorState) {
             return@Column
         }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            CaptionTextField(c, backend)
+            CaptionTextField(c, backend, fresh = state.freshCaption == c.id, onFresh = { state.freshCaption = null })
             CaptionTimes(state, c, backend)
             // (the look is the track's: it is set in Add › Captions › Style, not here)
             // (the page ends clear of undo and redo, which lie over its corner)
@@ -175,12 +176,18 @@ private fun CaptionTimes(state: EditorState, c: UiCaption, backend: PropsBackend
  * step. An empty text is not saved (a caption is deleted with Delete): it stays in the field with a word why.
  */
 @Composable
-internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), tag: String = "captionText") {
-    var text by remember(c.id) { mutableStateOf(c.text) }
+internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), tag: String = "captionText",
+                              fresh: Boolean = false, onFresh: () -> Unit = {}) {
+    // [fresh]: a caption just added, holding the placeholder – the field takes the keyboard with the text selected, so
+    // typing replaces it (it had to be tapped, and "New caption" deleted by hand)
+    var field by remember(c.id) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(c.text, if (fresh) androidx.compose.ui.text.TextRange(0, c.text.length) else androidx.compose.ui.text.TextRange(c.text.length))) }
+    val text = field.text
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    if (fresh) LaunchedEffect(c.id) { runCatching { focus.requestFocus() }; onFresh() }
     val pending = remember(c.id) { mutableStateOf<String?>(null) }
     // one editing session: the saves it makes become one undo step (see PropsBackend.setCaptionText)
     val session = remember(c.id) { Any() }
-    LaunchedEffect(c.id, c.text) { if (pending.value == null && text != c.text) text = c.text }
+    LaunchedEffect(c.id, c.text) { if (pending.value == null && field.text != c.text) field = androidx.compose.ui.text.input.TextFieldValue(c.text, androidx.compose.ui.text.TextRange(c.text.length)) }
     LaunchedEffect(pending.value) {
         val t = pending.value ?: return@LaunchedEffect
         kotlinx.coroutines.delay(700)
@@ -194,12 +201,12 @@ internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Mod
     val blank = text.isBlank()
     Column(modifier.fillMaxWidth()) {
         BasicTextField(
-            value = text,
+            value = field,
             // what is saved: a text with something in it, different from what the caption has
-            onValueChange = { text = it; pending.value = if (it == c.text || it.isBlank()) null else it },
+            onValueChange = { field = it; pending.value = if (it.text == c.text || it.text.isBlank()) null else it.text },
             textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain), cursorBrush = SolidColor(K.Primary),
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .background(K.SurfaceHigh).padding(14.dp).testTag(tag),
+                .background(K.SurfaceHigh).padding(14.dp).focusRequester(focus).testTag(tag),
         )
         if (blank) Text(
             stringResource(R.string.captionui_blank_not_saved), color = K.OnSurfaceVar, fontSize = 12.sp,
