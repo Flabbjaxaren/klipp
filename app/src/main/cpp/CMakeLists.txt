@@ -62,3 +62,16 @@ target_include_directories(klipp_mcraw PRIVATE ${MCRAW_ROOT}/lib/include ${MCRAW
 target_compile_options(klipp_mcraw PRIVATE -O3 -fexceptions -frtti -fvisibility=hidden -ffunction-sections -fdata-sections)
 target_link_options(klipp_mcraw PRIVATE -Wl,--gc-sections -Wl,-z,max-page-size=16384)
 target_link_libraries(klipp_mcraw ${LOG_LIB})
+
+# RAW video read by the app's own readers and developed like MotionCam RAW (engine/McrawConvert.kt): Rawr's .rraw
+# (rraw_jni.cpp) and DNG frames – a folder of DNGs, CinemaDNG, PhotonCamera's ZIP (dng_jni.cpp). Lossless JPEG tiles
+# (the .rraw frames, compressed DNGs) with TinyDNG's LJ92 decoder (MIT, third_party/lj92)
+set(LJ92_ROOT ${KLIPP_ROOT}/third_party/lj92)
+add_library(klipp_raw SHARED
+    ${LJ92_ROOT}/tiny_dng_ljpeg92_v2.c
+    rraw_jni.cpp
+    dng_jni.cpp
+)
+target_include_directories(klipp_raw PRIVATE ${LJ92_ROOT})
+target_compile_options(klipp_raw PRIVATE -O3 -fexceptions -fvisibility=hidden -ffunction-sections -fdata-sections)
+target_link_options(klipp_raw PRIVATE -Wl,--gc-sections -Wl,-z,max-page-size=16384)

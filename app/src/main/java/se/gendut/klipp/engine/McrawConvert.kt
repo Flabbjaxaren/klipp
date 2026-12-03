@@ -21,8 +21,9 @@ import java.nio.ByteOrder
 import java.util.concurrent.ArrayBlockingQueue
 
 /**
- * Develops a MotionCam .mcraw into a log clip (10-bit HEVC, BT.2020, limited range) that Klipp then edits like any log
- * clip – S-Log3 / S-Gamut3.Cine by default (OpenDRT's default input: no setting to change), or another log Klipp reads.
+ * Develops RAW video – a MotionCam .mcraw, a Rawr .rraw or a folder of DNGs, each read through its [RawLib] – into a log
+ * clip (10-bit HEVC, BT.2020, limited range) that Klipp then edits like any log clip – S-Log3 / S-Gamut3.Cine by default
+ * (OpenDRT's default input: no setting to change), or another log Klipp reads.
  *
  * Per frame, on the GPU: the frame's own black level, the lens shading map (MotionCam doesn't bake it in), the as-shot
  * white balance, a Malvar–He–Cutler demosaic, the camera's ForwardMatrix1 (ColorMatrix1 when there is none, or when it
@@ -44,18 +45,19 @@ object McrawConvert {
      * one-third stops, 100–3200. null = the file could not be read. Blocking.
      */
     fun autoEi(ctx: Context, src: Uri): Int? {
-        val source = Mcraw.openSource(ctx, src) ?: return null
+        val lib = RawLib.of(ctx, src)?.takeIf { it.available } ?: return null
+        val source = lib.openSource(ctx, src) ?: return null
         val h = source.h
         try {
-            val info = JSONObject(Mcraw.info(h))
+            val info = JSONObject(lib.info(h))
             val c = info.getJSONObject("container")
             val n = info.getJSONArray("frames").length()
             val ff = info.getJSONObject("firstFrame")
             val w = ff.getInt("width"); val hh = ff.getInt("height")
             val buf = ByteBuffer.allocateDirect(w * hh * 2).order(ByteOrder.LITTLE_ENDIAN)
-            val meta = Mcraw.decodeTo(h, n / 2, buf)?.let { JSONObject(it) } ?: return null
+            val meta = lib.decodeTo(h, n / 2, buf)?.let { JSONObject(it) } ?: return null
             val blackMax = (c.optJSONArray("blackLevel")?.let { a -> (0 until a.length()).maxOfOrNull { a.getDouble(it) } } ?: 0.0).toInt() + 1
-            val empty = Mcraw.emptyBottomRows(h, blackMax)
+            val empty = lib.emptyBottomRows(h, blackMax)
             val ch = if (empty >= hh / 20) hh - empty else hh
             val black = meta.optJSONArray("dynamicBlackLevel") ?: c.optJSONArray("blackLevel") ?: JSONArray(listOf(0, 0, 0, 0))
             val white = meta.optDouble("dynamicWhiteLevel", c.optDouble("whiteLevel", 1023.0))
@@ -111,15 +113,16 @@ object McrawConvert {
         val log = StringBuilder()
         // (the sound thread writes here too)
         fun line(s: String) { synchronized(log) { log.append(s).append('\n') } }
-        if (!Mcraw.available) return Result(null, "MCRAW library not loaded", "")
+        val lib = RawLib.of(ctx, src) ?: return Result(null, "Not a RAW video Klipp develops (MCRAW, RRAW or a DNG folder)", "")
+        if (!lib.available) return Result(null, "RAW library not loaded", "")
         val name = runCatching {
             ctx.contentResolver.query(src, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
         }.getOrNull() ?: "mcraw"
-        val source = Mcraw.openSource(ctx, src) ?: return Result(null, "Could not open it as MotionCam RAW (.mcraw)", "")
+        val source = lib.openSource(ctx, src) ?: return Result(null, "Could not open it as RAW video (MCRAW, RRAW or a DNG folder)", "")
         val h = source.h
         val part = java.io.File(outFile.path + ".part")
         try {
-            val info = JSONObject(Mcraw.info(h))
+            val info = JSONObject(lib.info(h))
             val c = info.getJSONObject("container")
             val frames = info.getJSONArray("frames")
             val n = frames.length()
@@ -137,7 +140,8 @@ object McrawConvert {
             // all at the black level with no noise, are left out – the clip is the picture's own height
             val blackMax = (c.optJSONArray("blackLevel")?.let { a -> (0 until a.length()).maxOfOrNull { a.getDouble(it) } } ?: 0.0).toInt() + 1
             val probeBuf = ByteBuffer.allocateDirect(w * hh * 2)
-            val empty = if (Mcraw.decodeTo(h, n / 2, probeBuf) != null) Mcraw.emptyBottomRows(h, blackMax) else 0
+            info.optJSONObject("dng")?.let { d -> line("DNG folder: ${d.optInt("missing")} of $n frames missing in the recording (repeated), ${d.optInt("bits")}-bit, ${d.optDouble("frameRate")} fps tag") }
+            val empty = if (lib.decodeTo(h, n / 2, probeBuf) != null) lib.emptyBottomRows(h, blackMax) else 0
             val ch = if (empty >= hh / 20) ((hh - empty) / 16 * 16).coerceAtLeast(16) else hh
             if (ch != hh) line("picture height: $ch of $hh (the rest is padding)")
 
@@ -170,7 +174,7 @@ object McrawConvert {
             val soundThread = Thread {
                 runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
                 val ts = System.nanoTime()
-                sound = runCatching { encodeAudio(h, info.optInt("audioRate"), info.optInt("audioChannels"), t0ns) { soundFormat.complete(it) } }
+                sound = runCatching { encodeAudio(lib, h, info.optInt("audioRate"), info.optInt("audioChannels"), t0ns) { soundFormat.complete(it) } }
                     .onFailure { line("sound: failed – $it") }.getOrNull()
                 soundFormat.complete(null)
                 soundMs = (System.nanoTime() - ts) / 1_000_000
@@ -186,7 +190,7 @@ object McrawConvert {
             // One decode thread was the limit (13 ms a frame, 21-27 ms with other work running). Buffers: each thread
             // holds at most one queued and one being decoded, plus the one being drawn.
             class Frame(val index: Int, val buf: ByteBuffer, val meta: JSONObject?)
-            val READERS = readerCount(draft)
+            val READERS = readerCount(draft, lib.heavyFrames)
             val nBuf = READERS * 2 + 1
             val free = ArrayBlockingQueue<ByteBuffer>(nBuf).apply { repeat(nBuf) { add(ByteBuffer.allocateDirect(bytes).order(ByteOrder.LITTLE_ENDIAN)) } }
             val readyQ = List(READERS) { ArrayBlockingQueue<Frame>(1) }
@@ -194,7 +198,7 @@ object McrawConvert {
             val readers = List(READERS) { t ->
                 Thread {
                     runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
-                    val rs = Mcraw.openSource(ctx, src)
+                    val rs = lib.openSource(ctx, src)
                     val rh = rs?.h ?: 0L
                     try {
                         var i = t
@@ -202,7 +206,7 @@ object McrawConvert {
                             if (stop.get()) break
                             val b = free.take()
                             val td = System.nanoTime()
-                            val m = if (rh != 0L) Mcraw.decodeTo(rh, i, b) else null
+                            val m = if (rh != 0L) lib.decodeTo(rh, i, b) else null
                             tDecode.addAndGet(System.nanoTime() - td)
                             readyQ[t].put(Frame(i, b, m?.let { JSONObject(it) }))
                             i += READERS
@@ -351,10 +355,11 @@ object McrawConvert {
     private fun ms(ns: Long) = ns / 1_000_000
 
     /**
-     * Threads decoding the .mcraw's frames (each with its own handle). Two for the full develop (its GPU side is the
-     * limit, ~15 ms a frame); three for the quick one, which waited for the decode (16 ms a frame each).
+     * Threads decoding the frames (each with its own handle). Two for the full develop of a .mcraw (its GPU side is the
+     * limit, ~15 ms a frame); three for the quick one, which waited for the decode (16 ms a frame each), and for the
+     * formats whose frames take longer to read ([RawLib.heavyFrames]: lossless JPEG tiles, a DNG file a frame).
      */
-    private fun readerCount(draft: Boolean) = if (draft) 3 else 2
+    private fun readerCount(draft: Boolean, heavy: Boolean) = if (draft || heavy) 3 else 2
 
     /**
      * Every develop adds its log to Android/data/<app>/files/mcraw_log.txt (newest last, kept under ~1 MB), so a series
@@ -374,9 +379,9 @@ object McrawConvert {
      * first frame is left out; when the clocks don't match (more than 2 s apart) it starts with the picture. Null when
      * the file has none.
      */
-    private fun encodeAudio(h: Long, rate: Int, channels: Int, t0ns: Long, onFormat: (MediaFormat) -> Unit = {}): Sound? {
+    private fun encodeAudio(lib: RawLib, h: Long, rate: Int, channels: Int, t0ns: Long, onFormat: (MediaFormat) -> Unit = {}): Sound? {
         if (rate <= 0 || channels <= 0) return null
-        val (pcm, startNs) = Mcraw.audio(h) ?: return null
+        val (pcm, startNs) = lib.audio(h) ?: return null
         var offsetUs = (startNs - t0ns) / 1000
         if (kotlin.math.abs(offsetUs) > 2_000_000) offsetUs = 0
         var first = 0 // first sample frame to use

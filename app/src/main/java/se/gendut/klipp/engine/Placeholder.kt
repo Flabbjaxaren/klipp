@@ -31,15 +31,16 @@ internal object Placeholder {
     /** The RAW clip's name (without its extension) a placeholder was made for. */
     fun clipName(u: Uri): String? = File(u.path ?: return null).name.substringBefore(MARK).takeIf { it.isNotEmpty() }
 
-    /** The stand-in for the .mcraw [src], or null when it can't be made (the import then waits for the develops). */
+    /** The stand-in for the RAW video [src] (see [RawLib]), or null when it can't be made (the import then waits for the develops). */
     fun make(ctx: Context, src: Uri, name: String, draft: Boolean): Uri? = runCatching { make0(ctx, src, name, draft) }
         .onFailure { android.util.Log.e("KlippPlaceholder", "make $name", it) }.getOrNull()
 
     private fun make0(ctx: Context, src: Uri, name: String, draft: Boolean): Uri? {
-        val thumb = Mcraw.thumb(ctx, src) ?: return null
+        val lib = RawLib.of(ctx, src) ?: return null
+        val thumb = lib.thumb(ctx, src) ?: return null
         if (thumb.seconds <= 0 || thumb.width <= 0 || thumb.height <= 0) return null
-        val s = Mcraw.openSource(ctx, src) ?: return null
-        val (rate, channels) = try { JSONObject(Mcraw.info(s.h)).let { it.optInt("audioRate") to it.optInt("audioChannels") } } finally { s.close() }
+        val s = lib.openSource(ctx, src) ?: return null
+        val (rate, channels) = try { JSONObject(lib.info(s.h)).let { it.optInt("audioRate") to it.optInt("audioChannels") } } finally { s.close() }
         // the develop's own size (as McrawConvert picks it): the project keeps the media's size through the relink, and a
         // 256 px placeholder left its develop drawn at 256 px
         val fps = if (thumb.fps > 0) thumb.fps else 30.0

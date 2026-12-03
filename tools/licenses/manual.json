@@ -44,6 +44,22 @@
    "notes": "Decoder and clip reader sources (identical to the Cinematic RAW Studio Android app's pinned copy), modified for Klipp: bounds checks in Reader.cpp, a frame size limit in Decoder.cpp and a checked lens shading allocation in Clip.cpp (see third_party/craw/SOURCE.md)."
   },
   {
+   "id": "tinydng-lj92",
+   "component": "TinyDNG's lossless JPEG (LJ92) decoder (tiny_dng_ljpeg92_v2)",
+   "version": "as in the Rawr 17U fork (utalpt/rawr, commit b00fa2b), see third_party/lj92/SOURCE.md",
+   "kind": "native",
+   "category": "native",
+   "origin": "https://github.com/syoyo/tinydng",
+   "license": "MIT",
+   "copyright": "© 2016-present Syoyo Fujita and many contributors",
+   "notices": [
+    "third_party/lj92/LICENSE"
+   ],
+   "included_in": "libklipp_raw.so",
+   "status": "verified",
+   "notes": "Decodes the lossless JPEG tiles of Rawr's .rraw RAW video (app/src/main/cpp/rraw_jni.cpp) and of compressed DNG frames (app/src/main/cpp/dng_jni.cpp). Unchanged."
+  },
+  {
    "id": "motioncam-decoder",
    "component": "motioncam-decoder (MotionCam's .mcraw decoder library)",
    "version": "b931ec0e2466c8217c49f13df925531b78f76e33",

@@ -11,7 +11,8 @@ import se.gendut.klipp.engine.Placeholder
 import se.gendut.klipp.engine.Proxies
 
 /**
- * The picked files with every MotionCam .mcraw developed into a log clip in its place, in the same order – into the
+ * The picked files with every RAW video Klipp develops (a MotionCam .mcraw, a Rawr .rraw, a folder of DNGs – see
+ * [se.gendut.klipp.engine.RawLib]) developed into a log clip in its place, in the same order – into the
  * app's own storage ([McrawStore]), at the picker's EI and output; the .mcraw stays the source. [onEach] gets the files
  * to import as they become ready (all at once when there is no .mcraw). Every .mcraw first goes in as a [Placeholder]
  * (its middle frame, its length, silent sound) that its develop replaces when it is ready, so the editor is usable from
@@ -27,11 +28,12 @@ suspend fun importMcraw(ctx: Context, picked: List<Uri>, onEach: (List<Uri>) -> 
             }.getOrNull() ?: u.lastPathSegment.orEmpty()
         }
     }
-    if (names.none { isMcraw(it) }) { onEach(picked); return }
+    val raw = withContext(Dispatchers.IO) { picked.map { se.gendut.klipp.engine.RawLib.of(ctx, it) != null } }
+    if (raw.none { it }) { onEach(picked); return }
     // proxies wait while the develops run (they share the reads, the GPU and the encoder)
     McrawStore.importing = true
     Proxies.hold(true)
-    try { importAll(ctx, picked, names, onEach, status) } finally {
+    try { importAll(ctx, picked, names, raw, onEach, status) } finally {
         McrawStore.importing = false
         if (McrawStore.drafts == 0) Proxies.hold(false)
         // (a placeholder left by a develop that failed: tried again now)
@@ -39,9 +41,7 @@ suspend fun importMcraw(ctx: Context, picked: List<Uri>, onEach: (List<Uri>) -> 
     }
 }
 
-private fun isMcraw(name: String) = name.endsWith(".mcraw", ignoreCase = true)
-
-private suspend fun importAll(ctx: Context, picked: List<Uri>, names: List<String>, onEach: (List<Uri>) -> Unit, status: (String) -> Unit) {
+private suspend fun importAll(ctx: Context, picked: List<Uri>, names: List<String>, isRaw: List<Boolean>, onEach: (List<Uri>) -> Unit, status: (String) -> Unit) {
     val store = McrawStore
     val quick = McrawFolder.quick(ctx)
     val outKey = McrawFolder.out(ctx)
@@ -50,7 +50,7 @@ private suspend fun importAll(ctx: Context, picked: List<Uri>, names: List<Strin
     fun progressText(name: String, p: Float, left: Int) =
         Str.t(if (quick) R.string.mcraw_developing_quick else R.string.mcraw_developing_progress, name, outName, (p * 100).toInt(), left)
 
-    val raw = picked.indices.filter { isMcraw(names[it]) }
+    val raw = picked.indices.filter { isRaw[it] }
     status(Str.p(R.plurals.mcraw_preparing, raw.size, raw.size))
     val ph = withContext(Dispatchers.IO) {
         raw.associateWith { i -> Placeholder.make(ctx, picked[i], names[i], quick)?.also { store.notePlaceholder(ctx, it, picked[i], names[i], ei, outKey) } }
@@ -84,7 +84,7 @@ private suspend fun importAll(ctx: Context, picked: List<Uri>, names: List<Strin
     fun flush() { if (pending.isNotEmpty()) { onEach(pending.toList()); pending.clear(); flushed = true; lastFlush = System.nanoTime() } }
     for ((i, u) in picked.withIndex()) {
         val name = names[i]
-        if (!isMcraw(name)) { pending += u; continue }
+        if (!isRaw[i]) { pending += u; continue }
         val left = picked.size - i
         status(Str.t(R.string.mcraw_developing, name, outName, left))
         val r = withContext(Dispatchers.Default) { store.develop(ctx, u, name, ei, outKey, draft = quick) { p -> status(progressText(name, p, left)) } }
