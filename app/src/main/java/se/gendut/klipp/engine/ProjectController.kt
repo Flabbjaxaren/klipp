@@ -1809,11 +1809,16 @@ class ProjectController(
             if (item >= 0) crawSources[item] = source
         }
         side.optJSONObject("extra")?.let { runCatching { onExtraRestore(it) } }
+        // the media the project has: a file removed from the project keeps its address in the list (undo brings it back
+        // during the session), and on every later opening it was linked to nothing, failed and was counted – "Project
+        // restored – 1 clip missing" with nothing missing. Only what the project still has is linked.
+        val inProject = runCatching { engine.snapshot().media.mapTo(HashSet()) { it.id } }.getOrNull()
         // files are opened on a background thread (one system call per file – not on the main thread)
         val opened = withContext(kotlinx.coroutines.Dispatchers.IO) {
             (0 until m.length()).mapNotNull { i ->
                 val o = m.optJSONObject(i) ?: return@mapNotNull null
                 val id = o.optLong("item", -1L).takeIf { it >= 0 } ?: return@mapNotNull null
+                if (inProject != null && id !in inProject) return@mapNotNull null
                 val u = runCatching { Uri.parse(o.getString("uri")) }.getOrNull() ?: return@mapNotNull null
                 Triple(id, u, runCatching { context.contentResolver.openFileDescriptor(u, "r") }.getOrNull())
             }
