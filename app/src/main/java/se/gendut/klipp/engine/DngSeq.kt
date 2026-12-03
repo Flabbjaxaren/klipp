@@ -147,20 +147,27 @@ internal object DngSeq : RawLib {
         fun frameOf(f: Child) = where[f.name] ?: Frame(f.uri)
         if (files.isEmpty()) return null
         val sound = top.firstOrNull { !it.dir && it.name.substringAfterLast('.').lowercase() in setOf("flac", "wav", "m4a", "aac", "mp3", "ogg") }?.uri
+        val order = frameOrder(files.map { it.name })
+        val frames = order.map { frameOf(files[it]) }
+        return Contents(frames, sound, files.size, frames.size - files.size, files.sumOf { it.size })
+    }
+
+    /**
+     * The frames' order, as indices into [names]: by the number at the end of each name; a number that is missing (a
+     * frame the camera dropped) repeats the frame before it – at most a second's worth, a bigger gap is another take –
+     * so the clip keeps its length and its sound stays in sync. Names without numbers: by name.
+     */
+    fun frameOrder(names: List<String>): List<Int> {
         fun num(n: String) = Regex("(\\d+)(?!.*\\d)").find(n.substringBeforeLast('.'))?.value?.toLongOrNull()
-        val numbered = files.mapNotNull { f -> num(f.name)?.let { it to f } }
-        val frames = ArrayList<Frame>()
-        var missing = 0
-        if (numbered.size == files.size) {
-            val sorted = numbered.sortedBy { it.first }
-            var prev: Long? = null
-            for ((n, f) in sorted) {
-                // a dropped frame repeats the one before it (at most a second's worth: a big gap is a different take)
-                if (prev != null && n > prev + 1 && n - prev <= 60) repeat((n - prev - 1).toInt()) { frames += frames.last(); missing++ }
-                frames += frameOf(f); prev = n
-            }
-        } else files.sortedBy { it.name }.forEach { frames += frameOf(it) }
-        return Contents(frames, sound, files.size, missing, files.sumOf { it.size })
+        val numbered = names.indices.mapNotNull { i -> num(names[i])?.let { it to i } }
+        if (numbered.size != names.size) return names.indices.sortedBy { names[it] }
+        val out = ArrayList<Int>()
+        var prev: Long? = null
+        for ((n, i) in numbered.sortedBy { it.first }) {
+            if (prev != null && n > prev + 1 && n - prev <= 60) repeat((n - prev - 1).toInt()) { out += out.last() }
+            out += i; prev = n
+        }
+        return out
     }
 
     /** Opens the folder [dir] as a clip; 0 when it can't be read (no DNGs, or a DNG this reader can't develop). */

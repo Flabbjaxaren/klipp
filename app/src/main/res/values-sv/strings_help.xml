@@ -243,7 +243,7 @@
     <string name="help_craw_log">Log-kurvan och färgrymden som CRAW-filen framkallas till; färgsätt klippet som den loggen.</string>
     <string name="help_craw_ei">Hur ljust råfilen framkallas: högre EI ger en ljusare bild. Auto väljer åt dig.</string>
     <string name="help_craw_quality">Den framkallade filens datahastighet: Hög är ungefär 1,6 gånger Standard – mer detaljer, större filer.</string>
-    <string name="help_mcraw_out">Log-kurvan och färgrymden som MotionCam-råfiler framkallas till vid import.</string>
+    <string name="help_mcraw_out">Log-kurvan och färgrymden som RAW-video (MotionCam, Rawr, DNG-mappar) framkallas till vid import.</string>
     <string name="help_raw_out">Log-kurvan och färgrymden som det här råklippet framkallas till. En ny framkallning ersätter klippets fil.</string>
     <string name="guide_title">Färgsättning för nybörjare</string>
     <string name="guide_cat">Från log-material till färdig bild, steg för steg</string>

@@ -243,7 +243,7 @@
     <string name="help_craw_log">The log curve and color space the CRAW file is developed into; grade the clip as that log.</string>
     <string name="help_craw_ei">How bright the raw file is developed: a higher EI gives a brighter picture. Auto chooses for you.</string>
     <string name="help_craw_quality">The developed file\'s bitrate: High is about 1.6 times Standard – more detail, bigger files.</string>
-    <string name="help_mcraw_out">The log curve and color space that MotionCam raw files are developed into when imported.</string>
+    <string name="help_mcraw_out">The log curve and color space that RAW video (MotionCam, Rawr, DNG folders) is developed into when imported.</string>
     <string name="help_raw_out">The log curve and color space this raw clip is developed into. Developing again replaces the clip\'s file.</string>
     <string name="guide_title">Grading for beginners</string>
     <string name="guide_cat">From log footage to a finished picture, step by step</string>
