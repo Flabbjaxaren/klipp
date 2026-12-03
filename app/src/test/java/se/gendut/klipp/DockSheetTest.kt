@@ -69,6 +69,38 @@ class DockSheetTest {
         assertEquals(0, dismissed)
     }
 
+    /** A part whose changes show in the picture (the captions' style): the sheet leaves the picture in view for it. */
+    @Test fun theContentCanAskForTheSmallerState() {
+        val lowState = androidx.compose.runtime.mutableStateOf(false)
+        rule.setContent {
+            KlippTheme {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().background(K.Bg).testTag("editor"))
+                    DockSheet("sheet", {}, low = lowState.value) { _ -> Box(Modifier.fillMaxWidth().height(100.dp).testTag("inside")) }
+                }
+            }
+        }
+        rule.waitForIdle()
+        val root = rule.onNodeWithTag("editor").fetchSemanticsNode().boundsInRoot.height
+        fun frac() = rule.onNodeWithTag("sheet").fetchSemanticsNode().boundsInRoot.height / root
+        assertEquals(DOCK_HIGH, frac(), 0.02f)
+        // the part is chosen: lowered; another part: up again
+        lowState.value = true; rule.waitForIdle()
+        assertEquals(DOCK_LOW, frac(), 0.02f)
+        lowState.value = false; rule.waitForIdle()
+        assertEquals(DOCK_HIGH, frac(), 0.02f)
+        // raised by hand while the part is shown: it stays up, and stays as it is when the part is left
+        lowState.value = true; rule.waitForIdle()
+        rule.onNodeWithTag("dockHandle").performClick(); rule.waitForIdle()
+        assertEquals(DOCK_HIGH, frac(), 0.02f)
+        lowState.value = false; rule.waitForIdle()
+        assertEquals(DOCK_HIGH, frac(), 0.02f)
+        // lowered by hand: the part coming and going leaves it there
+        rule.onNodeWithTag("dockHandle").performClick(); rule.waitForIdle()
+        lowState.value = true; rule.waitForIdle(); lowState.value = false; rule.waitForIdle()
+        assertEquals(DOCK_LOW, frac(), 0.02f)
+    }
+
     @Test fun aReleaseSettlesOnOneOfTheTwoStates() {
         assertEquals(DOCK_HIGH, dockRestingPlace(0.8f, 0f), 0f)
         assertEquals(DOCK_LOW, dockRestingPlace(0.6f, 0f), 0f)
