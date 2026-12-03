@@ -106,6 +106,43 @@ class ProjectController(
     var restoring by mutableStateOf(false)
         private set
     private val fds = mutableListOf<ParcelFileDescriptor>()
+
+    /**
+     * Engine steps the app made on its own in the background – a develop taking its placeholder's place, a RAW clip
+     * developed again: the engine records the linking (and the renaming) as steps. They are not the user's: Undo and
+     * Redo pass through them and the buttons don't count them. (Undo took a link back first – "Undone", nothing to see,
+     * or a clip's name back to its placeholder's – before it reached what the user had done.)
+     */
+    private val silentSteps = HashSet<Long>()
+
+    /** Runs [block], whose engine steps are the app's own (see [silentSteps]). The caller holds [editLock]. */
+    private suspend fun <T> silently(block: suspend () -> T): T {
+        val before = runCatching { engine.snapshot().undoIds.toSet() }.getOrDefault(emptySet())
+        try {
+            return block()
+        } finally {
+            runCatching { engine.snapshot() }.getOrNull()?.let { snap ->
+                silentSteps += snap.undoIds.filter { it !in before }
+                // nothing of the user's in the history: it is emptied
+                if (snap.undoIds.isNotEmpty() && snap.redoIds.isEmpty() && snap.undoIds.all { it in silentSteps }) {
+                    engine.tryExec("history.clear", JSONObject())
+                    silentSteps.clear()
+                }
+            }
+        }
+    }
+
+    /**
+     * The address a media item had in the engine ([oldPath], one of the app's open files) opens [now]'s file from here
+     * on: an Undo that passes back through the link step leaves the engine with the old address, and it finds the same
+     * file there (not the placeholder, or a develop that has been deleted).
+     */
+    private fun sameFileAtOldAddress(oldPath: String?, now: ParcelFileDescriptor) {
+        val old = oldPath?.let { Regex("^/proc/self/fd/(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: return
+        // only a descriptor that is the app's own and still open (a closed one's number may be anything by now)
+        if (old == now.fd || fds.none { runCatching { it.fd }.getOrNull() == old }) return
+        runCatching { android.system.Os.dup2(now.fileDescriptor, old) }
+    }
     /** Edits one at a time – otherwise other changes land in the middle of an undo group. Not locked re-entrantly. */
     private val editLock = Mutex()
     /** Set if a project couldn't be opened and neither could the previous one – nothing is then saved over the files. */
@@ -135,12 +172,15 @@ class ProjectController(
     private fun relinkMcraw(old: Uri, new: Uri) = scope.launch {
         editLock.withLock {
             var n = 0
+            silently {
             for ((id, u) in uris.toList()) {
                 if (u != old) continue
                 val pfd = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openFileDescriptor(new, "r") }.getOrNull() } ?: continue
+                val was = snapshot.media.firstOrNull { it.id == id }?.path
                 val ok = engine.tryExec("media.relink", JSONObject().put("item", id)
                     .put("path", FdPath.of(pfd.fd, displayName(new), "video/mp4")).put("force", true)).isSuccess
                 if (ok) {
+                    sameFileAtOldAddress(was, pfd)
                     fds += pfd; uris[id] = new; offline.remove(id); n++
                     // a placeholder's media and its clips take the clip's own name (they showed "…_placeholder_…"); a clip
                     // otherwise keeps the name it was put in with
@@ -151,6 +191,7 @@ class ProjectController(
                             .forEach { c -> engine.tryExec("clip.rename", JSONObject().put("clip", c.id).put("name", name)) }
                     }
                 } else runCatching { pfd.close() }
+            }
             }
             if (n > 0) { refresh(true); saveLocked(); Proxies.request(context, new) }
         }
@@ -464,8 +505,10 @@ class ProjectController(
                 val file = requireNotNull(output)
                 val pfd = requireNotNull(fd)
                 val path = FdPath.of(pfd.fd, file.name, "video/mp4")
-                engine.exec("media.relink", JSONObject().put("item", item).put("path", path).put("force", true))
+                val was = snapshot.media.firstOrNull { it.id == item }?.path
+                silently { engine.exec("media.relink", JSONObject().put("item", item).put("path", path).put("force", true)) }
                 linked = true
+                sameFileAtOldAddress(was, pfd)
                 fds += pfd
                 val previous = uris[item]
                 uris[item] = Uri.fromFile(file)
@@ -1431,8 +1474,30 @@ class ProjectController(
         return engine.tryExec("timeline.place", p).complaint()?.let { onMessage(friendly(it)); false } ?: true
     }
 
-    override fun undo() = run("edit.undo", JSONObject()).let { }
-    override fun redo() = run("edit.redo", JSONObject()).let { }
+    /** Undo the user's latest step – through the app's own steps above it (see [silentSteps]). */
+    override fun undo() = scope.launch {
+        editLock.withLock {
+            while (true) {
+                val top = runCatching { engine.snapshot().undoIds.lastOrNull() }.getOrNull()
+                val ok = engine.tryExec("edit.undo", JSONObject()).onFailure { onMessage(friendly(it.message)) }.isSuccess
+                if (!ok || top == null || top !in silentSteps) break
+            }
+            refresh()
+        }
+    }.let { }
+
+    /** Redo the step last undone – and the app's own steps that followed it. */
+    override fun redo() = scope.launch {
+        editLock.withLock {
+            var ok = engine.tryExec("edit.redo", JSONObject()).onFailure { onMessage(friendly(it.message)) }.isSuccess
+            while (ok) {
+                val next = runCatching { engine.snapshot().redoIds.lastOrNull() }.getOrNull() ?: break
+                if (next !in silentSteps) break
+                ok = engine.tryExec("edit.redo", JSONObject()).isSuccess
+            }
+            refresh()
+        }
+    }.let { }
     override fun clearRedo() = run("klipp.clearRedo", JSONObject()).let { }
 
     // ------------------------------------------------------------------ snapshot → UI
@@ -1473,7 +1538,8 @@ class ProjectController(
         // the rows first (a track added or deleted moves the rows below), then the clips on them
         val rows = rowsOf(snap)
         state.setTrackRows(rows)
-        state.applyEngine(toUi(snap, rows), snap.undoIds, snap.redoIds, snap.editSerial)
+        // (the app's own steps aren't counted: Undo isn't lit by them)
+        state.applyEngine(toUi(snap, rows), snap.undoIds.filter { it !in silentSteps }, snap.redoIds.filter { it !in silentSteps }, snap.editSerial)
         state.linkedSelection = snap.linkedSelection
         // an edit or an undo that shortens the film leaves no playhead after its end: it stayed there (a black picture),
         // and was saved with the project
@@ -1765,6 +1831,11 @@ class ProjectController(
         if (unreachable.isNotEmpty()) {
             engine.tryExec("media.makeOffline", JSONObject().put("items", JSONArray().apply { unreachable.forEach { put(it) } }))
         }
+        // linking the files is not something to undo: the engine records each one as a step ("Link Media"), so a project
+        // just opened had Undo lit, and a tap on it took a file's link back to the previous run's address – "Undone",
+        // nothing to see, and that clip read no file or the wrong one
+        engine.tryExec("history.clear", JSONObject())
+        silentSteps.clear()
         // ProRes sources: known before the players are built (they play from their intermediates)
         probeProRes(uris.values.toList())
         // leftovers (clips shorter than half a frame) from earlier versions are cleaned up
