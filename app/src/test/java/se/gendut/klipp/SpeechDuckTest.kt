@@ -44,4 +44,13 @@ class SpeechDuckTest {
         // a voice-over that was transcribed goes by its words, like everything else
         assertEquals(emptyList<Pair<Double, Double>>(), SpeechDuck.voices(clips, transcribed = setOf(1L, 7L)) { it == 7L })
     }
+
+    /** Ducking again starts from the level between the words, not from where the last run left the music. */
+    @Test fun duckingAgainDoesNotLowerTheMusicFurther() {
+        val first = SpeechDuck.keys(listOf(2.0 to 4.0), 0.0, 10.0, SpeechDuck.baseLevel(-20.0, emptyList()), -12.0)
+        assertEquals(-32.0, first.minOf { it.second }, 1e-9)
+        // the clip now reports the level it is at (down), and has the first run's keys
+        val again = SpeechDuck.keys(listOf(2.0 to 4.0), 0.0, 10.0, SpeechDuck.baseLevel(-32.0, first.map { it.second }), -12.0)
+        assertEquals(first, again)
+    }
 }

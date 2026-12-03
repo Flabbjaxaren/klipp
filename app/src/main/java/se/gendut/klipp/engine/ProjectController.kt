@@ -2663,7 +2663,10 @@ class ProjectController(
             var n = 0
             group(Str.t(R.string.projectcontroller_undo_duck_music)) {
                 for (c in q.audio[track].clips.filter { it.enabled }) {
-                    val keys = SpeechDuck.keys(regions, c.start, c.start + c.duration, c.levelDb, reduceDb)
+                    // the clip's own level: with ducking on it already, its highest key (the level between the words) –
+                    // the level it had come down to was taken, so every new run lowered the music by the amount again
+                    val base = SpeechDuck.baseLevel(c.levelDb, c.kf[KfKeys.LEVEL]?.mapNotNull { it.v.firstOrNull() }.orEmpty())
+                    val keys = SpeechDuck.keys(regions, c.start, c.start + c.duration, base, reduceDb)
                     if (keys.isEmpty()) continue
                     // earlier ducking (volume keyframes) is replaced
                     if (c.kf.containsKey(KfKeys.LEVEL)) engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level"))

@@ -59,6 +59,9 @@ object SpeechDuck {
     fun speechOnly(words: List<Pair<Double, Double>>, others: List<Pair<Double, Double>>): List<Pair<Double, Double>> =
         words.filter { (a, b) -> others.any { (s, e) -> min(b, e) - max(a, s) > 0.02 } }
 
+    /** The level a clip is ducked from: its own, or with volume keys on it (an earlier ducking) the highest of them. */
+    fun baseLevel(level: Double, keys: List<Double>): Double = keys.maxOrNull() ?: level
+
     /**
      * Voices that have no words to go by: a clip of a file the app knows is speech ([voice]: a text read aloud, a
      * recorded voice-over) whose file has no transcript ([transcribed]) counts as spoken from its start to its end.
