@@ -438,6 +438,12 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var onSpeed: ((Long, Double) -> Unit)? by mutableStateOf(null)
     /** The clip to a given length (seconds) by its speed – see [fitLength]. */
     var onFitLength: ((Long, Double) -> Unit)? by mutableStateOf(null)
+    /** What has been copied (null = nothing): Paste and Paste attributes are offered while there is something. */
+    var clipboard by mutableStateOf<se.gendut.klipp.engine.ClipboardInfo?>(null)
+    /** Copy clips, paste at a time (insert = push what follows later), paste attributes onto clips (set when the engine is attached). */
+    var onCopyClips: ((Collection<Long>) -> Unit)? by mutableStateOf(null)
+    var onPasteClips: ((Float, Boolean) -> Unit)? by mutableStateOf(null)
+    var onPasteAttributes: ((Collection<Long>, se.gendut.klipp.engine.PasteWhat) -> Unit)? by mutableStateOf(null)
     /** Speed ramp on a clip (set when the engine is attached). */
     var onSpeedRamp: ((Long, se.gendut.klipp.engine.SpeedRamp) -> Unit)? by mutableStateOf(null)
     var onBeatMarkers: ((Long) -> Unit)? by mutableStateOf(null)
@@ -1276,6 +1282,20 @@ class EditorState(initial: List<Clip> = initialClips()) {
         backend?.let { it.toggleEnabled(ok.map { c -> c.id }); return }
         val set = ok.mapTo(HashSet()) { it.id }
         commit(clips.map { if (it.id in set) it.copy(enabled = !it.enabled) else it })
+    }
+
+    /** Copy [ids] (the clip, or the selected group) – see [se.gendut.klipp.engine.ClipCopy]. */
+    fun copyClips(ids: Collection<Long>) { if (ids.isNotEmpty()) onCopyClips?.invoke(ids.toList()) }
+
+    /** Paste what was copied at the playhead; [insert] pushes what follows later instead of going over it. */
+    fun pasteClips(insert: Boolean) { if (clipboard != null) { playing = false; onPasteClips?.invoke(playhead, insert) } }
+
+    /** Paste [what] of the copied clip's settings onto the clips [ids] (not onto clips of locked tracks). */
+    fun pasteAttributes(ids: Collection<Long>, what: se.gendut.klipp.engine.PasteWhat) {
+        val cs = ids.mapNotNull { id -> clips.firstOrNull { it.id == id } }
+        val ok = cs.filter { !locked(it.track) }
+        if (ok.size < cs.size) onNotice?.invoke(Str.t(R.string.model_locked_left))
+        if (ok.isNotEmpty() && what.any) onPasteAttributes?.invoke(ok.map { it.id }, what)
     }
 
     fun setSpeed(id: Long, percent: Int) = setSpeed(id, percent.toDouble())

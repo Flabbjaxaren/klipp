@@ -774,6 +774,101 @@ class ProjectController(
         return snapshot.media.firstOrNull { it.id == c.item }
     }
 
+    // ------------------------------------------------------------------ copy and paste
+
+    /** What Copy took (empty = nothing to paste): the clips as they were, for finding their copies after a paste. */
+    var copied: List<CopiedClip> = emptyList()
+        private set
+    /** Clips were copied: their ids (the app keeps what it holds per clip beside the engine – the grades – as it is now). */
+    var onCopied: (List<Long>) -> Unit = {}
+    /** A paste made clips: pasted id → the copied clip's id (the app gives each copy its original's grade). */
+    var onPasted: (Map<Long, Long>) -> Unit = {}
+    /**
+     * Paste attributes was carried out in the engine: the app's part – the grade of the copied clip [source] onto the
+     * [targets] (video clips, no titles). [step] = the engine's step it belongs to (undone with it); null when the
+     * engine changed nothing (the app's part is then a step of its own).
+     */
+    var onAttributes: (source: Long?, targets: List<Long>, what: PasteWhat, step: Long?) -> Unit = { _, _, _, _ -> }
+
+    private fun placed(q: SequenceSnap, keep: (ClipSnap) -> Boolean): List<CopiedClip> =
+        q.video.flatMapIndexed { i, t -> t.clips.filter(keep).map { CopiedClip(it, true, i) } } +
+            q.audio.flatMapIndexed { i, t -> t.clips.filter(keep).map { CopiedClip(it, false, i) } }
+
+    /**
+     * Copy: the clips [ids] with their linked sound, onto the engine's clipboard. They stay copied until something else
+     * is, or another project is opened.
+     */
+    fun copyClips(ids: Collection<Long>) = scope.launch { editLock.withLock {
+        val q = snapshot.sequence ?: return@withLock
+        if (ids.isEmpty() || state.magnetic) return@withLock
+        val want = ids.toSet()
+        engine.tryExec("timeline.select", JSONObject().put("clips", JSONArray().apply { want.forEach { put(it) } }).put("linked", true))
+            .onFailure { onMessage(friendly(it.message)); return@withLock }
+        val n = engine.tryExec("edit.copy", JSONObject()).getOrElse { onMessage(friendly(it.message)); return@withLock }.optInt("copied", -1)
+        // what the engine took: the clips and their linked partners (or the clips alone, when its count says so)
+        val all = (q.video + q.audio).flatMap { it.clips }
+        val links = all.filter { it.id in want }.mapNotNull { it.link }.toSet()
+        val withLinked = placed(q) { it.id in want || (it.link != null && it.link in links) }
+        val alone = placed(q) { it.id in want }
+        copied = if (n == alone.size && n != withLinked.size) alone else withLinked
+        if (copied.isEmpty()) { state.clipboard = null; return@withLock }
+        state.clipboard = ClipCopy.info(copied)
+        onCopied(copied.map { it.clip.id })
+        val shown = copied.count { it.video }.takeIf { it > 0 } ?: copied.size
+        onMessage(Str.p(R.plurals.clipboard_copied, shown, shown))
+    } }
+
+    /**
+     * Paste at [atSec] (the playhead): the copied clips on the tracks they came from, over what lies there – or, [insert],
+     * pushed in, with what follows moved later. The copies get their originals' grades ([onPasted]); a clip the paste
+     * cuts keeps its own on both pieces (see SplitTails). One undo step.
+     */
+    fun pasteClips(atSec: Double, insert: Boolean) = scope.launch { editLock.withLock {
+        val q0 = snapshot.sequence ?: return@withLock
+        if (copied.isEmpty() || state.magnetic) return@withLock
+        val fps = snapshot.fps.takeIf { it > 0.0 } ?: 25.0
+        val at = Math.round(atSec.coerceAtLeast(0.0) * fps) / fps
+        val before = (q0.video + q0.audio).flatMap { it.clips }.mapTo(HashSet()) { it.id }
+        var failed: String? = null
+        group(Str.t(if (insert) R.string.projectcontroller_undo_paste_insert else R.string.projectcontroller_undo_paste)) {
+            engine.tryExec("playhead.set", JSONObject().put("time", frameTicks(at))).onFailure { failed = it.message }
+            if (failed == null) engine.tryExec(if (insert) "edit.pasteInsert" else "edit.paste", JSONObject()).onFailure { failed = it.message }
+        }
+        refresh()
+        if (failed != null) { onMessage(friendly(failed)); return@withLock }
+        val q = snapshot.sequence ?: return@withLock
+        val map = ClipCopy.originals(copied, placed(q) { it.id !in before }, at)
+        if (map.isNotEmpty()) onPasted(map)
+        // (the engine leaves its playhead after what it pasted: the next paste goes there)
+        state.playhead = snapshot.playhead.toFloat()
+    } }
+
+    /**
+     * Paste attributes: what [what] names of the copied clip's settings onto the clips [targets] (their linked sound
+     * with them). The engine's part – position and size, opacity, volume, sound effects – in one step; the grade's part
+     * (colour, picture effects) is the app's ([onAttributes]) and goes with that step. A copied clip's sound effects
+     * take the place of the receiving clip's (pasted twice they would otherwise be there twice); a copied clip without
+     * any leaves them as they are.
+     */
+    fun pasteAttributes(targets: Collection<Long>, what: PasteWhat) = scope.launch { editLock.withLock {
+        val q = snapshot.sequence ?: return@withLock
+        if (copied.isEmpty() || targets.isEmpty() || !what.any) return@withLock
+        val ids = JSONArray().apply { targets.forEach { put(it) } }
+        val topBefore = snapshot.undoIds.lastOrNull()
+        if (what.engine) group(Str.t(R.string.projectcontroller_undo_paste_attributes)) {
+            val fx = what.soundFx && ClipCopy.sourceOf(copied, video = false)?.clip?.afx?.isNotEmpty() == true
+            fun flags(effects: Boolean, on: Boolean) = JSONObject().put("clips", ids).put("motion", on && what.motion).put("opacity", on && what.opacity)
+                .put("timeRemapping", false).put("volume", on && what.volume).put("channelVolume", false).put("panner", false).put("effects", effects)
+            if (fx) engine.tryExec("edit.removeAttributes", flags(effects = true, on = false)).onFailure { onMessage(friendly(it.message)) }
+            engine.tryExec("edit.pasteAttributes", flags(effects = fx, on = true).put("scaleTimes", true)).onFailure { onMessage(friendly(it.message)) }
+        }
+        refresh()
+        val step = snapshot.undoIds.lastOrNull()?.takeIf { it != topBefore }
+        // the grade's part: onto the video clips among the targets (not titles: they have no grade)
+        val video = q.video.flatMap { it.clips }.filter { it.id in targets && it.text == null }.map { it.id }
+        if (what.grade && video.isNotEmpty()) onAttributes(ClipCopy.sourceOf(copied.filter { it.clip.text == null }, video = true)?.clip?.id, video, what, step)
+    } }
+
     // ------------------------------------------------------------------ EditBackend
 
     /** The engine's name for timeline row [uiTrack] (V1, A2 …: the engine counts each kind from 1, as the rows are named). */
@@ -1903,6 +1998,9 @@ class ProjectController(
     /** Empty engine under a new project id: old addresses and file handles are released. */
     private suspend fun clearFor(id: String) {
         engine.tryExec("file.newProject")
+        // (what was copied belongs to the project it was copied in: its clips are of that project's files)
+        copied = emptyList()
+        state.clipboard = null
         uris.clear()
         offline.clear()
         crawSources.clear()

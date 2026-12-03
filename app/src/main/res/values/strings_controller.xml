@@ -129,6 +129,13 @@
     <string name="projectcontroller_undo_import">Import</string>
     <string name="projectcontroller_undo_remove_media">Remove media</string>
     <string name="projectcontroller_undo_overwrite">Overwrite</string>
+    <string name="projectcontroller_undo_paste">Paste</string>
+    <string name="projectcontroller_undo_paste_insert">Paste insert</string>
+    <string name="projectcontroller_undo_paste_attributes">Paste attributes</string>
+    <plurals name="clipboard_copied">
+        <item quantity="one">%1$d clip copied – Paste puts it at the playhead</item>
+        <item quantity="other">%1$d clips copied – Paste puts them at the playhead</item>
+    </plurals>
     <string name="projectcontroller_undo_insert">Insert</string>
     <string name="projectcontroller_undo_sequence_settings">Sequence settings</string>
     <string name="projectcontroller_undo_move">Move</string>

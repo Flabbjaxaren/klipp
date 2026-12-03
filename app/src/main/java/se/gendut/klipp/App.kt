@@ -758,6 +758,26 @@ private fun KlippAppContent(
             // the pieces of a disconnected clip stay disconnected (part of the cut, no step of its own)
             if (old in state.magSide.disconnected) state.magSide = state.magSide.copy(disconnected = state.magSide.disconnected + fresh)
         }
+        // copy and paste: a copy gets the grade its original had when it was copied (with the key, mask, blend and crop –
+        // they are the grade's); Paste attributes puts the parts asked for on the receiving clips, undone with the
+        // engine's step of the same paste (or as a step of its own when the engine had nothing to change)
+        var copiedGrades = emptyMap<Long, se.gendut.klipp.engine.ClipGrade>()
+        controller.onCopied = { ids -> copiedGrades = ids.mapNotNull { id -> gs.grades[id]?.let { id to it } }.toMap() }
+        controller.onPasted = { made ->
+            val grades = made.mapNotNull { (new, old) -> copiedGrades[old]?.let { new to it } }.toMap()
+            if (grades.isNotEmpty()) gs.setAll(grades, record = false)
+        }
+        controller.onAttributes = { source, targets, what, step ->
+            val src = source?.let { copiedGrades[it] } ?: se.gendut.klipp.engine.ClipGrade()
+            val before = targets.associateWith { gs.grades[it] ?: se.gendut.klipp.engine.ClipGrade() }
+            val after = before.mapValues { (_, g) -> se.gendut.klipp.engine.ClipCopy.grade(src, g, what) }
+            if (after != before) {
+                gs.setAll(after, record = false)
+                val undo = { gs.setAll(before, record = false) }
+                val redo = { gs.setAll(after, record = false) }
+                if (step != null) state.linkToStep(step, undo, redo) else state.recordSide(Str.t(R.string.projectcontroller_undo_paste_attributes), undo, redo)
+            }
+        }
         controller.onNewClips = { ids ->
             val added = ids.toSet()
             val changes = ids.filter { gs.grades.containsKey(it) }.associateWith { se.gendut.klipp.engine.ClipGrade() }.toMutableMap()
@@ -816,6 +836,9 @@ private fun KlippAppContent(
         state.onClearMarkers = { controller.clearMarkers(); toaster.show(Str.t(R.string.app_markers_removed)) }
         state.onSpeed = { id, p -> CrashReport.note("speed $p % on clip $id"); controller.setSpeed(id, p) }
         state.onFitLength = { id, s -> CrashReport.note("length $s s by speed on clip $id"); controller.fitLength(id, s) }
+        state.onCopyClips = { ids -> CrashReport.note("copy ${ids.size} clips"); controller.copyClips(ids) }
+        state.onPasteClips = { at, insert -> CrashReport.note("paste at $at insert=$insert"); controller.pasteClips(at.toDouble(), insert) }
+        state.onPasteAttributes = { ids, what -> CrashReport.note("paste attributes on ${ids.size} clips: $what"); controller.pasteAttributes(ids, what) }
         state.onBeatMarkers = { controller.addBeatMarkers(it) }
         state.onReframe = { id -> AutoReframe.start(context, controller, id) { m -> toaster.show(m) } }
         state.onFollowPerson = { id -> state.inspecting = false; addSheet = null; followPersonFor = id }
