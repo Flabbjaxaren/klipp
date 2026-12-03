@@ -719,7 +719,10 @@ private fun ToggleSquare(label: String, on: Boolean, width: Dp = 28.dp, onClick:
 @Composable
 fun TextInput(
     label: String, value: String, modifier: Modifier = Modifier, stacked: Boolean = false,
-    /** The field takes the keyboard when it appears, with the caret after the text (a dialog that asks for a name). */
+    /**
+     * The field takes the keyboard when it appears, with its text selected (a dialog that changes a name): typing
+     * replaces the old name, a tap in it puts the caret there to change a part.
+     */
     focus: Boolean = false,
     /** Digits only: the number keyboard. */
     number: Boolean = false,
@@ -728,7 +731,7 @@ fun TextInput(
     onChange: (String) -> Unit,
 ) {
     // the caret is kept here (the caller owns the text, and may filter what is typed)
-    var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    var field by remember { mutableStateOf(TextFieldValue(value, if (focus) TextRange(0, value.length) else TextRange(value.length))) }
     if (field.text != value) field = field.copy(text = value, selection = TextRange(field.selection.end.coerceAtMost(value.length)))
     var focused by remember { mutableStateOf(false) }
     val requester = remember { FocusRequester() }

@@ -109,8 +109,8 @@ fun CaptionTrackPicker(state: EditorState, backend: PropsBackend, tracks: List<C
 
 @Composable
 private fun RenameTrackDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    // (takes the keyboard at once, the caret after the name – as the other rename dialogs)
-    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(current, androidx.compose.ui.text.TextRange(current.length))) }
+    // (takes the keyboard at once with the name selected, so typing replaces it – as the other rename dialogs)
+    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(current, androidx.compose.ui.text.TextRange(0, current.length))) }
     val text = field.text
     val requester = remember { androidx.compose.ui.focus.FocusRequester() }
     androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { requester.requestFocus() } }
