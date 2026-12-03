@@ -63,6 +63,21 @@ object CompositionBuilder {
     /** Extra material after an upper layer's video clip (seconds; see layerSequence). */
     private const val UPPER_TAIL = 0.2
 
+    /**
+     * The tail an upper layer's clip really gets: [room] (up to [UPPER_TAIL], or to the layer's next clip) – but no more
+     * than the file has after the clip's end ([left], timeline seconds; null = not known), in whole frames less one (a
+     * file's length may run a little past its last frame). A clip that plays to the end of its file has no material
+     * for a tail: its item ended at the clip's end while the layer counted on from 0.2 s later, so what followed in
+     * the layer came that much early and the export lost those slots – five frames at 25 fps, a freeze in the file,
+     * where a clip on V2 ended with its file.
+     */
+    internal fun upperTail(room: Double, left: Double?, fps: Double): Double {
+        if (left == null) return room
+        val frame = if (fps > 0.0) 1.0 / fps else 0.04
+        val whole = Math.floor(left / frame + 1e-6) - 1.0
+        return room.coerceAtMost((whole * frame).coerceAtLeast(0.0))
+    }
+
     /** Video effects for a color correction (same for preview and export). */
     fun videoEffects(look: Look): List<androidx.media3.common.Effect> {
         if (look.isNeutral) return emptyList()
@@ -278,10 +293,11 @@ object CompositionBuilder {
         fun gapFill(from: Double, to: Double): androidx.media3.common.Effect? = if (!cfr) null else
             androidx.media3.effect.KlippFrameFill(FillPlanner(fps, Math.round(plan.origin * 1e6), Math.round(to * 1e6),
                 listOf(Long.MIN_VALUE..Long.MAX_VALUE), Math.round(from * 1e6)))
-        fun tail(i: Int): Double {
+        // (left: what the item's file has after the clip's end, timeline seconds – see upperTail)
+        fun tail(i: Int, left: Double?): Double {
             if (!upper) return 0.0
             val next = layer.segs.getOrNull(i + 1)?.start ?: plan.total
-            return (next - layer.segs[i].end).coerceIn(0.0, UPPER_TAIL)
+            return upperTail((next - layer.segs[i].end).coerceIn(0.0, UPPER_TAIL), left, fps)
         }
         val layerSegs = layer.segs
         for ((index, seg) in layer.segs.withIndex()) {
@@ -335,10 +351,13 @@ object CompositionBuilder {
                 cachedPoint = req.point
                 decodeFix = NodeCache.correction(e)?.let { DecodeCalibration.CorrectionEffect(it) }
             }
+            // the upper layer's tail, as far as the item's file goes on after the clip
+            val rate = kotlin.math.abs(src.speed).coerceAtLeast(1e-3)
+            val tailSec = tail(index, itemLen?.let { len -> ((len - (itemIn + seg.dur * rate)) / rate).coerceAtLeast(0.0) })
             // the export's fill (see cfr): a frame for every slot, first in the chain
             val planner = if (!cfr) null else FillPlanner(fps, Math.round(plan.origin * 1e6), Math.round(seg.end * 1e6),
                 listOf(Long.MIN_VALUE..Long.MAX_VALUE), Math.round(seg.start * 1e6), nominalUs(itemUri, src.speed),
-                Math.round((seg.end + tail(index)) * 1e6), pinFirst = realStarts == null || Math.round(seg.start * 1e6) in realStarts)
+                Math.round((seg.end + tailSec) * 1e6), pinFirst = realStarts == null || Math.round(seg.start * 1e6) in realStarts)
             // playback (live): always the clock – a window tracked afterwards then follows without a rebuild
             // (the source time of the picture: with the fill, the held frame's own – not the slot's)
             val clock: ((Long) -> Double?)? = c?.let { cl ->
@@ -409,9 +428,9 @@ object CompositionBuilder {
                     .setFrameRate(fps.takeIf { it.isFinite() && it >= 1.0 }?.let { Math.round(it).toInt() } ?: 25)
                     .setEffects(androidx.media3.transformer.Effects(emptyList(), effects))
                     .build()
-            } else EditedMediaItem.Builder(clipped(itemUri, itemIn, seg.dur + tail(index), src.speed, VIDEO_LEAD_US, keyFrameStart = oneRenderer))
+            } else EditedMediaItem.Builder(clipped(itemUri, itemIn, seg.dur + tailSec, src.speed, VIDEO_LEAD_US, keyFrameStart = oneRenderer))
                 // CompositionPlayer requires the media's own length (before clipping) on every item
-                .setDurationUs(mediaUs(itemLen, itemIn, seg.dur + tail(index), src.speed, VIDEO_LEAD_US))
+                .setDurationUs(mediaUs(itemLen, itemIn, seg.dur + tailSec, src.speed, VIDEO_LEAD_US))
                 .setRemoveAudio(true)
                 .setEffects(androidx.media3.transformer.Effects(emptyList(), effects))
                 .apply { if (speed != null) setSpeed(speed) }
@@ -428,7 +447,7 @@ object CompositionBuilder {
                 ) else videoGap(b, seg.start - t, multi || cfr, fps, fit, gapFill(t, seg.start))
             }
             b.addItem(edited)
-            t = seg.end + (if (still == null) tail(index) else 0.0)
+            t = seg.end + (if (still == null) tailSec else 0.0)
             any = true
         }
         if (!any) return null
