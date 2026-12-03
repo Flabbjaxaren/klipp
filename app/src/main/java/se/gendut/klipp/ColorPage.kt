@@ -272,6 +272,19 @@ class GradeState {
     fun commitNode(clip: Long, n: GradeNode) {
         set(clip, of(clip).let { cg -> cg.copy(nodes = cg.nodes.map { if (it.id == n.id) n else it }) })
     }
+
+    /**
+     * A held film card: the picture shows [held] in the node's place, and null – the finger let go – brings the clip's
+     * own node back. Its own node is read from the clip's grade ([of]), not from what the page shows: while a card is
+     * held, the page's current node is the held one ([shown]), and letting go with that put the tried film back as
+     * the picture – the player kept it, and a change made just after started from the tried film and made it the
+     * clip's. Returns the node now shown (the player's preview gets it too), null if the node is gone.
+     */
+    fun holdNode(clip: Long, nodeId: Int, held: GradeNode?): GradeNode? {
+        val n = held ?: of(clip).nodes.firstOrNull { it.id == nodeId } ?: return null
+        liveNode(clip, n)
+        return n
+    }
     suspend fun endLive() {
         val t = liveToken
         delay(900)
@@ -747,14 +760,19 @@ private fun NodeTools(
                     })
                     3 -> NodeLutEditor(node, onLive = ::live, onCommit = ::commit, onImport = onImportLut, preview = lutPreview, logHint = logHint,
                         drtIgnored = ClipGrade.drtIgnored(gs.of(current.id), node.id))
-                    6 -> FilmEditor(node, onCommit = ::commit, onLive = { gs.previewNode(current.id, it) }, logHint = logHint,
-                        preview = filmPreview, detail = filmDetail,
-                        // a held card: as a dragged control – the still on the picture is the grade with that film (the
-                        // project's matte stays over it: LivePreview draws it too)
-                        onHold = { held ->
-                            if (held != null) { gs.liveNode(current.id, held); gs.previewNode(current.id, held) }
-                            else { gs.liveNode(current.id, node); gs.previewNode(current.id, node); scope.launch { gs.endLive() } }
-                        })
+                    6 -> {
+                        val clipId = current.id
+                        val nodeId = node.id
+                        FilmEditor(node, onCommit = ::commit,
+                            onLive = { gs.previewNode(clipId, it) }, logHint = logHint,
+                            preview = filmPreview, detail = filmDetail,
+                            // a held card: as a dragged control – the still on the picture is the grade with that film (the
+                            // project's matte stays over it: LivePreview draws it too); let go: the clip's own grade back
+                            onHold = { held ->
+                                gs.holdNode(clipId, nodeId, held)?.let { gs.previewNode(clipId, it) }
+                                if (held == null) scope.launch { gs.endLive() }
+                            })
+                    }
                     4 -> QualifierEditor(current.id, node, gs, onLive = ::live, onCommit = ::commit, onPick = {
                         if (gs.pick != null) { gs.pick = null; return@QualifierEditor }
                         val clip = current
