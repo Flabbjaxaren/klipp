@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
@@ -100,13 +101,14 @@ object ProjectPackage {
 
     /**
      * Reads a package from [input]; media files go into [mediaDir] (created). Throws [NotAPackage] if the project
-     * or the side file is missing, [PackageTooLarge] past [PackageLimits], [NoSpace] when the phone would be left
+     * or the side file is missing, [PackageTooLarge] past [limits] (the format's, and what this phone's memory holds:
+     * [PackageLimits.forHeap]), [NoSpace] when the phone would be left
      * with less than 100 MB free. Paths in the zip never leave [mediaDir], and a file already there is never
      * written over: two entries that come out as the same file name make the package refused. On any failure (or
      * [check] throwing, e.g. a cancelled coroutine) the files this call made are removed again – only those.
      */
     internal fun read(
-        input: InputStream, mediaDir: File, limits: PackageLimits = PackageLimits(),
+        input: InputStream, mediaDir: File, limits: PackageLimits = PackageLimits.forHeap(),
         check: () -> Unit = {}, progress: (Long) -> Unit = {},
     ): Unpacked {
         var project: ByteArray? = null
@@ -125,9 +127,9 @@ object ProjectPackage {
                     when {
                         e.isDirectory -> Unit
                         e.name == PROJECT -> project = z.readBytes()
-                        e.name == SIDE -> side = z.readBytes().let { b -> runCatching { JSONObject(String(b, Charsets.UTF_8)) } }.getOrNull()
+                        e.name == SIDE -> side = json(z)
                         e.name == THUMB -> thumb = z.readBytes()
-                        e.name == MANIFEST -> manifest = z.readBytes().let { b -> runCatching { JSONObject(String(b, Charsets.UTF_8)) } }.getOrNull()
+                        e.name == MANIFEST -> manifest = json(z)
                         e.name.startsWith("media/") -> {
                             val name = safeName(e.name.removePrefix("media/"))
                             if (name.isEmpty()) continue
@@ -175,6 +177,27 @@ object ProjectPackage {
         }
     }
 
+    /**
+     * The current entry as JSON, null when it is none. Its bytes are let go before the text is parsed (the parse is
+     * the part that takes the memory); text too large to hold or parse is a package too large for this phone.
+     */
+    private fun json(z: PackageZip): JSONObject? {
+        val text = try { String(z.readBytes(), Charsets.UTF_8) } catch (e: OutOfMemoryError) { throw PackageTooLarge("too large for this phone's memory") }
+        return try { JSONObject(text) } catch (e: OutOfMemoryError) { throw PackageTooLarge("too large for this phone's memory") } catch (e: Exception) { null } catch (e: StackOverflowError) { null }
+    }
+
+    /**
+     * Whether the current entry is JSON (an object), read through without being kept: a check needs none of the
+     * memory the parsed file takes.
+     */
+    private fun isJson(z: PackageZip): Boolean = try {
+        android.util.JsonReader(z.stream().reader(Charsets.UTF_8)).let { r ->
+            // (as forgiving as the parser that reads the file)
+            r.isLenient = true
+            (r.peek() == android.util.JsonToken.BEGIN_OBJECT).also { if (it) r.skipValue() }
+        }
+    } catch (e: PackageTooLarge) { throw e } catch (e: InterruptedIOException) { throw e } catch (e: java.io.IOException) { false } catch (e: IllegalStateException) { false }
+
     /** Not enough free space on the phone to unpack the package. */
     class NoSpace : java.io.IOException("not enough free space")
 
@@ -184,7 +207,8 @@ object ProjectPackage {
     /**
      * Reads a whole package without unpacking it and checks that it is whole: the project, side file and manifest are
      * there, the format is one this app can read, and every media file the manifest lists is there with its size.
-     * A cut-off or damaged zip is not ok, nor one past [PackageLimits] (which [read] would refuse).
+     * A cut-off or damaged zip is not ok, nor one past the format's [PackageLimits] (which every [read] would refuse).
+     * The side file is read through, not kept: checking a package takes no more memory for a large project.
      */
     internal fun verify(input: InputStream, limits: PackageLimits = PackageLimits(), check: () -> Unit = {}): Verified {
         var project = false
@@ -201,9 +225,9 @@ object ProjectPackage {
                     val e = z.next() ?: break
                     var n = 0L
                     if (e.name == MANIFEST) {
-                        manifest = z.readBytes().let { b -> runCatching { JSONObject(String(b, Charsets.UTF_8)) } }.getOrNull()
+                        manifest = json(z)
                     } else if (e.name == SIDE) {
-                        side = z.readBytes().let { b -> runCatching { JSONObject(String(b, Charsets.UTF_8)) } }.isSuccess
+                        side = isJson(z)
                     } else {
                         while (true) { val r = z.read(buf); if (r < 0) break; n += r }
                         if (e.name == PROJECT) project = n > 0
@@ -255,8 +279,14 @@ object ProjectPackage {
         name.substringAfterLast('/').substringAfterLast('\\').replace(Regex("[^A-Za-z0-9._ ()åäöÅÄÖ-]"), "_").trimStart('.').take(120)
 
     /** The side file for the unpacked project: media links point to the unpacked files ([media], as URIs). */
-    fun relinked(side: JSONObject, media: Map<Long, String>): JSONObject {
-        val o = JSONObject(side.toString())
+    fun relinked(side: JSONObject, media: Map<Long, String>): JSONObject = relink(JSONObject(side.toString()), media)
+
+    /**
+     * [relinked] done in [side] itself (returned): an import has no use for the side file as it was packed, and a copy
+     * is its text and its parsed form once more – for a large project the most memory the whole import takes.
+     */
+    fun relink(side: JSONObject, media: Map<Long, String>): JSONObject {
+        val o = side
         val a = o.optJSONArray("media") ?: JSONArray()
         val seen = HashSet<Long>()
         for (i in 0 until a.length()) {

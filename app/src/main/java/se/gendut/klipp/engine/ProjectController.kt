@@ -2289,7 +2289,7 @@ class ProjectController(
                 if (size > 0 && File(context.filesDir, "media").apply { mkdirs() }.usableSpace < size + (100L shl 20)) throw ProjectPackage.NoSpace()
                 val u = (context.contentResolver.openInputStream(from) ?: throw java.io.IOException(Str.t(R.string.projectcontroller_package_read_failed)))
                     .use { ProjectPackage.read(it, dir, check = { job?.ensureActive() }, progress = progressOf(size)) }
-                val side = ProjectPackage.relinked(u.side, u.media.mapValues { Uri.fromFile(it.value).toString() })
+                val side = ProjectPackage.relink(u.side, u.media.mapValues { Uri.fromFile(it.value).toString() })
                 side.optJSONObject("exportSettings")?.let { ExportSettings.save(context, nid, ExportSettings.fromJson(it)) }
                 side.remove("exportSettings")
                 val meta = side.optJSONObject("meta") ?: JSONObject()
@@ -2316,6 +2316,11 @@ class ProjectController(
                 is PackageTooLarge -> Str.t(R.string.projectcontroller_package_too_large)
                 else -> e.message.orEmpty()
             }))
+        } catch (e: OutOfMemoryError) {
+            // (the limits follow the heap, but not what else holds it at the moment: refused like a package too large,
+            // and what the import made is removed, instead of the app going down with half a project left)
+            undo()
+            onMessage(Str.t(R.string.projectcontroller_import_project_failed, Str.t(R.string.projectcontroller_package_too_large)))
         } finally {
             packProgress = null
         }

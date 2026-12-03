@@ -139,4 +139,63 @@ class PackageResourceLimitsTest {
         val v = ProjectPackage.verify(ByteArrayInputStream(out.toByteArray()), PackageLimits(maxProjectBytes = 2000))
         assertFalse(v.ok)
     }
+
+    /** Under the format's limits is not the same as fitting in a phone's memory: what is parsed follows the heap. */
+    @Test fun whatIsReadIntoMemoryFollowsTheHeap() {
+        val f = PackageLimits()
+        val small = PackageLimits.forHeap(256L shl 20)
+        assertEquals(16L shl 20, small.maxSideBytes); assertEquals(16L shl 20, small.maxProjectBytes)
+        assertEquals(8L shl 20, small.maxManifestBytes); assertEquals(8L shl 20, small.maxThumbBytes)
+        val large = PackageLimits.forHeap(512L shl 20)
+        assertEquals(32L shl 20, large.maxSideBytes); assertEquals(16L shl 20, large.maxManifestBytes)
+        // never more than the format allows, and what is streamed keeps the format's limits
+        assertEquals(f, PackageLimits.forHeap(64L shl 30))
+        assertEquals(f.maxTotalBytes, small.maxTotalBytes); assertEquals(f.maxOtherEntryBytes, small.maxOtherEntryBytes)
+        assertEquals(f.maxMetadataBytes, small.maxMetadataBytes); assertEquals(f.maxEntries, small.maxEntries)
+    }
+
+    @Test fun aSideFileTooLargeForThisPhoneIsRefusedButThePackageIsWhole() {
+        val big = JSONObject().put("meta", JSONObject().put("name", "x")).put("pad", "x".repeat(3 shl 20))
+        val out = ByteArrayOutputStream()
+        ProjectPackage.write(out, ByteArray(100), big, null, listOf(ProjectPackage.Media(3, "a.mp4") { ByteArrayInputStream(ByteArray(5000)) }))
+        // a phone with a 16 MB heap reads 1 MB of side file: refused, and what it had unpacked is removed
+        val dir = tmp.newFolder("heap")
+        tooLarge { ProjectPackage.read(ByteArrayInputStream(out.toByteArray()), dir, limits = PackageLimits.forHeap(16L shl 20)) }
+        assertEquals(0, dir.listFiles().orEmpty().size)
+        // the package itself is whole (checked without keeping the side file), and a phone with the memory reads it
+        assertTrue(ProjectPackage.verify(ByteArrayInputStream(out.toByteArray())).ok)
+        val u = ProjectPackage.read(ByteArrayInputStream(out.toByteArray()), tmp.newFolder("heap2"), limits = PackageLimits.forHeap(512L shl 20))
+        assertEquals(3 shl 20, u.side.getString("pad").length)
+    }
+
+    @Test fun theSideFileIsCheckedWithoutBeingKept() {
+        fun checks(sideText: String) = ProjectPackage.verify(ByteArrayInputStream(zip(project, "side.json" to sideText.toByteArray(),
+            "klipp.json" to """{"format":1,"media":[]}""".toByteArray())))
+        assertTrue(checks("""{"meta":{"name":"x"},"a":[1,2,{"b":null}],"c":"å\n"}""").ok)
+        assertEquals("no side file", checks("""{"meta":{"name":"x"},"a":[1,2""").problem)
+        assertEquals("no side file", checks("[1,2,3]").problem)
+        assertEquals("no side file", checks("").problem)
+        // read through the counted reader: one past its limit does not check out
+        val out = ByteArrayOutputStream()
+        ProjectPackage.write(out, ByteArray(10), JSONObject().put("pad", "x".repeat(5000)), null, emptyList())
+        assertFalse(ProjectPackage.verify(ByteArrayInputStream(out.toByteArray()), PackageLimits(maxSideBytes = 2000)).ok)
+    }
+
+    @Test fun anEntryIsReadWholeWhateverItsSize() {
+        for (n in listOf(0, 1, 65_535, 65_536, 65_537, 200_000)) {
+            val b = ByteArray(n) { (it * 31).toByte() }
+            PackageZip(ByteArrayInputStream(zip("side.json" to b))).use { z -> z.next(); assertArrayEquals("$n bytes", b, z.readBytes()) }
+            PackageZip(ByteArrayInputStream(zip("side.json" to b))).use { z -> z.next(); assertArrayEquals("$n bytes as a stream", b, z.stream().readBytes()) }
+        }
+    }
+
+    @Test fun anImportRelinksTheSideFileItself() {
+        val side = JSONObject().put("media", org.json.JSONArray().put(JSONObject().put("item", 3).put("uri", "content://old/3")))
+        val copy = ProjectPackage.relinked(side, mapOf(3L to "file:///new/3", 4L to "file:///new/4"))
+        assertEquals("the side file given is left as it was", "content://old/3", side.getJSONArray("media").getJSONObject(0).getString("uri"))
+        assertEquals("file:///new/3", copy.getJSONArray("media").getJSONObject(0).getString("uri"))
+        val same = ProjectPackage.relink(side, mapOf(3L to "file:///new/3", 4L to "file:///new/4"))
+        assertTrue("no copy made", same === side)
+        assertEquals(copy.toString(), side.toString())
+    }
 }
