@@ -717,7 +717,12 @@ fun SourcePanel(
             RoundIcon(Ic.Back, stringResource(R.string.realmode_close_source)) { playing = false; onClose() }
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.realmode_source_title, m.name), color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (m.still) "${m.width}×${m.height} · ${stringResource(R.string.realmode_source_picture)}" else "${m.width}×${m.height} · ${"%.2f".format(fps)} fps · ${durText(m.duration)}", color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1)
+                // (a sound file has no picture size or frame rate: it read "0×0 · 25,00 fps")
+                Text(when {
+                    m.still -> "${m.width}×${m.height} · ${stringResource(R.string.realmode_source_picture)}"
+                    !m.hasVideo -> "${stringResource(R.string.medialibrary_kind_audio)} · ${durText(m.duration)}"
+                    else -> "${m.width}×${m.height} · ${"%.2f".format(fps)} fps · ${durText(m.duration)}"
+                }, color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1)
             }
             Text(
                 // (in the clip's own frame rate: at the project's, a frame step in a 30 fps clip often showed the same number)
