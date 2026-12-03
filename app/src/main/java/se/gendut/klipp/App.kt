@@ -417,12 +417,14 @@ private fun KlippAppContent(
         val look = lookOf(grade)
         val master = mixMaster(mix)
         val grades = HashMap(gs.grades)
+        // the matte as it is now: the export may be built later, with another project open (see CompositionBuilder.buildFull)
+        val matte = se.gendut.klipp.engine.ProjectMatte.value
         state.playing = false
         // run by the export service once it is in the foreground (refused: the dialog below, nothing made)
         se.gendut.klipp.engine.ExportJobs.start(context, name) { ctx, onProgress ->
             if (proRes.isNotEmpty()) try { se.gendut.klipp.engine.ProRes.await(ctx, proRes) }
                 catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e } catch (e: Exception) { return@start Result.failure(e) }
-            se.gendut.klipp.engine.Exporter.export(ctx, snap, uris, name, look, master, grades, st, onProgress)
+            se.gendut.klipp.engine.Exporter.export(ctx, snap, uris, name, look, master, grades, st, matte, onProgress)
         }
     }
     // while an export runs the preview lets go of its decoders (a screen that comes back during one too); after it,

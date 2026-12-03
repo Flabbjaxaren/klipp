@@ -148,4 +148,27 @@ class PreviewExportTimingTest {
         assertEquals(0L, r.next(Any(), 0L) { seeks += it })
         assertEquals(listOf(1L), seeks)
     }
+
+    /**
+     * The export draws the matte its project had when it was ordered: the composition is built later (after waiting for
+     * ProRes intermediates), and the open project – with another matte or none – was read then.
+     */
+    @Test fun theExportDrawsTheMatteItWasOrderedWith() {
+        val s = snapshot()
+        val uri = { id: Long -> Uri.parse("file:///m/$id.mp4") }
+        fun hasMatte(b: CompositionBuilder.Built) = b.composition.effects.videoEffects.any { it is se.gendut.klipp.engine.MatteEffect }
+        val open = se.gendut.klipp.engine.ProjectMatte.value
+        try {
+            // ordered with a matte; a project without one is open when the composition is built
+            se.gendut.klipp.engine.ProjectMatte.value = null
+            assertTrue(hasMatte(CompositionBuilder.buildFull(s, uri, matte = se.gendut.klipp.engine.Matte(2.39f))!!))
+            // ordered without; the open project has one
+            se.gendut.klipp.engine.ProjectMatte.value = se.gendut.klipp.engine.Matte(2.39f)
+            assertTrue(!hasMatte(CompositionBuilder.buildFull(s, uri, matte = null)!!))
+            // nothing given: the open project's
+            assertTrue(hasMatte(CompositionBuilder.buildFull(s, uri)!!))
+        } finally {
+            se.gendut.klipp.engine.ProjectMatte.value = open
+        }
+    }
 }

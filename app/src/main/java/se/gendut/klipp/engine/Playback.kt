@@ -488,7 +488,9 @@ object CompositionBuilder {
         fx: FxRegistry? = null, hdrMode: Int = androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR,
         /** The export format (size, frame rate, audio) – null = the project's. */
         output: ExportSettings? = null,
-    ): Composition? = buildFull(s, uriOf, look, master, overlays, grades = grades, fx = fx, hdrMode = hdrMode, output = output)?.composition
+        /** The matte over the finished picture (see [buildFull]). */
+        matte: Matte? = ProjectMatte.value,
+    ): Composition? = buildFull(s, uriOf, look, master, overlays, grades = grades, fx = fx, hdrMode = hdrMode, output = output, matte = matte)?.composition
 
     /**
      * Playback's plan before the pre-render substitution (as [buildFull] makes it): same lengths, layers without a playable
@@ -569,7 +571,13 @@ object CompositionBuilder {
          * at [previewShort] and scaled up last.
          */
         outShort: Int = previewShort,
-    ): Built? = buildPlayable(s.playable(), uriOf, look, master, overlays, forceSingle, grades, fx, meters, hdrMode, videoUriOf, liveGrades, output, nodeCache, previewShort, range, planTransform, transitions, visibleFrom, pick, outShort)
+        /**
+         * The matte drawn over the finished picture (the export): the open project's unless given. An export gives the
+         * one its project had when it was ordered – the composition is built later (after waiting for ProRes
+         * intermediates), and by then another project, with another matte or none, may be the open one.
+         */
+        matte: Matte? = ProjectMatte.value,
+    ): Built? = buildPlayable(s.playable(), uriOf, look, master, overlays, forceSingle, grades, fx, meters, hdrMode, videoUriOf, liveGrades, output, nodeCache, previewShort, range, planTransform, transitions, visibleFrom, pick, outShort, matte = matte)
 
     /** A source frame's time on the timeline (µs) for a file played at [speed] (0: the file's rate not known). */
     private fun nominalUs(uri: Uri?, speed: Double): Long {
@@ -603,6 +611,7 @@ object CompositionBuilder {
         visibleFrom: Double? = null,
         pick: PausedPick? = null,
         outShort: Int = previewShort,
+        matte: Matte? = ProjectMatte.value,
     ): Built? {
         // the clips' in points on their own frames in the files this build reads (see FrameSnap)
         @Suppress("NAME_SHADOWING") val s = FrameSnap.snapshot(s, videoUriOf)
@@ -660,7 +669,7 @@ object CompositionBuilder {
             if (!multi && plan.blackFades.isNotEmpty()) fx += BlackFade(plan.blackFades, TimeBase(plan.length, plan.origin).also { times += it }, plan.rendered)
             // the project's matte over the whole picture, before the titles and captions (which stay on top) – only in the
             // finished picture (the export): the preview draws it itself (MatteOverlay), and pre-rendered pieces don't hold it
-            if (overlays && range == null) ProjectMatte.value?.let { m -> fx += MatteEffect(m, TimeBase(plan.length, plan.origin).also { times += it }) }
+            if (overlays && range == null) matte?.let { m -> fx += MatteEffect(m, TimeBase(plan.length, plan.origin).also { times += it }) }
             if (overlays && plan.overlays.isNotEmpty()) {
                 if (!multi) fx.add(0, androidx.media3.effect.Presentation.createForWidthAndHeight(plan.width, plan.height, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT))
                 // titles and captions as separate overlays (they can show at the same time); captions on top
@@ -1446,13 +1455,15 @@ object Exporter {
         master: Float = 1f,
         grades: Map<Long, ClipGrade> = emptyMap(),
         settings: ExportSettings = ExportSettings(),
+        /** The project's matte as it was when the export was ordered (see CompositionBuilder.buildFull). */
+        matte: Matte? = ProjectMatte.value,
         onProgress: (Int) -> Unit,
     ): Result<Uri> {
         lastResult = null
         // separate effect chains for the export (released when it is done)
         val fx = FxRegistry()
         try {
-            return exportWith(context, s, uriOf, name, look, master, grades, fx, settings, onProgress)
+            return exportWith(context, s, uriOf, name, look, master, grades, fx, settings, matte, onProgress)
         } finally {
             fx.free(fx.takeAll())
         }
@@ -1460,7 +1471,7 @@ object Exporter {
 
     private suspend fun exportWith(
         context: Context, s: Snapshot, uriOf: (Long) -> Uri?, name: String, look: Look, master: Float,
-        grades: Map<Long, ClipGrade>, fx: FxRegistry, settings: ExportSettings, onProgress: (Int) -> Unit,
+        grades: Map<Long, ClipGrade>, fx: FxRegistry, settings: ExportSettings, matte: Matte?, onProgress: (Int) -> Unit,
     ): Result<Uri> {
         // the freeze frames must exist (otherwise they became gaps in the file)
         runCatching { FrameHolds.await(context, FrameHolds.holdsOf(s, uriOf)) }.onFailure { return Result.failure(it) }
@@ -1483,33 +1494,33 @@ object Exporter {
             // HLG from the grades' OpenDRT: the chain stays SDR (log footage in, HLG code values out of the last node)
             // into a 10-bit surface; only the encoder and the file are told BT.2020 / HLG (see HlgEncoders)
             se.gendut.klipp.CrashReport.note("export: HLG from OpenDRT")
-            return exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), plan.effective, true, onProgress)
+            return exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), plan.effective, true, matte, onProgress)
         }
         if (plan.hdr) {
-            return exportOnce(context, s, uriOf, name, look, master, grades, fx, androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR, plan.effective, false, onProgress)
+            return exportOnce(context, s, uriOf, name, look, master, grades, fx, androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR, plan.effective, false, matte, onProgress)
         }
         val tenBit = plan.tenBit
         val st = plan.effective
-        var r = exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), st, tenBit, onProgress)
+        var r = exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), st, tenBit, matte, onProgress)
         // the HDR tone mapping did not work on the phone: the other path
         if (r.isFailure && anyHdr && r.exceptionOrNull() !is kotlinx.coroutines.CancellationException) {
             fx.free(fx.takeAll())
-            r = exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(true, true), st, tenBit, onProgress)
+            r = exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(true, true), st, tenBit, matte, onProgress)
         }
         // 10-bit failed (the encoder's input): once more in 8-bit with the chosen format
         if (r.isFailure && tenBit && r.exceptionOrNull() !is kotlinx.coroutines.CancellationException) {
             se.gendut.klipp.CrashReport.note("10-bit export failed (${r.exceptionOrNull()?.message}) – 8-bit")
             fx.free(fx.takeAll())
-            r = exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), settings.copy(hdr = false), false, onProgress)
+            r = exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), settings.copy(hdr = false), false, matte, onProgress)
         }
         return r
     }
 
     private suspend fun exportOnce(
         context: Context, s: Snapshot, uriOf: (Long) -> Uri?, name: String, look: Look, master: Float,
-        grades: Map<Long, ClipGrade>, fx: FxRegistry, hdrMode: Int, settings: ExportSettings, tenBit: Boolean, onProgress: (Int) -> Unit,
+        grades: Map<Long, ClipGrade>, fx: FxRegistry, hdrMode: Int, settings: ExportSettings, tenBit: Boolean, matte: Matte?, onProgress: (Int) -> Unit,
     ): Result<Uri> {
-        val comp = CompositionBuilder.build(s, uriOf, look, master, grades = grades, fx = fx, hdrMode = hdrMode, output = settings) ?: return Result.failure(IllegalStateException(Str.t(R.string.playback_timeline_empty)))
+        val comp = CompositionBuilder.build(s, uriOf, look, master, grades = grades, fx = fx, hdrMode = hdrMode, output = settings, matte = matte) ?: return Result.failure(IllegalStateException(Str.t(R.string.playback_timeline_empty)))
         // Auto: a fixed bitrate for the file's format (not Media3's guess from the source frame rate)
         val q = s.sequence
         var st = if (settings.bitrateMbps > 0f || q == null) settings else settings.copy(bitrateMbps = settings.videoMbps(q.width, q.height, s.fps).toFloat())
