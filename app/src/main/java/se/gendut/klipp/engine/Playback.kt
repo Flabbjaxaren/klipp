@@ -1666,6 +1666,9 @@ object Exporter {
                     .setVideoMimeType(st.codec)
                     .setAudioMimeType(MimeTypes.AUDIO_AAC)
                     .setEncoderFactory(encoderFactory(context, st, tenBit).let { if (st.hlg) HlgEncoders(it) else if (oneColor) OneColorEncoders(it) else it })
+                    // Dolby Vision through Android's muxer, which writes the Dolby Vision configuration (profile 8.4,
+                    // level) into the MP4 – Media3's own muxer leaves it out
+                    .apply { if (st.codec == MimeTypes.VIDEO_DOLBY_VISION) setMuxerFactory(androidx.media3.transformer.FrameworkMuxer.Factory()) }
                     // floating point in the whole chain; with 10-bit an RGBA_1010102 surface into the encoder
                     .setVideoFrameProcessorFactory(VideoPipeline.processorFactory(tenBit))
                     .addListener(object : Transformer.Listener {

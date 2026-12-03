@@ -240,6 +240,15 @@ fun ExportOptions(
     })
     if (!plan.hlg && hlgWhyNot != null) Note(stringResource(R.string.exportui_hlg_why_not, hlgWhyNot))
     if (plan.hlg && hlgSdrNote != null) Note(hlgSdrNote)
+    // either HDR file as Dolby Vision 8.4, on phones with a Dolby Vision encoder (the same HLG underneath)
+    if ((plan.hdr || plan.hlg) && se.gendut.klipp.engine.EncoderCaps.dolbyVisionSupported) {
+        SectionLabel(stringResource(R.string.exportui_hdr_format))
+        Chips {
+            Choice(stringResource(R.string.exportui_hdr_format_hevc), !plan.effective.dolby, true, "exp:hevcHdr") { onChange(s.copy(dolby = false)) }
+            Choice(stringResource(R.string.exportui_hdr_format_dv), plan.effective.dolby, true, "exp:dv") { onChange(s.copy(dolby = true)) }
+        }
+        if (plan.effective.dolby) Note(stringResource(R.string.exportui_note_dv))
+    }
 
         }
         else -> {
@@ -320,7 +329,7 @@ fun ExportDialog(
                 }
                 Text(
                     "${ow}×$oh · ${stringResource(R.string.exportui_fps_value, fpsLabel(plan.fps))} · ${codecName(plan.effective.codec)}" +
-                        (if (plan.hlg) " HLG" else if (plan.hdr) " HDR" else if (plan.tenBit) " 10-bit" else "") + " · " +
+                        (if (plan.effective.dolby) "" else if (plan.hlg) " HLG" else if (plan.hdr) " HDR" else if (plan.tenBit) " 10-bit" else "") + " · " +
                         (if (s.bitrateMbps > 0f) mbpsLabel(s.bitrateMbps.toDouble()) else stringResource(R.string.exportui_auto_lower)) + " · ≈ ${sizeLabel(mb)}",
                     color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).testTag("exp:summary"),
@@ -356,6 +365,7 @@ fun ExportDialog(
 fun codecName(mime: String): String = EncoderCaps.codecs.firstOrNull { it.mime == mime }?.label?.substringBefore(" ·") ?: when (mime) {
     MimeTypes.VIDEO_H265 -> "HEVC"
     MimeTypes.VIDEO_AV1 -> "AV1"
+    MimeTypes.VIDEO_DOLBY_VISION -> "Dolby Vision 8.4"
     else -> "H.264"
 }
 
@@ -374,6 +384,7 @@ fun exportIssueText(i: se.gendut.klipp.engine.ExportPlan.Issue, plan: se.gendut.
         se.gendut.klipp.engine.ExportPlan.Kind.HDR_TO_SDR -> Str.t(R.string.exportplan_hdr_sdr)
         se.gendut.klipp.engine.ExportPlan.Kind.HDR_GRADED -> Str.t(R.string.app_hdr_blocked)
         se.gendut.klipp.engine.ExportPlan.Kind.HLG_NOT_READY -> Str.t(R.string.exportplan_hlg_not_ready)
+        se.gendut.klipp.engine.ExportPlan.Kind.DV_NONE -> Str.t(R.string.exportplan_dv_none)
     }
 }
 

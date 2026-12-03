@@ -427,4 +427,9 @@
     <string name="projectsscreen_clips_fit">Fit inside (bars)</string>
     <string name="projectsscreen_clips_title">Clips in the frame</string>
     <string name="projectsscreen_clips_hint">For every clip, also the ones you add later. A clip you scale by hand keeps its own size.</string>
+    <string name="exportui_hdr_format">HDR format</string>
+    <string name="exportui_hdr_format_hevc">HEVC</string>
+    <string name="exportui_hdr_format_dv">Dolby Vision 8.4</string>
+    <string name="exportui_note_dv">Dolby Vision profile 8.4: the same HLG picture, encoded by the phone\'s Dolby Vision encoder, which makes the dynamic metadata from the exported frames – so cut and graded clips get metadata that matches what is in the file. Plays as HLG where there is no Dolby Vision.</string>
+    <string name="exportplan_dv_none">This phone has no Dolby Vision encoder – exporting HEVC.</string>
 </resources>

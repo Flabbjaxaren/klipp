@@ -427,4 +427,9 @@
     <string name="projectsscreen_clips_fit">Passa in (svarta kanter)</string>
     <string name="projectsscreen_clips_title">Klipp i rutan</string>
     <string name="projectsscreen_clips_hint">Gäller alla klipp, också de du lägger till senare. Ett klipp du skalar för hand behåller sin egen storlek.</string>
+    <string name="exportui_hdr_format">HDR-format</string>
+    <string name="exportui_hdr_format_hevc">HEVC</string>
+    <string name="exportui_hdr_format_dv">Dolby Vision 8.4</string>
+    <string name="exportui_note_dv">Dolby Vision profil 8.4: samma HLG-bild, kodad av telefonens Dolby Vision-kodare, som gör den dynamiska metadatan från de exporterade bildrutorna – så klippta och graderade klipp får metadata som stämmer med det som finns i filen. Spelas som HLG där Dolby Vision saknas.</string>
+    <string name="exportplan_dv_none">Telefonen har ingen Dolby Vision-kodare – exporterar HEVC.</string>
 </resources>
