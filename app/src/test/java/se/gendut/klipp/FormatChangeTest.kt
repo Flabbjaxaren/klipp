@@ -39,4 +39,20 @@ class FormatChangeTest {
         assertTrue(FormatChange.moves(seq(clip(9, null, null)), 1080, 1920).isEmpty())
         assertTrue(FormatChange.moves(seq(clip(9, 960.0, 540.0)), 1920, 1080).isEmpty())
     }
+
+    /** Which clips follow the frame when it changes: fitted or filling – a zoom out as much as a zoom in. */
+    @Test fun aZoomOutFollowsTheFrameAsAZoomInDoes() {
+        // 16:9 picture in a 16:9 frame: fitted and filling are the same (ratio 1); in 2.39 the fill is 1.344
+        assertEquals(100.0, FormatChange.refitBase(emptyList(), 100.0, 1.0)!!, 1e-9)
+        // zoom in 100 → 115 %: its first keyframe
+        assertEquals(100.0, FormatChange.refitBase(listOf(100.0, 115.0), 100.0, 1.0)!!, 1e-9)
+        // zoom out 115 → 100 %: it rests at 100 (judged by 115 it was "set by hand" and kept its bars)
+        assertEquals(100.0, FormatChange.refitBase(listOf(115.0, 100.0), 115.0, 1.0)!!, 1e-9)
+        // a filling clip's zooms (the frame was 2.39 already)
+        assertEquals(134.4, FormatChange.refitBase(listOf(134.4, 154.6), 134.4, 1.344)!!, 1e-9)
+        assertEquals(134.4, FormatChange.refitBase(listOf(154.6, 134.4), 154.6, 1.344)!!, 1e-9)
+        // a size set by hand, moving or not, is left alone
+        assertEquals(null, FormatChange.refitBase(emptyList(), 80.0, 1.0))
+        assertEquals(null, FormatChange.refitBase(listOf(60.0, 75.0), 60.0, 1.344))
+    }
 }

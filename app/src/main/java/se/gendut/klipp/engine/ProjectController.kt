@@ -2366,10 +2366,9 @@ class ProjectController(
             // and every keyframe is scaled by the same factor – the movement stays, the picture fills (or fits) the new
             // frame (they were left as they were, so a zoomed clip showed bars at the sides of a wider format)
             val keys = c.kf[KfKeys.SCALE].orEmpty()
-            val base = keys.firstOrNull()?.v?.firstOrNull() ?: c.scale
             val r0 = fillRatio(c.item, w0, h0) ?: continue
-            val fitted = kotlin.math.abs(base - 100.0) < 0.5; val filling = kotlin.math.abs(base - 100.0 * r0) < 0.5
-            if (!fitted && !filling) continue
+            // (the keyframe the clip rests at: its first, or for a zoom out its smallest – see FormatChange.refitBase)
+            val base = FormatChange.refitBase(keys.mapNotNull { it.v.firstOrNull() }, c.scale, r0) ?: continue
             val r1 = fillRatio(c.item, w1, h1) ?: continue
             val ns = if (fill) 100.0 * r1 else 100.0
             if (kotlin.math.abs(ns - base) <= 0.01) continue

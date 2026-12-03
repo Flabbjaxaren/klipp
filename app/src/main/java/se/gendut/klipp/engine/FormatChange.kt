@@ -8,6 +8,18 @@ package se.gendut.klipp.engine
  * center); scale is left alone, since 100 % already means "fitted to the frame" whatever its shape.
  */
 object FormatChange {
+    /**
+     * The scale a clip counts as resting at when the frame changes, if it follows the frame at all: 100 % (fitted) or
+     * 100 % × [fillRatio] (filling) – of its first scale keyframe, or of its smallest one. null = a size set by hand,
+     * left alone. The smallest too, since a zoom out begins large and comes to rest fitted (115 → 100 %): judged by its
+     * first keyframe alone it was a size set by hand, and unlike a zoom in it kept its bars in a wider format.
+     * [keys]: the clip's scale keyframes in time order (empty: [scale] is its one value).
+     */
+    fun refitBase(keys: List<Double>, scale: Double, fillRatio: Double): Double? {
+        fun follows(v: Double) = kotlin.math.abs(v - 100.0) < 0.5 || kotlin.math.abs(v - 100.0 * fillRatio) < 0.5
+        return listOfNotNull(keys.firstOrNull() ?: scale, keys.minOrNull()).firstOrNull { follows(it) }
+    }
+
     /** A static position to write, or the keyframes ([KfKeys.POSITION], by media time) to rewrite. */
     data class Move(val clip: Long, val x: Double, val y: Double, val keys: List<Pair<Long, List<Double>>> = emptyList())
 
