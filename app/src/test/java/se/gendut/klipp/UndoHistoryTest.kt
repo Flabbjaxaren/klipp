@@ -32,6 +32,8 @@ class UndoHistoryTest {
         var deferred = false
         private var pending = false
         var cur: List<Clip> = st.clips
+        /** The latest step's id (what the engine's snapshot gives as the last of `undoIds`). */
+        val top: Long? get() = undo.lastOrNull()?.first
 
         private fun publish() { if (deferred) pending = true else st.applyEngine(cur, undo.map { it.first }, redo.map { it.first }, serial) }
         fun flush() { if (pending) { pending = false; st.applyEngine(cur, undo.map { it.first }, redo.map { it.first }, serial) } }
@@ -189,5 +191,43 @@ class UndoHistoryTest {
         assertEquals(1f, gs.of(a.id).nodes[0].film!!.ev)
         assertTrue(st.redo())
         assertEquals(a.start + 2f, st.clips.first { it.id == a.id }.start)
+    }
+
+    /**
+     * A setting that lives outside the engine but belongs to one of its steps – the project's Fill / Fit, set with the
+     * clips' new scales – is taken back and made again with that step, by the one press.
+     */
+    @Test fun aSettingLinkedToAnEngineStepGoesWithIt() {
+        val st = EditorState()
+        val eng = FakeEngine(st)
+        st.backend = eng
+        var fill = false
+        val first = st.clips.first()
+        // an edit before, then the refit (one engine step) with the setting linked to it, then an edit after
+        eng.move(first, first.start + 1f, first.track, false)
+        eng.move(first, first.start + 2f, first.track, false)
+        fill = true
+        st.linkToStep(eng.top!!, { fill = false }, { fill = true })
+        eng.move(first, first.start + 3f, first.track, false)
+        // undoing the edit after it leaves the setting alone
+        assertTrue(st.undo())
+        assertTrue(fill)
+        // undoing the refit takes the setting back with it – one press, one engine undo
+        val calls = eng.undoCalls
+        assertTrue(st.undo())
+        assertFalse(fill)
+        assertEquals(calls + 1, eng.undoCalls)
+        // the edit before it has nothing to do with the setting
+        assertTrue(st.undo())
+        assertFalse(fill)
+        // and redo makes the setting again with the refit, not before
+        assertTrue(st.redo())
+        assertFalse(fill)
+        assertTrue(st.redo())
+        assertTrue(fill)
+        // a new project: the links are the last one's
+        st.clearSideHistory()
+        assertTrue(st.undo())
+        assertTrue("no link left to run", fill)
     }
 }

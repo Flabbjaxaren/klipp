@@ -1034,7 +1034,20 @@ class EditorState(initial: List<Clip> = initialClips()) {
     /** New project opened: the color steps belong to the previous one. */
     fun clearSideHistory() {
         side.clear(); sideRedo.clear()
+        stepSides.clear()
         syncCounts()
+    }
+
+    /**
+     * What belongs to one of the engine's steps but lives outside the engine – the project's Fill / Fit setting, set
+     * together with the clips' new scales: taken back and made again with that step, as one. (On its own the setting
+     * stayed when the scales were undone: the clips were fitted again, the project still said Fill, and the next clip
+     * put in was filled.)
+     */
+    private val stepSides = HashMap<Long, Pair<() -> Unit, () -> Unit>>()
+    fun linkToStep(step: Long, undo: () -> Unit, redo: () -> Unit) {
+        stepSides[step] = undo to redo
+        if (stepSides.size > 200) stepSides.keys.minOrNull()?.let { stepSides.remove(it) }
     }
 
     private var nextId = 1000L
@@ -1068,9 +1081,11 @@ class EditorState(initial: List<Clip> = initialClips()) {
             if (engineIds.isEmpty()) return false
             // right here (the snapshot arrives shortly): a quick second tap must see the step as undone.
             // Before the call – if the engine answers immediately, its list is what counts.
-            engineRedoIds = engineRedoIds + engineIds.last()
+            val step = engineIds.last()
+            engineRedoIds = engineRedoIds + step
             engineIds = engineIds.dropLast(1)
             syncCounts()
+            stepSides[step]?.first?.invoke()
             it.undo()
             return true
         }
@@ -1097,9 +1112,11 @@ class EditorState(initial: List<Clip> = initialClips()) {
         }
         backend?.let {
             if (engineRedoIds.isEmpty()) return false
-            engineIds = engineIds + engineRedoIds.last()
+            val step = engineRedoIds.last()
+            engineIds = engineIds + step
             engineRedoIds = engineRedoIds.dropLast(1)
             syncCounts()
+            stepSides[step]?.second?.invoke()
             it.redo()
             return true
         }

@@ -1404,14 +1404,24 @@ private fun KlippAppContent(
                     },
                 ) { n, w, h, f, sr, fill ->
                     showSettings = false
-                    if (matte != se.gendut.klipp.engine.ProjectMatte.value) { se.gendut.klipp.engine.ProjectMatte.value = matte; controller.requestSave() }
+                    // (the matte is a step to undo, like the look it is part of: it was set and saved with none)
+                    val matteWas = se.gendut.klipp.engine.ProjectMatte.value
+                    if (matte != matteWas) {
+                        val matteNow = matte
+                        se.gendut.klipp.engine.ProjectMatte.value = matteNow; controller.requestSave()
+                        state.recordSide(Str.t(R.string.matte_title), { se.gendut.klipp.engine.ProjectMatte.value = matteWas; controller.requestSave() },
+                            { se.gendut.klipp.engine.ProjectMatte.value = matteNow; controller.requestSave() })
+                    }
                     if (n != controller.currentName) controller.renameProject(controller.currentId, n)
                     // the clips follow the project's Fill / Fit: on a new frame, or when the setting changes (a setting kept for clips added
                     // later too)
-                    val fitChanged = fill != se.gendut.klipp.engine.ProjectFit.fill
+                    // (the setting itself is undone and redone with the step that changes the clips' scales, see fitStep)
+                    val fitWas = se.gendut.klipp.engine.ProjectFit.fill
+                    val fitChanged = fill != fitWas
                     if (fitChanged) { se.gendut.klipp.engine.ProjectFit.fill = fill; controller.requestSave() }
-                    if (q == null || w != q.width || h != q.height || kotlin.math.abs(f - controller.snapshot.fps) > 0.001 || sr != q.sampleRate) controller.setSequenceSettings(w, h, f, sr, fill = fill)
-                    else if (fitChanged) controller.refitToFrame(fill)
+                    if (q == null || w != q.width || h != q.height || kotlin.math.abs(f - controller.snapshot.fps) > 0.001 || sr != q.sampleRate)
+                        controller.setSequenceSettings(w, h, f, sr, fill = fill, fitWas = fitWas.takeIf { fitChanged })
+                    else if (fitChanged) controller.refitToFrame(fill, fitWas)
                 }
             }
         }

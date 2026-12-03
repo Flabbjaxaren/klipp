@@ -2322,7 +2322,10 @@ class ProjectController(
     }
 
     /** Project settings: resolution, frame rate, audio sample rate. */
-    fun setSequenceSettings(width: Int, height: Int, fps: Double, sampleRate: Int?, scaleMotion: Boolean = false, fill: Boolean? = null) = scope.launch { editLock.withLock {
+    fun setSequenceSettings(width: Int, height: Int, fps: Double, sampleRate: Int?, scaleMotion: Boolean = false, fill: Boolean? = null,
+                            /** The project's Fill / Fit before this change, when the change sets it too (see [fitStep]). */
+                            fitWas: Boolean? = null) = scope.launch { editLock.withLock {
+        val top = runCatching { engine.snapshot().undoIds.lastOrNull() }.getOrNull()
         val old = snapshot.sequence?.let { it.width to it.height }
         val before = snapshot.sequence?.video.orEmpty().flatMap { it.clips }
         val p = JSONObject().put("width", width).put("height", height).put("fps", fps).put("scaleMotion", scaleMotion)
@@ -2344,17 +2347,39 @@ class ProjectController(
                 }
         }
         refresh()
+        if (fill != null && fitWas != null) fitStep(top, fitWas, fill)
         onMessage(Str.t(R.string.projectcontroller_sequence_now, width, height, "%.3f".format(fps).trimEnd('0').trimEnd(',', '.')))
     } }
 
-    /** The clips fill the frame (cropped) or fit inside it (bars), the frame unchanged – one undo step. */
-    fun refitToFrame(fill: Boolean) = scope.launch { editLock.withLock {
-        val q = snapshot.sequence ?: return@withLock
-        group(Str.t(if (fill) R.string.projectsscreen_clips_fill else R.string.projectsscreen_clips_fit)) {
-            refitClips(q.video.flatMap { it.clips }, q.width, q.height, q.width, q.height, fill)
+    /**
+     * The clips fill the frame (cropped) or fit inside it (bars), the frame unchanged – one undo step, and the project's
+     * setting ([was] → [fill]) with it ([fitStep]).
+     */
+    fun refitToFrame(fill: Boolean, was: Boolean = !fill) = scope.launch { editLock.withLock {
+        val top = runCatching { engine.snapshot().undoIds.lastOrNull() }.getOrNull()
+        snapshot.sequence?.let { q ->
+            group(Str.t(if (fill) R.string.projectsscreen_clips_fill else R.string.projectsscreen_clips_fit)) {
+                refitClips(q.video.flatMap { it.clips }, q.width, q.height, q.width, q.height, fill)
+            }
+            refresh()
         }
-        refresh()
+        fitStep(top, was, fill)
     } }
+
+    /**
+     * The project's Fill / Fit setting, changed with the clips' scales: undone and redone with the engine step that
+     * changed them (the one made since [topBefore]) – or, when no clip's scale changed, as a step of its own. The
+     * setting was set and saved apart from the scales, with no step: undo took the clips back to fitted, the project
+     * still said Fill, and the next clip put in was filled.
+     */
+    private suspend fun fitStep(topBefore: Long?, was: Boolean, now: Boolean) {
+        if (was == now) return
+        val undo = { ProjectFit.fill = was; requestSave() }
+        val redo = { ProjectFit.fill = now; requestSave() }
+        val top = runCatching { engine.snapshot().undoIds.lastOrNull() }.getOrNull()
+        if (top != null && top != topBefore) state.linkToStep(top, undo, redo)
+        else state.recordSide(Str.t(if (now) R.string.projectsscreen_clips_fill else R.string.projectsscreen_clips_fit), undo, redo)
+    }
 
     /**
      * The clips' scale after a new frame [w1]×[h1] (from [w0]×[h0]): a clip's Scale 100 % is its picture fitted into the
