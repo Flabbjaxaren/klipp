@@ -1163,13 +1163,92 @@ object Fonts {
         val style = styleOf(bold, italic)
         builtIn[name]?.let { fam ->
             return@getOrPut if (fam == "sans-serif-black") Typeface.create("sans-serif", styleOf(true, italic))
-                else Typeface.create(fam, style)
+                else phoneFace(fam, bold, italic) ?: Typeface.create(fam, style)
         }
         bundled[name]?.let { b -> bundledFace(b, bold, italic)?.let { return@getOrPut it } }
         val f = dir?.let { d -> listOf("ttf", "otf").map { java.io.File(d, "$name.$it") }.firstOrNull { it.isFile } }
         val base = f?.let { runCatching { Typeface.createFromFile(it) }.getOrNull() } ?: Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         if (style == Typeface.NORMAL) base else Typeface.create(base, style)
     }
+
+    /**
+     * The files of the phone's families that aren't its sans, by the names Android ships them under: [file] matches the
+     * file's name, and [axis] is the axis value that tells the family apart where it shares its file with another one
+     * (the condensed family is the sans file at width 75).
+     */
+    internal class PhoneFiles(val file: Regex, val axis: Pair<String, Float>? = null)
+
+    internal val phoneFiles: Map<String, List<PhoneFiles>> = mapOf(
+        "serif" to listOf(PhoneFiles(Regex("NotoSerif-(Regular|Bold|Italic|BoldItalic)\\.[ot]tf"))),
+        "monospace" to listOf(PhoneFiles(Regex("DroidSansMono\\.[ot]tf"))),
+        "cursive" to listOf(PhoneFiles(Regex("DancingScript-(Regular|Bold)\\.[ot]tf"))),
+        "casual" to listOf(PhoneFiles(Regex("ComingSoon(-Regular)?\\.[ot]tf"))),
+        "sans-serif-condensed" to listOf(
+            PhoneFiles(Regex("RobotoCondensed-(Regular|Bold|Italic|BoldItalic)\\.[ot]tf")),
+            PhoneFiles(Regex("Roboto(Static)?-Regular\\.[ot]tf"), "wdth" to 75f),
+        ),
+    )
+
+    /** One of the phone's font files as the system lists it. */
+    internal class PhoneFont(val name: String, val weight: Int, val italic: Boolean, val axes: Map<String, Float>)
+
+    /** The fonts in [all] that belong to the family [fam] (the first way of naming them that the phone has). */
+    internal fun <T> familyFonts(fam: String, all: List<T>, of: (T) -> PhoneFont): List<T> {
+        for (way in phoneFiles[fam].orEmpty()) {
+            val hit = all.filter { f -> of(f).let { p -> way.file.matches(p.name) && (way.axis == null || p.axes[way.axis.first] == way.axis.second) } }
+            if (hit.isNotEmpty()) return hit
+        }
+        return emptyList()
+    }
+
+    /** The font closest to the style asked for: the right slant before the right weight. */
+    internal fun <T> closest(fonts: List<T>, bold: Boolean, italic: Boolean, of: (T) -> PhoneFont): T? =
+        fonts.minByOrNull { f -> of(f).let { p -> (if (p.italic != italic) 10_000 else 0) + kotlin.math.abs(p.weight - if (bold) 700 else 400) } }
+
+    /** Whether the phone gives its sans for the family name [fam] (measured: the same widths for a line of text). */
+    private val replaced = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private fun replacedBySans(fam: String): Boolean = replaced.getOrPut(fam) {
+        val a = Typeface.create(fam, Typeface.NORMAL)
+        val b = Typeface.create("sans-serif", Typeface.NORMAL)
+        if (a == b) return@getOrPut true
+        val p = android.graphics.Paint().apply { textSize = 200f }
+        val line = "Handgloves 0123 ilmw"
+        p.typeface = a
+        val wa = p.measureText(line)
+        p.typeface = b
+        wa == p.measureText(line)
+    }
+
+    private val systemFonts by lazy { runCatching { android.graphics.fonts.SystemFonts.getAvailableFonts().toList() }.getOrDefault(emptyList()) }
+
+    /**
+     * The phone's family [fam] from its own font files, where the phone's lookup by name doesn't give it: some phones
+     * answer every family name with their system typeface, so Serif, Mono, Handwriting, Casual and Condensed all came out
+     * as the same sans – in the font list, the monitor and the export. Null where the lookup works (it is then used as
+     * before) or the files aren't there.
+     */
+    private fun phoneFace(fam: String, bold: Boolean, italic: Boolean): Typeface? = runCatching {
+        if (fam !in phoneFiles || !replacedBySans(fam)) return null
+        fun of(f: android.graphics.fonts.Font) = PhoneFont(
+            f.file?.name.orEmpty(), f.style.weight, f.style.slant == android.graphics.fonts.FontStyle.FONT_SLANT_ITALIC,
+            f.axes.orEmpty().associate { it.tag to it.styleValue },
+        )
+        var font = closest(familyFonts(fam, systemFonts, ::of), bold, italic, ::of) ?: return null
+        // a shared variable file listed at one weight only: its bold comes from the weight axis rather than thickening
+        val p = of(font)
+        val file = font.file
+        if (bold && p.weight < 600 && "wdth" in p.axes && file != null) runCatching {
+            val axes = (p.axes + ("wght" to 700f)).entries.joinToString(", ") { "'${it.key}' ${it.value}" }
+            font = android.graphics.fonts.Font.Builder(file).setTtcIndex(font.ttcIndex).setFontVariationSettings(axes)
+                .setWeight(700).setSlant(font.style.slant).build()
+        }
+        // the styles the family lacks are synthesized by Android (slanted / thickened), as with a lookup by name
+        Typeface.CustomFallbackBuilder(android.graphics.fonts.FontFamily.Builder(font).build())
+            .setStyle(android.graphics.fonts.FontStyle(if (bold) 700 else 400,
+                if (italic) android.graphics.fonts.FontStyle.FONT_SLANT_ITALIC else android.graphics.fonts.FontStyle.FONT_SLANT_UPRIGHT))
+            .setSystemFallback("sans-serif")
+            .build()
+    }.getOrNull()
 
     private fun styleOf(bold: Boolean, italic: Boolean) = when {
         bold && italic -> Typeface.BOLD_ITALIC
