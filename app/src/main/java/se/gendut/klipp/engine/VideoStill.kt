@@ -58,13 +58,14 @@ object VideoStill {
      * The frame at [sec] of [uri], fitted within [box]×[box] pixels (never enlarged). Blocks the calling thread (never the
      * main thread) until it is read; null if the chain failed or took too long.
      */
-    fun grab(context: Context, uri: Uri, sec: Double, box: Int): Bitmap? {
+    fun grab(context: Context, uri: Uri, sec: Double, box: Int, waitMs: Long = WAIT_MS): Bitmap? {
         check(Looper.myLooper() != Looper.getMainLooper())
         val app = context.applicationContext
         val latch = CountDownLatch(1)
         var result: Bitmap? = null
         var transformer: Transformer? = null
-        val out = File(app.cacheDir, "videostill").apply { mkdirs() }.let { File(it, "still.mp4") }
+        // (a file of its own: a freeze frame and the colour page's still may be read at the same time)
+        val out = File.createTempFile("still", ".mp4", File(app.cacheDir, "videostill").apply { mkdirs() })
         val capture = Capture(box) { b -> result = b; latch.countDown() }
         // the clip starts 1 ms early (as playback's items): the frame at exactly [sec] is the first one
         val startUs = (Math.round(sec * 1e6) - 1000).coerceAtLeast(0)
@@ -97,10 +98,10 @@ object VideoStill {
                 t.start(Composition.Builder(EditedMediaItemSequence.Builder(setOf(androidx.media3.common.C.TRACK_TYPE_VIDEO)).addItem(item).build()).build(), out.absolutePath)
             }.onFailure { se.gendut.klipp.CrashReport.note("video still: ${it.message}"); latch.countDown() }
         }
-        val done = latch.await(WAIT_MS, TimeUnit.MILLISECONDS)
+        val done = latch.await(waitMs, TimeUnit.MILLISECONDS)
         // read (or failed, or too slow): the rest of the clip is not needed
         main.post { runCatching { transformer?.cancel() }; out.delete() }
-        if (!done) se.gendut.klipp.CrashReport.note("video still: took longer than $WAIT_MS ms")
+        if (!done) se.gendut.klipp.CrashReport.note("video still: took longer than $waitMs ms")
         return result
     }
 
