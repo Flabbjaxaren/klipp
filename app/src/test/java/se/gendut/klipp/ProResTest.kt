@@ -316,4 +316,38 @@ class ProResTest {
         assertNull(ProRes.playable(u))
         f.delete(); other.delete()
     }
+
+    /**
+     * An intermediate from an earlier run belongs to the file it was made from: at start the index only says "this
+     * address is ProRes", and the file is looked at once per run – replaced at the same address, its old intermediate
+     * goes (it went on playing and exporting the old film); unchanged, it stays.
+     */
+    @Test fun aFileReplacedAtItsAddressLosesItsOldIntermediate() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val dir = File(ctx.filesDir, "prores").apply { mkdirs() }
+        fun run(sizeInIndex: (Long) -> Long): Pair<File, Uri> {
+            val src = File(ctx.cacheDir, "clip${System.nanoTime()}.mov").apply { writeBytes(panasonicFile()) }
+            val uri = Uri.fromFile(src)
+            val inter = File(dir, "i${System.nanoTime()}.mov").apply { writeBytes(ByteArray(16)) }
+            val item = org.json.JSONObject().put("f", inter.name).put("key", ProResPlan.key(uri.toString(), sizeInIndex(src.length()), ProRes.VERSION)).put("note", "")
+            File(dir, "index.json").writeText(org.json.JSONObject().put("version", ProRes.VERSION).put("items", org.json.JSONObject().put(uri.toString(), item)).toString())
+            ProRes.clearForTest()
+            ProRes.init(ctx)
+            // what the index says, before the file has been looked at: ProRes, played from its intermediate
+            assertEquals(true, ProRes.isProRes(uri))
+            assertEquals(Uri.fromFile(inter), ProRes.playable(uri))
+            assertTrue(ProRes.probe(ctx, uri))
+            return inter to uri
+        }
+        // made from a file of another size at this address: gone, and the source waits for a new one
+        val (old, replaced) = run { it + 1000 }
+        assertFalse(old.exists())
+        assertNull(ProRes.playable(replaced))
+        // made from this very file: kept
+        val (kept, same) = run { it }
+        assertTrue(kept.exists())
+        assertEquals(Uri.fromFile(kept), ProRes.playable(same))
+        // and the camera's log curve is read again in the new run (the probe used to stop before it)
+        assertEquals(OpenDrt.Input.VLOG, CameraLog.of(same))
+    }
 }

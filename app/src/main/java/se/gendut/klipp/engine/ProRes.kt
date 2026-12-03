@@ -69,6 +69,13 @@ object ProRes {
     private val ready = ConcurrentHashMap<String, Entry>()
     /** Probed sources: address → ProRes (true) or not. */
     private val known = ConcurrentHashMap<String, Boolean>()
+    /**
+     * Sources whose file has been looked at in this run ([probe]). An intermediate read from the index at start says the
+     * source is ProRes ([known]) – not that the file at the address is still the one it was made from: [known] answered
+     * the probe before it got to the file, so a file replaced at the same address went on playing (and exporting) its
+     * old intermediate, and the camera's log curve was not read again after a restart.
+     */
+    private val seen = ConcurrentHashMap.newKeySet<String>()
     private val sizes = ConcurrentHashMap<String, Long>()
     private val names = ConcurrentHashMap<String, String>()
     /** Sources whose conversion was called off ([cancel]) – the running one stops at its next picture. */
@@ -162,18 +169,21 @@ object ProRes {
      */
     fun probe(context: Context, uri: Uri): Boolean {
         val k = uri.toString()
-        known[k]?.let { return it }
-        // (a file that can't be opened now – offline – is not remembered: looked at again when it is back)
-        val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull() ?: return false
+        if (k in seen) known[k]?.let { return it }
+        // (a file that can't be opened now – offline – is not remembered: looked at again when it is back; what the index
+        // says about it stands meanwhile)
+        val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull() ?: return known[k] ?: false
         sizes[k] = pfd.statSize
         // (the stream owns the descriptor and closes it once – a FileInputStream on pfd.fileDescriptor would close it twice)
         val r = android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { ins -> runCatching { QtBoxes.of(ins.channel) }.getOrNull() }
         CameraLog.remember(uri, r?.let { CameraLog.detect(it.texts, it.meta) })
         val pro = r != null && r.video.any { ProResPlan.isProRes(it) }
         known[k] = pro
-        // a file replaced at the same address (another size): its old intermediate goes, it is converted anew
+        seen += k
+        // a file replaced at the same address (another size, or no longer ProRes): its old intermediate goes, and a ProRes
+        // file is converted anew
         val size = sizes[k]
-        ready[k]?.let { e -> if (pro && size != null && size > 0 && e.key != ProResPlan.key(k, size, VERSION)) { ready.remove(k); e.file.delete(); save(context.applicationContext) } }
+        ready[k]?.let { e -> if (!pro || (size != null && size > 0 && e.key != ProResPlan.key(k, size, VERSION))) { ready.remove(k); e.file.delete(); save(context.applicationContext) } }
         if (pro) {
             se.gendut.klipp.CrashReport.note("prores: ${uri.lastPathSegment} ${r?.video} audio ${r?.audio} log ${CameraLog.of(uri)?.key}")
             ready[k]?.let { CameraLog.alias(uri, Uri.fromFile(it.file)) }
@@ -515,8 +525,9 @@ object ProRes {
 
     internal fun putForTest(uri: Uri, file: File?, isProRes: Boolean = true, audio: List<ProResPlan.Slot?> = emptyList()) {
         known[uri.toString()] = isProRes
+        seen += uri.toString()
         if (file != null) ready[uri.toString()] = Entry(file, "test", "", audio)
     }
 
-    internal fun clearForTest() { ready.clear(); known.clear(); progress.clear(); failures.clear() }
+    internal fun clearForTest() { ready.clear(); known.clear(); seen.clear(); sizes.clear(); progress.clear(); failures.clear(); loaded = false }
 }
