@@ -178,4 +178,31 @@ object ProResPlan {
      */
     fun key(uri: String, size: Long, version: Int): String =
         MessageDigest.getInstance("SHA-1").digest("$uri|$size|v$version".toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
+
+    /** The length of each stretch a [mark] is made from. */
+    const val MARK_PIECE = 1 shl 16
+
+    /** Where a file of [size] bytes is read for its [mark]: its first, middle and last [MARK_PIECE] bytes (offset, length). */
+    fun markRanges(size: Long): List<Pair<Long, Int>> {
+        if (size <= 3L * MARK_PIECE) return listOf(0L to size.coerceAtLeast(0L).toInt())
+        return listOf(0L to MARK_PIECE, (size - MARK_PIECE) / 2 to MARK_PIECE, size - MARK_PIECE to MARK_PIECE)
+    }
+
+    /**
+     * A mark of the file itself, kept with its intermediate: its size says nothing when another file of the very same
+     * size has taken its place (a take re-recorded to a fixed length, a file written again with the same settings),
+     * and its date is not the file's with every source (a document fetched again). The start and the end hold the
+     * file's own tables and dates wherever its header lies, the middle its picture. [read] gives the bytes of a
+     * stretch (fewer at the file's end); empty = no mark (the file can't be read that way).
+     */
+    fun mark(size: Long, read: (Long, Int) -> ByteArray): String {
+        val d = MessageDigest.getInstance("SHA-1")
+        d.update("$size|".toByteArray())
+        for ((at, len) in markRanges(size)) {
+            val b = read(at, len)
+            if (b.size != len) return ""
+            d.update(b)
+        }
+        return d.digest().joinToString("") { "%02x".format(it) }.take(24)
+    }
 }

@@ -350,4 +350,46 @@ class ProResTest {
         // and the camera's log curve is read again in the new run (the probe used to stop before it)
         assertEquals(OpenDrt.Input.VLOG, CameraLog.of(same))
     }
+
+    /** The size says nothing when another file of the very same size has taken the place: the file's own mark does. */
+    @Test fun anotherFileOfTheSameSizeLosesTheOldIntermediateToo() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val dir = File(ctx.filesDir, "prores").apply { mkdirs() }
+        val src = File(ctx.cacheDir, "same${System.nanoTime()}.mov").apply { writeBytes(panasonicFile()) }
+        val uri = Uri.fromFile(src)
+        val inter = File(dir, "s${System.nanoTime()}.mov").apply { writeBytes(ByteArray(16)) }
+        // an intermediate from before marks were kept (key by address and size only)
+        val item = org.json.JSONObject().put("f", inter.name).put("key", ProResPlan.key(uri.toString(), src.length(), ProRes.VERSION)).put("note", "")
+        val index = File(dir, "index.json")
+        index.writeText(org.json.JSONObject().put("version", ProRes.VERSION).put("items", org.json.JSONObject().put(uri.toString(), item)).toString())
+        fun newRun() { ProRes.clearForTest(); ProRes.init(ctx); assertTrue(ProRes.probe(ctx, uri)) }
+        // first run: kept, and the file it is found with is taken as its source – its mark is saved
+        newRun()
+        assertEquals(Uri.fromFile(inter), ProRes.playable(uri))
+        val mark = org.json.JSONObject(index.readText()).getJSONObject("items").getJSONObject(uri.toString()).getString("mark")
+        assertEquals(24, mark.length)
+        // the same file in a later run: kept
+        newRun()
+        assertTrue(inter.exists())
+        // another recording written to the address, to the byte as long (its picture differs – the box in the middle)
+        val other = panasonicFile().also { b -> b[b.size / 2] = 77; b[40] = 5 }
+        assertEquals(src.length(), other.size.toLong())
+        src.writeBytes(other)
+        newRun()
+        assertFalse("made from the file that was here before", inter.exists())
+        assertNull(ProRes.playable(uri))
+    }
+
+    @Test fun aFilesMarkIsItsStartMiddleAndEnd() {
+        val p = ProResPlan.MARK_PIECE
+        assertEquals(listOf(0L to 1000), ProResPlan.markRanges(1000))
+        assertEquals(listOf(0L to p, (10_000_000L - p) / 2 to p, 10_000_000L - p to p), ProResPlan.markRanges(10_000_000))
+        val file = ByteArray(1_000_000) { (it * 7).toByte() }
+        fun mark(b: ByteArray) = ProResPlan.mark(b.size.toLong()) { at, len -> b.copyOfRange(at.toInt(), minOf(b.size, at.toInt() + len)) }
+        val m = mark(file)
+        assertEquals(m, mark(file.copyOf()))
+        for (at in listOf(0, 500_000, 999_999)) assertTrue("a change at $at", mark(file.copyOf().also { it[at] = (it[at] + 1).toByte() }) != m)
+        // a file that can't be read to its end has no mark (and so is never taken for another)
+        assertEquals("", ProResPlan.mark(1_000_000) { _, _ -> ByteArray(10) })
+    }
 }

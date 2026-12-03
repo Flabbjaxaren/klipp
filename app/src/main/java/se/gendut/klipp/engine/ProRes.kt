@@ -33,7 +33,8 @@ import java.util.concurrent.Executors
  * The original stays the project's file (saved, relinked, shown by name); everything that decodes – playback, preview,
  * proxies, scrubbing, export – reads the intermediate instead ([playable], via ProjectController.uriOf). Until the
  * intermediate is ready the clip has no file to play (like a missing one: a gap, no thumbnail); the export waits for
- * it ([await]). Intermediates live in files/prores, keyed by the source's address and size and [VERSION], reused across
+ * it ([await]). Intermediates live in files/prores, keyed by the source's address and size and [VERSION] and kept with
+ * a mark of the source file itself ([ProResPlan.mark]), reused across
  * projects, and are deleted when no project uses their source any more ([sweep]).
  */
 object ProRes {
@@ -64,7 +65,9 @@ object ProRes {
     @Volatile var onChange: (() -> Unit)? = null
 
     /** A finished intermediate. */
-    class Entry(val file: File, val key: String, val note: String, val audio: List<ProResPlan.Slot?> = emptyList())
+    class Entry(val file: File, val key: String, val note: String, val audio: List<ProResPlan.Slot?> = emptyList(),
+                /** The source file's mark when the intermediate was made (empty: made before marks were kept, or unreadable). */
+                val mark: String = "")
 
     private val ready = ConcurrentHashMap<String, Entry>()
     /** Probed sources: address → ProRes (true) or not. */
@@ -77,6 +80,8 @@ object ProRes {
      */
     private val seen = ConcurrentHashMap.newKeySet<String>()
     private val sizes = ConcurrentHashMap<String, Long>()
+    /** The ProRes sources' marks as last read from their files ([probe]). */
+    private val marks = ConcurrentHashMap<String, String>()
     private val names = ConcurrentHashMap<String, String>()
     /** Sources whose conversion was called off ([cancel]) – the running one stops at its next picture. */
     private val cancelled = ConcurrentHashMap.newKeySet<String>()
@@ -106,7 +111,7 @@ object ProRes {
                 val e = items.getJSONObject(k)
                 val f = File(dir(c), e.getString("f"))
                 if (f.isFile && f.length() > 0) {
-                    ready[k] = Entry(f, e.optString("key"), e.optString("note"), slotsOf(e.optJSONArray("audio")))
+                    ready[k] = Entry(f, e.optString("key"), e.optString("note"), slotsOf(e.optJSONArray("audio")), e.optString("mark"))
                     known[k] = true
                 }
             }
@@ -118,7 +123,7 @@ object ProRes {
     private fun save(c: Context) = synchronized(ready) {
         runCatching {
             val items = JSONObject()
-            ready.forEach { (k, e) -> items.put(k, JSONObject().put("f", e.file.name).put("key", e.key).put("note", e.note).put("audio", slotsJson(e.audio))) }
+            ready.forEach { (k, e) -> items.put(k, JSONObject().put("f", e.file.name).put("key", e.key).put("note", e.note).put("audio", slotsJson(e.audio)).put("mark", e.mark)) }
             val tmp = File(dir(c), "index.json.tmp")
             tmp.writeText(JSONObject().put("version", VERSION).put("items", items).toString())
             tmp.renameTo(index(c))
@@ -175,21 +180,48 @@ object ProRes {
         val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull() ?: return known[k] ?: false
         sizes[k] = pfd.statSize
         // (the stream owns the descriptor and closes it once – a FileInputStream on pfd.fileDescriptor would close it twice)
-        val r = android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { ins -> runCatching { QtBoxes.of(ins.channel) }.getOrNull() }
+        var mark = ""
+        val r = android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { ins ->
+            runCatching { QtBoxes.of(ins.channel) }.getOrNull().also { r ->
+                // (a ProRes file's own mark too, from the same open file – three short reads)
+                if (r != null && r.video.any { ProResPlan.isProRes(it) }) mark = markOf(ins.channel)
+            }
+        }
         CameraLog.remember(uri, r?.let { CameraLog.detect(it.texts, it.meta) })
         val pro = r != null && r.video.any { ProResPlan.isProRes(it) }
         known[k] = pro
         seen += k
-        // a file replaced at the same address (another size, or no longer ProRes): its old intermediate goes, and a ProRes
-        // file is converted anew
+        if (pro) marks[k] = mark else marks.remove(k)
+        // a file replaced at the same address (another size, another file of the same size, or no longer ProRes): its old
+        // intermediate goes, and a ProRes file is converted anew
         val size = sizes[k]
-        ready[k]?.let { e -> if (!pro || (size != null && size > 0 && e.key != ProResPlan.key(k, size, VERSION))) { ready.remove(k); e.file.delete(); save(context.applicationContext) } }
+        ready[k]?.let { e ->
+            val other = (size != null && size > 0 && e.key != ProResPlan.key(k, size, VERSION)) || (e.mark.isNotEmpty() && mark.isNotEmpty() && e.mark != mark)
+            if (!pro || other) { ready.remove(k); e.file.delete(); save(context.applicationContext) }
+            // an intermediate from before marks were kept: the file it is found with now is taken as its source
+            else if (e.mark.isEmpty() && mark.isNotEmpty()) { ready[k] = Entry(e.file, e.key, e.note, e.audio, mark); save(context.applicationContext) }
+        }
         if (pro) {
             se.gendut.klipp.CrashReport.note("prores: ${uri.lastPathSegment} ${r?.video} audio ${r?.audio} log ${CameraLog.of(uri)?.key}")
             ready[k]?.let { CameraLog.alias(uri, Uri.fromFile(it.file)) }
         }
         return pro
     }
+
+    /** [ProResPlan.mark] of an open file; empty when it can't be read by position. */
+    private fun markOf(ch: java.nio.channels.FileChannel): String = runCatching {
+        ProResPlan.mark(ch.size()) { pos, len ->
+            val b = ByteBuffer.allocate(len)
+            var p = pos
+            while (b.hasRemaining()) { val n = ch.read(b, p); if (n <= 0) break; p += n }
+            b.array().copyOf(b.position())
+        }
+    }.getOrDefault("")
+
+    /** The mark of the file at [uri] as it is now (the conversion's: the file it is about to read). */
+    private fun markOf(c: Context, uri: Uri): String = runCatching {
+        c.contentResolver.openFileDescriptor(uri, "r")?.let { pfd -> android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { markOf(it.channel) } }
+    }.getOrNull().orEmpty()
 
     /**
      * The project's media: ProRes sources without an intermediate are queued (probing what hasn't been – in the
@@ -300,9 +332,11 @@ object ProRes {
         se.gendut.klipp.CrashReport.note("prores: converting ${uri.lastPathSegment}")
         val t0 = android.os.SystemClock.elapsedRealtime()
         try {
+            // (the mark of the file as the conversion finds it, not as the probe did some time ago)
+            val mark = markOf(c, uri).ifEmpty { marks[k].orEmpty() }
             val (note, slots) = Transcode(c, uri, tmp, { p -> main.post { if (progress.containsKey(k)) progress[k] = p } }, { k in cancelled }).run()
             if (!tmp.renameTo(out)) error("the intermediate file couldn't be saved")
-            ready[k] = Entry(out, key, note, slots)
+            ready[k] = Entry(out, key, note, slots, mark)
             save(c)
             CameraLog.alias(uri, Uri.fromFile(out))
             MediaProbe.probe(c, Uri.fromFile(out))
@@ -529,5 +563,5 @@ object ProRes {
         if (file != null) ready[uri.toString()] = Entry(file, "test", "", audio)
     }
 
-    internal fun clearForTest() { ready.clear(); known.clear(); seen.clear(); sizes.clear(); progress.clear(); failures.clear(); loaded = false }
+    internal fun clearForTest() { ready.clear(); known.clear(); seen.clear(); sizes.clear(); marks.clear(); progress.clear(); failures.clear(); loaded = false }
 }
