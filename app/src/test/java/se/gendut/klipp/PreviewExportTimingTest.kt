@@ -161,10 +161,10 @@ class PreviewExportTimingTest {
         try {
             // ordered with a matte; a project without one is open when the composition is built
             se.gendut.klipp.engine.ProjectMatte.value = null
-            assertTrue(hasMatte(CompositionBuilder.buildFull(s, uri, matte = se.gendut.klipp.engine.Matte(2.39f))!!))
+            assertTrue(hasMatte(CompositionBuilder.buildFull(s, uri, side = se.gendut.klipp.engine.ProjectSide(se.gendut.klipp.engine.Matte(2.39f)))!!))
             // ordered without; the open project has one
             se.gendut.klipp.engine.ProjectMatte.value = se.gendut.klipp.engine.Matte(2.39f)
-            assertTrue(!hasMatte(CompositionBuilder.buildFull(s, uri, matte = null)!!))
+            assertTrue(!hasMatte(CompositionBuilder.buildFull(s, uri, side = se.gendut.klipp.engine.ProjectSide(null))!!))
             // nothing given: the open project's
             assertTrue(hasMatte(CompositionBuilder.buildFull(s, uri)!!))
         } finally {

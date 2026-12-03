@@ -558,6 +558,12 @@ object TransitionLooks {
 
     fun blurOf(from: Long?, to: Long?): Float = if (from == null || to == null) 1f else blur[RenderCache.pairKey(from, to)] ?: 1f
 
+    /** [blurOf] as the amounts are now, kept (an export's – see ProjectSide). */
+    fun frozen(): (Long?, Long?) -> Float {
+        val now = HashMap(blur)
+        return { from, to -> if (from == null || to == null) 1f else now[RenderCache.pairKey(from, to)] ?: 1f }
+    }
+
     fun setBlur(from: Long, to: Long, v: Float) {
         val k = RenderCache.pairKey(from, to)
         val c = v.coerceIn(0f, MAX_BLUR)

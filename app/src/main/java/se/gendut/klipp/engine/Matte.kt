@@ -69,6 +69,23 @@ object ProjectMatte {
     fun load(o: JSONObject?) { value = Matte.fromJson(o) }
 }
 
+/**
+ * What a project has beside its timeline, files, look and grades, for building its picture: the [matte], the
+ * transitions' motion blur ([blur]; null = the open project's, read when used) and what its titles follow ([follow];
+ * null = the open project's, read for each frame). The app keeps these for the open project only, so whatever outlives
+ * the project being open – an export – takes them along ([frozen]).
+ */
+class ProjectSide(val matte: Matte?, val blur: ((Long?, Long?) -> Float)? = null, val follow: TitleFollow.Data? = null) {
+    val blurOf: (Long?, Long?) -> Float get() = blur ?: TransitionLooks::blurOf
+
+    companion object {
+        /** The open project's, read as they are when used (playback, pre-renders, the preview). */
+        fun live() = ProjectSide(ProjectMatte.value)
+        /** The open project's as they are now, kept. */
+        fun frozen() = ProjectSide(ProjectMatte.value, TransitionLooks.frozen(), TitleFollow.now)
+    }
+}
+
 /** The matte drawn over the whole picture in the export (the composition's effects, before the titles). */
 @OptIn(UnstableApi::class)
 class MatteEffect(private val m: Matte, private val time: TimeBase) : GlEffect {

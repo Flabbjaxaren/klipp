@@ -148,6 +148,8 @@ data class Seg(
 data class OverlayItem(
     val start: Double, val end: Double, val overlay: Overlay, val clip: ClipSnap? = null, val fadeIn: Ramp? = null, val fadeOut: Ramp? = null,
     val shownFrom: Double = start, val shownTo: Double = end,
+    /** What the title follows, when it is not the open project's (an export's own, see ProjectSide). */
+    val follow: TitleFollow.Data? = null,
 ) {
     /** Drawn at [t]? [margin]: the preview's Float playhead can land a hair before a frame's time. */
     fun shows(t: Double, margin: Double = 0.0) = t >= shownFrom - margin && t < shownTo - margin
@@ -168,7 +170,10 @@ object LayerPlanner {
      * transition live from several players (they drifted apart with heavy files: the transition showed twice, and a
      * freeze frame's mirrored continuation was seen). Fades to and from black stay: one player draws them alone.
      */
-    fun plan(s: Snapshot, transitions: Boolean = true, mediaDur: (Long) -> Double?): LayerPlan? {
+    fun plan(s: Snapshot, transitions: Boolean = true,
+             /** The transitions' motion blur (from, to → amount): the open project's unless given (see ProjectSide). */
+             blur: (Long?, Long?) -> Float = TransitionLooks::blurOf,
+             mediaDur: (Long) -> Double?): LayerPlan? {
         val q = s.playable().sequence ?: return null
         val layers = ArrayList<Layer>()
         val overlays = ArrayList<OverlayItem>()
@@ -228,7 +233,7 @@ object LayerPlanner {
                 val cut = to.start
                 if (x.duration <= EPS) continue
                 val type = TransitionType.of(x.effect)
-                fun fx(incoming: Boolean, isOver: Boolean) = if (type == TransitionType.CROSS) null else SegFx(type, incoming, isOver, x.start, x.end, cut, x.reverse, TransitionLooks.blurOf(x.from, x.to))
+                fun fx(incoming: Boolean, isOver: Boolean) = if (type == TransitionType.CROSS) null else SegFx(type, incoming, isOver, x.start, x.end, cut, x.reverse, blur(x.from, x.to))
                 val showOver = fx(true, true)?.visible ?: true
                 fun ramp(incoming: Boolean) = if (type != TransitionType.CROSS) null else if (incoming) Ramp(x.start, x.end, 0f, 1f) else Ramp(x.start, x.end, 1f, 0f)
                 // a freeze frame lies in the track for the whole transition and the moving clip above: Media3's compositor
@@ -480,7 +485,7 @@ fun placementOf(item: OverlayItem, t: Double, w: Int, h: Int): Placement {
     // that out left the last quarter of the clip empty)
     val pose = TitleMotion.pose(title.t.look, tl, dur, w, h, TitleArt.rollTextHeight(title.t, w, h))
     // follows a tracked object: the displacement since the title's start (fraction of the image, y down → NDC)
-    val f = item.clip?.let { TitleFollow.offset(it.id, item.start, t, w, h) }
+    val f = item.clip?.let { TitleFollow.offset(it.id, item.start, t, w, h, item.follow ?: TitleFollow.now) }
     val fx = (f?.get(0) ?: 0f) * 2f
     val fy = -(f?.get(1) ?: 0f) * 2f
     val base = Placement(pose.anchorX, pose.anchorY, pose.anchorX + pose.dx + mx + fx, pose.anchorY + pose.dy + my + fy, pose.scale * k, -rot, a * pose.alpha)
@@ -499,7 +504,7 @@ fun pinArtOf(item: OverlayItem, t: Double, w: Int, h: Int): Pair<Bitmap, android
     val title = item.overlay as? Overlay.Title ?: return null
     val id = item.clip?.id ?: return null
     // the quad in the sequence's own pixels (the clip's motion is in them), as fractions – the same whatever size it is drawn at
-    val q = TitleFollow.pinQuad(id, t) ?: return null
+    val q = TitleFollow.pinQuad(id, t, item.follow ?: TitleFollow.now) ?: return null
     val art = PinArt.of(title.t, w, h, q)
     return art.bitmap to CornerPins.matrix(art.box, q, w, h)
 }
@@ -576,46 +581,51 @@ data class Follow(val clip: Long, val node: Int, val scale: Boolean = false, val
  * LiveGrades). Published by the app when grades, the timeline or the links change.
  */
 object TitleFollow {
-    @Volatile private var follows: Map<Long, Follow> = emptyMap()
-    @Volatile private var grades: Map<Long, ClipGrade> = emptyMap()
-    @Volatile private var clips: Map<Long, ClipSnap> = emptyMap()
-    @Volatile private var seqW = 1920
-    @Volatile private var seqH = 1080
+    /**
+     * What the follows are read from, as one unchanging set – a publish makes a new one. Playback and the preview read
+     * the latest ([now]); an export keeps the set of the moment it was ordered: it reads it for every frame, and with
+     * another project opened meanwhile the latest set is that project's clips and windows.
+     */
+    class Data(
+        internal val follows: Map<Long, Follow> = emptyMap(), internal val grades: Map<Long, ClipGrade> = emptyMap(),
+        internal val clips: Map<Long, ClipSnap> = emptyMap(), val width: Int = 1920, val height: Int = 1080,
+        internal val pins: Map<Long, CornerPin> = emptyMap(),
+    )
+
+    @Volatile var now = Data()
+        private set
     /** The sequence's size (pixels) as last published. */
-    val width get() = seqW
-    val height get() = seqH
+    val width get() = now.width
+    val height get() = now.height
     /** Increments on every publish (the title layer is redrawn). */
     var revision by androidx.compose.runtime.mutableIntStateOf(0)
         private set
 
-    @Volatile private var pins: Map<Long, CornerPin> = emptyMap()
-
     fun publish(follows: Map<Long, Follow>, grades: Map<Long, ClipGrade>, snapshot: Snapshot?, pins: Map<Long, CornerPin> = emptyMap()) {
-        this.follows = HashMap(follows)
-        this.pins = HashMap(pins)
-        this.grades = HashMap(grades)
-        this.clips = snapshot?.playable()?.sequence?.video.orEmpty().flatMap { it.clips }.associateBy { it.id }
-        snapshot?.sequence?.let { q -> if (q.width > 0 && q.height > 0) { seqW = q.width; seqH = q.height } }
+        val q = snapshot?.sequence?.takeIf { it.width > 0 && it.height > 0 }
+        now = Data(HashMap(follows), HashMap(grades), snapshot?.playable()?.sequence?.video.orEmpty().flatMap { it.clips }.associateBy { it.id },
+            q?.width ?: now.width, q?.height ?: now.height, HashMap(pins))
         revision++
     }
 
     /** Title [title]'s corner pin at timeline [t]: its quad (fractions of the frame), or null when it has none. */
-    fun pinQuad(title: Long, t: Double, w: Int, h: Int): FloatArray? {
-        val p = pins[title] ?: return null
-        return CornerPins.quadAt(p, t, w, h, ::pieceAt, { grades[it] })
+    fun pinQuad(title: Long, t: Double, w: Int, h: Int, d: Data = now): FloatArray? {
+        val p = d.pins[title] ?: return null
+        return CornerPins.quadAt(p, t, w, h, { id, x -> pieceAt(id, x, d) }, { d.grades[it] })
     }
 
-    fun hasPin(title: Long) = pins.containsKey(title)
+    fun hasPin(title: Long, d: Data = now) = d.pins.containsKey(title)
 
     /** [pinQuad] in the sequence's own size. */
-    fun pinQuad(title: Long, t: Double): FloatArray? = pinQuad(title, t, seqW, seqH)
+    fun pinQuad(title: Long, t: Double, d: Data = now): FloatArray? = pinQuad(title, t, d.width, d.height, d)
 
     /** A point drawn on the finished picture at [t] → the clip's own picture (before its motion and stabilization). */
     fun pointToClip(clip: Long, t: Double, fx: Float, fy: Float): FloatArray? {
-        val c0 = clips[clip] ?: return null
-        val p = c0.at(t).fromFrame(fx, fy, seqW, seqH)
-        val st = grades[clip]?.stab?.transform(c0.sourceAt(t), seqW.toFloat(), seqH.toFloat())
-        return st?.let { unstab(it, p[0], p[1], seqW, seqH) } ?: p
+        val d = now
+        val c0 = d.clips[clip] ?: return null
+        val p = c0.at(t).fromFrame(fx, fy, d.width, d.height)
+        val st = d.grades[clip]?.stab?.transform(c0.sourceAt(t), d.width.toFloat(), d.height.toFloat())
+        return st?.let { unstab(it, p[0], p[1], d.width, d.height) } ?: p
     }
 
     /**
@@ -623,12 +633,13 @@ object TitleFollow {
      * box in clip [clip]'s own picture, before its position/scale/rotation (what the tracker sees). Null = unknown clip.
      */
     fun toClip(clip: Long, t: Double, cx: Float, cy: Float, rx: Float, ry: Float): FloatArray? {
-        val c0 = clips[clip] ?: return null
+        val d = now
+        val c0 = d.clips[clip] ?: return null
         val c = c0.at(t)
-        val p = c.fromFrame(cx, cy, seqW, seqH)
+        val p = c.fromFrame(cx, cy, d.width, d.height)
         // a stabilized clip: back through the stabilization too (the tracker sees the shaky original)
-        val st = grades[clip]?.stab?.transform(c0.sourceAt(t), seqW.toFloat(), seqH.toFloat())
-        val q = st?.let { unstab(it, p[0], p[1], seqW, seqH) } ?: p
+        val st = d.grades[clip]?.stab?.transform(c0.sourceAt(t), d.width.toFloat(), d.height.toFloat())
+        val q = st?.let { unstab(it, p[0], p[1], d.width, d.height) } ?: p
         val k = (c.scale / 100.0).toFloat().coerceAtLeast(1e-3f) * (st?.let { scaleOf(it) } ?: 1f)
         return floatArrayOf(q[0], q[1], rx / k, ry / k)
     }
@@ -637,18 +648,18 @@ object TitleFollow {
      * The displacement (dx, dy, fraction of the image) for title [title] at timeline [t] since the title's start
      * [start], then the scale factor and the turn (radians, clockwise) since then (1 and 0 unless the title follows those).
      */
-    fun offset(title: Long, start: Double, t: Double, w: Int, h: Int): FloatArray? {
-        val f = follows[title] ?: return null
-        return offsetOf(f, clips[f.clip] ?: return null, grades[f.clip] ?: return null, start, t, w, h) { x -> pieceAt(f.clip, x) }
+    fun offset(title: Long, start: Double, t: Double, w: Int, h: Int, d: Data = now): FloatArray? {
+        val f = d.follows[title] ?: return null
+        return offsetOf(f, d.clips[f.clip] ?: return null, d.grades[f.clip] ?: return null, start, t, w, h) { x -> pieceAt(f.clip, x, d) }
     }
 
     /**
      * Clip [id] at timeline [t], or – when [t] lies outside it – the piece of the same stretch of the file there: after a
      * split the tracking (made on the whole clip) carries on into the new pieces. Null = unknown clip.
      */
-    fun pieceAt(id: Long, t: Double): ClipSnap? {
-        val c = clips[id] ?: return null
-        return continuation(c, t, clips.values)
+    fun pieceAt(id: Long, t: Double, d: Data = now): ClipSnap? {
+        val c = d.clips[id] ?: return null
+        return continuation(c, t, d.clips.values)
     }
 
     /** Pure (testable): [c], or the clip in [all] that continues it uninterrupted in the file and covers [t]. */
@@ -863,7 +874,7 @@ class TimedOverlay(
         val item = at(t) ?: return hidden
         val pl = placementOf(item, t, w, h)
         // pinned: the image is already in place – only the opacity (fades, the entrance's fade)
-        if (item.clip?.id?.let { TitleFollow.hasPin(it) } == true) return StaticOverlaySettings.Builder().setAlphaScale(pl.alpha.coerceIn(0f, 1f)).build()
+        if (item.clip?.id?.let { TitleFollow.hasPin(it, item.follow ?: TitleFollow.now) } == true) return StaticOverlaySettings.Builder().setAlphaScale(pl.alpha.coerceIn(0f, 1f)).build()
         val title = item.overlay as? Overlay.Title
         return (if (title != null) pl.inArt(TitleArt.region(title.t, w, h)) else pl).toSettings()
     }
