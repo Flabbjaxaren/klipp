@@ -293,6 +293,46 @@ impl Bridge {
                     Err(e) => json!({"ok": false, "error": e.to_string()}).to_string(),
                 };
             }
+            "klipp.removePauses" => {
+                // The pauses within a take: between two words heard through the same clip, or through pieces of the
+                // same file that lie end to end on a track (a take already cut by text). The engine's own command takes
+                // every stretch without words for a pause – the pictures between two interviews, the montage before the
+                // first line – and removed them with the silence.
+                use filmcraft_edit::transcript as tx;
+                let min = filmcraft_engine::time::Tick::from_seconds_f64(params["minSeconds"].as_f64().unwrap_or(1.0));
+                let keep = filmcraft_engine::time::Tick::from_seconds_f64(params["keepSeconds"].as_f64().unwrap_or(0.15));
+                let words = filmcraft_engine::transcript::sequence_words(&self.session);
+                let rate = self.session.sequence_rate();
+                let frame = rate.frame_duration();
+                let mut ranges = Vec::new();
+                if let Some(q) = self.session.active_sequence() {
+                    let span = |w: &tx::SeqWord| q.audio_tracks.get(w.track).and_then(|t| t.items.iter().find(|it| it.id == w.clip)).map(|it| (it.start, it.end()));
+                    let mut run: Vec<tx::SeqWord> = Vec::new();
+                    for w in &words {
+                        let same_take = run.last().is_some_and(|a| {
+                            a.track == w.track && a.item == w.item && (a.clip == w.clip || match (span(a), span(w)) {
+                                (Some((_, end)), Some((start, _))) => start >= end && start - end < frame,
+                                _ => false,
+                            })
+                        });
+                        if !same_take {
+                            ranges.extend(tx::find_pauses(&run, min, keep, rate));
+                            run.clear();
+                        }
+                        run.push(w.clone());
+                    }
+                    ranges.extend(tx::find_pauses(&run, min, keep, rate));
+                }
+                let n = ranges.len();
+                if n == 0 {
+                    return json!({"ok": true, "result": {"removed": 0, "seconds": 0.0}}).to_string();
+                }
+                let r = self.session.edit_sequence("Remove Pauses", |q, ctx, _| Ok(tx::ripple_delete_ranges(q, ranges, ctx)));
+                return match r {
+                    Ok(total) => json!({"ok": true, "result": {"removed": n, "seconds": total.0 as f64 / filmcraft_engine::time::TICKS_PER_SECOND as f64}}).to_string(),
+                    Err(e) => json!({"ok": false, "error": e.to_string()}).to_string(),
+                };
+            }
             "klipp.clearRedo" => {
                 // a change outside the engine (color) after an undo: the engine's redo steps no longer apply
                 self.session.history.redo.clear();

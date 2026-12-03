@@ -3632,8 +3632,12 @@ class ProjectController(
         state.playhead = snapshot.playhead.toFloat()
     } }
 
-    /** Remove the pauses between words (longer than [minSec], keeping [keepSec] on each side). Returns the seconds removed. */
-    fun removePauses(minSec: Double, keepSec: Double) = transcriptCut("transcript.removePauses", JSONObject().put("minSeconds", minSec).put("keepSeconds", keepSec), R.string.projectcontroller_undo_remove_pauses)
+    /**
+     * Remove the pauses between words (longer than [minSec], keeping [keepSec] on each side) – within a take: between
+     * words of one clip, or of pieces of the same file lying end to end (the bridge's own command; the engine's takes
+     * every stretch without words, and removed the pictures between two interviews with it).
+     */
+    fun removePauses(minSec: Double, keepSec: Double) = transcriptCut("klipp.removePauses", JSONObject().put("minSeconds", minSec).put("keepSeconds", keepSec), R.string.projectcontroller_undo_remove_pauses)
 
     /** Remove filler words ("eh", "öh", "um" …). */
     fun removeFillers() = transcriptCut("transcript.removeFillers", JSONObject().put("fillers", JSONArray(FILLERS)), R.string.projectcontroller_undo_remove_fillers)

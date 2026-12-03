@@ -26,7 +26,7 @@
     <string name="edit_view_timeline">Timeline</string>
     <string name="edit_view_transcript">Transcript</string>
     <string name="transcript_make_captions">Make captions</string>
-    <string name="transcript_bulk_scope">Pauses and filler words are removed on all unlocked tracks, and the gaps close.</string>
+    <string name="transcript_bulk_scope">Pauses (silences within a take) and filler words are removed on all unlocked tracks, and the gaps close.</string>
     <string name="transcript_cut_range">Removed: %1$s – %2$s (%3$s s)</string>
     <string name="transcript_cut_nothing">No track is targeted or sync-locked – nothing would be removed. Tap a track header in the timeline to target it.</string>
     <string name="transcript_cut_later_moves">What comes after moves %1$s s earlier on those tracks.</string>
