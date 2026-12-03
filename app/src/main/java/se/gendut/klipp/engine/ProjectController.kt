@@ -144,7 +144,7 @@ class ProjectController(
         runCatching { android.system.Os.dup2(now.fileDescriptor, old) }
     }
     /** Edits one at a time – otherwise other changes land in the middle of an undo group. Not locked re-entrantly. */
-    private val editLock = Mutex()
+    private val editLock = EditLock()
     /** Set if a project couldn't be opened and neither could the previous one – nothing is then saved over the files. */
     private var saveBlocked = false
 
@@ -1530,7 +1530,9 @@ class ProjectController(
         // leftover grade on such an id must not follow the new clip (the split's inheritance is set afterwards)
         val fresh = newClips(snapshot, snap, edited = revision > 0 || snap.media.any { it.id in crawSources }, restoring = restoring)
         snapshot = snap
-        if (fresh.isNotEmpty()) { onNewClips(fresh); if (ProjectFit.fill) fillNewClips(fresh) }
+        if (fresh.isNotEmpty()) onNewClips(fresh)
+        // (the project fills the frame: the new clips' scale is set once this snapshot is in place – at the end, below)
+        val toFill = if (ProjectFit.fill) fresh else emptyList()
         se.gendut.klipp.projectFps = snap.fps.takeIf { it.isFinite() && it >= 1.0 } ?: 25.0
         // (no sequence yet, e.g. a new project: not the previous project's line)
         state.subtitle = snap.sequence?.let { q -> "${q.width}×${q.height} · ${"%.2f".format(snap.fps).trimEnd('0').trimEnd('.', ',')}p · ${Str.p(R.plurals.projectcontroller_media_count, snap.media.size, snap.media.size)}" }
@@ -1599,6 +1601,12 @@ class ProjectController(
         }
         scope.launch { runCatching { Perf.prefetchHdr(context, snap.media.filter { it.hasVideo }.mapNotNull { uriOf(it.id) }) } }
         probeMedia(snap)
+        // new clips fill the frame as a part of the edit that added them: within it when this is read inside that edit
+        // (the usual case), otherwise right after – with the step that added them named, see fillClips
+        if (toFill.isNotEmpty()) {
+            val step = snap.undoIds.lastOrNull()
+            if (editLock.heldHere()) { if (fillClips(toFill, step)) refresh() } else fillNewClips(toFill, step)
+        }
     }
 
     /** The timeline's rows for the snapshot's sequence: all its tracks (a new project's 3 + 3 without one). */
@@ -2380,12 +2388,18 @@ class ProjectController(
 
     /**
      * The project fills the frame ([ProjectFit]): new video clips placed as fitted (Scale 100 %) are scaled to fill it,
-     * as part of the edit that added them (one undo step with it, see the engine's klipp.beginGroup withLast).
+     * as part of the edit that added them – one undo step with it. [step]: the undo step that added them. The caller
+     * holds [editLock]: within the adding edit the scales join its step (or its open group). Reached later instead
+     * ([fillNewClips]), they join that step only if it is still the latest – another edit may have got the lock first,
+     * and "the latest step" was then that edit's: its undo took the fill off clips it had nothing to do with. Then the
+     * fill is a step of its own. True if a scale was set.
      */
-    private fun fillNewClips(ids: List<Long>) = scope.launch { editLock.withLock {
-        val q = snapshot.sequence ?: return@launch
+    private suspend fun fillClips(ids: List<Long>, step: Long?): Boolean {
+        // (asked now, not when the clips were seen: the setting may have been changed since)
+        if (!ProjectFit.fill) return false
+        val q = snapshot.sequence ?: return false
         val todo = ids.mapNotNull { id -> find(id)?.takeIf { (c, _, audio) -> !audio && c.text == null && !c.kf.containsKey(KfKeys.SCALE) && kotlin.math.abs(c.scale - 100.0) < 0.5 }?.first }
-        if (todo.isEmpty()) return@launch
+        if (todo.isEmpty()) return false
         val scales = withContext(Dispatchers.IO) {
             todo.mapNotNull { c ->
                 val sz = itemPictureSize(c.item) ?: return@mapNotNull null
@@ -2393,15 +2407,20 @@ class ProjectController(
                 (c.id to 100.0 * maxOf(fx, fy) / minOf(fx, fy)).takeIf { it.second > 100.05 }
             }
         }
-        if (scales.isEmpty()) return@launch
-        engine.tryExec("klipp.beginGroup", JSONObject().put("withLast", true))
+        if (scales.isEmpty()) return false
+        val latest = runCatching { engine.snapshot().undoIds.lastOrNull() }.getOrNull()
+        val joins = FillStep.joins(step, latest)
+        engine.tryExec("klipp.beginGroup", JSONObject().put("withLast", joins))
         try {
             for ((id, s) in scales) engine.tryExec("effects.setParam", JSONObject().put("clip", id).put("effect", "motion").put("param", "scale").put("value", s))
         } finally {
-            withContext(NonCancellable) { engine.tryExec("klipp.endGroup", JSONObject()) }
+            withContext(NonCancellable) { engine.tryExec("klipp.endGroup", if (joins) JSONObject() else JSONObject().put("label", Str.t(R.string.projectsscreen_clips_fill))) }
         }
-        refresh()
-    } }
+        return true
+    }
+
+    /** [fillClips] for clips seen outside an edit's own lock: right after, under the lock. */
+    private fun fillNewClips(ids: List<Long>, step: Long?) = scope.launch { editLock.withLock { if (fillClips(ids, step)) refresh() } }
 
     /** The largest picture among the timeline's video clips (rotation applied), from their files – the cinema formats' base. */
     suspend fun largestSource(): Pair<Int, Int>? = withContext(Dispatchers.IO) {
