@@ -84,6 +84,7 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -1021,9 +1022,12 @@ private fun ColorMore(
 private val SCOPES = listOf(R.string.colorpage_scope_none to Ic.EyeOff, R.string.colorpage_scope_waveform to Ic.Waveform, R.string.colorpage_scope_parade to Ic.Parade, R.string.colorpage_scope_vectorscope to Ic.Vectorscope)
 
 /**
- * What the color page lays over the picture: Compare and Scope at the bottom left, full screen at the bottom right,
- * and the chosen scope over the picture's top left. Compare splits the picture against the clip without its grade
- * (drag the line); a still from the gallery is compared the same way from there.
+ * What the color page lays over the picture: Compare and Scope at the top right, full screen at the bottom right, and
+ * the chosen scope over the picture's top left (beside the two pills, never under them). Compare splits the picture
+ * against the clip without its grade (drag the line); a still from the gallery is compared the same way from there.
+ *
+ * The pills were at the bottom left: over the captions and the lower thirds – the very text whose colour and
+ * legibility against the graded picture is judged here.
  */
 @Composable
 fun ColorViewerTools(
@@ -1050,11 +1054,19 @@ fun ColorViewerTools(
     }
     // (simple mode: compare and full screen – the scopes are advanced mode's)
     val simple = state.simple
-    Box(modifier.fillMaxSize()) {
-        if (gs.scopeKind > 0 && clip != null && !simple) Scopes(clip, state, gs, gs.scopeKind, look, Modifier.align(Alignment.TopStart).padding(8.dp).fillMaxWidth(0.48f).fillMaxHeight(0.62f))
+    // the picture's and the pills' widths: the scope takes what is left beside the pills, at most 48 %
+    var boxW by remember { mutableStateOf(0) }
+    var pillsW by remember { mutableStateOf(0) }
+    val density = LocalDensity.current
+    Box(modifier.fillMaxSize().onSizeChanged { boxW = it.width }) {
+        if (gs.scopeKind > 0 && clip != null && !simple) {
+            val room = with(density) { boxW - (if (gs.pick == null) pillsW else 0) - 24.dp.toPx() }
+            val wide = if (boxW <= 0) Modifier.fillMaxWidth(0.48f) else Modifier.width(with(density) { minOf(0.48f * boxW, room).coerceAtLeast(0.3f * boxW).toDp() })
+            Scopes(clip, state, gs, gs.scopeKind, look, Modifier.align(Alignment.TopStart).padding(8.dp).then(wide).fillMaxHeight(0.62f))
+        }
         // (the dropper has the whole picture while it picks)
         if (gs.pick == null) {
-            Row(Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.align(Alignment.TopEnd).padding(end = 8.dp).onSizeChanged { pillsW = it.width }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ViewerChip(stringResource(R.string.design_color_compare), Ic.Compare, comparing, "colorCompare") {
                     haptics.tick()
                     if (comparing) { gs.compare = null; gs.compareImage = null }
