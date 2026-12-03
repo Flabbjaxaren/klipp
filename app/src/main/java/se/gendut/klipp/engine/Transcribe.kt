@@ -343,17 +343,29 @@ object SpeechText {
         return out
     }
 
+    /** The shortest time a caption line is shown. */
+    private const val MIN_SHOWN = 0.7
+
     /**
-     * Sorted, without overlap (a line ends where the next begins), at least 0.7 s on screen when there is room. A gap
-     * shorter than [closeGap] is closed by holding the line: a caption blinking off and on reads as flicker.
+     * Sorted, without overlap (a line ends where the next begins), at least 0.7 s on screen: a line the next one would
+     * cut shorter keeps the screen until it has been read and the next one comes in that much later (a word said just
+     * before the next sentence flashed by in a frame or two) – unless that would leave the next one less than its own
+     * 0.7 s. A gap shorter than [closeGap] is closed by holding the line: a caption blinking off and on reads as flicker.
      */
     fun tidy(lines: List<SpeechLine>, closeGap: Double = 0.4): List<SpeechLine> {
-        val s = lines.sortedBy { it.start }
-        return s.mapIndexed { i, l ->
-            val next = s.getOrNull(i + 1)?.start ?: Double.MAX_VALUE
-            val end = maxOf(l.end, minOf(l.start + 0.7, next)).coerceAtMost(next)
-            l.copy(end = if (next - end < closeGap) next else end)
-        }.filter { it.end - it.start >= 0.05 }
+        val s = lines.sortedBy { it.start }.toMutableList()
+        for (i in s.indices) {
+            val l = s[i]
+            val after = s.getOrNull(i + 1)
+            var next = after?.start ?: Double.MAX_VALUE
+            if (after != null && next - l.start < MIN_SHOWN) {
+                val later = minOf(l.start + MIN_SHOWN, after.end - MIN_SHOWN)
+                if (later > next) { next = later; s[i + 1] = after.copy(start = later) }
+            }
+            val end = maxOf(l.end, minOf(l.start + MIN_SHOWN, next)).coerceAtMost(next)
+            s[i] = l.copy(end = if (next - end < closeGap) next else end)
+        }
+        return s.filter { it.end - it.start >= 0.05 }
     }
 
     private val fillers = setOf("eh", "ehm", "öh", "öhm", "äh", "ähm", "hm", "hmm", "mm", "mmm", "uh", "um", "uhm")
@@ -362,16 +374,21 @@ object SpeechText {
 
     /**
      * Words for captions: sounds like "eh" and a word said twice in a row are left out (only from the captions – the
-     * transcript and the audio keep them). A filler that ended a sentence hands its full stop to the word before it.
+     * transcript and the audio keep them). A filler that ended a sentence hands its full stop to the word before it, and
+     * one that began a sentence hands its capital to the word after it ("Um, today we …" → "Today we …").
      */
     fun clean(words: List<SpeechLine>): List<SpeechLine> {
         val out = ArrayList<SpeechLine>()
-        for (w in words.sortedBy { it.start }) {
+        var capital = false
+        for (word in words.sortedBy { it.start }) {
             val prev = out.lastOrNull()
-            if (bare(w.text) in fillers) {
-                if (prev != null && endsSentence(w.text) && !endsSentence(prev.text)) out[out.lastIndex] = prev.copy(text = prev.text.trimEnd(',') + w.text.last())
+            if (bare(word.text) in fillers) {
+                if (prev != null && endsSentence(word.text) && !endsSentence(prev.text)) out[out.lastIndex] = prev.copy(text = prev.text.trimEnd(',') + word.text.last())
+                else if (!endsSentence(word.text) && (prev == null || endsSentence(prev.text)) && word.text.first().isUpperCase()) capital = true
                 continue
             }
+            val w = if (capital) word.copy(text = word.text.replaceFirstChar { it.uppercase() }) else word
+            capital = false
             // "Jag jag gick" → "Jag gick": the first one's capital and start, the later one's punctuation
             if (prev != null && prev.text.none { it in ".?!…" } && bare(prev.text) == bare(w.text) && bare(w.text).none { it.isDigit() } && w.start - prev.end < 0.7) {
                 out[out.lastIndex] = w.copy(start = prev.start, text = prev.text.first() + w.text.drop(1))

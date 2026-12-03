@@ -116,6 +116,31 @@ class SpeechTextTest {
         assertEquals(1.35 + 0.75, e[0].end, 1e-9)
     }
 
+    @Test fun aFillerThatBeganTheSentenceHandsOverItsCapital() {
+        assertEquals("Welcome. Today we test.", SpeechText.clean(say("Welcome. Um, today we test.")).joinToString(" ") { it.text })
+        assertEquals("Today we test.", SpeechText.clean(say("Uh, today we test.")).joinToString(" ") { it.text })
+        // in the middle of a sentence nothing is capitalized, and a filler that was a sentence of its own leaves no mark
+        assertEquals("We cut, we color.", SpeechText.clean(say("We cut, uh, we color.")).joinToString(" ") { it.text })
+        assertEquals("Welcome. today", SpeechText.clean(say("Welcome. Um. today")).joinToString(" ") { it.text })
+    }
+
+    @Test fun aLineTheNextOneCutsShortIsStillRead() {
+        // "phone." said just before the next sentence: it was on screen for two frames
+        val t = SpeechText.tidy(listOf(SpeechLine(4.5, 6.0, "that runs entirely on the"), SpeechLine(7.64, 7.72, "phone."), SpeechLine(7.72, 10.6, "We cut, we color, and we add captions,")))
+        assertEquals(7.64, t[1].start, 1e-9)
+        assertEquals(7.64 + 0.7, t[1].end, 1e-9)
+        // the next line comes in when it has been read, and ends where it did
+        assertEquals(7.64 + 0.7, t[2].start, 1e-9)
+        assertEquals(10.6, t[2].end, 1e-9)
+        // the next line keeps 0.7 s of its own: it gives what it can spare
+        val s = SpeechText.tidy(listOf(SpeechLine(1.0, 1.1, "Yes."), SpeechLine(1.1, 2.0, "No.")))
+        assertEquals(1.3, s[0].end, 1e-9)
+        assertEquals(1.3, s[1].start, 1e-9)
+        // and one that has none to spare is left where it is
+        val n = SpeechText.tidy(listOf(SpeechLine(1.0, 1.1, "Yes."), SpeechLine(1.1, 1.5, "No.")))
+        assertEquals(1.1, n[1].start, 1e-9)
+    }
+
     @Test fun shortGapsClose() {
         val t = SpeechText.tidy(listOf(SpeechLine(0.0, 1.0, "a"), SpeechLine(1.2, 2.2, "b"), SpeechLine(4.0, 5.0, "c")))
         assertEquals(1.2, t[0].end, 1e-9)
