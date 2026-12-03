@@ -141,8 +141,8 @@
     <string name="clipboard_copy">Kopiera</string>
     <string name="clipboard_copy_desc">Kopiera och klistra in</string>
     <string name="clipboard_paste">Klistra in</string>
-    <string name="clipboard_paste_over">Klistra in vid spelhuvudet</string>
-    <string name="clipboard_paste_insert">Klistra in och skjut resten framåt</string>
+    <string name="clipboard_paste_over">Klistra in här, över det som ligger där</string>
+    <string name="clipboard_paste_insert">Klistra in här och skjut resten framåt</string>
     <string name="clipboard_attributes">Klistra in egenskaper…</string>
     <string name="clipboard_attr_title">Klistra in egenskaper</string>
     <string name="clipboard_attr_hint">Från det kopierade klippet till det som är markerat.</string>

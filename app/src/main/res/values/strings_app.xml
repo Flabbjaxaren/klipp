@@ -141,8 +141,8 @@
     <string name="clipboard_copy">Copy</string>
     <string name="clipboard_copy_desc">Copy and paste</string>
     <string name="clipboard_paste">Paste</string>
-    <string name="clipboard_paste_over">Paste at the playhead</string>
-    <string name="clipboard_paste_insert">Paste and push the rest later</string>
+    <string name="clipboard_paste_over">Paste here, over what lies there</string>
+    <string name="clipboard_paste_insert">Paste here, pushing the rest later</string>
     <string name="clipboard_attributes">Paste attributes…</string>
     <string name="clipboard_attr_title">Paste attributes</string>
     <string name="clipboard_attr_hint">From the copied clip, onto what is selected.</string>
