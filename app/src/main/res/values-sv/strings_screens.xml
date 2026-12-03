@@ -282,6 +282,7 @@
     <string name="realmode_mark_out">Markera ut</string>
     <string name="realmode_insert">Infoga</string>
     <string name="realmode_overwrite">Skriv över</string>
+    <string name="realmode_edit_target">Till %1$s · tryck på ett spårnamn i tidslinjen för att välja ett annat</string>
     <string name="realmode_exporting">Exporterar</string>
     <plurals name="projectsscreen_proxy_progress">
         <item quantity="one">Pågår: %1$d fil(er).</item>

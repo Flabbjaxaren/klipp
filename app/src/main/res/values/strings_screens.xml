@@ -282,6 +282,7 @@
     <string name="realmode_mark_out">Mark out</string>
     <string name="realmode_insert">Insert</string>
     <string name="realmode_overwrite">Overwrite</string>
+    <string name="realmode_edit_target">To %1$s · tap a track\'s name on the timeline to choose another</string>
     <string name="realmode_exporting">Exporting</string>
     <plurals name="projectsscreen_proxy_progress">
         <item quantity="one">In progress: %1$d file.</item>

@@ -776,6 +776,13 @@ fun SourcePanel(
             Spacer(Modifier.weight(1f))
             Text(formatTcAt(len, fps, nearest = true).substring(3), color = K.OnSurfaceVar, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
         }
+        // where Insert and Overwrite put the source: the target tracks (their names lit on the timeline) – said here, by
+        // the buttons, before the edit: a piece of music overwrote the camera's sound on A1 for whoever had not found
+        // that a tap on a track's name chooses the target (the magnetic timeline's edits go to the storyline instead)
+        if (connect == null) sourceTargets(m, state)?.let { to ->
+            Text(stringResource(R.string.realmode_edit_target, to), color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("source:target"))
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             // the magnetic timeline: connect above the storyline first (as its edits go: connect, insert, overwrite)
             if (connect != null) EditButton(stringResource(R.string.magnetic_connect), Ic.LiftUp, K.SurfaceHighest, K.OnSurface, RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 6.dp, bottomEnd = 6.dp), Modifier.weight(1f).testTag("source:connect"), compact = true) { doEdit(false, connecting = true) }
@@ -784,6 +791,16 @@ fun SourcePanel(
             if (replace != null) EditButton(stringResource(R.string.realmode_replace), Ic.Copy, K.SurfaceHigh, K.OnSurface, RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 24.dp, bottomEnd = 24.dp), Modifier.weight(1f).testTag("source:replace"), compact = true) { doEdit(false, replacing = true) }
         }
     }
+}
+
+/**
+ * The tracks an edit from the source goes to, by name ("V1 + A3"): the target video track for its picture, the target
+ * audio track for its sound – one of them for a file with only that. Null when the tracks aren't known.
+ */
+internal fun sourceTargets(m: MediaInfo, state: EditorState): String? {
+    val v = state.tracks.getOrNull(state.targetVideo)?.takeIf { it.kind == TrackKind.VIDEO && (m.hasVideo || m.still) }?.name
+    val a = state.tracks.getOrNull(state.targetAudio)?.takeIf { it.kind == TrackKind.AUDIO && m.hasAudio && !m.still }?.name
+    return listOfNotNull(v, a).takeIf { it.isNotEmpty() }?.joinToString(" + ")
 }
 
 /** A picture in the source monitor: the whole picture, fitted. */
