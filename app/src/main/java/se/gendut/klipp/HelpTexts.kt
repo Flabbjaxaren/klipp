@@ -272,7 +272,11 @@ object HelpTexts {
         "crawLog" to R.string.help_craw_log,
         "crawEi" to R.string.help_craw_ei,
         "crawQuality" to R.string.help_craw_quality,
-        "mcraw:out" to R.string.help_mcraw_out,
+        "rawImport:log" to R.string.help_mcraw_out,
+        "rawImport:ei" to R.string.help_craw_ei,
+        "rawImport:quality" to R.string.help_craw_quality,
+        "rawImport:quick" to R.string.help_raw_quick,
         "raw:out" to R.string.help_raw_out,
+        "raw:quality" to R.string.help_craw_quality,
     )
 }

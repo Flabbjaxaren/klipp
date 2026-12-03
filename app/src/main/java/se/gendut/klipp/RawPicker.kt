@@ -62,8 +62,8 @@ import se.gendut.klipp.engine.RawLib
 /**
  * The video picker's RAW tab: every RAW video Klipp imports – MotionCam's .mcraw, Rawr's .rraw, Cinematic RAW Studio's
  * .CRAW and folders of DNGs – from any number of folders ("sources"), added and removed here; each folder is read
- * through its own grant (the files aren't media). Each card says which kind it is. .mcraw, .rraw and DNG folders are
- * developed at the settings above the cards (EI, quick import, the log); a .CRAW asks its own on import.
+ * through its own grant (the files aren't media). Each card says which kind it is. How they are developed (log, EI,
+ * quality, quick import) is asked on import, the same for every format (RawImportDialog).
  */
 object RawSources {
     private fun p(c: Context) = c.getSharedPreferences("klipp_raw", Context.MODE_PRIVATE)
@@ -205,8 +205,6 @@ fun ColumnScope.RawPanel(picked: List<Uri>, sort: PickSort, refresh: Int, onList
         item { ToggleChip(stringResource(R.string.raw_all_kinds), only == null, { only = null }, Modifier.testTag("raw:kind:all")) }
         items(kinds) { k -> ToggleChip(k.badge, only == k, { only = if (only == k) null else k }, Modifier.testTag("raw:kind:${k.badge}")) }
     }
-    // the develop of .mcraw, .rraw and DNG folders (a .CRAW asks its own on import)
-    if (all.orEmpty().any { it.kind != RawKind.CRAW }) RawDevelopSettings()
     when {
         all == null -> Box(Modifier.fillMaxWidth().weight(1f))
         list.isNullOrEmpty() -> Box(Modifier.fillMaxWidth().weight(1f).padding(24.dp)) { Text(stringResource(R.string.raw_none), color = K.OnSurfaceVar, fontSize = 15.sp) }
@@ -221,29 +219,6 @@ fun ColumnScope.RawPanel(picked: List<Uri>, sort: PickSort, refresh: Int, onList
                 ) {
                     items(list, key = { it.uri.toString() }) { f -> RawCard(f, picked.indexOf(f.uri) + 1) { onToggle(f.uri) } }
                 }
-            }
-        }
-    }
-}
-
-/** EI, quick import and the log the develops go into – the settings of .mcraw, .rraw and DNG folders alike. */
-@Composable
-private fun RawDevelopSettings() {
-    val ctx = LocalContext.current
-    var ei by remember { mutableIntStateOf(McrawFolder.ei(ctx)) }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.mcraw_develop_at_ei), color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.padding(end = 8.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(McrawFolder.EIS) { v -> ToggleChip(McrawFolder.eiLabel(v), ei == v, { ei = v; McrawFolder.setEi(ctx, v) }, Modifier.testTag("mcraw:ei$v")) }
-        }
-    }
-    var quick by remember { mutableStateOf(McrawFolder.quick(ctx)) }
-    var outKey by remember { mutableStateOf(McrawFolder.out(ctx)) }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ToggleChip(stringResource(R.string.mcraw_quick), quick, { quick = !quick; McrawFolder.setQuick(ctx, quick) }, Modifier.testTag("mcraw:quick"))
-        Box(Modifier.weight(1f)) {
-            DropField(stringResource(R.string.mcraw_develop_into), McrawFolder.OUTS.map { Opt(it.key, it.label, key = it.key) }, outKey, "mcraw:out") {
-                outKey = it; McrawFolder.setOut(ctx, it)
             }
         }
     }

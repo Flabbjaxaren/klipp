@@ -37,4 +37,12 @@
     <string name="raw_all_kinds">Alla sorter</string>
     <string name="raw_none">Ingen RAW-video i de här mapparna.</string>
     <string name="raw_sources_hint">Lägg till mapparna din RAW-video spelas in i – MotionCam: Documents/MotionCam, Rawr: Documents/Rawr RAW, en kameraapps DNG-mapp, Cinematic RAW Studio: dess egen mapp. Varje .mcraw-, .rraw- och .CRAW-fil och varje mapp med DNG-filer i dem visas här, nyast först. Lägg till så många du vill; × tar bort en.</string>
+    <string name="raw_import_title">Framkalla RAW-video</string>
+    <string name="raw_import_quick_on">Snabbt först</string>
+    <string name="raw_import_quick_on_hint">Halv storlek direkt, att redigera med – full storlek följer i bakgrunden</string>
+    <string name="raw_import_quick_off">Full storlek direkt</string>
+    <plurals name="raw_import_what">
+        <item quantity="one">%1$d RAW-klipp framkallas till ett loggklipp när det importeras.</item>
+        <item quantity="other">%1$d RAW-klipp framkallas till loggklipp när de importeras.</item>
+    </plurals>
 </resources>

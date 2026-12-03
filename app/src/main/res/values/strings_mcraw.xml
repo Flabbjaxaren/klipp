@@ -37,4 +37,12 @@
     <string name="raw_all_kinds">All kinds</string>
     <string name="raw_none">No RAW video in these folders.</string>
     <string name="raw_sources_hint">Add the folders your RAW video is recorded into – MotionCam: Documents/MotionCam, Rawr: Documents/Rawr RAW, a camera app\'s DNG folder, Cinematic RAW Studio: its own folder. Every .mcraw, .rraw and .CRAW file and every folder of DNGs in them shows here, newest first. Add as many as you like; × removes one.</string>
+    <string name="raw_import_title">Develop RAW video</string>
+    <string name="raw_import_quick_on">Quick first</string>
+    <string name="raw_import_quick_on_hint">Half size at once, to edit with – the full size follows in the background</string>
+    <string name="raw_import_quick_off">Full size at once</string>
+    <plurals name="raw_import_what">
+        <item quantity="one">%1$d RAW clip is developed into a log clip as it is imported.</item>
+        <item quantity="other">%1$d RAW clips are developed into log clips as they are imported.</item>
+    </plurals>
 </resources>

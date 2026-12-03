@@ -39,11 +39,13 @@ object McrawStore {
      * The develop of [src] (named [name]) at [ei] into [out] (an [OpenDrt.Input] key): the same source at the same
      * settings is the same file.
      */
-    fun fileFor(c: Context, src: Uri, name: String, ei: Int, out: String = DEFAULT_OUT, draft: Boolean = false): File {
+    fun fileFor(c: Context, src: Uri, name: String, ei: Int, out: String = DEFAULT_OUT, draft: Boolean = false, high: Boolean = false): File {
         val base = name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9_.-]"), "_").take(60)
-        val key = src.toString() + "|ei" + ei + (if (out != DEFAULT_OUT) "|$out" else "") + (if (draft) "|draft" else "")
+        // (a quick develop is the same whatever the quality: only the full one is made at High)
+        val hq = high && !draft
+        val key = src.toString() + "|ei" + ei + (if (out != DEFAULT_OUT) "|$out" else "") + (if (draft) "|draft" else "") + (if (hq) "|high" else "")
         val h = key.hashCode().toUInt().toString(16)
-        return File(dir(c), "${base}_ei${ei}${if (out != DEFAULT_OUT) "_$out" else ""}${if (draft) DRAFT else ""}_$h.mp4")
+        return File(dir(c), "${base}_ei${ei}${if (out != DEFAULT_OUT) "_$out" else ""}${if (hq) "_hq" else ""}${if (draft) DRAFT else ""}_$h.mp4")
     }
 
     /** Whether [uri] is one of MotionCam's develops or placeholders (a path check only – safe on the main thread). */
@@ -68,26 +70,26 @@ object McrawStore {
      * Blocking: call off the main thread.
      */
     fun develop(c: Context, src: Uri, name: String, ei0: Int, out: String = DEFAULT_OUT, draft: Boolean = false,
-                auto: Boolean = ei0 <= 0, progress: (Float) -> Unit): McrawConvert.Result {
+                auto: Boolean = ei0 <= 0, high: Boolean = false, progress: (Float) -> Unit): McrawConvert.Result {
         val ei = if (ei0 <= 0) McrawConvert.autoEi(c, src) ?: 800 else ei0
-        val f = fileFor(c, src, name, ei, out, draft)
+        val f = fileFor(c, src, name, ei, out, draft, high)
         if (f.exists() && f.length() > 0) {
-            if (infoOfFile(c, f) == null) record(c, f, src, name, ei, out, auto)
+            if (infoOfFile(c, f) == null) record(c, f, src, name, ei, out, auto, high)
             CameraLog.remember(Uri.fromFile(f), OpenDrt.Input.of(out))
             return McrawConvert.Result(Uri.fromFile(f), "Reused ${f.name}", "")
         }
-        val r = McrawConvert.convert(c, src, f, ei, out, draft, progress)
+        val r = McrawConvert.convert(c, src, f, ei, out, draft, high && !draft, progress)
         if (r.uri != null) {
-            record(c, f, src, name, ei, out, auto); revision++
+            record(c, f, src, name, ei, out, auto, high); revision++
             CameraLog.remember(r.uri, OpenDrt.Input.of(out))
         }
         return r
     }
 
-    @Synchronized private fun record(c: Context, f: File, src: Uri, name: String, ei: Int, out: String, auto: Boolean) {
+    @Synchronized private fun record(c: Context, f: File, src: Uri, name: String, ei: Int, out: String, auto: Boolean, high: Boolean = false) {
         val o = runCatching { JSONObject(index(c).readText()) }.getOrDefault(JSONObject())
         o.put(f.name, JSONObject().put("source", src.toString()).put("name", name).put("ei", ei).put("auto", auto).put("out", out)
-            .put("made", System.currentTimeMillis()))
+            .put("high", high).put("made", System.currentTimeMillis()))
         runCatching { index(c).writeText(o.toString()) }
     }
 
@@ -96,15 +98,16 @@ object McrawStore {
      * A placeholder ([Placeholder]) for [src]'s develop at [ei] (≤ 0: Auto) into [out]: noted like a develop, so a
      * placeholder left behind (the app closed while it was developing) is developed when its project is opened again.
      */
-    fun notePlaceholder(c: Context, placeholder: Uri, src: Uri, name: String, ei: Int, out: String) {
+    fun notePlaceholder(c: Context, placeholder: Uri, src: Uri, name: String, ei: Int, out: String, high: Boolean = false) {
         val f = File(placeholder.path ?: return)
         if (f.parentFile?.absolutePath != dir(c).absolutePath) return
-        record(c, f, src, name, ei, out, ei <= 0)
+        record(c, f, src, name, ei, out, ei <= 0, high)
         // the clip's OpenDRT node is made when the placeholder goes in – it needs the develop's log already
         CameraLog.remember(placeholder, OpenDrt.Input.of(out))
     }
 
-    data class Info(val source: Uri, val name: String, val ei: Int, val out: String, val auto: Boolean = false)
+    /** [high]: the full develop at High quality (see [McrawConvert.convert]). */
+    data class Info(val source: Uri, val name: String, val ei: Int, val out: String, val auto: Boolean = false, val high: Boolean = false)
 
     /** The develop behind [uri] (a clip's file), or null when it is not one. Reads a small file: off the main thread. */
     fun infoOf(c: Context, uri: Uri?): Info? {
@@ -117,7 +120,7 @@ object McrawStore {
     private fun infoOfFile(c: Context, f: File): Info? {
         val o = runCatching { JSONObject(index(c).readText()).optJSONObject(f.name) }.getOrNull() ?: return null
         val src = o.optString("source").takeIf { it.isNotEmpty() } ?: return null
-        return Info(Uri.parse(src), o.optString("name", f.name), o.optInt("ei", 800), o.optString("out", DEFAULT_OUT), o.optBoolean("auto", false))
+        return Info(Uri.parse(src), o.optString("name", f.name), o.optInt("ei", 800), o.optString("out", DEFAULT_OUT), o.optBoolean("auto", false), o.optBoolean("high", false))
     }
 
     /**
@@ -153,12 +156,12 @@ object McrawStore {
      * Develops [info]'s source again at [ei] into [out] in the background and, when done, puts it in the place of
      * [old] in the project; [done] (on the main thread) gets the new file, or null and the reason.
      */
-    fun redevelop(c: Context, old: Uri, info: Info, ei: Int, out: String, done: (Uri?, String) -> Unit) {
+    fun redevelop(c: Context, old: Uri, info: Info, ei: Int, out: String, high: Boolean = info.high, done: (Uri?, String) -> Unit) {
         if (working != null) return
         val app = c.applicationContext
         working = workingText(info.name, 0f)
         bg.launch {
-            val r = runCatching { develop(app, info.source, info.name, ei, out) { p -> working = workingText(info.name, p) } }
+            val r = runCatching { develop(app, info.source, info.name, ei, out, high = high) { p -> working = workingText(info.name, p) } }
                 .getOrElse { McrawConvert.Result(null, it.message ?: it.toString(), "") }
             withContext(Dispatchers.Main) {
                 working = null
@@ -206,7 +209,7 @@ object McrawStore {
                         while (importing || working != null) delay(500)
                         working = workingText(info.name, 0f, full = true)
                         runCatching {
-                            develop(app, info.source, info.name, info.ei, info.out, auto = info.auto) { p ->
+                            develop(app, info.source, info.name, info.ei, info.out, auto = info.auto, high = info.high) { p ->
                                 working = workingText(info.name, p, full = true)
                             }
                         }.getOrNull()

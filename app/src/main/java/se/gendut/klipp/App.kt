@@ -308,13 +308,23 @@ private fun KlippAppContent(
         if (!AppPrefs.addOnImport(context)) mediaOpen = true
     }
     /**
-     * Picked files (the system picker or Klipp's own) go in; RAW video at the RAW tab's settings, .CRAW too – no settings
-     * dialog of its own (an RGB-cell take, developed on the CPU, gets the same EI and the nearest log it can make).
+     * Picked files (the system picker or Klipp's own) go in; with RAW video among them – any format – its develop is
+     * asked first (log, EI, quality, quick import: RawImportDialog), the same for all (an RGB-cell .CRAW, developed on the
+     * CPU, gets the same EI and quality and the nearest log it can make).
      */
+    var pendingRawImport by remember(controller, controller?.currentId) { mutableStateOf<List<android.net.Uri>?>(null) }
     fun pick(uris: List<android.net.Uri>) {
-        if (controller != null && uris.isNotEmpty()) importPicked(uris, McrawFolder.crawSettings(context))
+        if (controller == null || uris.isEmpty()) return
+        scope.launch {
+            val raw = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { uris.count { se.gendut.klipp.engine.RawKind.of(context, it) != null } }
+            if (raw > 0) pendingRawImport = uris else importPicked(uris)
+        }
     }
     val picker = rememberVideoPicker { uris -> pick(uris) }
+    pendingRawImport?.let { files ->
+        val count = remember(files) { files.size }
+        RawImportDialog(count, onClose = { pendingRawImport = null }) { importPicked(files, McrawFolder.crawSettings(context)) }
+    }
     // Klipp's own video picker (previews of log video, newest first); its "Files app" opens the system one
     var videoPicker by remember { mutableStateOf(false) }
     fun openImport() { videoPicker = true }

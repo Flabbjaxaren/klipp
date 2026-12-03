@@ -46,6 +46,7 @@ private suspend fun importAll(ctx: Context, picked: List<Uri>, names: List<Strin
     val quick = McrawFolder.quick(ctx)
     val outKey = McrawFolder.out(ctx)
     val ei = McrawFolder.ei(ctx)
+    val high = McrawFolder.high(ctx)
     val outName = OpenDrt.Input.of(outKey).label
     fun progressText(name: String, p: Float, left: Int) =
         Str.t(if (quick) R.string.mcraw_developing_quick else R.string.mcraw_developing_progress, name, outName, (p * 100).toInt(), left)
@@ -53,7 +54,7 @@ private suspend fun importAll(ctx: Context, picked: List<Uri>, names: List<Strin
     val raw = picked.indices.filter { isRaw[it] }
     status(Str.p(R.plurals.mcraw_preparing, raw.size, raw.size))
     val ph = withContext(Dispatchers.IO) {
-        raw.associateWith { i -> Placeholder.make(ctx, picked[i], names[i], quick)?.also { store.notePlaceholder(ctx, it, picked[i], names[i], ei, outKey) } }
+        raw.associateWith { i -> Placeholder.make(ctx, picked[i], names[i], quick)?.also { store.notePlaceholder(ctx, it, picked[i], names[i], ei, outKey, high) } }
     }
     if (ph.values.all { it != null }) {
         // every RAW clip goes on the timeline at once as its placeholder; each develop takes its placeholder's place
@@ -63,7 +64,7 @@ private suspend fun importAll(ctx: Context, picked: List<Uri>, names: List<Strin
             val left = raw.size - k
             status(Str.t(R.string.mcraw_developing, name, outName, left))
             // (the status is Compose state: setting it from the develop's thread is fine)
-            val r = withContext(Dispatchers.Default) { store.develop(ctx, u, name, ei, outKey, draft = quick) { pr -> status(progressText(name, pr, left)) } }
+            val r = withContext(Dispatchers.Default) { store.develop(ctx, u, name, ei, outKey, draft = quick, high = high) { pr -> status(progressText(name, pr, left)) } }
             // the placeholder must be in the project before it can be replaced (its import runs on its own)
             var waited = 0
             while (waited < 20_000 && withContext(Dispatchers.Main) { store.has?.invoke(p) } == false) { delay(100); waited += 100 }
@@ -87,7 +88,7 @@ private suspend fun importAll(ctx: Context, picked: List<Uri>, names: List<Strin
         if (!isRaw[i]) { pending += u; continue }
         val left = picked.size - i
         status(Str.t(R.string.mcraw_developing, name, outName, left))
-        val r = withContext(Dispatchers.Default) { store.develop(ctx, u, name, ei, outKey, draft = quick) { p -> status(progressText(name, p, left)) } }
+        val r = withContext(Dispatchers.Default) { store.develop(ctx, u, name, ei, outKey, draft = quick, high = high) { p -> status(progressText(name, p, left)) } }
         if (r.uri != null) {
             pending += r.uri
             if (!flushed || System.nanoTime() - lastFlush > 10_000_000_000L) flush()

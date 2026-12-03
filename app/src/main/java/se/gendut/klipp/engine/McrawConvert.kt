@@ -96,19 +96,19 @@ object McrawConvert {
      * editing; the full one follows (McrawStore). Blocking: call off the main thread.
      */
     fun convert(ctx: Context, src: Uri, outFile: java.io.File, ei: Int, out: String = OpenDrt.Input.SLOG3.key,
-                draft: Boolean = false, progress: (Float) -> Unit): Result {
+                draft: Boolean = false, high: Boolean = false, progress: (Float) -> Unit): Result {
         val outIn = OpenDrt.Input.of(out)
         // the develop runs below the app's own threads (decoding, sound and drawing alike), so the app stays responsive
         // while clips develop – the screen was hard to use during an import
         val myTid = android.os.Process.myTid()
         val oldPriority = runCatching { android.os.Process.getThreadPriority(myTid) }.getOrDefault(0)
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
-        try { return convert0(ctx, src, draft, outFile, ei, outIn, progress) }
+        try { return convert0(ctx, src, draft, outFile, ei, outIn, high, progress) }
         finally { runCatching { android.os.Process.setThreadPriority(myTid, oldPriority) } }
     }
 
     private fun convert0(ctx: Context, src: Uri, draft: Boolean, outFile: java.io.File, ei0: Int, outIn: OpenDrt.Input,
-                         progress: (Float) -> Unit): Result {
+                         high: Boolean, progress: (Float) -> Unit): Result {
         val tCall = System.nanoTime()
         val log = StringBuilder()
         // (the sound thread writes here too)
@@ -148,7 +148,10 @@ object McrawConvert {
             // the encoder's size: the picture's own, else the largest of the same shape it takes
             val (ow, oh, codecName) = (if (draft) pickSize(w / 2, ch / 2, fps) else pickSize(w, ch, fps)) ?: return Result(null, "No HEVC 10-bit encoder for this size", log.toString())
             line("encoder: $codecName  ${ow}x$oh")
-            val bitrate = (ow.toLong() * oh * fps * 0.25).toLong().coerceIn(20_000_000L, 400_000_000L).toInt()
+            // Standard: 0.25 bit a pixel; High: 1.6 times that (cleaner gradients, bigger files) up to the encoder's own top
+            val standard = (ow.toLong() * oh * fps * 0.25).toLong().coerceIn(20_000_000L, 400_000_000L)
+            val top = ((EncoderCaps.maxMbps(MediaFormat.MIMETYPE_VIDEO_HEVC) ?: 160.0) * 1e6).toLong()
+            val bitrate = (if (high) maxOf(standard, minOf((standard * 1.6).toLong(), top)) else standard).toInt()
             line("bitrate: ${bitrate / 1_000_000} Mb/s")
 
             val tAuto = System.nanoTime()

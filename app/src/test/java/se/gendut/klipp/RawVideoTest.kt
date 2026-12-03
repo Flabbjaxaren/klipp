@@ -6,6 +6,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -62,6 +64,33 @@ class RawVideoTest {
         // a log it can't make: DaVinci Intermediate
         McrawFolder.setOut(ctx, se.gendut.klipp.engine.OpenDrt.Input.LOGC3.key)
         assertEquals(se.gendut.klipp.engine.OpenDrt.Input.DI, McrawFolder.crawSettings(ctx).log)
+    }
+
+    @Test fun theRawImportDialogAsksTheDevelopAndKeepsIt() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        McrawFolder.setHigh(ctx, false)
+        var imported = 0
+        rule.setContent { RawImportDialog(2, onClose = {}) { imported++ } }
+        rule.onNodeWithText("2 RAW-klipp framkallas", substring = true).assertIsDisplayed()
+        // the same four choices for every RAW format
+        for (tag in listOf("rawImport:log", "rawImport:ei", "rawImport:quality", "rawImport:quick")) rule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("rawImport:quality").performScrollTo().performClick()
+        rule.onNodeWithText("Hög", substring = true).performClick()
+        rule.onNodeWithTag("rawImport:go").performClick()
+        assertEquals(1, imported)
+        // kept for the next import (and the CPU develop of an RGB-cell CRAW)
+        assertEquals(true, McrawFolder.high(ctx))
+        assertEquals(true, McrawFolder.crawSettings(ctx).high)
+    }
+
+    @Test fun aHighQualityDevelopIsAFileOfItsOwnButItsQuickDevelopIsNot() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val src = Uri.parse("content://raw/take.mcraw")
+        val std = se.gendut.klipp.engine.McrawStore.fileFor(ctx, src, "take.mcraw", 800)
+        val hq = se.gendut.klipp.engine.McrawStore.fileFor(ctx, src, "take.mcraw", 800, high = true)
+        assert(std.name != hq.name && hq.name.contains("_hq"))
+        assertEquals(se.gendut.klipp.engine.McrawStore.fileFor(ctx, src, "take.mcraw", 800, draft = true).name,
+            se.gendut.klipp.engine.McrawStore.fileFor(ctx, src, "take.mcraw", 800, draft = true, high = true).name)
     }
 
     @Test fun withoutSourcesTheRawTabSaysWhatToAdd() {

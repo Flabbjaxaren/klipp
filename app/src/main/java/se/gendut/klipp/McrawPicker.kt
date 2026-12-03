@@ -66,6 +66,9 @@ object McrawFolder {
     /** Import a quick half-size develop first (the full one follows in the background). */
     fun quick(c: Context): Boolean = p(c).getBoolean("quick", true)
     fun setQuick(c: Context, on: Boolean) { p(c).edit().putBoolean("quick", on).apply() }
+    /** High quality: the full develop at 1.6 times the bitrate (up to the encoder's top) – cleaner gradients, bigger files. */
+    fun high(c: Context): Boolean = p(c).getBoolean("high", false)
+    fun setHigh(c: Context, on: Boolean) { p(c).edit().putBoolean("high", on).apply() }
     /** The chips: 0 = Auto. */
     val EIS = listOf(0, 400, 800, 1600, 3200)
     fun eiLabel(v: Int) = if (v <= 0) Str.t(R.string.mcraw_auto) else "$v"
@@ -76,6 +79,7 @@ object McrawFolder {
     fun crawSettings(c: Context) = se.gendut.klipp.engine.CrawSettings(
         log = OpenDrt.Input.of(out(c)).takeIf { it in se.gendut.klipp.engine.CrawSettings.LOGS } ?: OpenDrt.Input.DI,
         ei = ei(c),
+        high = high(c),
     )
     /** The logs a develop can go into (every input OpenDRT reads but Rec.709 video). */
     val OUTS get() = OpenDrt.Input.entries.filter { it != OpenDrt.Input.REC709 }

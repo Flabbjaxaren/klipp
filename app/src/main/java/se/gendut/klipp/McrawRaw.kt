@@ -51,7 +51,8 @@ internal fun McrawRawButton(gs: GradeState, clips: List<ColorClip>, current: Col
     // 0 = Auto
     var ei by remember(i) { mutableIntStateOf(if (i.auto) 0 else i.ei) }
     var out by remember(i) { mutableStateOf(i.out) }
-    val changed = (if (ei == 0) !i.auto else ei != i.ei || i.auto) || out != i.out
+    var high by remember(i) { mutableStateOf(i.high) }
+    val changed = (if (ei == 0) !i.auto else ei != i.ei || i.auto) || out != i.out || high != i.high
     val autoWas = stringResource(R.string.mcraw_auto_was, i.ei)
     AlertDialog(
         onDismissRequest = { open = false },
@@ -65,6 +66,10 @@ internal fun McrawRawButton(gs: GradeState, clips: List<ColorClip>, current: Col
                     for (v in McrawFolder.EIS) ToggleChip(if (v == 0 && i.auto) autoWas else McrawFolder.eiLabel(v), ei == v, { ei = v }, Modifier.testTag("raw:ei$v"))
                 }
                 DropField(stringResource(R.string.mcraw_output), McrawFolder.OUTS.map { Opt(it.key, it.label, key = it.key) }, out, "raw:out") { out = it }
+                DropField(stringResource(R.string.craw_develop_quality), listOf(
+                    Opt(false, stringResource(R.string.craw_quality_standard), key = "standard"),
+                    Opt(true, stringResource(R.string.craw_quality_high), key = "high"),
+                ), high, "raw:quality") { high = it }
             }
         },
         confirmButton = {
@@ -73,7 +78,7 @@ internal fun McrawRawButton(gs: GradeState, clips: List<ColorClip>, current: Col
                 val old = current.uri ?: return@PillButton
                 val ids = clips.filter { it.uri == old }.map { it.id }.ifEmpty { listOf(current.id) }
                 val newEi = ei; val newOut = out
-                McrawStore.redevelop(ctx, old, i, newEi, newOut) { uri, summary ->
+                McrawStore.redevelop(ctx, old, i, newEi, newOut, high) { uri, summary ->
                     if (uri == null) { toaster?.show(Str.t(R.string.mcraw_not_developed, i.name, summary.lineSequence().firstOrNull().orEmpty())); return@redevelop }
                     toaster?.show(Str.t(R.string.mcraw_developed, McrawFolder.eiLabel(newEi), OpenDrt.Input.of(newOut).label))
                     // the clips' OpenDRT and film nodes read the develop's new log (no undo step: the relink has none)
