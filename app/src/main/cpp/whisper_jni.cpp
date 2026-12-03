@@ -60,6 +60,9 @@ whisper_alignment_heads_preset heads(const char *s) {
     if (n == "base") return WHISPER_AHEADS_BASE;
     if (n == "small") return WHISPER_AHEADS_SMALL;
     if (n == "medium") return WHISPER_AHEADS_MEDIUM;
+    if (n == "base.en") return WHISPER_AHEADS_BASE_EN;
+    if (n == "small.en") return WHISPER_AHEADS_SMALL_EN;
+    if (n == "large-v3-turbo") return WHISPER_AHEADS_LARGE_V3_TURBO;
     return WHISPER_AHEADS_NONE;
 }
 
@@ -81,8 +84,10 @@ bool has_word(const char *s) {
  * Word times by DTW (one word per segment: max_len 1 with word splitting). whisper's own token times put word edges
  * a median ~0.2 s off; the DTW alignment of the cross-attention is far tighter. whisper.cpp gives each token the
  * time the alignment LEAVES it (the first jump goes to the first token), so a word starts [startMs] before the DTW
- * time of its first token and ends [endMs] after that of its last – offsets measured per model against Swedish speech
- * with known word edges (median error ~40 ms instead of ~180 ms). Neighbours that overlap meet halfway.
+ * time of its first token and ends [endMs] after that of its last – offsets measured per model against speech with
+ * known word edges (KB-Whisper on Swedish: median error ~40 ms instead of ~180 ms; the other models on English: ~60 ms
+ * instead of 150–700 ms, where whisper's own times put the word before a pause a second or more off). Neighbours that
+ * overlap meet halfway.
  * Segments without a DTW time keep whisper's times; punctuation keeps the previous word's end.
  */
 void words_by_dtw(whisper_context *w, std::vector<std::pair<int64_t, int64_t>> &times, int startMs, int endMs) {
@@ -120,7 +125,8 @@ void words_by_dtw(whisper_context *w, std::vector<std::pair<int64_t, int64_t>> &
 
 extern "C" {
 
-// [dtwHeads]: the model's alignment heads ("base", "small", "medium") for word times by DTW, or null. DTW needs flash
+// [dtwHeads]: the model's alignment heads ("base", "small", "medium", "base.en", "small.en", "large-v3-turbo") for word
+// times by DTW, or null. DTW needs flash
 // attention off – only used for word transcripts, where the times decide where text-based edits cut.
 JNIEXPORT jlong JNICALL Java_se_gendut_klipp_engine_Whisper_nativeInit(JNIEnv *env, jclass, jstring path, jstring dtwHeads) {
     whisper_log_set(silent_log, nullptr);
