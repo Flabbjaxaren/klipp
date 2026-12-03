@@ -2496,9 +2496,11 @@ class ProjectController(
 
     /**
      * Speed ramp: the clip is split into short pieces with stepwise changing speed along a smooth curve (the engine has one
-     * fixed speed per clip – this way the ramp works the same in playback, audio and export). One undo step.
+     * fixed speed per clip – this way the ramp works the same in playback, audio and export), kept together as one
+     * compound clip. One undo step.
      */
     fun speedRamp(clipId: Long, ramp: SpeedRamp) = scope.launch {
+        var grouped = false
         editLock.withLock {
             group(Str.t(R.string.projectcontroller_undo_speed_ramp)) {
                 val q0 = snapshot.sequence ?: return@group
@@ -2531,9 +2533,20 @@ class ProjectController(
                 }
                 // (on tracks the captions after the clip go along – see rippleCaptions)
                 if (!state.magnetic) pieces.lastOrNull()?.let { rippleCaptions(it.id, c.start + c.duration) }
+                // the ramp as one compound clip: a tap on a piece selects them all, and the ramp is moved, copied and deleted
+                // as one – its pieces (a dozen and more, a quarter of a second each) were loose clips to keep together by
+                // hand, and one left behind or moved alone broke the ramp. A clip that was in a compound clip keeps that one
+                if (c.group == null && pieces.size > 1) {
+                    engine.tryExec("timeline.select", JSONObject().put("clips", JSONArray().apply { pieces.forEach { put(it.id) } }).put("linked", true))
+                        .onFailure { onMessage(friendly(it.message)) }
+                    engine.tryExec("clip.group", JSONObject()).onFailure { onMessage(friendly(it.message)) }
+                    grouped = true
+                }
             }
         }
         refresh()
+        // (the clip was selected alone: now the ramp is)
+        if (grouped && state.selected == clipId) state.lassoSelect(setOf(clipId))
     }
 
     /** The magnetic model of the engine's timeline as it is now. */
