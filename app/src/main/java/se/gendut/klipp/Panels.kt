@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -397,6 +398,10 @@ internal fun audioTabs(mix: AudioMix, tools: Boolean, effects: Boolean = false, 
     ToolTab(stringResource(R.string.panels_tab_ducking), Ic.VolLine, "audioTab:ducking"),
 )
 
+/** A mixer strip's height: as tall as the room above the dock lets it be, between these. */
+private val MIXER_STRIP_MIN = 216.dp
+private val MIXER_STRIP_MAX = 280.dp
+
 @Composable
 fun AudioPanel(mix: AudioMix, state: EditorState, tools: AudioTools? = null, dockTabs: Boolean = false) {
     val scope = rememberCoroutineScope()
@@ -453,21 +458,25 @@ fun AudioPanel(mix: AudioMix, state: EditorState, tools: AudioTools? = null, doc
         Spacer(Modifier.height(10.dp))
         when (tabs[tab.coerceIn(0, tabs.lastIndex)].tag) {
             "audioTab:mixer" -> {
-                // the strips take the room above the dock, so the values and M/S under the faders show without scrolling
+                // the strips and the line that says what the faders are share the room above the dock, so the values and M/S
+                // under the faders show without scrolling – and the line too: it came after strips that took all of that
+                // room, and lay half hidden behind the dock
                 val above = if (dockTabs) 10.dp else 122.dp
-                val stripHeight = (pageHeight - above - (if (bar > 0.dp) bar + 8.dp else 12.dp)).coerceIn(216.dp, 280.dp)
+                val room = (pageHeight - above - (if (bar > 0.dp) bar + 8.dp else 12.dp)).coerceAtLeast(MIXER_STRIP_MIN + 56.dp)
                 // a strip per audio track and the mix; more than three tracks: their strips scroll sideways, the mix stays
                 val strips = (if (tracks.isEmpty()) DEFAULT_AUDIO_TRACKS else tracks.size).coerceAtMost(AudioMix.MASTER)
-                Row(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(stripHeight), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (strips <= DEFAULT_AUDIO_TRACKS) for (i in 0 until strips) {
-                        ChannelStrip("A${i + 1}", i, mix, scope, Modifier.weight(1f).fillMaxHeight(), auto = tracks.getOrNull(i)?.volKf?.size ?: 0)
-                    } else Row(Modifier.weight(3f).fillMaxHeight().horizontalScroll(rememberScrollState()).testTag("mixer:strips"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (i in 0 until strips) ChannelStrip("A${i + 1}", i, mix, scope, Modifier.width(76.dp).fillMaxHeight(), auto = tracks.getOrNull(i)?.volKf?.size ?: 0)
+                Column(Modifier.fillMaxWidth().heightIn(max = room).testTag("mixer:room")) {
+                    Row(Modifier.padding(horizontal = 12.dp).fillMaxWidth().weight(1f, fill = false).heightIn(min = MIXER_STRIP_MIN, max = MIXER_STRIP_MAX), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (strips <= DEFAULT_AUDIO_TRACKS) for (i in 0 until strips) {
+                            ChannelStrip("A${i + 1}", i, mix, scope, Modifier.weight(1f).height(MIXER_STRIP_MAX), auto = tracks.getOrNull(i)?.volKf?.size ?: 0)
+                        } else Row(Modifier.weight(3f).height(MIXER_STRIP_MAX).horizontalScroll(rememberScrollState()).testTag("mixer:strips"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (i in 0 until strips) ChannelStrip("A${i + 1}", i, mix, scope, Modifier.width(76.dp).fillMaxHeight(), auto = tracks.getOrNull(i)?.volKf?.size ?: 0)
+                        }
+                        ChannelStrip("Mix", AudioMix.MASTER, mix, scope, Modifier.weight(1f).height(MIXER_STRIP_MAX))
                     }
-                    ChannelStrip("Mix", AudioMix.MASTER, mix, scope, Modifier.weight(1f).fillMaxHeight())
+                    // what each fader is: the tracks' volume and the whole mix; the clip's own volume is on the clip
+                    Text(stringResource(R.string.panels_faders_scope), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("mixer:scope"))
                 }
-                // what each fader is: the tracks' volume and the whole mix; the clip's own volume is on the clip
-                Text(stringResource(R.string.panels_faders_scope), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("mixer:scope"))
                 if (tracks.any { it.volKf.isNotEmpty() }) Text(stringResource(R.string.panels_auto_meaning), color = K.OnSurfaceVar, fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("mixer:auto"))
                 // volume is drawn on each clip in the timeline now (double-tap an audio track); a track that still has
