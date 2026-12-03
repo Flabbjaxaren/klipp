@@ -435,7 +435,9 @@ class EditorState(initial: List<Clip> = initialClips()) {
     /** Remove the marker at this time, and all of them (set when the engine is attached). */
     var onRemoveMarker: ((Float) -> Unit)? by mutableStateOf(null)
     var onClearMarkers: (() -> Unit)? by mutableStateOf(null)
-    var onSpeed: ((Long, Int) -> Unit)? by mutableStateOf(null)
+    var onSpeed: ((Long, Double) -> Unit)? by mutableStateOf(null)
+    /** The clip to a given length (seconds) by its speed – see [fitLength]. */
+    var onFitLength: ((Long, Double) -> Unit)? by mutableStateOf(null)
     /** Speed ramp on a clip (set when the engine is attached). */
     var onSpeedRamp: ((Long, se.gendut.klipp.engine.SpeedRamp) -> Unit)? by mutableStateOf(null)
     var onBeatMarkers: ((Long) -> Unit)? by mutableStateOf(null)
@@ -1276,14 +1278,29 @@ class EditorState(initial: List<Clip> = initialClips()) {
         commit(clips.map { if (it.id in set) it.copy(enabled = !it.enabled) else it })
     }
 
-    /** Speed in percent. With engine: clip.speedDuration (ripple); otherwise local. */
-    fun setSpeed(id: Long, percent: Int) {
+    fun setSpeed(id: Long, percent: Int) = setSpeed(id, percent.toDouble())
+
+    /** Speed in percent (a step of the dock's, or any typed value). With engine: clip.speedDuration (ripple); otherwise local. */
+    fun setSpeed(id: Long, percent: Double) {
         onSpeed?.let { it(id, percent); return }
         val c = clips.firstOrNull { it.id == id } ?: return
-        val f = percent / 100f
+        val f = (percent / 100.0).toFloat()
         val newLen = c.length * c.speed / f
         val delta = newLen - c.length
         trimCommit(c.copy(length = newLen, speed = f), delta)
+    }
+
+    /**
+     * Fit to a length: the speed that makes the clip [seconds] long (whole frames) – what follows it moves with its
+     * end, as with any speed. Refused (a notice) when that speed is outside what the app sets ([SpeedFit]).
+     */
+    fun fitLength(id: Long, seconds: Double) {
+        onFitLength?.let { it(id, seconds); return }
+        val c = clips.firstOrNull { it.id == id } ?: return
+        val want = (Math.round(seconds * projectFps) / projectFps).coerceAtLeast(1.0 / projectFps)
+        val p = SpeedFit.percentFor(c.length.toDouble(), c.speed.toDouble(), want)
+        if (p == null || !SpeedFit.allowed(p)) { onNotice?.invoke(Str.t(R.string.speed_range, SpeedFit.MIN.toInt(), SpeedFit.MAX.toInt())); return }
+        setSpeed(id, p)
     }
 
     fun requestRemove(id: Long, ripple: Boolean) {

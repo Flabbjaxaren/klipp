@@ -2529,7 +2529,7 @@ class ProjectController(
                     val ids = JSONArray().put(p.id)
                     // linked audio (same link group, same start) gets the same speed
                     p.link?.let { l -> all.filter { it.id != p.id && it.link == l && kotlin.math.abs(it.start - p.start) < 1e-3 }.forEach { ids.put(it.id) } }
-                    engine.tryExec("clip.speedDuration", JSONObject().put("clips", ids).put("speed", speed).put("ripple", true)).onFailure { onMessage(friendly(it.message)) }
+                    engine.tryExec("clip.speedDuration", JSONObject().put("clips", ids).put("speed", speed).put("reverse", p.reverse).put("ripple", true)).onFailure { onMessage(friendly(it.message)) }
                 }
                 // (on tracks the captions after the clip go along – see rippleCaptions)
                 if (!state.magnetic) pieces.lastOrNull()?.let { rippleCaptions(it.id, c.start + c.duration) }
@@ -2567,8 +2567,30 @@ class ProjectController(
         if (err != null) { se.gendut.klipp.CrashReport.note("magnetic follow failed: $err"); onMessage(friendly(err)) }
     }
 
-    fun setSpeed(clipId: Long, percent: Int) = scope.launch { editLock.withLock {
+    fun setSpeed(clipId: Long, percent: Double) = speedEdit(clipId) { percent }
+
+    /**
+     * Fit to a length: the speed at which the clip is [seconds] long, to the frame – from the engine's own length and
+     * speed (the screen's are rounded: the clip would end a hair off the frame, and what follows it with it). Outside
+     * the speeds the app sets, nothing is changed and the user is told.
+     */
+    fun fitLength(clipId: Long, seconds: Double) = speedEdit(clipId) { c ->
+        val fps = snapshot.fps.takeIf { it > 0.0 } ?: 25.0
+        val want = (Math.round(seconds * fps) / fps).coerceAtLeast(1.0 / fps)
+        val p = c?.let { se.gendut.klipp.SpeedFit.percentFor(it.duration, abs(it.speed), want) }
+        if (p == null || !se.gendut.klipp.SpeedFit.allowed(p)) {
+            onMessage(Str.t(R.string.speed_range, se.gendut.klipp.SpeedFit.MIN.toInt(), se.gendut.klipp.SpeedFit.MAX.toInt()))
+            null
+        } else p
+    }
+
+    /** A speed for the clip (percent, from [percentOf] – asked inside the edit, of the clip as it is then; null = none). */
+    private fun speedEdit(clipId: Long, percentOf: (ClipSnap?) -> Double?) = scope.launch { editLock.withLock {
         val c = clipSnap(clipId)
+        val percent = percentOf(c) ?: return@withLock
+        // (a clip played in reverse stays reversed: the engine's command sets both, and left out, reverse is off – a
+        // reversed clip given another speed played forward again)
+        val reverse = c?.reverse ?: false
         if (c != null && state.magnetic) {
             // magnetic: the clip and its linked sound get the speed; what follows on the storyline moves on (or back) with
             // what hangs on it, as a trim of the clip's end by the change in length would move it
@@ -2577,7 +2599,7 @@ class ProjectController(
             val ids = JSONArray().put(clipId)
             if (pre.leadOf(clipId) == clipId) c.link?.let { l -> all.filter { it.id != clipId && it.link == l && abs(it.start - c.start) < 1e-3 }.forEach { ids.put(it.id) } }
             group(Str.t(R.string.projectcontroller_undo_speed)) {
-                engine.tryExec("clip.speedDuration", JSONObject().put("clips", ids).put("speed", percent).put("ripple", true))
+                engine.tryExec("clip.speedDuration", JSONObject().put("clips", ids).put("speed", percent).put("reverse", reverse).put("ripple", true))
                     .onFailure { onMessage(friendly(it.message)) }
                 val now = engine.snapshot().sequence?.let { q -> q.video + q.audio }?.flatMap { it.clips }?.firstOrNull { it.id == clipId }
                 if (now != null && pre.leadOf(clipId) == clipId) followStoryline(pre.trim(clipId, false, (now.duration - c.duration).toFloat()), pre.primary)
@@ -2587,7 +2609,7 @@ class ProjectController(
         }
         // (on tracks the captions after the clip go along – see rippleCaptions)
         group(Str.t(R.string.projectcontroller_undo_speed), on = c != null && !state.magnetic) {
-            engine.tryExec("clip.speedDuration", JSONObject().put("clips", JSONArray().put(clipId)).put("speed", percent).put("ripple", true))
+            engine.tryExec("clip.speedDuration", JSONObject().put("clips", JSONArray().put(clipId)).put("speed", percent).put("reverse", reverse).put("ripple", true))
                 .onFailure { onMessage(friendly(it.message)) }
             if (c != null && !state.magnetic) rippleCaptions(clipId, c.start + c.duration)
         }

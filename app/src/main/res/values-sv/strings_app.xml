@@ -116,6 +116,12 @@
     <string name="app_volume_lines">Volymlinjer</string>
     <string name="app_back">Tillbaka</string>
     <string name="app_ramp">Ramp</string>
+    <string name="speed_custom">Egen…</string>
+    <string name="speed_percent">Hastighet (%)</string>
+    <string name="speed_length">Eller klippets nya längd</string>
+    <string name="speed_result">%1$s %% · %2$s långt</string>
+    <string name="speed_range">Hastigheten kan vara %1$d–%2$d %%</string>
+    <string name="speed_hint">Skriv en hastighet, eller en längd som tidkod (412 = 4 s 12 rutor, +12 = 12 rutor längre)</string>
     <string name="app_conform">Slow-mo %1$s→%2$s</string>
     <string name="app_split_handle">Avdelare mellan bilden och tidslinjen</string>
     <string name="app_freeze">Frys</string>

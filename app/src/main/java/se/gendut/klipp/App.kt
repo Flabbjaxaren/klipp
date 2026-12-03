@@ -813,6 +813,7 @@ private fun KlippAppContent(
         state.onRemoveMarker = { controller.removeMarker(it); toaster.show(Str.t(R.string.app_marker_removed)) }
         state.onClearMarkers = { controller.clearMarkers(); toaster.show(Str.t(R.string.app_markers_removed)) }
         state.onSpeed = { id, p -> CrashReport.note("speed $p % on clip $id"); controller.setSpeed(id, p) }
+        state.onFitLength = { id, s -> CrashReport.note("length $s s by speed on clip $id"); controller.fitLength(id, s) }
         state.onBeatMarkers = { controller.addBeatMarkers(it) }
         state.onReframe = { id -> AutoReframe.start(context, controller, id) { m -> toaster.show(m) } }
         state.onFollowPerson = { id -> state.inspecting = false; addSheet = null; followPersonFor = id }

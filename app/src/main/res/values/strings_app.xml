@@ -116,6 +116,12 @@
     <string name="app_volume_lines">Volume lines</string>
     <string name="app_back">Back</string>
     <string name="app_ramp">Ramp</string>
+    <string name="speed_custom">Custom…</string>
+    <string name="speed_percent">Speed (%)</string>
+    <string name="speed_length">Or the clip\'s new length</string>
+    <string name="speed_result">%1$s %% · %2$s long</string>
+    <string name="speed_range">The speed can be %1$d–%2$d %%</string>
+    <string name="speed_hint">Type a speed, or a length as timecode (412 = 4 s 12 frames, +12 = 12 frames longer)</string>
     <string name="app_conform">Slow-mo %1$s→%2$s</string>
     <string name="app_split_handle">Divider between the picture and the timeline</string>
     <string name="app_freeze">Freeze</string>
