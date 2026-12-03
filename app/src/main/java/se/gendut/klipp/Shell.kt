@@ -566,7 +566,10 @@ internal fun EditPage(
                 // (the selected clips' stretch: the chip can render just that)
                 if (!state.simple) {
                     val sel = (state.multi + listOfNotNull(state.selected)).let { ids -> state.clips.filter { it.id in ids } }
-                    RenderChip(Modifier.align(Alignment.TopEnd).padding(top = 34.dp, end = 10.dp),
+                    // (in the ruler's row, at its right end: under the ruler it floated over the top track – a caption's or a
+                    // title's edge there could not be taken hold of without scrolling it out from under the chip; the ruler
+                    // has nothing of its own to take hold of, and the time under the chip is reached by scrolling)
+                    RenderChip(Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 6.dp),
                         selection = if (sel.isEmpty()) null else sel.minOf { it.start }.toDouble()..sel.maxOf { it.end }.toDouble())
                 }
                 // (in simple mode too: the strip's marks on the edit points select a transition or an edit point)

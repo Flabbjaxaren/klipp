@@ -1569,17 +1569,18 @@ internal fun RenderChip(modifier: Modifier, selection: ClosedFloatingPointRange<
     AnimatedVisibility(p != null || todo || preparing, modifier = modifier, enter = fadeIn() + scaleIn(initialScale = 0.8f), exit = fadeOut() + scaleOut(targetScale = 0.8f)) {
         val actionable = p != null || todo || rc.renderAll
         Row(
-            Modifier.height(30.dp).clip(RoundedCornerShape(15.dp)).background(K.SurfaceHighest)
+            // (as high as the ruler's row lets it be: it lies in that row, see Shell)
+            Modifier.height(24.dp).clip(RoundedCornerShape(12.dp)).background(K.SurfaceHighest)
                 .then(if (!actionable) Modifier else Modifier.clickable {
                     haptics.confirm()
                     if (p != null || rc.renderAll) { rc.renderAll = false; rc.renderRange = null; rc.halted = true }
                     else { rc.halted = false; rc.renderRange = if (selTodo) selection else null; rc.renderAll = true }
                 })
-                .padding(horizontal = 10.dp).testTag("renderChip"),
+                .padding(horizontal = 9.dp).testTag("renderChip"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Ic.Bolt, null, tint = if (p != null) K.Primary else K.OnSurface, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
+            Icon(Ic.Bolt, null, tint = if (p != null) K.Primary else K.OnSurface, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(3.dp))
             Text(
                 when {
                     rc.waitingForDevelop -> stringResource(R.string.mcraw_waiting_develops)
@@ -1590,7 +1591,7 @@ internal fun RenderChip(modifier: Modifier, selection: ClosedFloatingPointRange<
                     todo -> stringResource(R.string.app_render)
                     else -> pluralStringResource(R.plurals.app_preparing, prep.size, prep.size, prepPct)
                 },
-                color = K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                color = K.OnSurface, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
             )
         }
     }
