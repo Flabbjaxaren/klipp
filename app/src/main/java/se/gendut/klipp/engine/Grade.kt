@@ -816,8 +816,13 @@ data class ClipGrade(
     /**
      * The whole chain on a bitmap (preview and scopes). With [keyOf] = a node id, that node's key is shown
      * in grayscale instead (a highlight view): white = the node applies, black = it doesn't.
+     *
+     * [filmRef]: the short side of the clip's original, when [src] is a smaller picture of it (a card, a scope, a
+     * still) – a film's sizes in pixels are the export's ([FilmFx.Frame]), and taken in a small picture's own pixels
+     * the sharpening's halo came out as many times wider as the picture is smaller, and the grain weaker. 0 = [src] is
+     * the picture itself.
      */
-    fun applyTo(src: android.graphics.Bitmap, keyOf: Int? = null): android.graphics.Bitmap {
+    fun applyTo(src: android.graphics.Bitmap, keyOf: Int? = null, filmRef: Int = 0): android.graphics.Bitmap {
         val w = src.width; val h = src.height
         val px = IntArray(w * h)
         src.getPixels(px, 0, w, 0, 0, w, h)
@@ -858,7 +863,7 @@ data class ClipGrade(
                 // (blended with the node's output by the node's mix × key, as the GPU's last film pass does)
                 p.film?.let { f ->
                     val before = img
-                    val filmed = FilmFx.applyEncoded(FilmFx.setup(f), img, w, h, 0L)
+                    val filmed = FilmFx.applyEncoded(FilmFx.setup(f), img, w, h, 0L, filmRef)
                     img = if (p.mix >= 0.9999f && keys == null) filmed
                         else FloatArray(filmed.size) { i -> before[i] + (filmed[i] - before[i]) * p.mix * (keys?.get(i / 3) ?: 1f) }
                 }

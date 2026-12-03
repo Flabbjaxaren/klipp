@@ -857,7 +857,9 @@ internal fun rememberLutPreview(state: EditorState, gs: GradeState, current: Col
         }
     }
     val lutBase = gs.of(current.id).let { g -> g.copy(nodes = g.nodes.map { if (it.id == nodeId) it.copy(lut = null, lutMix = 1f) else it }) }
-    return remember(lutFrame, lutBase, nodeId) {
+    // (a film elsewhere in the chain: its sizes are the clip's own, not the small frame's – see ClipGrade.applyTo)
+    val filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(current.uri)
+    return remember(lutFrame, lutBase, nodeId, filmRef) {
         val frame = lutFrame ?: return@remember null
         val sec = current.srcAt(state.playhead)
         val gate = kotlinx.coroutines.sync.Semaphore(2)
@@ -865,7 +867,7 @@ internal fun rememberLutPreview(state: EditorState, gs: GradeState, current: Col
             gate.withPermit {
                 withContext(Dispatchers.Default) {
                     val g = lutBase.copy(nodes = lutBase.nodes.map { if (it.id == nodeId) it.copy(lut = lut, lutMix = 1f) else it })
-                    runCatching { g.at(sec).applyTo(frame).asImageBitmap() }.getOrNull()
+                    runCatching { g.at(sec).applyTo(frame, filmRef = filmRef).asImageBitmap() }.getOrNull()
                 }
             }
         }
@@ -878,6 +880,10 @@ internal fun rememberLutPreview(state: EditorState, gs: GradeState, current: Col
  * [nodeId]; [detail] the brightest third of a bigger frame (640 px), where the format's halation and the diffusion
  * filters show. A film is baked first (about 36,000 points through spektrafilm's chain), two at a time, kept in
  * [FilmPreviewCache] while the frame and the rest of the grade stay the same.
+ *
+ * The cards are small pictures of the clip, so the film's sizes are the clip's own (its original's short side, as
+ * the preview and the export have them): in the cards' own pixels the sharpening's halo was ten to twenty times too
+ * wide and the grain a good third too weak – a format, filter or grain card did not show what choosing it gives.
  */
 @Composable
 internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: ColorClip, nodeId: Int, active: Boolean): Pair<FilmPreview?, FilmPreview?> {
@@ -909,11 +915,12 @@ internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: C
         }
     }
     val base = gs.of(current.id).let { g -> g.copy(nodes = g.nodes.map { if (it.id == nodeId) it.copy(film = null) else it }) }
-    return remember(frames, base, nodeId) {
+    val filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(current.uri)
+    return remember(frames, base, nodeId, filmRef) {
         val (small, bigRect) = frames ?: return@remember null to null
         val (big, rect) = bigRect
         val sec = current.srcAt(state.playhead)
-        val where = "${current.uri}|$tick"
+        val where = "${current.uri}|$tick|$filmRef"
         val gate = kotlinx.coroutines.sync.Semaphore(2)
         fun make(frame: Bitmap, crop: android.graphics.Rect?): FilmPreview = { film ->
             val key = FilmPreviewCache.Key(where, base, nodeId, film, crop != null)
@@ -922,7 +929,7 @@ internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: C
                     val g = base.copy(nodes = base.nodes.map { if (it.id == nodeId) it.copy(film = film) else it })
                     // (the browser goes through every film: its setups aren't kept, see FilmFx.noCache)
                     se.gendut.klipp.engine.FilmFx.noCache.set(true)
-                    val out = try { runCatching { g.at(sec).applyTo(frame) }.getOrNull() } finally { se.gendut.klipp.engine.FilmFx.noCache.set(false) }
+                    val out = try { runCatching { g.at(sec).applyTo(frame, filmRef = filmRef) }.getOrNull() } finally { se.gendut.klipp.engine.FilmFx.noCache.set(false) }
                     out?.let { o ->
                         if (crop == null) o.asImageBitmap() else {
                             val r = android.graphics.Rect(crop.left * o.width / frame.width, crop.top * o.height / frame.height, crop.right * o.width / frame.width, crop.bottom * o.height / frame.height)
@@ -1767,7 +1774,7 @@ private fun Scopes(c: ColorClip, state: EditorState, gs: GradeState, kind: Int, 
         val frame = Frames.gradeFrame(ctx, uri, sec, exact = false) ?: return@produceState
         value = withContext(Dispatchers.Default) {
             val small = Bitmap.createScaledBitmap(frame.asAndroidBitmap(), 256, (256f * frame.height / frame.width).roundToInt().coerceAtLeast(1), true)
-            val graded = grade?.at(sec)?.applyTo(small) ?: small
+            val graded = grade?.at(sec)?.applyTo(small, filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(uri)) ?: small
             ScopeMath.render(look.applyTo(graded), kind).asImageBitmap()
         }
         live = false
@@ -1787,7 +1794,7 @@ private fun Scopes(c: ColorClip, state: EditorState, gs: GradeState, kind: Int, 
                 val frame = uri?.let { Frames.load(ctx, it, s2, exact = false) }
                 if (frame != null) playingImg = withContext(Dispatchers.Default) {
                     val small = Bitmap.createScaledBitmap(frame.asAndroidBitmap(), 256, (256f * frame.height / frame.width).roundToInt().coerceAtLeast(1), true)
-                    ScopeMath.render(look.applyTo(grade?.at(s2)?.applyTo(small) ?: small), kind).asImageBitmap()
+                    ScopeMath.render(look.applyTo(grade?.at(s2)?.applyTo(small, filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(uri)) ?: small), kind).asImageBitmap()
                 }
                 live = false
             }
@@ -1890,7 +1897,7 @@ suspend fun grabStill(ctx: android.content.Context, c: ColorClip, playhead: Floa
         val b = frame.asAndroidBitmap()
         val w = min(960, b.width)
         val small = Bitmap.createScaledBitmap(b, w, (w.toFloat() * b.height / b.width).roundToInt().coerceAtLeast(1), true)
-        look.applyTo(g.at(sec).applyTo(small))
+        look.applyTo(g.at(sec).applyTo(small, filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(uri)))
     }
 }
 

@@ -397,7 +397,7 @@ fun LivePreview(
                         val b = r.src.asAndroidBitmap().let { if (r.scrub) scrubSized(it) else it }
                         se.gendut.klipp.engine.GpuGrade.apply(b, r.g, r.look, r.keyNode, filmColorOnly = true, filmRef = filmRef)?.asImageBitmap() ?: run {
                             var small = android.graphics.Bitmap.createScaledBitmap(b, 480, (480f * b.height / b.width).roundToInt().coerceAtLeast(1), true)
-                            if (r.g != null) small = r.g.applyTo(small, r.keyNode)
+                            if (r.g != null) small = r.g.applyTo(small, r.keyNode, filmRef)
                             r.look.applyTo(small).asImageBitmap()
                         }
                     } }
