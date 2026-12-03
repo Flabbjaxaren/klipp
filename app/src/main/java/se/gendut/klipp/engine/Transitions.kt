@@ -570,6 +570,15 @@ object TransitionLooks {
         if (kotlin.math.abs(c - 1f) < 0.02f) blur.remove(k) else blur[k] = c
     }
 
+    /**
+     * Clip [old] was cut and [fresh] are the pieces after the cut: the transition out of the clip now starts from its
+     * last piece, and keeps its amount (the amounts are kept per pair of clips – the piece's new id had none).
+     */
+    fun handOn(old: Long, fresh: List<Long>) {
+        val out = blur.filterKeys { it.startsWith("$old>") }
+        for ((k, v) in out) k.substringAfter('>').toLongOrNull()?.let { to -> for (f in fresh) blur[RenderCache.pairKey(f, to)] = v }
+    }
+
     fun toJson() = org.json.JSONObject().apply { for ((k, v) in blur) put(k, v.toDouble()) }
 
     fun load(o: org.json.JSONObject?) {

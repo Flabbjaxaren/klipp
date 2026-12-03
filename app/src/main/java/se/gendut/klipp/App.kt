@@ -753,6 +753,8 @@ private fun KlippAppContent(
         // the pieces get the clip's grade as part of the split (undone with it) – no separate color step
         controller.onSplit = { old, fresh ->
             gs.grades[old]?.let { g -> gs.setAll(fresh.associateWith { g }, record = false) }
+            gs.handOn(old, fresh)
+            se.gendut.klipp.engine.TransitionLooks.handOn(old, fresh)
             // the pieces of a disconnected clip stay disconnected (part of the cut, no step of its own)
             if (old in state.magSide.disconnected) state.magSide = state.magSide.copy(disconnected = state.magSide.disconnected + fresh)
         }

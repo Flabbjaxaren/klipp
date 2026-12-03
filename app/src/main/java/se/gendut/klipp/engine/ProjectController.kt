@@ -1529,10 +1529,15 @@ class ProjectController(
         // new clips from a new edit (not undo/redo): the engine can reuse ids after an undo – a
         // leftover grade on such an id must not follow the new clip (the split's inheritance is set afterwards)
         val fresh = newClips(snapshot, snap, edited = revision > 0 || snap.media.any { it.id in crawSources }, restoring = restoring)
+        // the pieces the edit cut off clips that were there (an insert or an overwrite in the middle of a clip, a removed
+        // stretch): they keep what the clip had beside the engine – see SplitTails
+        val tails = SplitTails.of(snapshot.sequence?.let { it.video + it.audio }.orEmpty(), snap.sequence?.let { it.video + it.audio }.orEmpty(), fresh)
         snapshot = snap
         if (fresh.isNotEmpty()) onNewClips(fresh)
-        // (the project fills the frame: the new clips' scale is set once this snapshot is in place – at the end, below)
-        val toFill = if (ProjectFit.fill) fresh else emptyList()
+        for ((old, pieces) in tails.entries.groupBy({ it.value }, { it.key })) onSplit(old, pieces)
+        // (the project fills the frame: the new clips' scale is set once this snapshot is in place – at the end, below;
+        // a piece of a clip is no new clip: it has the scale its clip had, also where that was set back to fit by hand)
+        val toFill = if (ProjectFit.fill) fresh.filter { it !in tails } else emptyList()
         se.gendut.klipp.projectFps = snap.fps.takeIf { it.isFinite() && it >= 1.0 } ?: 25.0
         // (no sequence yet, e.g. a new project: not the previous project's line)
         state.subtitle = snap.sequence?.let { q -> "${q.width}×${q.height} · ${"%.2f".format(snap.fps).trimEnd('0').trimEnd('.', ',')}p · ${Str.p(R.plurals.projectcontroller_media_count, snap.media.size, snap.media.size)}" }

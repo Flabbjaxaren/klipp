@@ -65,4 +65,16 @@ class ProjectSideTest {
         TransitionLooks.setBlur(1, 2, 0.5f)
         assertEquals(0.5f, ProjectSide.live().blurOf(1, 2), 0f)
     }
+
+    /** A clip cut by an edit: the transition out of it starts from its last piece now, and keeps its blur. */
+    @Test fun theTransitionOutOfACutClipKeepsItsAmount() {
+        TransitionLooks.setBlur(1, 2, 2.5f)
+        TransitionLooks.setBlur(5, 1, 0.4f)
+        TransitionLooks.handOn(1, listOf(8L, 9L))
+        assertEquals(2.5f, TransitionLooks.blurOf(9, 2), 0f)
+        assertEquals(2.5f, TransitionLooks.blurOf(8, 2), 0f)
+        // the transition into the clip stays with its first piece (the clip's own id)
+        assertEquals(0.4f, TransitionLooks.blurOf(5, 1), 0f)
+        assertEquals(1f, TransitionLooks.blurOf(5, 9), 0f)
+    }
 }

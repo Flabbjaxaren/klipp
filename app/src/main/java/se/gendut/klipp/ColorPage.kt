@@ -312,6 +312,17 @@ class GradeState {
         if (t == liveToken) live = null
     }
 
+    /**
+     * The pieces cut off a title keep what it follows and its pin, as a clip's pieces keep its grade (part of the cut:
+     * no step of their own).
+     */
+    fun handOn(old: Long, fresh: List<Long>) {
+        val f = follows[old]; val p = pins[old]
+        if (f == null && p == null) return
+        for (id in fresh) { f?.let { follows[id] = it }; p?.let { pins[id] = it } }
+        revision++
+    }
+
     fun setFollow(title: Long, f: se.gendut.klipp.engine.Follow?) {
         val before = follows[title]
         putFollow(title, f)
