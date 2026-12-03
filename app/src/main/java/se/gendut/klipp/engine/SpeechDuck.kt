@@ -58,4 +58,13 @@ object SpeechDuck {
     /** Words that are speech: spoken while some clip on another track than the music plays (not the music's own lyrics). */
     fun speechOnly(words: List<Pair<Double, Double>>, others: List<Pair<Double, Double>>): List<Pair<Double, Double>> =
         words.filter { (a, b) -> others.any { (s, e) -> min(b, e) - max(a, s) > 0.02 } }
+
+    /**
+     * Voices that have no words to go by: a clip of a file the app knows is speech ([voice]: a text read aloud, a
+     * recorded voice-over) whose file has no transcript ([transcribed]) counts as spoken from its start to its end.
+     * Without this the music came back up under a narration made in the app, as only the transcribed clips' words lowered
+     * it. [clips]: (media item, start, end) on the tracks beside the music.
+     */
+    fun voices(clips: List<Triple<Long, Double, Double>>, transcribed: Set<Long>, voice: (Long) -> Boolean): List<Pair<Double, Double>> =
+        clips.filter { (item, a, b) -> b > a && item !in transcribed && voice(item) }.map { it.second to it.third }
 }

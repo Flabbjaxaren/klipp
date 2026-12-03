@@ -2650,12 +2650,16 @@ class ProjectController(
             return@withLock Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_speech)))
         // with a transcript: lowered under the words (SpeechDuck), not under every sound on the other tracks
         val others = q.audio.withIndex().filter { (i, _) -> i != track }.flatMap { (_, t) -> t.clips.filter { it.enabled }.map { it.start to it.start + it.duration } }
-        val words = engine.tryExec("transcript.inspect").getOrNull()?.optJSONArray("words")?.let { a ->
-            (0 until a.length()).map { k -> a.getJSONObject(k).let { it.optLong("start") / TICKS_PER_SECOND.toDouble() to it.optLong("end") / TICKS_PER_SECOND.toDouble() } }
-        }.orEmpty()
+        val heard = engine.tryExec("transcript.inspect").getOrNull()?.optJSONArray("words")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty()
+        val words = heard.map { it.optLong("start") / TICKS_PER_SECOND.toDouble() to it.optLong("end") / TICKS_PER_SECOND.toDouble() }
         val spoken = SpeechDuck.speechOnly(words, others)
         if (spoken.size >= 3) {
-            val regions = SpeechDuck.regions(spoken)
+            // and the voices made in the app that have no transcript: a text read aloud, a recorded voice-over
+            val voices = SpeechDuck.voices(
+                q.audio.withIndex().filter { (i, _) -> i != track }.flatMap { (_, t) -> t.clips.filter { it.enabled }.map { Triple(it.item, it.start, it.start + it.duration) } },
+                heard.mapTo(HashSet()) { it.optLong("item") },
+            ) { item -> uris[item]?.path?.let { p -> p.contains("/files/speech/") || p.contains("/files/voiceover/") } == true }
+            val regions = SpeechDuck.regions(spoken + voices)
             var n = 0
             group(Str.t(R.string.projectcontroller_undo_duck_music)) {
                 for (c in q.audio[track].clips.filter { it.enabled }) {
