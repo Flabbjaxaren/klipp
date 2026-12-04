@@ -184,6 +184,7 @@ interface EditBackend {
     /** Delete the (empty) track at row [row]. One undo step. */
     fun deleteTrack(row: Int) {}
     /** Disable/enable the clips (each one toggled separately, linked audio follows), one undo. */
+    /** Switch these clips on/off – exactly these (their linked partners are already among them), each flipped, one undo. */
     fun toggleEnabled(ids: List<Long>) {}
     /** Color label on the clips (null = none), one undo. */
     fun setLabel(ids: List<Long>, label: ClipLabel?) {}
@@ -1397,7 +1398,10 @@ class EditorState(initial: List<Clip> = initialClips()) {
     }
 
     fun toggleEnabled(ids: Collection<Long>) {
-        val cs = clips.filter { it.id in ids }
+        // the linked partners go along (linked selection on) – but none on a locked track: the engine expanded the targets
+        // to their partners itself and flipped those too, so a locked dialogue track went silent with no word
+        val targets = clips.filter { it.id in ids }
+        val cs = (targets + targets.flatMap { partnersOf(it) }).distinctBy { it.id }
         val ok = cs.filter { !locked(it.track) }
         if (ok.size < cs.size) onNotice?.invoke(Str.t(R.string.model_locked_left))
         if (ok.isEmpty()) return

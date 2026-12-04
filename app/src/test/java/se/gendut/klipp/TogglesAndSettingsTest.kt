@@ -125,6 +125,37 @@ class TogglesAndSettingsTest {
         for (n in listOf("Iris", "Violet", "Caribbean", "Lavender", "Forest", "Rose", "Mango", null)) assertEquals(n, null, ClipLabel.of(n))
     }
 
+    /** On/off sends exactly the clips to flip: the linked partners along – but not one on a locked track. */
+    @Test fun onOffTakesTheLinkedSoundButNotALockedOne() {
+        val sent = mutableListOf<List<Long>>()
+        val st = EditorState(listOf(
+            Clip(1, "shot", ClipKind.VIDEO, 2, 0f, 4f, 0f, 10f, 0, link = 50),
+            Clip(2, "shot", ClipKind.AUDIO, 3, 0f, 4f, 0f, 10f, 0, link = 50),
+        )).apply {
+            backend = object : EditBackend {
+                override fun move(clip: Clip, start: Float, track: Int, insert: Boolean) {}
+                override fun trim(old: Clip, updated: Clip, ripple: Boolean) {}
+                override fun split(id: Long, at: Float) {}
+                override fun remove(id: Long, ripple: Boolean) {}
+                override fun undo() {}
+                override fun redo() {}
+                override fun toggleEnabled(ids: List<Long>) { sent += ids.sorted() }
+            }
+        }
+        val v = st.clips.first { it.id == 1L }
+        val a = st.clips.first { it.id == 2L }
+        st.toggleEnabled(listOf(v.id))
+        assertEquals(listOf(v.id, a.id).sorted(), sent.last())
+        // the sound's track locked: the picture alone, with a word
+        var notice: String? = null
+        st.onNotice = { notice = it }
+        // (as the engine reports a lock: the track's state)
+        st.trackStates = st.trackStates.mapIndexed { i, t -> if (i == a.track) t.copy(locked = true) else t }
+        st.toggleEnabled(listOf(v.id))
+        assertEquals(listOf(v.id), sent.last())
+        assertTrue(notice != null)
+    }
+
     @Test fun lockedClipsStayOn() {
         val st = EditorState()
         val c = st.clips.first()

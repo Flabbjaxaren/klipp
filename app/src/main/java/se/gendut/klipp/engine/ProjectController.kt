@@ -1364,7 +1364,15 @@ class ProjectController(
 
     override fun toggleEnabled(ids: List<Long>) {
         if (ids.isEmpty()) return
-        run("clip.enable", JSONObject().put("clips", JSONArray().apply { ids.forEach { put(it) } }))
+        // exactly these: named as targets the engine adds their linked partners (a locked one too); its own selection,
+        // set without the links, is taken as it is
+        scope.launch { editLock.withLock {
+            group(Str.t(R.string.projectcontroller_undo_enable)) {
+                engine.tryExec("timeline.select", JSONObject().put("clips", JSONArray().apply { ids.forEach { put(it) } }).put("linked", false))
+                engine.tryExec("clip.enable", JSONObject()).onFailure { onMessage(friendly(it.message)) }
+            }
+            refresh()
+        } }
     }
 
     override fun setLabel(ids: List<Long>, label: se.gendut.klipp.ClipLabel?) {

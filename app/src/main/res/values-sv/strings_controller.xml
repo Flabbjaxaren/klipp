@@ -157,6 +157,7 @@
     <string name="projectcontroller_undo_speed">Fart</string>
     <string name="projectcontroller_undo_duck_music">Ducka musik</string>
     <string name="projectcontroller_undo_remove_ducking">Ta bort duckning</string>
+    <string name="projectcontroller_undo_enable">Klipp av/på</string>
     <string name="projectcontroller_undo_voiceover">Voice-over</string>
     <string name="projectcontroller_undo_transition">Övergång</string>
     <string name="projectcontroller_undo_auto_captions">Automatiska undertexter</string>
