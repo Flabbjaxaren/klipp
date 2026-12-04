@@ -200,14 +200,17 @@ object McpBridge {
     private val MODE_NAMES = listOf("edit", "color", "audio")
 
     private val TOOLS: List<Tool> by lazy { listOf(
-        Tool("app_state", "Version, mode (edit/color/audio/text), playhead and playing, the selection, whether Properties is open.") {
+        Tool("app_state", "Version, mode (edit/color/audio/text), playhead and playing, the selection, whether Properties is open; " +
+            "while an edge is dragged, the trim monitor's frame (trim: item, sec, ending, pair).") {
             val s = st()
             val o = onMain {
+                fun tv(v: TrimView) = JSONObject().put("item", v.item).put("sec", v.sec).put("ending", v.ending)
                 JSONObject().put("version", BuildConfigShim.version)
                     .put("mode", MODE_NAMES.getOrNull(ui?.page?.value?.let { kotlin.math.round(it).toInt() } ?: 0))
                     .put("playhead", s.playhead.toDouble()).put("playing", s.playing)
                     .put("selected", s.selected).put("multi", JSONArray(s.multi.toList())).put("inspecting", s.inspecting)
                     .put("projectEnd", s.projectEnd.toDouble())
+                    .put("trim", s.trimView?.let { v -> tv(v).put("pair", v.pair?.let(::tv) ?: JSONObject.NULL) } ?: JSONObject.NULL)
             }
             texts(o.toString(2))
         },
