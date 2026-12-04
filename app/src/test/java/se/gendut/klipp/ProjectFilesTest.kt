@@ -75,4 +75,30 @@ class ProjectFilesTest {
         assertEquals(Settled.UNMATCHED, ProjectPair.settle(pf, JSONObject(mf.readText()), 1))
         assertEquals("old timeline", pf.readText())
     }
+
+    /** F03: a damaged side file never becomes the backup – the good backup stays readable. */
+    @Test fun aDamagedSideFileNeverReplacesAGoodBackup() {
+        val f = File(tmp.root, "p2.media.json")
+        val bak = se.gendut.klipp.engine.SideFile.bakOf(f)
+        bak.writeText(JSONObject().put("media", "good").toString())
+        f.writeText("{broken")
+        assertEquals(se.gendut.klipp.engine.SideFile.Read.BACKUP, se.gendut.klipp.engine.SideFile.read(f).second)
+        // the next save: the damaged file is not rotated over the backup
+        se.gendut.klipp.engine.SideFile.rotate(f)
+        assertEquals("good", JSONObject(bak.readText()).getString("media"))
+        // a whole one is
+        f.writeText(JSONObject().put("media", "newer").toString())
+        se.gendut.klipp.engine.SideFile.rotate(f)
+        assertEquals("newer", JSONObject(bak.readText()).getString("media"))
+    }
+
+    /** F03: both damaged – copies are kept under names no project reads before anything is written over them. */
+    @Test fun bothDamagedAreKeptForRescue() {
+        val f = File(tmp.root, "p3.media.json")
+        f.writeText("{broken main"); se.gendut.klipp.engine.SideFile.bakOf(f).writeText("{broken bak")
+        assertEquals(se.gendut.klipp.engine.SideFile.Read.BROKEN, se.gendut.klipp.engine.SideFile.read(f).second)
+        val kept = se.gendut.klipp.engine.SideFile.rescue(f, 42)
+        assertEquals(listOf("{broken main", "{broken bak"), kept.map { it.readText() })
+        assertTrue(kept.none { it.name.endsWith(".media.json") || it.name.endsWith(".media.json.bak") })
+    }
 }

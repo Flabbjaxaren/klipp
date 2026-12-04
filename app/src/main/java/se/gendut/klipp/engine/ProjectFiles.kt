@@ -89,3 +89,48 @@ internal object ProjectPair {
         return Settled.PREVIOUS
     }
 }
+
+/**
+ * The side file (`<id>.media.json`) and its backup (`.bak`, the one before the last save): read with the backup as a
+ * fall-back, written so that a damaged side file never replaces a whole backup, and – both damaged – kept under rescue
+ * names before anything is written over them.
+ */
+internal object SideFile {
+    enum class Read {
+        OK,
+        /** The side file was damaged; its backup was read. */
+        BACKUP,
+        /** Both damaged: nothing could be read (see [rescue]). */
+        BROKEN,
+        /** Neither exists (a project without media links yet). */
+        ABSENT,
+    }
+
+    fun bakOf(f: java.io.File) = java.io.File(f.path + ".bak")
+
+    private fun parse(f: java.io.File): org.json.JSONObject? = if (!f.isFile) null else runCatching { org.json.JSONObject(f.readText()) }.getOrNull()
+
+    /** Whether [f] holds a whole side file. */
+    fun whole(f: java.io.File) = parse(f) != null
+
+    fun read(f: java.io.File): Pair<org.json.JSONObject, Read> {
+        val bak = bakOf(f)
+        if (!f.exists() && !bak.exists()) return org.json.JSONObject() to Read.ABSENT
+        parse(f)?.let { return it to Read.OK }
+        parse(bak)?.let { return it to Read.BACKUP }
+        return org.json.JSONObject() to Read.BROKEN
+    }
+
+    /**
+     * Before the side file [f] is replaced: the file there becomes the backup only if it is whole – a damaged one copied
+     * over a good backup left no readable file at all – and through a temporary file, so the backup is never half written.
+     */
+    fun rotate(f: java.io.File) {
+        if (f.exists() && whole(f)) ProjectPair.copyAtomic(f, bakOf(f))
+    }
+
+    /** Both damaged: copies under names no project reads ([f]`.rescued-`[now], and its backup's), for recovery by hand. */
+    fun rescue(f: java.io.File, now: Long): List<java.io.File> = listOf(f, bakOf(f)).filter { it.isFile }.map { src ->
+        java.io.File(src.path + ".rescued-" + now).also { runCatching { src.copyTo(it, overwrite = true) } }
+    }
+}

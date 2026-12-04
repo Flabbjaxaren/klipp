@@ -39,7 +39,7 @@
     <string name="projectcontroller_pair_previous">de sista ändringarna innan Klipp stängdes sparades inte helt: projektet öppnades som det sparades före dem – den nyare filen finns kvar</string>
     <string name="projectcontroller_save_media_failed">Kunde inte spara mediafilen: %1$s</string>
     <string name="projectcontroller_side_backup_used">mediafilen var trasig – reservkopian användes</string>
-    <string name="projectcontroller_side_broken">mediafilen är trasig – klippen kunde inte länkas</string>
+    <string name="projectcontroller_side_broken">mediafilen är trasig – klippen kunde inte länkas; en kopia av den finns kvar, och tidigare versioner finns i projektets meny</string>
     <string name="projectcontroller_default_project_name">Projekt %1$s</string>
     <string name="projectcontroller_restore_last_failed">Kunde inte öppna senaste projektet: %1$s. Inget sparas förrän du öppnar eller skapar ett projekt.</string>
     <string name="projectcontroller_my_project">Mitt projekt</string>

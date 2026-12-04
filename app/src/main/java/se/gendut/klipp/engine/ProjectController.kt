@@ -1943,7 +1943,8 @@ class ProjectController(
         try {
             // to storage before the rename: after a power loss either the old or the new file exists, whole
             java.io.FileOutputStream(tmp).use { o -> o.write(text.toByteArray(Charsets.UTF_8)); o.fd.sync() }
-            if (bak && f.exists()) runCatching { f.copyTo(File(f.path + ".bak"), overwrite = true) }
+            // (a damaged side file never becomes the backup – see SideFile.rotate)
+            if (bak) runCatching { SideFile.rotate(f) }
             // replaces atomically (no moment without a file, as with delete + rename)
             java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
         } finally {
@@ -1951,13 +1952,22 @@ class ProjectController(
         }
     }
 
-    /** The side file (the backup if it's damaged) and a note if something went wrong. */
+    /**
+     * The side file (the backup if it's damaged) and a note if something went wrong. Both damaged: they are kept under
+     * rescue names first ([SideFile.rescue]) – the next save writes a new side file, and the backup rotation then kept
+     * neither.
+     */
     private fun readSide(f: File): Pair<JSONObject, String?> {
-        val bak = File(f.path + ".bak")
-        if (!f.exists() && !bak.exists()) return JSONObject() to null
-        runCatching { JSONObject(f.readText()) }.getOrNull()?.let { return it to null }
-        runCatching { JSONObject(bak.readText()) }.getOrNull()?.let { return it to Str.t(R.string.projectcontroller_side_backup_used) }
-        return JSONObject() to Str.t(R.string.projectcontroller_side_broken)
+        val (o, how) = SideFile.read(f)
+        return o to when (how) {
+            SideFile.Read.OK, SideFile.Read.ABSENT -> null
+            SideFile.Read.BACKUP -> Str.t(R.string.projectcontroller_side_backup_used)
+            SideFile.Read.BROKEN -> {
+                val kept = SideFile.rescue(f, System.currentTimeMillis())
+                se.gendut.klipp.CrashReport.note("side file unreadable: kept ${kept.joinToString { it.name }}")
+                Str.t(R.string.projectcontroller_side_broken)
+            }
+        }
     }
 
     private fun defaultName() = Str.t(R.string.projectcontroller_default_project_name, java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date()))
