@@ -608,3 +608,30 @@ data class Snapshot(
         }
     }
 }
+
+/** One parameter write of a property change ([PropWrites]). */
+data class PropWrite(val effect: String, val param: String, val value: Any)
+
+/**
+ * The writes a property change makes on clip [c] (as it is at the playhead) in a frame [w]×[h]: only the values that
+ * change. A move in the viewer sent the unchanged scale and rotation as well – each a step of its own, and on an
+ * animated one a keyframe at the playhead – so one gesture took three Undos.
+ */
+object PropWrites {
+    fun of(c: ClipSnap, w: Int, h: Int, x: Float?, y: Float?, scale: Float?, rotation: Float?, opacity: Float?, levelDb: Float?): List<PropWrite> {
+        val out = ArrayList<PropWrite>()
+        fun differs(a: Double, b: Double, eps: Double) = kotlin.math.abs(a - b) > eps
+        if (x != null || y != null) {
+            val cx = c.x ?: (w / 2.0)
+            val cy = c.y ?: (h / 2.0)
+            val px = x?.toDouble() ?: cx
+            val py = y?.toDouble() ?: cy
+            if (differs(px, cx, 0.01) || differs(py, cy, 0.01)) out += PropWrite("motion", "position", org.json.JSONArray().put(px).put(py))
+        }
+        scale?.toDouble()?.takeIf { differs(it, c.scale, 1e-3) }?.let { out += PropWrite("motion", "scale", it) }
+        rotation?.toDouble()?.takeIf { differs(it, c.rotation, 1e-3) }?.let { out += PropWrite("motion", "rotation", it) }
+        opacity?.toDouble()?.coerceIn(0.0, 100.0)?.takeIf { differs(it, c.opacity, 1e-3) }?.let { out += PropWrite("opacity", "opacity", it) }
+        levelDb?.toDouble()?.coerceIn(-60.0, 15.0)?.takeIf { differs(it, c.levelDb, 1e-3) }?.let { out += PropWrite("volume", "level", it) }
+        return out
+    }
+}

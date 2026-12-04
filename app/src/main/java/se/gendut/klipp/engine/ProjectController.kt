@@ -3454,15 +3454,11 @@ class ProjectController(
         scope.launch { editLock.withLock {
             val c = find(id)?.first?.at(state.playhead.toDouble()) ?: return@launch
             val q = snapshot.sequence ?: return@launch
-            if (x != null || y != null) {
-                val px = (x ?: c.x?.toFloat() ?: (q.width / 2f)).toDouble()
-                val py = (y ?: c.y?.toFloat() ?: (q.height / 2f)).toDouble()
-                setParam(id, "motion", "position", JSONArray().put(px).put(py))
+            // only what changes, and as one step (a move and a scale in the viewer: one Undo, one Redo)
+            val writes = PropWrites.of(c, q.width, q.height, x, y, scale, rotation, opacity, levelDb)
+            group(Str.t(R.string.properties_motion), on = writes.size > 1) {
+                for (w in writes) setParam(id, w.effect, w.param, w.value)
             }
-            scale?.let { setParam(id, "motion", "scale", it.toDouble()) }
-            rotation?.let { setParam(id, "motion", "rotation", it.toDouble()) }
-            opacity?.let { setParam(id, "opacity", "opacity", it.toDouble().coerceIn(0.0, 100.0)) }
-            levelDb?.let { setParam(id, "volume", "level", it.toDouble().coerceIn(-60.0, 15.0)) }
             refresh()
         } }
     }
