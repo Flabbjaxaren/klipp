@@ -38,8 +38,10 @@ object AudioStreams {
     /**
      * Bumped when the stand-ins change (part of their names, so older ones are made again; [sweep] removes them).
      * 2: a stream that starts late, or has a gap, keeps its times however long the gap ([PcmPlacer]).
+     * 3: blocks a few ms off the end of what is written follow straight on, priming before the file's 0 and overlaps
+     * are cut ([PcmBlocks], as a decoded range): version 2 padded a millisecond-stamped stream with stray silence.
      */
-    const val VERSION = 2
+    const val VERSION = 3
 
     /** Increments when a stand-in is ready (playback is then rebuilt). */
     var revision by mutableIntStateOf(0)
@@ -272,43 +274,29 @@ object AudioStreams {
     }
 
     /**
-     * Writes the decoded blocks of one stream where they belong in the file's time: silence up to a block that starts
-     * later than the end of what is written (a stream that starts after the file, a gap in it), however long that is.
-     * The silence used to be one write of at most 16 MiB per block (21.8 s of 8 channels at 48 kHz) and a gap of an
-     * hour or more got none, so a late stream's first blocks landed early as scattered fragments, or the whole stream
-     * did. A block within a frame of the end, or before it (decoder priming, an overlap), is written straight on, as
-     * always. One that would reach past what a WAV can hold (4 GB of samples) is an error before anything of it is
-     * written – also for a nonsense time – and the stand-in then fails, as one that can't be decoded does.
+     * Writes the decoded blocks of one stream where they belong in the file's time, frame 0 at the file's 0, by the
+     * rule a decoded range follows too ([PcmBlocks], [Reversals.RangePlacer]): silence up to a block that starts later
+     * than the end of what is written (a stream that starts after the file, a gap in it), however long that is; the
+     * first block strictly at its own time, its frames before the file's 0 cut (decoder priming); after it, a block
+     * within [PcmBlocks.SLACK_US] of the end straight on (millisecond-rounded times), and one further before the end
+     * with the frames already written cut (an overlap, a repeated block). The silence used to be one write of at most
+     * 16 MiB per block and a gap of an hour or more got none; then any time more than a frame after the end was
+     * silence, which put stray frames of it between the blocks of a stream stamped in whole milliseconds (crackle),
+     * and a priming block or an overlap was written on, delaying the rest of the stream. One that would reach past
+     * what a WAV can hold (4 GB of samples) is an error before anything of it is written – also for a nonsense time –
+     * and the stand-in then fails, as one that can't be decoded does.
      */
-    internal class PcmPlacer(private val sink: java.io.OutputStream) {
-        /** Sample frames written so far. */
-        var written = 0L
-            private set
-
-        private val zeros = ByteArray(1 shl 16)
-
+    internal class PcmPlacer(sink: java.io.OutputStream) : PcmBlocks(sink) {
         /** Block [pcm] (16-bit samples, [frameBytes] a frame) at [ptsUs] in the file's time, [rate] frames a second. */
         fun put(ptsUs: Long, rate: Int, frameBytes: Int, pcm: ByteArray) {
-            val n = pcm.size / frameBytes
+            val n = (pcm.size / frameBytes).toLong()
             val limit = MAX_DATA / frameBytes
-            // checked before the multiplication, which a nonsense time would overflow
+            // checked (and an hour before the file's 0 at most) before the multiplication, which a nonsense time would overflow
             if (ptsUs > limit * 1_000_000 / rate) error(TOO_LONG)
-            val at = if (ptsUs <= 0) 0L else ptsUs * rate / 1_000_000
-            val gap = at > written + 1
-            if ((if (gap) at else written) + n > limit) error(TOO_LONG)
-            if (gap) silence(at - written, frameBytes)
-            sink.write(pcm, 0, n * frameBytes)
-            written += n
-        }
-
-        private fun silence(frames: Long, frameBytes: Int) {
-            var left = frames * frameBytes
-            while (left > 0) {
-                val k = minOf(left, zeros.size.toLong()).toInt()
-                sink.write(zeros, 0, k)
-                left -= k
-            }
-            written += frames
+            val own = Math.floorDiv(maxOf(ptsUs, -3_600_000_000L) * rate, 1_000_000L)
+            val (at, skip) = place(own, n, rate) ?: return
+            if (at + (n - skip) > limit) error(TOO_LONG)
+            write(at, pcm, skip, n - skip, frameBytes)
         }
 
         /** The WAV header for what was written, as 16-bit samples of [channels] channels at [rate]. */
@@ -341,5 +329,5 @@ object AudioStreams {
         for ((k, f) in standIns) ready[key(uri, k)] = f
     }
 
-    internal fun clearForTest() { counts.clear(); ready.clear(); failed.clear(); pending.clear(); decodeForTest = null }
+    internal fun clearForTest() { counts.clear(); ready.clear(); failed.clear(); pending.clear(); decodeForTest = null; swept = false }
 }

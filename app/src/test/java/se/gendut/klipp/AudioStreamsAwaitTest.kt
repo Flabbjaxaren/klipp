@@ -134,6 +134,23 @@ class AudioStreamsAwaitTest {
         assertNotNull(AudioStreams.standIn(cam, 1))
     }
 
+    @Test fun aStandInMadeWithTheOneFrameToleranceIsMadeAgainAndItsFileRemoved() {
+        // version 2's stand-ins padded millisecond-stamped streams with stray silence: one already made for this stream
+        // (named as version 2 named it) must not be played again, and is removed with the other old ones
+        AudioStreams.clearForTest()
+        AudioStreams.putForTest(cam, listOf(2, 1))
+        val h = java.security.MessageDigest.getInstance("SHA-1").digest("$cam|-1|1|v2".toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
+        val old = File(File(ctx.cacheDir, "streams").apply { mkdirs() }, "v2-$h.wav").apply { writeBytes(ByteArray(100)) }
+        val calls = AtomicInteger()
+        AudioStreams.decodeForTest = { _, _, _, out -> calls.incrementAndGet(); out.writeBytes(ByteArray(100)) }
+        val r = runBlocking { runCatching { AudioStreams.await(ctx, Snapshot.parse(snapJson()), uriOf) } }
+        assertTrue(r.exceptionOrNull()?.toString(), r.isSuccess)
+        assertEquals("the stand-in made with the one-frame tolerance was played again", 1, calls.get())
+        val standIn = AudioStreams.standIn(cam, 1)!!.lastPathSegment!!
+        assertTrue(standIn, standIn.startsWith("v3-"))
+        assertTrue("the old version's stand-in is still there", !old.exists())
+    }
+
     @Test fun theExportWaitsForTheStandInsAndFailsOnAMissingOne() {
         // Exporter.exportWith: the step's failure ends the export (as the freeze frames' and reversals' do)
         val src = File("src/main/java/se/gendut/klipp/engine/Playback.kt").readText()

@@ -546,37 +546,17 @@ object Reversals {
     }
 
     /**
-     * Writes the decoded blocks of the range [a, b) (µs) where they belong in the range's time, frame 0 at [a]: silence
-     * where a block starts later than the end of what is written (a stream that starts late, a gap in it), the frames
-     * before [a] and those already written cut away (an overlap), nothing at or past [b], and at the end silence up to
-     * the range's full length. The blocks used to be written back to back, so a late stream or a gap was squeezed out
-     * of the time and a reversed clip's sound landed early (or the rendered effects' sound did). The first block that
-     * reaches into the range is placed strictly at its own time (within a frame, the times' rounding): its frames
-     * before [a] are cut and a later start is silence first. Once that block is written, a block within [SLACK_US] of
-     * the end is written straight on (times are rounded, often to whole milliseconds); a real gap is longer, and a
-     * repeated block lies further back. A range that a WAV can't hold (4 GB of samples) is an error before anything
-     * is written.
+     * Writes the decoded blocks of the range [a, b) (µs) where they belong in the range's time, frame 0 at [a], by the
+     * rule a stream's stand-in follows too ([PcmBlocks]): silence where a block starts later than the end of what is
+     * written (a stream that starts late, a gap in it), the frames before [a] and those already written cut away (an
+     * overlap), nothing at or past [b], and at the end silence up to the range's full length. The blocks used to be
+     * written back to back, so a late stream or a gap was squeezed out of the time and a reversed clip's sound landed
+     * early (or the rendered effects' sound did). The first block that reaches into the range is placed strictly at
+     * its own time; once it is written, a block within [PcmBlocks.SLACK_US] of the end follows straight on (times are
+     * rounded, often to whole milliseconds). A range that a WAV can't hold (4 GB of samples) is an error before
+     * anything is written.
      */
-    internal class RangePlacer(private val sink: java.io.OutputStream, private val a: Long, private val b: Long) {
-        companion object {
-            /** How far (µs) a block's time may be off the end of what is written and still count as following on. */
-            internal const val SLACK_US = 5_000L
-        }
-
-        /** Sample frames written so far. */
-        var written = 0L
-            private set
-
-        /**
-         * Whether a block has been written, placed at its own time: from then on a block a little off the end of what
-         * is written follows straight on. Before it there is nothing to follow, and the slack would move the first
-         * block onto the range's start – keeping up to [SLACK_US] of sound from before [a], or dropping a real
-         * leading silence.
-         */
-        private var following = false
-
-        private val zeros = ByteArray(1 shl 16)
-
+    internal class RangePlacer(sink: java.io.OutputStream, private val a: Long, private val b: Long) : PcmBlocks(sink) {
         /** The range's length in frames at [rate]; refused when its samples would not fit a WAV. */
         private fun frames(rate: Int, frameBytes: Int): Long {
             val n = maxOf(0L, b - a) * rate / 1_000_000
@@ -590,38 +570,15 @@ object Reversals {
             val n = (pcm.size / frameBytes).toLong()
             // kept within the range (and an hour before it) before the multiplication, which a nonsense time would overflow
             val d = (ptsUs - a).coerceIn(-(b - a) - 3_600_000_000L, b - a)
-            var at = Math.floorDiv(d * rate, 1_000_000L)
-            // once a block is written, one within [SLACK_US] of the end of what is written follows straight on:
-            // container times are often whole milliseconds (a 21.33 ms block stamped 0, 21000, 43000 …) or a little
-            // off, and a one-frame tolerance cut or padded nearly every block of such a stream, which crackled all
-            // through. The first block keeps its own time (a frame of slack for the times' rounding): the slack there
-            // let up to 5 ms from before the range in, or squeezed out a real silence at its start
-            val slack = if (following) maxOf(1L, rate * SLACK_US / 1_000_000L) else 1L
-            if (Math.abs(at - written) <= slack) at = written
-            var skip = 0L
-            if (at < written) { skip = written - at; at = written }
-            if (at >= end || skip >= n) return
-            silence(at - written, frameBytes)
-            val k = minOf(n - skip, end - at)
-            sink.write(pcm, (skip * frameBytes).toInt(), (k * frameBytes).toInt())
-            written += k
-            following = true
+            val (at, skip) = place(Math.floorDiv(d * rate, 1_000_000L), n, rate) ?: return
+            if (at >= end) return
+            write(at, pcm, skip, minOf(n - skip, end - at), frameBytes)
         }
 
         /** Silence up to the range's full length (a stream that ends before [b]). */
         fun finish(rate: Int, frameBytes: Int) {
             val end = frames(rate, frameBytes)
             if (end > written) silence(end - written, frameBytes)
-        }
-
-        private fun silence(frames: Long, frameBytes: Int) {
-            var left = frames * frameBytes
-            while (left > 0) {
-                val k = minOf(left, zeros.size.toLong()).toInt()
-                sink.write(zeros, 0, k)
-                left -= k
-            }
-            written += frames
         }
     }
 
