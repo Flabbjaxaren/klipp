@@ -160,7 +160,7 @@ object FollowPerson {
                 val at = all.indexOfFirst { it.t == ch.at && it.boxes.size == 1 && it.boxes[0] === start }
                 val track = PersonFollow.follow(all, at, start)
                 val q = controller.snapshot.sequence ?: return@launch
-                val plan = Reframe.plan(PersonFollow.centers(track), aspect, q.width, q.height, { t -> c.start + (t - c.sourceIn) / speed })
+                val plan = Reframe.plan(PersonFollow.centers(track), aspect, q.width, q.height, c::keyTimeAt)
                     ?: error(Str.t(R.string.followperson_none))
                 // (another project was opened, or the clip was moved or retimed meanwhile: the keyframes would not fit it)
                 if (!controller.applyReframe(ch.clip, plan, Str.t(R.string.followperson_title), epoch, expect = c)) {

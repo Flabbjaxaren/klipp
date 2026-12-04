@@ -53,7 +53,7 @@ object AutoReframe {
                         }
                     }, forwardOnly = true, face = true)
                 val q = controller.snapshot.sequence ?: return@launch
-                val plan = Reframe.plan(centers.toList(), aspect, q.width, q.height, { t -> c.start + (t - c.sourceIn) / speed })
+                val plan = Reframe.plan(centers.toList(), aspect, q.width, q.height, c::keyTimeAt)
                     ?: error(Str.t(R.string.reframe_no_face))
                 // (another project was opened, or the clip was moved or retimed meanwhile: the keyframes would not fit it)
                 if (!controller.applyReframe(clipId, plan, epoch = epoch, expect = c)) {

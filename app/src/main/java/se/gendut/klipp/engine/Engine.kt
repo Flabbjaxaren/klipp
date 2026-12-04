@@ -268,6 +268,17 @@ data class ClipSnap(
         return if (reverse) sourceIn + duration * kotlin.math.abs(speed) - rel else sourceIn + rel
     }
 
+    /**
+     * The timeline time at which a keyframe lands on source time [src] (s in the file): the inverse of the engine's
+     * moving source time, which turns a key's timeline time into the media time it is kept at. A reversed clip counts
+     * down from its source out point; a freeze frame is passed through, as effects animate through a frame hold
+     * (the bridge reads keys back the same way).
+     */
+    fun keyTimeAt(src: Double): Double {
+        val rel = (src - sourceIn) / kotlin.math.abs(speed).coerceAtLeast(1e-6)
+        return (if (reverse) start + duration - rel else start + rel).coerceIn(start, start + duration)
+    }
+
     val animatedMotion get() = kf.containsKey(KfKeys.POSITION) || kf.containsKey(KfKeys.SCALE) || kf.containsKey(KfKeys.ROTATION)
     val end get() = start + duration
     /** Moved, scaled or rotated? (The engine states the center explicitly, so compare against the center.) */

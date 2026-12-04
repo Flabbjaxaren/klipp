@@ -20,7 +20,8 @@ object Reframe {
 
     /**
      * [centers]: the face's centre per frame (source seconds, x, y as fractions of the clip's picture), only frames
-     * where it was found. [aspect]: the clip's picture (width / height). [toTimeline]: source → timeline seconds.
+     * where it was found. [aspect]: the clip's picture (width / height). [toTimeline]: source → timeline seconds –
+     * falling for a reversed clip, so the keys are put in timeline order before they are simplified.
      * Null when there is nothing to follow.
      */
     fun plan(
@@ -53,7 +54,7 @@ object Reframe {
         fun hold(v: Double, a: Double, b: Double) = v.coerceIn(min(a, b), max(a, b))
         fun cx(f: Double) = hold(w / 2.0 + dw * (0.5 - f), w - dw / 2, dw / 2)
         fun cy(f: Double) = hold(h / 2.0 + dh * (0.5 - f), h - dh / 2, dh / 2)
-        val pts = (0 until n).map { i -> Triple(toTimeline(t0 + i / RATE), cx(sx[i]), cy(sy[i])) }
+        val pts = (0 until n).map { i -> Triple(toTimeline(t0 + i / RATE), cx(sx[i]), cy(sy[i])) }.sortedBy { it.first }
         return Plan(100.0 * k, simplify(pts, tolerance))
     }
 
