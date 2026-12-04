@@ -606,8 +606,10 @@ class ProjectController(
 
     suspend fun setMarks(item: Long, inSec: Double?, outSec: Double?) {
         val p = JSONObject().put("item", item)
-        p.put("in", inSec?.let { frameTicks(it) } ?: JSONObject.NULL)
-        p.put("out", outSec?.let { frameTicks(it) } ?: JSONObject.NULL)
+        // (on the file's own frames – see FrameTime.markTicks)
+        val fps = snapshot.media.firstOrNull { it.id == item }?.takeIf { it.hasVideo }?.fps
+        p.put("in", inSec?.let { FrameTime.markTicks(it, fps, snapshot.fps) } ?: JSONObject.NULL)
+        p.put("out", outSec?.let { FrameTime.markTicks(it, fps, snapshot.fps) } ?: JSONObject.NULL)
         editLock.withLock {
             engine.tryExec("project.setMarks", p).onFailure { onMessage(it.message ?: Str.t(R.string.projectcontroller_set_marks_failed)) }
             refresh()

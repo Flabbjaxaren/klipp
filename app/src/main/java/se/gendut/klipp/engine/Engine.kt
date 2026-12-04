@@ -23,6 +23,13 @@ object FrameTime {
         return if (kotlin.math.abs(f - Math.round(f)) < 1e-3) Math.round(f) to 1L else Math.round(f * 1000) to 1000L
     }
 
+    /**
+     * A source mark (In/Out in a clip's file) at [sec], in ticks: on the file's own frames ([mediaFps]; a sound file,
+     * with none, on the project's). They went on the project's frames – a 60 fps clip in a 25 fps project lost its
+     * marks by up to half a project frame (1/60 s became 0, 2/60 and 3/60 both 0.04 s).
+     */
+    fun markTicks(sec: Double, mediaFps: Double?, projectFps: Double): Long = ticks(sec, mediaFps?.takeIf { it.isFinite() && it >= 1.0 } ?: projectFps)
+
     /** Nearest whole frame to [sec] at [fps], in ticks (exactly the engine's frame boundary). */
     fun ticks(sec: Double, fps: Double): Long {
         val (n, d) = rate(fps)

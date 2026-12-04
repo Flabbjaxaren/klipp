@@ -29,4 +29,16 @@ class FrameTimeTest {
         assertEquals(TICKS_PER_SECOND / 25 * 3, FrameTime.ticks(0.13, 25.0))
         assertEquals(0L, FrameTime.ticks(0.01, 25.0))
     }
+
+    /** F31: a source mark stays on the file's own frame – a 60 fps clip in a 25 fps project keeps every one of its frames. */
+    @Test fun sourceMarksStayOnTheFilesOwnFrames() {
+        val tps = se.gendut.klipp.engine.TICKS_PER_SECOND
+        for (k in 0..240) {
+            val t = se.gendut.klipp.engine.FrameTime.markTicks(k / 60.0, 60.0, 25.0)
+            assertEquals("frame $k", k * tps / 60, t)
+        }
+        // a sound file (no frames of its own): the project's
+        assertEquals(se.gendut.klipp.engine.FrameTime.ticks(0.04, 25.0), se.gendut.klipp.engine.FrameTime.markTicks(0.04, null, 25.0))
+    }
+
 }
