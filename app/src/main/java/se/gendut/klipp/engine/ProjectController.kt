@@ -90,6 +90,13 @@ class ProjectController(
     /** Current project (file name without extension). "aktuellt" = the project from before the projects page existed. */
     var currentId by mutableStateOf(prefs.getString("current", "aktuellt") ?: "aktuellt")
         private set
+    /**
+     * The project [snapshot] was read in. [currentId] changes as soon as another project is chosen, while the snapshot of
+     * the project left stays in place until the new one is read: what is kept for the timeline's clips (the preview's
+     * pictures, see LivePreview) goes by this one – clip ids start at 1 in every project.
+     */
+    var snapshotProject by mutableStateOf(currentId)
+        private set
     var currentName by mutableStateOf("")
         private set
     private val projectFile get() = java.io.File(projectDir, "$currentId.fcproj")
@@ -1767,6 +1774,8 @@ class ProjectController(
             onMessage(Str.t(R.string.projectcontroller_read_project_failed, e.message.orEmpty()))
             return
         }
+        // (also when it reads the same as the one shown: a copy of a project opened unchanged is another project)
+        snapshotProject = currentId
         if (!force && snap == snapshot && revision > 0) return
         // new clips from a new edit (not undo/redo): the engine can reuse ids after an undo – a
         // leftover grade on such an id must not follow the new clip (the split's inheritance is set afterwards)

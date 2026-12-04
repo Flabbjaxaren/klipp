@@ -67,8 +67,12 @@ private data class GradeReq(
     val near: Boolean = true,
 )
 
-/** A graded still: the image, what it was graded from (the request's tag), its source time, and when it was asked for. */
-private class GradedStill(val tag: Any, val img: ImageBitmap, val at: Double, val near: Boolean, val askedMs: Long)
+/**
+ * A graded still: the image, its source time, and when it was asked for. (Not what it was graded from: that held the
+ * source still – up to a 16 MB deep one, outside [Frames]' budget – for as long as the graded one was kept, and nothing
+ * read it.)
+ */
+private class GradedStill(val img: ImageBitmap, val at: Double, val near: Boolean, val askedMs: Long)
 
 object Frames {
     // kept by size, not count: a 1920 px frame is 8 MB (16 MB in floating point), a scrub frame a fraction of that
@@ -262,6 +266,28 @@ fun LivePreview(
     /** The player has a frame on screen (a forced preview that isn't ready leaves it in sight rather than cover it with black). */
     playerShowing: Boolean = false,
 ) {
+    // everything the preview keeps (the graded stills, the last picture, the stills and titles) is the project's whose
+    // timeline is shown: the projects page opens another project with the preview in place, and the kept pictures were
+    // found by clip id alone – ids start at 1 in every project, so a clip of the new one was shown the old one's graded
+    // picture (a copied project: the same clips and times, only the grade differs). Keyed by the project the snapshot was
+    // read in, not the one chosen: that changes before the new timeline is there
+    ForProject(controller.snapshotProject) { LivePreviewOf(controller, state, modifier, gs, look, force, playerShowing) }
+}
+
+/**
+ * [content] with everything it remembers belonging to [project]: another project starts it afresh, its kept state
+ * forgotten and its effects (a grading still running) cancelled. The same project keeps it as before.
+ */
+@Composable
+internal fun ForProject(project: String, content: @Composable () -> Unit) {
+    key(project) { content() }
+}
+
+@Composable
+private fun LivePreviewOf(
+    controller: ProjectController, state: EditorState, modifier: Modifier, gs: GradeState?,
+    look: se.gendut.klipp.engine.Look, force: Boolean, playerShowing: Boolean,
+) {
     // the graded stills, kept while the preview is away (remembered before the returns below): when the player is
     // rebuilt after a change (no frame for a moment, see [force]) the last graded still is shown at once instead of the
     // ungraded (log) one while the new grade is worked out – with a film node on the CPU that took a few hundred ms, a
@@ -411,7 +437,7 @@ fun LivePreview(
                             r.look.applyTo(small).asImageBitmap()
                         }
                     } }
-                    graded[c.id] = GradedStill(r.tag, out, r.at, r.near, asked)
+                    graded[c.id] = GradedStill(out, r.at, r.near, asked)
                 }
             }
         }
@@ -458,6 +484,7 @@ fun LivePreview(
         if (gs != null && gs.stillTimes != shownTimes) gs.stillTimes = HashMap(shownTimes)
         ungraded.forEach { graded.remove(it) }
         for (m in listOf(frames, graded, titles)) (m.keys - ids).forEach { m.remove(it) }
+        (titleFailed.keys - ids).forEach { titleFailed.remove(it) }
     }
     // until every clip's first graded still is ready, nothing is drawn: the player's frame underneath (already graded)
     // shows through. Otherwise every drag began with a flash of the ungraded (log) still, or black. Forced (a rebuild, a
