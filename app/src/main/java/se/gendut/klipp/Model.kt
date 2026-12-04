@@ -191,6 +191,8 @@ interface EditBackend {
     fun moveGroup(moves: List<Triple<Clip, Float, Int>>, insert: Boolean, captions: List<Long>, dt: Float) { moveMany(moves, insert) }
     /** Delete captions (one undo step). */
     fun deleteCaptions(ids: List<Long>) {}
+    /** Delete clips and captions together (a selection of both), one undo step – all of it or nothing. */
+    fun removeWithCaptions(ids: List<Long>, captions: List<Long>, ripple: Boolean) { deleteCaptions(captions); removeMany(ids, ripple) }
     /**
      * A magnetic edit (see Magnetic.kt) as one undo step: [plan] is made from the timeline as the engine has it and
      * carried out with the engine's edits.
@@ -985,28 +987,35 @@ class EditorState(initial: List<Clip> = initialClips()) {
     }
 
     /** Pending group deletions (clips, ripple) – several can be in progress at once (a new one doesn't overwrite the previous). */
-    private val batches = ArrayList<Pair<Set<Long>, Boolean>>()
+    /** Clips being animated away together ([ids]), and the [captions] that go in the same step once they are. */
+    private class Batch(val ids: Set<Long>, val ripple: Boolean, val captions: List<Long>)
+    private val batches = ArrayList<Batch>()
 
     /** Delete the group: selected captions and clips. */
+    /**
+     * Delete the selection – clips and captions – as one undo step: the captions go with the clips once their animation
+     * is done (they were deleted at once, as a step of their own, and the clips after it: one Undo brought back half).
+     */
     fun removeGroup(ripple: Boolean) {
         val caps = multiCaptions.filter { id -> captions.any { it.id == id } }
         multiCaptions = emptySet()
+        if (multi.isNotEmpty() && removeMarked(ripple, caps)) return
         if (caps.isNotEmpty()) {
             backend?.deleteCaptions(caps) ?: run { captions = captions.filter { it.id !in caps } }
         }
-        if (multi.isNotEmpty()) removeMarked(ripple)
     }
 
-    /** Delete all multi-selected clips (one undo). */
-    fun removeMarked(ripple: Boolean) {
+    /** Delete all multi-selected clips – and [withCaptions] – as one undo step. False when no clip could go (locked). */
+    fun removeMarked(ripple: Boolean, withCaptions: List<Long> = emptyList()): Boolean {
         val all = multi.filter { id -> clips.any { it.id == id } }.toSet()
         val ids = all.filter { id -> clips.first { it.id == id }.let { !locked(it.track) } }.toSet()
         if (ids.size < all.size) onNotice?.invoke(Str.t(R.string.model_locked_left))
-        if (ids.isEmpty()) return
+        if (ids.isEmpty()) return false
         multi = emptySet()
         selected = null
-        batches += ids to ripple
+        batches += Batch(ids, ripple, withCaptions)
         for (id in ids) if (id !in removing) removing += id
+        return true
     }
 
     /** The razor is dragged across tracks [tracks] at [at]: all clips crossing that time are split (one undo). */
@@ -1378,15 +1387,17 @@ class EditorState(initial: List<Clip> = initialClips()) {
 
     /** Called when the removal animation is done. */
     fun finishRemove(id: Long) {
-        batches.firstOrNull { id in it.first }?.let { b ->
-            val (ids, ripple) = b
+        batches.firstOrNull { id in it.ids }?.let { b ->
+            val ids = b.ids
+            val ripple = b.ripple
             run {
                 removing.remove(id)
                 if (ids.any { it in removing }) return
                 batches.remove(b)
                 // magnetic: storyline clips close up (or become gap clips) and take their connected clips
-                if (magnetic) { magDelete(ids, ripple); return }
-                backend?.let { it.removeMany(ids.toList(), ripple); return }
+                if (magnetic) { magDelete(ids, ripple, b.captions); return }
+                backend?.let { if (b.captions.isEmpty()) it.removeMany(ids.toList(), ripple) else it.removeWithCaptions(ids.toList(), b.captions, ripple); return }
+                if (b.captions.isNotEmpty()) captions = captions.filter { it.id !in b.captions }
                 // local: from the back so the ripple shifts don't affect each other
                 var next = clips
                 for (c in clips.filter { it.id in ids }.sortedByDescending { it.start }) {

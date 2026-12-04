@@ -69,8 +69,50 @@ class CaptionGroupTest {
         assertEquals(6f, st.clips.first { it.id == 3L }.start, 1e-4f)
         assertEquals(3f, st.captions.first { it.id == 101L }.start, 1e-4f)
         st.removeGroup(false)
-        assertTrue(st.captions.none { it.id == 101L })
         assertTrue(st.multiCaptions.isEmpty())
+        // the caption goes with the clip, in the same step, once the clip's removal animation is done
+        st.finishRemove(3L)
+        assertTrue(st.captions.none { it.id == 101L })
+        assertTrue(st.clips.none { it.id == 3L })
+    }
+
+    private fun recording(log: MutableList<String>) = object : EditBackend {
+        override fun move(clip: Clip, start: Float, track: Int, insert: Boolean) {}
+        override fun trim(old: Clip, updated: Clip, ripple: Boolean) {}
+        override fun split(id: Long, at: Float) {}
+        override fun remove(id: Long, ripple: Boolean) { log += "remove $id" }
+        override fun undo() {}
+        override fun redo() {}
+        override fun removeMany(ids: List<Long>, ripple: Boolean) { log += "removeMany $ids $ripple" }
+        override fun deleteCaptions(ids: List<Long>) { log += "deleteCaptions $ids" }
+        override fun removeWithCaptions(ids: List<Long>, captions: List<Long>, ripple: Boolean) { log += "removeWithCaptions $ids $captions $ripple" }
+    }
+
+    /** Clips and captions deleted together go in one step – one Undo brings back both. */
+    @Test fun aMixedSelectionIsDeletedInOneStep() {
+        val log = mutableListOf<String>()
+        val st = state().apply { backend = recording(log) }
+        st.lassoSelectAll(setOf(3L), setOf(101L, 102L), add = false)
+        st.removeGroup(ripple = true)
+        // the clip is animated away first: nothing is deleted yet – the captions wait for it
+        assertTrue(log.toString(), log.isEmpty())
+        st.finishRemove(3L)
+        assertEquals(listOf("removeWithCaptions [3] [101, 102] true"), log)
+    }
+
+    /** With no clip that can go (a locked track), the captions are deleted on their own at once. */
+    @Test fun captionsGoAloneWhenNoClipCan() {
+        val log = mutableListOf<String>()
+        val st = state().apply { backend = recording(log) }
+        st.trackStates = st.trackStates.mapIndexed { i, t -> if (i == 2) t.copy(locked = true) else t }
+        st.lassoSelectAll(setOf(3L), setOf(101L), add = false)
+        st.removeGroup(ripple = false)
+        assertEquals(listOf("deleteCaptions [101]"), log)
+        // and captions alone, without clips: at once
+        log.clear()
+        st.lassoSelectAll(emptySet(), setOf(102L, 103L), add = false)
+        st.removeGroup(ripple = false)
+        assertEquals(listOf("deleteCaptions [102, 103]"), log)
     }
 
     /** A tap on an empty stretch of the caption lane lets go of whatever is selected – a clip too, not only a caption. */

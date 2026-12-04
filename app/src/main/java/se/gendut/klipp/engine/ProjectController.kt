@@ -1198,19 +1198,53 @@ class ProjectController(
      */
     private fun delete(ids: List<Long>, ripple: Boolean) = scope.launch {
         editLock.withLock {
-            val p = JSONObject().put("clips", JSONArray().apply { ids.forEach { put(it) } })
-            if (!ripple) engine.tryExec("edit.clear", p).onFailure { onMessage(friendly(it.message)) }
-            else engine.tryExec("edit.rippleDelete", p).onFailure { e ->
-                if (!syncBlocked(e.message)) { onMessage(friendly(e.message)); return@onFailure }
-                val q = snapshot.sequence
-                val holeLeft = q != null && (q.video + q.audio).any { t ->
-                    val gone = t.clips.filter { it.id in ids }
-                    gone.isNotEmpty() && t.clips.any { c -> c.id !in ids && gone.any { g -> c.start >= g.start + g.duration - 1e-3 } }
-                }
-                engine.tryExec("edit.clear", p).onSuccess { if (holeLeft) onMessage(Str.t(R.string.projectcontroller_gap_left_sync)) }
-                    .onFailure { onMessage(friendly(it.message)) }
-            }
+            deleteLocked(ids, ripple)?.let { onMessage(friendly(it.message)) }
             refresh()
+        }
+    }
+
+    /** [delete]'s edit, under the caller's lock: what the engine refused, or null. */
+    private suspend fun deleteLocked(ids: List<Long>, ripple: Boolean): Throwable? {
+        val p = JSONObject().put("clips", JSONArray().apply { ids.forEach { put(it) } })
+        if (!ripple) return engine.tryExec("edit.clear", p).exceptionOrNull()
+        val e = engine.tryExec("edit.rippleDelete", p).exceptionOrNull() ?: return null
+        if (!syncBlocked(e.message)) return e
+        val q = snapshot.sequence
+        val holeLeft = q != null && (q.video + q.audio).any { t ->
+            val gone = t.clips.filter { it.id in ids }
+            gone.isNotEmpty() && t.clips.any { c -> c.id !in ids && gone.any { g -> c.start >= g.start + g.duration - 1e-3 } }
+        }
+        engine.tryExec("edit.clear", p).exceptionOrNull()?.let { return it }
+        if (holeLeft) onMessage(Str.t(R.string.projectcontroller_gap_left_sync))
+        return null
+    }
+
+    /** The undo stack's last step (to take an edit that failed halfway back to before it). */
+    private suspend fun undoTop(): Any? = runCatching { engine.snapshot().undoIds.lastOrNull() }.getOrNull()
+
+    /** Half an edit is worse than none: the step a group made before one of its parts was refused is undone. */
+    private suspend fun rollBackTo(top: Any?) {
+        if (undoTop() == top) return
+        engine.tryExec("edit.undo", JSONObject())
+        engine.tryExec("klipp.clearRedo", JSONObject())
+    }
+
+    /**
+     * Clips and captions deleted together, as one undo step and all or nothing: a part the engine refuses takes the
+     * other back.
+     */
+    override fun removeWithCaptions(ids: List<Long>, captions: List<Long>, ripple: Boolean) {
+        scope.launch {
+            editLock.withLock {
+                val top = undoTop()
+                var failed: Throwable? = null
+                group(Str.t(R.string.magnetic_undo_delete)) {
+                    failed = engine.tryExec("captions.delete", JSONObject().put("captions", JSONArray().apply { captions.forEach { put(it) } })).exceptionOrNull()
+                    if (failed == null) failed = deleteLocked(ids, ripple)
+                }
+                failed?.let { rollBackTo(top); onMessage(friendly(it.message)) }
+                refresh()
+            }
         }
     }
 
@@ -1363,10 +1397,7 @@ class ProjectController(
         val failed = err
         if (failed != null) {
             // half an edit is worse than none: back to before it (only if the group made a step)
-            if (runCatching { engine.snapshot().undoIds.lastOrNull() }.getOrNull() != top) {
-                engine.tryExec("edit.undo", JSONObject())
-                engine.tryExec("klipp.clearRedo", JSONObject())
-            }
+            rollBackTo(top)
             se.gendut.klipp.CrashReport.note("magnetic edit failed: $failed")
             onMessage(friendly(failed))
             return false
