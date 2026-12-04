@@ -2702,7 +2702,7 @@ class ProjectController(
             .mapNotNull { itemPictureSize(it) }.maxByOrNull { it.first.toLong() * it.second }
     }
 
-    private fun itemPictureSize(item: Long): Pair<Int, Int>? = pictureSizes[item] ?: pictureSize(item)?.also { pictureSizes[item] = it }
+    private fun itemPictureSize(item: Long): Pair<Int, Int>? = pictureSizes.of(uriOf(item))
 
     /** A video clip's (or still's) picture size as shown – its rotation applied – read from its file; null = unknown or a title. */
     suspend fun clipPictureSize(clipId: Long): Pair<Int, Int>? = withContext(Dispatchers.IO) {
@@ -2710,10 +2710,10 @@ class ProjectController(
             ?: return@withContext null
         itemPictureSize(item)
     }
-    private val pictureSizes = java.util.concurrent.ConcurrentHashMap<Long, Pair<Int, Int>>()
+    /** The pictures' sizes by file (PictureSizes: not by item id, which another project or an Undo reuses). */
+    private val pictureSizes = PictureSizes(::pictureSize)
 
-    private fun pictureSize(item: Long): Pair<Int, Int>? {
-        val u = uriOf(item) ?: return null
+    private fun pictureSize(u: Uri): Pair<Int, Int>? {
         val video = runCatching {
             val m = android.media.MediaMetadataRetriever()
             try {

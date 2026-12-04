@@ -667,3 +667,17 @@ object ZoomPreset {
     /** The curve's two keys (start, end) for [base]. */
     fun keys(base: Double, zoomIn: Boolean): Pair<Double, Double> = if (zoomIn) base to base * FACTOR else base * FACTOR to base
 }
+
+/**
+ * Pictures' sizes, read once per file: keyed by the file's address. They were keyed by the project's media item id, and
+ * a new project starts its ids at 1 again (an Undo can reuse one too) – a portrait clip took a landscape clip's size from
+ * the project before and was filled to over 300 %; a relinked or newly developed file kept its old size.
+ */
+class PictureSizes(private val load: (android.net.Uri) -> Pair<Int, Int>?) {
+    private val sizes = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Int>>()
+    fun of(uri: android.net.Uri?): Pair<Int, Int>? {
+        uri ?: return null
+        val k = uri.toString()
+        return sizes[k] ?: load(uri)?.also { sizes[k] = it }
+    }
+}
