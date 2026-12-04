@@ -1301,6 +1301,8 @@ class ProgramPlayback(private val context: Context) {
 
     fun seek(sec: Double) {
         if (!hasContent) return
+        // (a frame "assumed shown" for an earlier seek's READY must not count as this seek's – the scrub's still waits for it)
+        main.removeCallbacks(assumeShown)
         hint(sec)
         if (!player.playWhenReady && cutFps > 0.0) pausedSeek(sec) else plainSeek(sec)
     }
@@ -1390,12 +1392,23 @@ class ProgramPlayback(private val context: Context) {
         }
     }
 
+    /** How many picks fell back to a seek of their own ([pickFallback]), and [framesShown] then – that seek's frame comes after. */
+    var pickFallbacks = 0
+        private set
+    var framesAtFallback = 0
+        private set
+
+    /** The longest a paused pick takes (all its seeks timing out): what a still waiting for it holds out for. */
+    val pickWorstMs: Long get() = MAX_PICK_SEEKS * PICK_TIMEOUT_MS + 500
+
     /** The defined way out: the first frame at the playhead (as before), noted in the log. */
     private fun pickFallback(why: String) {
         val sec = pausedSec ?: return
         main.removeCallbacks(pickTimeout)
         pick.clear()
         pausedSec = null
+        framesAtFallback = framesShown
+        pickFallbacks++
         picking = false
         se.gendut.klipp.CrashReport.note("paused frame at %.3f s: %s – the first frame at the playhead instead".format(java.util.Locale.ROOT, sec, why))
         // (a seek to where the player stands is ignored – the frames of the scan before would come through)

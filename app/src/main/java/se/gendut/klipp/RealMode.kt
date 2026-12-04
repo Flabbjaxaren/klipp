@@ -535,8 +535,12 @@ fun PlaybackSync(
             settle = launch {
                 kotlinx.coroutines.delay(70)
                 val before = playback.framesShown
+                val fallbacks = playback.pickFallbacks
                 playback.seek(ph.toDouble())
-                kotlinx.coroutines.withTimeoutOrNull(900) { snapshotFlow { playback.framesShown }.first { it != before } }
+                // this seek's frame: the still stays until the player has shown one – a slow decoder (4K, APV) took longer
+                // than the wait, and the still went over a frame of the place before (or black). At most 3 s, then the
+                // still goes anyway, noted
+                val shown = kotlinx.coroutines.withTimeoutOrNull(3000) { snapshotFlow { playback.framesShown }.first { it != before } } != null
                 // (the player's own picture in sight: it is this place's now – the titles with it)
                 if (!state.previewCovers) state.pictureAt = ph
                 // and the player is ready (not in the middle of new buffering) – then a few more frames, so the surface
@@ -544,8 +548,15 @@ fun PlaybackSync(
                 kotlinx.coroutines.withTimeoutOrNull(600) {
                     while (playback.player.playbackState != androidx.media3.common.Player.STATE_READY) kotlinx.coroutines.delay(16)
                 }
-                // a paused pick (the export's frame for the slot) may take a second seek: the still stays until it is done
-                kotlinx.coroutines.withTimeoutOrNull(2500) { snapshotFlow { playback.picking }.first { !it } }
+                // a paused pick (the export's frame for the slot) may take several seeks: the still stays until it is done
+                // – as long as a pick can take (it was cut at 2.5 s, half way through a slow pick)
+                val picked = kotlinx.coroutines.withTimeoutOrNull(playback.pickWorstMs) { snapshotFlow { playback.picking }.first { !it } } != null
+                // a pick that fell back seeks once more: its frame first (the still went before it was out)
+                if (playback.pickFallbacks != fallbacks) {
+                    val at = playback.framesAtFallback
+                    kotlinx.coroutines.withTimeoutOrNull(900) { snapshotFlow { playback.framesShown }.first { it != at } }
+                }
+                if (!shown || !picked) se.gendut.klipp.CrashReport.note("scrub settle at %.3f s: frame %s, pick %s – the still goes at the limit".format(java.util.Locale.ROOT, ph, if (shown) "shown" else "not shown", if (picked) "done" else "still picking"))
                 kotlinx.coroutines.delay(100)
                 state.scrubbing = false
                 state.pictureAt = null
