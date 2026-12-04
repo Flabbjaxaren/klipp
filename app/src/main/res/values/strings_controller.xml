@@ -36,6 +36,7 @@
     </plurals>
     <string name="projectcontroller_save_failed">Couldn\'t save: %1$s</string>
     <string name="projectcontroller_switch_stopped">The project couldn\'t be saved, so it stays open – nothing of it is lost. Free some space on the phone and try again.</string>
+    <string name="projectcontroller_pair_previous">the last changes before Klipp stopped weren\'t saved completely: it opened as saved before them – the newer file is kept</string>
     <string name="projectcontroller_save_media_failed">Couldn\'t save the media file: %1$s</string>
     <string name="projectcontroller_side_backup_used">the media file was damaged – the backup was used</string>
     <string name="projectcontroller_side_broken">the media file is damaged – the clips couldn\'t be linked</string>

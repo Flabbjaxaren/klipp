@@ -1885,26 +1885,31 @@ class ProjectController(
         val meta = JSONObject().put("name", currentName.ifBlank { defaultName() }).put("modified", System.currentTimeMillis())
             .put("duration", q?.duration ?: 0.0).put("width", q?.width ?: 0).put("height", q?.height ?: 0).put("fps", snap.fps)
             .put("clips", (q?.video?.sumOf { it.clips.size } ?: 0) + (q?.audio?.sumOf { it.clips.size } ?: 0))
-        val side = JSONObject().put("media", arr).put("extra", extraSave()).put("meta", meta).toString()
+        val side = JSONObject().put("media", arr).put("extra", extraSave()).put("meta", meta)
         // the playhead where it stands: the engine knows only where its own edits left it (after an insert, the inserted
         // clip's end), so a project opened there instead of where it was left
         if (q != null) engine.tryExec("playhead.set", JSONObject().put("time", frameTicks(state.playhead.toDouble().coerceIn(0.0, q.duration.coerceAtLeast(0.0)))))
-        engine.tryExec("file.save", JSONObject().put("path", pf.absolutePath)).onFailure {
-            onMessage(Str.t(R.string.projectcontroller_save_failed, it.message.orEmpty()))
-            return SaveOutcome.FAILED
-        }
-        try {
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                writeAtomic(mf, side, bak = true)
-                writeThumb(id, snap, links)
-                runCatching { keepVersion(id, pf, mf) }
+        // the project file and its side file as one pair (ProjectPair), and both or neither: a save cancelled after the
+        // engine wrote the project file (a new save asked for meanwhile) never got to the side file
+        return withContext(NonCancellable) {
+            withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { ProjectPair.beforeSave(pf, mf) } }
+            engine.tryExec("file.save", JSONObject().put("path", pf.absolutePath)).onFailure {
+                onMessage(Str.t(R.string.projectcontroller_save_failed, it.message.orEmpty()))
+                return@withContext SaveOutcome.FAILED
             }
-        } catch (e: java.io.IOException) {
-            onMessage(Str.t(R.string.projectcontroller_save_media_failed, e.message.orEmpty()))
-            return SaveOutcome.FAILED
+            try {
+                withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    writeAtomic(mf, ProjectPair.stamp(side, pf).toString(), bak = true)
+                    writeThumb(id, snap, links)
+                    runCatching { keepVersion(id, pf, mf) }
+                }
+            } catch (e: java.io.IOException) {
+                onMessage(Str.t(R.string.projectcontroller_save_media_failed, e.message.orEmpty()))
+                return@withContext SaveOutcome.FAILED
+            }
+            projectsRevision++
+            SaveOutcome.SAVED
         }
-        projectsRevision++
-        return SaveOutcome.SAVED
     }
 
     /**
@@ -1995,9 +2000,15 @@ class ProjectController(
 
     /** Opens [projectFile] in the engine (throws if it fails). The caller sets [restoring] and holds [editLock]. */
     private suspend fun restoreNow() {
+        val (side, sideNote0) = withContext(kotlinx.coroutines.Dispatchers.IO) { readSide(mediaFile) }
+        // the project file the side file was written for (the app stopped between the two: the earlier pair, whole)
+        val settled = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { ProjectPair.settle(projectFile, side, System.currentTimeMillis()) }.getOrDefault(ProjectPair.Settled.UNMATCHED)
+        }
+        if (settled == ProjectPair.Settled.PREVIOUS) se.gendut.klipp.CrashReport.note("open: project file put back to the side file's pair ($currentId)")
+        val sideNote = listOfNotNull(sideNote0, Str.t(R.string.projectcontroller_pair_previous).takeIf { settled == ProjectPair.Settled.PREVIOUS }).joinToString("; ").ifEmpty { null }
         engine.exec("file.open", JSONObject().put("path", projectFile.absolutePath))
         var missing = 0
-        val (side, sideNote) = withContext(kotlinx.coroutines.Dispatchers.IO) { readSide(mediaFile) }
         currentName = side.optJSONObject("meta")?.optString("name").orEmpty().ifBlank { if (currentId == "aktuellt") Str.t(R.string.projectcontroller_my_project) else defaultName() }
         val m = side.optJSONArray("media") ?: JSONArray()
         crawSources.clear()
@@ -2237,7 +2248,8 @@ class ProjectController(
     fun deleteProject(id: String) = scope.launch {
         if (id == currentId) { onMessage(Str.t(R.string.projectcontroller_open_another_first)); return@launch }
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            for (ext in listOf("fcproj", "media.json", "media.json.bak", "jpg")) java.io.File(projectDir, "$id.$ext").delete()
+            for (ext in listOf("fcproj", "fcproj.prev", "media.json", "media.json.bak", "jpg")) java.io.File(projectDir, "$id.$ext").delete()
+            projectDir.listFiles { f -> f.name.startsWith("$id.fcproj.unpaired-") }?.forEach { it.delete() }
             projectDir.listFiles { f -> f.name.startsWith("$id (") && isSchemaBackup(f.name) }?.forEach { it.delete() }
             versionDir(id).deleteRecursively()
             // media unpacked from an imported package: removed with it, unless a copy of the project still uses them

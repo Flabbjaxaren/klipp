@@ -1,18 +1,78 @@
 package se.gendut.klipp
 
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import se.gendut.klipp.engine.ProjectPair
+import se.gendut.klipp.engine.ProjectPair.Settled
 import se.gendut.klipp.engine.ProjectSwitch
 import se.gendut.klipp.engine.SaveOutcome
+import java.io.File
 
 /** A project's files: saving, switching and opening never mix or lose a generation (see engine/ProjectFiles.kt). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class ProjectFilesTest {
+    @get:Rule val tmp = TemporaryFolder()
+
     /** F01: a failed save keeps the project open – its unsaved work is in memory only. */
     @Test fun aFailedSaveStopsTheSwitch() {
         assertFalse(ProjectSwitch.mayLeave(SaveOutcome.FAILED))
         assertTrue(ProjectSwitch.mayLeave(SaveOutcome.SAVED))
         // nothing to save (an empty or a held-back damaged project): leaving stays possible
         assertTrue(ProjectSwitch.mayLeave(SaveOutcome.SKIPPED))
+    }
+
+    private lateinit var pf: File
+    private lateinit var mf: File
+
+    /** One save as the controller makes it: the earlier pair kept, the engine's file, then the stamped side file. */
+    private fun save(timeline: String, links: String, sideWritten: Boolean = true) {
+        ProjectPair.beforeSave(pf, mf)
+        pf.writeText(timeline)
+        if (sideWritten) mf.writeText(ProjectPair.stamp(JSONObject().put("media", links), pf).toString())
+    }
+
+    private fun setUpFiles() { pf = File(tmp.root, "p1.fcproj"); mf = File(tmp.root, "p1.media.json") }
+
+    /** F02: the app stopped between the two files – the project opens as the earlier whole pair, the newer file kept. */
+    @Test fun aProjectOpensAsOneGeneration() {
+        setUpFiles()
+        save("timeline 1", "links 1")
+        assertEquals(Settled.PAIRED, ProjectPair.settle(pf, JSONObject(mf.readText()), 100))
+        // the engine wrote the new timeline, the side file never came
+        save("timeline 2", "links 2", sideWritten = false)
+        assertEquals(Settled.PREVIOUS, ProjectPair.settle(pf, JSONObject(mf.readText()), 100))
+        assertEquals("timeline 1", pf.readText())
+        assertEquals("the newer file is kept", "timeline 2", ProjectPair.rescueOf(pf, 100).readText())
+        assertFalse("not a project the projects page lists", ProjectPair.rescueOf(pf, 100).name.endsWith(".fcproj"))
+    }
+
+    /** A save whose side file failed, then another that stops halfway: the last whole pair is still there. */
+    @Test fun aRunOfHalfSavesKeepsTheLastWholePair() {
+        setUpFiles()
+        save("timeline 1", "links 1")
+        save("timeline 2", "links 2", sideWritten = false)
+        save("timeline 3", "links 3", sideWritten = false)
+        assertEquals(Settled.PREVIOUS, ProjectPair.settle(pf, JSONObject(mf.readText()), 7))
+        assertEquals("timeline 1", pf.readText())
+    }
+
+    /** Projects saved before the stamp, and project files written elsewhere, open as they are. */
+    @Test fun unstampedAndUnmatchedOpenAsTheyAre() {
+        setUpFiles()
+        pf.writeText("old timeline"); mf.writeText(JSONObject().put("media", "old").toString())
+        assertEquals(Settled.NOT_STAMPED, ProjectPair.settle(pf, JSONObject(mf.readText()), 1))
+        assertEquals("old timeline", pf.readText())
+        mf.writeText(JSONObject().put(ProjectPair.KEY, JSONObject().put("fcproj", "f00d")).toString())
+        assertEquals(Settled.UNMATCHED, ProjectPair.settle(pf, JSONObject(mf.readText()), 1))
+        assertEquals("old timeline", pf.readText())
     }
 }
