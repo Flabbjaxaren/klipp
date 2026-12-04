@@ -303,8 +303,17 @@ object McpBridge {
             runBlocking(Dispatchers.Main) { page.snapTo(i.toFloat()) }
             texts("mode ${MODE_NAMES[i]}")
         },
-        Tool("select", "Select a clip by id (null clears the selection); inspect=true opens its Properties.",
-            JSONObject().put("clip", prop("number", "clip id")).put("inspect", prop("boolean", ""))) { a ->
+        Tool("select", "Select a clip by id (null clears the selection); inspect=true opens its Properties. clips and/or captions " +
+                "(id lists) select a group instead, as the selection box does.",
+            JSONObject().put("clip", prop("number", "clip id")).put("inspect", prop("boolean", ""))
+                .put("clips", JSONObject().put("type", "array").put("items", prop("number", "clip id")))
+                .put("captions", JSONObject().put("type", "array").put("items", prop("number", "caption id")))) { a ->
+            if (a.has("clips") || a.has("captions")) {
+                fun ids(k: String) = a.optJSONArray(k)?.let { arr -> (0 until arr.length()).map { arr.getLong(it) }.toSet() }.orEmpty()
+                val clips = ids("clips"); val caps = ids("captions")
+                onMain { st().lassoSelectAll(clips, caps, add = false) }
+                return@Tool texts("selected clips $clips, captions $caps")
+            }
             val id = if (a.isNull("clip")) null else a.optLong("clip")
             onMain { st().selected = id; if (id == null) st().multi = emptySet(); st().inspecting = id != null && a.optBoolean("inspect") }
             texts("selected $id")
