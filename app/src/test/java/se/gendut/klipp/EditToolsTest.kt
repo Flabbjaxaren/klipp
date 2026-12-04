@@ -469,6 +469,18 @@ class EditToolsTest {
         assertEquals(3f, st.rollLimit(l, r, 10f), 1e-4f)
     }
 
+    /** A freeze frame left of a cut: the cut rolls to the right as far as the right clip allows, not to its file's end. */
+    @Test fun rollingAFreezeFramesEndIsNotHeldByTheFile() {
+        val st = EditorState()
+        // a 2 s freeze 1 s before the end of a 10 s file, then a 5 s clip
+        val l = Clip(1, "c", ClipKind.VIDEO, 2, 0f, 2f, 9f, 10f, 0, hold = true, holdAt = 9f)
+        val r = Clip(2, "d", ClipKind.VIDEO, 2, 2f, 5f, 1f, 20f, 0)
+        assertEquals(3f, st.rollLimit(l, r, 3f), 1e-4f)
+        assertEquals(5f - FRAME, st.rollLimit(l, r, 10f), 1e-4f)
+        // reversed, as far as its source in reaches back (the engine's own limit for a reversed freeze frame)
+        assertEquals(0.5f, st.rollLimit(l.copy(reverse = true, srcIn = 0.5f), r, 3f), 1e-4f)
+    }
+
     @Test fun lockedTrackBlocksEditsAndHiddenTrackIsNotPlayed() {
         val notes = mutableListOf<String>()
         val st = EditorState().apply { onNotice = { notes += it } }

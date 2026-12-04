@@ -71,6 +71,26 @@ class TrimFrameTest {
         assertEquals(Float.MAX_VALUE, fwd.copy(hold = true).roomBefore())
     }
 
+    /**
+     * A freeze frame's end needs no material either: it shows its one frame however long it is, and the engine sets it
+     * no file limit (only the next clip and the shortest length). Its held time plus its length at the clip's speed may
+     * well pass the file's end – a 2 s freeze 1 s before the end of a 10 s file could not be lengthened at all.
+     */
+    @Test fun aFreezeFramesEndNeedsNoMaterial() {
+        val hold = Clip(1, "c", ClipKind.VIDEO, 2, 10f, 2f, 9f, 10f, 0, hold = true, holdAt = 9f)
+        assertEquals(Float.MAX_VALUE, hold.roomAfter())
+        // in the middle of the file, from a clip at twice the speed (5 + 2 × 2 = 9 of 10 s: 0.5 s before)
+        assertEquals(Float.MAX_VALUE, hold.copy(srcIn = 5f, holdAt = 5f, speed = 2f).roomAfter())
+        // the file's length not known (the snapshot's fallback: the clip's own source range)
+        assertEquals(Float.MAX_VALUE, hold.copy(srcLen = 11f).roomAfter())
+        // reversed, the engine moves its source in back as its end goes out and lets a roll take no more than that
+        assertEquals(9f, hold.copy(reverse = true).roomAfter(), 1e-4f)
+        assertEquals(4.5f, hold.copy(reverse = true, speed = 2f).roomAfter(), 1e-4f)
+        // clips that play keep their file's limits
+        assertEquals(0f, hold.copy(hold = false, holdAt = null).roomAfter(), 1e-4f)
+        assertEquals(9f, hold.copy(hold = false, holdAt = null, reverse = true).roomAfter(), 1e-4f)
+    }
+
     @Test fun theLookupIsAskedForTheTimeOfTheFrameMeant() {
         // 60 fps: the frame that holds 1.0 s is frame 60 – also for a time a hair below 1.0 that rounding left there
         near(60.0 / 60, sourceFrameTime(1.0, ending = false, fps = 60.0))

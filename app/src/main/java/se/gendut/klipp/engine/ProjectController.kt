@@ -1109,11 +1109,12 @@ class ProjectController(
             val dl = (updated.length - old.length).toDouble()
             var delta = if (c != null) frameTicks(c.start + c.duration + dl) - exactTicks(c.start + c.duration) else frameTicks(dl)
             // …or past the file's end (according to Media3, same as the player) – reversed, before its start (its end reads
-            // from before its source in)
+            // from before its source in); a freeze frame's end has no file to run out of (see outEdgeRoom)
             if (c != null && c.text == null) {
                 val sp = abs(c.speed).coerceAtLeast(1e-6)
-                val room = if (c.reverse && c.hold == null) c.sourceIn
-                    else MediaProbe.length(uriOf(c.item), snapshot.media.firstOrNull { it.id == c.item }?.duration)?.let { len -> len - (c.sourceIn + c.duration * sp) }
+                val room = outEdgeRoom(c.reverse, c.hold != null, c.sourceIn, c.duration, sp) {
+                    MediaProbe.length(uriOf(c.item), snapshot.media.firstOrNull { it.id == c.item }?.duration)
+                }
                 if (room != null) {
                     val maxDelta = exactTicks(room / sp)
                     if (delta > maxDelta) delta = maxDelta.coerceAtLeast(minOf(0L, delta))
@@ -4500,4 +4501,17 @@ internal fun newClips(prev: Snapshot, snap: Snapshot, edited: Boolean, restoring
     if (!edited || restoring || snap.editSerial == prev.editSerial) return emptyList()
     val before = prev.sequence?.let { q -> q.video + q.audio }?.flatMap { it.clips }?.mapTo(HashSet()) { it.id }.orEmpty()
     return snap.sequence?.let { q -> q.video + q.audio }?.flatMap { it.clips }?.map { it.id }?.filter { it !in before }.orEmpty()
+}
+
+/**
+ * How much source (s) a clip's end trim may take beyond its source out: up to the file's end ([mediaLen], asked only
+ * then) for a clip that plays forward, back to the file's start (its source in) for a reversed one, null for no limit.
+ * A freeze frame shows its one frame however long it is, and the engine sets it no file limit, so its held time plus its
+ * length may pass the file's end – measured against the file, a freeze near the end could not be lengthened at all.
+ * Reversed, it keeps its source in as the limit: the engine moves that back as the end goes out (a roll takes no more).
+ */
+internal fun outEdgeRoom(reverse: Boolean, hold: Boolean, sourceIn: Double, duration: Double, speed: Double, mediaLen: () -> Double?): Double? = when {
+    reverse -> sourceIn
+    hold -> null
+    else -> mediaLen()?.let { len -> len - (sourceIn + duration * speed) }
 }

@@ -499,10 +499,16 @@ fun Clip.roomBefore(): Float {
     return ((if (reverse) srcLen - (srcIn + length * sp) else srcIn) / sp).coerceAtLeast(0f)
 }
 
-/** How far (timeline s) the clip's end may be pulled out to the right (see [roomBefore]; a reversed clip's end reads into what is before its source in). */
+/**
+ * How far (timeline s) the clip's end may be pulled out to the right (see [roomBefore]; a reversed clip's end reads into
+ * what is before its source in). A freeze frame needs no material there either – its held time plus its length at the
+ * clip's speed may pass the file's end, and the engine sets it no file limit; reversed, the engine still moves its source
+ * in back as the end goes out (and a roll takes no more than that), so it keeps that limit.
+ */
 fun Clip.roomAfter(): Float {
+    if (hold && !reverse) return Float.MAX_VALUE
     val sp = abs(speed).coerceAtLeast(1e-6f)
-    return ((if (reverse && !hold) srcIn else srcLen - (srcIn + length * sp)) / sp).coerceAtLeast(0f)
+    return ((if (reverse) srcIn else srcLen - (srcIn + length * sp)) / sp).coerceAtLeast(0f)
 }
 
 /** The longest the ripple cascade lets its last clip wait (ms). */
