@@ -164,7 +164,9 @@ object CompositionBuilder {
                 null
             } ?: continue
             val uri = pick.uri
-            val select = if (pick.picks.isEmpty()) emptyList() else listOf(AudioChannels.processor(pick.picks))
+            // every piece ends at its length (Media3 keeps the block that runs past a clip's end whole: up to 100 ms of a
+            // WAV – a stand-in, a reversed or rendered file, an imported recording – and a codec frame of others)
+            val select = listOf(LengthCap(us(p.dur))) + if (pick.picks.isEmpty()) emptyList() else listOf(AudioChannels.processor(pick.picks))
             if (p.start > t + 0.001) b.addGap(us(p.start - t))
             val speed = if (kotlin.math.abs(p.speed - 1.0) > 0.001) constantSpeed(p.speed.toFloat()) else null
             val chain = fx?.create(p.clip, p.afx) ?: 0L

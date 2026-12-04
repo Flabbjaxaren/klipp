@@ -198,7 +198,8 @@ class AudioChannelsTest {
         val audio = comp.sequences.flatMap { it.editedMediaItems }.filter { it.removeVideo && it.mediaItem.localConfiguration?.uri == file }
         assertTrue(audio.isNotEmpty())
         for (e in audio) {
-            val procs = e.effects.audioProcessors
+            // (after the length cap every piece starts with – F93)
+            val procs = e.effects.audioProcessors.drop(1)
             // the picker first (channel 1 of 2 → mono), the upmix last
             assertTrue(procs.first() is ChannelMixingAudioProcessor && procs.last() is ChannelMixingAudioProcessor && procs.size >= 2)
             val out = (procs.first() as ChannelMixingAudioProcessor).configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))

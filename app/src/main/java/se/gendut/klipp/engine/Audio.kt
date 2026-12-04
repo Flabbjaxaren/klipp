@@ -258,6 +258,58 @@ class GainRampProcessor(
 }
 
 /**
+ * Ends a piece's sound at its length ([durUs], timeline time: after its speed): Media3 ends a clipped item at the first
+ * block that starts past its end, but keeps that block whole, and nothing after cuts it – the next piece then starts
+ * that much later (F93). A WAV (a stand-in, a reversed or rendered file, an imported recording) is read in blocks of
+ * 100 ms: it ran up to 100 ms past its clip, and every piece after it on the track was late by as much (measured on the
+ * phone: 60 ms after a clip ending 40 ms into a block); other codecs by up to a frame (AAC: 21 ms). After a seek the
+ * stream's position offset within the piece is counted in.
+ */
+@OptIn(UnstableApi::class)
+class LengthCap(private val durUs: Long) : BaseAudioProcessor() {
+    private var framesOut = 0L
+    private var offsetUs = 0L
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) {
+            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        }
+        return inputAudioFormat
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val fmt = inputAudioFormat
+        val frameBytes = fmt.channelCount * (if (fmt.encoding == C.ENCODING_PCM_FLOAT) 4 else 2)
+        val frames = inputBuffer.remaining() / frameBytes
+        // the frames the piece still has: up to its length from where this stream started in it
+        val total = Math.floorDiv((durUs - offsetUs) * fmt.sampleRate + 999_999L, 1_000_000L)
+        val keep = (total - framesOut).coerceIn(0L, frames.toLong()).toInt()
+        val out = replaceOutputBuffer(keep * frameBytes)
+        val lim = inputBuffer.limit()
+        // (nothing to keep: an empty output – Media3's one empty buffer may also be the input, so nothing is copied)
+        if (keep > 0) {
+            inputBuffer.limit(inputBuffer.position() + keep * frameBytes)
+            out.put(inputBuffer)
+            inputBuffer.limit(lim)
+        }
+        inputBuffer.position(lim)
+        framesOut += frames
+        out.flip()
+    }
+
+    override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
+        framesOut = 0
+        val off = streamMetadata.positionOffsetUs
+        offsetUs = if (off > 0 && off < durUs) off else 0L
+    }
+
+    override fun onReset() {
+        framesOut = 0
+        offsetUs = 0
+    }
+}
+
+/**
  * The level meters: peak per track (A1–A10) and the program's left/right, kept as short blocks stamped with their
  * timeline time and read at the time that is being HEARD right now ([MeterSink]'s output position). The audio is
  * processed well ahead of the loudspeaker (the sink's buffer), so a meter fed straight from the processing runs
