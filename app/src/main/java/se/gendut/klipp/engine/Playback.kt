@@ -2140,6 +2140,10 @@ internal object PlaybackKey {
         val q = s.sequence ?: return ""
         val sb = StringBuilder()
         sb.append(head).append('#').append(q.width).append('x').append(q.height).append(q.captions).append('#')
+        // the sequence settings the composition is built from, each on its own: the frame rate (the preview's frame-rate
+        // effect), the sample rate (the mix's rate, set at a build) and Mono/Stereo (the preview's downmix). Project
+        // settings can change the frame rate or the sample rate alone, with no clip moved – the player kept the old build
+        sb.append(s.fps).append('@').append(q.sampleRate).append('/').append(q.mix).append('#')
         for (t in q.video + q.audio) {
             sb.append(t.id).append(t.enabled).append(t.muted).append(t.solo).append(t.volumeDb).append(t.transitions).append(t.volKf).append(t.autoMode)
                 .append(t.afx.map { it.copy(params = emptyMap()) }).append('|')

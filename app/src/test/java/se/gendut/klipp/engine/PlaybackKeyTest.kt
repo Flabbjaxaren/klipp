@@ -95,6 +95,20 @@ class PlaybackKeyTest {
         assertNotEquals("the player's own state", k, PlaybackKey.timeline(base, "other") { id -> "file$id" })
     }
 
+    /**
+     * The sequence settings the player is built from – the frame rate (the preview's frame-rate effect), the sample rate
+     * (the mix's rate) and Mono/Stereo (the preview's downmix) – each rebuild it on its own: Project settings changes only
+     * the frame rate or the sample rate without moving a clip, and the player kept the old composition.
+     */
+    @Test
+    fun sequenceSettingsChangeKey() {
+        val k = key(base)
+        assertNotEquals("frame rate", k, key(base.copy(fps = 50.0)))
+        assertNotEquals("sample rate", k, key(base.copy(sequence = base.sequence!!.copy(sampleRate = 44100))))
+        assertNotEquals("mono", k, key(base.copy(sequence = base.sequence!!.copy(mix = "Mono"))))
+        assertEquals("the playhead is not a setting", k, key(base.copy(playhead = 2.0)))
+    }
+
     @Test
     fun afxParamsDoNotChangeKey() {
         val k = key(base)
