@@ -97,6 +97,7 @@ object Proxies {
     private fun restartPending(context: Context) {
         formatGen++
         val pending = (listOfNotNull(runningJob) + queue).map { it.uri }
+        if (pending.isNotEmpty()) se.gendut.klipp.CrashReport.note("proxy format changed: ${pending.size} remade (${runningJob?.uri?.lastPathSegment ?: "none"} stopped)")
         running?.let { t -> runCatching { t.cancel() } }
         runningJob?.let { j -> File(fileFor(context, j.uri, j.sig).path + ".tmp").delete() }
         running = null; runningJob = null
@@ -356,7 +357,7 @@ object Proxies {
             .setHdrMode(VideoPipeline.toneMapMode(job.hdr, k in glTried))
             .build()
         progress[k] = 0
-        se.gendut.klipp.CrashReport.note("proxy starting: ${u.lastPathSegment} hdr=${job.hdr} ${job.short}p ${job.depth}-bit ${mime.substringAfter('/')}")
+        se.gendut.klipp.CrashReport.note("proxy starting: ${u.lastPathSegment} hdr=${job.hdr} ${job.short}p ${job.depth}-bit ${mime.substringAfter('/')} quality ${job.quality} (${job.sig})")
         // Snapdragon: the encoding threads on the big cores (see Perf.Boost)
         val boost = Perf.Boost(c)
         val t = Transformer.Builder(c)
@@ -370,6 +371,7 @@ object Proxies {
                     boost.close()
                     running = null; runningJob = null; runningBoost = null
                     if (tmp.renameTo(out)) {
+                        se.gendut.klipp.CrashReport.note("proxy done: ${u.lastPathSegment} (${job.sig}) ${out.length() shr 20} MB")
                         val old = ready[k]
                         ready[k] = Entry(out, job.sig)
                         // (the old file only if no other source's entry points at it)
