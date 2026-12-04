@@ -35,9 +35,13 @@ import se.gendut.klipp.Str
  * reversed file. ProRes intermediates hold every stream in one track and need neither.
  */
 object AudioStreams {
-    /** Bumped when the stand-ins change: increments when one is ready (playback is then rebuilt). */
-    const val VERSION = 1
+    /**
+     * Bumped when the stand-ins change (part of their names, so older ones are made again; [sweep] removes them).
+     * 2: a stream that starts late, or has a gap, keeps its times however long the gap ([PcmPlacer]).
+     */
+    const val VERSION = 2
 
+    /** Increments when a stand-in is ready (playback is then rebuilt). */
     var revision by mutableIntStateOf(0)
         private set
 
@@ -78,7 +82,16 @@ object AudioStreams {
 
     private fun fileFor(c: Context, uri: Uri, stream: Int): File {
         val h = MessageDigest.getInstance("SHA-1").digest("$uri|${sizes[uri.toString()] ?: -1}|$stream|v$VERSION".toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
-        return File(dir(c), "$h.wav")
+        return File(dir(c), "v$VERSION-$h.wav")
+    }
+
+    @Volatile private var swept = false
+
+    /** Removes the stand-ins (and stopped attempts) of earlier versions, once a run: they may be large, and nothing uses them. */
+    private fun sweep(c: Context) {
+        if (swept) return
+        swept = true
+        dir(c).listFiles()?.forEach { if (!it.name.startsWith("v$VERSION-")) it.delete() }
     }
 
     /** The streams ≥ 1 the timeline's audio clips use, by file (uriOf: the file each item decodes). */
@@ -168,6 +181,7 @@ object AudioStreams {
     private fun make(c: Context, uri: Uri, stream: Int) {
         val key = key(uri, stream)
         try {
+            sweep(c)
             if (probe(c, uri) == null) error("the file's audio can't be read")
             val out = fileFor(c, uri, stream)
             if (!out.isFile || out.length() <= 44) {
@@ -203,7 +217,6 @@ object AudioStreams {
             var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             var float = false
-            var written = 0L // sample frames
             val info = MediaCodec.BufferInfo()
             var inDone = false
             var idle = 0
@@ -211,6 +224,7 @@ object AudioStreams {
                 raf.setLength(0)
                 raf.write(ByteArray(44))
                 val os = java.io.BufferedOutputStream(java.io.FileOutputStream(raf.fd), 1 shl 16)
+                val placer = PcmPlacer(os)
                 while (idle < 1000) {
                     if (!inDone) {
                         val i = codec.dequeueInputBuffer(10_000)
@@ -240,33 +254,82 @@ object AudioStreams {
                             while (fb.hasRemaining()) { val v = (fb.get().coerceIn(-1f, 1f) * 32767f).toInt(); s[k++] = v.toByte(); s[k++] = (v shr 8).toByte() }
                             s
                         } else ByteArray(info.size).also { ob.get(it) }
-                        val frameBytes = 2 * channels
-                        // the block's place in the file's time: silence before it where the stream starts later
-                        val at = info.presentationTimeUs * rate / 1_000_000
-                        if (at > written + 1 && at - written < rate.toLong() * 3600) {
-                            val frames = (at - written).coerceAtMost(((1 shl 24) / frameBytes).toLong()).toInt()
-                            os.write(ByteArray(frames * frameBytes))
-                            written += frames
-                        }
-                        os.write(pcm, 0, pcm.size / frameBytes * frameBytes)
-                        written += pcm.size / frameBytes
+                        placer.put(info.presentationTimeUs, rate, 2 * channels, pcm)
                     }
                     codec.releaseOutputBuffer(o, false)
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
                 }
                 os.flush()
                 if (idle >= 1000) error("the decoder stopped")
-                val data = written * 2 * channels
-                val h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
-                h.put("RIFF".toByteArray()).putInt((36 + data).toInt()).put("WAVE".toByteArray())
-                h.put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(channels.toShort()).putInt(rate).putInt(rate * 2 * channels).putShort((2 * channels).toShort()).putShort(16)
-                h.put("data".toByteArray()).putInt(data.toInt())
+                val h = placer.header(rate, channels)
                 raf.seek(0)
-                raf.write(h.array())
+                raf.write(h)
             }
         } finally {
             runCatching { dec?.stop() }; runCatching { dec?.release() }
             ex.release()
+        }
+    }
+
+    /**
+     * Writes the decoded blocks of one stream where they belong in the file's time: silence up to a block that starts
+     * later than the end of what is written (a stream that starts after the file, a gap in it), however long that is.
+     * The silence used to be one write of at most 16 MiB per block (21.8 s of 8 channels at 48 kHz) and a gap of an
+     * hour or more got none, so a late stream's first blocks landed early as scattered fragments, or the whole stream
+     * did. A block within a frame of the end, or before it (decoder priming, an overlap), is written straight on, as
+     * always. One that would reach past what a WAV can hold (4 GB of samples) is an error before anything of it is
+     * written – also for a nonsense time – and the stand-in then fails, as one that can't be decoded does.
+     */
+    internal class PcmPlacer(private val sink: java.io.OutputStream) {
+        /** Sample frames written so far. */
+        var written = 0L
+            private set
+
+        private val zeros = ByteArray(1 shl 16)
+
+        /** Block [pcm] (16-bit samples, [frameBytes] a frame) at [ptsUs] in the file's time, [rate] frames a second. */
+        fun put(ptsUs: Long, rate: Int, frameBytes: Int, pcm: ByteArray) {
+            val n = pcm.size / frameBytes
+            val limit = MAX_DATA / frameBytes
+            // checked before the multiplication, which a nonsense time would overflow
+            if (ptsUs > limit * 1_000_000 / rate) error(TOO_LONG)
+            val at = if (ptsUs <= 0) 0L else ptsUs * rate / 1_000_000
+            val gap = at > written + 1
+            if ((if (gap) at else written) + n > limit) error(TOO_LONG)
+            if (gap) silence(at - written, frameBytes)
+            sink.write(pcm, 0, n * frameBytes)
+            written += n
+        }
+
+        private fun silence(frames: Long, frameBytes: Int) {
+            var left = frames * frameBytes
+            while (left > 0) {
+                val k = minOf(left, zeros.size.toLong()).toInt()
+                sink.write(zeros, 0, k)
+                left -= k
+            }
+            written += frames
+        }
+
+        /** The WAV header for what was written, as 16-bit samples of [channels] channels at [rate]. */
+        fun header(rate: Int, channels: Int): ByteArray = wavHeader(rate, channels, written)
+
+        companion object {
+            /** A 16-bit PCM WAV header for [frames] sample frames of [channels] channels at [rate]. */
+            fun wavHeader(rate: Int, channels: Int, frames: Long): ByteArray {
+                val data = frames * 2 * channels
+                // the sizes are 32 bits: a longer stream's header would wrap and the stand-in play cut short
+                if (data > MAX_DATA) error(TOO_LONG)
+                val h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+                h.put("RIFF".toByteArray()).putInt((36 + data).toInt()).put("WAVE".toByteArray())
+                h.put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(channels.toShort()).putInt(rate).putInt(rate * 2 * channels).putShort((2 * channels).toShort()).putShort(16)
+                h.put("data".toByteArray()).putInt(data.toInt())
+                return h.array()
+            }
+
+            /** The most sample bytes a WAV can hold: its RIFF size (the data and 36 bytes of header) is 32 bits. */
+            private const val MAX_DATA = 0xFFFFFFFFL - 36
+            private const val TOO_LONG = "the stream reaches past what a WAV stand-in can hold (4 GB)"
         }
     }
 
