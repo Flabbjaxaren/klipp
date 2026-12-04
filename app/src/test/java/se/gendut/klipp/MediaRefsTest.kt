@@ -140,6 +140,28 @@ class MediaRefsTest {
             ProRes.sweepable(keys, MediaRefs.Inventory.of(setOf("content://a/used.mov"))) { it.endsWith("converting.mov") })
     }
 
+    /**
+     * A deleted project's media folder (an imported package's files, its developed files) stays while another project
+     * links a file in it – a copy, through its side file as written (where JSON writes `/` as `\/`), or through the
+     * backup it opens from when its side file is cut short – and goes when none does.
+     */
+    @Test fun aDeletedProjectsMediaFolderStaysWhileAnotherProjectLinksIt() {
+        val folder = File(ctx.filesDir, "media/p1")
+        val dirUri = Uri.fromFile(folder).toString()
+        val clip = Uri.fromFile(File(folder, "clip.mp4")).toString()
+        val copy = project("p2", side(clip))
+        assertTrue("a copy of the project links it", MediaRefs.keepsFolder(projects, dirUri))
+        // the copy's side file cut short before the link: it opens from its backup, which links the folder
+        copy.writeText(side(clip).let { it.substring(0, it.indexOf("\"uri\"")) })
+        File(projects, "p2.media.json.bak").writeText(side(clip))
+        assertTrue("the backup the copy opens from links it", MediaRefs.keepsFolder(projects, dirUri))
+        File(projects, "p2.media.json.bak").delete()
+        copy.writeText(side(Uri.fromFile(File(ctx.filesDir, "media/p12/clip.mp4")).toString()))
+        assertFalse("a folder no project links goes", MediaRefs.keepsFolder(projects, dirUri))
+        assertTrue("not known: kept", MediaRefs.keepsFolder(projects, dirUri, io = FaultyIo(unreadable = setOf(copy))))
+        assertTrue("the open project links it", MediaRefs.keepsFolder(projects, dirUri, open = listOf(clip)))
+    }
+
     /** MotionCam: a project file that can't be read keeps every older develop; read, the unused one goes. */
     @Test fun mcrawCleanKeepsDevelopsWhenAProjectCantBeRead() {
         val dir = McrawStore.dir(ctx).apply { listFiles()?.forEach { it.delete() } }

@@ -2405,6 +2405,7 @@ class ProjectController(
         if (id == currentId) { onMessage(Str.t(R.string.projectcontroller_open_another_first)); return@launch }
         // a thumbnail still being made from the project's last save would write its image back after the delete
         thumbs.join()
+        val open = openRefs()
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             for (ext in listOf("fcproj", "fcproj.prev", "media.json", "media.json.bak", "jpg")) java.io.File(projectDir, "$id.$ext").delete()
             projectDir.listFiles { f -> f.name.startsWith("$id.fcproj.unpaired-") }?.forEach { it.delete() }
@@ -2412,13 +2413,9 @@ class ProjectController(
             projectDir.listFiles { f -> f.name.startsWith("$id.media.json") && f.name.contains(".rescued-") }?.forEach { it.delete() }
             projectDir.listFiles { f -> f.name.startsWith("$id (") && isSchemaBackup(f.name) }?.forEach { it.delete() }
             versionDir(id).deleteRecursively()
-            // media unpacked from an imported package: removed with it, unless a copy of the project still uses them
+            // media unpacked from an imported package: removed with it, unless a project (a copy of it) may still use them
             val dir = mediaDirOf(id)
-            if (dir.exists()) {
-                val path = Uri.fromFile(dir).toString()
-                val used = projectDir.listFiles { f -> f.name.endsWith(".media.json") }.orEmpty().any { runCatching { it.readText().contains(path) }.getOrDefault(true) }
-                if (!used) dir.deleteRecursively()
-            }
+            if (dir.exists() && !MediaRefs.keepsFolder(projectDir, Uri.fromFile(dir).toString(), open)) dir.deleteRecursively()
             // the MotionCam develops only this project used
             runCatching { McrawStore.clean(context, projectDir) }
         }

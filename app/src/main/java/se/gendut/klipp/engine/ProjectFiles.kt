@@ -381,6 +381,12 @@ object MediaRefs {
             return damaged.any { it.contains(uri) || (name.isNotEmpty() && it.contains(name)) }
         }
 
+        /** Whether a project may use a file in the folder at [dirUri]: named under it, or the folder's address is in a damaged side file. */
+        fun mayUseUnder(dirUri: String): Boolean {
+            val d = dirUri.trimEnd('/')
+            return uris.any { it.startsWith("$d/") } || damaged.any { it.contains(d) }
+        }
+
         operator fun plus(more: Collection<String>) = Inventory(uris + more, damaged, unreadable)
 
         companion object {
@@ -389,6 +395,18 @@ object MediaRefs {
             /** Nothing could be looked at: nothing is deleted. */
             val UNKNOWN = Inventory(emptySet(), unreadable = listOf(java.io.File("?")))
         }
+    }
+
+    /**
+     * Whether the media folder at [dirUri] (a project's own: the files unpacked from its package, its develops) must stay
+     * when its project is deleted: a project – another one's side file, backup, version or rescued copy, or the [open]
+     * project's links – may use a file in it, or that can't be told. Each side file was searched as text for the folder's
+     * address, but JSON writes `/` as `\/`, so no side file ever matched it, and the backup a project with a cut-short
+     * side file opens from wasn't searched at all: a copy of an imported project lost its media with the original.
+     */
+    internal fun keepsFolder(projectDir: java.io.File, dirUri: String, open: Collection<String> = emptyList(), io: PairIo = DiskPairIo): Boolean {
+        val inv = collect(projectDir, io) + open
+        return !inv.complete || inv.mayUseUnder(dirUri)
     }
 
     private val SIDE = Regex("""(.+)\.media\.json(\.bak)?(\.rescued-\d+)?""")
