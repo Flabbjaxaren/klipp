@@ -8,6 +8,10 @@
     <string name="sfx_download">Installera</string>
     <string name="sfx_download_failed">Det gick inte att installera paketet: %1$s</string>
     <string name="sfx_remove_pack">Ta bort paketet</string>
+    <plurals name="sfx_kept_in_use">
+        <item quantity="one">Ett ljud ligger kvar på telefonen: ett projekt använder det</item>
+        <item quantity="other">%d ljud ligger kvar på telefonen: projekt använder dem</item>
+    </plurals>
     <string name="sfx_seconds">%1$.1f s</string>
     <string name="sfx_add">Lägg till</string>
     <string name="sfx_pack_impact">steg, slag, dunsar, glas, metall</string>

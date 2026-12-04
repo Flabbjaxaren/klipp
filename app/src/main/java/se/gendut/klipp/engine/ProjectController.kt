@@ -1910,6 +1910,15 @@ class ProjectController(
      * Every file address any saved project (or earlier version of one) refers to, and the open project's: what ProRes
      * intermediates are kept for.
      */
+    /**
+     * The media addresses of every project – the open one's and those saved, all their versions – for code that deletes
+     * media files the app keeps (a sound pack's sounds, which projects link as they are).
+     */
+    suspend fun mediaInUse(): Set<String> {
+        val open = (uris.values + offline.values).mapTo(HashSet()) { it.toString() }
+        return withContext(Dispatchers.IO) { allProjectSources() } + open
+    }
+
     private fun allProjectSources(): Set<String> {
         val out = HashSet<String>()
         uris.values.forEach { out += it.toString() }

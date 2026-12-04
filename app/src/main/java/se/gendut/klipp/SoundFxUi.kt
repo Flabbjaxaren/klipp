@@ -65,6 +65,8 @@ fun SoundFxSheet(
     title: String? = null,
     /** Below the list, always in view (simple mode's sound switches). */
     footer: (@Composable () -> Unit)? = null,
+    /** The media addresses projects use: a pack's sounds among them are kept when it is removed or added again. */
+    inUse: suspend () -> Set<String> = { emptySet() },
     onAdd: (File, String, Double) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -84,7 +86,7 @@ fun SoundFxSheet(
             if (tabs.size > 1) ToolTabs(tabs, tab, { tab = it; preview.stop() }, Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             Column(Modifier.fillMaxWidth().weight(1f)) {
                 when (tab) {
-                    0 -> PacksTab(preview, onAdd)
+                    0 -> PacksTab(preview, inUse, onAdd)
                     else -> TextToSpeechCard(onAdd)
                 }
             }
@@ -114,8 +116,9 @@ private class Preview(ctx: Context) {
 }
 
 @Composable
-private fun PacksTab(preview: Preview, onAdd: (File, String, Double) -> Unit) {
+private fun PacksTab(preview: Preview, inUse: suspend () -> Set<String>, onAdd: (File, String, Double) -> Unit) {
     val ctx = LocalContext.current
+    val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
     val rev = SoundFx.revision
@@ -150,7 +153,7 @@ private fun PacksTab(preview: Preview, onAdd: (File, String, Double) -> Unit) {
                         else -> PillButton(stringResource(R.string.sfx_download), {
                             error = null
                             scope.launch {
-                                SoundFx.download(ctx, pack).onSuccess { open = pack.id }
+                                SoundFx.download(ctx, pack, inUse()).onSuccess { open = pack.id }
                                     .onFailure { error = Str.t(R.string.sfx_download_failed, it.message.orEmpty()) }
                             }
                         }, Modifier.testTag("sfxDownload:${pack.id}"))
@@ -163,7 +166,14 @@ private fun PacksTab(preview: Preview, onAdd: (File, String, Double) -> Unit) {
                 items(sounds, key = { it.file.path }) { s -> SoundRow(s.name, s.seconds, preview.playing == s.file.path, { preview.toggle(s.file.path, s.file.toURI().toString()) }, { onAdd(s.file, s.name, s.seconds) }) }
                 item(key = pack.id + ":remove") {
                     Text(stringResource(R.string.sfx_remove_pack), color = K.Error, fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).clickable { haptics.heavy(); preview.stop(); SoundFx.remove(ctx, pack); open = null })
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).clickable {
+                            haptics.heavy(); preview.stop(); open = null
+                            // (the sounds a project uses stay: the project links them)
+                            scope.launch {
+                                val kept = SoundFx.remove(ctx, pack, inUse())
+                                if (kept > 0) toaster?.show(ctx.resources.getQuantityString(R.plurals.sfx_kept_in_use, kept, kept))
+                            }
+                        })
                 }
             }
         }
