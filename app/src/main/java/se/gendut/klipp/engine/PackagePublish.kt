@@ -6,6 +6,9 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.withContext
 
 /**
  * Putting a whole, checked file in place of one the user chose to replace. A document from the system's file picker
@@ -89,6 +92,44 @@ object PackagePublish {
         if (!back) return Result.Kept(keep, cause)
         keep.delete()
         return Result.Restored(cause)
+    }
+
+    /**
+     * Saves a copy kept in the app ([find] gives it) to a destination the user chose, working on [io]. A destination
+     * that [holds] an earlier file is replaced through [replace], which returns only once the copy is in place and
+     * checked; an empty one is written ([openOut]) and read back ([openIn]; [notWhole] is thrown when it doesn't hold
+     * the copy's bytes). The kept copy is removed only once the destination is known whole. On a failure or a
+     * cancellation – also one that lands as [io] hands back, after the kept copy is already gone – the destination
+     * is removed ([removeNew]) only while it is the save's own and not known whole, so one whole copy always stays.
+     */
+    suspend fun saveKept(
+        io: CoroutineContext,
+        find: () -> File,
+        holds: () -> Boolean,
+        replace: (File) -> Unit,
+        openOut: () -> OutputStream,
+        openIn: () -> InputStream,
+        notWhole: () -> Exception,
+        removeNew: () -> Unit,
+    ) {
+        val ours = AtomicBoolean(false)
+        val published = AtomicBoolean(false)
+        try {
+            withContext(io) {
+                val f = find()
+                if (holds()) replace(f)
+                else {
+                    ours.set(true)
+                    openOut().use { o -> f.inputStream().use { it.copyTo(o, BUF) } }
+                    if (!openIn().use { sameBytes(f, it) }) throw notWhole()
+                }
+                published.set(true)
+                f.delete()
+            }
+        } catch (e: Throwable) {
+            if (ours.get() && !published.get()) removeNew()
+            throw e
+        }
     }
 
     /** Whether the destination holds exactly [file]'s bytes. */

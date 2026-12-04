@@ -2631,12 +2631,14 @@ class ProjectController(
     fun saveKept(key: String, to: Uri) = scope.launch {
         if (packProgress != null) return@launch
         packProgress = 0f
-        var ours = false
         try {
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val f = keptFile(key) ?: throw java.io.FileNotFoundException(Str.t(R.string.projectcontroller_package_read_failed))
-                fun check(i: java.io.InputStream) { if (!PackagePublish.sameBytes(f, i)) throw java.io.IOException(Str.t(R.string.projectcontroller_package_write_failed)) }
-                if (PackagePublish.holdsBytes(listedSize(to)) { context.contentResolver.openInputStream(to) }) {
+            // (a cancellation as the work hands back, after the kept copy is gone, never removes the verified save)
+            PackagePublish.saveKept(
+                kotlinx.coroutines.Dispatchers.IO,
+                find = { keptFile(key) ?: throw java.io.FileNotFoundException(Str.t(R.string.projectcontroller_package_read_failed)) },
+                holds = { PackagePublish.holdsBytes(listedSize(to)) { context.contentResolver.openInputStream(to) } },
+                replace = { f ->
+                    fun check(i: java.io.InputStream) { if (!PackagePublish.sameBytes(f, i)) throw java.io.IOException(Str.t(R.string.projectcontroller_package_write_failed)) }
                     val dir = replaceDir.apply { mkdirs() }
                     PackagePublish.sweepParts(dir)
                     val keep = File(dir, "${System.currentTimeMillis()}_${keptName(displayName(to))}")
@@ -2645,20 +2647,16 @@ class ProjectController(
                         is PackagePublish.Result.Restored -> throw ReplaceFailed(false, p.cause)
                         is PackagePublish.Result.Kept -> throw ReplaceFailed(true, p.cause)
                     }
-                } else {
-                    ours = true
-                    (context.contentResolver.openOutputStream(to, "wt") ?: throw java.io.IOException(Str.t(R.string.projectcontroller_package_write_failed)))
-                        .use { o -> f.inputStream().use { it.copyTo(o, 1 shl 16) } }
-                    (context.contentResolver.openInputStream(to) ?: throw java.io.IOException(Str.t(R.string.projectcontroller_package_write_failed))).use { check(it) }
-                }
-                f.delete()
-            }
+                },
+                openOut = { context.contentResolver.openOutputStream(to, "wt") ?: throw java.io.IOException(Str.t(R.string.projectcontroller_package_write_failed)) },
+                openIn = { context.contentResolver.openInputStream(to) ?: throw java.io.IOException(Str.t(R.string.projectcontroller_package_write_failed)) },
+                notWhole = { java.io.IOException(Str.t(R.string.projectcontroller_package_write_failed)) },
+                removeNew = { removeOurs(to) },
+            )
             onMessage(Str.t(R.string.projectcontroller_kept_saved))
         } catch (e: CancellationException) {
-            if (ours) removeOurs(to)
             throw e
         } catch (e: Exception) {
-            if (ours) removeOurs(to)
             onMessage(Str.t(R.string.projectcontroller_kept_save_failed, reasonOf(if (e is ReplaceFailed) e.cause else e)))
         } finally {
             packProgress = null
