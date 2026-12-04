@@ -447,6 +447,23 @@ fun cutPoint(c: Clip, at: Float): Float? {
     return f.takeIf { it - c.start > FRAME / 2 && c.end - it > FRAME / 2 }
 }
 
+/**
+ * How far (timeline s) the clip's start may be pulled out to the left – the material its source has beyond that edge,
+ * as the engine's trim allows: a forward clip's start reads back into what is before its source in, a reversed clip's
+ * into what is after its source out; a freeze frame needs no material there.
+ */
+fun Clip.roomBefore(): Float {
+    if (hold) return Float.MAX_VALUE
+    val sp = abs(speed).coerceAtLeast(1e-6f)
+    return ((if (reverse) srcLen - (srcIn + length * sp) else srcIn) / sp).coerceAtLeast(0f)
+}
+
+/** How far (timeline s) the clip's end may be pulled out to the right (see [roomBefore]; a reversed clip's end reads into what is before its source in). */
+fun Clip.roomAfter(): Float {
+    val sp = abs(speed).coerceAtLeast(1e-6f)
+    return ((if (reverse && !hold) srcIn else srcLen - (srcIn + length * sp)) / sp).coerceAtLeast(0f)
+}
+
 fun Clip.frameAt(t: Float): TrimView {
     if (hold) return TrimView(item, (holdAt ?: srcIn).toDouble())
     val sp = abs(speed).toDouble()
@@ -741,8 +758,9 @@ class EditorState(initial: List<Clip> = initialClips()) {
     /** The edit point can move as far as there is media: the left clip's source to the right, the right clip's to the left; at least one frame remains. */
     fun rollLimit(l: Clip, r: Clip, dt: Float): Float {
         val frame = FRAME
-        val maxRight = minOf((l.srcLen - l.srcIn - l.length * l.speed) / l.speed, r.length - frame)
-        val maxLeft = minOf(r.srcIn / r.speed, l.length - frame)
+        // (each clip's material beyond its edge, reversed ones reading theirs from the other end)
+        val maxRight = minOf(l.roomAfter(), r.length - frame)
+        val maxLeft = minOf(r.roomBefore(), l.length - frame)
         return dt.coerceIn(-maxLeft.coerceAtLeast(0f), maxRight.coerceAtLeast(0f))
     }
 

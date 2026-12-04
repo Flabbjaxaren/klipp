@@ -58,6 +58,19 @@ class TrimFrameTest {
         }
     }
 
+    /** How far an edge may be pulled out: the material beyond it – a reversed clip reads its from the other end. */
+    @Test fun anEdgeGoesAsFarAsItsMaterial() {
+        // 20 s file, source 3–9 s used (4 s at 1.5×): 3 s before it, 11 s after it
+        val fwd = Clip(1, "c", ClipKind.VIDEO, 2, 10f, 4f, 3f, 20f, 0, speed = 1.5f)
+        assertEquals(2f, fwd.roomBefore(), 1e-4f)
+        assertEquals(11f / 1.5f, fwd.roomAfter(), 1e-4f)
+        val rev = fwd.copy(reverse = true)
+        assertEquals(11f / 1.5f, rev.roomBefore(), 1e-4f)
+        assertEquals(2f, rev.roomAfter(), 1e-4f)
+        // a freeze frame's start needs no material
+        assertEquals(Float.MAX_VALUE, fwd.copy(hold = true).roomBefore())
+    }
+
     @Test fun theLookupIsAskedForTheMiddleOfTheFrameMeant() {
         // 60 fps: the frame that holds 1.0 s is frame 60 – also for a time a hair below 1.0 that rounding left there
         near(60.5 / 60, sourceFrameMiddle(1.0, ending = false, fps = 60.0))

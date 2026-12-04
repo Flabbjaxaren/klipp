@@ -1570,7 +1570,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     }
                                 }
                                 hit is Hit.TrimL && dragId == orig?.id && orig != null && a != null -> {
-                                    var lo = max(0f, orig.start - orig.srcIn / orig.speed)
+                                    // (as far as the source has material beyond the edge – a reversed clip's from its other end)
+                                    var lo = max(0f, orig.start - orig.roomBefore())
                                     if (!rippleTrim && !positionTrim) {
                                         val prevEnd = state.clips.filter { it.track == orig.track && it.id != orig.id && it.end <= orig.start + 0.001f }.maxOfOrNull { it.end }
                                         if (prevEnd != null) lo = max(lo, prevEnd)
@@ -1618,7 +1619,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     }
                                 }
                                 hit is Hit.TrimR && dragId == orig?.id && orig != null && a != null -> {
-                                    var hi = orig.start + (orig.srcLen - orig.srcIn) / orig.speed
+                                    var hi = orig.end + orig.roomAfter()
                                     if (!rippleTrim && !positionTrim) {
                                         val nextStart = state.clips.filter { it.track == orig.track && it.id != orig.id && it.start >= orig.end - 0.001f }.minOfOrNull { it.start }
                                         if (nextStart != null) hi = min(hi, nextStart)

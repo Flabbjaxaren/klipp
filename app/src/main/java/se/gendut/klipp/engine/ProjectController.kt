@@ -1045,22 +1045,29 @@ class ProjectController(
         val c = clipSnap(old.id)
         if (abs(inDelta) > 0.0001f) {
             var delta = if (c != null) frameTicks(c.start + inDelta) - exactTicks(c.start) else frameTicks(inDelta.toDouble())
-            // rounding must never go before the file's start (the clip's source start below zero)
-            if (c != null && c.text == null) {
+            // rounding must never go before the file's start (the clip's source start below zero) – or, reversed, past its
+            // end (its start reads from after its source out); a freeze frame has no material to run out of
+            if (c != null && c.text == null && c.hold == null) {
                 val sp = abs(c.speed).coerceAtLeast(1e-6)
-                val minDelta = -exactTicks(c.sourceIn / sp)
-                if (delta < minDelta) delta = minDelta
+                val room = if (c.reverse) MediaProbe.length(uriOf(c.item), snapshot.media.firstOrNull { it.id == c.item }?.duration)
+                    ?.let { len -> (len - (c.sourceIn + c.duration * sp)).coerceAtLeast(0.0) } else c.sourceIn
+                if (room != null) {
+                    val minDelta = -exactTicks(room / sp)
+                    if (delta < minDelta) delta = minDelta
+                }
             }
             p.put("edge", "in").put("delta", delta)
         } else {
             val dl = (updated.length - old.length).toDouble()
             var delta = if (c != null) frameTicks(c.start + c.duration + dl) - exactTicks(c.start + c.duration) else frameTicks(dl)
-            // …or past the file's end (according to Media3, same as the player)
+            // …or past the file's end (according to Media3, same as the player) – reversed, before its start (its end reads
+            // from before its source in)
             if (c != null && c.text == null) {
-                val len = MediaProbe.length(uriOf(c.item), snapshot.media.firstOrNull { it.id == c.item }?.duration)
-                if (len != null) {
-                    val sp = abs(c.speed).coerceAtLeast(1e-6)
-                    val maxDelta = exactTicks((len - (c.sourceIn + c.duration * sp)) / sp)
+                val sp = abs(c.speed).coerceAtLeast(1e-6)
+                val room = if (c.reverse && c.hold == null) c.sourceIn
+                    else MediaProbe.length(uriOf(c.item), snapshot.media.firstOrNull { it.id == c.item }?.duration)?.let { len -> len - (c.sourceIn + c.duration * sp) }
+                if (room != null) {
+                    val maxDelta = exactTicks(room / sp)
                     if (delta > maxDelta) delta = maxDelta.coerceAtLeast(minOf(0L, delta))
                 }
             }
