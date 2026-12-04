@@ -88,4 +88,38 @@ class AutoCaptionsRunTest {
         assertEquals(1, p.imports)
         assertEquals(0, second.imports)
     }
+
+    /**
+     * F84 follow-up: the import is several engine steps (the old captions deleted, the new ones imported, the snapshot
+     * read again). Cancel inside it once deleted half the work: the old captions gone, no new track, an undo step
+     * committed and "Canceled". Once the import has begun it finishes whole, and the message tells what was made.
+     */
+    @Test
+    fun cancelInsideTheImportFinishesItWhole() {
+        val gate = CompletableDeferred<Unit>()
+        val steps = mutableListOf<String>()
+        val p = object : AutoCaptions.CaptionProject {
+            override fun sameLoad() = true
+            override suspend fun words(item: Long) = heard
+            override suspend fun import(srt: File): Boolean {
+                steps += "deleted old"
+                gate.await()
+                steps += "imported new"
+                kotlinx.coroutines.yield()
+                steps += "refreshed"
+                return true
+            }
+            override suspend fun transcribe(run: AutoCaptions.Run, items: List<Long>, then: suspend () -> String): String = error("all transcripts exist")
+        }
+        AutoCaptions.captions(ctx, clips, p)
+        pump { steps.isNotEmpty() }
+        assertEquals(listOf("deleted old"), steps)
+        AutoCaptions.cancel()
+        gate.complete(Unit)
+        pump { !AutoCaptions.running }
+        assertEquals("the import is all or nothing", listOf("deleted old", "imported new", "refreshed"), steps)
+        assertFalse(AutoCaptions.running)
+        assertTrue("the message tells the captions were made, not Canceled: ${AutoCaptions.message}",
+            AutoCaptions.message != Str.t(R.string.transcribe_canceled) && AutoCaptions.message.orEmpty().startsWith("1 "))
+    }
 }

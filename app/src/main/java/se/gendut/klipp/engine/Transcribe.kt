@@ -719,8 +719,16 @@ object AutoCaptions {
         withContext(Dispatchers.IO) { f.writeText(SpeechText.srt(lines)) }
         // (called off meanwhile: no captions track)
         currentCoroutineContext().ensureActive()
-        if (!import(f)) throw NotKept()
-        return Str.p(R.plurals.transcribe_done, lines.size, lines.size, run.seconds())
+        // Once begun, the import runs whole: it is several engine steps (the last run's captions deleted, the new ones
+        // imported, the snapshot read again), and a Cancel between them left the old captions deleted, no new track and
+        // a stale snapshot. A project switch is still turned away by the import's own epoch check.
+        val done = Str.p(R.plurals.transcribe_done, lines.size, lines.size, run.seconds())
+        withContext(NonCancellable) {
+            if (!import(f)) throw NotKept()
+            // (made: a Cancel that came during the import doesn't say "Canceled")
+            run.kept = done
+        }
+        return done
     }
 
     /**
@@ -810,7 +818,11 @@ object AutoCaptions {
     }
 
     /** The job's start time (for "… in 12 s"). */
-    internal class Run(val t0: Long = System.nanoTime()) { fun seconds() = (System.nanoTime() - t0) / 1e9 }
+    internal class Run(val t0: Long = System.nanoTime()) {
+        fun seconds() = (System.nanoTime() - t0) / 1e9
+        /** The result's message once it is stored for good (shown even when a call-off came while it was stored). */
+        @Volatile var kept: String? = null
+    }
 
     /**
      * One speech job: the model is loaded (on the CPU) and freed afterwards. [work] gets a recognizer (pcm, max segment
@@ -834,7 +846,7 @@ object AutoCaptions {
             try {
                 message = run.work()
             } catch (e: CancellationException) {
-                message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.transcribe_canceled)
+                message = run.kept ?: Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.transcribe_canceled)
                 throw e
             } catch (e: NotKept) {
                 message = Str.t(R.string.analysis_not_kept)
