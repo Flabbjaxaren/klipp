@@ -148,8 +148,8 @@ object ExportGuard {
     interface Entries {
         /** The entry: true pending (being written), false published, null gone. */
         fun pending(c: Context, uri: Uri): Boolean?
-        /** This app's own pending entries in Movies/Klipp. */
-        fun ownPending(c: Context): List<Uri>
+        /** This app's own pending entries in Movies/Klipp made before [before] (seconds since 1970). */
+        fun ownPending(c: Context, before: Long): List<Uri>
         fun delete(c: Context, uri: Uri)
     }
 
@@ -164,7 +164,14 @@ object ExportGuard {
         if (checked) return
         checked = true
         interrupted(c)?.let { notice = it }
-        Thread({ runCatching { sweep(c) } }, "export-sweep").start()
+        val since = processStart()
+        Thread({ runCatching { sweep(c, since) } }, "export-sweep").start()
+    }
+
+    /** When this process started, in seconds since 1970 (as MediaStore dates its entries). */
+    private fun processStart(): Long {
+        val ago = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
+        return (System.currentTimeMillis() - ago.coerceAtLeast(0)) / 1000
     }
 
     /** The export marked as running (as in the preferences; diagnostics). */
@@ -221,13 +228,14 @@ object ExportGuard {
     }
 
     /**
-     * This app's pending entries in Movies/Klipp, removed: at the start of a process nothing of ours is being written, so
-     * any is a half file left by an export cut off (Android would otherwise keep it hidden for a week). Skipped if an
-     * export has begun meanwhile.
+     * This app's pending entries in Movies/Klipp made before this process started ([before], seconds since 1970),
+     * removed: they are half files left by exports cut off (Android would otherwise keep them hidden for a week). Only
+     * those: the sweep runs beside the app, and an export started while it looked – after its check that none runs –
+     * had its new entry listed and deleted with the leftovers. Skipped if an export has begun meanwhile.
      */
-    fun sweep(c: Context): Int {
+    fun sweep(c: Context, before: Long): Int {
         if (prefs(c).getString("running", null) != null) return 0
-        val left = entries.ownPending(c)
+        val left = entries.ownPending(c, before)
         left.forEach { runCatching { entries.delete(c, it) } }
         if (left.isNotEmpty()) se.gendut.klipp.CrashReport.note("export: ${left.size} half-written file(s) removed from Movies/Klipp")
         return left.size
@@ -261,10 +269,10 @@ internal object MediaStoreEntries : ExportGuard.Entries {
         if (uri.authority != MediaStore.AUTHORITY) true
         else query(c, uri, null, null)?.use { if (it.moveToFirst()) it.getInt(1) == 1 else null }
 
-    override fun ownPending(c: Context): List<Uri> {
+    override fun ownPending(c: Context, before: Long): List<Uri> {
         val base = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        val where = "${MediaStore.MediaColumns.IS_PENDING}=1 AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
-        return query(c, base, where, arrayOf(c.packageName, DIR))?.use { cur ->
+        val where = "${MediaStore.MediaColumns.IS_PENDING}=1 AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=? AND ${MediaStore.MediaColumns.DATE_ADDED}<?"
+        return query(c, base, where, arrayOf(c.packageName, DIR, before.toString()))?.use { cur ->
             buildList { while (cur.moveToNext()) add(android.content.ContentUris.withAppendedId(base, cur.getLong(0))) }
         }.orEmpty()
     }

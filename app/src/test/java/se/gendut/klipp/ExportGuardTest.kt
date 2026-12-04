@@ -42,11 +42,16 @@ class ExportGuardTest {
         assertNull(ExportGuard.interrupted(c))
     }
 
-    /** MediaStore as the tests set it: entry → pending (true), published (false); gone when absent. */
-    private class FakeEntries(val rows: MutableMap<Uri, Boolean>) : ExportGuard.Entries {
+    /** MediaStore as the tests set it: entry → pending (true), published (false); gone when absent. Made at [added] (s). */
+    private class FakeEntries(val rows: MutableMap<Uri, Boolean>, val added: MutableMap<Uri, Long> = mutableMapOf()) : ExportGuard.Entries {
         val deleted = mutableListOf<Uri>()
+        /** Called while listing: an export starting in the middle of the sweep. */
+        var whileListing: () -> Unit = {}
         override fun pending(c: android.content.Context, uri: Uri) = rows[uri]
-        override fun ownPending(c: android.content.Context) = rows.filterValues { it }.keys.toList()
+        override fun ownPending(c: android.content.Context, before: Long): List<Uri> {
+            whileListing()
+            return rows.filter { (u, p) -> p && (added[u] ?: 0) < before }.keys.toList()
+        }
         override fun delete(c: android.content.Context, uri: Uri) { deleted += uri; rows.remove(uri) }
     }
 
@@ -101,12 +106,29 @@ class ExportGuardTest {
         val f = FakeEntries(mutableMapOf(a to true, b to true, whole to false))
         withEntries(f) {
             ExportGuard.end(c)
-            assertEquals(2, ExportGuard.sweep(c))
+            assertEquals(2, ExportGuard.sweep(c, before = 1_000))
             assertEquals(setOf(a, b), f.deleted.toSet())
             // an export begun meanwhile: its entry is left alone
             f.rows[a] = true
             ExportGuard.begin(c, "Pågår")
-            assertEquals(0, ExportGuard.sweep(c))
+            assertEquals(0, ExportGuard.sweep(c, before = 1_000))
+            ExportGuard.end(c)
+        }
+    }
+
+    /** An export that starts while the sweep looks – after its check that none runs – keeps its new entry. */
+    @Test fun anExportStartedDuringTheSweepKeepsItsFile() {
+        Str.init(c)
+        val old = Uri.parse("content://media/external/video/media/31")
+        val fresh = Uri.parse("content://media/external/video/media/32")
+        val f = FakeEntries(mutableMapOf(old to true), mutableMapOf(old to 900))
+        withEntries(f) {
+            ExportGuard.end(c)
+            // the process started at 1000 s; the export begins and makes its entry while the sweep lists
+            f.whileListing = { ExportGuard.begin(c, "Ny"); ExportGuard.writing(c, fresh); f.rows[fresh] = true; f.added[fresh] = 1_005 }
+            assertEquals(1, ExportGuard.sweep(c, before = 1_000))
+            assertEquals(listOf(old), f.deleted)
+            assertEquals(true, f.rows[fresh])
             ExportGuard.end(c)
         }
     }
