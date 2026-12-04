@@ -1242,18 +1242,8 @@ class ProgramPlayback(private val context: Context) {
     }
 
     /** Key for what affects playback (clips, positions, sources, properties) – not in/out in the source. */
-    private fun keyOf(s: Snapshot, uriOf: (Long) -> Uri?): String {
-        val q = s.sequence ?: return ""
-        val sb = StringBuilder()
-        sb.append(playerLook).append(master).append(hdrCodecFailed).append(LiveGrades.structureKey(grades)).append('#').append(q.width).append('x').append(q.height).append(q.captions).append('#')
-        for (t in q.video + q.audio) {
-            sb.append(t.id).append(t.enabled).append(t.muted).append(t.solo).append(t.volumeDb).append(t.transitions).append(t.volKf).append(t.autoMode)
-                .append(t.afx.map { it.copy(params = emptyMap()) }).append('|')
-            // the audio effects' values change live in the chains (no rebuild) – only which effects exist counts
-            for (c in t.clips) sb.append(c.copy(afx = c.afx.map { it.copy(params = emptyMap()) })).append(':').append(uriOf(c.item)?.let { Proxies.videoUri(it) }).append(';')
-        }
-        return sb.toString()
-    }
+    private fun keyOf(s: Snapshot, uriOf: (Long) -> Uri?): String =
+        PlaybackKey.timeline(s, "" + playerLook + master + hdrCodecFailed + LiveGrades.structureKey(grades)) { id -> uriOf(id)?.let { Proxies.videoUri(it) } }
 
     /** The pre-render chunks at the latest build (for the render bar and the rendering). */
     @Volatile var renderChunks: List<RenderCache.Chunk> = emptyList()
@@ -2067,4 +2057,30 @@ fun Look.applyTo(src: android.graphics.Bitmap): android.graphics.Bitmap {
 object MainFrames {
     internal val released = se.gendut.klipp.ReleasedFrames(kind = "mainreleased")
     @Volatile var originUs = 0L
+}
+
+/** The program player's rebuild key for the timeline (see ProgramPlayback.keyOf). */
+internal object PlaybackKey {
+    /**
+     * Key for what affects playback (clips, positions, sources, properties) – not in/out in the source. [head] is the
+     * player's own state (look, master, HDR fallback, the grades' structure); [videoUriOf] the file an item plays from.
+     */
+    fun timeline(s: Snapshot, head: String, videoUriOf: (Long) -> Any?): String {
+        val q = s.sequence ?: return ""
+        val sb = StringBuilder()
+        sb.append(head).append('#').append(q.width).append('x').append(q.height).append(q.captions).append('#')
+        for (t in q.video + q.audio) {
+            sb.append(t.id).append(t.enabled).append(t.muted).append(t.solo).append(t.volumeDb).append(t.transitions).append(t.volKf).append(t.autoMode)
+                .append(t.afx.map { it.copy(params = emptyMap()) }).append('|')
+            // the audio effects' values change live in the chains (no rebuild) – only which effects exist counts. A clip's
+            // name, color label, group and link are only shown in the timeline: nothing that builds the player (the
+            // composition, the layers, the sound, the render and node caches) reads them, so a label or Group/Ungroup
+            // doesn't rebuild the player. Should one of them come to change the picture or sound, take it out of this list.
+            for (c in t.clips) {
+                sb.append(c.copy(name = "", label = null, group = null, link = null, afx = c.afx.map { it.copy(params = emptyMap()) }))
+                    .append(':').append(videoUriOf(c.item)).append(';')
+            }
+        }
+        return sb.toString()
+    }
 }
