@@ -194,6 +194,36 @@ class ProjectResourcesTest {
         assertEquals(setOf("Looks/Night", "Other/Night", "Acme", "Acme2", "Acme3"), u.resources.map { it.name }.toSet())
     }
 
+    @Test fun resourcesWhoseNamesDontFitTheManifestAreStillCountedAsMissing() {
+        // room in the manifest for the media list (none here) but not for the LUTs' and fonts' names: none of them
+        // goes in, and the import must still say how many weren't brought
+        val limits = PackageLimits(maxManifestBytes = 4096 + 500)
+        val (bytes, w) = pack(phone("nofit", acme2 = true), limits)
+        assertEquals(6, w.missingResources.size)
+        val manifest = JSONObject(String(entries(bytes).getValue("klipp.json")))
+        assertFalse(manifest.getBoolean("complete"))
+        assertTrue("the names are left out", !manifest.has("missingResources"))
+        val v = ProjectPackage.verify(ByteArrayInputStream(bytes), limits)
+        assertTrue(v.problem, v.ok)
+        assertFalse(v.complete)
+        val u = ProjectPackage.read(ByteArrayInputStream(bytes), tmp.newFolder("nofit-m"), limits = limits, resDir = File(tmp.root, "nofit-r"))
+        assertTrue(u.resources.isEmpty())
+        assertEquals(6, u.missingResources)
+    }
+
+    @Test fun anOlderPackageListingMissingResourcesWithoutACountStillCountsThem() {
+        val out = ByteArrayOutputStream()
+        val manifest = "{\"format\":1,\"media\":[],\"complete\":false,\"resources\":[]," +
+            "\"missingResources\":[{\"kind\":\"lut\",\"name\":\"Brand\"},{\"kind\":\"font\",\"name\":\"Acme\"}]}"
+        ZipOutputStream(out).use { z ->
+            for ((n, b) in listOf("project.fcproj" to "P", "side.json" to "{}", "klipp.json" to manifest)) {
+                z.putNextEntry(ZipEntry(n)); z.write(b.toByteArray()); z.closeEntry()
+            }
+        }
+        val u = ProjectPackage.read(ByteArrayInputStream(out.toByteArray()), tmp.newFolder("old-m"), resDir = File(tmp.root, "old-r"))
+        assertEquals(2, u.missingResources)
+    }
+
     @Test fun aDamagedResourceIsRefused() {
         val (bytes, _) = pack(phone("d", acme2 = true))
         val out = ByteArrayOutputStream()

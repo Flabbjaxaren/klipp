@@ -136,6 +136,9 @@ object ProjectPackage {
                 .put("withMedia", media.isNotEmpty()).put("complete", unreadable.isEmpty() && missingRes.isEmpty())
             if (unreadable.isNotEmpty()) manifest.put("missing", JSONArray(unreadable))
             if (resources.isNotEmpty()) manifest.put("resources", resItems)
+            // the names of those left out only when they fit; their number always (a few bytes, in the 4096 the
+            // manifest keeps beyond the media list), so an import still says how many weren't brought
+            if (missingRes.isNotEmpty()) manifest.put("missingResourceCount", missingRes.size)
             if (missingRes.isNotEmpty() && listed) manifest.put("missingResources", JSONArray().also { a ->
                 for (r in missingRes) a.put(JSONObject().put("kind", r.kind).put("name", r.name))
             })
@@ -285,11 +288,18 @@ object ProjectPackage {
             }
             done = true
             return Unpacked(p, s, thumb, media, m.optJSONArray("missing")?.length() ?: 0, resources,
-                m.optJSONArray("missingResources")?.length() ?: 0)
+                missingResourceCount(m))
         } finally {
             if (!done) for (f in made.asReversed()) runCatching { f.delete() }
         }
     }
+
+    /**
+     * How many LUTs and fonts the package couldn't carry: the count the manifest gives (written even when the names
+     * didn't fit), or – in a package made before the count – the names it lists.
+     */
+    private fun missingResourceCount(m: JSONObject): Int =
+        maxOf(m.optInt("missingResourceCount", 0), m.optJSONArray("missingResources")?.length() ?: 0).coerceAtLeast(0)
 
     /**
      * The current entry as JSON, null when it is none. Its bytes are let go before the text is parsed (the parse is
