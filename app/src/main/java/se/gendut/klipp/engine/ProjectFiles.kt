@@ -134,3 +134,18 @@ internal object SideFile {
         java.io.File(src.path + ".rescued-" + now).also { runCatching { src.copyTo(it, overwrite = true) } }
     }
 }
+
+/** When an autosave runs. */
+internal object SavePacing {
+    /** A save waits for this long a pause in the changes (every change asks again)… */
+    const val QUIET_MS = 1200L
+    /** …but never longer than this after the first change not yet saved. */
+    const val MAX_WAIT_MS = 5000L
+
+    /**
+     * How long a save asked for at [now] waits, the first change not yet saved having come at [firstPending]. Each
+     * change put the save off by the whole pause again, so changes coming faster than that (a long grading drag, a run
+     * of edits) saved nothing at all until they stopped – and a crash meanwhile took all of it.
+     */
+    fun delayMs(now: Long, firstPending: Long): Long = minOf(QUIET_MS, (firstPending + MAX_WAIT_MS - now).coerceAtLeast(0L))
+}

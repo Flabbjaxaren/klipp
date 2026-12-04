@@ -101,4 +101,23 @@ class ProjectFilesTest {
         assertEquals(listOf("{broken main", "{broken bak"), kept.map { it.readText() })
         assertTrue(kept.none { it.name.endsWith(".media.json") || it.name.endsWith(".media.json.bak") })
     }
+
+    /** F11: changes every half second still get saved – within the longest wait after the first one. */
+    @Test fun anAutosaveWaitsAtMostTheLongestWait() {
+        val pacing = se.gendut.klipp.engine.SavePacing
+        // a change every 500 ms for a minute: each asks for a save; when does one first run?
+        var firstPending = 0L
+        var due = Long.MAX_VALUE
+        // (from 1 s: 0 means "nothing pending", as the phone's clock never reads)
+        val start = 1_000L
+        var t = start
+        while (t < 61_000 && t < due) {
+            if (firstPending == 0L) firstPending = t
+            due = t + pacing.delayMs(t, firstPending)
+            t += 500
+        }
+        assertTrue("first save ${due - start} ms after the first change", due - start <= pacing.MAX_WAIT_MS)
+        // a single change: the usual pause
+        assertEquals(pacing.QUIET_MS, pacing.delayMs(10_000, 10_000))
+    }
 }

@@ -1846,12 +1846,19 @@ class ProjectController(
 
     override fun requestSave() = scheduleSave()
 
+    /** When the first change not yet saved came (elapsed ms; 0 = none): autosaves wait at most [SavePacing.MAX_WAIT_MS] after it. */
+    private var firstPending = 0L
+
     private fun scheduleSave() {
         if (restoring || saveBlocked) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (firstPending == 0L) firstPending = now
+        val wait = SavePacing.delayMs(now, firstPending)
         saveJob?.cancel()
         saveJob = scope.launch {
-            kotlinx.coroutines.delay(1200)
+            kotlinx.coroutines.delay(wait)
             save()
+            firstPending = 0L
         }
     }
 
