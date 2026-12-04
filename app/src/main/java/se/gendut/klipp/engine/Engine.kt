@@ -689,4 +689,23 @@ class PictureSizes(private val load: (android.net.Uri) -> Pair<Int, Int>?) {
         val k = uri.toString()
         return sizes[k] ?: load(uri)?.also { sizes[k] = it }
     }
+
+    /**
+     * The sizes of [uris] by address, each file read at most once in this call. A refit looked each clip up on its own,
+     * so a file that can't be read (offline, revoked, broken – never kept, see [of]) was read again for every clip
+     * that uses it. Blocking: call off the main thread ([byItem]).
+     */
+    fun ofAll(uris: Collection<android.net.Uri?>): Map<String, Pair<Int, Int>?> =
+        uris.filterNotNull().distinctBy { it.toString() }.associate { it.toString() to of(it) }
+
+    /**
+     * The sizes of items' files ([addr]: item → its file's address), read on [io]. A Fill / Fit or format change
+     * read them on the main thread – the edit runs in the UI's scope – and a file not yet read was opened there with a
+     * metadata reader, then decoded for its bounds; now the main thread only waits for the table.
+     */
+    suspend fun byItem(addr: Map<Long, android.net.Uri?>, io: kotlinx.coroutines.CoroutineDispatcher): Map<Long, Pair<Int, Int>?> =
+        withContext(io) {
+            val s = ofAll(addr.values)
+            addr.mapValues { (_, u) -> u?.let { s[it.toString()] } }
+        }
 }

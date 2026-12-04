@@ -8,6 +8,7 @@ import se.gendut.klipp.engine.FormatChange
 import se.gendut.klipp.engine.Kf
 import se.gendut.klipp.engine.KfKeys
 import se.gendut.klipp.engine.SequenceSnap
+import se.gendut.klipp.engine.TextSnap
 import se.gendut.klipp.engine.TrackSnap
 
 class FormatChangeTest {
@@ -54,5 +55,56 @@ class FormatChangeTest {
         // a size set by hand, moving or not, is left alone
         assertEquals(null, FormatChange.refitBase(emptyList(), 80.0, 1.0))
         assertEquals(null, FormatChange.refitBase(listOf(60.0, 75.0), 60.0, 1.344))
+    }
+
+    /**
+     * OPT02: the refit's scales, now worked out from a size table read beforehand (off the main thread), are the
+     * ones the controller wrote before – the old expressions are the oracle here, compared exactly.
+     */
+    @Test fun refitWritesMatchTheOldMath() {
+        val land = 1920 to 1080
+        val sizes = mapOf(1L to land, 2L to land, 3L to (1080 to 1920), 4L to land, 5L to null)
+        fun c(id: Long, item: Long, scale: Double = 100.0, kf: Map<String, List<Kf>> = emptyMap(), text: TextSnap? = null) =
+            ClipSnap(id, item, "c", 0.0, 4.0, 0.0, 1.0, null, scale = scale, kf = kf, text = text)
+        val zoom = mapOf(KfKeys.SCALE to listOf(Kf(0, 0.0, listOf(100.0)), Kf(48000, 1.0, listOf(115.0))))
+        val clips = listOf(
+            c(10, 1),                                        // fitted 16:9
+            c(11, 2, kf = zoom),                             // a zoom in from fitted
+            c(12, 3, scale = 150.0),                         // set by hand: stays
+            c(13, 4, text = TextSnap("T", 80.0, null, null)), // a title: stays
+            c(14, 5),                                        // size unknown: stays
+            c(15, 3),                                        // portrait, fitted
+        )
+        // the old math, as refitClips had it
+        fun ratio(sz: Pair<Int, Int>, w: Int, h: Int): Double {
+            val fx = w.toDouble() / sz.first; val fy = h.toDouble() / sz.second
+            return maxOf(fx, fy) / minOf(fx, fy)
+        }
+        for (fill in listOf(true, false)) {
+            val got = FormatChange.refitWrites(clips, sizes, 1920, 1080, 1080, 1920, fill)
+            val want = mutableListOf<FormatChange.ScaleWrite>()
+            for (cl in clips) {
+                if (cl.text != null) continue
+                val sz = sizes[cl.item] ?: continue
+                val keys = cl.kf[KfKeys.SCALE].orEmpty()
+                val base = FormatChange.refitBase(keys.mapNotNull { it.v.firstOrNull() }, cl.scale, ratio(sz, 1920, 1080)) ?: continue
+                val ns = if (fill) 100.0 * ratio(sz, 1080, 1920) else 100.0
+                if (kotlin.math.abs(ns - base) <= 0.01) continue
+                want += FormatChange.ScaleWrite(cl.id, ns, keys.map { k -> k.mt to (k.v.firstOrNull() ?: base) * ns / base })
+            }
+            assertEquals(want, got)
+        }
+        // and what they are: a landscape picture filling a portrait frame is 316 % (16:9 against 9:16) and its zoom
+        // keeps its 1.15 step; the portrait picture already fits (and fills) the portrait frame, so it isn't written
+        val fill = FormatChange.refitWrites(clips, sizes, 1920, 1080, 1080, 1920, true)
+        val r = (1920.0 / 1080) * (1920.0 / 1080)
+        assertEquals(listOf(10L, 11L), fill.map { it.clip })
+        assertEquals(100.0 * r, fill[0].static, 1e-9)
+        assertTrue(fill[0].keys.isEmpty())
+        assertEquals(listOf(0L, 48000L), fill[1].keys.map { it.first })
+        assertEquals(100.0 * r, fill[1].keys[0].second, 1e-9)
+        assertEquals(115.0 * r, fill[1].keys[1].second, 1e-9)
+        // fitting the portrait frame instead: every clip was fitted already, so nothing is written
+        assertTrue(FormatChange.refitWrites(clips, sizes, 1920, 1080, 1080, 1920, false).isEmpty())
     }
 }

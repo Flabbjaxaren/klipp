@@ -2813,6 +2813,8 @@ class ProjectController(
         val p = JSONObject().put("width", width).put("height", height).put("fps", fps).put("scaleMotion", scaleMotion)
         sampleRate?.let { p.put("sampleRate", it) }
         val q0 = snapshot.sequence
+        // (the clips' sizes for the refit, read before anything is changed)
+        val sizes = if (old != null && fill != null) sizesFor(before) else emptyMap()
         if (q0 == null) engine.tryExec("file.newSequence", newSeqParams().put("width", width).put("height", height).put("fps", fps).apply { sampleRate?.let { put("sampleRate", it) } })
         else group(Str.t(R.string.projectcontroller_undo_sequence_settings)) {
             engine.tryExec("sequence.settings", p).onFailure { onMessage(Str.t(R.string.projectcontroller_change_failed, friendly(it.message))) }
@@ -2825,7 +2827,7 @@ class ProjectController(
                             .put("param", "position").put("mediaTime", mt).put("value", JSONArray().put(v[0]).put(v[1])))
                     }
                     // then each clip fills the new frame (cropped) or fits inside it (bars), as asked
-                    if (old != null && fill != null) refitClips(before, old.first, old.second, width, height, fill)
+                    if (old != null && fill != null) refitClips(before, sizes, old.first, old.second, width, height, fill)
                 }
         }
         refresh()
@@ -2840,8 +2842,10 @@ class ProjectController(
     fun refitToFrame(fill: Boolean, was: Boolean = !fill) = scope.launch { editLock.withLock {
         val top = runCatching { engine.snapshot().undoIds.lastOrNull() }.getOrNull()
         snapshot.sequence?.let { q ->
+            val clips = q.video.flatMap { it.clips }
+            val sizes = sizesFor(clips)
             group(Str.t(if (fill) R.string.projectsscreen_clips_fill else R.string.projectsscreen_clips_fit)) {
-                refitClips(q.video.flatMap { it.clips }, q.width, q.height, q.width, q.height, fill)
+                refitClips(clips, sizes, q.width, q.height, q.width, q.height, fill)
             }
             refresh()
         }
@@ -2869,29 +2873,21 @@ class ProjectController(
      * fit it (bars); a clip whose scale moves has every keyframe scaled alike. A scale set by hand stays as it is
      * (positions are moved by FormatChange). The engine's own "scale motion" isn't used: it scales Scale as if it were in source pixels.
      */
-    private suspend fun refitClips(clips: List<ClipSnap>, w0: Int, h0: Int, w1: Int, h1: Int, fill: Boolean) {
-        fun fillRatio(item: Long, w: Int, h: Int): Double? {
-            val sz = itemPictureSize(item) ?: return null
-            val fx = w.toDouble() / sz.first; val fy = h.toDouble() / sz.second
-            return maxOf(fx, fy) / minOf(fx, fy)
-        }
-        for (c in clips) {
-            if (c.text != null) continue
-            // a scale that moves (a zoom preset, keyframes): its first keyframe says whether the clip was fitted or filling,
-            // and every keyframe is scaled by the same factor – the movement stays, the picture fills (or fits) the new
-            // frame (they were left as they were, so a zoomed clip showed bars at the sides of a wider format)
-            val keys = c.kf[KfKeys.SCALE].orEmpty()
-            val r0 = fillRatio(c.item, w0, h0) ?: continue
-            // (the keyframe the clip rests at: its first, or for a zoom out its smallest – see FormatChange.refitBase)
-            val base = FormatChange.refitBase(keys.mapNotNull { it.v.firstOrNull() }, c.scale, r0) ?: continue
-            val r1 = fillRatio(c.item, w1, h1) ?: continue
-            val ns = if (fill) 100.0 * r1 else 100.0
-            if (kotlin.math.abs(ns - base) <= 0.01) continue
-            if (keys.isEmpty()) engine.tryExec("effects.setParam", JSONObject().put("clip", c.id).put("effect", "motion").put("param", "scale").put("value", ns))
-            else for (k in keys) engine.tryExec("effects.setKeyframe", JSONObject().put("clip", c.id).put("effect", "motion").put("param", "scale")
-                .put("mediaTime", k.mt).put("value", (k.v.firstOrNull() ?: base) * ns / base))
+    private suspend fun refitClips(clips: List<ClipSnap>, sizes: Map<Long, Pair<Int, Int>?>, w0: Int, h0: Int, w1: Int, h1: Int, fill: Boolean) {
+        for (wr in FormatChange.refitWrites(clips, sizes, w0, h0, w1, h1, fill)) {
+            if (wr.keys.isEmpty()) engine.tryExec("effects.setParam", JSONObject().put("clip", wr.clip).put("effect", "motion").put("param", "scale").put("value", wr.static))
+            else for ((mt, v) in wr.keys) engine.tryExec("effects.setKeyframe", JSONObject().put("clip", wr.clip).put("effect", "motion").put("param", "scale")
+                .put("mediaTime", mt).put("value", v))
         }
     }
+
+    /**
+     * The picture sizes [refitClips] needs, by item, read off the main thread ([PictureSizes.byItem]) – before the
+     * refit's group opens, so a slow or cancelled read leaves no half-made step. (The addresses are looked up here,
+     * on the caller's thread, where the item map is kept.)
+     */
+    private suspend fun sizesFor(clips: List<ClipSnap>): Map<Long, Pair<Int, Int>?> =
+        pictureSizes.byItem(clips.filter { it.text == null }.map { it.item }.distinct().associateWith { uriOf(it) }, Dispatchers.IO)
 
     /**
      * The project fills the frame ([ProjectFit]): new video clips placed as fitted (Scale 100 %) are scaled to fill it,
