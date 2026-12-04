@@ -170,4 +170,27 @@ class PausedFrameTest {
         assertEquals(null, PausedSeek.position(6.2833333, 6.2333333, 1, 60.0))
         assertEquals(0L to true, PausedSeek.position(0.08, 0.0, 0, 25.0))
     }
+
+    /**
+     * F47: a pick at an edit point the player already stands on (a scrub back onto the cut it was at): the seek goes a
+     * millisecond on and back, and the scan waits for both flushes – a millisecond on alone skipped the next clip's first
+     * frame (on the OnePlus the next clip's second frame showed, after the pick gave up).
+     */
+    @Test fun aPickOnAnEditPointThePlayerStandsOnSeeksTwice() {
+        assertEquals("elsewhere: straight there", 9_000L to false, PausedSeek.sameSpot(9_000, 10_000, atSegmentStart = true))
+        assertEquals("on the segment's start: a millisecond on, then back", 10_000L to true, PausedSeek.sameSpot(10_000, 10_000, atSegmentStart = true))
+        assertEquals("inside a segment: a millisecond back", 9_999L to false, PausedSeek.sameSpot(10_000, 10_000, atSegmentStart = false))
+        // the scan with two flushes: the frames after the first flush (the seek a millisecond on) are not the scan's
+        val shown = ArrayList<PausedPick.Result>()
+        val pick = PausedPick { shown += it }
+        val slot = 10_000_000L
+        pick.request(PausedPick.Request(1, slot, atSegmentStart = true, flushes = 2, stepUs = 33_333.3))
+        pick.onFlush()
+        assertEquals(PausedPick.HOLD, pick.onFrame(slot + 33_333, slot + 33_333))
+        assertTrue(shown.isEmpty())
+        pick.onFlush()
+        assertEquals(PausedPick.SHOW, pick.onFrame(slot, slot))
+        assertTrue(shown.single() is PausedPick.Result.Found)
+        assertEquals(slot, (shown.single() as PausedPick.Result.Found).frameUs)
+    }
 }

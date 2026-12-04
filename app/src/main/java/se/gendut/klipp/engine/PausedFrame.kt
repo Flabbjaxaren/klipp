@@ -151,6 +151,18 @@ class PausedPick(private val post: (Result) -> Unit) {
 object PausedSeek {
     const val MAX_BACK_S = 4.0
 
+    /**
+     * Where a pick's seek goes when the player already stands at its position [ms] ([currentMs]) – a seek there is
+     * ignored, no flush, no frames – and whether it goes a millisecond on first ([Pair.second]: the request then waits for
+     * both flushes). At a segment's start [ms] is the segment's first ms: a millisecond later skipped its first frame (an
+     * edit point the player stood on showed the next clip's second frame), a millisecond earlier lies in the item before.
+     */
+    fun sameSpot(ms: Long, currentMs: Long, atSegmentStart: Boolean): Pair<Long, Boolean> = when {
+        ms != currentMs -> ms to false
+        atSegmentStart -> ms to true
+        else -> (ms - 1).coerceAtLeast(0) to false
+    }
+
     /** How far before the slot each attempt begins: a few slots, then further for slow sources and long gaps. */
     fun backs(fps: Double): DoubleArray = doubleArrayOf(3.0 / fps.coerceAtLeast(1.0), 0.5, 2.0)
 

@@ -1449,18 +1449,19 @@ class ProgramPlayback(private val context: Context) {
         // the slot's segment in the played plan (an item of the main player) and where a seek lands on its first frame
         val segStart = cuts.lastOrNull { it <= slotSec + 1e-6 } ?: 0.0
         val p = PausedSeek.position(slotSec, segStart, pausedAttempt, fps) ?: return pickFallback("no attempt left")
-        var ms = p.first
-        // (a seek to the position the player is at is ignored – no new frames)
-        if (ms == player.currentPosition) ms = if (p.second) ms + 1 else (ms - 1).coerceAtLeast(0)
+        // (a seek to the position the player is at is ignored – no new frames: see PausedSeek.sameSpot – at a segment's
+        // start first a millisecond away, then the position itself, the scan waiting for both flushes)
+        val (ms, twice) = PausedSeek.sameSpot(p.first, player.currentPosition, p.second)
         pickMs = ms; pickAtStart = p.second
         pickStepUs = g.stepUs
-        seekPick(PausedPick.Request(pauseGen, pickSlotUs, p.second, stepUs = pickStepUs), ms)
+        seekPick(PausedPick.Request(pauseGen, pickSlotUs, p.second, stepUs = pickStepUs, flushes = if (twice) 2 else 1), ms, twice)
     }
 
-    private fun seekPick(r: PausedPick.Request, ms: Long) {
+    private fun seekPick(r: PausedPick.Request, ms: Long, viaNext: Boolean = false) {
         if (++pausedSeeks > MAX_PICK_SEEKS) return pickFallback("too many seeks")
         pick.request(r)
-        CutTrace.log("pick", "seek $ms (was ${player.currentPosition}, state ${player.playbackState}, pwr ${player.playWhenReady})")
+        CutTrace.log("pick", "seek $ms (was ${player.currentPosition}, state ${player.playbackState}, pwr ${player.playWhenReady})${if (viaNext) " via +1" else ""}")
+        if (viaNext) player.seekTo(ms + 1)
         player.seekTo(ms)
         main.removeCallbacks(pickTimeout)
         main.postDelayed(pickTimeout, PICK_TIMEOUT_MS)
