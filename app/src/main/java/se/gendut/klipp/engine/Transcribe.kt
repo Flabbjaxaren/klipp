@@ -216,7 +216,7 @@ object SpeechModels {
     fun delete(c: Context, m: SpeechModel) { file(c, m).delete(); File(file(c, m).path + ".part").delete() }
 }
 
-/** Audio from a file as 16 kHz mono (what whisper wants). Same extractors and time base as playback. */
+/** Audio from a file as 16 kHz mono (what whisper wants). Same extractors and time base as playback; placed by time ([TimePlacer]). */
 object SpeechAudio {
     const val RATE = 16_000
 
@@ -239,6 +239,9 @@ object SpeechAudio {
                 var channels = runCatching { fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(2)
                 var float = false
                 val rs = Resampler(target)
+                // by its times where the player plays it by them (a file whose timing is off plays from its stand-in); a
+                // file in time plays by its sample count, and is read so
+                val placer = TimePlacer(from, to, byTime = AudioStreams.timing(uri) == AudioStreams.Timing.IRREGULAR)
                 val info = MediaCodec.BufferInfo()
                 var inputDone = false
                 while (true) {
@@ -270,14 +273,13 @@ object SpeechAudio {
                             val b = codec.getOutputBuffer(o)!!.order(java.nio.ByteOrder.nativeOrder())
                             b.position(info.offset); b.limit(info.offset + info.size)
                             val frames = info.size / (channels * (if (float) 4 else 2))
-                            val t0 = info.presentationTimeUs / 1e6
+                            val mono = FloatArray(frames)
                             for (k in 0 until frames) {
                                 var s = 0f
                                 for (ch in 0 until channels) s += if (float) b.float else b.short / 32768f
-                                val t = t0 + k.toDouble() / rate
-                                if (t < from || t >= to) continue
-                                rs.push(s / channels, rate, out)
+                                mono[k] = s / channels
                             }
+                            placer.block(info.presentationTimeUs / 1e6, rate, mono) { v -> rs.push(v, rate, out) }
                         }
                         codec.releaseOutputBuffer(o, false)
                         if (eos) break
@@ -290,6 +292,38 @@ object SpeechAudio {
             out.toArray()
         } finally {
             ex.release()
+        }
+    }
+
+    /**
+     * Puts the decoded blocks of [from]–[to] where their times say (F92; [byTime], for a file the player plays from its
+     * time-placed stand-in – one in time plays by its sample count, and is read one block after another), as the
+     * stand-in does (PcmBlocks): a
+     * block that starts later than what was pushed so far is preceded by silence – the stream's late start, a gap in it –
+     * and one that starts earlier has its frames already covered dropped (an overlap). Within [PcmBlocks.SLACK_US] after
+     * the first block it follows straight on (times rounded to the ms). The samples used to be pushed one after another,
+     * so every word after a gap – or in a stream that starts late – was placed that much too early (captions, text-based
+     * cuts and beat markers on such a file missed the sound the player now plays in time).
+     */
+    internal class TimePlacer(private val from: Double, private val to: Double, private val byTime: Boolean = true) {
+        /** Samples pushed so far, at the blocks' rate: the time reached is [from] + pushed / rate. */
+        private var pushed = 0L
+        private var following = false
+
+        /** Block [mono] (one value per frame) whose first frame is at [t0] seconds, [rate] frames a second. */
+        fun block(t0: Double, rate: Int, mono: FloatArray, push: (Float) -> Unit) {
+            // the first frame not before [from]
+            val k0 = maxOf(0, Math.ceil((from - t0) * rate - 1e-9).toInt())
+            if (k0 >= mono.size || t0 + k0.toDouble() / rate >= to) return
+            val dev = if (byTime) Math.round((t0 + k0.toDouble() / rate - from) * rate) - pushed else 0L
+            val slack = if (following) maxOf(1L, rate * PcmBlocks.SLACK_US / 1_000_000L) else 1L
+            var skip = 0L
+            if (dev > slack) { repeat(dev.toInt()) { push(0f) }; pushed += dev } else if (dev < -slack) skip = -dev
+            for (k in (k0 + skip).toInt() until mono.size) {
+                if (t0 + k.toDouble() / rate >= to) break
+                push(mono[k]); pushed++
+            }
+            following = true
         }
     }
 
