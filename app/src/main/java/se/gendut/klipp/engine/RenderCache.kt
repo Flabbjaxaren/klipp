@@ -425,8 +425,8 @@ object RenderCache {
      * whole – all chunks over its window ready – otherwise it stays a cut (half of one rendered and the other half a cut
      * would jump). The main player and the upper layers both play this, so they always agree.
      */
-    fun playPlan(cuts: LayerPlan, chunks: List<Chunk>, windows: List<ClosedFloatingPointRange<Double>>, fps: Double = 0.0): LayerPlan =
-        liveLanes(substituteReady(cuts, playable(chunks, windows), fps))
+    fun playPlan(cuts: LayerPlan, chunks: List<Chunk>, windows: List<ClosedFloatingPointRange<Double>>, fps: Double = 0.0, ready: (Chunk) -> Boolean = ::isReady): LayerPlan =
+        liveLanes(substituteReady(cuts, playable(chunks, windows, ready), fps))
 
     /**
      * How many upper video layers (all but the bottom one) live playback carries at once. Each is its own player and
@@ -891,7 +891,7 @@ object RenderCache {
     }
 
     /** The files the substitution currently uses (playback's key: if they change the player is rebuilt). */
-    fun usedFiles(chunks: List<Chunk>): String = renderedSegs(chunks.filter { isReady(it) }).joinToString(",") { it.src.item.toString() }
+    fun usedFiles(chunks: List<Chunk>, ready: (Chunk) -> Boolean = ::isReady): String = renderedSegs(chunks.filter { ready(it) }).joinToString(",") { it.src.item.toString() }
 
     /**
      * Render the chunks [todo] (those not already ready), one at a time. [canWork] = whether rendering may run now (not

@@ -164,6 +164,10 @@ data class OverlayItem(
 object LayerPlanner {
     private const val EPS = 1e-6
 
+    /** How many plans have been made (tests: playback's update plans each thing once, see PlaybackPlans). */
+    @androidx.annotation.VisibleForTesting
+    internal val planCalls = java.util.concurrent.atomic.AtomicInteger()
+
     /**
      * @param transitions draw the transitions between two clips (export, pre-render). Playback passes false: there a
      * transition is a plain cut until its pre-rendered file is ready ([RenderCache.playPlan]) – the preview never composes a
@@ -174,6 +178,7 @@ object LayerPlanner {
              /** The transitions' motion blur (from, to → amount): the open project's unless given (see ProjectSide). */
              blur: (Long?, Long?) -> Float = TransitionLooks::blurOf,
              mediaDur: (Long) -> Double?): LayerPlan? {
+        planCalls.incrementAndGet()
         val q = s.playable().sequence ?: return null
         val layers = ArrayList<Layer>()
         val overlays = ArrayList<OverlayItem>()

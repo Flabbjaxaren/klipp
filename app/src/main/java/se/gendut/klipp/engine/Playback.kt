@@ -557,6 +557,28 @@ object CompositionBuilder {
     fun playPlan(s: Snapshot, uriOf: (Long) -> Uri?, chunks: List<RenderCache.Chunk>): LayerPlan? =
         previewPlan(s, uriOf, transitions = false)?.let { RenderCache.playPlan(it, chunks, RenderCache.transitionWindows(s), s.fps) }
 
+    /**
+     * A snapshot planned the way [buildFull] plans it, before it slices or transforms the plan: [s] = the playable snapshot
+     * with its in points on their own frames ([FrameSnap]), [plan] its layers (without those that have no playable file).
+     * Made once, it serves both the caller and the build ([buildFull]'s planned) – playback needs the plan for its cuts
+     * as well, and planned it a second time for them (see [PlaybackPlans]).
+     */
+    class Planned(val s: Snapshot, val plan: LayerPlan?, val transitions: Boolean)
+
+    /** [Planned] for [s0] (the snapshot as it is, as [buildFull] takes it) – the same steps as [buildFull]'s own. */
+    fun planned(s0: Snapshot, uriOf: (Long) -> Uri?, videoUriOf: (Long) -> Uri? = uriOf, transitions: Boolean = true, side: ProjectSide = ProjectSide.live()): Planned {
+        val s = FrameSnap.snapshot(s0.playable(), videoUriOf)
+        val durs = s.media.associate { it.id to it.duration.takeIf { d -> d > 0 } }
+        return Planned(s, layerPlan(s, transitions, side, videoUriOf) { MediaProbe.length(uriOf(it), durs[it]) }, transitions)
+    }
+
+    /** The layers of [s] (already FrameSnap'ed), those without a playable file left out. */
+    private fun layerPlan(s: Snapshot, transitions: Boolean, side: ProjectSide, videoUriOf: (Long) -> Uri?, md: (Long) -> Double?): LayerPlan? {
+        val plan = LayerPlanner.plan(s, transitions, side.blurOf, md) ?: return null
+        // layers without a playable file do not count
+        return plan.copy(layers = plan.layers.filter { l -> l.segs.any { seg -> videoUriOf(seg.src.item) != null } })
+    }
+
     /** Is there 10-bit material among the video clips (the original files)? Probes the files – not on the main thread. */
     fun anyTenBit(context: Context, s: Snapshot, uriOf: (Long) -> Uri?): Boolean {
         val q = s.playable().sequence ?: return false
@@ -629,7 +651,15 @@ object CompositionBuilder {
          * render – reads no live state: what is exported is what is saved.
          */
         liveLevel: ((Long) -> Float)? = null,
-    ): Built? = buildPlayable(s.playable(), uriOf, look, master, overlays, forceSingle, grades, fx, meters, hdrMode, videoUriOf, liveGrades, output, nodeCache, previewShort, range, planTransform, transitions, visibleFrom, pick, outShort, side = side, liveLevel = liveLevel)
+        /**
+         * [s] already planned ([planned], with the same [uriOf], [videoUriOf] and [transitions]): the build uses that plan
+         * instead of making it again. Only for the whole timeline (no [range]).
+         */
+        planned: Planned? = null,
+    ): Built? {
+        require(planned == null || (range == null && planned.transitions == transitions)) { "a planned snapshot is for the whole timeline with its own transitions" }
+        return buildPlayable(s.playable(), uriOf, look, master, overlays, forceSingle, grades, fx, meters, hdrMode, videoUriOf, liveGrades, output, nodeCache, previewShort, range, planTransform, transitions, visibleFrom, pick, outShort, side = side, liveLevel = liveLevel, planned = planned)
+    }
 
     /** A source frame's time on the timeline (µs) for a file played at [speed] (0: the file's rate not known). */
     private fun nominalUs(uri: Uri?, speed: Double): Long {
@@ -665,9 +695,10 @@ object CompositionBuilder {
         outShort: Int = previewShort,
         side: ProjectSide = ProjectSide.live(),
         liveLevel: ((Long) -> Float)? = null,
+        planned: Planned? = null,
     ): Built? {
         // the clips' in points on their own frames in the files this build reads (see FrameSnap)
-        @Suppress("NAME_SHADOWING") val s = FrameSnap.snapshot(s, videoUriOf)
+        @Suppress("NAME_SHADOWING") val s = planned?.s ?: FrameSnap.snapshot(s, videoUriOf)
         val q = s.sequence ?: return null
         val total = q.duration
         if (total <= 0.0) return null
@@ -677,9 +708,7 @@ object CompositionBuilder {
         val md: (Long) -> Double? = { MediaProbe.length(uriOf(it), durs[it]) }
         val mdVideo: (Long) -> Double? = { MediaProbe.cached(videoUriOf(it))?.duration ?: durs[it] }
         val mdAudio: (Long) -> Double? = { MediaProbe.cached(uriOf(it))?.duration ?: durs[it] }
-        var plan = LayerPlanner.plan(s, transitions, side.blurOf, md)
-        // layers without a playable file do not count
-        plan = plan?.copy(layers = plan.layers.filter { l -> l.segs.any { seg -> videoUriOf(seg.src.item) != null } })
+        var plan = if (planned != null) planned.plan else layerPlan(s, transitions, side, videoUriOf, md)
         // where segments really begin (a render of a part cuts the ones running across its start: those aren't pinned)
         val realStarts = plan?.layers.orEmpty().flatMap { l -> l.segs.map { Math.round(it.start * 1e6) } }.toSet()
         if (plan != null && range != null) plan = LayerPlanner.slice(plan, range.start, range.endInclusive)
@@ -1267,16 +1296,16 @@ class ProgramPlayback(private val context: Context) {
         hdrMode = VideoPipeline.toneMapMode(CompositionBuilder.anyHdr(context, s) { id -> uriOf(id)?.takeUnless { Proxies.enabled && Proxies.hasProxy(it) } }, hdrCodecFailed)
         // which clips read the node cache (and which file): if it changes the player is rebuilt
         cacheUsage = NodeCache.usage(s, grades, uriOf)
-        // pre-rendered chunks: played from their files (if which exist changes, the player is rebuilt)
-        val chunks = runCatching { CompositionBuilder.previewPlan(s, uriOf)?.let { RenderCache.chunks(it, { id -> grades[id] }, uriOf, s.fps, VideoPipeline.renderShortFor(it.width, it.height)) } }
-            .getOrNull().orEmpty()
+        // video from the proxy when available (light 1080p), audio from the original
+        val videoUri: (Long) -> Uri? = { id -> uriOf(id)?.let { Proxies.videoUri(it) } }
+        // pre-rendered chunks (played from their files – if which exist changes, the player is rebuilt) and what plays:
+        // transitions as cuts, each one pre-rendered in its place once it is ready all over (see PlaybackPlans)
+        val plans = PlaybackPlans.of(s, uriOf, videoUri, grades)
+        val chunks = plans.chunks
         renderChunks = chunks
-        // what plays: transitions as cuts, each one pre-rendered in its place once it is ready all over (see playPlan)
-        val windows = RenderCache.transitionWindows(s)
-        val playable = RenderCache.playable(chunks, windows)
         edges = CutSeek.edgesOf(s, chunks)
-        cuts = runCatching { CompositionBuilder.playPlan(s, uriOf, chunks)?.let { CutSeek.cutsOf(it.layers.lastOrNull()) } }.getOrNull() ?: CutSeek.cutsOf(s)
-        val key = "#render" + RenderCache.usedFiles(playable) + keyOf(s, uriOf) + "#hdr" + hdrMode + "#cache" + cacheUsage + "#preview" + VideoPipeline.previewShort + "/" + VideoPipeline.renderFull + "#dc" + DecodeCalibration.stamp + "#snap" + FrameSnap.revision + "#holds" + FrameHolds.revision + "#hv" + HoldVideos.revision + "#rev" + Reversals.revision + "#ar" + AudioRenders.revision + "#as" + AudioStreams.revision +
+        cuts = plans.cuts
+        val key = "#render" + plans.usedFiles + keyOf(s, uriOf) + "#hdr" + hdrMode + "#cache" + cacheUsage + "#preview" + VideoPipeline.previewShort + "/" + VideoPipeline.renderFull + "#dc" + DecodeCalibration.stamp + "#snap" + FrameSnap.revision + "#holds" + FrameHolds.revision + "#hv" + HoldVideos.revision + "#rev" + Reversals.revision + "#ar" + AudioRenders.revision + "#as" + AudioStreams.revision +
             // the film's reference and the preview's downscale follow the sources' sizes: a size that came late rebuilds
             "#sizes" + SourceSizes.revision + (if (CompositionBuilder.testUnscaledFilm) "#unscaled" else "")
         // the grades' values go directly to the shader passes; only which nodes exist requires a rebuild
@@ -1298,12 +1327,10 @@ class ProgramPlayback(private val context: Context) {
         val oldChains = fx.takeAllByClip()
         val freeOld = { val l = oldChains.values.flatten(); main.postDelayed({ fx.free(l) }, 3000) }
         val keepOld = { val l = fx.swapBack(oldChains); main.postDelayed({ fx.free(l) }, 3000) }
-        // video from the proxy when available (light 1080p), audio from the original
-        val videoUri: (Long) -> Uri? = { id -> uriOf(id)?.let { Proxies.videoUri(it) } }
         se.gendut.klipp.CrashReport.note("playback building: ${s.sequence?.video?.sumOf { it.clips.size } ?: 0} video clips, hdr=$hdrMode, proxy=${Proxies.enabled}, speed=${s.sequence?.video?.flatMap { it.clips }?.map { it.speed }?.filter { kotlin.math.abs(it - 1.0) > 0.001 }?.distinct()}")
         val built = runCatching { CompositionBuilder.buildFull(s, uriOf, playerLook, master, overlays = false, forceSingle = true, grades = grades, fx = fx, meters = true, hdrMode = hdrMode, videoUriOf = videoUri, liveGrades = true, nodeCache = true, previewShort = VideoPipeline.previewShort,
             outShort = s.sequence?.let { VideoPipeline.playerShortFor(it.width, it.height) } ?: VideoPipeline.previewShort,
-            planTransform = { p -> RenderCache.playPlan(p, chunks, windows, s.fps) }, transitions = false, pick = pick, liveLevel = liveLevel) }.getOrElse {
+            planTransform = plans::transform, transitions = false, pick = pick, liveLevel = liveLevel, planned = plans.planned) }.getOrElse {
             keepOld()
             // never an empty error: without text it looked like everything went fine (and then "nothing to play")
             buildProblem = "${it.javaClass.simpleName}: ${it.message ?: Str.t(R.string.playback_no_message)}${where(it)}"
@@ -2057,6 +2084,50 @@ fun Look.applyTo(src: android.graphics.Bitmap): android.graphics.Bitmap {
 object MainFrames {
     internal val released = se.gendut.klipp.ReleasedFrames(kind = "mainreleased")
     @Volatile var originUs = 0L
+}
+
+/**
+ * What one playback update ([ProgramPlayback.update]) plans, each thing once: the pre-render chunks (from the plan with
+ * the transitions), the plan that plays (transitions as cuts, the ready chunks in their place – [RenderCache.playPlan]),
+ * its cuts for the paused seeks, the files it plays for the rebuild key, and the plan itself for the build
+ * ([CompositionBuilder.buildFull]'s planned, [transform] its planTransform). The update planned the cuts plan twice (once
+ * for the cuts, once in the build) and asked each chunk whether it is ready – a file check – three or four times, all on
+ * the main thread; and the cuts, the key and the player could each see another chunk ready or another probed length.
+ * Nothing is kept from one update to the next.
+ */
+internal class PlaybackPlans private constructor(
+    val chunks: List<RenderCache.Chunk>,
+    val windows: List<ClosedFloatingPointRange<Double>>,
+    val planned: CompositionBuilder.Planned?,
+    /** [planned]'s plan as it plays (null: nothing to plan, or planning failed – the build then plans it itself). */
+    val play: LayerPlan?,
+    val cuts: DoubleArray,
+    val usedFiles: String,
+    private val fps: Double,
+    private val ready: (RenderCache.Chunk) -> Boolean,
+) {
+    /** The build's planTransform: [play] for [planned]'s plan; a plan the build made itself is substituted as before. */
+    fun transform(p: LayerPlan): LayerPlan =
+        if (play != null && p === planned?.plan) play else RenderCache.playPlan(p, chunks, windows, fps, ready)
+
+    companion object {
+        /** [isReady] = whether a chunk's file is there ([RenderCache.isReady]); asked at most once per chunk here. */
+        fun of(
+            s: Snapshot, uriOf: (Long) -> Uri?, videoUriOf: (Long) -> Uri?, grades: Map<Long, ClipGrade>,
+            isReady: (RenderCache.Chunk) -> Boolean = RenderCache::isReady,
+        ): PlaybackPlans {
+            val chunks = runCatching { CompositionBuilder.previewPlan(s, uriOf)?.let { RenderCache.chunks(it, { id -> grades[id] }, uriOf, s.fps, VideoPipeline.renderShortFor(it.width, it.height)) } }
+                .getOrNull().orEmpty()
+            val known = java.util.IdentityHashMap<RenderCache.Chunk, Boolean>()
+            val ready = { c: RenderCache.Chunk -> known.getOrPut(c) { isReady(c) } }
+            val windows = RenderCache.transitionWindows(s)
+            val playable = RenderCache.playable(chunks, windows, ready)
+            val planned = runCatching { CompositionBuilder.planned(s, uriOf, videoUriOf, transitions = false) }.getOrNull()
+            val play = runCatching { planned?.plan?.let { RenderCache.playPlan(it, chunks, windows, s.fps, ready) } }.getOrNull()
+            val cuts = play?.let { CutSeek.cutsOf(it.layers.lastOrNull()) } ?: CutSeek.cutsOf(s)
+            return PlaybackPlans(chunks, windows, planned, play, cuts, RenderCache.usedFiles(playable, ready), s.fps, ready)
+        }
+    }
 }
 
 /** The program player's rebuild key for the timeline (see ProgramPlayback.keyOf). */
