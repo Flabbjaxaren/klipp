@@ -64,6 +64,11 @@ fun ExportOptions(
     hlgWhyNot: String? = null,
     /** What HLG makes of the grades (see hlgSdrNote): some or all clips go in as SDR. */
     hlgSdrNote: String? = null,
+    /**
+     * The project is Mono: the export is mono whatever [s] says ([ExportSettings.mono] means "also downmix a Stereo
+     * project"), so Mono shows as chosen and Stereo can't be picked. The settings themselves are left as they are.
+     */
+    projectMono: Boolean = false,
     onChange: (ExportSettings) -> Unit,
 ) {
     // the same plan the export itself follows: what is made, what is refused, what to know
@@ -268,9 +273,11 @@ fun ExportOptions(
             Opt(r, if (r == 0) projects else srLabel(r), key = "sr$r")
         }, s.sampleRate, "exp:sr") { onChange(s.copy(sampleRate = it)) }
         Chips {
-            Choice(stringResource(R.string.exportui_stereo), !s.mono, true, "exp:stereo") { onChange(s.copy(mono = false)) }
-            Choice(stringResource(R.string.exportui_mono), s.mono, true, "exp:mono") { onChange(s.copy(mono = true)) }
+            Choice(stringResource(R.string.exportui_stereo), !s.mono && !projectMono, !projectMono, "exp:stereo") { onChange(s.copy(mono = false)) }
+            Choice(stringResource(R.string.exportui_mono), s.mono || projectMono, !projectMono, "exp:mono") { onChange(s.copy(mono = true)) }
         }
+        if (projectMono) Text(stringResource(R.string.exportui_project_mono), color = K.OnSurfaceVar, fontSize = 12.sp,
+            modifier = Modifier.padding(horizontal = 16.dp).testTag("exp:projectMono"))
     }
         }
     }
@@ -290,6 +297,8 @@ fun ExportDialog(
     hlgWhyNot: String? = null,
     /** What HLG makes of the grades (see hlgSdrNote): some or all clips go in as SDR. */
     hlgSdrNote: String? = null,
+    /** The project is Mono (see [ExportOptions]). */
+    projectMono: Boolean = false,
     onDismiss: () -> Unit,
     /** Simple mode's *Save and share*: the same export, then the phone's share sheet for the file (null: not offered). */
     onShare: ((ExportSettings, String) -> Unit)? = null,
@@ -325,7 +334,7 @@ fun ExportDialog(
                             if (s.exportDate) 1 else 0, { s = s.copy(exportDate = it == 1) },
                             Modifier.weight(1f), height = 40.dp, tag = { if (it == 0) "exp:dateFirst" else "exp:dateNow" })
                     }
-                    ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, hlgSdrNote) { s = it }
+                    ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, hlgSdrNote, projectMono) { s = it }
                 }
                 Text(
                     "${ow}×$oh · ${stringResource(R.string.exportui_fps_value, fpsLabel(plan.fps))} · ${codecName(plan.effective.codec)}" +

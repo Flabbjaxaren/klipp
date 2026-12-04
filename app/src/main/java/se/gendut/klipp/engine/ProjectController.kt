@@ -482,8 +482,8 @@ class ProjectController(
                             val measured = withContext(kotlinx.coroutines.Dispatchers.IO) { uriOf(first.id)?.let { MediaProbe.probe(context, it)?.fps } }
                             // a MotionCam quick develop (or its placeholder) is half size: the project gets the full develop's size
                             val k = if (McrawStore.isDraft(context, uris[first.id]) || Placeholder.isDraft(uris[first.id])) 2 else 1
-                            p.put("width", first.width * k).put("height", first.height * k).put("fps", seqFps ?: firstFps(measured ?: first.fps, uriOf(first.id)))
-                        } else seqFps?.let { p.put("fps", it) }
+                            p.put("width", first.width * k).put("height", first.height * k).put("fps", pendingSeq.fps ?: firstFps(measured ?: first.fps, uriOf(first.id)))
+                        } else pendingSeq.fps?.let { p.put("fps", it) }
                         engine.exec("file.newSequence", p)
                     }
                     // with the setting on, the imported clips go straight to the end of the timeline, in name order
@@ -1953,6 +1953,8 @@ class ProjectController(
             .put("duration", q?.duration ?: 0.0).put("width", q?.width ?: 0).put("height", q?.height ?: 0).put("fps", snap.fps)
             .put("clips", (q?.video?.sumOf { it.clips.size } ?: 0) + (q?.audio?.sumOf { it.clips.size } ?: 0))
         val side = JSONObject().put("media", arr).put("extra", extraSave()).put("meta", meta)
+        // a project without a sequence yet keeps the choices its sequence will be made with
+        if (q == null) side.put(PendingSequence.KEY, pendingSeq.toJson())
         // the playhead where it stands: the engine knows only where its own edits left it (after an insert, the inserted
         // clip's end), so a project opened there instead of where it was left
         if (q != null) engine.tryExec("playhead.set", JSONObject().put("time", frameTicks(state.playhead.toDouble().coerceIn(0.0, q.duration.coerceAtLeast(0.0)))))
@@ -2096,6 +2098,7 @@ class ProjectController(
             if (item >= 0) crawSources[item] = source
         }
         side.optJSONObject("extra")?.let { runCatching { onExtraRestore(it) } }
+        pendingSeq = PendingSequence.fromJson(side.optJSONObject(PendingSequence.KEY))
         // the media the project has: a file removed from the project keeps its address in the list (undo brings it back
         // during the session), and on every later opening it was linked to nothing, failed and was counted – "Project
         // restored – 1 clip missing" with nothing missing. Only what the project still has is linked.
@@ -2203,6 +2206,8 @@ class ProjectController(
         fds.clear()
         switchTo(id)
         currentName = ""
+        // (the choices of the project left are not this one's; an opened project's come from its side file)
+        pendingSeq = PendingSequence()
         runCatching { onExtraRestore(JSONObject()) }
     }
 
@@ -2210,18 +2215,15 @@ class ProjectController(
     fun newProject(spec: se.gendut.klipp.NewProjectSpec) =
         newProject(spec.name, spec.width, spec.height, spec.fps, spec.sampleRate, spec.mono, spec.export)
 
-    /** Audio for the sequence being created (now, or on the first import): sample rate and mono/stereo. */
-    private var seqSampleRate = 48_000
-    private var seqMono = false
     /**
-     * The frame rate chosen for a new project whose size comes from its first clip (null = the clip's too). The sequence
-     * is only made at the first import, and it took the clip's rate alone: a project created at 24 fps became 120 with a
-     * 120 fps clip.
+     * The open project's choices for the sequence it doesn't have yet (made at the first import): see [PendingSequence].
+     * Reset with every project switch and kept in the side file – in memory only, a project opened after a Mono one got a
+     * Mono sequence at its first import, and a Mono project reopened before it had one got a Stereo one.
      */
-    private var seqFps: Double? = null
+    private var pendingSeq = PendingSequence()
 
     /** Parameters for a new sequence, with the project's audio choices. */
-    private fun newSeqParams(): JSONObject = JSONObject().put("name", Str.t(R.string.projectcontroller_default_sequence_name)).put("sampleRate", seqSampleRate).put("mix", if (seqMono) "Mono" else "Stereo")
+    private fun newSeqParams(): JSONObject = JSONObject().put("name", Str.t(R.string.projectcontroller_default_sequence_name)).put("sampleRate", pendingSeq.sampleRate).put("mix", if (pendingSeq.mono) "Mono" else "Stereo")
 
     fun newProject(
         name: String = "", width: Int? = null, height: Int? = null, fps: Double? = null,
@@ -2240,9 +2242,7 @@ class ProjectController(
         try {
             clearFor("p" + System.currentTimeMillis())
             currentName = name.ifBlank { defaultName() }
-            seqSampleRate = sampleRate
-            seqMono = mono
-            seqFps = fps?.takeIf { it.isFinite() && it >= 1.0 }
+            pendingSeq = PendingSequence(sampleRate, mono, fps?.takeIf { it.isFinite() && it >= 1.0 })
             export?.let { ExportSettings.save(context, currentId, it) }
             if (width != null && height != null) {
                 engine.tryExec("file.newSequence", newSeqParams().put("width", width).put("height", height).put("fps", fps ?: 25.0))
@@ -4444,6 +4444,27 @@ private val FILLERS = listOf("eh", "eeh", "öh", "öhm", "äh", "ähm", "ehm", "
 
 /** The animatable properties (see KfKeys). */
 private val KEYS = listOf(KfKeys.POSITION, KfKeys.SCALE, KfKeys.ROTATION, KfKeys.OPACITY, KfKeys.LEVEL)
+
+/**
+ * What the new-project dialog chose for a sequence that is only made at the first import (a project sized like its first
+ * clip): the audio's sample rate and Mono/Stereo, and the frame rate (null = the clip's – the sequence took the clip's
+ * rate alone, and a project created at 24 fps became 120 with a 120 fps clip). Kept in the side file under [KEY] while
+ * the project has no sequence; a side file without it (older projects, every project with a sequence) is the defaults.
+ */
+data class PendingSequence(val sampleRate: Int = 48_000, val mono: Boolean = false, val fps: Double? = null) {
+    fun toJson(): JSONObject = JSONObject().put("sampleRate", sampleRate).put("mono", mono).apply { fps?.let { put("fps", it) } }
+
+    companion object {
+        const val KEY = "newSequence"
+
+        fun fromJson(o: JSONObject?): PendingSequence {
+            if (o == null) return PendingSequence()
+            val rate = o.optInt("sampleRate", 48_000).takeIf { it in 8_000..192_000 } ?: 48_000
+            val fps = o.optDouble("fps", Double.NaN).takeIf { it.isFinite() && it >= 1.0 }
+            return PendingSequence(rate, o.optBoolean("mono", false), fps)
+        }
+    }
+}
 
 /**
  * The path a media file is handed to the engine by: its open handle (`/proc/self/fd/N`, read through it – see the bridge's

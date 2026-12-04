@@ -720,14 +720,16 @@ object CompositionBuilder {
         // the export's audio: sample rate (the project's unless the export sets one) and mono
         val audioFx = ArrayList<androidx.media3.common.audio.AudioProcessor>()
         if (output != null && output.audio) {
-            // mono: the mean of all channels (for every channel count – Media3's own matrices exist only for some, and a
-            // mean can never clip)
-            if (output.mono) audioFx += androidx.media3.common.audio.ChannelMixingAudioProcessor().apply {
-                for (n in 1..8) putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix(n, 1, FloatArray(n) { 1f / n }))
-            }
+            // mono: a Mono project, or an export set to Mono (it also downmixes a Stereo project) – the project's choice
+            // was only kept by the engine, and a Mono project exported two channels with the default export settings
+            if (ProjectMix.monoExport(q.mono, output)) audioFx += ProjectMix.downmix(1)
             val rate = if (output.sampleRate > 0) output.sampleRate else q.sampleRate
             if (rate > 0) audioFx += androidx.media3.common.audio.SonicAudioProcessor().apply { setOutputSampleRateHz(rate) }
         }
+        // the program's playback of a Mono project: both sides the mean of the mix (dual mono – the player keeps its two
+        // channels and its format), after the mix as in the export; it played every clip in stereo. (Pre-rendered pieces
+        // and the export have an output and no playback audio here.)
+        if (output == null && q.mono) audioFx += ProjectMix.downmix(2)
         if (videoFx.isNotEmpty() || audioFx.isNotEmpty()) b.setEffects(androidx.media3.transformer.Effects(audioFx, videoFx))
         return Built(b.build(), multi, plan, times)
     }
@@ -748,6 +750,22 @@ object Repaint {
         down[player] = pos - 1
         return pos - 1
     }
+}
+
+/** The project's channel layout (the sequence's mix) in the program's playback and the export. */
+@OptIn(UnstableApi::class)
+object ProjectMix {
+    /** The export makes one channel: the project is Mono, or the export is set to Mono. */
+    fun monoExport(projectMono: Boolean, output: ExportSettings): Boolean = output.mono || projectMono
+
+    /**
+     * Every channel the mean of all input channels, to [outChannels] channels (1: mono; 2: the same on both sides) – for
+     * every input count up to 8 (Media3's own matrices exist only for some), and a mean can never clip.
+     */
+    fun downmix(outChannels: Int): androidx.media3.common.audio.ChannelMixingAudioProcessor =
+        androidx.media3.common.audio.ChannelMixingAudioProcessor().apply {
+            for (n in 1..8) putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix(n, outChannels, FloatArray(n * outChannels) { 1f / n }))
+        }
 }
 
 /** A small black image (PNG) for empty stretches of the compositor's layers, see CompositionBuilder.videoGap. */

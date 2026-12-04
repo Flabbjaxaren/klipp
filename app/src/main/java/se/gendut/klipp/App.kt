@@ -513,6 +513,8 @@ private fun KlippAppContent(
             hlgReady = hlgReadyOf(inUse, lookOf(grade)),
             hlgWhyNot = hlgWhyNot(inUse, lookOf(grade)),
             hlgSdrNote = hlgSdrNote(inUse),
+            // (a Mono project exports one channel – said in the options, see CompositionBuilder)
+            projectMono = q?.mono == true,
             onDismiss = { exportAsk = false },
             onShare = { st, name -> exportAsk = false; shareNext = true; runExport(st, name) },
         ) { st, name -> exportAsk = false; shareNext = false; runExport(st, name) }

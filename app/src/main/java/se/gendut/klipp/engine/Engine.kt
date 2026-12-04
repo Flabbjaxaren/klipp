@@ -361,7 +361,15 @@ data class SequenceSnap(
     val hiddenCaptions: List<CaptionSnap> = emptyList(),
     /** The transcript's words in timeline seconds (only sent when a caption track marks the spoken word). */
     val words: List<SpeechLine> = emptyList(),
-)
+    /**
+     * The project's channel layout as the engine keeps it (the new-project dialog's Stereo/Mono): "Stereo", "Mono", "5.1"
+     * or "Adaptive". A bridge or snapshot without it is Stereo.
+     */
+    val mix: String = "Stereo",
+) {
+    /** A Mono project: the program plays both sides the same and the export makes one channel (see CompositionBuilder). */
+    val mono get() = mix == "Mono"
+}
 
 data class CaptionTrackSnap(val id: Long, val name: String, val enabled: Boolean, val count: Int, val captionIds: List<Long> = emptyList(), val style: CaptionStyle = CaptionStyle())
 
@@ -583,6 +591,7 @@ data class Snapshot(
                     audioTarget = if (q.isNull("audioTarget") || !q.has("audioTarget")) null else q.optLong("audioTarget"),
                     captions = q.optJSONArray("captions").list { c -> CaptionSnap(c.optLong("id"), c.optDouble("start"), c.optDouble("duration"), c.optString("text"), c.optLong("track")) },
                     sampleRate = q.optInt("sampleRate", 48000),
+                    mix = q.optString("mix", "Stereo").ifEmpty { "Stereo" },
                     hiddenCaptions = q.optJSONArray("hiddenCaptions").list { c -> CaptionSnap(c.optLong("id"), c.optDouble("start"), c.optDouble("duration"), c.optString("text"), c.optLong("track")) },
                     captionTracks = q.optJSONArray("captionTracks").list { c ->
                         CaptionTrackSnap(c.optLong("id"), c.optString("name"), c.optBoolean("enabled", true), c.optInt("count"),

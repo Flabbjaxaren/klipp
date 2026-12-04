@@ -807,7 +807,7 @@ fun NewProjectDialog(onDismiss: () -> Unit, onCreate: (NewProjectSpec) -> Unit) 
                     if (showExport) {
                         val (w, h) = size ?: (1920 to 1080)
                         ExportOptions(export.copy(hdr = false), w, h, shownFps ?: 60.0, hdrPossible = false,
-                            hdrBlocked = stringResource(R.string.settings_hdr_at_export)) { export = it }
+                            hdrBlocked = stringResource(R.string.settings_hdr_at_export), projectMono = mono) { export = it }
                     }
                 }
             }

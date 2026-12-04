@@ -609,6 +609,17 @@ fn afx_json(effects: &[filmcraft_engine::project::EffectInstance]) -> Vec<Value>
         .collect()
 }
 
+/// The sequence's channel layout by the names `file.newSequence` takes as its `mix`.
+fn mix_name(c: filmcraft_engine::project::AudioChannels) -> &'static str {
+    use filmcraft_engine::project::AudioChannels;
+    match c {
+        AudioChannels::Mono => "Mono",
+        AudioChannels::Stereo => "Stereo",
+        AudioChannels::Surround51 => "5.1",
+        AudioChannels::Adaptive => "Adaptive",
+    }
+}
+
 fn seq_json(q: &Sequence) -> Value {
     let tracks = |ts: &Vec<filmcraft_engine::project::Track>| -> Value {
         ts.iter()
@@ -635,6 +646,9 @@ fn seq_json(q: &Sequence) -> Value {
         "width": q.settings.width,
         "height": q.settings.height,
         "sampleRate": q.settings.sample_rate,
+        // the project's channel layout (the new-project dialog's Stereo/Mono, kept with the project): the app plays and
+        // exports a Mono project as mono – the engine's own player plays every layout as stereo
+        "mix": mix_name(q.settings.audio_master),
         "duration": secs(q.duration()),
         "markIn": q.mark_in.map(secs),
         "markOut": q.mark_out.map(secs),

@@ -121,6 +121,7 @@
     <string name="exportui_sample_rate">Samplingsfrekvens</string>
     <string name="exportui_stereo">Stereo</string>
     <string name="exportui_mono">Mono</string>
+    <string name="exportui_project_mono">Projektet är mono: filen får en kanal.</string>
     <string name="exportui_title">Exportera</string>
     <string name="exportui_file_name">Filnamn</string>
     <string name="exportui_place">Spara i</string>

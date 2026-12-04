@@ -121,6 +121,7 @@
     <string name="exportui_sample_rate">Sample rate</string>
     <string name="exportui_stereo">Stereo</string>
     <string name="exportui_mono">Mono</string>
+    <string name="exportui_project_mono">The project is mono: the file gets one channel.</string>
     <string name="exportui_title">Export</string>
     <string name="exportui_file_name">File name</string>
     <string name="exportui_place">Save to</string>

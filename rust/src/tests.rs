@@ -531,6 +531,31 @@ fn animation_off_keeps_the_value_at_the_playhead_in_one_step() {
 }
 
 /// Project settings: resolution and frame rate can be changed afterwards.
+/// The project's Mono/Stereo choice reaches the snapshot (the app plays and exports by it), also after save and open.
+#[test]
+fn project_mix_reaches_snapshot() {
+    let dir = std::env::temp_dir().join(format!("klipp-mix-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let proj = dir.join("mono.fcproj");
+    let mut b = Bridge::new();
+    ok(&mut b, "file.newSequence", json!({"width": 16, "height": 16, "fps": 25.0, "mix": "Mono"}));
+    let s: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    assert_eq!(s["sequence"]["mix"], "Mono");
+    ok(&mut b, "file.save", json!({"path": proj.to_string_lossy()}));
+    let mut b2 = Bridge::new();
+    ok(&mut b2, "file.open", json!({"path": proj.to_string_lossy()}));
+    let s: Value = serde_json::from_str(&b2.snapshot()).unwrap();
+    assert_eq!(s["sequence"]["mix"], "Mono");
+    // a Stereo project, and one made without a mix, are Stereo
+    for p in [json!({"width": 16, "height": 16, "fps": 25.0, "mix": "Stereo"}), json!({"width": 16, "height": 16, "fps": 25.0})] {
+        let mut b = Bridge::new();
+        ok(&mut b, "file.newSequence", p);
+        let s: Value = serde_json::from_str(&b.snapshot()).unwrap();
+        assert_eq!(s["sequence"]["mix"], "Stereo");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn sequence_settings_change() {
     let mut b = Bridge::new();
