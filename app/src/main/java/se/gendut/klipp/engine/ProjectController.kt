@@ -1261,18 +1261,22 @@ class ProjectController(
         val f = frames(dt)
         scope.launch {
             editLock.withLock {
+                // all of the group or none of it: the captions moved even when the engine refused the clips' move (and the
+                // clips stayed moved when the captions' was refused) – text out of step with its picture
+                val top = undoTop()
+                var failed: Throwable? = null
                 group(Str.t(R.string.projectcontroller_undo_move)) {
                     if (moves.isNotEmpty()) {
                         val arr = JSONArray()
                         for ((c, start, track) in moves) arr.put(JSONObject().put("clip", c.id).put("track", engineTrack(track)).put("time", frameTicks(start.toDouble())))
-                        engine.tryExec("timeline.move", JSONObject().put("moves", arr).put("insert", insert).put("linked", false)).onFailure { onMessage(friendly(it.message)) }
+                        failed = engine.tryExec("timeline.move", JSONObject().put("moves", arr).put("insert", insert).put("linked", false)).exceptionOrNull()
                     }
-                    if (captions.isNotEmpty() && f != 0L) {
-                        engine.tryExec("captions.move", JSONObject().put("captions", JSONArray().apply { captions.forEach { put(it) } }).put("deltaFrames", f))
-                            .onFailure { onMessage(friendly(it.message)) }
+                    if (failed == null && captions.isNotEmpty() && f != 0L) {
+                        failed = engine.tryExec("captions.move", JSONObject().put("captions", JSONArray().apply { captions.forEach { put(it) } }).put("deltaFrames", f)).exceptionOrNull()
                     }
-                    sweepSlivers()
+                    if (failed == null) sweepSlivers()
                 }
+                failed?.let { rollBackTo(top); onMessage(friendly(it.message)) }
                 refresh()
             }
         }
