@@ -1,5 +1,6 @@
 package se.gendut.klipp
 
+import android.net.Uri
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -10,6 +11,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import se.gendut.klipp.engine.AudioChannels
+import se.gendut.klipp.engine.AudioStreams
 import se.gendut.klipp.engine.LayerPlanner
 import se.gendut.klipp.engine.Reversals
 import se.gendut.klipp.engine.SegSrc
@@ -23,7 +26,7 @@ import java.nio.ByteOrder
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ReversalsTest {
-    @After fun clear() = Reversals.clearForTest()
+    @After fun clear() { Reversals.clearForTest(); AudioStreams.clearForTest() }
 
     @Test fun wavIsTheSamplesBackwardsWithAllChannelsKeptTogether() {
         val dir = createTempDirectory()
@@ -93,6 +96,61 @@ class ReversalsTest {
         // the file has no audio: the audio clip is left as is
         val s2 = snap { o -> clip(o, "audio", 1).put("reverse", true) }
         assertTrue(s2.playable().sequence!!.audio[0].clips.first { it.id == 14L }.reverse)
+    }
+
+    @Test fun aSecondStreamClipIsNotPlayedFromTheFirstStreamsReversal() {
+        // clip 14 plays the file's second audio stream (a second microphone), reversed; the only reversed file of the
+        // range is the first stream's: playing it would give the first microphone twice and lose the second
+        val s = snap { o -> clip(o, "audio", 1).put("reverse", true).put("audioStream", 1) }
+        AudioStreams.putForTest(Uri.parse("content://a"), listOf(2, 1))
+        Reversals.putForTest(1, "content://a", 4.0, 9.0, File("v.mp4"), File("a0.wav"))
+        val a = s.playable().sequence!!.audio[0].clips.first { it.id == 14L }
+        // forward from the original until the second stream's own reversed file is there
+        assertTrue("the second stream's clip was rewritten onto the first stream's reversed file", a.reverse)
+        assertEquals(1L, a.item)
+        val pick = Reversals.uriOf(a.item)?.let { AudioChannels.resolve(it, Uri.parse("content://a"), a.audioStream, a.sourceChannels) }
+        assertTrue(pick?.uri?.lastPathSegment != "a0.wav")
+    }
+
+    @Test fun eachStreamClipPlaysItsOwnStreamsReversedFile() {
+        val s = snap { o ->
+            clip(o, "video", 1).put("reverse", true)
+            clip(o, "audio", 1).put("reverse", true).put("audioStream", 1)
+            // a second audio clip of the same range, the first stream (the engine places one per stream)
+            val first = JSONObject(clip(o, "audio", 1).toString()).put("id", 15).put("audioStream", 0)
+            o.getJSONObject("sequence").getJSONArray("audio").getJSONObject(1).getJSONArray("clips").put(first)
+        }
+        AudioStreams.putForTest(Uri.parse("content://a"), listOf(2, 1))
+        Reversals.putForTest(1, "content://a", 4.0, 9.0, File("v.mp4"), File("a0.wav"))
+        Reversals.putForTest(1, "content://a", 4.0, 9.0, null, File("a1.wav"), stream = 1)
+        val p = s.playable().sequence!!
+        val v = p.video[0].clips.first { it.id == 13L }
+        val a1 = p.audio[0].clips.first { it.id == 14L }
+        val a0 = p.audio[1].clips.first { it.id == 15L }
+        assertFalse(v.reverse || a1.reverse || a0.reverse)
+        // the video from the first stream's rendition (the second stream's has none), each sound from its own stream's
+        assertEquals("v.mp4", Reversals.uriOf(v.item)!!.lastPathSegment)
+        assertEquals("a0.wav", Reversals.uriOf(a0.item)!!.lastPathSegment)
+        assertEquals("a1.wav", Reversals.uriOf(a1.item)!!.lastPathSegment)
+        assertEquals(1.0, a1.sourceIn, 1e-9)
+        // the stream-1 file holds just that (mono) stream: played as it is
+        assertEquals(AudioChannels.Pick(Uri.fromFile(File("a1.wav")), emptyList()),
+            AudioChannels.resolve(Reversals.uriOf(a1.item)!!, Uri.parse("content://a"), a1.audioStream, a1.sourceChannels))
+    }
+
+    @Test fun theDecodedTrackIsTheClipsAudioStream() {
+        val mimes = listOf("video/avc", "audio/mp4a-latm", "text/plain", "audio/raw")
+        assertEquals(1, Reversals.audioTrackIndex(mimes, 0))
+        assertEquals(3, Reversals.audioTrackIndex(mimes, 1))
+        assertEquals(null, Reversals.audioTrackIndex(mimes, 2))
+        assertEquals(null, Reversals.audioTrackIndex(listOf("video/avc", null), 0))
+    }
+
+    @Test fun theFirstStreamsKeyIsUnchangedAndOtherStreamsHaveTheirOwn() {
+        val u = Uri.parse("content://a")
+        // the first stream's files keep their names (they are named after the key)
+        assertEquals("content://a@4.0-9.0", Reversals.Job(u, 4.0, 9.0).key)
+        assertEquals("content://a@4.0-9.0#a1", Reversals.Job(u, 4.0, 9.0, stream = 1, video = false).key)
     }
 
     private fun createTempDirectory(): File = kotlin.io.path.createTempDirectory("rev").toFile()

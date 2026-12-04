@@ -248,7 +248,8 @@ data class ClipSnap(
     val sourceChannels: List<Int> = emptyList(),
     /**
      * Set when the clip plays from a file made from its item's ([Reversals], [AudioRenders]): the item whose file's
-     * streams [audioStream] counts (the made file keeps that file's first audio track).
+     * streams [audioStream] counts (the made file holds the clip's stream of that file – a ProRes intermediate's file
+     * all of its one track).
      */
     val layoutItem: Long? = null,
     /**

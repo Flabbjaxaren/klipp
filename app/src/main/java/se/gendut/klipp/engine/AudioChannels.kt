@@ -64,8 +64,8 @@ object AudioChannels {
     /**
      * What a piece of stream [stream], channels [sourceChannels] plays: [play] is the file the piece's item decodes
      * (uriOf), [layout] the file whose streams the clip counts (the same, or – for a reversed clip or one with rendered
-     * effects – the file those were made from: they keep its first audio track's channels). null = nothing to play yet
-     * (a stand-in being made) or at all (a stream the intermediate didn't keep).
+     * effects – the file those were made from: they hold the clip's stream of it, all its channels). null = nothing to
+     * play yet (a stand-in being made) or at all (a stream the intermediate didn't keep).
      */
     fun resolve(play: Uri, layout: Uri, stream: Int, sourceChannels: List<Int>): Pick? {
         // a ProRes intermediate: every stream in one track
@@ -76,8 +76,9 @@ object AudioChannels {
         }
         val counts = AudioStreams.cached(layout)
         if (stream == 0 || play != layout) {
-            // the first stream (also what a reversed or rendered file holds – see the limits in AudioStreams)
-            val n = counts?.firstOrNull()
+            // the first stream, or a reversed or rendered file made of the clip's stream (Reversals reverses the clip's
+            // own stream; AudioRenders renders from what that resolves to): its channels are that stream's
+            val n = counts?.getOrNull(stream)
             if (isDefault(0, sourceChannels, n)) return Pick(play, emptyList())
             return Pick(play, picks(0, n ?: (sourceChannels.maxOrNull()?.plus(1) ?: 2), sourceChannels))
         }

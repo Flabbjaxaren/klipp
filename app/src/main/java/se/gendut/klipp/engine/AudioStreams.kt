@@ -28,9 +28,9 @@ import java.util.concurrent.Executors
  * not a re-encode – for AAC and others), silence before it where the stream starts after the file, so its times are
  * the file's. Kept in the cache folder (made again when needed). See [AudioChannels].
  *
- * Limits: a reversed clip or one with rendered effects (denoise …) of stream k ≥ 1 of such a file plays from a file
- * made of the first stream (Reversals/AudioRenders decode the first audio track); ProRes intermediates hold every
- * stream and don't have that limit.
+ * A reversed clip of stream k ≥ 1 of such a file plays from a reversed file of just that stream (Reversals decodes
+ * that audio track); one with rendered effects (denoise …) renders from what its stream resolves to here, or from that
+ * reversed file. ProRes intermediates hold every stream in one track and need neither.
  */
 object AudioStreams {
     /** Bumped when the stand-ins change: increments when one is ready (playback is then rebuilt). */

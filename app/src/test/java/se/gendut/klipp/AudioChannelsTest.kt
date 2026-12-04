@@ -136,6 +136,20 @@ class AudioChannelsTest {
         assertEquals(Pick(rendered, listOf(1)), AudioChannels.resolve(rendered, inter, 1, emptyList()))
     }
 
+    @Test fun aReversedFileOfAnOrdinaryFilesStreamIsPickedWithinThatStream() {
+        val f = Uri.parse("content://media/external/video/media/9")
+        // a mono first stream and a four-channel second one; the reversed file of stream 1 holds just that stream
+        AudioStreams.putForTest(f, listOf(1, 4))
+        val rev = Uri.fromFile(File("/data/files/reversed/r1.wav"))
+        assertEquals(Pick(rev, listOf(2, 3)), AudioChannels.resolve(rev, f, 1, listOf(2, 3)))
+        assertEquals(Pick(rev, listOf(0, 1)), AudioChannels.resolve(rev, f, 1, emptyList()))
+        // stream 0's reversed (or rendered) file: as before
+        assertEquals(Pick(rev, emptyList()), AudioChannels.resolve(rev, f, 0, emptyList()))
+        // not probed: played as it is (never silent)
+        val g = Uri.parse("content://media/external/video/media/10")
+        assertEquals(Pick(rev, emptyList()), AudioChannels.resolve(rev, g, 1, emptyList()))
+    }
+
     @Test fun anOrdinaryFilesSecondStreamPlaysFromItsStandIn() {
         val f = Uri.parse("content://media/external/video/media/8")
         // not probed yet: stream 0 as today, stream 1 waits
