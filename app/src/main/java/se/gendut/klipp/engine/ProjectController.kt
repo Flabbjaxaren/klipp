@@ -263,7 +263,8 @@ class ProjectController(
             var found = 0
             editLock.withLock {
                 for (m in missing) {
-                    val doc = listOfNotNull(nameOf(offline[m.id]), m.name.lowercase()).firstNotNullOfOrNull { files[it] } ?: continue
+                    val doc = listOfNotNull(nameOf(offline[m.id]), m.name.lowercase()).firstNotNullOfOrNull { files[it]?.firstOrNull() }
+                        ?.let { android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, it.id) } ?: continue
                     val pfd = withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { context.contentResolver.openFileDescriptor(doc, "r") }.getOrNull() } ?: continue
                     val ok = engine.tryExec("media.relink", JSONObject().put("item", m.id)
                         .put("path", FdPath.of(pfd.fd, displayName(doc), context.contentResolver.getType(doc))).put("force", true)).isSuccess
@@ -308,30 +309,27 @@ class ProjectController(
         }
     }
 
-    private fun folderFiles(tree: Uri): Map<String, Uri> {
-        val out = HashMap<String, Uri>()
+    /**
+     * The picked folder's files by name ([FolderIndex]: every file of a name, the entries counted one by one – a single
+     * big folder stops the walk too – and called off with the search).
+     */
+    private suspend fun folderFiles(tree: Uri): Map<String, List<FolderIndex.Found>> {
         val cr = context.contentResolver
-        val root = android.provider.DocumentsContract.getTreeDocumentId(tree)
-        val todo = ArrayDeque<Pair<String, Int>>().apply { add(root to 0) }
-        var seen = 0
-        while (todo.isNotEmpty() && seen < 20_000) {
-            val (doc, depth) = todo.removeFirst()
-            val children = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, doc)
+        val search = kotlinx.coroutines.currentCoroutineContext()
+        val cols = arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE, android.provider.DocumentsContract.Document.COLUMN_SIZE)
+        return FolderIndex.build(android.provider.DocumentsContract.getTreeDocumentId(tree), alive = { search.ensureActive() }) { folder, each ->
             runCatching {
-                cr.query(children, arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                    android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                    android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null)?.use { c ->
+                cr.query(android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder), cols, null, null, null)?.use { c ->
                     while (c.moveToNext()) {
-                        seen++
                         val id = c.getString(0) ?: continue
                         val name = c.getString(1) ?: continue
-                        if (c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) { if (depth < 4) todo.add(id to depth + 1) }
-                        else out.putIfAbsent(name.lowercase(), android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id))
+                        val dir = c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR
+                        if (!each(FolderIndex.Entry(id, name, dir, if (c.isNull(3)) null else c.getLong(3)))) break
                     }
                 }
             }
         }
-        return out
     }
 
     // ------------------------------------------------------------------ import
