@@ -163,6 +163,24 @@ class ProjectResourcesTest {
         assertFalse(File(luts, "Other").exists())
     }
 
+    @Test fun aPackedFontThatIsNotAFontIsNotInstalled() {
+        // the package is whole (each file has the fingerprint and size it was packed with), but its "fonts" are not
+        // fonts: the import's check refuses them as the ordinary font import does, and counts them as not brought
+        val (bytes, _) = pack(phone("nf", acme2 = true))
+        val luts = tmp.newFolder("nf-to-luts")
+        val fonts = tmp.newFolder("nf-to-fonts")
+        val u = ProjectPackage.read(ByteArrayInputStream(bytes), tmp.newFolder("nf-media"), resDir = File(tmp.root, "nf-res"))
+        assertEquals(3, u.resources.count { it.kind == ProjectResources.FONT })
+        val inst = ProjectResources.install(u.resources, luts, fonts, ProjectResources::valid)
+
+        assertEquals("the three non-fonts are counted as not brought", 3, inst.failed)
+        assertTrue(inst.fonts.toString(), inst.fonts.isEmpty())
+        assertTrue("no font file was put in place", fonts.listFiles().isNullOrEmpty())
+        // the LUTs of the same package are real and go in as before
+        assertEquals(setOf("Brand", "Looks/Night", "Other/Night"), inst.luts.keys)
+        assertEquals(cube(0.1f), File(luts, "Brand.cube").readText())
+    }
+
     @Test fun aLutTooLargeForThePackageIsLeftOutNotFatal() {
         val limits = PackageLimits(maxOtherEntryBytes = 400)
         // Brand is larger than an entry may be: the package is made, without it, and says so

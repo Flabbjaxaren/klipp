@@ -2768,7 +2768,7 @@ class ProjectController(
                     .use { ProjectPackage.read(it, dir, check = { job?.ensureActive() }, progress = progressOf(size), resDir = resDir) }
                 // the LUTs and fonts, before the project's files: never over a different file of the same name – the
                 // project then names the one it got
-                val inst = ProjectResources.install(u.resources, File(context.filesDir, "luts"), File(context.filesDir, "fonts"), ::validResource)
+                val inst = ProjectResources.install(u.resources, File(context.filesDir, "luts"), File(context.filesDir, "fonts"), ProjectResources::valid)
                 installed = inst
                 val side = ProjectPackage.relink(u.side, u.media.mapValues { Uri.fromFile(it.value).toString() })
                 ProjectResources.renameLuts(side, inst.luts)
@@ -2814,14 +2814,6 @@ class ProjectController(
             packProgress = null
         }
     }
-
-    /** Whether a package's [file] is a LUT ([kind] "lut") or a font this phone reads – what goes in place on import. */
-    private fun validResource(kind: String, file: File): Boolean = runCatching {
-        when (kind) {
-            ProjectResources.LUT -> file.inputStream().use { LutStore.readCapped(it) }?.let { CubeLut.parseCube(file.nameWithoutExtension, it) } != null
-            else -> { android.graphics.Typeface.createFromFile(file); true }
-        }
-    }.getOrDefault(false)
 
     /** Project settings: resolution, frame rate, audio sample rate. */
     fun setSequenceSettings(width: Int, height: Int, fps: Double, sampleRate: Int?, scaleMotion: Boolean = false, fill: Boolean? = null,

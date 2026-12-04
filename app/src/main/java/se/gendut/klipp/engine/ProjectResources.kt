@@ -110,6 +110,20 @@ object ProjectResources {
         return Installed(luts, fonts, created, failed)
     }
 
+    /**
+     * Whether a package's [file] is a LUT ([kind] "lut") or a font this phone reads – what [install] puts in place on
+     * an import. A font is checked as the ordinary font import checks it ([Fonts.readableFont]): Typeface.createFromFile
+     * gives the default typeface for any file that exists instead of failing, so any bytes went in as a font, counted
+     * as brought, and the text drew in plain sans.
+     */
+    fun valid(kind: String, file: File): Boolean = runCatching {
+        when (kind) {
+            LUT -> file.inputStream().use { LutStore.readCapped(it) }?.let { CubeLut.parseCube(file.nameWithoutExtension, it) } != null
+            FONT -> Fonts.readableFont(file)
+            else -> false
+        }
+    }.getOrDefault(false)
+
     /** Removes what [install] made (files, then the folders it made, if empty). */
     fun remove(created: List<File>) {
         for (f in created.asReversed()) runCatching { f.delete() }
