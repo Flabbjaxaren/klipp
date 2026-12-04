@@ -119,6 +119,11 @@ object ExportJobs {
                 result = p.work(c) { progress(c, id, it) }
             } catch (_: CancellationException) {
                 // (the end below: saved if the file was published before the cancel, otherwise cancelled)
+            } catch (e: Exception) {
+                // the work threw instead of returning its failure: a failed export (it was told as stopped, and the
+                // exception went on out of the job to the app's crash handler)
+                CrashReport.note("export job $id threw: ${e.javaClass.simpleName}: ${e.message}")
+                result = Result.failure(e)
             } finally {
                 finish(c, p, result, onEnd)
             }

@@ -169,6 +169,19 @@ class ExportJobsTest {
         assertEquals(ExportGuard.Notice("Fel", saved = false, failure = "kodaren sa nej"), ExportGuard.notice)
     }
 
+    /** Work that throws instead of returning its failure: a failed export with the error, not a stopped one, no crash. */
+    @Test fun aThrownErrorIsAFailureNotACancel() {
+        var ended = false
+        val id = startAndRun("Kastar", { _, _ -> throw IllegalStateException("muxern sa nej") }) { ended = true }
+        val s = ExportJobs.status!!
+        assertEquals(id, s.id)
+        assertEquals(Phase.FAILED, s.phase)
+        assertEquals("muxern sa nej", s.message)
+        assertTrue(ended)
+        assertFalse(BackgroundWork.exporting)
+        assertNull("the mark gone", peekMark())
+    }
+
     @Test fun theServiceOwnsTheJobAndItsTimeLimitStopsIt() {
         ExportJobs.startService = realStart
         var cancelled = false
