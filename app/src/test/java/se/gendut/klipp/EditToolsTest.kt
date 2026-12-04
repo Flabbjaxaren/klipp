@@ -545,4 +545,20 @@ class EditToolsTest {
         assertEquals(2f + 2f, a.srcIn, 0.1f)
         assertEquals(c, st.clips.first { it.id == 4L })
     }
+
+    /** The ripple cascade: 40 ms apart for a few clips, all of a long sequence's within a third of a second. */
+    @Test fun aLongRippleCascadeIsCapped() {
+        val clips = (0 until 200).map { Clip(1000L + it, "c$it", ClipKind.VIDEO, 2, it * 2f, 2f, 0f, 10f, 0) }
+        val st = EditorState(clips)
+        st.applyEngine(clips.map { it.copy(start = it.start + 1f) }, canUndo = true, canRedo = false)
+        val delays = clips.map { st.rippleDelay[it.id] ?: 0 }
+        assertTrue("last waits ${delays.max()} ms", delays.max() <= RIPPLE_CAP_MS)
+        assertEquals(delays.sorted(), delays)
+        // a short ripple keeps its 40 ms steps
+        val few = clips.take(3)
+        val st2 = EditorState(few)
+        st2.applyEngine(few.map { it.copy(start = it.start + 1f) }, canUndo = true, canRedo = false)
+        assertEquals(listOf(0, 40, 80), few.map { st2.rippleDelay[it.id] })
+        assertEquals(0, rippleStagger(0, 1))
+    }
 }

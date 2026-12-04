@@ -464,6 +464,17 @@ fun Clip.roomAfter(): Float {
     return ((if (reverse && !hold) srcIn else srcLen - (srcIn + length * sp)) / sp).coerceAtLeast(0f)
 }
 
+/** The longest the ripple cascade lets its last clip wait (ms). */
+const val RIPPLE_CAP_MS = 320
+
+/**
+ * The ripple cascade's delay (ms) for the [i]th of [n] clips that move on a track: [step] ms apart – closer when there
+ * are many, so that the last waits at most [RIPPLE_CAP_MS]. Without the cap the hundredth clip waited four seconds (the
+ * two hundredth eight), shown – and hit by taps – at its old place meanwhile.
+ */
+fun rippleStagger(i: Int, n: Int, step: Int = 40): Int =
+    if (n <= 1) 0 else Math.round(i * minOf(step.toFloat(), RIPPLE_CAP_MS.toFloat() / (n - 1)))
+
 fun Clip.frameAt(t: Float): TrimView {
     if (hold) return TrimView(item, (holdAt ?: srcIn).toDouble())
     val sp = abs(speed).toDouble()
@@ -1223,11 +1234,11 @@ class EditorState(initial: List<Clip> = initialClips()) {
         }
         val result = others.filter { it.track != m.track }.toMutableList()
         var cursor = m.end
-        var stagger = 0
+        val pushed = ArrayList<Long>()
         for (c in same) {
             if (c.start >= m.start - 0.001f && c.start < cursor - 0.001f) {
                 val shifted = c.copy(start = cursor)
-                rippleDelay[c.id] = 40 * stagger++
+                pushed += c.id
                 result += shifted
                 cursor = shifted.end
             } else {
@@ -1235,6 +1246,7 @@ class EditorState(initial: List<Clip> = initialClips()) {
                 if (c.start >= m.start) cursor = maxOf(cursor, c.end)
             }
         }
+        pushed.forEachIndexed { i, id -> rippleDelay[id] = rippleStagger(i, pushed.size) }
         result += m
         return result
     }
@@ -1277,7 +1289,7 @@ class EditorState(initial: List<Clip> = initialClips()) {
         // cascade: changed clips per track in time order
         next.filter { o -> old[o.id]?.let { it.start != o.start || it.track != o.track } == true }
             .groupBy { it.track }
-            .forEach { (_, list) -> list.sortedBy { it.start }.forEachIndexed { i, c -> rippleDelay[c.id] = 40 * i } }
+            .forEach { (_, list) -> list.sortedBy { it.start }.forEachIndexed { i, c -> rippleDelay[c.id] = rippleStagger(i, list.size) } }
         // new clips: a split pops in sideways, everything else drops in from above
         for (c in next) if (c.id !in old) {
             val wasSplit = clips.any { it.track == c.track && it.start < c.start && it.end >= c.start - 0.001f && it.kind == c.kind && it.name == c.name }
@@ -1434,12 +1446,10 @@ class EditorState(initial: List<Clip> = initialClips()) {
         val c = clips.firstOrNull { it.id == id } ?: return
         if (magnetic) { magDelete(withPartners(listOf(id)), ripple); return }
         backend?.let { it.remove(id, ripple); return }
-        var stagger = 0
+        val moving = clips.filter { ripple && it.id != id && it.track == c.track && it.start >= c.end - 0.001f }.sortedBy { it.start }
+        moving.forEachIndexed { i, m -> rippleDelay[m.id] = rippleStagger(i, moving.size, step = 45) }
         val next = clips.filter { it.id != id }.map {
-            if (ripple && it.track == c.track && it.start >= c.end - 0.001f) {
-                rippleDelay[it.id] = 45 * stagger++
-                it.copy(start = it.start - c.length)
-            } else it
+            if (ripple && it.track == c.track && it.start >= c.end - 0.001f) it.copy(start = it.start - c.length) else it
         }
         commit(next)
     }
@@ -1448,12 +1458,12 @@ class EditorState(initial: List<Clip> = initialClips()) {
         val old = clips.firstOrNull { it.id == updated.id } ?: return
         if (locked(old.track)) { onNotice?.invoke(Str.t(R.string.model_track_locked)); return }
         backend?.let { it.trim(old, updated, rippleDelta != 0f); return }
-        var stagger = 0
+        val moving = clips.filter { rippleDelta != 0f && it.id != updated.id && it.track == updated.track && it.start >= old.end - 0.001f }
+        moving.forEachIndexed { i, m -> rippleDelay[m.id] = rippleStagger(i, moving.size) }
         val next = clips.map {
             when {
                 it.id == updated.id -> updated
                 rippleDelta != 0f && it.track == updated.track && it.start >= old.end - 0.001f -> {
-                    rippleDelay[it.id] = 40 * stagger++
                     it.copy(start = (it.start + rippleDelta).coerceAtLeast(0f))
                 }
                 else -> it
