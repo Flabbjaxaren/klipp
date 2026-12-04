@@ -86,7 +86,9 @@ enum class CaptionSlotProblem {
  * track the engine picks (the first visible).
  */
 fun captionWriteSlot(captions: List<UiCaption>, track: Long?, at: Float, length: Float, minLen: Float): CaptionSlot {
-    val same = captions.filter { !it.hidden && (track == null || it.track == track) }
+    // every line of the chosen track counts, hidden or not: a hidden track still has its lines, and the engine refused (or
+    // shortened) a line the slot had called free; with no track chosen, the engine's pick – the visible lines
+    val same = captions.filter { if (track != null) it.track == track else !it.hidden }
     if (same.any { at >= it.start - 1e-4f && at < it.end - 1e-4f }) return CaptionSlot(at, 0f, CaptionSlotProblem.INSIDE_CAPTION)
     val next = same.filter { it.start >= at - 1e-4f }.minOfOrNull { it.start } ?: Float.MAX_VALUE
     val room = next - at
