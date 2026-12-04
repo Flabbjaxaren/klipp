@@ -90,9 +90,6 @@ internal object ProjectPair {
     /** The project file before the one being written: the one the side file on disk belongs to meanwhile. */
     fun prevOf(pf: java.io.File) = java.io.File(pf.path + ".prev")
 
-    /** The file's hash for a stamp; null when it can't be read (the side file is then written without one: see [beforeSave]). */
-    fun hashOf(f: java.io.File): String? = if (!f.isFile) null else runCatching { DiskPairIo.hash(f) }.getOrNull()
-
     fun stampOf(side: org.json.JSONObject?): String? = side?.optJSONObject(KEY)?.optString("fcproj")?.takeIf { it.isNotEmpty() }
 
     /** Copies [from] to [to] through a temporary file and an atomic move (never half a file at [to]). */
@@ -136,11 +133,17 @@ internal object ProjectPair {
         return try { io.copy(pf, prevOf(pf)); Prepared.KEPT } catch (e: Exception) { Prepared.FAILED }
     }
 
-    /** The side file [side], stamped with the project file [pf] the engine has just written. */
-    fun stamp(side: org.json.JSONObject, pf: java.io.File): org.json.JSONObject {
-        hashOf(pf)?.let { side.put(KEY, org.json.JSONObject().put("fcproj", it)) }
-        return side
+    /**
+     * The side file [side], stamped with the project file [pf] the engine has just written. A project file that can't be
+     * read for its hash throws ([java.io.IOException]): the save then fails before the side file is written. It was
+     * written without a stamp – opened as an older project, and the next save stopping between the two files then opened
+     * that project file with this side file, the pair's check gone.
+     */
+    fun stamp(side: org.json.JSONObject, pf: java.io.File, io: PairIo = DiskPairIo): org.json.JSONObject {
+        val h = try { io.hash(pf) } catch (e: java.io.IOException) { throw e } catch (e: Exception) { throw java.io.IOException(e.message, e) }
+        return side.put(KEY, org.json.JSONObject().put("fcproj", h))
     }
+
 
     enum class Settled {
         /** The project file is the side file's. */

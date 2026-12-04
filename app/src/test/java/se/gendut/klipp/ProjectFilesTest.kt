@@ -252,4 +252,26 @@ class ProjectFilesTest {
         assertEquals(Settled.PAIRED, ProjectPair.settle(pkg, ProjectPair.stamp(JSONObject(), pkg), 1))
         assertEquals(Settled.UNMATCHED, ProjectPair.settle(pkg, JSONObject().put(ProjectPair.KEY, JSONObject().put("fcproj", "f00d")), 1))
     }
+
+    /**
+     * Review 3 (F02): the new project file can't be hashed for the side file's stamp – the save fails before the side
+     * file is written (it was written without a stamp, and a later half save then opened unchecked); the earlier pair
+     * is what opens.
+     */
+    @Test fun aStampThatCantBeMadeFailsTheSave() {
+        pairAWithPrevious()
+        val sideBefore = mf.readText()
+        val r = kotlinx.coroutines.runBlocking {
+            SaveSteps.run(
+                keepPrevious = { ProjectPair.beforeSave(pf, mf) },
+                writeProject = { engineSaves++; pf.writeText("timeline B"); Result.success(Unit) },
+                writeSide = { mf.writeText(ProjectPair.stamp(JSONObject().put("media", "links B"), pf, FailingIo(hashFails = true)).toString()) },
+            )
+        }
+        assertEquals(SaveOutcome.FAILED, r.outcome)
+        assertEquals(SaveSteps.Stop.SIDE_FILE, r.stop)
+        assertEquals("the side file isn't written", sideBefore, mf.readText())
+        assertEquals(Settled.PREVIOUS, ProjectPair.settle(pf, JSONObject(mf.readText()), 4))
+        assertEquals("timeline A", pf.readText())
+    }
 }
