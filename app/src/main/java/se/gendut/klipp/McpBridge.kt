@@ -581,6 +581,44 @@ object McpBridge {
             val got = se.gendut.klipp.engine.Fonts.import(ctx, android.net.Uri.fromFile(java.io.File(a.getString("path"))), a.getString("name"))
             texts(JSONObject().put("name", got).toString())
         },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("audio_timing", "Test build only (TEST_HOOKS): checks the audio stream's timing at path as the " +
+            "player's check does (AudioTiming.scan: block times against the sample count); returns the report and the time the check took. " +
+            "path=cache lists the stand-ins in the cache folder instead.",
+            JSONObject().put("path", prop("string", "absolute path")).put("stream", prop("number", "audio stream (0 = the first)"))
+                .put("by", prop("string", "android | media3 (the extractor; default android)")), listOf("path")) { a ->
+            val ctx = activity ?: error("no activity")
+            // path "cache": the stand-ins in the cache folder (name and size) – what the timing fix has made
+            if (a.getString("path") == "cache") return@Tool texts(JSONArray().apply {
+                java.io.File(ctx.cacheDir, "streams").listFiles().orEmpty().sortedBy { it.name }.forEach { put(JSONObject().put("name", it.name).put("bytes", it.length()).put("modified", it.lastModified())) }
+            }.toString())
+            val t0 = android.os.SystemClock.elapsedRealtime()
+            val r = se.gendut.klipp.engine.AudioTiming.scan(ctx, android.net.Uri.fromFile(java.io.File(a.getString("path"))), a.optInt("stream", 0),
+                if (a.optString("by") == "media3") se.gendut.klipp.engine.AudioTiming.By.MEDIA3 else se.gendut.klipp.engine.AudioTiming.By.ANDROID)
+            texts(JSONObject().put("verdict", r.verdict.name).put("first_us", r.firstUs).put("worst_us", r.worstUs).put("worst_at_us", r.worstAtUs)
+                .put("packets", r.packets).put("block_us", r.blockUs).put("how", r.how).put("ms", android.os.SystemClock.elapsedRealtime() - t0)
+                .put("gaps", org.json.JSONArray(r.gaps.map { org.json.JSONArray(listOf(it.first, it.second)) })).toString())
+        },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("meter_trace", "Test build only (TEST_HOOKS): op=start records the program mix's 10 ms blocks as " +
+            "the audio sink gets them (their timeline time and peak); op=stop ends it and returns the times (µs) where the peak rises above threshold " +
+            "(default 0.1) after at least quiet_ms (default 150) below it, and the number of blocks.",
+            JSONObject().put("op", prop("string", "start | stop")).put("threshold", prop("number", "")).put("quiet_ms", prop("number", "")), listOf("op")) { a ->
+            when (a.getString("op")) {
+                "start" -> { se.gendut.klipp.engine.Meters.trace = ArrayList(); texts("tracing") }
+                else -> {
+                    val t = se.gendut.klipp.engine.Meters.trace ?: error("not tracing")
+                    se.gendut.klipp.engine.Meters.trace = null
+                    val th = a.optDouble("threshold", 0.1).toFloat()
+                    val quiet = a.optLong("quiet_ms", 150) * 1000
+                    val blocks = synchronized(t) { t.sortedBy { it.first } }
+                    val on = org.json.JSONArray()
+                    var lastLoud = Long.MIN_VALUE / 2
+                    for ((time, peak) in blocks) {
+                        if (peak >= th) { if (time - lastLoud > quiet) on.put(time); lastLoud = time }
+                    }
+                    texts(JSONObject().put("blocks", blocks.size).put("onsets", on).put("first", blocks.firstOrNull()?.first ?: -1).put("last", blocks.lastOrNull()?.first ?: -1).toString())
+                }
+            }
+        },
         if (!BuildConfig.TEST_HOOKS) null else Tool("film_test", "Test build only (TEST_HOOKS): op=unscaled with on=true plays the film unscaled (as before N1: reference 0) " +
             "and rebuilds the player; on=false back to normal. op=preview with short sets the preview size for this session only (0 = full). " +
             "op=proxies with on turns proxies on/off for this session only. op=late with clip and delay_ms forgets the clip's source size and gives it back after the delay.",

@@ -348,7 +348,12 @@ object Meters {
     fun reportMaster(timeUs: Long, left: Float, right: Float) {
         put(LEFT, timeUs, left)
         put(RIGHT, timeUs, right)
+        trace?.let { t -> synchronized(t) { if (t.size < TRACE_MAX) t += timeUs to maxOf(left, right) } }
     }
+
+    /** Test builds (the bridge's meter_trace): the program's blocks as they reach the sink – time and peak – while set. */
+    @Volatile var trace: ArrayList<Pair<Long, Float>>? = null
+    private const val TRACE_MAX = 200_000
 
     /** The sink's output position (called on the playback thread). */
     fun position(us: Long) {
