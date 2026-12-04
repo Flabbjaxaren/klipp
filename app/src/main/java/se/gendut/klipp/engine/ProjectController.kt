@@ -3713,11 +3713,12 @@ class ProjectController(
             text?.let { t ->
                 // the same typing session saving again, and its step still the latest: that step is replaced – the
                 // session stays one undo step, not one (or two) per pause in the typing
-                if (TypingSteps.replaces(titleTextStep, session, id, snapshot.undoIds.lastOrNull())) {
-                    engine.tryExec("edit.undo", JSONObject())
-                    refresh()
-                }
-                val before = find(id)?.first?.text?.text
+                // (not shown in between: the panel got the text from before the session for a moment, the field followed it
+                // and its cursor was put at that text's end – the next letters went in there, in the middle of the word)
+                val undone = TypingSteps.replaces(titleTextStep, session, id, snapshot.undoIds.lastOrNull()) &&
+                    engine.tryExec("edit.undo", JSONObject()).isSuccess
+                val before = if (!undone) find(id)?.first?.text?.text
+                    else runCatching { engine.snapshot() }.getOrNull()?.sequence?.video?.flatMap { it.clips }?.firstOrNull { it.id == id }?.text?.text
                 if (before != t) {
                     // the text and the name the timeline shows (its first line) as one step: Undo took back only the name
                     // first, and the text with the next press
@@ -3744,11 +3745,10 @@ class ProjectController(
         scope.launch { editLock.withLock {
             // the same session saving again, and its step still the latest: that step is replaced (undone and made
             // again with the new text) – the session stays one undo step, not one per pause in the typing
-            if (TypingSteps.replaces(captionTextStep, session, id, snapshot.undoIds.lastOrNull())) {
-                engine.tryExec("edit.undo", JSONObject())
-                refresh()
-            }
-            val before = snapshot.sequence?.captions?.firstOrNull { it.id == id }?.text
+            // (the undone state not shown in between – see setTitle)
+            val undone = TypingSteps.replaces(captionTextStep, session, id, snapshot.undoIds.lastOrNull()) &&
+                engine.tryExec("edit.undo", JSONObject()).isSuccess
+            val before = (if (undone) runCatching { engine.snapshot() }.getOrNull() else snapshot)?.sequence?.captions?.firstOrNull { it.id == id }?.text
             if (before != text) engine.tryExec("captions.setText", JSONObject().put("caption", id).put("text", text)).onFailure { onMessage(friendly(it.message)) }
             refresh()
             captionTextStep = if (session != null && before != text) Triple(session, id, snapshot.undoIds.lastOrNull() ?: -1L) else null
