@@ -162,6 +162,33 @@ class MediaRefsTest {
         assertTrue("the open project links it", MediaRefs.keepsFolder(projects, dirUri, open = listOf(clip)))
     }
 
+    /**
+     * A MotionCam develop replaced by a new one stays while a project links it: a copy of the project or one of its
+     * versions, through the side file as written (JSON writes `/` as `\/`), a backup, a damaged text; and goes when none does.
+     */
+    @Test fun aReplacedDevelopStaysWhileAnotherProjectLinksIt() {
+        val develop = Uri.fromFile(File(ctx.filesDir, "media/p1/0f3a.mp4")).toString()
+        val fresh = Uri.fromFile(File(ctx.filesDir, "media/p1/9b2c.mp4")).toString()
+        project("p1", side(fresh))
+        val copy = project("p2", side(develop))
+        assertTrue("a copy of the project, its side file as JSON writes it", MediaRefs.keepsFile(projects, develop))
+        copy.writeText(side("content://a/other.mov"))
+        assertFalse("named nowhere: goes", MediaRefs.keepsFile(projects, develop))
+        val version = File(projects, "versions/p1").apply { mkdirs() }.let { File(it, "100.media.json") }
+        version.writeText(side(develop))
+        assertTrue("a kept version of the project links it", MediaRefs.keepsFile(projects, develop))
+        version.delete()
+        File(projects, "p2.media.json.bak").writeText(side(develop))
+        assertTrue("the backup a copy opens from links it", MediaRefs.keepsFile(projects, develop))
+        File(projects, "p2.media.json.bak").delete()
+        copy.writeText(side(develop).let { it.substring(0, it.indexOf("0f3a.mp4") + 8) })
+        assertTrue("a damaged side file names it", MediaRefs.keepsFile(projects, develop))
+        copy.writeText(side("content://a/other.mov"))
+        assertTrue("not known: kept", MediaRefs.keepsFile(projects, develop, io = FaultyIo(unreadable = setOf(copy))))
+        assertTrue("the open project links it", MediaRefs.keepsFile(projects, develop, open = listOf(develop)))
+        assertFalse(MediaRefs.keepsFile(projects, develop, open = listOf(fresh)))
+    }
+
     /** MotionCam: a project file that can't be read keeps every older develop; read, the unused one goes. */
     @Test fun mcrawCleanKeepsDevelopsWhenAProjectCantBeRead() {
         val dir = McrawStore.dir(ctx).apply { listFiles()?.forEach { it.delete() } }

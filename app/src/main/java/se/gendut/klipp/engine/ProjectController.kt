@@ -548,13 +548,11 @@ class ProjectController(
         }
     }
 
-    private fun dropDeveloped(old: Uri?, project: String) {
+    private suspend fun dropDeveloped(old: Uri?, project: String) {
         val file = old?.takeIf { it.scheme == "file" }?.path?.let(::File) ?: return
         if (file.parentFile != mediaDirOf(project) || uris.values.any { it == old }) return
-        val path = old.toString()
-        val refs = projectDir.listFiles { f -> f.name.endsWith(".media.json") }.orEmpty().toList() + versionDir(project).listFiles().orEmpty()
-        if (refs.any { runCatching { it.readText().contains(path) }.getOrDefault(true) }) return
-        file.delete()
+        val open = openRefs()
+        withContext(Dispatchers.IO) { if (!MediaRefs.keepsFile(projectDir, old.toString(), open)) file.delete() }
     }
 
     /** Replaces the editable file for every timeline occurrence of this source. */
@@ -595,7 +593,7 @@ class ProjectController(
                 saveLocked()
                 // the editing copy it replaced (a full-size 10-bit file per development) goes, unless something still
                 // names it: another item, a copy of the project or one of its kept versions
-                withContext(Dispatchers.IO) { dropDeveloped(previous, project) }
+                dropDeveloped(previous, project)
             }
             onMessage(Str.t(R.string.craw_developed))
         } catch (e: CancellationException) {

@@ -409,6 +409,18 @@ object MediaRefs {
         return !inv.complete || inv.mayUseUnder(dirUri)
     }
 
+    /**
+     * Whether the media file at [uri] (a project's own: a MotionCam develop replaced by a new one) must stay: a project –
+     * a side file, backup, version or live rescued copy of any project, or the [open] project's links – may use it, or
+     * that can't be told. The develop was kept only if a side file's text contained its address, but JSON writes `/` as
+     * `\/`, so no side file ever matched it, and backups and rescued copies weren't searched: developing again deleted
+     * the file a copy of the project, or one of its versions, still played.
+     */
+    internal fun keepsFile(projectDir: java.io.File, uri: String, open: Collection<String> = emptyList(), io: PairIo = DiskPairIo): Boolean {
+        val inv = collect(projectDir, io) + open
+        return !inv.complete || inv.mayUse(uri)
+    }
+
     private val SIDE = Regex("""(.+)\.media\.json(\.bak)?(\.rescued-\d+)?""")
 
     /**
