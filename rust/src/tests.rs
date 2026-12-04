@@ -352,6 +352,77 @@ fn fade_at_a_cut_is_one_sided_and_replaces_the_crossfade() {
 }
 
 #[test]
+fn edge_crossfade_replaces_in_one_step_and_atomically() {
+    // Changing the transition at a clip's edge into a crossfade – the fade dot dragged across the cut, a fade length
+    // chosen in Properties – is one bridge edit: one undo step back to exactly what was there, and a refused change
+    // leaves the old transition in place (the app used to remove it and apply the new one as two engine edits).
+    let mut b = Bridge::new();
+    ok(&mut b, "file.import", json!({"paths": [media("klipp_a.mp4")]}));
+    ok(&mut b, "file.newSequence", json!({"width": 1280, "height": 720, "fps": 25.0}));
+    let tps = filmcraft_engine::time::TICKS_PER_SECOND;
+    for (inn, at) in [(1, 0.0), (5, 3.0)] {
+        ok(&mut b, "project.setMarks", json!({"item": 1, "in": inn * tps, "out": (inn + 3) * tps - tps / 25}));
+        ok(&mut b, "source.open", json!({"item": 1}));
+        ok(&mut b, "playhead.set", json!({"seconds": at}));
+        ok(&mut b, "source.insert", json!({}));
+    }
+    fn state(b: &Bridge, kind: &str) -> (Vec<Value>, usize, u64) {
+        let s: Value = serde_json::from_str(&b.snapshot()).unwrap();
+        let tr = s["sequence"][kind][0]["transitions"].as_array().unwrap().clone();
+        (tr, s["undoIds"].as_array().unwrap().len(), s["redoCount"].as_u64().unwrap())
+    }
+    let s: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    let v = s["sequence"]["video"][0]["clips"].as_array().unwrap().clone();
+    let (v0, v1) = (v[0]["id"].as_u64().unwrap(), v[1]["id"].as_u64().unwrap());
+    let a = s["sequence"]["audio"][0]["clips"].as_array().unwrap().clone();
+    let (a0, a1) = (a[0]["id"].as_u64().unwrap(), a[1]["id"].as_u64().unwrap());
+    let near = |x: &Value, k: &str, v: f64| (x[k].as_f64().unwrap() - v).abs() < 1e-6;
+
+    for (kind, c0, c1, effect, audio) in [("video", v0, v1, "cross_dissolve", false), ("audio", a0, a1, "constant_power", true)] {
+        // a fade in on the second clip, at the cut
+        ok(&mut b, "klipp.fadeAtCut", json!({"clip": c1, "effect": effect, "frames": 10, "edge": "in", "audio": audio}));
+        let (t0, n0, _) = state(&b, kind);
+        assert!(t0.len() == 1 && t0[0]["from"].is_null() && near(&t0[0], "start", 3.0) && near(&t0[0], "duration", 0.4), "{kind}: {t0:?}");
+        // dragged across the cut: a crossfade centred on it, in one step, nothing left to redo
+        ok(&mut b, "klipp.fadeAtCut", json!({"clip": c1, "effect": effect, "frames": 20, "edge": "in", "audio": audio, "cross": true}));
+        let (t1, n1, redo) = state(&b, kind);
+        assert_eq!(t1.len(), 1, "{kind}: the fade is replaced: {t1:?}");
+        assert!(t1[0]["from"] == c0 && t1[0]["to"] == c1, "{kind}: a crossfade into the neighbour: {t1:?}");
+        assert!(near(&t1[0], "start", 2.6) && near(&t1[0], "duration", 0.8), "{kind}: centred on the cut: {t1:?}");
+        assert_eq!((n1, redo), (n0 + 1, 0), "{kind}: one undo step");
+        // one Undo: exactly the fade again; Redo: the crossfade
+        ok(&mut b, "edit.undo", json!({}));
+        assert_eq!(state(&b, kind).0, t0, "{kind}: one undo brings the fade back");
+        ok(&mut b, "edit.redo", json!({}));
+        assert_eq!(state(&b, kind).0, t1, "{kind}: redo gives the crossfade");
+        // a refused change leaves everything as it was
+        let r: Value = serde_json::from_str(&b.execute("klipp.fadeAtCut", &json!({"clip": c1, "effect": "nope", "frames": 30, "edge": "in", "audio": audio, "cross": true}).to_string())).unwrap();
+        assert_eq!(r["ok"], false, "{r}");
+        assert_eq!(state(&b, kind), (t1.clone(), n1, 0), "{kind}: nothing changed on failure");
+        // back to a fade (dragged into the clip): one step as well
+        ok(&mut b, "klipp.fadeAtCut", json!({"clip": c1, "effect": effect, "frames": 10, "edge": "in", "audio": audio}));
+        let (t2, n2, _) = state(&b, kind);
+        assert!(t2.len() == 1 && t2[0]["from"].is_null() && n2 == n1 + 1, "{kind}: {t2:?}");
+    }
+
+    // the neighbour's fade out that ends at the shared cut goes too (the engine's own replace rule): no stacked transitions
+    ok(&mut b, "klipp.fadeAtCut", json!({"clip": v0, "effect": "cross_dissolve", "frames": 25, "edge": "out"}));
+    assert_eq!(state(&b, "video").0.len(), 2);
+    ok(&mut b, "klipp.fadeAtCut", json!({"clip": v1, "effect": "cross_dissolve", "frames": 20, "edge": "in", "cross": true}));
+    let (t, _, _) = state(&b, "video");
+    assert!(t.len() == 1 && t[0]["from"] == v0 && t[0]["to"] == v1, "{t:?}");
+
+    // a crossfade with its own look keeps it when only its length changes
+    ok(&mut b, "sequence.applyVideoTransition", json!({"clip": v1, "effect": "dip_to_black", "frames": 20, "edge": "in", "reverse": true}));
+    let (t, n, _) = state(&b, "video");
+    assert!(t.len() == 1 && t[0]["effect"] == "dip_to_black" && t[0]["reverse"] == true, "{t:?}");
+    ok(&mut b, "klipp.fadeAtCut", json!({"clip": v1, "effect": "cross_dissolve", "frames": 30, "edge": "in", "cross": true}));
+    let (t, n2, _) = state(&b, "video");
+    assert!(t.len() == 1 && t[0]["effect"] == "dip_to_black" && t[0]["reverse"] == true, "the look stays: {t:?}");
+    assert!(near(&t[0], "start", 2.4) && near(&t[0], "duration", 1.2) && n2 == n + 1, "{t:?}");
+}
+
+#[test]
 fn caption_delete() {
     let mut b = Bridge::new();
     ok(&mut b, "file.import", json!({"paths": [media("klipp_a.mp4")]}));

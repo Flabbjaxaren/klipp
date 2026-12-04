@@ -240,6 +240,12 @@ impl Bridge {
                 // away from the cut, a fade; across the cut, a crossfade). Same parameters as
                 // sequence.applyVideoTransition / applyAudioTransition: clip, edge ("in"/"out"), frames, effect,
                 // plus "audio": bool. One undo step.
+                // With "cross": true it is the engine's own plan instead – a crossfade centred on the cut when a clip
+                // touches that edge, else a fade to or from nothing – put in place of whatever is on that side of the
+                // clip, still as one edit: the app used to remove the old transition and apply the new one as two
+                // engine edits, so one gesture took two Undos (the first leaving no transition at all) and a refused
+                // apply had already removed the old one. A transition already on that edge lends its look (effect,
+                // its settings, reverse) to the new one: changing a length never turns a dip into a plain dissolve.
                 use filmcraft_engine::project::{TrackKind, TransitionAlign, TransitionId};
                 let Some(clip) = params["clip"].as_u64() else {
                     return json!({"ok": false, "error": "needs clip"}).to_string();
@@ -247,6 +253,7 @@ impl Bridge {
                 let edge_in = params["edge"].as_str() == Some("in");
                 let kind = if params["audio"].as_bool().unwrap_or(false) { TrackKind::Audio } else { TrackKind::Video };
                 let frames = params["frames"].as_i64().unwrap_or(1).max(1);
+                let cross = params["cross"].as_bool().unwrap_or(false);
                 let (track, mut tr) = match filmcraft_engine::commands::preview_transition(&self.session, &params, kind) {
                     Ok(x) => x,
                     Err(e) => return json!({"ok": false, "error": e.to_string()}).to_string(),
@@ -258,7 +265,9 @@ impl Bridge {
                     return json!({"ok": false, "error": "no such clip"}).to_string();
                 };
                 let want = rate.tick_of(frames);
-                if edge_in {
+                if cross {
+                    // the engine's plan as it is (placed and clamped as applyVideo/AudioTransition would)
+                } else if edge_in {
                     let dur = want.min(ce - cs);
                     tr.from = None;
                     tr.start = cs;
@@ -282,7 +291,18 @@ impl Bridge {
                     tr.id = TransitionId(ctx.alloc());
                     // the transition on that side of the clip is replaced (a crossfade into the neighbour, an earlier fade)
                     let c = filmcraft_engine::project::ClipId(clip);
-                    t.transitions.retain(|x| if edge_in { x.to != Some(c) } else { x.from != Some(c) });
+                    let on_edge = |x: &filmcraft_engine::project::Transition| if edge_in { x.to == Some(c) } else { x.from == Some(c) };
+                    if cross && let Some(old) = t.transitions.iter().find(|x| on_edge(x)) {
+                        tr.effect = old.effect.clone();
+                        tr.reverse = old.reverse;
+                    }
+                    t.transitions.retain(|x| !on_edge(x));
+                    if cross {
+                        // and, as the engine's add_transition does, one at the same place: the neighbour's fade that
+                        // ends (or starts) at the shared cut would otherwise lie under the crossfade
+                        let r = tr.range();
+                        t.transitions.retain(|x| !(x.range().overlaps(&r) && (x.from == tr.from || x.to == tr.to)));
+                    }
                     let id = tr.id;
                     t.transitions.push(tr);
                     t.sort();

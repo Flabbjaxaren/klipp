@@ -3784,18 +3784,13 @@ class ProjectController(
     override fun setTransition(id: Long, edgeIn: Boolean, seconds: Float?) {
         scope.launch { editLock.withLock {
             val (_, t, audio) = find(id) ?: return@launch
-            val old = t.transitions.filter { if (edgeIn) it.to == id else it.from == id }
-            if (old.isNotEmpty()) {
-                engine.tryExec("sequence.removeTransition", JSONObject().put("transitions", JSONArray(old.map { it.id })))
-                    .onFailure { onMessage(friendly(it.message)) }
-            }
-            if (seconds != null) {
-                val frames = Math.round(seconds * snapshot.fps).toInt().coerceAtLeast(1)
-                // video: Cross Dissolve; audio: Constant Power (as in other editing programs)
-                engine.tryExec(
-                    if (audio) "sequence.applyAudioTransition" else "sequence.applyVideoTransition",
-                    JSONObject().put("clip", id).put("effect", if (audio) "constant_power" else "cross_dissolve").put("frames", frames).put("edge", if (edgeIn) "in" else "out"),
-                ).onFailure { onMessage(Str.t(R.string.projectcontroller_fade_failed, friendly(it.message))) }
+            val old = t.transitions.filter { if (edgeIn) it.to == id else it.from == id }.map { it.id }
+            val frames = seconds?.let { Math.round(it * snapshot.fps).toInt().coerceAtLeast(1) }
+            // one engine edit, replacing what is on that edge: one undo step, and nothing half done when it is refused
+            EdgeTransition.command(id, edgeIn, frames, audio, old)?.let { (cmd, p) ->
+                engine.tryExec(cmd, p).onFailure {
+                    onMessage(if (seconds == null) friendly(it.message) else Str.t(R.string.projectcontroller_fade_failed, friendly(it.message)))
+                }
             }
             refresh()
         } }
