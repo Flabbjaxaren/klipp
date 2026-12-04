@@ -75,4 +75,15 @@ class SoundFxTest {
         }
         assertTrue(SoundFx.softLimit(1.2) > SoundFx.softLimit(1.0))
     }
+
+    /** F40: a locked track is never chosen – an empty locked A2 was picked over a free A3. */
+    @Test fun aSoundSkipsLockedTracks() {
+        val none = listOf(emptyList<Pair<Double, Double>>(), emptyList(), emptyList())
+        assertEquals(2, SoundFx.freeTrack(none, 2.0, 1.0, listOf(false, true, false)))
+        // nothing free: the last unlocked track
+        val full = List(3) { listOf(0.0 to 10.0) }
+        assertEquals(1, SoundFx.freeTrack(full, 2.0, 1.0, listOf(false, false, true)))
+        // all locked: none
+        assertEquals(null, SoundFx.freeTrack(none, 2.0, 1.0, listOf(true, true, true)))
+    }
 }

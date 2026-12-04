@@ -3143,20 +3143,30 @@ class ProjectController(
 
     /** Places a sound effect ([seconds] long) at [atSec] on the first free audio track (see SoundFx.freeTrack). */
     fun placeSound(file: File, atSec: Double, seconds: Double, name: String) {
-        val busy = snapshot.sequence?.audio.orEmpty().map { t -> t.clips.map { it.start to it.end } }
-        placeAudio(file, atSec, SoundFx.freeTrack(busy, atSec, seconds), name, Str.t(R.string.projectcontroller_undo_sound),
+        val audio = snapshot.sequence?.audio.orEmpty()
+        val busy = audio.map { t -> t.clips.map { it.start to it.end } }
+        // (a free track that isn't locked; every one locked: nothing is imported)
+        val track = SoundFx.freeTrack(busy, atSec, seconds, audio.map { it.locked }) ?: run { onMessage(Str.t(R.string.projectcontroller_sound_all_locked)); return }
+        placeAudio(file, atSec, track, name, Str.t(R.string.projectcontroller_undo_sound),
             { Str.t(R.string.projectcontroller_sound_placed, it + 1) }, { Str.t(R.string.projectcontroller_sound_failed, it) })
     }
 
     private fun placeAudio(file: File, atSec: Double, track: Int, name: String, undo: String, placed: (Int) -> String, failed: (String) -> String) =
         scope.launch { editLock.withLock {
+        // a placement the engine refuses takes its import back: an orphan media item and an undo step of the import
+        // alone stayed behind, with the file held open (the file itself is never deleted – a voice-over's is the take)
+        val top = undoTop()
+        var imported: Long? = null
+        var held: ParcelFileDescriptor? = null
         try {
             val u = Uri.fromFile(file)
             val pfd = context.contentResolver.openFileDescriptor(u, "r") ?: error("cannot open the file")
             fds += pfd
+            held = pfd
             val placedId = group(undo) {
                 val r = engine.exec("file.import", JSONObject().put("paths", JSONArray().put(FdPath.of(pfd.fd, file.name, null))))
                 val id = r.optJSONArray("items")?.optLong(0) ?: error("the import produced no clip")
+                imported = id
                 uris[id] = u
                 engine.tryExec("clip.rename", JSONObject().put("item", id).put("name", name))
                 // magnetic: connected below the storyline on the first free track (a new one when all are taken) – it
@@ -3170,6 +3180,11 @@ class ProjectController(
             val on = snapshot.sequence?.audio?.indexOfFirst { t -> t.clips.any { it.item == placedId } }?.takeIf { it >= 0 } ?: track
             onMessage(placed(on))
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            rollBackTo(top)
+            imported?.let { uris.remove(it) }
+            held?.let { pfd -> fds.remove(pfd); runCatching { pfd.close() } }
+            refresh()
             if (!e.message.isNullOrEmpty() || e !is IllegalStateException) onMessage(failed(e.message.orEmpty()))
         }
     } }

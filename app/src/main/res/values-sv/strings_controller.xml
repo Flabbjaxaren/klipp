@@ -159,6 +159,7 @@
     <string name="projectcontroller_undo_duck_music">Ducka musik</string>
     <string name="projectcontroller_undo_remove_ducking">Ta bort duckning</string>
     <string name="projectcontroller_undo_enable">Klipp av/på</string>
+    <string name="projectcontroller_sound_all_locked">Alla ljudspår är låsta – lås upp ett för att lägga till ljudet</string>
     <string name="projectcontroller_undo_animation_off">Animering av</string>
     <string name="projectcontroller_undo_voiceover">Voice-over</string>
     <string name="projectcontroller_undo_transition">Övergång</string>

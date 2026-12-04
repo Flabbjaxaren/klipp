@@ -159,6 +159,7 @@
     <string name="projectcontroller_undo_duck_music">Duck music</string>
     <string name="projectcontroller_undo_remove_ducking">Remove ducking</string>
     <string name="projectcontroller_undo_enable">Clip on/off</string>
+    <string name="projectcontroller_sound_all_locked">Every sound track is locked – unlock one to add the sound</string>
     <string name="projectcontroller_undo_animation_off">Animation off</string>
     <string name="projectcontroller_undo_voiceover">Voice-over</string>
     <string name="projectcontroller_undo_transition">Transition</string>

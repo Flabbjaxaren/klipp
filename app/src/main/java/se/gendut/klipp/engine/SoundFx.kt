@@ -381,9 +381,17 @@ object SoundFx {
      * has), then A1, with nothing there (A1 is usually the dialogue), else the last one (the sound is placed
      * over what is there). [busy] = each track's clips (start, end).
      */
-    fun freeTrack(busy: List<List<Pair<Double, Double>>>, at: Double, dur: Double): Int {
+    /**
+     * The track (0 = A1) a sound [dur] long at [at] goes on: the first, from A2 on and A1 last, that is free then and not
+     * locked ([locked], per track) – the locks weren't looked at, and an empty locked A2 was chosen over a free A3, where
+     * the engine then refused the sound. None free: the last unlocked track; all locked: null.
+     */
+    fun freeTrack(busy: List<List<Pair<Double, Double>>>, at: Double, dur: Double, locked: List<Boolean> = emptyList()): Int? {
         val n = busy.size.coerceAtLeast(1)
-        return ((1 until n) + 0).firstOrNull { i -> busy.getOrNull(i).orEmpty().none { (a, b) -> a < at + dur - 1e-6 && b > at + 1e-6 } } ?: (n - 1)
+        val open = ((1 until n) + 0).filter { locked.getOrNull(it) != true }
+        if (open.isEmpty()) return null
+        return open.firstOrNull { i -> busy.getOrNull(i).orEmpty().none { (a, b) -> a < at + dur - 1e-6 && b > at + 1e-6 } }
+            ?: (0 until n).last { locked.getOrNull(it) != true }
     }
 
     /** "footstep_carpet_000" → "Footstep carpet 000", "highUp" → "High up". */
