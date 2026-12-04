@@ -819,9 +819,10 @@ class ProjectController(
     } }
 
     /**
-     * Paste at [atSec] (the playhead): the copied clips on the tracks they came from, over what lies there – or, [insert],
-     * pushed in, with what follows moved later. The copies get their originals' grades ([onPasted]); a clip the paste
-     * cuts keeps its own on both pieces (see SplitTails). One undo step.
+     * Paste at [atSec] (the playhead): the copied clips on the tracks they came from, from the playhead on – over what
+     * lies there or, [insert], pushed in, with what follows moved later. The playhead stays at the start of what was
+     * pasted. The copies get their originals' grades ([onPasted]); a clip the paste cuts keeps its own on both pieces
+     * (see SplitTails). One undo step.
      */
     fun pasteClips(atSec: Double, insert: Boolean) = scope.launch { editLock.withLock {
         val q0 = snapshot.sequence ?: return@withLock
@@ -834,13 +835,15 @@ class ProjectController(
             engine.tryExec("playhead.set", JSONObject().put("time", frameTicks(at))).onFailure { failed = it.message }
             if (failed == null) engine.tryExec(if (insert) "edit.pasteInsert" else "edit.paste", JSONObject()).onFailure { failed = it.message }
         }
+        // the playhead stays where the paste was made: what was pasted lies from it and on to the right. The engine moves
+        // its own playhead to the end of what it pasted; taken over, the pasted clip lay behind the playhead – in the
+        // centred view out of sight to its left – as if it had been put in before the playhead. The engine's is put back
+        engine.tryExec("playhead.set", JSONObject().put("time", frameTicks(at)))
         refresh()
         if (failed != null) { onMessage(friendly(failed)); return@withLock }
         val q = snapshot.sequence ?: return@withLock
         val map = ClipCopy.originals(copied, placed(q) { it.id !in before }, at)
         if (map.isNotEmpty()) onPasted(map)
-        // (the engine leaves its playhead after what it pasted: the next paste goes there)
-        state.playhead = snapshot.playhead.toFloat()
     } }
 
     /**
