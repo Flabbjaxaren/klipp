@@ -12,8 +12,8 @@ import java.util.zip.ZipOutputStream
 
 /**
  * A project as one file (`.klipp`, a zip): the engine's project, Klipp's side file (media links, grades, names) and
- * the thumbnail – and, when chosen, the media files themselves, so the project survives an uninstall or moves to
- * another phone. `klipp.json` says what is inside.
+ * the thumbnail, the imported LUTs and fonts the project uses ([ProjectResources]) – and, when chosen, the media files
+ * themselves, so the project survives an uninstall or moves to another phone. `klipp.json` says what is inside.
  */
 object ProjectPackage {
     const val FORMAT = 1
@@ -28,17 +28,30 @@ object ProjectPackage {
     /** A media file to pack: the engine's item, its name and how to read it (null = not readable, left out). */
     class Media(val item: Long, val name: String, val open: () -> InputStream?)
 
-    /** What [write] packed: the media items with their files, and those that couldn't be read. */
-    data class Written(val packed: List<Long>, val unreadable: List<Long>)
+    /**
+     * An imported LUT or font the project uses ([ProjectResources.files]): its [kind] ("lut" or "font"), its [name]
+     * in the project, the file's extension and size, and how to read it (null = not readable, left out).
+     */
+    class Resource(val kind: String, val name: String, val ext: String, val size: Long, val open: () -> InputStream?)
+
+    /**
+     * What [write] packed: the media items with their files, those that couldn't be read, and the names of the
+     * LUTs and fonts that couldn't go in (no file, or too large for the package's limits).
+     */
+    data class Written(val packed: List<Long>, val unreadable: List<Long>, val missingResources: List<String> = emptyList())
 
     /**
      * Writes the package to [out]. Media are stored without compression (video doesn't shrink, and it's faster);
      * [progress] gets the bytes written so far. Keeps to [PackageLimits] – what [read] and [verify] accept – and throws
      * [PackageTooLarge] before writing anything when the project can't fit (a thumbnail too large is left out).
+     * [resources] (the LUTs and fonts the project uses) go in compressed, each with its size and fingerprint; one that
+     * can't be read or doesn't fit in what the limits leave for the files that aren't media is left out and listed as
+     * missing – the package is then not complete, but it is made (a large LUT never stops an export or a backup).
      */
     internal fun write(
         out: OutputStream, project: ByteArray, side: JSONObject, thumb: ByteArray?, media: List<Media>,
-        app: String = "", limits: PackageLimits = PackageLimits(), progress: (Long) -> Unit = {},
+        app: String = "", limits: PackageLimits = PackageLimits(), resources: List<Resource> = emptyList(),
+        progress: (Long) -> Unit = {},
     ): Written {
         val packed = ArrayList<Long>()
         val unreadable = ArrayList<Long>()
@@ -49,9 +62,19 @@ object ProjectPackage {
         if (project.size > limits.maxProjectBytes) throw PackageTooLarge("the project file is too large")
         if (sideBytes.size > limits.maxSideBytes) throw PackageTooLarge("the side file is too large")
         // the manifest: about 100 bytes and the name per media file, bounded below
-        val manifestRoom = minOf(limits.maxManifestBytes, limits.maxMetadataBytes - project.size - sideBytes.size - (thumbIn?.size ?: 0))
-        if (manifestRoom < 4096 + media.sumOf { 160L + it.name.length * 4 }) throw PackageTooLarge("the project's files are too large")
+        val rest = limits.maxMetadataBytes - project.size - sideBytes.size - (thumbIn?.size ?: 0)
+        val manifestRoom = minOf(limits.maxManifestBytes, rest)
+        val mediaNeed = 4096 + media.sumOf { 160L + it.name.length * 4 }
+        if (manifestRoom < mediaNeed) throw PackageTooLarge("the project's files are too large")
         if (media.size + 4 > limits.maxEntries) throw PackageTooLarge("too many media files")
+        // the LUTs and fonts: about 250 bytes and the name each in the manifest (packed or missing); their files share
+        // what is left of the room for everything but media, and the entries
+        val resNeed = resources.sumOf { 250L + it.name.length * 8 }
+        val listed = manifestRoom >= mediaNeed + resNeed
+        var budget = if (listed) rest - mediaNeed - resNeed else 0L
+        var entriesLeft = limits.maxEntries - media.size - 4
+        val resItems = JSONArray()
+        val missingRes = ArrayList<Resource>()
         ZipOutputStream(out.buffered(1 shl 16)).use { z ->
             fun entry(name: String, bytes: ByteArray) {
                 z.putNextEntry(ZipEntry(name)); z.write(bytes); z.closeEntry()
@@ -60,8 +83,32 @@ object ProjectPackage {
             entry(PROJECT, project)
             entry(SIDE, sideBytes)
             thumbIn?.let { entry(THUMB, it) }
-            z.setLevel(Deflater.NO_COMPRESSION)
             val buf = ByteArray(1 shl 16)
+            for ((i, r) in resources.withIndex()) {
+                val cap = minOf(limits.maxOtherEntryBytes, budget)
+                val input = if (listed && entriesLeft > 0 && r.size in 0..cap) runCatching { r.open() }.getOrNull() else null
+                if (input == null) { missingRes += r; continue }
+                val path = "res/${r.kind}/${i}_${safeName(r.name)}" + (if (r.ext.isNotEmpty()) ".${r.ext}" else "")
+                val md = java.security.MessageDigest.getInstance("SHA-256")
+                var written = 0L
+                input.use { s ->
+                    z.putNextEntry(ZipEntry(path))
+                    while (true) {
+                        val n = s.read(buf)
+                        if (n < 0) break
+                        z.write(buf, 0, n); md.update(buf, 0, n)
+                        written += n
+                        // (a file that grew since it was measured: what is already written can't be taken back)
+                        if (written > cap) throw PackageTooLarge("${r.name} changed while it was packed")
+                        total += n; progress(total)
+                    }
+                    z.closeEntry()
+                }
+                budget -= written; entriesLeft--
+                resItems.put(JSONObject().put("kind", r.kind).put("name", r.name).put("file", path).put("size", written)
+                    .put("sha256", ProjectResources.hex(md.digest())))
+            }
+            z.setLevel(Deflater.NO_COMPRESSION)
             for (m in media) {
                 val input = runCatching { m.open() }.getOrNull()
                 if (input == null) { unreadable += m.item; items.put(JSONObject().put("item", m.item).put("name", m.name)); continue }
@@ -83,19 +130,31 @@ object ProjectPackage {
                 items.put(JSONObject().put("item", m.item).put("name", m.name).put("file", path).put("size", written))
             }
             z.setLevel(Deflater.DEFAULT_COMPRESSION)
-            // "complete": every media file the project uses is inside (only meaningful for a package with media)
+            // "complete": every media file the project uses is inside (only meaningful for a package with media), and
+            // every imported LUT and font it uses
             val manifest = JSONObject().put("format", FORMAT).put("app", app).put("media", items)
-                .put("withMedia", media.isNotEmpty()).put("complete", unreadable.isEmpty())
+                .put("withMedia", media.isNotEmpty()).put("complete", unreadable.isEmpty() && missingRes.isEmpty())
             if (unreadable.isNotEmpty()) manifest.put("missing", JSONArray(unreadable))
+            if (resources.isNotEmpty()) manifest.put("resources", resItems)
+            if (missingRes.isNotEmpty() && listed) manifest.put("missingResources", JSONArray().also { a ->
+                for (r in missingRes) a.put(JSONObject().put("kind", r.kind).put("name", r.name))
+            })
             entry(MANIFEST, manifest.toString().toByteArray(Charsets.UTF_8))
         }
-        return Written(packed, unreadable)
+        return Written(packed, unreadable, missingRes.map { it.name })
     }
+
+    /** A LUT or font unpacked from a package: its kind and name in the project, its file, its content's fingerprint. */
+    class UnpackedResource(val kind: String, val name: String, val file: File, val sha256: String)
 
     /** A read package: the project, the side file, the thumbnail, and the unpacked media files per item. */
     class Unpacked(val project: ByteArray, val side: JSONObject, val thumb: ByteArray?, val media: Map<Long, File>,
         /** Media files that couldn't be read when the package was made (they are offline in the project). */
-        val missing: Int = 0)
+        val missing: Int = 0,
+        /** The LUTs and fonts the package carries (unpacked only when asked for: [read]'s resDir). */
+        val resources: List<UnpackedResource> = emptyList(),
+        /** LUTs and fonts the project uses that the package doesn't carry (they couldn't be packed). */
+        val missingResources: Int = 0)
 
     open class NotAPackage(msg: String) : Exception(msg)
 
@@ -111,16 +170,20 @@ object ProjectPackage {
      * with less than 100 MB free. Paths in the zip never leave [mediaDir], and a file already there is never
      * written over: two entries that come out as the same file name make the package refused. On any failure (or
      * [check] throwing, e.g. a cancelled coroutine) the files this call made are removed again – only those.
+     * The LUTs and fonts the package carries go into [resDir] (created) when one is given – each checked against
+     * the size and fingerprint the manifest gives – and are passed over otherwise; nothing here installs them
+     * ([ProjectResources.install] does).
      */
     internal fun read(
         input: InputStream, mediaDir: File, limits: PackageLimits = PackageLimits.forHeap(),
-        check: () -> Unit = {}, progress: (Long) -> Unit = {},
+        check: () -> Unit = {}, progress: (Long) -> Unit = {}, resDir: File? = null,
     ): Unpacked {
         var project: ByteArray? = null
         var side: JSONObject? = null
         var thumb: ByteArray? = null
         var manifest: JSONObject? = null
         val files = HashMap<String, File>()
+        val resFiles = HashMap<String, Pair<File, String>>()
         val made = ArrayList<File>()
         var total = 0L
         val buf = ByteArray(1 shl 16)
@@ -161,6 +224,24 @@ object ProjectPackage {
                             }
                             files[e.name] = f
                         }
+                        resDir != null && e.name.startsWith("res/") -> {
+                            val name = safeName(e.name.removePrefix("res/").replace('/', '_'))
+                            if (name.isEmpty()) continue
+                            if (!resDir.isDirectory && !resDir.mkdirs()) throw java.io.IOException("cannot make ${resDir.name}")
+                            if (resDir.usableSpace < RESERVE + buf.size) throw NoSpace()
+                            val f = File(resDir, name)
+                            if (!f.createNewFile()) throw NotAPackage("the file $name is there twice")
+                            made += f
+                            val md = java.security.MessageDigest.getInstance("SHA-256")
+                            f.outputStream().buffered(1 shl 16).use { o ->
+                                while (true) {
+                                    val n = z.read(buf)
+                                    if (n < 0) break
+                                    o.write(buf, 0, n); md.update(buf, 0, n)
+                                }
+                            }
+                            resFiles[e.name] = f to ProjectResources.hex(md.digest())
+                        }
                         // anything else: passed over by the next z.next() (and counted there)
                     }
                 }
@@ -187,8 +268,24 @@ object ProjectPackage {
                     media[o.optLong("item", -1L).takeIf { it >= 0 } ?: continue] = f
                 }
             }
+            // the LUTs and fonts: each one listed is there, whole (an older package lists none)
+            val resources = ArrayList<UnpackedResource>()
+            if (resDir != null) m.optJSONArray("resources")?.let { a ->
+                for (i in 0 until a.length()) {
+                    val o = a.optJSONObject(i) ?: continue
+                    val name = o.optString("file")
+                    if (name.isEmpty()) continue
+                    val (f, sha) = resFiles[name] ?: throw NotAPackage("a LUT or font is missing: $name")
+                    if (o.optLong("size", -1L) != f.length() || !o.optString("sha256").equals(sha, true)) throw NotAPackage("a LUT or font is damaged: $name")
+                    val kind = o.optString("kind")
+                    val n = o.optString("name")
+                    if (n.isBlank() || n.length > 200 || (kind != ProjectResources.LUT && kind != ProjectResources.FONT)) continue
+                    resources += UnpackedResource(kind, n, f, sha)
+                }
+            }
             done = true
-            return Unpacked(p, s, thumb, media, m.optJSONArray("missing")?.length() ?: 0)
+            return Unpacked(p, s, thumb, media, m.optJSONArray("missing")?.length() ?: 0, resources,
+                m.optJSONArray("missingResources")?.length() ?: 0)
         } finally {
             if (!done) for (f in made.asReversed()) runCatching { f.delete() }
         }
@@ -270,6 +367,14 @@ object ProjectPackage {
             if (f.isEmpty()) continue
             val got = sizes[f] ?: return Verified(false, "a media file is missing: $f", format = format)
             if (o.has("size") && o.optLong("size") != got) return Verified(false, "a media file is cut short: $f", format = format)
+        }
+        val r = m.optJSONArray("resources") ?: JSONArray()
+        for (i in 0 until r.length()) {
+            val o = r.optJSONObject(i) ?: continue
+            val f = o.optString("file")
+            if (f.isEmpty()) continue
+            val got = sizes[f] ?: return Verified(false, "a LUT or font is missing: $f", format = format)
+            if (o.optLong("size", -1L) != got) return Verified(false, "a LUT or font is cut short: $f", format = format)
         }
         return Verified(true, complete = m.optBoolean("complete", true), format = format)
     }

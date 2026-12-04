@@ -87,6 +87,14 @@
     <string name="projectcontroller_kept_save_failed">Couldn\'t save the kept file: %1$s – Klipp still keeps it</string>
     <string name="projectcontroller_imported">Imported: %1$s</string>
     <string name="projectcontroller_imported_incomplete">Imported “%1$s” – %2$d media files were missing when it was made and are offline</string>
+    <plurals name="projectcontroller_resources_left_out">
+        <item quantity="one">%1$s – %2$d imported LUT or font the project uses couldn\'t go in, and is missing elsewhere</item>
+        <item quantity="other">%1$s – %2$d imported LUTs or fonts the project uses couldn\'t go in, and are missing elsewhere</item>
+    </plurals>
+    <plurals name="projectcontroller_resources_not_brought">
+        <item quantity="one">%1$s – %2$d LUT or font the project uses wasn\'t in the file</item>
+        <item quantity="other">%1$s – %2$d LUTs or fonts the project uses weren\'t in the file</item>
+    </plurals>
     <string name="projectcontroller_imported_name">%1$s (imported)</string>
     <string name="projectcontroller_version_name">%1$s (%2$s)</string>
     <string name="projectcontroller_version_restored">Restored as a new project: “%1$s” – the project itself is unchanged</string>

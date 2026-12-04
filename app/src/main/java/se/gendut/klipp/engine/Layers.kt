@@ -1297,6 +1297,18 @@ object Fonts {
         }
     }.getOrNull()
 
+    /**
+     * After a project's import put font files in place ([ProjectResources.install]): those names are read anew and
+     * listed with the imported fonts (the list is UI state: changed on the main thread).
+     */
+    fun installed(names: Collection<String>) {
+        if (names.isEmpty()) return
+        for (n in names) cache.keys.removeAll { it.startsWith("$n|") }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            for (n in names) if (n !in custom) custom += n
+        }
+    }
+
     /** Import a font; returns the name (throws if the file cannot be read as a font). */
     fun import(context: android.content.Context, uri: android.net.Uri): String {
         init(context)

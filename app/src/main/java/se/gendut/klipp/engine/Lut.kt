@@ -414,7 +414,7 @@ object LutStore {
     fun shortName(name: String): String = name.substringAfterLast('/')
 
     // (no leading dots: "." or ".." from a zip's folder names would point outside the LUT folder)
-    private fun clean(s: String) = s.replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").trim().trimStart('.').trim().take(40)
+    internal fun clean(s: String) = s.replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").trim().trimStart('.').trim().take(40)
 
     /** The largest .cube read (a 129³ LUT is about 60 MB of text): a bigger zip entry is skipped, not read into memory. */
     private const val MAX_CUBE = 96L shl 20
@@ -437,6 +437,16 @@ object LutStore {
     private fun forget(name: String) {
         cache.remove(name)
         missing.remove(name)
+    }
+
+    /**
+     * After a project's import put LUT files in place ([ProjectResources.install]): those names are read anew (one
+     * looked for before, and not there then, is no longer taken for missing), and what was baked with them rebuilt.
+     */
+    fun installed(names: Collection<String>) {
+        if (names.isEmpty()) return
+        for (n in names) forget(n)
+        changed()
     }
 
     /** After files changed: LUTs baked into OpenDRT or film with an old file are rebuilt, the list is reloaded. */

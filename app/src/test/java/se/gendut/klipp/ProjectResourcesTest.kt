@@ -1,0 +1,224 @@
+package se.gendut.klipp
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import se.gendut.klipp.engine.CaptionPresets
+import se.gendut.klipp.engine.CaptionStyle
+import se.gendut.klipp.engine.LutStore
+import se.gendut.klipp.engine.PackageLimits
+import se.gendut.klipp.engine.ProjectPackage
+import se.gendut.klipp.engine.ProjectResources
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/**
+ * A project's imported LUTs and fonts travel in its package: they are found where the project names them, packed with
+ * their fingerprints (a package without one is not complete), unpacked and put in place on import without ever
+ * replacing a different file of the same name – the project then names the copy it got.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ProjectResourcesTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private fun cube(shift: Float): String = buildString {
+        append("LUT_3D_SIZE 2\n")
+        for (b in 0..1) for (g in 0..1) for (r in 0..1) append("${(r + shift).coerceIn(0f, 1f)} $g $b\n")
+    }
+
+    private val keptLook = CaptionPresets.encode(mapOf("font" to "Acme3", "size" to 60.0))
+
+    /** The engine's project: a title's look string, a caption track's style and kept look, a phone font, a big id. */
+    private val project = ("{\"format\":\"fc\",\"project\":{\"id\":18446744073709551615,\"items\":[" +
+        "{\"name\":\"klipp:mall=lower;in=fade;font=Acme;b=0\",\"text\":\"Hej \\\"du\\\"\"}," +
+        "{\"captions\":{\"name\":\"Tal${CaptionStyle.WORD_TAG};n=0;zoom=1.0;c=$keptLook\",\"style\":{\"font\":\"Acme2\",\"size\":54.0}}}," +
+        "{\"style\":{\"font\":\"Inter\"}},{\"tags\":[\"font\",\"Acme\"]}]}}").toByteArray()
+
+    private fun side() = JSONObject()
+        .put("media", JSONArray())
+        .put("meta", JSONObject().put("name", "Sommar"))
+        .put("extra", JSONObject().put("lut", "Brand").put("grades", JSONObject()
+            .put("c1", JSONObject().put("nodes", JSONArray()
+                .put(JSONObject().put("lut", "Looks/Night")).put(JSONObject().put("lut", JSONObject.NULL))
+                .put(JSONObject().put("lut", LutStore.TEAL_ORANGE))))
+            .put("c2", JSONObject().put("nodes", JSONArray().put(JSONObject().put("lut", "Other/Night"))))))
+
+    private class Dirs(val luts: File, val fonts: File)
+
+    private fun phone(name: String, brand: String = cube(0.1f), acme2: Boolean = false): Dirs {
+        val luts = tmp.newFolder("$name-luts")
+        val fonts = tmp.newFolder("$name-fonts")
+        File(luts, "Brand.cube").writeText(brand)
+        File(luts, "Looks").mkdirs(); File(luts, "Looks/Night.cube").writeText(cube(0.2f))
+        File(luts, "Other").mkdirs(); File(luts, "Other/Night.cube").writeText(cube(0.3f))
+        File(fonts, "Acme.ttf").writeBytes(ByteArray(300) { 1 })
+        File(fonts, "Acme3.otf").writeBytes(ByteArray(200) { 3 })
+        if (acme2) File(fonts, "Acme2.ttf").writeBytes(ByteArray(100) { 2 })
+        return Dirs(luts, fonts)
+    }
+
+    private fun pack(d: Dirs, limits: PackageLimits = PackageLimits()): Pair<ByteArray, ProjectPackage.Written> {
+        val res = ProjectResources.files(ProjectResources.referenced(project, side()), d.luts, d.fonts)
+        val out = ByteArrayOutputStream()
+        val w = ProjectPackage.write(out, project, side(), null, emptyList(), "test", limits, res)
+        return out.toByteArray() to w
+    }
+
+    private fun entries(bytes: ByteArray): Map<String, ByteArray> = HashMap<String, ByteArray>().also { m ->
+        ZipInputStream(ByteArrayInputStream(bytes)).use { z -> while (true) { val e = z.nextEntry ?: break; m[e.name] = z.readBytes() } }
+    }
+
+    @Test fun customLutsAndFontsAreFoundAndPacked() {
+        val refs = ProjectResources.referenced(project, side())
+        // the built-in LUT and the phone's font come with every Klipp: not the project's files
+        assertEquals(setOf("Brand", "Looks/Night", "Other/Night"), refs.luts)
+        assertEquals(setOf("Acme", "Acme2", "Acme3"), refs.fonts)
+
+        val (bytes, w) = pack(phone("a"))
+        val e = entries(bytes)
+        val manifest = JSONObject(String(e.getValue("klipp.json")))
+        val packed = manifest.getJSONArray("resources")
+        val byName = (0 until packed.length()).associate { packed.getJSONObject(it).let { o -> o.getString("name") to o } }
+        assertEquals(setOf("Brand", "Looks/Night", "Other/Night", "Acme", "Acme3"), byName.keys)
+        // two LUTs called Night in different groups are two files, each with its whole name
+        assertArrayEquals(cube(0.2f).toByteArray(), e.getValue(byName.getValue("Looks/Night").getString("file")))
+        assertArrayEquals(cube(0.3f).toByteArray(), e.getValue(byName.getValue("Other/Night").getString("file")))
+        assertTrue(byName.getValue("Acme3").getString("file").endsWith(".otf"))
+        // a font the project uses with no file here: the package says so, and isn't complete
+        assertEquals(listOf("Acme2"), w.missingResources)
+        assertFalse(manifest.getBoolean("complete"))
+        assertFalse(ProjectPackage.verify(ByteArrayInputStream(bytes)).complete)
+
+        val (whole, w2) = pack(phone("b", acme2 = true))
+        assertTrue(w2.missingResources.isEmpty())
+        val v = ProjectPackage.verify(ByteArrayInputStream(whole))
+        assertTrue(v.problem, v.ok)
+        assertTrue(v.complete)
+    }
+
+    @Test fun importInstallsBesideADifferentFileOfTheSameName() {
+        val (bytes, _) = pack(phone("from", acme2 = true))
+        // the phone it comes to: another Brand, the same Looks/Night, no Other group, another Acme3, no Acme
+        val luts = tmp.newFolder("to-luts")
+        val fonts = tmp.newFolder("to-fonts")
+        val ownBrand = cube(0.9f)
+        File(luts, "Brand.cube").writeText(ownBrand)
+        File(luts, "Looks").mkdirs(); File(luts, "Looks/Night.cube").writeText(cube(0.2f))
+        File(fonts, "Acme3.ttf").writeBytes(ByteArray(50) { 9 })
+        val before = luts.walk().filter { it.isFile }.toSet() + fonts.walk().filter { it.isFile }
+
+        val resDir = File(tmp.root, "res")
+        val u = ProjectPackage.read(ByteArrayInputStream(bytes), tmp.newFolder("media"), resDir = resDir)
+        assertEquals(6, u.resources.size)
+        val inst = ProjectResources.install(u.resources, luts, fonts)
+
+        // what was here is untouched; the package's Brand went in beside it under its fingerprint
+        assertEquals(ownBrand, File(luts, "Brand.cube").readText())
+        val brand = inst.luts.getValue("Brand")
+        assertTrue(brand, brand.matches(Regex("Brand \\([0-9a-f]{8}\\)")))
+        assertEquals(cube(0.1f), File(luts, "$brand.cube").readText())
+        // the same LUT already here is used as it is (no copy); a new group is made
+        assertEquals("Looks/Night", inst.luts.getValue("Looks/Night"))
+        assertEquals("Other/Night", inst.luts.getValue("Other/Night"))
+        assertEquals(cube(0.3f), File(luts, "Other/Night.cube").readText())
+        assertEquals("Acme", inst.fonts.getValue("Acme"))
+        assertArrayEquals(ByteArray(300) { 1 }, File(fonts, "Acme.ttf").readBytes())
+        val acme3 = inst.fonts.getValue("Acme3")
+        assertTrue(acme3, acme3.startsWith("Acme3 ("))
+        assertArrayEquals(ByteArray(50) { 9 }, File(fonts, "Acme3.ttf").readBytes())
+        assertArrayEquals(ByteArray(200) { 3 }, File(fonts, "$acme3.otf").readBytes())
+
+        // the project names what it got
+        val s = u.side.also { ProjectResources.renameLuts(it, inst.luts) }
+        val extra = s.getJSONObject("extra")
+        assertEquals(brand, extra.getString("lut"))
+        assertEquals("Looks/Night", extra.getJSONObject("grades").getJSONObject("c1").getJSONArray("nodes").getJSONObject(0).getString("lut"))
+        val p = String(ProjectResources.renameFonts(u.project, inst.fonts))
+        assertTrue(p, "klipp:mall=lower;in=fade;font=Acme;b=0" in p)
+        val title = JSONObject(p).getJSONObject("project").getJSONArray("items").getJSONObject(1).getJSONObject("captions").getString("name")
+        assertEquals(acme3, CaptionPresets.decode(title.substringAfter(";c="))!!["font"])
+        // nothing else of the engine's file changes (its big ids stay as they are)
+        assertTrue("18446744073709551615" in p)
+        assertTrue("\"Hej \\\"du\\\"\"" in p)
+        assertEquals(String(project).replace(";c=$keptLook", ";c=" + CaptionPresets.encode(mapOf("font" to acme3, "size" to 60.0))), p)
+
+        // a failed import takes away only what it made
+        ProjectResources.remove(inst.created)
+        assertEquals(before, luts.walk().filter { it.isFile }.toSet() + fonts.walk().filter { it.isFile })
+        assertFalse(File(luts, "Other").exists())
+    }
+
+    @Test fun aLutTooLargeForThePackageIsLeftOutNotFatal() {
+        val limits = PackageLimits(maxOtherEntryBytes = 400)
+        // Brand is larger than an entry may be: the package is made, without it, and says so
+        val (bytes, w) = pack(phone("big", brand = cube(0.1f) + "# a comment line\n".repeat(60), acme2 = true), limits)
+        assertEquals(listOf("Brand"), w.missingResources)
+        val v = ProjectPackage.verify(ByteArrayInputStream(bytes), limits)
+        assertTrue(v.problem, v.ok)
+        assertFalse(v.complete)
+        val u = ProjectPackage.read(ByteArrayInputStream(bytes), tmp.newFolder("m"), limits = limits, resDir = File(tmp.root, "r"))
+        assertEquals(1, u.missingResources)
+        assertEquals(setOf("Looks/Night", "Other/Night", "Acme", "Acme2", "Acme3"), u.resources.map { it.name }.toSet())
+    }
+
+    @Test fun aDamagedResourceIsRefused() {
+        val (bytes, _) = pack(phone("d", acme2 = true))
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { z ->
+            for ((n, b) in entries(bytes)) {
+                z.putNextEntry(ZipEntry(n))
+                z.write(if (n.endsWith("Acme.ttf")) ByteArray(b.size) { 7 } else b)
+                z.closeEntry()
+            }
+        }
+        val resDir = File(tmp.root, "rd")
+        try {
+            ProjectPackage.read(ByteArrayInputStream(out.toByteArray()), tmp.newFolder("md"), resDir = resDir)
+            fail("a LUT or font that isn't what was packed")
+        } catch (_: ProjectPackage.NotAPackage) {}
+        assertTrue("what it unpacked is gone", resDir.listFiles().isNullOrEmpty())
+    }
+
+    @Test fun anOlderPackageWithoutResourcesStillReads() {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { z ->
+            for ((n, b) in listOf("project.fcproj" to "P", "side.json" to "{\"extra\":{\"lut\":\"Brand\"}}", "klipp.json" to "{\"format\":1,\"media\":[],\"complete\":true}")) {
+                z.putNextEntry(ZipEntry(n)); z.write(b.toByteArray()); z.closeEntry()
+            }
+        }
+        val v = ProjectPackage.verify(ByteArrayInputStream(out.toByteArray()))
+        assertTrue(v.problem, v.ok)
+        val u = ProjectPackage.read(ByteArrayInputStream(out.toByteArray()), tmp.newFolder("o"), resDir = File(tmp.root, "ro"))
+        assertTrue(u.resources.isEmpty())
+        assertEquals(0, u.missingResources)
+        // and a project without imported LUTs or fonts packs as before: nothing listed
+        val plain = ByteArrayOutputStream()
+        ProjectPackage.write(plain, "{}".toByteArray(), JSONObject(), null, emptyList(),
+            resources = ProjectResources.files(ProjectResources.referenced("{}".toByteArray(), JSONObject()), tmp.newFolder("l"), tmp.newFolder("f")))
+        assertFalse(JSONObject(String(entries(plain.toByteArray()).getValue("klipp.json"))).has("resources"))
+    }
+
+    @Test fun aMissingLutKeepsItsNameInTheSavedLook() {
+        // the timeline's look names a LUT this phone doesn't have: it renders without it, and saving keeps the name
+        val o = JSONObject().put("exposure", 0.0).put("lut", "Brand").put("lutMix", 1.0)
+        val g = ColorGrade(); val m = AudioMix()
+        kotlinx.coroutines.runBlocking { gradeFromJson(o, g, m) }
+        assertEquals("Brand", gradeToJson(g, m).getString("lut"))
+        assertEquals(null, lookOf(g).lut)
+    }
+}

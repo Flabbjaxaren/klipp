@@ -2496,11 +2496,11 @@ class ProjectController(
                 ours = !replacing
                 writePackage(id, c, withMedia, to, replacing)
             }
-            onMessage(when {
+            onMessage(resourcesLeftOut(when {
                 !withMedia -> Str.t(R.string.projectcontroller_exported)
                 w.unreadable.isEmpty() -> Str.p(R.plurals.projectcontroller_exported_media, w.packed.size, w.packed.size)
                 else -> Str.p(R.plurals.projectcontroller_exported_missing, w.unreadable.size, w.unreadable.size)
-            })
+            }, w.missingResources.size))
         } catch (e: CancellationException) {
             if (ours) removeOurs(to)
             throw e
@@ -2530,9 +2530,12 @@ class ProjectController(
         val a = side.optJSONArray("media") ?: JSONArray()
         val links = (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { o -> runCatching { o.getLong("item") to Uri.parse(o.getString("uri")) }.getOrNull() } }
         val media = if (!withMedia) emptyList() else links.map { (item, u) -> ProjectPackage.Media(item, displayName(u)) { context.contentResolver.openInputStream(u) } }
-        val size = c.project.size.toLong() + (if (withMedia) links.sumOf { sizeOf(it.second) } else 0L)
+        // the imported LUTs and fonts the project uses go in with it, with or without media: they are its look
+        val resources = ProjectResources.files(ProjectResources.referenced(c.project, side), File(context.filesDir, "luts"), File(context.filesDir, "fonts"))
+        val size = c.project.size.toLong() + resources.sumOf { it.size } + (if (withMedia) links.sumOf { sizeOf(it.second) } else 0L)
         fun pack(o: java.io.OutputStream) =
-            ProjectPackage.write(o, c.project, side, thumbFile(id).takeIf { it.exists() }?.readBytes(), media, se.gendut.klipp.BuildConfigShim.version, progress = progressOf(size))
+            ProjectPackage.write(o, c.project, side, thumbFile(id).takeIf { it.exists() }?.readBytes(), media, se.gendut.klipp.BuildConfigShim.version,
+                resources = resources, progress = progressOf(size))
         fun check(i: java.io.InputStream) {
             val v = ProjectPackage.verify(i)
             if (!v.ok) throw java.io.IOException(Str.t(R.string.projectcontroller_package_verify_failed, v.problem.orEmpty()))
@@ -2565,6 +2568,9 @@ class ProjectController(
             tmp.delete()
         }
     }
+
+    /** [msg], and that [n] of the project's imported LUTs and fonts couldn't go into the package (when any). */
+    private fun resourcesLeftOut(msg: String, n: Int) = if (n == 0) msg else Str.p(R.plurals.projectcontroller_resources_left_out, n, msg, n)
 
     /** A file name for a kept copy of an earlier file called [name] (no folders in it, not too long). */
     private fun keptName(name: String): String = name.replace('/', '_').replace('\u0000', '_').take(120).ifBlank { "package.${ProjectPackage.EXT}" }
@@ -2664,12 +2670,12 @@ class ProjectController(
                 }
                 doc = d
                 val w = writePackage(id, c, withMedia = true, to = d, replacing = false)
-                Backups.record(context, id, Backups.Last(now, file, fp, complete = w.unreadable.isEmpty()))
+                Backups.record(context, id, Backups.Last(now, file, fp, complete = w.unreadable.isEmpty() && w.missingResources.isEmpty()))
                 w
             }
             projectsRevision++
-            onMessage(if (w.unreadable.isEmpty()) Str.t(R.string.projectcontroller_backup_done, Backups.folderName(context, tree))
-                else Str.t(R.string.projectcontroller_backup_incomplete, w.unreadable.size))
+            onMessage(resourcesLeftOut(if (w.unreadable.isEmpty()) Str.t(R.string.projectcontroller_backup_done, Backups.folderName(context, tree))
+                else Str.t(R.string.projectcontroller_backup_incomplete, w.unreadable.size), w.missingResources.size))
         } catch (e: CancellationException) {
             doc?.let { d -> runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, d) } }
             throw e
@@ -2703,7 +2709,14 @@ class ProjectController(
         while (listOf(File(projectDir, "p$t.fcproj"), File(projectDir, "p$t.media.json"), thumbFile("p$t"), mediaDirOf("p$t")).any { it.exists() }) t++
         val nid = "p$t"
         val dir = mediaDirOf(nid)
-        fun undo() = runCatching { dir.deleteRecursively(); File(projectDir, "$nid.fcproj").delete(); File(projectDir, "$nid.media.json").delete(); thumbFile(nid).delete() }
+        // the package's LUTs and fonts are unpacked here first, and put in place beside the app's own from there
+        val resDir = File(context.cacheDir, "import_$nid")
+        // the LUT and font files this import put in place (removed again when it fails)
+        var installed: ProjectResources.Installed? = null
+        fun undo() = runCatching {
+            dir.deleteRecursively(); File(projectDir, "$nid.fcproj").delete(); File(projectDir, "$nid.media.json").delete(); thumbFile(nid).delete()
+            installed?.let { ProjectResources.remove(it.created) }
+        }
         packProgress = 0f
         try {
             val name = withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -2712,8 +2725,14 @@ class ProjectController(
                 // media are stored as they are: unpacked, about the package's size
                 if (size > 0 && File(context.filesDir, "media").apply { mkdirs() }.usableSpace < size + (100L shl 20)) throw ProjectPackage.NoSpace()
                 val u = (context.contentResolver.openInputStream(from) ?: throw java.io.IOException(Str.t(R.string.projectcontroller_package_read_failed)))
-                    .use { ProjectPackage.read(it, dir, check = { job?.ensureActive() }, progress = progressOf(size)) }
+                    .use { ProjectPackage.read(it, dir, check = { job?.ensureActive() }, progress = progressOf(size), resDir = resDir) }
+                // the LUTs and fonts, before the project's files: never over a different file of the same name – the
+                // project then names the one it got
+                val inst = ProjectResources.install(u.resources, File(context.filesDir, "luts"), File(context.filesDir, "fonts"), ::validResource)
+                installed = inst
                 val side = ProjectPackage.relink(u.side, u.media.mapValues { Uri.fromFile(it.value).toString() })
+                ProjectResources.renameLuts(side, inst.luts)
+                val project = ProjectResources.renameFonts(u.project, inst.fonts)
                 side.optJSONObject("exportSettings")?.let { ExportSettings.save(context, nid, ExportSettings.fromJson(it)) }
                 side.remove("exportSettings")
                 val meta = side.optJSONObject("meta") ?: JSONObject()
@@ -2722,13 +2741,17 @@ class ProjectController(
                 val taken = listProjects().map { it.name }.toSet()
                 meta.put("name", if (n0 in taken) Str.t(R.string.projectcontroller_imported_name, n0) else n0)
                 side.put("meta", meta.put("modified", System.currentTimeMillis()))
-                File(projectDir, "$nid.fcproj").writeBytes(u.project)
+                File(projectDir, "$nid.fcproj").writeBytes(project)
                 writeAtomic(File(projectDir, "$nid.media.json"), side.toString())
                 u.thumb?.let { runCatching { thumbFile(nid).writeBytes(it) } }
-                meta.getString("name") to u.missing
+                // (only now the stores read them: an import that fails before leaves them as they were)
+                LutStore.installed(inst.luts.values)
+                Fonts.installed(inst.fonts.values)
+                Triple(meta.getString("name"), u.missing, u.missingResources + inst.failed)
             }
             projectsRevision++
-            onMessage(if (name.second > 0) Str.t(R.string.projectcontroller_imported_incomplete, name.first, name.second) else Str.t(R.string.projectcontroller_imported, name.first))
+            val msg = if (name.second > 0) Str.t(R.string.projectcontroller_imported_incomplete, name.first, name.second) else Str.t(R.string.projectcontroller_imported, name.first)
+            onMessage(if (name.third > 0) Str.p(R.plurals.projectcontroller_resources_not_brought, name.third, msg, name.third) else msg)
         } catch (e: CancellationException) {
             undo()
             throw e
@@ -2747,9 +2770,18 @@ class ProjectController(
             undo()
             onMessage(Str.t(R.string.projectcontroller_import_project_failed, Str.t(R.string.projectcontroller_package_too_large)))
         } finally {
+            runCatching { resDir.deleteRecursively() }
             packProgress = null
         }
     }
+
+    /** Whether a package's [file] is a LUT ([kind] "lut") or a font this phone reads – what goes in place on import. */
+    private fun validResource(kind: String, file: File): Boolean = runCatching {
+        when (kind) {
+            ProjectResources.LUT -> file.inputStream().use { LutStore.readCapped(it) }?.let { CubeLut.parseCube(file.nameWithoutExtension, it) } != null
+            else -> { android.graphics.Typeface.createFromFile(file); true }
+        }
+    }.getOrDefault(false)
 
     /** Project settings: resolution, frame rate, audio sample rate. */
     fun setSequenceSettings(width: Int, height: Int, fps: Double, sampleRate: Int?, scaleMotion: Boolean = false, fill: Boolean? = null,

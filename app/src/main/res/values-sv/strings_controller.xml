@@ -87,6 +87,14 @@
     <string name="projectcontroller_kept_save_failed">Kunde inte spara kopian: %1$s – Klipp har den kvar</string>
     <string name="projectcontroller_imported">Importerat: %1$s</string>
     <string name="projectcontroller_imported_incomplete">”%1$s” importerat – %2$d mediefiler saknades när paketet gjordes och är offline</string>
+    <plurals name="projectcontroller_resources_left_out">
+        <item quantity="one">%1$s – %2$d importerad LUT eller typsnitt som projektet använder kom inte med och saknas på andra ställen</item>
+        <item quantity="other">%1$s – %2$d importerade LUT:ar eller typsnitt som projektet använder kom inte med och saknas på andra ställen</item>
+    </plurals>
+    <plurals name="projectcontroller_resources_not_brought">
+        <item quantity="one">%1$s – %2$d LUT eller typsnitt som projektet använder fanns inte i filen</item>
+        <item quantity="other">%1$s – %2$d LUT:ar eller typsnitt som projektet använder fanns inte i filen</item>
+    </plurals>
     <string name="projectcontroller_imported_name">%1$s (importerad)</string>
     <string name="projectcontroller_version_name">%1$s (%2$s)</string>
     <string name="projectcontroller_version_restored">Återställd som nytt projekt: ”%1$s” – projektet självt är oförändrat</string>

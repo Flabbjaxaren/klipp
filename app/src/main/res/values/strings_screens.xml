@@ -173,7 +173,7 @@
     <string name="projectsscreen_backup_never">Never backed up</string>
     <string name="projectsscreen_backup_at">Backed up %1$s</string>
     <string name="projectsscreen_backup_changed">Changed since the backup %1$s</string>
-    <string name="projectsscreen_backup_incomplete">Backed up %1$s – some media were missing</string>
+    <string name="projectsscreen_backup_incomplete">Backed up %1$s – some files were missing</string>
     <string name="projectsscreen_backup_with_media">Save a project package with media…</string>
     <string name="projectsscreen_export_file_only">Save the project file only…</string>
     <string name="projectsscreen_safety_note">Projects and their earlier versions are kept inside Klipp: uninstalling the app or clearing its data removes them. A backup with media is a file of its own that you keep.</string>
