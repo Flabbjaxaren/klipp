@@ -376,11 +376,64 @@ class TetrahedralLutEffect(val lut: CubeLut, val mix: Float) : GlEffect {
     }
 }
 
+/**
+ * A map that keeps its most recently used entries within a byte budget: past [budget] the least recently used go. The
+ * entry just put in always stays, even alone over the budget. Thread-safe (every call holds the map's lock briefly).
+ */
+internal class ByteBudgetLru<K : Any, V : Any>(private val budget: () -> Long, private val cost: (V) -> Long) {
+    private val map = LinkedHashMap<K, V>(16, 0.75f, true)
+    private var total = 0L
+
+    @Synchronized fun get(k: K): V? = map[k]
+
+    /** Puts [v] under [k] unless something is there already; returns what is there afterwards. */
+    @Synchronized fun putIfAbsent(k: K, v: V): V {
+        map[k]?.let { return it }
+        map[k] = v
+        total += cost(v)
+        trim()
+        return v
+    }
+
+    @Synchronized fun remove(k: K) {
+        map.remove(k)?.let { total -= cost(it) }
+    }
+
+    @Synchronized fun bytes(): Long = total
+
+    @Synchronized fun keys(): Set<K> = map.keys.toSet()
+
+    private fun trim() {
+        val it = map.entries.iterator()
+        // (the newest entry is the last in access order: the size check keeps it)
+        while (total > budget() && map.size > 1 && it.hasNext()) {
+            val e = it.next()
+            total -= cost(e.value)
+            it.remove()
+        }
+    }
+}
+
 /** LUT library: built-in + imported (.cube in the app's files). */
 object LutStore {
     val names = androidx.compose.runtime.mutableStateListOf<String>()
-    /** Used from several threads (image, playback, color tools) – hence thread-safe. */
-    private val cache = java.util.concurrent.ConcurrentHashMap<String, CubeLut>()
+    /**
+     * How many bytes of tables the store keeps in memory: about four 129³ LUTs or forty 65³ ones. A LUT that went is read
+     * again from its file when it is used (the same text, so the same table); what renders with it holds its own reference.
+     */
+    @androidx.annotation.VisibleForTesting
+    internal var budgetBytes: Long = minOf(128L shl 20, Runtime.getRuntime().maxMemory() / 4)
+    /**
+     * The tables last used, within [budgetBytes]: a pack imported or browsed in the LUT list is not all kept in memory.
+     * Used from several threads (image, playback, color tools) – hence thread-safe.
+     */
+    private val cache = ByteBudgetLru<String, CubeLut>({ budgetBytes }, { it.data.size * 4L + 64 })
+
+    /** The bytes of the tables kept in memory. */
+    internal fun cachedBytes() = cache.bytes()
+
+    /** The names of the LUTs kept in memory. */
+    internal fun cachedNames() = cache.keys()
     /** LUTs that do not exist (so the disk is not queried on every draw); cleared on import. */
     private val missing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var dir: java.io.File? = null
@@ -504,12 +557,16 @@ object LutStore {
                             val text = readCapped(zip)
                             if (text == null) { failed++; continue }
                             val key = "$group/$name"
-                            val lut = runCatching { CubeLut.parseCube(name, text) }.getOrNull()
+                            // (named by its whole name, as [load] names it: what bakes a LUT into the film or OpenDRT
+                            // keys on the name, and A/Warm and B/Warm are two LUTs)
+                            val lut = runCatching { CubeLut.parseCube(key, text) }.getOrNull()
                             if (lut == null) { failed++; continue }
                             java.io.File(d, group).mkdirs()
                             java.io.File(d, "$key.cube").writeText(text)
                             forget(key)
-                            cache[key] = lut
+                            // only the first is kept (the app applies it at once): the rest of a pack is read from its
+                            // file when used, not held in memory all together
+                            if (done.isEmpty()) cache.putIfAbsent(key, lut)
                             done += key
                         }
                     }
@@ -522,7 +579,7 @@ object LutStore {
                     val lut = CubeLut.parseCube(name, text) // throws if the file is not a valid 3D LUT
                     java.io.File(d, "$name.cube").writeText(text)
                     forget(name)
-                    cache[name] = lut
+                    if (done.isEmpty()) cache.putIfAbsent(name, lut)
                     done += name
                 }.onFailure { failed++ }
             }
@@ -550,12 +607,13 @@ object LutStore {
     fun cacheId(name: String): String? = runCatching { get(name) }.getOrNull()?.cacheId
 
     fun get(name: String): CubeLut? {
-        cache[name]?.let { return it }
+        cache.get(name)?.let { return it }
         if (name in missing) return null
+        // (read outside the cache's lock: a 129³ file takes a while, other LUTs are not held up)
         val l = load(name)
         if (l == null) { missing += name; return null }
         // two threads at once: both get the same object (the GPU uploads it once)
-        return cache.putIfAbsent(name, l) ?: l
+        return cache.putIfAbsent(name, l)
     }
 
     private fun load(name: String): CubeLut? = run {
@@ -589,7 +647,8 @@ object LutStore {
         val text = context.contentResolver.openInputStream(uri)!!.use { readCapped(it) } ?: throw IllegalArgumentException(Str.t(R.string.lut_error_size_unsupported, 0))
         val lut = CubeLut.parseCube(name, text) // throws if the file is not a valid 3D LUT
         java.io.File(dir, "$name.cube").writeText(text)
-        cache[name] = lut
+        cache.remove(name)
+        cache.putIfAbsent(name, lut)
         missing.remove(name)
         // a LUT with the same name may have been baked together with OpenDRT – those are re-baked with the new one
         // (emptied before the generation rises, as in [changed])
