@@ -102,6 +102,18 @@ class ProjectController(
     /** Extra UI state saved with the project (color, LUT, master volume). */
     var extraSave: () -> JSONObject = { JSONObject() }
     var onExtraRestore: (JSONObject) -> Unit = {}
+    /**
+     * Another project is about to be opened, or a new one made (before the open one is saved): the app stops the
+     * background analyses running for it (see leaveProjectAnalyses).
+     */
+    var onProjectLeaving: () -> Unit = {}
+    /**
+     * Which project load is open: another number each time the engine is emptied or a project file is opened (also the
+     * same project again, after a failed open). Background work started in one load (a transcript, captions, a
+     * reframe) is stored only in the same one – the engine's clip and media numbers start from 1 in every project.
+     */
+    @Volatile var projectEpoch = 0L
+        private set
     /** True while a saved project exists and is being opened. */
     var restoring by mutableStateOf(false)
         private set
@@ -2056,6 +2068,7 @@ class ProjectController(
 
     /** Opens [projectFile] in the engine (throws if it fails). The caller sets [restoring] and holds [editLock]. */
     private suspend fun restoreNow() {
+        projectEpoch++
         val (side, sideNote0) = withContext(kotlinx.coroutines.Dispatchers.IO) { readSide(mediaFile) }
         // the project file the side file was written for (the app stopped between the two: the earlier pair, whole)
         val settled = withContext(kotlinx.coroutines.Dispatchers.IO) { ProjectPair.settle(projectFile, side, System.currentTimeMillis()) }
@@ -2173,6 +2186,7 @@ class ProjectController(
 
     /** Empty engine under a new project id: old addresses and file handles are released. */
     private suspend fun clearFor(id: String) {
+        projectEpoch++
         engine.tryExec("file.newProject")
         // (what was copied belongs to the project it was copied in: its clips are of that project's files)
         copied = emptyList()
@@ -2210,6 +2224,9 @@ class ProjectController(
         sampleRate: Int = 48_000, mono: Boolean = false, export: ExportSettings? = null,
     ) = scope.launch {
         if (restoring) return@launch
+        // (before the save, also before a save that fails: an analysis for this project stops here – its result is
+        // never finished into the next one)
+        runCatching { onProjectLeaving() }
         saveJob?.cancel()
         editLock.withLock {
         // (the open project is left only once it is saved: a failed save keeps it open, with its work)
@@ -2241,6 +2258,7 @@ class ProjectController(
     fun openProject(id: String) = scope.launch {
         if (id == currentId || restoring) return@launch
         if (!File(projectDir, "$id.fcproj").exists()) { onMessage(Str.t(R.string.projectcontroller_project_missing)); return@launch }
+        runCatching { onProjectLeaving() }
         saveJob?.cancel()
         editLock.withLock {
         // (the open project is left only once it is saved: a failed save keeps it open, with its work)
@@ -3533,9 +3551,16 @@ class ProjectController(
     /**
      * Auto reframe ([Reframe]): the clip's scale set to fill the frame and its position replaced by the plan's keyframes.
      * One undo step, named [label] (what was followed: Follow person's step was called "Follow face" too).
+     *
+     * [epoch] and [expect]: the project load ([projectEpoch]) and the clip as they were when the analysis began – the
+     * plan lands only there, on the clip still placed and timed as it was ([se.gendut.klipp.AnalysisGuard.sameTiming]):
+     * another project's clip with the same number, or a clip moved meanwhile, does not get it. False = nothing changed.
      */
-    suspend fun applyReframe(clipId: Long, plan: Reframe.Plan, label: String = Str.t(R.string.reframe_undo)) = editLock.withLock {
-        val c = find(clipId)?.first ?: return@withLock
+    suspend fun applyReframe(clipId: Long, plan: Reframe.Plan, label: String = Str.t(R.string.reframe_undo),
+                             epoch: Long? = null, expect: ClipSnap? = null): Boolean = editLock.withLock {
+        if (!se.gendut.klipp.AnalysisGuard.sameLoad(epoch, projectEpoch)) return@withLock false
+        val c = find(clipId)?.first ?: return@withLock false
+        if (expect != null && !se.gendut.klipp.AnalysisGuard.sameTiming(expect, c)) return@withLock false
         group(label) {
             suspend fun cmd(param: String, extra: JSONObject.() -> Unit) =
                 engine.tryExec("effects.setParam", JSONObject().put("clip", clipId).put("effect", "motion").put("param", param).apply(extra))
@@ -3551,6 +3576,7 @@ class ProjectController(
             }
         }
         refresh()
+        true
     }
 
     /**
@@ -4002,7 +4028,9 @@ class ProjectController(
      * Captions from a file the app wrote itself (auto captions). A previous run with the same name
      * is replaced (its lines removed) instead of remaining as duplicates. One undo step per command.
      */
-    suspend fun importCaptionFile(f: java.io.File, name: String) = editLock.withLock {
+    suspend fun importCaptionFile(f: java.io.File, name: String, epoch: Long? = null): Boolean = editLock.withLock {
+        // (made in another project load – auto captions finished after another project was opened: not imported there)
+        if (!se.gendut.klipp.AnalysisGuard.sameLoad(epoch, projectEpoch)) return@withLock false
         group(Str.t(R.string.projectcontroller_undo_auto_captions)) {
             if (snapshot.sequence == null) engine.exec("file.newSequence", newSeqParams())
             // the previous run's track is replaced: its lines and the track itself go (an emptied track was left behind
@@ -4023,6 +4051,7 @@ class ProjectController(
             }
         }
         refresh()
+        true
     }
 
     // ------------------------------------------------------------------ text-based editing (the engine's transcript.*)
@@ -4053,8 +4082,13 @@ class ProjectController(
         TxText(words, paras.ifEmpty { if (words.isEmpty()) emptyList() else listOf(words.indices) })
     }
 
-    /** Store a media item's transcript: words as (text, media start s, media end s). Replaces an earlier one. */
-    suspend fun setTranscript(item: Long, language: String, words: List<SpeechLine>) = editLock.withLock {
+    /**
+     * Store a media item's transcript: words as (text, media start s, media end s). Replaces an earlier one. [epoch] and
+     * [file]: the project load and the item's file the words were heard in – stored only if the item is still that
+     * ([mayStoreTranscript]). False = not stored.
+     */
+    suspend fun setTranscript(item: Long, language: String, words: List<SpeechLine>, epoch: Long? = null, file: Uri? = null): Boolean = editLock.withLock {
+        if (!mayStoreTranscript(item, epoch, file)) return@withLock false
         val arr = JSONArray()
         for (w in words) arr.put(JSONObject().put("text", w.text).put("start", secToTicks(w.start)).put("end", secToTicks(maxOf(w.end, w.start))))
         val tr = JSONObject().put("language", language).put("source", "whisper").put("speakers", JSONArray()).put("words", arr)
@@ -4062,7 +4096,16 @@ class ProjectController(
         engine.tryExec("transcript.set", JSONObject().put("item", item).put("transcript", tr)).onFailure { onMessage(friendly(it.message)) }
         refresh()
         transcriptRevision++
+        true
     }
+
+    /**
+     * A transcript made in the background is for item [item] of this project load: the same load ([projectEpoch]; the
+     * numbers start from 1 in every project) and the same file ([file], null = no check; a number reused after an Undo
+     * plays another). The caller holds [editLock] – the switch to another project holds it too.
+     */
+    private fun mayStoreTranscript(item: Long, epoch: Long?, file: Uri?): Boolean =
+        se.gendut.klipp.AnalysisGuard.sameLoad(epoch, projectEpoch) && (file == null || se.gendut.klipp.AnalysisGuard.sameFile(file, uriOf(item)))
 
     /** One media item's transcript: words with media seconds (empty without a transcript). */
     suspend fun mediaWords(item: Long): List<SpeechLine> = editLock.withLock {
@@ -4073,9 +4116,11 @@ class ProjectController(
         }
     }
 
-    /** Remove a media item's transcript (a new run found no speech in it). */
-    suspend fun deleteTranscript(item: Long) = editLock.withLock {
+    /** Remove a media item's transcript (a new run found no speech in it). [epoch], [file]: as [setTranscript]. */
+    suspend fun deleteTranscript(item: Long, epoch: Long? = null, file: Uri? = null): Boolean = editLock.withLock {
+        if (!mayStoreTranscript(item, epoch, file)) return@withLock false
         if (engine.tryExec("transcript.delete", JSONObject().put("items", JSONArray().put(item))).isSuccess) { refresh(); transcriptRevision++ }
+        true
     }
 
     /** Remove words [from]..[to] (indices) from the timeline and close the gap on all synced tracks – one undo step. */

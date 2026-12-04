@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import se.gendut.klipp.engine.FacePicture
@@ -69,8 +70,12 @@ import kotlin.math.roundToInt
  * step). The frames are a guide in the app only; nothing of them is in the film.
  */
 object FollowPerson {
-    /** The picture the person is chosen in: the clip's frame at source time [at] and the persons found in it. */
-    class Choice(val clip: Long, val at: Double, val picture: ImageBitmap, val boxes: List<PersonBox>)
+    /**
+     * The picture the person is chosen in: the clip's frame at source time [at] and the persons found in it. [epoch] and
+     * [item]: the project load and the clip's media item it was taken from (a choice made in one project is not followed
+     * on the next one's clip with the same number).
+     */
+    class Choice(val clip: Long, val at: Double, val picture: ImageBitmap, val boxes: List<PersonBox>, val epoch: Long = -1L, val item: Long = -1L)
 
     var choice by mutableStateOf<Choice?>(null)
         private set
@@ -106,6 +111,7 @@ object FollowPerson {
         looking = true
         job = scope.launch {
             try {
+                val epoch = controller.projectEpoch
                 val c = controller.find(clipId)?.first ?: error(Str.t(R.string.masktrack_file_missing))
                 val uri = controller.uriOf(c.item) ?: error(Str.t(R.string.masktrack_file_missing))
                 val at = sourceAt(controller, clipId, playhead) ?: c.sourceIn
@@ -113,7 +119,9 @@ object FollowPerson {
                 val boxes = withContext(Dispatchers.Default) {
                     PersonDetector(ctx).use { d -> PersonFollow.shown(d.detect(pic.asAndroidBitmap())) }
                 }
-                choice = Choice(clipId, at, pic, boxes)
+                // (another project was opened while they were looked for: its clip with this number is another)
+                if (controller.projectEpoch != epoch) { choice = null; return@launch }
+                choice = Choice(clipId, at, pic, boxes, epoch, c.item)
                 // the one nearest the middle to begin with
                 chosen = boxes.indices.minByOrNull { abs(boxes[it].cx - 0.5f) } ?: 0
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -132,8 +140,12 @@ object FollowPerson {
     fun follow(ctx: Context, controller: ProjectController) {
         val ch = choice ?: return
         val start = ch.boxes.getOrNull(chosen) ?: return
+        // (chosen in another project load, or on a clip that now plays another file: not this clip's person)
+        if (ch.epoch != controller.projectEpoch) return
         val c = controller.find(ch.clip)?.first ?: return
+        if (c.item != ch.item) return
         val uri = controller.uriOf(c.item) ?: return
+        val epoch = ch.epoch
         job?.cancel()
         message = null
         progress = 0f
@@ -150,14 +162,18 @@ object FollowPerson {
                 val q = controller.snapshot.sequence ?: return@launch
                 val plan = Reframe.plan(PersonFollow.centers(track), aspect, q.width, q.height, { t -> c.start + (t - c.sourceIn) / speed })
                     ?: error(Str.t(R.string.followperson_none))
-                controller.applyReframe(ch.clip, plan, Str.t(R.string.followperson_title))
+                // (another project was opened, or the clip was moved or retimed meanwhile: the keyframes would not fit it)
+                if (!controller.applyReframe(ch.clip, plan, Str.t(R.string.followperson_title), epoch, expect = c)) {
+                    message = Str.t(R.string.analysis_not_kept)
+                    return@launch
+                }
                 tracks[ch.clip] = track
                 // (followed through all of the clip, or lost on the way: said, so the rest can be done by hand)
                 val covered = if (hi - lo > 0.1) ((track.last().first - track.first().first) / (hi - lo)).coerceIn(0.0, 1.0) else 1.0
                 message = if (covered > 0.9) Str.t(R.string.followperson_done, plan.keys.size)
                     else Str.t(R.string.followperson_done_part, (covered * 100).roundToInt())
             } catch (e: kotlinx.coroutines.CancellationException) {
-                message = Str.t(R.string.masktrack_canceled)
+                message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.masktrack_canceled)
                 throw e
             } catch (e: Throwable) {
                 android.util.Log.w("FollowPerson", "following failed", e)
@@ -196,6 +212,20 @@ object FollowPerson {
 
     /** The sheet closed: what was being chosen is let go (the clip's track stays, for the next time). */
     fun close() { cancel(); choice = null; message = null }
+
+    /** The following stopped by [leave] (its message says why). */
+    private var left: kotlinx.coroutines.Job? = null
+
+    /**
+     * The project is being left: what is being looked for or followed stops, and the choice and the followed persons
+     * go – they are of this project's clip numbers, and a Follow pressed in the next project used this one's choice.
+     */
+    fun leave() {
+        val running = job?.isActive == true && progress != null
+        if (running) left = job
+        close()
+        tracks.clear()
+    }
 
     /** For tests and previews: a choice as if it had been looked for. */
     internal fun show(c: Choice?, pick: Int = 0) { choice = c; chosen = pick; looking = false; progress = null; message = null }

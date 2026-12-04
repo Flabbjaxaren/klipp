@@ -41,6 +41,7 @@ import se.gendut.klipp.engine.CornerPins
 import se.gendut.klipp.engine.PinTrack
 import se.gendut.klipp.engine.TitleFollow
 import se.gendut.klipp.engine.WindowTracker
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 /**
@@ -77,6 +78,8 @@ object PinTrackService {
         target = title.id
         progress = 0f
         message = null
+        // (the project's titles and grades: the pin lands only there – see GradeState.publishPin)
+        val session = gs.session
         job = scope.launch {
             try {
                 val t0 = System.nanoTime()
@@ -85,11 +88,15 @@ object PinTrackService {
                     w.copy(track = tr)
                 }
                 val weak = tracked.sumOf { it.track?.weak ?: 0 }
-                gs.setPin(title.id, CornerPin(shown, PinTrack(c.id, at.toDouble(), corners, tracked)))
+                // (another project's title with the same number, or another clip under it: not this one's track)
+                if (!gs.publishPin(session, title.id, c, CornerPin(shown, PinTrack(c.id, at.toDouble(), corners, tracked)))) {
+                    message = Str.t(R.string.analysis_not_kept)
+                    return@launch
+                }
                 val secs = (System.nanoTime() - t0) / 1e9
                 message = Str.t(R.string.titlepin_tracked, hi - lo, secs) + (if (weak > 0) " · " + Str.p(R.plurals.colortools_uncertain_frames, weak, weak) else "")
             } catch (e: kotlinx.coroutines.CancellationException) {
-                message = Str.t(R.string.colortools_tracking_cancelled)
+                message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.colortools_tracking_cancelled)
                 throw e
             } catch (e: Throwable) {
                 message = Str.t(R.string.colortools_tracking_failed, e.message ?: e.javaClass.simpleName)
@@ -101,6 +108,15 @@ object PinTrackService {
     }
 
     fun cancel() { job?.cancel(); job = null }
+
+    /** The tracking stopped by [leave] (its message says why). */
+    private var left: kotlinx.coroutines.Job? = null
+
+    /** The project is being left: a tracking running for it stops, and the last one's message goes. */
+    fun leave() {
+        message = null
+        if (job?.isActive == true) { left = job; cancel() }
+    }
 }
 
 /**

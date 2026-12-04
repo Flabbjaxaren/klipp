@@ -228,7 +228,7 @@ private fun KlippAppContent(
         gs.siblings = { id -> state.clips.firstOrNull { it.id == id }?.let { c -> state.groupMembers(c).filter { it.kind == ClipKind.VIDEO }.map { it.id } }.orEmpty() }
         gs.clipInfo = { id ->
             controller?.snapshot?.sequence?.video?.firstNotNullOfOrNull { t -> t.clips.firstOrNull { it.id == id } }
-                ?.let { c -> ColorClip(c.id, c.name, c.start.toFloat(), c.end.toFloat(), controller.uriOf(c.item), c.sourceIn, 0, c.speed, c.hold, c.reverse) }
+                ?.let { c -> ColorClip(c.id, c.name, c.start.toFloat(), c.end.toFloat(), controller.uriOf(c.item), c.sourceIn, 0, c.speed, c.hold, c.reverse, item = c.item) }
         }
         onDispose { gs.history = null; gs.siblings = null; gs.clipInfo = null }
     }
@@ -805,6 +805,8 @@ private fun KlippAppContent(
                 if (free.isNotEmpty()) state.magSide = state.magSide.copy(disconnected = state.magSide.disconnected + free)
             }
         }
+        // (another project is about to be opened: the analyses running for this one stop – see leaveProjectAnalyses)
+        controller.onProjectLeaving = { leaveProjectAnalyses() }
         controller.onExtraRestore = { o ->
             gs.load(o.optJSONObject("grades"))
             state.magSide = MagSide.fromJson(o.optJSONObject("magnetic"))

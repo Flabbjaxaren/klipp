@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -648,33 +649,51 @@ object AutoCaptions {
         val clips = q.audio.getOrNull(track)?.clips.orEmpty().filter { it.duration > 0.2 && it.item > 0 }.sortedBy { it.start }
         if (clips.isEmpty()) { message = Str.t(R.string.transcribe_no_audio, track + 1); return }
         message = null
+        // (the project load the clips are of: the captions and transcripts are stored only in it)
+        val epoch = controller.projectEpoch
         // held while reading which files already have a transcript (so a second tap doesn't start a second job)
         running = true
         scope.launch {
             val known = try {
                 clips.map { it.item }.distinct().associateWith { controller.mediaWords(it) }
             } finally { running = false }
+            // (another project was opened while they were read: what was read is that project's)
+            if (controller.projectEpoch != epoch) { message = Str.t(R.string.analysis_not_kept); return@launch }
             val missing = known.filterValues { it.isEmpty() }.keys.toList()
             if (missing.isEmpty()) {
-                message = runCatching { captionsFrom(context, controller, clips, known, Run()) }
+                message = runCatching { captionsFrom(context, controller, clips, known, Run(), epoch) }
                     .getOrElse { e -> Str.t(R.string.transcribe_failed, e.message ?: e.javaClass.simpleName) }
                 return@launch
             }
+            val sources = sourcesOf(controller, missing)
             launchJob(context, model, language, words = true) { recognize ->
-                transcribeWords(context, controller, model, language, missing, recognize)
-                captionsFrom(context, controller, clips, known + missing.associateWith { controller.mediaWords(it) }, this)
+                transcribeWords(context, controller, model, language, sources, epoch, recognize)
+                captionsFrom(context, controller, clips, known + missing.associateWith { controller.mediaWords(it) }, this, epoch)
             }
         }
     }
 
+    /** A media item to transcribe as it was when the job was asked for: its file and length. */
+    private class Source(val item: Long, val uri: android.net.Uri?, val duration: Double)
+
+    /**
+     * The items' files and lengths, read when the job is asked for (not as each is reached: by then another project
+     * could be open, whose items have the same numbers).
+     */
+    private fun sourcesOf(controller: ProjectController, items: List<Long>): List<Source> =
+        items.map { id -> Source(id, controller.uriOf(id), controller.snapshot.media.firstOrNull { it.id == id }?.duration ?: 0.0) }
+
+    /** A result could not be stored: the project or the item changed while the job ran (see [se.gendut.klipp.AnalysisGuard]). */
+    private class NotKept : Exception()
+
     /** The clips' words on the timeline, grouped into lines, imported as the auto captions track (replacing the last one). */
-    private suspend fun captionsFrom(context: Context, controller: ProjectController, clips: List<ClipSnap>, words: Map<Long, List<SpeechLine>>, run: Run): String {
+    private suspend fun captionsFrom(context: Context, controller: ProjectController, clips: List<ClipSnap>, words: Map<Long, List<SpeechLine>>, run: Run, epoch: Long): String {
         val onTimeline = clips.flatMap { c -> SpeechText.onTimeline(words[c.item].orEmpty(), c.start, c.sourceIn, c.duration, c.speed, c.reverse) }
         val lines = SpeechText.tidy(SpeechText.group(SpeechText.clean(onTimeline)))
         if (lines.isEmpty()) return Str.t(R.string.transcribe_no_speech)
         val f = File(File(context.cacheDir, "captions").apply { mkdirs() }, "auto_${System.currentTimeMillis()}.srt")
         withContext(Dispatchers.IO) { f.writeText(SpeechText.srt(lines)) }
-        controller.importCaptionFile(f, Str.t(R.string.transcribe_track_name))
+        if (!controller.importCaptionFile(f, Str.t(R.string.transcribe_track_name), epoch)) return Str.t(R.string.analysis_not_kept)
         return Str.p(R.plurals.transcribe_done, lines.size, lines.size, run.seconds())
     }
 
@@ -697,17 +716,22 @@ object AutoCaptions {
     fun transcriptOf(context: Context, controller: ProjectController, model: SpeechModel, language: String, items: List<Long>) {
         if (running || items.isEmpty()) return
         item = items.singleOrNull()
+        val epoch = controller.projectEpoch
+        val sources = sourcesOf(controller, items)
         launchJob(context, model, language, words = true) { recognize ->
-            val count = transcribeWords(context, controller, model, language, items, recognize)
+            val count = transcribeWords(context, controller, model, language, sources, epoch, recognize)
             if (count == 0) Str.t(R.string.transcribe_no_speech) else Str.p(R.plurals.transcribe_words_done, count, count, seconds())
         }
     }
 
-    /** Word transcripts of [items], each stored in the project (no speech: an earlier one is removed). Returns the word count. */
-    private suspend fun transcribeWords(context: Context, controller: ProjectController, model: SpeechModel, language: String, items: List<Long>,
+    /**
+     * Word transcripts of [items], each stored in the project (no speech: an earlier one is removed). Returns the word
+     * count. Stored only in the project load [epoch], for an item still playing the same file – otherwise the job ends
+     * there ([NotKept]).
+     */
+    private suspend fun transcribeWords(context: Context, controller: ProjectController, model: SpeechModel, language: String, items: List<Source>, epoch: Long,
                                         recognize: suspend (FloatArray, Int, (Int) -> Unit) -> String): Int {
-        val durations = items.associateWith { id -> controller.snapshot.media.firstOrNull { it.id == id }?.duration ?: 0.0 }
-        val total = durations.values.sum().coerceAtLeast(1e-3)
+        val total = items.sumOf { it.duration }.coerceAtLeast(1e-3)
         var done = 0.0
         var count = 0
         // exact word edges (Swedish): the CTC model is loaded once for the job, on first use
@@ -715,9 +739,10 @@ object AutoCaptions {
         val align = lang == WordAligner.LANGUAGE && WordAligner.enabled(context) && WordAligner.ready(context)
         var aligner: WordAligner.Session? = null
         try {
-        for ((i, item) in items.withIndex()) {
-            val uri = controller.uriOf(item) ?: continue
-            val len = durations[item] ?: 0.0
+        for ((i, src) in items.withIndex()) {
+            val item = src.item
+            val uri = src.uri ?: continue
+            val len = src.duration
             val words = ArrayList<SpeechLine>()
             var a = 0.0
             while (a < len - 0.2) {
@@ -747,8 +772,9 @@ object AutoCaptions {
                 a = b
             }
             // no speech found: an earlier transcript of the item (another language, model) must not stay behind
-            if (words.isNotEmpty()) controller.setTranscript(item, SpeechChoice.whisperLanguage(model, language).takeIf { it != "auto" } ?: "", words)
-            else controller.deleteTranscript(item)
+            val stored = if (words.isNotEmpty()) controller.setTranscript(item, SpeechChoice.whisperLanguage(model, language).takeIf { it != "auto" } ?: "", words, epoch, uri)
+                else controller.deleteTranscript(item, epoch, uri)
+            if (!stored) throw NotKept()
             count += words.size
         }
         } finally {
@@ -801,8 +827,10 @@ object AutoCaptions {
                     }
                 }
             } catch (e: CancellationException) {
-                message = Str.t(R.string.transcribe_canceled)
+                message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.transcribe_canceled)
                 throw e
+            } catch (e: NotKept) {
+                message = Str.t(R.string.analysis_not_kept)
             } catch (e: Throwable) {
                 message = Str.t(R.string.transcribe_failed, e.message ?: e.javaClass.simpleName)
             } finally {
@@ -821,6 +849,19 @@ object AutoCaptions {
     fun cancel() {
         synchronized(handleLock) { handle.takeIf { it != 0L }?.let { Whisper.nativeAbort(it) } }
         job?.cancel()
+    }
+
+    /** The speech job stopped by [leave] (its message says why). */
+    private var left: Job? = null
+
+    /**
+     * The project is being left: a transcript or captions being made for it stop (they would not be stored – see
+     * [ProjectController.projectEpoch]). A model download goes on: it belongs to no project.
+     */
+    fun leave() {
+        if (downloading) return
+        message = null
+        if (running) { left = job; cancel() }
     }
 }
 

@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -603,6 +604,8 @@ object TrackService {
         val fwd = java.util.concurrent.atomic.AtomicReference<Double?>(null)
         val bwd = java.util.concurrent.atomic.AtomicReference<Double?>(null)
         fun toTimeline(src: Double) = (c.start + (src - c.srcIn) / kotlin.math.abs(c.speed).coerceAtLeast(1e-6)).toFloat().coerceIn(c.start, c.end)
+        // (the project's grades the window is in: the track lands only there, on this clip – see GradeState.stillSame)
+        val session = gs.session
         job = scope.launch {
             // progress in the image: a few times per second
             val ticker = launch {
@@ -620,7 +623,7 @@ object TrackService {
                     val f = fwd.get(); val b = bwd.get()
                     stall = if (f == lastF) stall + 1 else 0
                     lastF = f
-                    (if (f != null && stall < 2) f else b ?: f)?.let { t -> follow?.invoke(toTimeline(t)) }
+                    if (gs.stillSame(session, c)) (if (f != null && stall < 2) f else b ?: f)?.let { t -> follow?.invoke(toTimeline(t)) }
                 }
             }
             try {
@@ -633,6 +636,8 @@ object TrackService {
                 // continue from here: the tracking before the playhead stays, the rest is replaced (aligned where they meet)
                 val track = old?.replaceFrom(fresh) ?: fresh
                 ticker.cancel()
+                // (another project's clip with the same number, or another clip under it after an Undo: not this one's track)
+                if (!gs.stillSame(session, c)) { message = Str.t(R.string.analysis_not_kept); clouds.remove(key); return@launch }
                 clouds[key] = se.gendut.klipp.engine.TrackCloud(samples.toList())
                 val cur = gs.shown(c.id)?.nodes?.firstOrNull { it.id == nodeId } ?: return@launch
                 val sm = cur.win.track?.smooth ?: 0.3f
@@ -644,7 +649,7 @@ object TrackService {
                 message = Str.t(R.string.colortools_tracked, track.end - track.t0, secs) +
                     (if (track.weak > 0) " · " + Str.p(R.plurals.colortools_uncertain_frames, track.weak, track.weak) else "")
             } catch (e: kotlinx.coroutines.CancellationException) {
-                message = Str.t(R.string.colortools_tracking_cancelled)
+                message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.colortools_tracking_cancelled)
                 clouds.remove(key)
                 throw e
             } catch (e: Throwable) {
@@ -661,6 +666,21 @@ object TrackService {
     }
 
     fun cancel() { job?.cancel(); job = null }
+
+    /** The tracking stopped by [leave] (its message says why). */
+    private var left: kotlinx.coroutines.Job? = null
+
+    /**
+     * The project is being left: a tracking running for it stops, and its points and message go (they are keyed by
+     * clip and node numbers, which the next project has too).
+     */
+    fun leave() {
+        message = null
+        clouds.clear()
+        if (job?.isActive == true) { left = job; cancel() }
+        partial = null
+        partialBase = null
+    }
 }
 
 /** The node as a vignette: a soft inverted ellipse filling the picture; the gain goes down outside it (unless already set). */
@@ -1146,6 +1166,8 @@ object StabService {
         progress = 0f
         message = null
         forBlur = blurOnly
+        // (the project's grades the clip is in: the result lands only there, on this clip – see GradeState.publish)
+        val session = gs.session
         job = scope.launch {
             try {
                 val t0 = System.nanoTime()
@@ -1156,8 +1178,11 @@ object StabService {
                     val (path, w) = se.gendut.klipp.engine.WindowTracker.cameraPath(ctx, uri, lo, hi,
                         flow = { rot -> se.gendut.klipp.engine.MotionFlow.Writer(se.gendut.klipp.engine.MotionFlow.file(ctx, id), rot) }) { p -> scope.launch { progress = p } }
                     val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { w?.close() == true }
-                    val shutter = gs.of(c.id).mblur?.shutter ?: 180f
-                    gs.set(c.id, gs.of(c.id).copy(mblur = se.gendut.klipp.engine.MotionBlur(path.withSmooth(0f), shutter, if (saved) id else null)))
+                    val kept = gs.publish(session, c) { g -> g.copy(mblur = se.gendut.klipp.engine.MotionBlur(path.withSmooth(0f), g.mblur?.shutter ?: 180f, if (saved) id else null)) }
+                    if (!kept) {
+                        message = Str.t(R.string.analysis_not_kept)
+                        if (saved) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { se.gendut.klipp.engine.MotionFlow.file(ctx, id).delete() }
+                    }
                     return@launch
                 }
                 val path = se.gendut.klipp.engine.WindowTracker.cameraPath(ctx, uri, lo, hi) { p -> scope.launch { progress = p } }.first
@@ -1165,11 +1190,13 @@ object StabService {
                 // the path is solved (and the zoom computed) here, not when the first frame is drawn
                 val aspect = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { aspectOf(ctx, uri) } ?: (16f / 9f)
                 val z = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { st.zoom(aspect) }
-                gs.set(c.id, gs.of(c.id).copy(stab = st))
+                // (another project's clip with the same number, or another clip under it after an Undo: not this one's path)
+                if (!gs.publish(session, c) { it.copy(stab = st) }) { message = Str.t(R.string.analysis_not_kept); return@launch }
                 message = Str.t(R.string.colortools_stabilized, path.end - path.t0, (System.nanoTime() - t0) / 1e9, (z - 1f) * 100f) +
                     (if (z >= st.maxZoom - 0.001f && st.maxZoom > 1f) " " + Str.t(R.string.colortools_stab_zoom_cap) else "")
             } catch (e: kotlinx.coroutines.CancellationException) {
-                message = Str.t(if (blurOnly) R.string.colortools_motion_blur_cancelled else R.string.colortools_stab_cancelled)
+                message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project
+                    else if (blurOnly) R.string.colortools_motion_blur_cancelled else R.string.colortools_stab_cancelled)
                 throw e
             } catch (e: Throwable) {
                 message = Str.t(if (blurOnly) R.string.colortools_motion_blur_failed else R.string.colortools_stab_failed, e.message ?: e.javaClass.simpleName)
@@ -1181,6 +1208,15 @@ object StabService {
     }
 
     fun cancel() { job?.cancel(); job = null }
+
+    /** The analysis stopped by [leave] (its message says why). */
+    private var left: kotlinx.coroutines.Job? = null
+
+    /** The project is being left: an analysis running for it stops, and the last one's message goes. */
+    fun leave() {
+        message = null
+        if (job?.isActive == true) { left = job; cancel() }
+    }
 
     /** Image aspect in display orientation (width/height). */
     internal fun aspectOf(ctx: Context, uri: android.net.Uri): Float? = runCatching {

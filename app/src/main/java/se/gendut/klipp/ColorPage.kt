@@ -306,6 +306,44 @@ class GradeState {
         return true
     }
 
+    /**
+     * A background analysis's clip ([clip], as it was when the work began in [session]) is still there and still the
+     * same: the same project's grades, the same media item and file ([AnalysisGuard.sameSource]). Its results, its live
+     * previews and its playhead moves go through this (see [publish]).
+     */
+    fun stillSame(session: Int, clip: ColorClip): Boolean =
+        // (clipInfo knows the timeline's clips while the editor is open; without it – tests – the session decides)
+        session == this.session && (clipInfo?.let { AnalysisGuard.sameSource(clip, it(clip.id)) } ?: true)
+
+    /**
+     * An analysis's result (stabilization, motion blur, a window's or the mask's track) lands – one undo step – only if
+     * the clip is [stillSame]: it finished perhaps after another project was opened, whose clips have the same numbers.
+     * [change] makes the new grade from the clip's grade now (null = nothing to change). False = nothing was changed.
+     */
+    fun publish(session: Int, clip: ColorClip, change: (ClipGrade) -> ClipGrade?): Boolean {
+        if (!stillSame(session, clip)) return false
+        val g = change(of(clip.id)) ?: return false
+        set(clip.id, g)
+        return true
+    }
+
+    /** As [publish], for a running analysis's preview ([setLive], no undo step). */
+    fun publishLive(session: Int, clip: ColorClip, change: (ClipGrade) -> ClipGrade?): Boolean {
+        if (!stillSame(session, clip)) return false
+        setLive(clip.id, change(of(clip.id)) ?: return false)
+        return true
+    }
+
+    /**
+     * A tracked corner pin lands on [title] only in the project it was made in, while the clip under it ([under]) is
+     * [stillSame] and the title still has its pin (it was let go meanwhile: none is made again).
+     */
+    fun publishPin(session: Int, title: Long, under: ColorClip, p: se.gendut.klipp.engine.CornerPin): Boolean {
+        if (!stillSame(session, under) || pins[title] == null) return false
+        setPin(title, p)
+        return true
+    }
+
     suspend fun endLive() {
         val t = liveToken
         delay(900)

@@ -8,6 +8,7 @@ import se.gendut.klipp.engine.ProjectController
 import se.gendut.klipp.engine.Reframe
 import se.gendut.klipp.engine.Window
 import se.gendut.klipp.engine.WindowTracker
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 /**
@@ -27,6 +28,8 @@ object AutoReframe {
     fun start(ctx: Context, controller: ProjectController, clipId: Long, notify: ((String) -> Unit)? = null) {
         val (c, _, _) = controller.find(clipId) ?: return
         val uri = controller.uriOf(c.item) ?: run { message = Str.t(R.string.masktrack_file_missing); return }
+        // (the project load and the clip as they are now: the keyframes land only there – see applyReframe)
+        val epoch = controller.projectEpoch
         cancel()
         target = clipId
         progress = 0f
@@ -52,11 +55,16 @@ object AutoReframe {
                 val q = controller.snapshot.sequence ?: return@launch
                 val plan = Reframe.plan(centers.toList(), aspect, q.width, q.height, { t -> c.start + (t - c.sourceIn) / speed })
                     ?: error(Str.t(R.string.reframe_no_face))
-                controller.applyReframe(clipId, plan)
+                // (another project was opened, or the clip was moved or retimed meanwhile: the keyframes would not fit it)
+                if (!controller.applyReframe(clipId, plan, epoch = epoch, expect = c)) {
+                    message = Str.t(R.string.analysis_not_kept)
+                    notify?.invoke(message!!)
+                    return@launch
+                }
                 message = Str.t(R.string.reframe_done, plan.keys.size)
                 notify?.invoke(message!!)
             } catch (e: kotlinx.coroutines.CancellationException) {
-                message = Str.t(R.string.masktrack_canceled)
+                message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.masktrack_canceled)
                 throw e
             } catch (e: Throwable) {
                 message = Str.t(R.string.reframe_failed, e.message ?: e.javaClass.simpleName)
@@ -69,4 +77,13 @@ object AutoReframe {
     }
 
     fun cancel() { job?.cancel(); job = null }
+
+    /** The reframe stopped by [leave] (its message says why). */
+    private var left: kotlinx.coroutines.Job? = null
+
+    /** The project is being left: a reframe running for it stops, and the last one's message goes. */
+    fun leave() {
+        message = null
+        if (job?.isActive == true) { left = job; cancel() }
+    }
 }

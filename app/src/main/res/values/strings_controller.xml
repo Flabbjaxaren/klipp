@@ -231,4 +231,6 @@
     <string name="projectcontroller_undo_delete_caption_tracks">Delete empty caption tracks</string>
     <string name="projectcontroller_relinked">Found %1$d of %2$d missing files</string>
     <string name="projectcontroller_relink_failed">%1$s could not be opened</string>
+    <string name="analysis_not_kept">Not used: the project or the clip changed while it ran</string>
+    <string name="analysis_left_project">Stopped: another project was being opened</string>
 </resources>
