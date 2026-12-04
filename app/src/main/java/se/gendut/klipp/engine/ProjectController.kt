@@ -1136,6 +1136,8 @@ class ProjectController(
             group(Str.t(R.string.app_freeze), on = pre != null) {
                 engine.tryExec("clip.insertFrameHoldSegment", JSONObject().put("clip", id).put("time", frameTicks(at.toDouble())).put("seconds", seconds.toDouble()))
                     .onFailure { onMessage(Str.t(R.string.projectcontroller_freeze_failed, friendly(it.message))) }
+                    // the freeze frame is the clip's (its grade and the rest go to it as to a piece of the clip)
+                    .onSuccess { r -> r.optLong("clip", -1L).takeIf { it >= 0 }?.let { seg -> pendingTails[seg] = id } }
                 if (pre != null && pre.isPrimary(id)) {
                     // the engine also cuts the clips on the other (sync-locked) tracks at the freeze frame: on the magnetic
                     // timeline the connected clips are not cut – the pieces it made go, and the plan puts each back whole
@@ -1149,11 +1151,12 @@ class ProjectController(
                     followStoryline(pre.openAt(at, grown.toFloat()), pre.primary)
                 }
             }
+            // the freeze frame (pendingTails) and the clip's second half get the clip's grade, as a split's pieces do; the
+            // pieces the insert cut off the clips on other tracks keep theirs (SplitTails) – every new clip was given the
+            // frozen clip's, over the right one
             refresh()
-            // the freeze frame and the clip's second half get the clip's grade (like a split)
-            val after = snapshot.sequence?.let { q -> q.video + q.audio }?.flatMap { it.clips }?.map { it.id }.orEmpty()
-            val fresh = after.filter { it !in before }
-            if (fresh.isNotEmpty()) onSplit(id, fresh)
+            // (a refresh that found nothing new leaves no entry for a later edit, whose clips may reuse the id)
+            pendingTails.clear()
         } }
     }
 
@@ -1690,6 +1693,9 @@ class ProjectController(
      * Reread the engine's state into the timeline. The same state as before (no change, or an edit that didn't go
      * through) does nothing – no playback rebuild, no save. [force]: do it anyway (e.g. new file lengths).
      */
+    /** New clips an edit knows to be pieces of a clip that SplitTails can't tell (a freeze frame: piece → its clip). */
+    private val pendingTails = HashMap<Long, Long>()
+
     suspend fun refresh(force: Boolean = false) {
         val snap = try {
             engine.snapshot()
@@ -1707,7 +1713,9 @@ class ProjectController(
         val fresh = newClips(snapshot, snap, edited = revision > 0 || snap.media.any { it.id in crawSources }, restoring = restoring)
         // the pieces the edit cut off clips that were there (an insert or an overwrite in the middle of a clip, a removed
         // stretch): they keep what the clip had beside the engine – see SplitTails
-        val tails = SplitTails.of(snapshot.sequence?.let { it.video + it.audio }.orEmpty(), snap.sequence?.let { it.video + it.audio }.orEmpty(), fresh)
+        val tails = SplitTails.of(snapshot.sequence?.let { it.video + it.audio }.orEmpty(), snap.sequence?.let { it.video + it.audio }.orEmpty(), fresh) +
+            pendingTails.filterKeys { it in fresh }
+        pendingTails.clear()
         snapshot = snap
         if (fresh.isNotEmpty()) onNewClips(fresh)
         for ((old, pieces) in tails.entries.groupBy({ it.value }, { it.key })) onSplit(old, pieces)
