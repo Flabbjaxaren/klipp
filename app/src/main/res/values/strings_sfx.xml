@@ -8,6 +8,7 @@
     <string name="sfx_download">Install</string>
     <string name="sfx_download_failed">Couldn\'t install the pack: %1$s</string>
     <string name="sfx_remove_pack">Remove pack</string>
+    <string name="sfx_remove_unchecked">Couldn\'t read every project – the pack stays, as one of them may use its sounds</string>
     <plurals name="sfx_kept_in_use">
         <item quantity="one">A sound stays on the phone: a project uses it</item>
         <item quantity="other">%d sounds stay on the phone: projects use them</item>

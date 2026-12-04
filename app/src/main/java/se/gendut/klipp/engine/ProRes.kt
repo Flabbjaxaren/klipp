@@ -297,13 +297,19 @@ object ProRes {
 
     /**
      * Deletes the intermediates whose source no project uses any more ([inUse]: every address the projects refer to).
+     * Nothing goes when not every project could be read ([MediaRefs.Inventory.complete]).
      */
-    fun sweep(context: Context, inUse: Set<String>) {
+    fun sweep(context: Context, inUse: MediaRefs.Inventory) {
         val c = context.applicationContext
         init(c)
+        if (!inUse.complete) {
+            se.gendut.klipp.CrashReport.note("prores: no sweep – ${inUse.unreadable.size} project file(s) couldn't be read")
+            return
+        }
         var changed = false
+        val gone = sweepable(ready.keys.toList(), inUse).toSet()
         for ((k, e) in ready.entries.toList()) {
-            if (k in inUse || progress.containsKey(k)) continue
+            if (k !in gone || progress.containsKey(k)) continue
             ready.remove(k)
             e.file.delete()
             changed = true
@@ -311,6 +317,13 @@ object ProRes {
         }
         if (changed) save(c)
     }
+
+    /**
+     * Of the intermediates' sources [keys], those no project may use: none when the inventory isn't whole, and none
+     * named – also by name in a damaged side file – or [converting].
+     */
+    internal fun sweepable(keys: Collection<String>, inUse: MediaRefs.Inventory, converting: (String) -> Boolean = { false }): List<String> =
+        if (!inUse.complete) emptyList() else keys.filter { !inUse.mayUse(it) && !converting(it) }
 
     fun size(context: Context): Long = dir(context).listFiles()?.filter { it.name.endsWith(".mov") }?.sumOf { it.length() } ?: 0L
 

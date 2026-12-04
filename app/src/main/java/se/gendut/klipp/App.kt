@@ -1373,7 +1373,7 @@ private fun KlippAppContent(
                     }
                 }) else null
                 SoundFxSheet(onDismiss = { addSheet = null }, speech = true, title = if (state.simple) stringResource(R.string.simple_sounds) else null, footer = footer,
-                    inUse = { controller?.mediaInUse() ?: emptySet() }) { file, name, secs -> add(file, name, secs); addSheet = null }
+                    inUse = { controller?.mediaInUse() ?: se.gendut.klipp.engine.MediaRefs.Inventory.UNKNOWN }) { file, name, secs -> add(file, name, secs); addSheet = null }
             }
             AddAction.VOICE -> VoiceSheet(voice) { addSheet = null }
             AddAction.TITLE -> TitleSheet(state) { addSheet = null }

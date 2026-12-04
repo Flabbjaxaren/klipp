@@ -19,6 +19,8 @@ internal interface PairIo {
     fun copy(from: java.io.File, to: java.io.File)
     /** [text] as [f], through a temporary file synced to storage and an atomic move (never half a file at [f]). */
     fun writeText(f: java.io.File, text: String)
+    /** The files and folders in the folder [dir]; throws when it can't be listed (never an empty list for that). */
+    fun list(dir: java.io.File): List<java.io.File> = dir.listFiles()?.toList() ?: throw java.io.IOException("can't list $dir")
 }
 
 internal object DiskPairIo : PairIo {
@@ -285,6 +287,96 @@ internal object SideFile {
     /** Both damaged: copies under names no project reads ([f]`.rescued-`[now], and its backup's), for recovery by hand. */
     fun rescue(f: java.io.File, now: Long): List<java.io.File> = listOf(f, bakOf(f)).filter { it.isFile }.map { src ->
         java.io.File(src.path + ".rescued-" + now).also { runCatching { src.copyTo(it, overwrite = true) } }
+    }
+}
+
+/**
+ * What media the saved projects refer to, for the code that deletes media files the app keeps (a sound pack's sounds,
+ * ProRes intermediates, MotionCam develops). A side file that couldn't be read, or a folder that couldn't be listed,
+ * was skipped as if it referred to nothing, and the list looked whole: a closed project's only link to a pack sound
+ * (the engine's project file holds only the handle it was read through) then let removing the pack delete that sound.
+ * Now the inventory says whether it is whole, and what can't be told is kept.
+ */
+object MediaRefs {
+    /**
+     * [uris]: the addresses the readable side files name. [damaged]: the text of side files that read but aren't whole
+     * JSON (cut short), searched by name – with the `\/` JSON writes read back as `/`. [unreadable]: files or
+     * folders that couldn't be read or listed – the inventory isn't [complete] then, and nothing is deleted on it. A side
+     * file that is unreadable garbage (zeros after a power loss) names nothing: only the backup and the versions cover that.
+     */
+    class Inventory(val uris: Set<String>, val damaged: List<String> = emptyList(), val unreadable: List<java.io.File> = emptyList()) {
+        val complete get() = unreadable.isEmpty()
+
+        /** Whether a project may use [uri]: named in a whole side file, or its address or file name is in a damaged one. */
+        fun mayUse(uri: String): Boolean {
+            if (uri in uris) return true
+            if (damaged.isEmpty()) return false
+            // (the name as the address writes it – percent-encoded, as in the side file)
+            val name = uri.trimEnd('/').substringAfterLast('/')
+            return damaged.any { it.contains(uri) || (name.isNotEmpty() && it.contains(name)) }
+        }
+
+        operator fun plus(more: Collection<String>) = Inventory(uris + more, damaged, unreadable)
+
+        companion object {
+            /** A whole inventory of just [uris] (no project uses anything else). */
+            fun of(uris: Set<String>) = Inventory(uris)
+            /** Nothing could be looked at: nothing is deleted. */
+            val UNKNOWN = Inventory(emptySet(), unreadable = listOf(java.io.File("?")))
+        }
+    }
+
+    private val SIDE = Regex("""(.+)\.media\.json(\.bak)?(\.rescued-\d+)?""")
+
+    /**
+     * Whether [f] is a side file (or its backup) whose links count: a project's, an earlier version's, or one kept under a
+     * rescue name ([SideFile.rescue], for recovery by hand – its media must still be there then) while its project exists.
+     */
+    internal fun isSideFile(f: java.io.File): Boolean {
+        val m = SIDE.matchEntire(f.name) ?: return false
+        return m.groupValues[3].isEmpty() || isLiveRescue(f)
+    }
+
+    /** A file kept under a rescue name ([SideFile.rescue]) whose project is still there: one deleted pins nothing. */
+    internal fun isLiveRescue(f: java.io.File): Boolean {
+        val id = f.name.substringBefore(".media.json", "").ifEmpty { return false }
+        return java.io.File(f.parentFile, "$id.fcproj").exists()
+    }
+
+    /** Every saved project's side files under [projectDir] – theirs, their backups, their versions' and rescued ones. */
+    internal fun collect(projectDir: java.io.File, io: PairIo = DiskPairIo): Inventory {
+        val (texts, unreadable) = readAll(projectDir, 3, ::isSideFile, io)
+        val uris = HashSet<String>()
+        val damaged = ArrayList<String>()
+        for ((_, text) in texts) {
+            val a = try {
+                org.json.JSONObject(text).optJSONArray("media")
+            } catch (e: org.json.JSONException) {
+                damaged += text.replace("\\/", "/"); continue
+            } ?: continue
+            for (i in 0 until a.length()) a.optJSONObject(i)?.optString("uri")?.takeIf { it.isNotEmpty() }?.let { uris += it }
+        }
+        return Inventory(uris, damaged, unreadable)
+    }
+
+    /**
+     * The text of each file [take] accepts under [root], down to [depth] folders (1: the root's own files), and what
+     * couldn't be read or listed. A file or folder gone meanwhile (a version pruned, a project deleted) is simply not
+     * there; the root missing counts as unreadable – no projects to look at is not the same as none using anything.
+     */
+    internal fun readAll(root: java.io.File, depth: Int, take: (java.io.File) -> Boolean, io: PairIo = DiskPairIo): Pair<List<Pair<java.io.File, String>>, List<java.io.File>> {
+        val texts = ArrayList<Pair<java.io.File, String>>()
+        val unreadable = ArrayList<java.io.File>()
+        fun walk(d: java.io.File, depth: Int, isRoot: Boolean) {
+            val kids = try { io.list(d) } catch (e: Exception) { if (isRoot || d.exists()) unreadable += d; return }
+            for (f in kids) {
+                if (f.isDirectory) { if (depth > 1) walk(f, depth - 1, false); continue }
+                if (!take(f)) continue
+                try { texts += f to io.readText(f) } catch (e: Exception) { if (f.exists()) unreadable += f }
+            }
+        }
+        walk(root, depth, true)
+        return texts to unreadable
     }
 }
 

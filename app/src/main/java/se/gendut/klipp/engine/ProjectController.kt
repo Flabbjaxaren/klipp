@@ -1971,29 +1971,19 @@ class ProjectController(
     }
 
     /**
-     * Every file address any saved project (or earlier version of one) refers to, and the open project's: what ProRes
-     * intermediates are kept for.
-     */
-    /**
      * The media addresses of every project – the open one's and those saved, all their versions – for code that deletes
-     * media files the app keeps (a sound pack's sounds, which projects link as they are).
+     * media files the app keeps (a sound pack's sounds, which projects link as they are; ProRes intermediates). Says
+     * whether every side file could be read ([MediaRefs.Inventory.complete]): what can't be told is kept.
      */
-    suspend fun mediaInUse(): Set<String> {
-        val open = (uris.values + offline.values).mapTo(HashSet()) { it.toString() }
-        return withContext(Dispatchers.IO) { allProjectSources() } + open
+    suspend fun mediaInUse(): MediaRefs.Inventory {
+        val open = openRefs()
+        return withContext(Dispatchers.IO) { MediaRefs.collect(projectDir) } + open
     }
 
-    private fun allProjectSources(): Set<String> {
-        val out = HashSet<String>()
-        uris.values.forEach { out += it.toString() }
-        offline.values.forEach { out += it.toString() }
-        // (the earlier versions' side files too – a version restored later finds its intermediates)
-        for (f in projectDir.walk().maxDepth(3).filter { it.isFile && (it.name.endsWith(".media.json") || it.name.endsWith(".media.json.bak")) }) {
-            val a = runCatching { JSONObject(f.readText()).optJSONArray("media") }.getOrNull() ?: continue
-            for (i in 0 until a.length()) a.optJSONObject(i)?.optString("uri")?.takeIf { it.isNotEmpty() }?.let { out += it }
-        }
-        return out
-    }
+    private fun openRefs() = (uris.values + offline.values).mapTo(HashSet()) { it.toString() }
+
+    // (the earlier versions' side files too – a version restored later finds its intermediates)
+    private fun projectRefs(): MediaRefs.Inventory = MediaRefs.collect(projectDir) + openRefs()
 
     /** Writes via a temporary file, so an interrupted write never leaves half a file. [bak]: the previous one becomes .bak. */
     private fun writeAtomic(f: File, text: String, bak: Boolean = false) {
@@ -2145,7 +2135,7 @@ class ProjectController(
         refresh()
         state.playhead = snapshot.playhead.toFloat()
         // intermediates of ProRes sources no project uses any more are deleted (big files)
-        scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { ProRes.sweep(context, allProjectSources()) } }
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { ProRes.sweep(context, projectRefs()) } }
         onMessage((if (missing == 0) Str.t(R.string.projectcontroller_restored) else Str.p(R.plurals.projectcontroller_restored_missing, missing, missing)) + (sideNote?.let { " ($it)" } ?: ""))
     }
 
@@ -2362,6 +2352,8 @@ class ProjectController(
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             for (ext in listOf("fcproj", "fcproj.prev", "media.json", "media.json.bak", "jpg")) java.io.File(projectDir, "$id.$ext").delete()
             projectDir.listFiles { f -> f.name.startsWith("$id.fcproj.unpaired-") }?.forEach { it.delete() }
+            // (side files kept under rescue names: they would keep the deleted project's media in use)
+            projectDir.listFiles { f -> f.name.startsWith("$id.media.json") && f.name.contains(".rescued-") }?.forEach { it.delete() }
             projectDir.listFiles { f -> f.name.startsWith("$id (") && isSchemaBackup(f.name) }?.forEach { it.delete() }
             versionDir(id).deleteRecursively()
             // media unpacked from an imported package: removed with it, unless a copy of the project still uses them

@@ -219,11 +219,13 @@ object SoundFx {
     /**
      * The files in [dir] a project uses – [inUse]: the media addresses of every project ([ProjectController.mediaInUse])
      * – with their sidecars. Projects link a pack's own files, so the pack code never deletes these: removing a pack (or
-     * a download that failed) took the sound out of every project that had it.
+     * a download that failed) took the sound out of every project that had it. When not every project could be read, all
+     * of it but the installed mark counts as used: a project that couldn't be read may link any of them.
      */
-    private fun usedIn(dir: File, inUse: Set<String>): Set<File> {
-        if (inUse.isEmpty()) return emptySet()
-        val used = dir.listFiles().orEmpty().filter { it.isFile && android.net.Uri.fromFile(it).toString() in inUse }
+    private fun usedIn(dir: File, inUse: MediaRefs.Inventory): Set<File> {
+        val files = dir.listFiles().orEmpty().filter { it.isFile }
+        if (!inUse.complete) return files.filter { it.name != DONE }.toSet()
+        val used = files.filter { inUse.mayUse(android.net.Uri.fromFile(it).toString()) }
         return (used + used.map { File(it.path.removeSuffix(".wav") + ".json") }).toSet()
     }
 
@@ -232,16 +234,24 @@ object SoundFx {
         if (keep.isEmpty()) dir.deleteRecursively() else dir.listFiles().orEmpty().filter { it !in keep }.forEach { it.deleteRecursively() }
     }
 
+    /** How a pack's removal went: [kept] sounds stay (projects use them); not [checked] – nothing removed (see [remove]). */
+    data class Removal(val kept: Int, val checked: Boolean = true)
+
     /**
      * Removes [pack] – all but the sounds a project uses ([inUse]), which stay where they are: the pack then counts as not
-     * installed, and adding it again writes the same sounds over them. Returns how many sounds were kept.
+     * installed, and adding it again writes the same sounds over them. When not every project could be read, nothing is
+     * removed (any sound might be the one an unread project links) and the pack stays installed.
      */
-    fun remove(context: Context, pack: Pack, inUse: Set<String> = emptySet()): Int {
+    fun remove(context: Context, pack: Pack, inUse: MediaRefs.Inventory = MediaRefs.Inventory.of(emptySet())): Removal {
+        if (!inUse.complete) {
+            se.gendut.klipp.CrashReport.note("sfx: ${pack.id} not removed – ${inUse.unreadable.size} project file(s) couldn't be read")
+            return Removal(0, checked = false)
+        }
         val dir = packDir(context, pack.id)
         val keep = usedIn(dir, inUse)
         clearBut(dir, keep)
         revision++
-        return keep.count { it.name.endsWith(".wav") }
+        return Removal(keep.count { it.name.endsWith(".wav") })
     }
 
     /**
@@ -249,7 +259,7 @@ object SoundFx {
      * Returns the number of sounds. The sounds a project uses ([inUse]) are never deleted, also when the download fails
      * (they are written over with the same sound).
      */
-    suspend fun download(context: Context, pack: Pack, inUse: Set<String> = emptySet()): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun download(context: Context, pack: Pack, inUse: MediaRefs.Inventory = MediaRefs.Inventory.of(emptySet())): Result<Int> = withContext(Dispatchers.IO) {
         // only the app's own pinned files: nothing is fetched from the publishers
         val hosted = pack.bundled ?: return@withContext Result.failure(PackUnavailable(pack.id))
         if (pack.clips.isNotEmpty()) return@withContext downloadHostedClips(context, pack, hosted, inUse)
@@ -295,7 +305,7 @@ object SoundFx {
     }
 
     /** A hosted pack of [Pack.clips]: one verified zip with the source files, cut as [downloadClips] does. */
-    private suspend fun downloadHostedClips(context: Context, pack: Pack, hosted: Bundled, inUse: Set<String>): Result<Int> {
+    private suspend fun downloadHostedClips(context: Context, pack: Pack, hosted: Bundled, inUse: MediaRefs.Inventory): Result<Int> {
         val zip = File(context.cacheDir, "sfx_${pack.id}.zip")
         val dir = File(context.cacheDir, "sfx_${pack.id}_src").apply { deleteRecursively(); mkdirs() }
         return try {
@@ -338,7 +348,7 @@ object SoundFx {
      * A pack of [Pack.clips]: each source file once (several sounds can come from the same file), cut and leveled.
      * [source] puts a source file (its BigSoundBank id) into the given file.
      */
-    private suspend fun downloadClips(context: Context, pack: Pack, marker: String, inUse: Set<String>, source: (String, File) -> Unit): Result<Int> {
+    private suspend fun downloadClips(context: Context, pack: Pack, marker: String, inUse: MediaRefs.Inventory, source: (String, File) -> Unit): Result<Int> {
         val out = packDir(context, pack.id)
         val keep = usedIn(out, inUse)
         progress[pack.id] = 0f

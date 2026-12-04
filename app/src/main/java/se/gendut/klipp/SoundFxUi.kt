@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.launch
+import se.gendut.klipp.engine.MediaRefs
 import se.gendut.klipp.engine.SoundFx
 import java.io.File
 
@@ -66,7 +67,7 @@ fun SoundFxSheet(
     /** Below the list, always in view (simple mode's sound switches). */
     footer: (@Composable () -> Unit)? = null,
     /** The media addresses projects use: a pack's sounds among them are kept when it is removed or added again. */
-    inUse: suspend () -> Set<String> = { emptySet() },
+    inUse: suspend () -> MediaRefs.Inventory = { MediaRefs.Inventory.of(emptySet()) },
     onAdd: (File, String, Double) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -116,7 +117,7 @@ private class Preview(ctx: Context) {
 }
 
 @Composable
-private fun PacksTab(preview: Preview, inUse: suspend () -> Set<String>, onAdd: (File, String, Double) -> Unit) {
+private fun PacksTab(preview: Preview, inUse: suspend () -> MediaRefs.Inventory, onAdd: (File, String, Double) -> Unit) {
     val ctx = LocalContext.current
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
@@ -170,8 +171,9 @@ private fun PacksTab(preview: Preview, inUse: suspend () -> Set<String>, onAdd: 
                             haptics.heavy(); preview.stop(); open = null
                             // (the sounds a project uses stay: the project links them)
                             scope.launch {
-                                val kept = SoundFx.remove(ctx, pack, inUse())
-                                if (kept > 0) toaster?.show(ctx.resources.getQuantityString(R.plurals.sfx_kept_in_use, kept, kept))
+                                val r = SoundFx.remove(ctx, pack, inUse())
+                                if (!r.checked) toaster?.show(Str.t(R.string.sfx_remove_unchecked))
+                                else if (r.kept > 0) toaster?.show(ctx.resources.getQuantityString(R.plurals.sfx_kept_in_use, r.kept, r.kept))
                             }
                         })
                 }

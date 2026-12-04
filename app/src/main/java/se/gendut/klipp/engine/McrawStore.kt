@@ -234,13 +234,23 @@ object McrawStore {
 
     /**
      * Removes the develops that no project (nor a project's saved versions) mentions any more, and leftovers of
-     * develops that were stopped. [projects]: the projects' folder.
+     * develops that were stopped. [projects]: the projects' folder. A project file that couldn't be read, or a folder
+     * that couldn't be listed, was skipped as if it mentioned nothing; now no develop is removed as unused then (the
+     * stopped ones' leftovers still go).
      */
-    @Synchronized fun clean(c: Context, projects: File) {
+    fun clean(c: Context, projects: File) = clean(c, projects, DiskPairIo)
+
+    @Synchronized internal fun clean(c: Context, projects: File, io: PairIo) {
         val files = dir(c).listFiles()?.filter { it.isFile } ?: return
         if (files.isEmpty()) return
-        val texts = projects.walkTopDown().filter { it.isFile && (it.name.endsWith(".json") || it.name.endsWith(".fcproj") || it.name.endsWith(".bak")) }
-            .mapNotNull { runCatching { it.readText() }.getOrNull() }.toList()
+        // (side files kept under rescue names too, while their project is there – for recovery by hand)
+        val (read, unreadable) = MediaRefs.readAll(projects, Int.MAX_VALUE, {
+            it.name.endsWith(".json") || it.name.endsWith(".fcproj") || it.name.endsWith(".bak") ||
+                (it.name.contains(".rescued-") && MediaRefs.isLiveRescue(it))
+        }, io)
+        val texts = read.map { it.second }
+        val checked = unreadable.isEmpty()
+        if (!checked) se.gendut.klipp.CrashReport.note("mcraw: develops kept – ${unreadable.size} project file(s) couldn't be read")
         val o = runCatching { JSONObject(index(c).readText()) }.getOrDefault(JSONObject())
         var changed = false
         for (f in files) {
@@ -248,7 +258,7 @@ object McrawStore {
             val stale = f.name.endsWith(".part") && System.currentTimeMillis() - f.lastModified() > 60 * 60 * 1000L
             // (a placeholder or develop just made may not be in a saved project yet: it is left a while)
             val young = System.currentTimeMillis() - f.lastModified() < 30 * 60 * 1000L
-            val unused = f.name.endsWith(".mp4") && !young && texts.none { it.contains(f.name) }
+            val unused = checked && f.name.endsWith(".mp4") && !young && texts.none { it.contains(f.name) }
             if (stale || unused) {
                 f.delete()
                 if (o.has(f.name)) { o.remove(f.name); changed = true }
