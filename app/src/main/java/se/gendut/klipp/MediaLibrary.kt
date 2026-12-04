@@ -432,7 +432,7 @@ fun MediaSheet(
                     Modifier.heightIn(max = 420.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()).testTag("relinkDoubt"),
                 ) {
                     Text(pluralStringResource(R.plurals.medialibrary_relink_doubt_text, d.files.size, d.files.size, d.name), color = K.OnSurfaceVar)
-                    val facts = listOfNotNull(String.format(java.util.Locale.getDefault(), "%.1f s", d.duration).takeIf { d.duration > 0 }, size(d.size)).joinToString(" · ")
+                    val facts = listOfNotNull(stringResource(R.string.sfx_seconds, d.duration).takeIf { d.duration > 0 }, size(d.size)).joinToString(" · ")
                     if (facts.isNotEmpty()) Text(stringResource(R.string.medialibrary_relink_doubt_project, facts), color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
                     d.files.forEachIndexed { i, (f, uri) ->
                         FlatTextButton({ haptics.confirm(); lib.relinkAnyway(d.item, uri) }, Modifier.fillMaxWidth().testTag("relinkDoubt:$i")) {
