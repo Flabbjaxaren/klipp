@@ -129,16 +129,53 @@ fun List<Kf>.valueAt(t: Double, i: Int = 0, reversed: Boolean = false): Double? 
     if (isEmpty()) return null
     if (t <= first().t) return first().v.getOrNull(i)
     if (t >= last().t) return last().v.getOrNull(i)
-    for (k in 0 until size - 1) {
-        val a = this[k]; val b = this[k + 1]
-        if (t >= a.t && t < b.t) {
-            val va = a.v.getOrNull(i) ?: return null
-            val vb = b.v.getOrNull(i) ?: return va
-            val p = if (b.t > a.t) (t - a.t) / (b.t - a.t) else 1.0
-            return segmentValue(va, vb, p, reversed, a.interp, a.inInf, a.outInf, b.interp, b.inInf, b.outInf)
-        }
+    val k = segmentAt(t)
+    if (k < 0) return last().v.getOrNull(i)
+    val a = this[k]; val b = this[k + 1]
+    val va = a.v.getOrNull(i) ?: return null
+    val vb = b.v.getOrNull(i) ?: return va
+    val p = if (b.t > a.t) (t - a.t) / (b.t - a.t) else 1.0
+    return segmentValue(va, vb, p, reversed, a.interp, a.inInf, a.outInf, b.interp, b.inInf, b.outInf)
+}
+
+/**
+ * Both components (x, y) of a two-value key such as position at timeline time [t], each exactly as [valueAt] gives
+ * it (null where [valueAt] gives null), with one segment search and one ease for both. Null without keys.
+ */
+fun List<Kf>.xyAt(t: Double, reversed: Boolean = false): Pair<Double?, Double?>? {
+    if (isEmpty()) return null
+    if (t <= first().t) return first().v.let { it.getOrNull(0) to it.getOrNull(1) }
+    if (t >= last().t) return last().v.let { it.getOrNull(0) to it.getOrNull(1) }
+    val k = segmentAt(t)
+    if (k < 0) return last().v.let { it.getOrNull(0) to it.getOrNull(1) }
+    val a = this[k]; val b = this[k + 1]
+    val p = if (b.t > a.t) (t - a.t) / (b.t - a.t) else 1.0
+    // the curve depends only on the two keys and p, so x and y share it; solved only if a component is interpolated
+    val e = if (a.v.isNotEmpty() && b.v.isNotEmpty()) segmentEase(p, reversed, a.interp, a.inInf, a.outInf, b.interp, b.inInf, b.outInf) else 0.0
+    fun component(i: Int): Double? {
+        val va = a.v.getOrNull(i) ?: return null
+        val vb = b.v.getOrNull(i) ?: return va
+        return segmentMix(va, vb, p, reversed, e)
     }
-    return last().v.getOrNull(i)
+    return component(0) to component(1)
+}
+
+/**
+ * The index k of the segment from key k to key k + 1 that holds [t] (`this[k].t <= t < this[k + 1].t`), for a [t]
+ * strictly inside the keys' times; -1 if none does. Binary search over the keys, sorted by time as every source hands
+ * them over (a NaN time sorts last): the keys at or before [t] are then a prefix, and the segment is the prefix's last
+ * key – the same one the first-match scan found. Should the found segment not hold [t] (keys out of order), the scan
+ * decides, so a list in any order still gets an answer.
+ */
+internal fun List<Kf>.segmentAt(t: Double): Int {
+    var lo = 0; var hi = size - 2
+    while (lo < hi) {
+        val mid = (lo + hi + 1) ushr 1
+        if (this[mid].t <= t) lo = mid else hi = mid - 1
+    }
+    if (lo >= 0 && t >= this[lo].t && t < this[lo + 1].t) return lo
+    for (k in 0 until size - 1) if (t >= this[k].t && t < this[k + 1].t) return k
+    return -1
 }
 
 /**
@@ -154,19 +191,30 @@ fun segmentValue(
     va: Double, vb: Double, p: Double, reversed: Boolean,
     aInterp: String, aIn: Double, aOut: Double, bInterp: String, bIn: Double, bOut: Double,
 ): Double {
-    if (!reversed) return va + (vb - va) * ease(aInterp, aOut, bInterp, bIn, p)
+    if (reversed && p <= 0.0) return va
+    return segmentMix(va, vb, p, reversed, segmentEase(p, reversed, aInterp, aIn, aOut, bInterp, bIn, bOut))
+}
+
+/** The curve of [segmentValue] at [p] (0..1 along the timeline): it depends on the keys alone, not on their values. */
+private fun segmentEase(
+    p: Double, reversed: Boolean, aInterp: String, aIn: Double, aOut: Double, bInterp: String, bIn: Double, bOut: Double,
+): Double = if (!reversed) ease(aInterp, aOut, bInterp, bIn, p) else ease(bInterp, bOut, aInterp, aIn, 1 - p)
+
+/** [segmentValue] from its curve [e] ([segmentEase]). */
+private fun segmentMix(va: Double, vb: Double, p: Double, reversed: Boolean, e: Double): Double {
+    if (!reversed) return va + (vb - va) * e
     // exactly on the left keyframe: its value (the engine's exact match), not the right one's hold
     if (p <= 0.0) return va
-    return vb + (va - vb) * ease(bInterp, bOut, aInterp, aIn, 1 - p)
+    return vb + (va - vb) * e
 }
 
 /** The clip's properties at timeline time [t] (keyframes evaluated, a reversed clip's backwards). Without keyframes: unchanged. */
 fun ClipSnap.at(t: Double): ClipSnap {
     if (kf.isEmpty()) return this
-    val p = kf[KfKeys.POSITION]
+    val p = kf[KfKeys.POSITION]?.xyAt(t, reverse)
     return copy(
-        x = p?.valueAt(t, 0, reverse) ?: x,
-        y = p?.valueAt(t, 1, reverse) ?: y,
+        x = p?.first ?: x,
+        y = p?.second ?: y,
         scale = kf[KfKeys.SCALE]?.valueAt(t, reversed = reverse) ?: scale,
         rotation = kf[KfKeys.ROTATION]?.valueAt(t, reversed = reverse) ?: rotation,
         opacity = kf[KfKeys.OPACITY]?.valueAt(t, reversed = reverse) ?: opacity,

@@ -397,7 +397,12 @@ data class TrackSnap(
         if (k.isEmpty() || autoMode == "Off") return volumeDb
         if (t <= k.first().first) return k.first().second
         if (t >= k.last().first) return k.last().second
-        val i = k.indexOfLast { it.first <= t }
+        // the last point at or before t, by binary search over the points (sorted by time, NaN-free, as parsed)
+        var i = 0; var hi = k.size - 1
+        while (i < hi) {
+            val mid = (i + hi + 1) ushr 1
+            if (k[mid].first <= t) i = mid else hi = mid - 1
+        }
         val a = k[i]; val b = k[i + 1]
         val f = (t - a.first) / (b.first - a.first).coerceAtLeast(1e-9)
         return a.second + (b.second - a.second) * f
