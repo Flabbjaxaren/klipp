@@ -84,7 +84,7 @@ object ProjectResources {
     /**
      * Puts [res] (an import's unpacked resources) in [lutDir] and [fontDir]. A name not here is written (through a
      * temporary file, renamed into place); one here with the same content is used as it is; one here with other
-     * content is never written over – the package's file goes in as "Name (12ab34cd)" (its content's fingerprint),
+     * content is never written over – the package's file goes in as "Name - 12ab34cd" (its content's fingerprint),
      * and the project is to name that ([renameLuts], [renameFonts] with the maps returned). [valid] checks a file is a
      * LUT or a font before it goes in. On a failure, what this call made is removed again and the error thrown.
      */
@@ -132,19 +132,38 @@ object ProjectResources {
     /** A name part as [LutStore] and [Fonts] make them on import (no folders, no leading dots, 40 characters). */
     private fun clean(s: String) = LutStore.clean(s)
 
-    /** The names to try for [base]: itself, then with the content's fingerprint (40 characters at the most). */
+    /**
+     * The names to try for [base]: itself, then with the content's fingerprint (40 characters at the most). A made
+     * name is one [clean] keeps as it is ("Brand - 12ab34cd"): the project names it, its package carries it, and an
+     * import of that package on this phone finds the same file under it. The fingerprint in brackets that imports
+     * made before ("Brand (12ab34cd)") was cleaned to another name the next time, so the same file went in again.
+     */
     private fun candidates(base: String, sha: String): Sequence<String> = sequence {
         yield(base)
         val tag = sha.take(8)
-        yield("${base.take(40 - tag.length - 3).trimEnd()} ($tag)")
-        for (k in 2..99) yield("${base.take(40 - tag.length - 4 - k.toString().length).trimEnd()} ($tag-$k)")
+        yield("${base.take(40 - tag.length - 3).trimEnd()} - $tag")
+        for (k in 2..99) yield("${base.take(40 - tag.length - 4 - k.toString().length).trimEnd()} - $tag-$k")
     }
+
+    private val OLD_MADE = Regex("(.+) \\(([0-9a-f]{8})(-[0-9]{1,2})?\\)")
+
+    /**
+     * [part] (a package's name for a LUT, without its group, or a font) when it is a name an earlier import made with
+     * the fingerprint in brackets – such a name was not [clean]'s, but its file is here under it and a project names
+     * it; null for any other name.
+     */
+    private fun oldMade(part: String): String? =
+        part.takeIf { it.length <= 40 && OLD_MADE.matches(it) && clean(it) == it.replace('(', '_').replace(')', '_') }
+
+    /** True when [f] is a file with [sha] (that resource's file, already here). */
+    private fun same(f: File, sha: String) = f.isFile && sha256(f) == sha
 
     private fun installLut(r: ProjectPackage.UnpackedResource, dir: File, created: MutableList<File>): String? {
         val parts = r.name.split('/')
         val group = if (parts.size >= 2) clean(parts[parts.size - 2]) else ""
         val base = clean(parts.last()).ifEmpty { "LUT" }
         val folder = if (group.isEmpty()) dir else File(dir, group)
+        oldMade(parts.last())?.let { c -> if (same(File(folder, "$c.cube"), r.sha256)) return if (group.isEmpty()) c else "$group/$c" }
         for (c in candidates(base, r.sha256)) {
             val target = File(folder, "$c.cube")
             if (target.exists()) {
@@ -164,6 +183,7 @@ object ProjectResources {
     private fun installFont(r: ProjectPackage.UnpackedResource, dir: File, created: MutableList<File>): String? {
         val base = clean(r.name).ifEmpty { "Font" }
         val ext = r.file.extension.lowercase()
+        oldMade(r.name)?.let { c -> if (listOf("ttf", "otf").map { File(dir, "$c.$it") }.firstOrNull { it.exists() }?.let { same(it, r.sha256) } == true) return c }
         for (c in candidates(base, r.sha256)) {
             // the file Fonts.typeface would take for the name (.ttf before .otf)
             val here = listOf("ttf", "otf").map { File(dir, "$c.$it") }.firstOrNull { it.exists() }

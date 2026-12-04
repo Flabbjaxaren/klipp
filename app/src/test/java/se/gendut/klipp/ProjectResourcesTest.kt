@@ -130,7 +130,7 @@ class ProjectResourcesTest {
         // what was here is untouched; the package's Brand went in beside it under its fingerprint
         assertEquals(ownBrand, File(luts, "Brand.cube").readText())
         val brand = inst.luts.getValue("Brand")
-        assertTrue(brand, brand.matches(Regex("Brand \\([0-9a-f]{8}\\)")))
+        assertTrue(brand, brand.matches(Regex("Brand - [0-9a-f]{8}")))
         assertEquals(cube(0.1f), File(luts, "$brand.cube").readText())
         // the same LUT already here is used as it is (no copy); a new group is made
         assertEquals("Looks/Night", inst.luts.getValue("Looks/Night"))
@@ -139,7 +139,7 @@ class ProjectResourcesTest {
         assertEquals("Acme", inst.fonts.getValue("Acme"))
         assertArrayEquals(ByteArray(300) { 1 }, File(fonts, "Acme.ttf").readBytes())
         val acme3 = inst.fonts.getValue("Acme3")
-        assertTrue(acme3, acme3.startsWith("Acme3 ("))
+        assertTrue(acme3, acme3.matches(Regex("Acme3 - [0-9a-f]{8}")))
         assertArrayEquals(ByteArray(50) { 9 }, File(fonts, "Acme3.ttf").readBytes())
         assertArrayEquals(ByteArray(200) { 3 }, File(fonts, "$acme3.otf").readBytes())
 
@@ -179,6 +179,79 @@ class ProjectResourcesTest {
         // the LUTs of the same package are real and go in as before
         assertEquals(setOf("Brand", "Looks/Night", "Other/Night"), inst.luts.keys)
         assertEquals(cube(0.1f), File(luts, "Brand.cube").readText())
+    }
+
+    /** One unpacked resource of an import: [name] as the package names it, its bytes in a file of [ext]. */
+    private fun unpacked(kind: String, name: String, bytes: ByteArray, ext: String): ProjectPackage.UnpackedResource {
+        val f = File(tmp.newFolder(), "r.$ext").apply { writeBytes(bytes) }
+        return ProjectPackage.UnpackedResource(kind, name, f, ProjectResources.sha256(f))
+    }
+
+    private fun filesIn(vararg dirs: File) = dirs.flatMap { d -> d.walk().filter { it.isFile }.toList() }.toSet()
+
+    @Test fun aRenamedResourceKeepsItsNameWhenItsPackageComesBackToTheSamePhone() {
+        val luts = tmp.newFolder("same-luts")
+        val fonts = tmp.newFolder("same-fonts")
+        File(luts, "Brand.cube").writeText(cube(0.9f))
+        File(luts, "Looks").mkdirs(); File(luts, "Looks/Night.cube").writeText(cube(0.8f))
+        File(fonts, "Acme.ttf").writeBytes(ByteArray(50) { 9 })
+        val brand = cube(0.1f).toByteArray()
+        val night = cube(0.2f).toByteArray()
+        val acme = ByteArray(300) { 1 }
+
+        // the first import: every name is taken here by another file, so each goes in under its fingerprint
+        val first = ProjectResources.install(listOf(
+            unpacked(ProjectResources.LUT, "Brand", brand, "cube"),
+            unpacked(ProjectResources.LUT, "Looks/Night", night, "cube"),
+            unpacked(ProjectResources.FONT, "Acme", acme, "ttf"),
+        ), luts, fonts)
+        val gotBrand = first.luts.getValue("Brand")
+        val gotNight = first.luts.getValue("Looks/Night")
+        val gotAcme = first.fonts.getValue("Acme")
+        assertTrue(gotBrand, gotBrand != "Brand")
+        assertTrue(gotNight, gotNight.startsWith("Looks/") && gotNight != "Looks/Night")
+        assertTrue(gotAcme, gotAcme != "Acme")
+        // a made name is one an import keeps as it is
+        for (n in listOf(gotBrand, gotNight.substringAfter('/'), gotAcme)) assertEquals(n, LutStore.clean(n))
+        val after = filesIn(luts, fonts)
+
+        // the project names them so, its package carries them under those names; back on this phone they are the same files
+        val again = ProjectResources.install(listOf(
+            unpacked(ProjectResources.LUT, gotBrand, brand, "cube"),
+            unpacked(ProjectResources.LUT, gotNight, night, "cube"),
+            unpacked(ProjectResources.FONT, gotAcme, acme, "ttf"),
+        ), luts, fonts)
+        assertEquals(mapOf(gotBrand to gotBrand, gotNight to gotNight), again.luts)
+        assertEquals(mapOf(gotAcme to gotAcme), again.fonts)
+        assertEquals(after, filesIn(luts, fonts))
+        assertTrue(again.created.isEmpty())
+    }
+
+    @Test fun aNameAnOlderImportMadeWithItsFingerprintInBracketsIsStillFound() {
+        val luts = tmp.newFolder("old-luts")
+        val fonts = tmp.newFolder("old-fonts")
+        val brand = cube(0.1f).toByteArray()
+        val acme = ByteArray(300) { 1 }
+        File(luts, "Brand.cube").writeText(cube(0.9f))
+        File(luts, "Brand (12ab34cd).cube").writeBytes(brand)
+        File(fonts, "Acme (56ef78ab-2).ttf").writeBytes(acme)
+        val before = filesIn(luts, fonts)
+
+        val got = ProjectResources.install(listOf(
+            unpacked(ProjectResources.LUT, "Brand (12ab34cd)", brand, "cube"),
+            unpacked(ProjectResources.FONT, "Acme (56ef78ab-2)", acme, "ttf"),
+        ), luts, fonts)
+        assertEquals(mapOf("Brand (12ab34cd)" to "Brand (12ab34cd)"), got.luts)
+        assertEquals(mapOf("Acme (56ef78ab-2)" to "Acme (56ef78ab-2)"), got.fonts)
+        assertEquals(before, filesIn(luts, fonts))
+
+        // an old name with other content here is never used: the package's file goes in under a name of its own
+        val other = cube(0.4f).toByteArray()
+        val moved = ProjectResources.install(listOf(unpacked(ProjectResources.LUT, "Brand (12ab34cd)", other, "cube")), luts, fonts)
+        val name = moved.luts.getValue("Brand (12ab34cd)")
+        assertTrue(name, name != "Brand (12ab34cd)" && name == LutStore.clean(name))
+        assertArrayEquals(other, File(luts, "$name.cube").readBytes())
+        assertArrayEquals(brand, File(luts, "Brand (12ab34cd).cube").readBytes())
     }
 
     @Test fun aLutTooLargeForThePackageIsLeftOutNotFatal() {
