@@ -2413,6 +2413,11 @@ class ProjectController(
         thumbs.join()
         val open = openRefs()
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            // (read before its files go: the folders of deleted projects only this one still linked)
+            val left = runCatching {
+                MediaRefs.foldersLeftTo(id, projectDir, File(context.filesDir, "media"), { Uri.fromFile(it).toString() },
+                    { File(projectDir, "$it.fcproj").exists() })
+            }.getOrDefault(emptyList())
             for (ext in listOf("fcproj", "fcproj.prev", "media.json", "media.json.bak", "jpg")) java.io.File(projectDir, "$id.$ext").delete()
             projectDir.listFiles { f -> f.name.startsWith("$id.fcproj.unpaired-") }?.forEach { it.delete() }
             // (side files kept under rescue names: they would keep the deleted project's media in use)
@@ -2422,6 +2427,8 @@ class ProjectController(
             // media unpacked from an imported package: removed with it, unless a project (a copy of it) may still use them
             val dir = mediaDirOf(id)
             if (dir.exists() && !MediaRefs.keepsFolder(projectDir, Uri.fromFile(dir).toString(), open)) dir.deleteRecursively()
+            // and a deleted project's folder kept for this one (a copy of an imported project): now no project may use it
+            for (d in left) if (!MediaRefs.keepsFolder(projectDir, Uri.fromFile(d).toString(), open)) d.deleteRecursively()
             // the MotionCam develops only this project used
             runCatching { McrawStore.clean(context, projectDir) }
         }

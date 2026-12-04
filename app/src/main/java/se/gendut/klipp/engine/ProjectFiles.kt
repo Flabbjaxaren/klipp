@@ -410,6 +410,28 @@ object MediaRefs {
     }
 
     /**
+     * The media folders under [mediaRoot] – other than project [id]'s own – that [id]'s side files (its side file, backup,
+     * rescued copies and versions) link and whose own project is gone ([exists] false): an imported project's folder
+     * that stayed when that project was deleted, because a copy of it still linked it. Read before [id]'s files are
+     * deleted; once they are, each one [keepsFolder] no longer keeps goes with [id]. Only [id]'s own folder was
+     * looked at, so deleting the last copy left the imported media on the phone for good. A folder whose project is
+     * there (or is being imported: no side file links it yet) is never one of these.
+     */
+    internal fun foldersLeftTo(id: String, projectDir: java.io.File, mediaRoot: java.io.File, uriOf: (java.io.File) -> String,
+                               exists: (String) -> Boolean, io: PairIo = DiskPairIo): List<java.io.File> {
+        val own = { f: java.io.File ->
+            f.name.startsWith("$id.media.json") ||
+                (f.name.endsWith(".media.json") && f.parentFile?.name == id && f.parentFile?.parentFile?.name == "versions")
+        }
+        val texts = readAll(projectDir, 3, own, io).first.map { it.second.replace("\\/", "/") }
+        if (texts.isEmpty()) return emptyList()
+        val dirs = try { io.list(mediaRoot) } catch (e: Exception) { return emptyList() }
+        return dirs.filter { d ->
+            d.isDirectory && d.name != id && !exists(d.name) && uriOf(d).trimEnd('/').let { u -> texts.any { it.contains("$u/") } }
+        }
+    }
+
+    /**
      * Whether the media file at [uri] (a project's own: a MotionCam develop replaced by a new one) must stay: a project –
      * a side file, backup, version or live rescued copy of any project, or the [open] project's links – may use it, or
      * that can't be told. The develop was kept only if a side file's text contained its address, but JSON writes `/` as

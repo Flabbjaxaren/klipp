@@ -140,6 +140,51 @@ class MediaRefsTest {
             ProRes.sweepable(keys, MediaRefs.Inventory.of(setOf("content://a/used.mov"))) { it.endsWith("converting.mov") })
     }
 
+    /** What deleteProject does with [id]: the folders read before, [id]'s files deleted, then each no project keeps goes. */
+    private fun deleteLikeTheController(id: String, media: File): List<File> {
+        val left = MediaRefs.foldersLeftTo(id, projects, media, { Uri.fromFile(it).toString() }, { File(projects, "$it.fcproj").exists() })
+        projects.listFiles { f -> f.name.startsWith("$id.") }!!.forEach { it.delete() }
+        File(projects, "versions/$id").deleteRecursively()
+        return left.filter { !MediaRefs.keepsFolder(projects, Uri.fromFile(it).toString()) }.onEach { it.deleteRecursively() }
+    }
+
+    /**
+     * F89: an imported project (I) is deleted while its copy (C) links its media folder – the folder stays. Deleting C
+     * then took only C's own folder into account, so I's media stayed on the phone for good. Now the folder goes with
+     * the last project that links it – but never while another project (D) links it, never a folder whose project is
+     * there, and never one no deleted project linked (an import being unpacked).
+     */
+    @Test fun aDeletedImportsFolderGoesWithTheLastCopyThatLinksIt() {
+        val media = File(ctx.filesDir, "media").apply { deleteRecursively(); mkdirs() }
+        val folder = File(media, "p1").apply { mkdirs(); File(this, "clip.mp4").writeText("x") }
+        val clip = Uri.fromFile(File(folder, "clip.mp4")).toString()
+        val unpacking = File(media, "p9").apply { mkdirs(); File(this, "half.mp4").writeText("x") }
+        val other = File(media, "p5").apply { mkdirs(); File(this, "a.mp4").writeText("x") }
+        project("p5", side(Uri.fromFile(File(other, "a.mp4")).toString()))
+        // C (p2) links I's clip as the side file is written (JSON writes / as \/), I (p1) is already deleted
+        project("p2", JSONObject().put("media", JSONArray().put(JSONObject().put("item", 1).put("uri", clip))).toString())
+        // D (p3) links it too, through one of its versions only
+        File(projects, "versions/p3").mkdirs()
+        File(projects, "versions/p3/100.media.json").writeText(side(clip))
+        project("p3", side())
+
+        assertEquals("D still links it", emptyList<File>(), deleteLikeTheController("p2", media))
+        assertTrue(folder.isDirectory)
+        assertEquals("the last project linking it", listOf(folder), deleteLikeTheController("p3", media))
+        assertFalse(folder.exists())
+        assertTrue("an import being unpacked (no side file links it yet)", unpacking.isDirectory)
+        assertTrue("a folder whose project is there", other.isDirectory)
+        // the same with a side file that can't be read meanwhile: not known – kept
+        val f2 = File(media, "p7").apply { mkdirs(); File(this, "c.mp4").writeText("x") }
+        project("p8", side(Uri.fromFile(File(f2, "c.mp4")).toString()))
+        val stuck = File(projects, "p4.media.json").apply { writeText(side()) }
+        File(projects, "p4.fcproj").writeText("x")
+        val left = MediaRefs.foldersLeftTo("p8", projects, media, { Uri.fromFile(it).toString() }, { File(projects, "$it.fcproj").exists() })
+        assertEquals(listOf(f2), left)
+        projects.listFiles { f -> f.name.startsWith("p8.") }!!.forEach { it.delete() }
+        assertTrue("an inventory that isn't whole keeps it", MediaRefs.keepsFolder(projects, Uri.fromFile(f2).toString(), io = FaultyIo(unreadable = setOf(stuck))))
+    }
+
     /**
      * A deleted project's media folder (an imported package's files, its developed files) stays while another project
      * links a file in it – a copy, through its side file as written (where JSON writes `/` as `\/`), or through the
