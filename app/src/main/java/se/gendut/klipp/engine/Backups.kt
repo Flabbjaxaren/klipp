@@ -64,24 +64,69 @@ object Backups {
     fun forget(c: Context, id: String) { prefs(c).edit().remove("p:$id").apply() }
 
     /**
-     * The project's content as a fingerprint: the engine's project file and the side file without its "meta" (the
-     * name and the time of the last save change on every save, even without an edit).
+     * An imported LUT or font a project uses, as the fingerprint takes it: its kind ([ProjectResources.LUT] or
+     * [ProjectResources.FONT]), its name in the project and its content's SHA-256 (null: no file of that name here).
      */
-    fun fingerprint(project: File, side: JSONObject?): String {
+    data class Resource(val kind: String, val name: String, val sha256: String?)
+
+    /**
+     * The imported LUTs and fonts [project] (the engine's project file) and [side] use, each with the fingerprint of
+     * its file in [lutDir] or [fontDir] – what a backup packs ([ProjectResources.files]). A LUT or font is the
+     * project's look and a backup holds its bytes, but a project names it only: importing another file under the same
+     * name changes the look with neither project file changing. [packed] (kind to name → SHA-256) are the bytes a
+     * backup actually holds ([ProjectPackage.Written.resourceSha]); they stand for the file here.
+     */
+    fun resources(project: ByteArray, side: JSONObject?, lutDir: File, fontDir: File,
+                  packed: Map<Pair<String, String>, String> = emptyMap()): List<Resource> {
+        val refs = ProjectResources.referenced(project, side ?: JSONObject())
+        fun of(kind: String, name: String, f: File?) = Resource(kind, name, packed[kind to name] ?: f?.let { sha(it) })
+        return refs.luts.map { of(ProjectResources.LUT, it, ProjectResources.lutFile(lutDir, it)) } +
+            refs.fonts.map { of(ProjectResources.FONT, it, ProjectResources.fontFile(fontDir, it)) }
+    }
+
+    /**
+     * Files' fingerprints by path, file, size and time of change: the projects page asks for every project's status at
+     * once, and a LUT can be tens of megabytes. (A LUT imported again is written in place; a font is moved in as a new
+     * file.)
+     */
+    private val shas = object : LinkedHashMap<String, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 128
+    }
+
+    private fun sha(f: File): String? = runCatching {
+        val a = java.nio.file.Files.readAttributes(f.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java)
+        val key = "${f.absolutePath}|${a.fileKey()}|${a.size()}|${a.lastModifiedTime().to(java.util.concurrent.TimeUnit.NANOSECONDS)}"
+        synchronized(shas) { shas[key] }?.let { return@runCatching it }
+        ProjectResources.sha256(f).also { synchronized(shas) { shas[key] = it } }
+    }.getOrNull()
+
+    /**
+     * The project's content as a fingerprint: the engine's project file, the side file without its "meta" (the
+     * name and the time of the last save change on every save, even without an edit), and the content of each
+     * imported LUT and font it uses ([resources]; by kind and name, so the order they are found in doesn't matter).
+     */
+    fun fingerprint(project: File, side: JSONObject?, resources: List<Resource> = emptyList()): String {
         val md = MessageDigest.getInstance("SHA-256")
         if (project.exists()) project.inputStream().use { i -> val b = ByteArray(1 shl 16); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }
-        side?.let { s -> md.update(JSONObject(s.toString()).apply { remove("meta") }.toString().toByteArray(Charsets.UTF_8)) }
-        return md.digest().joinToString("") { "%02x".format(it) }.take(32)
+        return finish(md, side, resources)
     }
 
     /**
      * The same fingerprint of a project file's bytes as read for a backup ([ProjectPair.forCopy]) – what the backup
      * holds, not the files on disk again (a save between the two reads, or a half-saved project, made them differ).
      */
-    fun fingerprint(project: ByteArray, side: JSONObject?): String {
+    fun fingerprint(project: ByteArray, side: JSONObject?, resources: List<Resource> = emptyList()): String {
         val md = MessageDigest.getInstance("SHA-256")
         md.update(project)
+        return finish(md, side, resources)
+    }
+
+    private fun finish(md: MessageDigest, side: JSONObject?, resources: List<Resource>): String {
         side?.let { s -> md.update(JSONObject(s.toString()).apply { remove("meta") }.toString().toByteArray(Charsets.UTF_8)) }
+        // (nothing for a project without any: its fingerprint is what it was before LUTs and fonts were counted)
+        for (r in resources.sortedWith(compareBy({ it.kind }, { it.name }))) {
+            md.update("\u0000${r.kind}\u0000${r.name}\u0000${r.sha256 ?: "-"}".toByteArray(Charsets.UTF_8))
+        }
         return md.digest().joinToString("") { "%02x".format(it) }.take(32)
     }
 

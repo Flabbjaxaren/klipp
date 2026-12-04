@@ -36,9 +36,11 @@ object ProjectPackage {
 
     /**
      * What [write] packed: the media items with their files, those that couldn't be read, and the names of the
-     * LUTs and fonts that couldn't go in (no file, or too large for the package's limits).
+     * LUTs and fonts that couldn't go in (no file, or too large for the package's limits), and the SHA-256 of each
+     * LUT and font that went in (kind to name), as its bytes were written.
      */
-    data class Written(val packed: List<Long>, val unreadable: List<Long>, val missingResources: List<String> = emptyList())
+    data class Written(val packed: List<Long>, val unreadable: List<Long>, val missingResources: List<String> = emptyList(),
+                       val resourceSha: Map<Pair<String, String>, String> = emptyMap())
 
     /**
      * Writes the package to [out]. Media are stored without compression (video doesn't shrink, and it's faster);
@@ -75,6 +77,7 @@ object ProjectPackage {
         var entriesLeft = limits.maxEntries - media.size - 4
         val resItems = JSONArray()
         val missingRes = ArrayList<Resource>()
+        val resSha = LinkedHashMap<Pair<String, String>, String>()
         ZipOutputStream(out.buffered(1 shl 16)).use { z ->
             fun entry(name: String, bytes: ByteArray) {
                 z.putNextEntry(ZipEntry(name)); z.write(bytes); z.closeEntry()
@@ -105,8 +108,10 @@ object ProjectPackage {
                     z.closeEntry()
                 }
                 budget -= written; entriesLeft--
+                val sha = ProjectResources.hex(md.digest())
+                resSha[r.kind to r.name] = sha
                 resItems.put(JSONObject().put("kind", r.kind).put("name", r.name).put("file", path).put("size", written)
-                    .put("sha256", ProjectResources.hex(md.digest())))
+                    .put("sha256", sha))
             }
             z.setLevel(Deflater.NO_COMPRESSION)
             for (m in media) {
@@ -144,7 +149,7 @@ object ProjectPackage {
             })
             entry(MANIFEST, manifest.toString().toByteArray(Charsets.UTF_8))
         }
-        return Written(packed, unreadable, missingRes.map { it.name })
+        return Written(packed, unreadable, missingRes.map { it.name }, resSha)
     }
 
     /** A LUT or font unpacked from a package: its kind and name in the project, its file, its content's fingerprint. */

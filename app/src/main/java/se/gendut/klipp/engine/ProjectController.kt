@@ -2675,9 +2675,12 @@ class ProjectController(
         projectsRevision++
     }
 
-    /** The project's content as [Backups] fingerprints it. */
-    private fun fingerprintOf(id: String): String =
-        Backups.fingerprint(File(projectDir, "$id.fcproj"), runCatching { readSide(File(projectDir, "$id.media.json")).first }.getOrNull())
+    /** The project's content as [Backups] fingerprints it, with the imported LUTs and fonts it uses. */
+    private fun fingerprintOf(id: String): String {
+        val project = File(projectDir, "$id.fcproj").let { f -> if (f.exists()) runCatching { f.readBytes() }.getOrNull() ?: ByteArray(0) else ByteArray(0) }
+        val side = runCatching { readSide(File(projectDir, "$id.media.json")).first }.getOrNull()
+        return Backups.fingerprint(project, side, Backups.resources(project, side, File(context.filesDir, "luts"), File(context.filesDir, "fonts")))
+    }
 
     /** How project [id] stands with its backups (reads the project's files: call off the main thread). */
     fun backupStatus(id: String): Pair<Backups.Last?, Backups.Status> {
@@ -2700,9 +2703,6 @@ class ProjectController(
             val now = System.currentTimeMillis()
             val file = se.gendut.klipp.ProjectPackageName.of(name, now)
             val w = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                // what the backup holds (a project whose last whole pair is in .prev: that one – its status then
-                // reads "changed" until a save makes the files whole again)
-                val fp = Backups.fingerprint(c.project, c.side)
                 val d = try {
                     Backups.createIn(context, tree, file)
                 } catch (e: SecurityException) {
@@ -2714,6 +2714,10 @@ class ProjectController(
                 }
                 doc = d
                 val w = writePackage(id, c, withMedia = true, to = d, replacing = false)
+                // what the backup holds (a project whose last whole pair is in .prev: that one – its status then
+                // reads "changed" until a save makes the files whole again), with the LUTs and fonts as packed
+                val fp = Backups.fingerprint(c.project, c.side, Backups.resources(c.project, c.side,
+                    File(context.filesDir, "luts"), File(context.filesDir, "fonts"), packed = w.resourceSha))
                 Backups.record(context, id, Backups.Last(now, file, fp, complete = w.unreadable.isEmpty() && w.missingResources.isEmpty()))
                 w
             }
