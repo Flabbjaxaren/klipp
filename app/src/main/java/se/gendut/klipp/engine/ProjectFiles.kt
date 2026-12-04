@@ -367,16 +367,28 @@ object MediaRefs {
     internal fun readAll(root: java.io.File, depth: Int, take: (java.io.File) -> Boolean, io: PairIo = DiskPairIo): Pair<List<Pair<java.io.File, String>>, List<java.io.File>> {
         val texts = ArrayList<Pair<java.io.File, String>>()
         val unreadable = ArrayList<java.io.File>()
-        fun walk(d: java.io.File, depth: Int, isRoot: Boolean) {
-            val kids = try { io.list(d) } catch (e: Exception) { if (isRoot || d.exists()) unreadable += d; return }
+        eachText(root, depth, take, io) { f, text -> if (text != null) texts += f to text else unreadable += f; true }
+        return texts to unreadable
+    }
+
+    /**
+     * [readAll] one file at a time: [each] gets each file's text, or null for a file or folder that couldn't be read or
+     * listed (gone meanwhile is simply not there, as in [readAll]), and answers whether to go on. Only the text in hand is
+     * kept, so a caller looking for a few names can stop once it has them.
+     */
+    internal fun eachText(root: java.io.File, depth: Int, take: (java.io.File) -> Boolean, io: PairIo = DiskPairIo, each: (java.io.File, String?) -> Boolean) {
+        // false once [each] said stop
+        fun walk(d: java.io.File, depth: Int, isRoot: Boolean): Boolean {
+            val kids = try { io.list(d) } catch (e: Exception) { return if (isRoot || d.exists()) each(d, null) else true }
             for (f in kids) {
-                if (f.isDirectory) { if (depth > 1) walk(f, depth - 1, false); continue }
+                if (f.isDirectory) { if (depth > 1 && !walk(f, depth - 1, false)) return false; continue }
                 if (!take(f)) continue
-                try { texts += f to io.readText(f) } catch (e: Exception) { if (f.exists()) unreadable += f }
+                val text = try { io.readText(f) } catch (e: Exception) { if (f.exists() && !each(f, null)) return false; continue }
+                if (!each(f, text)) return false
             }
+            return true
         }
         walk(root, depth, true)
-        return texts to unreadable
     }
 }
 

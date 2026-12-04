@@ -237,32 +237,43 @@ object McrawStore {
      * develops that were stopped. [projects]: the projects' folder. A project file that couldn't be read, or a folder
      * that couldn't be listed, was skipped as if it mentioned nothing; now no develop is removed as unused then (the
      * stopped ones' leftovers still go).
+     *
+     * The project files are read only for the develops that could go (older than the while a new one is left), one at
+     * a time, and no further than until each of those is found named. Every project, side, backup and version file was
+     * read into memory first, on every project open, even when no develop was old enough to go.
      */
     fun clean(c: Context, projects: File) = clean(c, projects, DiskPairIo)
 
     @Synchronized internal fun clean(c: Context, projects: File, io: PairIo) {
         val files = dir(c).listFiles()?.filter { it.isFile } ?: return
         if (files.isEmpty()) return
-        // (side files kept under rescue names too, while their project is there – for recovery by hand)
-        val (read, unreadable) = MediaRefs.readAll(projects, Int.MAX_VALUE, {
-            it.name.endsWith(".json") || it.name.endsWith(".fcproj") || it.name.endsWith(".bak") ||
-                (it.name.contains(".rescued-") && MediaRefs.isLiveRescue(it))
-        }, io)
-        val texts = read.map { it.second }
-        val checked = unreadable.isEmpty()
-        if (!checked) se.gendut.klipp.CrashReport.note("mcraw: develops kept – ${unreadable.size} project file(s) couldn't be read")
         val o = runCatching { JSONObject(index(c).readText()) }.getOrDefault(JSONObject())
         var changed = false
+        fun drop(f: File) {
+            f.delete()
+            if (o.has(f.name)) { o.remove(f.name); changed = true }
+        }
+        // the develops that go unless a project names them
+        val left = HashMap<String, File>()
         for (f in files) {
             if (f.name == "index.json") continue
             val stale = f.name.endsWith(".part") && System.currentTimeMillis() - f.lastModified() > 60 * 60 * 1000L
             // (a placeholder or develop just made may not be in a saved project yet: it is left a while)
             val young = System.currentTimeMillis() - f.lastModified() < 30 * 60 * 1000L
-            val unused = checked && f.name.endsWith(".mp4") && !young && texts.none { it.contains(f.name) }
-            if (stale || unused) {
-                f.delete()
-                if (o.has(f.name)) { o.remove(f.name); changed = true }
+            if (stale) drop(f) else if (f.name.endsWith(".mp4") && !young) left[f.name] = f
+        }
+        if (left.isNotEmpty()) {
+            var checked = true
+            // (side files kept under rescue names too, while their project is there – for recovery by hand)
+            MediaRefs.eachText(projects, Int.MAX_VALUE, {
+                it.name.endsWith(".json") || it.name.endsWith(".fcproj") || it.name.endsWith(".bak") ||
+                    (it.name.contains(".rescued-") && MediaRefs.isLiveRescue(it))
+            }, io) { _, text ->
+                if (text == null) { checked = false; false }
+                else { left.keys.removeAll { text.contains(it) }; left.isNotEmpty() }
             }
+            if (checked) left.values.forEach(::drop)
+            else se.gendut.klipp.CrashReport.note("mcraw: develops kept – a project file couldn't be read")
         }
         if (changed) { runCatching { index(c).writeText(o.toString()) }; revision++ }
     }
