@@ -427,19 +427,39 @@ data class GradeNode(
         val neighbors get() = blur > 0f || pixel > 0f || denoise > 0f
     }
 
-    /**
-     * The uniform values – computed once per node (curve tables, LUT, OpenDRT baking) and reused: a node never
-     * changes (every edit is a new node). Declared in the body, so it is not part of equals/hashCode/copy.
-     */
-    private val paramsMemo by lazy(LazyThreadSafetyMode.PUBLICATION) { computeParams() }
+    /** Computed values and the [LutStore.generation] they were computed under. */
+    private class Memo(val stamp: Int, val p: Params)
 
-    fun params(): Params = paramsMemo
+    /**
+     * The uniform values – computed once per node (curve tables, LUT, OpenDRT baking) and reused: every edit is a new
+     * node. Declared in the body, so they are not part of equals/hashCode/copy. The node's own fields are not all they
+     * read, though: a LUT is read from [LutStore] by name, and importing another file under that name (or deleting it)
+     * changes what the name holds. So a node with a LUT keeps its values only as long as the store's generation is the
+     * one they were computed under – otherwise a clip nobody touched, or a node brought back by undo, went on showing
+     * and exporting the old table, and the render caches (keyed on the new contents) were filled with it. A node
+     * without a LUT reads nothing there and is never computed again.
+     */
+    @Volatile private var sdrMemo: Memo? = null
 
     /** The same values for an HLG export: OpenDRT baked with its Rec.2100 HLG encoding (see [ClipGrade.hlgReady]). */
-    private val hlgMemo by lazy(LazyThreadSafetyMode.PUBLICATION) { computeParams(hlg = true) }
+    @Volatile private var hlgMemo: Memo? = null
+
+    private fun memo(hlg: Boolean): Params {
+        // the stamp is read before computing: values computed while a LUT was imported keep the older stamp and are
+        // computed again on the next call, never kept as if they had the new table
+        val stamp = if (hasLut) LutStore.generation else 0
+        (if (hlg) hlgMemo else sdrMemo)?.let { if (it.stamp == stamp) return it.p }
+        // two threads at once may both compute (as the lazy values did before): either result is right
+        val p = computeParams(hlg)
+        val m = Memo(stamp, p)
+        if (hlg) hlgMemo = m else sdrMemo = m
+        return p
+    }
+
+    fun params(): Params = memo(false)
 
     /** [params], or with [hlg] (and OpenDRT in the node) the values for an HLG export. */
-    fun params(hlg: Boolean): Params = if (hlg && drt != null) hlgMemo else paramsMemo
+    fun params(hlg: Boolean): Params = memo(hlg && drt != null)
 
     private fun computeParams(hlg: Boolean = false): Params {
         val l = lift.rgb(); val g = gamma.rgb(); val gn = gain.rgb(); val o = offset.rgb()

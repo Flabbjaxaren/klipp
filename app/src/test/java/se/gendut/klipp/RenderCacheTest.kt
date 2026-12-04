@@ -69,6 +69,8 @@ class RenderCacheTest {
         // where B (with the LUT) is seen, the keys change; the part with only A stays
         assertEquals(before[0].hash, after[0].hash)
         assertNotEquals(before[2].hash, after[2].hash)
+        // and the chunk made under the new key is rendered with the new table (the same node object as before)
+        assertEquals(0.8f, g.nodes[0].params().lut!!.data[0], 1e-6f)
     }
 
     @Test fun readyChunksReplaceAllLayersThere() {

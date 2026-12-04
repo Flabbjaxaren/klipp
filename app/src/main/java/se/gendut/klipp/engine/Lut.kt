@@ -455,9 +455,10 @@ object LutStore {
         private set
 
     private fun changed() {
-        generation++
+        // the bakes go before the generation rises: what reads the new generation never finds a bake of the old table
         OpenDrt.clearCache()
         Spektra.clearCache()
+        generation++
         // the name list is UI state: changed on the main thread
         android.os.Handler(android.os.Looper.getMainLooper()).post { refreshNames() }
     }
@@ -576,10 +577,11 @@ object LutStore {
         java.io.File(dir, "$name.cube").writeText(text)
         cache[name] = lut
         missing.remove(name)
-        generation++
         // a LUT with the same name may have been baked together with OpenDRT – those are re-baked with the new one
+        // (emptied before the generation rises, as in [changed])
         OpenDrt.clearCache()
         Spektra.clearCache()
+        generation++
         // the name list is UI state: changed on the main thread
         android.os.Handler(android.os.Looper.getMainLooper()).post { refreshNames() }
         return name

@@ -105,7 +105,8 @@ object RenderCache {
         val longer: List<Pair<String, Double>> = emptyList(),
     )
 
-    private const val VERSION = 24
+    // 25: files written while a node kept the values of a LUT imported again under its name hold the old table under the new key
+    private const val VERSION = 25
     /** Chunks shorter than this merge with the neighbor (a frame on its own would just mean more clip switches). */
     private const val MIN_CHUNK = 0.25
     /** The longest piece a stretch of the timeline is rendered in (s), see [chunks]. */

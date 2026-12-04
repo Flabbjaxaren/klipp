@@ -50,7 +50,8 @@ object NodeCache {
     /** What a cache file should contain. */
     class Req(val clip: Long, val uri: Uri, val start: Double, val end: Double, val point: Int, val nodes: List<GradeNode>, val key: String, val headroom: Boolean = false)
 
-    private const val VERSION = 9
+    // 10: files written while a node kept the values of a LUT imported again under its name hold the old table under the new key
+    private const val VERSION = 10
     private const val HANDLE = 2.0
 
     private val ready = java.util.concurrent.ConcurrentHashMap<String, Entry>()
