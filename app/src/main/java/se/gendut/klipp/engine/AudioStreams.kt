@@ -20,6 +20,8 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import se.gendut.klipp.R
+import se.gendut.klipp.Str
 
 /**
  * A file's audio streams (Android's extractor: each audio track's channel count, in file order – the engine's
@@ -89,19 +91,78 @@ object AudioStreams {
     /** Makes the missing stand-ins in the background (playback). */
     fun ensure(context: Context, s: Snapshot, uriOf: (Long) -> Uri?) {
         val c = context.applicationContext
-        for ((u, k) in wanted(s, uriOf)) {
-            val key = key(u, k)
-            if (ready.containsKey(key) || failed.containsKey(key) || !pending.add(key)) continue
-            worker.execute { make(c, u, k) }
-        }
+        for ((u, k) in wanted(s, uriOf)) start(c, u, k)
     }
 
-    /** The export: every stand-in it needs, made now (one that can't be made plays silent – said in the trace). */
-    suspend fun await(context: Context, s: Snapshot, uriOf: (Long) -> Uri?) = withContext(Dispatchers.IO) {
-        val want = wanted(s, uriOf)
-        if (want.isEmpty()) return@withContext
+    /** Makes stream [k]'s stand-in in the background, unless it is ready, failed or already being made. */
+    private fun start(c: Context, u: Uri, k: Int) {
+        val key = key(u, k)
+        if (ready.containsKey(key) || failed.containsKey(key) || !pending.add(key)) return
+        worker.execute { make(c, u, k) }
+    }
+
+    /** A stream ≥ 1 the export plays from its stand-in: the file, the stream and the media's name (for the message). */
+    internal data class Need(val uri: Uri, val stream: Int, val name: String)
+
+    /**
+     * The stand-ins the export actually plays: none without sound ([audio] off, [master] silent), and not for disabled
+     * clips, clips on tracks that aren't played (muted, another track soloed, silent – as [CompositionBuilder.trackPlays]),
+     * reversed clips (they play their stream's reversed file) or clips whose rendered effects are ready (they play the
+     * rendered file). Clips with rendered effects still to be made need theirs: the render is made from it.
+     */
+    internal fun needed(s: Snapshot, uriOf: (Long) -> Uri?, master: Float = 1f, audio: Boolean = true): List<Need> {
+        if (!audio) return emptyList()
+        val q = s.sequence ?: return emptyList()
+        val anySolo = q.audio.any { it.solo }
+        val out = ArrayList<Need>()
+        for (t in q.audio) {
+            if (!CompositionBuilder.trackPlays(t, anySolo, master)) continue
+            for (c in t.clips) {
+                if (!c.enabled || c.reverse || c.audioStream <= 0 || c.item < 0) continue
+                if (AudioRenders.rewrite(c, t) !== c) continue
+                val u = uriOf(c.item)?.takeIf { ProRes.audioSlots(it) == null } ?: continue
+                val name = s.media.firstOrNull { it.id == c.item }?.name?.takeIf { it.isNotEmpty() } ?: u.lastPathSegment ?: u.toString()
+                out += Need(u, c.audioStream, name)
+            }
+        }
+        return out.distinctBy { key(it.uri, it.stream) }
+    }
+
+    /** Stand-ins the export needs that couldn't be made: (the media's name, the stream, why). */
+    class MissingStreamsException(val missing: List<Triple<String, Int, String>>) : IllegalStateException(
+        Str.t(R.string.audio_streams_missing, missing.joinToString("; ") { (name, k, why) -> Str.t(R.string.audio_stream_missing_item, k + 1, name, why) })
+    )
+
+    /**
+     * The export: every stand-in it plays ([needed]), made now. One that can't be made fails the export with the file
+     * and stream named ([MissingStreamsException]) – it used to play silent, and the export reported success. A failure
+     * from before (the preview's attempt, an earlier export) is tried once more: the space may have been freed since.
+     */
+    suspend fun await(context: Context, s: Snapshot, uriOf: (Long) -> Uri?, master: Float = 1f, audio: Boolean = true) = withContext(Dispatchers.IO) {
+        if (wanted(s, uriOf).isEmpty()) return@withContext
+        val need = needed(s, uriOf, master, audio)
+        // the others are made in the background for the preview, as before; the export doesn't wait for them
+        if (need.isEmpty()) { ensure(context, s, uriOf); return@withContext }
+        // a key this export has made (or seen made) an attempt of its own at: its failure is the answer. One still being
+        // made (the preview's) is waited for, and if that fails it is tried once more here
+        val tried = HashSet<String>()
+        while (true) {
+            var waiting = false
+            for (n in need) {
+                val key = key(n.uri, n.stream)
+                if (ready.containsKey(key)) continue
+                if (pending.contains(key)) { waiting = true; continue }
+                if (failed.containsKey(key)) { if (key in tried) continue; failed.remove(key) }
+                tried += key
+                waiting = true
+                start(context.applicationContext, n.uri, n.stream)
+            }
+            if (!waiting) break
+            delay(200)
+        }
         ensure(context, s, uriOf)
-        while (want.any { (u, k) -> key(u, k).let { !ready.containsKey(it) && !failed.containsKey(it) } }) delay(200)
+        val missing = need.mapNotNull { n -> val key = key(n.uri, n.stream); failed[key]?.takeIf { !ready.containsKey(key) }?.let { Triple(n.name, n.stream, it) } }
+        if (missing.isNotEmpty()) throw MissingStreamsException(missing)
     }
 
     private fun make(c: Context, uri: Uri, stream: Int) {
@@ -111,7 +172,7 @@ object AudioStreams {
             val out = fileFor(c, uri, stream)
             if (!out.isFile || out.length() <= 44) {
                 val tmp = File(out.path + ".tmp")
-                try { decodeToWav(c, uri, stream, tmp) } catch (e: Throwable) { tmp.delete(); throw e }
+                try { decodeForTest?.invoke(c, uri, stream, tmp) ?: decodeToWav(c, uri, stream, tmp) } catch (e: Throwable) { tmp.delete(); throw e }
                 if (!tmp.renameTo(out)) error("the stand-in couldn't be saved")
             }
             ready[key] = out
@@ -209,10 +270,13 @@ object AudioStreams {
         }
     }
 
+    /** Tests: replaces the decode of a stream into its stand-in (a decoder or disk that fails, then works). */
+    @Volatile internal var decodeForTest: ((Context, Uri, Int, File) -> Unit)? = null
+
     internal fun putForTest(uri: Uri, channelCounts: List<Int>, standIns: Map<Int, File> = emptyMap()) {
         counts[uri.toString()] = channelCounts
         for ((k, f) in standIns) ready[key(uri, k)] = f
     }
 
-    internal fun clearForTest() { counts.clear(); ready.clear(); failed.clear(); pending.clear() }
+    internal fun clearForTest() { counts.clear(); ready.clear(); failed.clear(); pending.clear(); decodeForTest = null }
 }

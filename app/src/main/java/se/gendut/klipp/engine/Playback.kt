@@ -111,6 +111,18 @@ object CompositionBuilder {
     fun dbToGain(db: Double): Float = Math.pow(10.0, db / 20.0).toFloat()
 
     /**
+     * Whether audio track [t] is played at all: not when muted or another track is soloed ([anySolo]), nor when it is
+     * silent – its volume (without automation that can raise it) or the master. The export's stand-ins follow the same
+     * rule ([AudioStreams.needed]).
+     */
+    fun trackPlays(t: TrackSnap, anySolo: Boolean, master: Float): Boolean {
+        if (t.muted || (anySolo && !t.solo)) return false
+        // a silent track (without automation that can raise it) need not be played
+        if (!t.hasAutomation && dbToGain(t.volumeDb) * master < 0.0005f) return false
+        return master >= 0.0005f
+    }
+
+    /**
      * Mono sound out as stereo (the one channel at full level on both sides, as in the engine's mixer); other channel
      * counts pass unchanged. Last on every audio item: Media3's mix takes the format of the input it meets first, so a
      * mono clip first would otherwise make the whole mix – preview and export – mono.
@@ -692,10 +704,7 @@ object CompositionBuilder {
         val audio = if (output?.audio == false || range != null) emptyList() else q.audio
         val anySolo = audio.any { it.solo }
         for ((ti, t) in audio.withIndex()) {
-            if (t.muted || (anySolo && !t.solo)) continue
-            // a silent track (without automation that can raise it) need not be played
-            if (!t.hasAutomation && dbToGain(t.volumeDb) * master < 0.0005f) continue
-            if (master < 0.0005f) continue
+            if (!trackPlays(t, anySolo, master)) continue
             val ap = AudioPlanner.plan(t, md)
             val m = if (meters) ti else -1
             audioSequence(ap.base, total, uriOf, mdAudio, t, master, m, fx, liveLevel)?.let { seqs += it }
@@ -1661,8 +1670,9 @@ object Exporter {
         runCatching { FrameHolds.await(context, FrameHolds.holdsOf(s, uriOf)) }.onFailure { return Result.failure(it) }
         // the reversed clips' files likewise (otherwise they played forwards in the file)
         runCatching { Reversals.await(context, s, uriOf) }.onFailure { return Result.failure(it) }
-        // audio clips of a file's second, third … stream: their stand-ins (otherwise they played the first stream)
-        runCatching { AudioStreams.await(context, s, uriOf) }
+        // audio clips of a file's second, third … stream: their stand-ins (otherwise they played the first stream; one
+        // that can't be made fails the export with the stream named, instead of a file with that sound missing)
+        runCatching { AudioStreams.await(context, s, uriOf, master, settings.audio) }.onFailure { return Result.failure(it) }
         // the rendered sound effects likewise (one that can't be made plays live)
         runCatching { AudioRenders.await(context, s, uriOf) }
         // the clips' first frame times in the originals (their in points on their own frames, see FrameSnap)

@@ -16,6 +16,10 @@
     <string name="reversals_preparing">Preparing reverse…</string>
     <string name="reversals_failed">Reverse failed: %1$s</string>
 
+    <!-- AudioStreams.kt -->
+    <string name="audio_streams_missing">The export needs sound that couldn\'t be prepared – %1$s. Free up space or check the file, then export again.</string>
+    <string name="audio_stream_missing_item">audio stream %1$d of %2$s (%3$s)</string>
+
     <!-- Playback.kt -->
     <string name="playback_error">Playback: %1$s</string>
     <string name="playback_no_message">no message</string>

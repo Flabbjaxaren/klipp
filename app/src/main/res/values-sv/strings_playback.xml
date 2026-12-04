@@ -16,6 +16,10 @@
     <string name="reversals_preparing">Baklänges förbereds …</string>
     <string name="reversals_failed">Baklänges gick inte: %1$s</string>
 
+    <!-- AudioStreams.kt -->
+    <string name="audio_streams_missing">Exporten behöver ljud som inte gick att förbereda – %1$s. Frigör utrymme eller kontrollera filen och exportera igen.</string>
+    <string name="audio_stream_missing_item">ljudström %1$d i %2$s (%3$s)</string>
+
     <!-- Playback.kt -->
     <string name="playback_error">Uppspelning: %1$s</string>
     <string name="playback_no_message">inget meddelande</string>
