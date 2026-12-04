@@ -19,6 +19,16 @@
     <!-- AudioStreams.kt -->
     <string name="audio_streams_missing">Exporten behöver ljud som inte gick att förbereda – %1$s. Frigör utrymme eller kontrollera filen och exportera igen.</string>
     <string name="audio_stream_missing_item">ljudström %1$d i %2$s (%3$s)</string>
+    <string name="audio_timing_preparing">Ljudet i ”%1$s” börjar sent eller har luckor – det förbereds så att det hamnar rätt i tid. Till dess är klippet tyst.</string>
+    <string name="audio_timing_failed">Tiderna i ljudet i ”%1$s” kunde inte kontrolleras (%2$s) – klippet spelas utan ljud.</string>
+    <string name="audio_timing_item">ljudet i %1$s, lagt rätt i tid (%2$s)</string>
+    <string name="audio_timing_unreadable">filens ljud går inte att läsa</string>
+    <string name="audio_standin_too_long">ljudet är för långt för att läggas rätt i tid (högst %1$s timmar)</string>
+    <string name="audio_standin_no_space">för lite ledigt utrymme: %1$d MB behövs, %2$d MB ledigt</string>
+    <string name="audio_timing_unchecked_item">ljudet i %1$s, vars tider inte gick att kontrollera (%2$s)</string>
+    <string name="audio_timing_prep_failed">Ljudet i ”%1$s” kunde inte läggas rätt i tid (%2$s) – klippet spelas utan ljud.</string>
+    <string name="audio_standin_full">lagringen blev full</string>
+    <string name="audio_standin_gone">det förberedda ljudet togs bort under exporten</string>
 
     <!-- Playback.kt -->
     <string name="playback_error">Uppspelning: %1$s</string>

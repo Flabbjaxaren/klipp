@@ -1588,7 +1588,7 @@ internal fun TimecodeDialog(now: Float, onDismiss: () -> Unit, onGo: (Float) -> 
 /**
  * Pre-render chip at the timeline: "Render" when there are heavy parts that aren't rendered (then everything plays from
  * finished files, without lag); during rendering, the progress – tap to cancel. It also says what is being prepared in
- * the background – proxies, node caches, freeze frames as video – and that a render waits for a proxy: after an import
+ * the background – proxies, node caches, freeze frames as video, sound put in time – and that a render waits for a proxy: after an import
  * of camera files that takes minutes, and the picture plays heavier until it is done.
  */
 @Composable
@@ -1601,7 +1601,7 @@ internal fun RenderChip(modifier: Modifier, selection: ClosedFloatingPointRange<
     val selTodo = selection != null && rc.states.any { it.heavy && !it.ready && it.a < selection.endInclusive - 1e-6 && it.b > selection.start + 1e-6 }
     // background preparation: each file's progress (−1 = queued) averaged
     val prep = se.gendut.klipp.engine.Proxies.progress.values.toList() + se.gendut.klipp.engine.NodeCache.progress.values.toList() +
-        se.gendut.klipp.engine.ProRes.progress.values.toList() +
+        se.gendut.klipp.engine.ProRes.progress.values.toList() + se.gendut.klipp.engine.AudioStreams.progress.values.toList() +
         List(se.gendut.klipp.engine.HoldVideos.busy) { -1 }
     val prepPct = if (prep.isEmpty()) 0 else prep.sumOf { it.coerceAtLeast(0) } / prep.size
     val preparing = prep.isNotEmpty()

@@ -87,4 +87,24 @@ object AudioChannels {
         val file = AudioStreams.standIn(layout, stream) ?: return null
         return Pick(file, if (n <= 2 && (sourceChannels.isEmpty() || sourceChannels == (0 until n).toList())) emptyList() else picks(0, n, sourceChannels))
     }
+
+    /**
+     * What a piece plays in the player (preview and export): as [resolve], except that a file's first stream whose timing
+     * is off ([AudioStreams.timing]: it starts late or has a gap – Media3 would play it by its sample count, early)
+     * plays from its stand-in, which has every block at its own time; while that is being made, or when the file
+     * couldn't be checked, nothing (null) – never the file's sound known to be off. A file still being checked plays
+     * as it is (the export always waits for the check, [AudioStreams.await]). Only the file itself is put in time:
+     * a reversed or rendered file ([play] ≠ [layout]), a stand-in and a ProRes intermediate are already made by the
+     * stream's times and play as they are – nothing is shifted twice.
+     */
+    fun played(play: Uri, layout: Uri, stream: Int, sourceChannels: List<Int>): Pick? {
+        val pick = resolve(play, layout, stream, sourceChannels) ?: return null
+        if (stream != 0 || play != layout || pick.uri != play || ProRes.audioSlots(layout) != null) return pick
+        return when (AudioStreams.timing(layout)) {
+            null, AudioStreams.Timing.REGULAR -> pick
+            // (the stand-in holds the first stream with all its channels: the same picks)
+            AudioStreams.Timing.IRREGULAR -> AudioStreams.standIn(layout, 0)?.let { Pick(it, pick.picks) }
+            AudioStreams.Timing.FAILED -> null
+        }
+    }
 }

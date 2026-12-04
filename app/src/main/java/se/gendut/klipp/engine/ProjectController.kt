@@ -60,6 +60,7 @@ class ProjectController(
             android.system.Os.setenv("HOME", context.filesDir.absolutePath, true)
         }
         Reversals.onMessage = onMessage
+        AudioStreams.onMessage = onMessage
         // ProRes sources are converted in the background (ProRes): a finished one swaps in as the clip's file
         ProRes.onMessage = onMessage
         ProRes.onChange = { scope.launch { refresh(force = true) } }
@@ -1915,7 +1916,11 @@ class ProjectController(
                     val a = MediaProbe.cached(u) == null
                     val info = MediaProbe.probe(context, u)
                     // its audio streams (a clip of the second, third … plays from a stand-in, see AudioChannels)
-                    if (m.hasAudio && ProRes.audioSlots(u) == null) AudioStreams.probe(context, u)
+                    if (m.hasAudio && ProRes.audioSlots(u) == null) {
+                        AudioStreams.probe(context, u)
+                        // and whether its first stream plays in time by its sample count (in the background; kept)
+                        AudioStreams.check(context, u, name = m.name)
+                    }
                     Proxies.videoUri(u).takeIf { it != u }?.let { MediaProbe.probe(context, it) }
                     if (a && info != null) {
                         any = true

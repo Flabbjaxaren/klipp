@@ -147,7 +147,7 @@ class AudioStreamsAwaitTest {
         assertTrue(r.exceptionOrNull()?.toString(), r.isSuccess)
         assertEquals("the stand-in made with the one-frame tolerance was played again", 1, calls.get())
         val standIn = AudioStreams.standIn(cam, 1)!!.lastPathSegment!!
-        assertTrue(standIn, standIn.startsWith("v3-"))
+        assertTrue(standIn, standIn.startsWith("v${AudioStreams.VERSION}-"))
         assertTrue("the old version's stand-in is still there", !old.exists())
     }
 

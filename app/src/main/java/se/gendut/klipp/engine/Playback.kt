@@ -145,7 +145,7 @@ object CompositionBuilder {
      */
     private fun audioSequence(
         pieces: List<AudioPiece>, total: Double, uriOf: (Long) -> Uri?, mediaDur: (Long) -> Double?,
-        track: TrackSnap, master: Float, meter: Int, fx: FxRegistry?, liveLevel: ((Long) -> Float)?,
+        track: TrackSnap, master: Float, meter: Int, fx: FxRegistry?, liveLevel: ((Long) -> Float)?, strict: Boolean = false,
     ): EditedMediaItemSequence? {
         val b = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
         var t = 0.0
@@ -153,8 +153,16 @@ object CompositionBuilder {
         val trackGain = dbToGain(track.volumeDb) * master
         for (p in pieces.sortedBy { it.start }) {
             val file = uriOf(p.item) ?: continue
-            // the clip's stream and channels: another file (a stream's stand-in) and/or a channel picker; none = as today
-            val pick = AudioChannels.resolve(file, uriOf(p.layoutItem) ?: file, p.stream, p.channels) ?: continue
+            // the clip's stream and channels: another file (a stream's stand-in, or the first stream's when its timing is
+            // off) and/or a channel picker; none = as today
+            val layout = uriOf(p.layoutItem) ?: file
+            val pick = AudioChannels.played(file, layout, p.stream, p.channels) ?: run {
+                // [strict] (the export): a clip whose prepared sound is gone since the export waited for it (the system
+                // cleared the cache between attempts) fails the export – it must not be left out quietly
+                val prepared = (p.stream > 0 && ProRes.audioSlots(layout) == null) || AudioChannels.resolve(file, layout, p.stream, p.channels) != null
+                if (strict && prepared) throw AudioStreams.MissingStreamsException(listOf(Triple(AudioStreams.nameOf(layout), p.stream, Str.t(R.string.audio_standin_gone))))
+                null
+            } ?: continue
             val uri = pick.uri
             val select = if (pick.picks.isEmpty()) emptyList() else listOf(AudioChannels.processor(pick.picks))
             if (p.start > t + 0.001) b.addGap(us(p.start - t))
@@ -738,9 +746,9 @@ object CompositionBuilder {
             if (!trackPlays(t, anySolo, master)) continue
             val ap = AudioPlanner.plan(t, md)
             val m = if (meters) ti else -1
-            audioSequence(ap.base, total, uriOf, mdAudio, t, master, m, fx, liveLevel)?.let { seqs += it }
+            audioSequence(ap.base, total, uriOf, mdAudio, t, master, m, fx, liveLevel, strict = output != null)?.let { seqs += it }
             // the cross dissolves' overlapping pieces play in a separate sequence and are mixed in
-            if (ap.over.isNotEmpty()) audioSequence(ap.over, total, uriOf, mdAudio, t, master, m, fx, liveLevel)?.let { seqs += it }
+            if (ap.over.isNotEmpty()) audioSequence(ap.over, total, uriOf, mdAudio, t, master, m, fx, liveLevel, strict = output != null)?.let { seqs += it }
         }
         if (seqs.isEmpty()) return null
         val b = Composition.Builder(seqs)

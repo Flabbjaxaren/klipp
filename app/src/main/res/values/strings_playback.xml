@@ -19,6 +19,16 @@
     <!-- AudioStreams.kt -->
     <string name="audio_streams_missing">The export needs sound that couldn\'t be prepared – %1$s. Free up space or check the file, then export again.</string>
     <string name="audio_stream_missing_item">audio stream %1$d of %2$s (%3$s)</string>
+    <string name="audio_timing_preparing">The sound in “%1$s” starts late or has gaps – it is being prepared so it plays in time. Until then the clip is silent.</string>
+    <string name="audio_timing_failed">The timing of the sound in “%1$s” couldn\'t be checked (%2$s) – the clip plays without sound.</string>
+    <string name="audio_timing_item">the sound of %1$s, put in time (%2$s)</string>
+    <string name="audio_timing_unreadable">the file\'s sound can\'t be read</string>
+    <string name="audio_standin_too_long">the sound is too long to be put in time (at most %1$s hours of it)</string>
+    <string name="audio_standin_no_space">not enough free space: %1$d MB needed, %2$d MB free</string>
+    <string name="audio_timing_unchecked_item">the sound of %1$s, whose times couldn\'t be checked (%2$s)</string>
+    <string name="audio_timing_prep_failed">The sound in “%1$s” couldn\'t be put in time (%2$s) – the clip plays without sound.</string>
+    <string name="audio_standin_full">the storage ran full</string>
+    <string name="audio_standin_gone">its prepared sound was removed while exporting</string>
 
     <!-- Playback.kt -->
     <string name="playback_error">Playback: %1$s</string>

@@ -155,19 +155,26 @@ class AudioChannelsTest {
         // not probed yet: stream 0 as today, stream 1 waits
         assertEquals(Pick(f, emptyList()), AudioChannels.resolve(f, f, 0, emptyList()))
         assertNull(AudioChannels.resolve(f, f, 1, emptyList()))
-        val wav = File("/cache/streams/s1.wav")
-        AudioStreams.putForTest(f, listOf(2, 1, 4), mapOf(1 to wav, 2 to File("/cache/streams/s2.wav")))
+        // (real files: a stand-in that is gone – the system cleared the cache – is made again, not played)
+        val tmp = java.nio.file.Files.createTempDirectory("streams").toFile()
+        val wav = File(tmp, "s1.wav").apply { writeBytes(ByteArray(100)) }
+        val wav2 = File(tmp, "s2.wav").apply { writeBytes(ByteArray(100)) }
+        AudioStreams.putForTest(f, listOf(2, 1, 4), mapOf(1 to wav, 2 to wav2))
         // stream 0 (stereo, all of it): today's path, nothing picked
         assertEquals(Pick(f, emptyList()), AudioChannels.resolve(f, f, 0, emptyList()))
         // stream 1 (mono): its stand-in as it is
         assertEquals(Pick(Uri.fromFile(wav), emptyList()), AudioChannels.resolve(f, f, 1, emptyList()))
         // stream 2 (four channels) split per channel: its stand-in, channel k
-        assertEquals(Pick(Uri.fromFile(File("/cache/streams/s2.wav")), listOf(3)), AudioChannels.resolve(f, f, 2, listOf(3)))
+        assertEquals(Pick(Uri.fromFile(wav2), listOf(3)), AudioChannels.resolve(f, f, 2, listOf(3)))
+        // a stand-in removed from the cache: not played (null – it is being made again)
+        wav2.delete()
+        assertNull(AudioChannels.resolve(f, f, 2, listOf(3)))
         // a multichannel first stream: the channel matrix on the file itself
         val g = Uri.parse("content://media/external/video/media/9")
         AudioStreams.putForTest(g, listOf(6))
         assertEquals(Pick(g, listOf(0, 1)), AudioChannels.resolve(g, g, 0, emptyList()))
         assertEquals(Pick(g, listOf(4)), AudioChannels.resolve(g, g, 0, listOf(4)))
+        tmp.deleteRecursively()
     }
 
     @Test fun aPlainStereoFileIsBuiltExactlyAsBefore() {
