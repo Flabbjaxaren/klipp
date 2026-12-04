@@ -2780,8 +2780,8 @@ class ProjectController(
                 val taken = listProjects().map { it.name }.toSet()
                 meta.put("name", if (n0 in taken) Str.t(R.string.projectcontroller_imported_name, n0) else n0)
                 side.put("meta", meta.put("modified", System.currentTimeMillis()))
-                File(projectDir, "$nid.fcproj").writeBytes(project)
-                writeAtomic(File(projectDir, "$nid.media.json"), side.toString())
+                // (the side file stamped for the project file as written – renamed fonts change its bytes)
+                ProjectPair.writeImported(File(projectDir, "$nid.fcproj"), File(projectDir, "$nid.media.json"), project, side, { f, t -> writeAtomic(f, t) })
                 u.thumb?.let { runCatching { thumbFile(nid).writeBytes(it) } }
                 // (only now the stores read them: an import that fails before leaves them as they were)
                 LutStore.installed(inst.luts.values)

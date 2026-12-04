@@ -442,4 +442,43 @@ class ProjectFilesTest {
         mf.delete()
         assertEquals(Prepared.KEPT, ProjectPair.beforeSave(pf, mf, FailingIo(writeFails = true)))
     }
+
+    /**
+     * F75: a package imported with a font renamed (a different font of the same name was here) – the side file is
+     * stamped for the project file as written, so the first save keeps the imported pair, and a save stopped between
+     * the two files opens as that pair again.
+     */
+    @Test fun anImportWithRenamedFontsKeepsItsPairForTheNextSave() {
+        setUpFiles()
+        val timeline = JSONObject().put("project", JSONObject().put("items", org.json.JSONArray().put(JSONObject().put("font", "Acme")))).toString()
+        save(timeline, "links A")
+        // the package's files: one generation, the side file stamped for the packed project file
+        val c = ProjectPair.forCopy(pf, JSONObject(mf.readText()))
+        assertEquals(Settled.PAIRED, c.how)
+        val renamed = se.gendut.klipp.engine.ProjectResources.renameFonts(c.project, mapOf("Acme" to "Acme 2"))
+        assertFalse("the import changes the project file's bytes", renamed.contentEquals(c.project))
+        val dir = tmp.newFolder()
+        val ipf = File(dir, "p2.fcproj")
+        val imf = File(dir, "p2.media.json")
+        ProjectPair.writeImported(ipf, imf, renamed, JSONObject(c.side.toString()), { f, t -> DiskPairIo.writeText(f, t) })
+        assertTrue(ipf.readBytes().contentEquals(renamed))
+        assertEquals("the imported pair is a whole pair", Settled.PAIRED, ProjectPair.settle(ipf, JSONObject(imf.readText()), 1))
+        // the next save stops between the two files: the imported pair is kept and opens again
+        assertEquals(Prepared.KEPT, ProjectPair.beforeSave(ipf, imf))
+        ipf.writeText("timeline B")
+        assertEquals(Settled.PREVIOUS, ProjectPair.settle(ipf, JSONObject(imf.readText()), 2))
+        assertTrue("the imported timeline is back", ipf.readBytes().contentEquals(renamed))
+        assertEquals("links A", JSONObject(imf.readText()).getString("media"))
+        assertFalse(File(dir, "p2.fcproj.tmp").exists())
+    }
+
+    /** F75: a package from before the stamp is stamped on import for the project file written. */
+    @Test fun anUnstampedPackageIsStampedOnImport() {
+        val dir = tmp.newFolder()
+        val ipf = File(dir, "p3.fcproj")
+        val imf = File(dir, "p3.media.json")
+        ProjectPair.writeImported(ipf, imf, "old timeline".toByteArray(), JSONObject().put("media", "old"), { f, t -> DiskPairIo.writeText(f, t) })
+        assertEquals(Settled.PAIRED, ProjectPair.settle(ipf, JSONObject(imf.readText()), 1))
+        assertEquals("old", JSONObject(imf.readText()).getString("media"))
+    }
 }

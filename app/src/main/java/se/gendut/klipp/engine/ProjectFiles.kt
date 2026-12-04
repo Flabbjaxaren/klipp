@@ -226,6 +226,27 @@ internal object ProjectPair {
         return side.put(KEY, org.json.JSONObject().put("fcproj", h))
     }
 
+    /**
+     * An imported project's two files: [project] as [pf] (through a temporary file synced to storage and an atomic
+     * move), then the side file [side] – stamped for the project file as written – through [writeSide]. A package's side
+     * file carries the stamp of the project file it was packed with, but the import may change that file (fonts renamed
+     * beside a different font of the same name): the side file then named bytes that were nowhere, the project opened as
+     * a file from elsewhere, and its first save had no whole pair to keep – stopped between the two files, it opened the
+     * new timeline with the older side file. Packages from before the stamp get one here too: the files written are
+     * the pair. Throws on any failure (the import removes what it made).
+     */
+    fun writeImported(pf: java.io.File, mf: java.io.File, project: ByteArray, side: org.json.JSONObject,
+                      writeSide: (java.io.File, String) -> Unit, io: PairIo = DiskPairIo) {
+        val tmp = java.io.File(pf.path + ".tmp")
+        try {
+            java.io.FileOutputStream(tmp).use { o -> o.write(project); o.fd.sync() }
+            java.nio.file.Files.move(tmp.toPath(), pf.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            tmp.delete()
+        }
+        writeSide(mf, stamp(side, pf, io).toString())
+    }
+
 
     enum class Settled {
         /** The project file is the side file's. */
