@@ -490,7 +490,7 @@ fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: I
     val scope = rememberCoroutineScope()
     val look = TitleLook.parse(p.titleLook)
     fun live(l: TitleLook) = state.setLive((state.live?.takeIf { it.id == p.id } ?: p).copy(titleLook = l.encode()))
-    fun commit(l: TitleLook) { backend.setTitle(p.id, look = l.encode()); scope.launch { state.endLive() } }
+    fun commit(l: TitleLook) { backend.setTitle(p.id, look = l.encode()); state.endLiveSoon() }
     var lines by remember(p.id) { mutableStateOf((p.title ?: "").split('\n')) }
     // text that has been typed but not yet sent to the engine
     val pending = remember(p.id) { mutableStateOf<String?>(null) }
@@ -506,7 +506,7 @@ fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: I
         delay(600)
         backend.setTitle(p.id, text = text, session = typing)
         pending.value = null // restarts this effect – endLive gets its own coroutine
-        scope.launch { state.endLive() }
+        state.endLiveSoon()
     }
     // switching clips or closing the panel before then: send what is pending instead of losing it
     DisposableEffect(p.id) {
@@ -525,7 +525,7 @@ fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: I
                 val text = it.joinToString("\n")
                 pending.value = if (text == p.title) null else text
                 state.setLive((state.live?.takeIf { l -> l.id == p.id } ?: p).copy(title = text))
-                if (pending.value == null) scope.launch { state.endLive() }
+                if (pending.value == null) state.endLiveSoon()
             }
             }
         }
@@ -541,11 +541,11 @@ fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: I
             PropSlider(
                 stringResource(R.string.titleui_size), p.textSize, 8f, titleSizeMax(p.seqH), sizeFor(look.template, p.seqH).roundToInt().toFloat(), { "%.0f px".format(it) }, "size", curve = 2f,
                 onLive = { v -> state.setLive((state.live?.takeIf { it.id == p.id } ?: p).copy(textSize = v)) },
-            ) { backend.setTitle(p.id, size = it); scope.launch { state.endLive() } }
+            ) { backend.setTitle(p.id, size = it); state.endLiveSoon() }
             SectionLabel(stringResource(R.string.titleui_text_color))
             ColorPicker(p.textColor and 0xFFFFFF, "titleColor",
                 onLive = { c -> state.setLive((state.live?.takeIf { it.id == p.id } ?: p).copy(textColor = c)) },
-            ) { c -> backend.setTitle(p.id, color = c); scope.launch { state.endLive() } }
+            ) { c -> backend.setTitle(p.id, color = c); state.endLiveSoon() }
             // (simple mode: the template, size, color and font – the rest of the look stays as the template or advanced mode made it)
             if (state.simple) { TitleFontRow(look.font) { commit(look.copy(font = it)) }; return@PanelCard }
             PropSlider(stringResource(R.string.titleui_text_opacity), look.opacity * 100f, 0f, 100f, 100f, { "%.0f %%".format(it) }, "titleOpacity", lane = false,
@@ -630,7 +630,7 @@ private fun TitleShadowSection(state: EditorState, p: ClipProps, look: TitleLook
     val scope = rememberCoroutineScope()
     val sh = look.shadowOrDefault
     fun live(n: TitleShadow) = state.setLive((state.live?.takeIf { it.id == p.id } ?: p).copy(titleLook = look.copy(shadow = n).encode()))
-    fun commit(n: TitleShadow) { backend.setTitle(p.id, look = look.copy(shadow = n).encode()); scope.launch { state.endLive() } }
+    fun commit(n: TitleShadow) { backend.setTitle(p.id, look = look.copy(shadow = n).encode()); state.endLiveSoon() }
     Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { SectionLabel(stringResource(R.string.titleui_shadow)) }
         SpringChip(stringResource(if (sh.on) R.string.titleui_on else R.string.titleui_off), sh.on,

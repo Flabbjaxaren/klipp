@@ -92,14 +92,15 @@ class AudioPlanTest {
     @Test fun aDraggedLevelChangesItsClipOnly() {
         val one = se.gendut.klipp.engine.AudioPiece(0.0, 4.0, 1, 0.0, 1.0, 0.0, clip = 1)
         val two = se.gendut.klipp.engine.AudioPiece(0.0, 4.0, 2, 0.0, 1.0, 0.0, clip = 2)
-        val g1 = se.gendut.klipp.engine.GainRampProcessor(one, 1f)
-        val g2 = se.gendut.klipp.engine.GainRampProcessor(two, 1f)
+        val preview = se.gendut.klipp.engine.LiveLevel.provider { "p1" }
+        val g1 = se.gendut.klipp.engine.GainRampProcessor(one, 1f, live = preview)
+        val g2 = se.gendut.klipp.engine.GainRampProcessor(two, 1f, live = preview)
         try {
-            se.gendut.klipp.engine.LiveLevel.set(1L, 6f)
+            se.gendut.klipp.engine.LiveLevel.set("p1", 1L, 6f)
             assertEquals(1.995f, g1.gainAt(1.0), 0.01f)
             assertEquals(1f, g2.gainAt(1.0), 1e-6f)
         } finally {
-            se.gendut.klipp.engine.LiveLevel.set(null, null)
+            se.gendut.klipp.engine.LiveLevel.clear()
         }
         assertEquals(1f, g1.gainAt(1.0), 1e-6f)
     }

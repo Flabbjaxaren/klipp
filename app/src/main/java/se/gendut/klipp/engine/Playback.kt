@@ -133,7 +133,7 @@ object CompositionBuilder {
      */
     private fun audioSequence(
         pieces: List<AudioPiece>, total: Double, uriOf: (Long) -> Uri?, mediaDur: (Long) -> Double?,
-        track: TrackSnap, master: Float, meter: Int, fx: FxRegistry?,
+        track: TrackSnap, master: Float, meter: Int, fx: FxRegistry?, liveLevel: ((Long) -> Float)?,
     ): EditedMediaItemSequence? {
         val b = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
         var t = 0.0
@@ -155,14 +155,14 @@ object CompositionBuilder {
             val procs: List<androidx.media3.common.audio.AudioProcessor> = if (chain != 0L || trackChain != 0L) {
                 // effects between the clip's level (before) and the track's volume (after), as in the engine's mixer
                 listOfNotNull(
-                    GainRampProcessor(p, 1f),
+                    GainRampProcessor(p, 1f, live = liveLevel),
                     chain.takeIf { it != 0L }?.let { FxProcessor(it) },
                     trackChain.takeIf { it != 0L }?.let { FxProcessor(it) },
                     GainRampProcessor(p, trackGain, clip = false, track = track.takeIf { it.hasAutomation }, master = master, meter = meter),
                 )
             } else {
                 // (always the ramp, also for a fixed level: a fixed gain can't follow the clip's level while it is dragged)
-                listOf(GainRampProcessor(p, trackGain, track = track.takeIf { it.hasAutomation }, master = master, meter = meter))
+                listOf(GainRampProcessor(p, trackGain, track = track.takeIf { it.hasAutomation }, master = master, meter = meter, live = liveLevel))
             }
             b.addItem(
                 EditedMediaItem.Builder(clipped(uri, p.srcIn, p.dur, p.speed))
@@ -578,7 +578,12 @@ object CompositionBuilder {
          * one: the film got that project's matte, or none, and its titles followed that project's clips.
          */
         side: ProjectSide = ProjectSide.live(),
-    ): Built? = buildPlayable(s.playable(), uriOf, look, master, overlays, forceSingle, grades, fx, meters, hdrMode, videoUriOf, liveGrades, output, nodeCache, previewShort, range, planTransform, transitions, visibleFrom, pick, outShort, side = side)
+        /**
+         * The interactive preview only: a clip's level while it is dragged ([LiveLevel.provider]). Null – an export, a
+         * render – reads no live state: what is exported is what is saved.
+         */
+        liveLevel: ((Long) -> Float)? = null,
+    ): Built? = buildPlayable(s.playable(), uriOf, look, master, overlays, forceSingle, grades, fx, meters, hdrMode, videoUriOf, liveGrades, output, nodeCache, previewShort, range, planTransform, transitions, visibleFrom, pick, outShort, side = side, liveLevel = liveLevel)
 
     /** A source frame's time on the timeline (µs) for a file played at [speed] (0: the file's rate not known). */
     private fun nominalUs(uri: Uri?, speed: Double): Long {
@@ -613,6 +618,7 @@ object CompositionBuilder {
         pick: PausedPick? = null,
         outShort: Int = previewShort,
         side: ProjectSide = ProjectSide.live(),
+        liveLevel: ((Long) -> Float)? = null,
     ): Built? {
         // the clips' in points on their own frames in the files this build reads (see FrameSnap)
         @Suppress("NAME_SHADOWING") val s = FrameSnap.snapshot(s, videoUriOf)
@@ -655,9 +661,9 @@ object CompositionBuilder {
             if (master < 0.0005f) continue
             val ap = AudioPlanner.plan(t, md)
             val m = if (meters) ti else -1
-            audioSequence(ap.base, total, uriOf, mdAudio, t, master, m, fx)?.let { seqs += it }
+            audioSequence(ap.base, total, uriOf, mdAudio, t, master, m, fx, liveLevel)?.let { seqs += it }
             // the cross dissolves' overlapping pieces play in a separate sequence and are mixed in
-            if (ap.over.isNotEmpty()) audioSequence(ap.over, total, uriOf, mdAudio, t, master, m, fx)?.let { seqs += it }
+            if (ap.over.isNotEmpty()) audioSequence(ap.over, total, uriOf, mdAudio, t, master, m, fx, liveLevel)?.let { seqs += it }
         }
         if (seqs.isEmpty()) return null
         val b = Composition.Builder(seqs)
@@ -835,6 +841,10 @@ object CutSeek {
 
 class ProgramPlayback(private val context: Context) {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    /** The open project (its clips' ids are its own): the dragged level heard is that project's ([LiveLevel]). */
+    @Volatile var project: String? = null
+    /** The preview's sounds read the dragged level of the open project's clips – and only the preview's. */
+    private val liveLevel = LiveLevel.provider { project }
     private var renderedFirstFrame = false
     /** The player has shown a frame since the composition was built (otherwise the app shows a still instead of black). */
     var frameShown by androidx.compose.runtime.mutableStateOf(false)
@@ -1159,7 +1169,7 @@ class ProgramPlayback(private val context: Context) {
         se.gendut.klipp.CrashReport.note("playback building: ${s.sequence?.video?.sumOf { it.clips.size } ?: 0} video clips, hdr=$hdrMode, proxy=${Proxies.enabled}, speed=${s.sequence?.video?.flatMap { it.clips }?.map { it.speed }?.filter { kotlin.math.abs(it - 1.0) > 0.001 }?.distinct()}")
         val built = runCatching { CompositionBuilder.buildFull(s, uriOf, playerLook, master, overlays = false, forceSingle = true, grades = grades, fx = fx, meters = true, hdrMode = hdrMode, videoUriOf = videoUri, liveGrades = true, nodeCache = true, previewShort = VideoPipeline.previewShort,
             outShort = s.sequence?.let { VideoPipeline.playerShortFor(it.width, it.height) } ?: VideoPipeline.previewShort,
-            planTransform = { p -> RenderCache.playPlan(p, chunks, windows, s.fps) }, transitions = false, pick = pick) }.getOrElse {
+            planTransform = { p -> RenderCache.playPlan(p, chunks, windows, s.fps) }, transitions = false, pick = pick, liveLevel = liveLevel) }.getOrElse {
             keepOld()
             // never an empty error: without text it looked like everything went fine (and then "nothing to play")
             buildProblem = "${it.javaClass.simpleName}: ${it.message ?: Str.t(R.string.playback_no_message)}${where(it)}"

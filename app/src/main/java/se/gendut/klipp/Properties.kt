@@ -107,6 +107,8 @@ fun PropSlider(
     enabled: Boolean = true,
     /** The track's shape: 1 = even; 2 = the lower part of the range gets more of the track (a wide range like text size). */
     curve: Float = 1f,
+    /** A drag called off before it was let go (the slider left the screen mid-drag): its live value must not stay. */
+    onCancel: () -> Unit = {},
     onCommit: (Float) -> Unit,
 ) {
     val haptics = rememberHaptics()
@@ -120,6 +122,7 @@ fun PropSlider(
     // the gesture isn't restarted when the value changes – read the current value from here
     val current by rememberUpdatedState(value)
     val live by rememberUpdatedState(onLive)
+    val cancelLive by rememberUpdatedState(onCancel)
     val grow by animateFloatAsState(if (dragging) 1f else 0f, spring(0.4f, 600f), label = "grow")
     Column(if (enabled) Modifier else Modifier.graphicsLayer { alpha = 0.45f }.semantics { disabled() }) {
     Column(Modifier.fillMaxWidth().padding(horizontal = LocalSliderInset.current)) {
@@ -156,7 +159,7 @@ fun PropSlider(
                             return nv
                         }
                         var last = v.value
-                        while (true) {
+                        try { while (true) {
                             val ev = awaitPointerEvent()
                             val c = ev.changes.firstOrNull { it.id == down.id } ?: break
                             if (!c.pressed) break
@@ -173,6 +176,11 @@ fun PropSlider(
                                 scope.launch { v.animateTo(last, Springs.follow()) }
                                 c.consume()
                             }
+                        } } catch (e: kotlinx.coroutines.CancellationException) {
+                            // (the slider left mid-drag: nothing is saved, and the live value goes with it)
+                            dragging = false
+                            if (moved) cancelLive()
+                            throw e
                         }
                         dragging = false
                         if (cancelled) return@awaitEachGesture
@@ -232,11 +240,26 @@ private fun fmtNum(v: Float, unit: String) = (if (v < -0.05f) "−" else "") + "
 /** Live values while a slider or gesture is dragged (shown directly in the image, the engine gets them on release). */
 fun EditorState.setLive(p: ClipProps) { live = p; liveToken++ }
 
+/** A drag on clip [id] called off before it was let go: its live values go (nothing was saved). */
+fun EditorState.dropLive(id: Long) { if (live?.id == id) { live = null; liveToken++ } }
+
 /** Keep the live image a moment after release, until playback has had time to reload. */
 suspend fun EditorState.endLive() {
     val tok = liveToken
+    endLiveSoon()
     delay(900)
     if (liveToken == tok) live = null
+}
+
+/**
+ * [endLive] without a coroutine of the caller's: on the main thread's queue, so it also runs when the panel that let go
+ * is gone a moment later (Done right after a drag, or the panel closing under a finger – Compose lets that go as a
+ * release). Launched from the panel's scope it never ran then: the dragged values stayed live for good, and a clip's
+ * level after an Undo was heard off by the old drag.
+ */
+fun EditorState.endLiveSoon() {
+    val tok = liveToken
+    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (liveToken == tok) live = null }, 900)
 }
 
 /** Effect Controls for the selected clip: motion, opacity, fades, title or audio volume. */
@@ -265,7 +288,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         // the current value during a drag (otherwise the engine's)
         fun cur(): ClipProps = state.live?.takeIf { it.id == p.id } ?: p
         fun live(f: (ClipProps) -> ClipProps) = state.setLive(f(cur()))
-        fun done() { scope.launch { state.endLive() } }
+        fun done() = state.endLiveSoon()
         // keyframes: stopwatch, lane and ◀ ◆ ▶ per property; one zoom for all the clip's lanes, its bar under the lowest
         val kfView = remember(p.id) { KfView() }
         val lowest = (if (p.isAudio) listOf("level") else listOf("position", "scale", "rotation")).lastOrNull { p.kf[it].orEmpty().isNotEmpty() }
@@ -411,7 +434,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
                 0 -> PanelCard(Modifier.padding(top = 10.dp), title = stringResource(R.string.properties_volume)) {
                     val curve = simple && keyed("level")
                     PropSlider(stringResource(R.string.properties_volume), p.levelDb, -40f, 15f, 0f, { "%+.1f dB".format(it).replace('-', '−') }, "volume", anim = anim("level"),
-                        onLive = { v -> live { it.copy(levelDb = v) } }, enabled = !curve) { backend.setProps(p.id, levelDb = it); done() }
+                        onLive = { v -> live { it.copy(levelDb = v) } }, enabled = !curve, onCancel = { state.dropLive(p.id) }) { backend.setProps(p.id, levelDb = it); done() }
                     if (curve) DisabledReason(stringResource(R.string.simple_reason_volume_curve), "reason:volume")
                 }
                 // (simple mode: clean speech and remove noise as two switches – the same effects in the same rack)
@@ -1117,7 +1140,7 @@ fun MotionOverlay(state: EditorState, modifier: Modifier = Modifier) {
                     } } catch (e: kotlinx.coroutines.CancellationException) {
                         active = false; midX = false; midY = false
                         scope.launch { glow.animateTo(0f, Springs.settle()) }
-                        scope.launch { state.endLive() }
+                        state.endLiveSoon()
                         throw e
                     }
                     active = false; midX = false; midY = false
@@ -1128,7 +1151,7 @@ fun MotionOverlay(state: EditorState, modifier: Modifier = Modifier) {
                         haptics.confirm()
                         backend.setProps(q.id, x = x, y = y, scale = k, rotation = r)
                     }
-                    scope.launch { state.endLive() }
+                    state.endLiveSoon()
                 }
             }
         ) {

@@ -625,13 +625,21 @@ fun PlaybackSync(
         // (and the volume line in the timeline: its change at the playhead)
         snapshotFlow { Triple(state.live, state.liveLevelDelta, state.liveLevelClip) }.collect { (live, line, lineClip) ->
             val committed = live?.takeIf { it.isAudio }?.let { controller.props(it.id)?.levelDb }
+            val project = controller.currentId
             when {
-                line != null && lineClip != null -> se.gendut.klipp.engine.LiveLevel.set(lineClip, line)
-                live != null && committed != null -> se.gendut.klipp.engine.LiveLevel.set(live.id, live.levelDb - committed)
-                else -> se.gendut.klipp.engine.LiveLevel.set(null, null)
+                line != null && lineClip != null -> se.gendut.klipp.engine.LiveLevel.set(project, lineClip, line)
+                live != null && committed != null -> se.gendut.klipp.engine.LiveLevel.set(project, live.id, live.levelDb - committed)
+                else -> se.gendut.klipp.engine.LiveLevel.clear()
             }
         }
     }
+    // another project: its clips' ids are its own – no drag of the one before is heard on them
+    LaunchedEffect(playback, controller.currentId) {
+        se.gendut.klipp.engine.LiveLevel.clear()
+        playback.project = controller.currentId
+    }
+    // the preview closed in the middle of a drag: nothing stays dragged
+    androidx.compose.runtime.DisposableEffect(playback) { onDispose { se.gendut.klipp.engine.LiveLevel.clear() } }
 }
 
 // ------------------------------------------------------------------ media panel

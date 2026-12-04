@@ -1020,8 +1020,8 @@ private fun ClipDock(state: EditorState) {
                     val keyed = p.kf["level"].orEmpty().isNotEmpty()
                     PropSlider(
                         stringResource(if (keyed && simple) R.string.simple_reason_volume_curve else if (keyed) R.string.app_clip_volume_keyframe else R.string.app_volume), p.levelDb, -40f, 15f, 0f, { "%+.1f dB".format(it).replace('-', '−') }, "level",
-                        onLive = { v -> state.setLive(p.copy(levelDb = v)) }, enabled = !(keyed && simple),
-                    ) { v -> targets.forEach { id -> state.props?.setProps(id, levelDb = v) }; scope.launch { state.endLive() } }
+                        onLive = { v -> state.setLive(p.copy(levelDb = v)) }, enabled = !(keyed && simple), onCancel = { state.dropLive(p.id) },
+                    ) { v -> targets.forEach { id -> state.props?.setProps(id, levelDb = v) }; state.endLiveSoon() }
                 }
             }
         } else if (r == DockRow.LABEL) DockScroll(onBack = { row(DockRow.NONE) }) {

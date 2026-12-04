@@ -1047,12 +1047,12 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                             var lastDb = db0
                             var lastT = key?.t ?: t0
                             var lastStep = Math.round(db0)
-                            while (true) {
+                            try { while (true) {
                                 val ev = awaitPointerEvent()
                                 val p = ev.changes.filter { it.pressed }
                                 if (p.isEmpty()) break
                                 if (p.size >= 2 || ev.changes.any { it.isConsumed }) {
-                                    volEdit = null; volTip = null; state.liveLevelDelta = null
+                                    volEdit = null; volTip = null; state.liveLevelDelta = null; state.liveLevelClip = null
                                     while (awaitPointerEvent().changes.any { it.pressed }) { }
                                     return@awaitEachGesture
                                 }
@@ -1088,9 +1088,13 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     Offset(x, bb - ClipLevel.pos(db) * (bb - bt) + rulerPx - scrollY)
                                 } ?: ch.position
                                 volTip = tipAt to db
+                            } } catch (e: kotlinx.coroutines.CancellationException) {
+                                // (the timeline left mid-drag: nothing is saved, and the dragged level isn't heard any more)
+                                volEdit = null; volTip = null; state.liveLevelDelta = null; state.liveLevelClip = null
+                                throw e
                             }
                             volTip = null
-                            state.liveLevelDelta = null
+                            state.liveLevelDelta = null; state.liveLevelClip = null
                             val b = state.props
                             if (!moved) {
                                 if (key != null) {
