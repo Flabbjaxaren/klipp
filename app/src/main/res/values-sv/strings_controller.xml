@@ -36,6 +36,10 @@
     </plurals>
     <string name="projectcontroller_save_failed">Kunde inte spara: %1$s</string>
     <string name="projectcontroller_switch_stopped">Projektet kunde inte sparas, så det får vara öppet – inget av det går förlorat. Frigör lite utrymme på telefonen och försök igen.</string>
+    <plurals name="projectcontroller_duck_kept_own">
+        <item quantity="one">Ett ljud behåller sin egen volymkurva och sänks inte</item>
+        <item quantity="other">%d ljud behåller sina egna volymkurvor och sänks inte</item>
+    </plurals>
     <string name="projectcontroller_pair_previous">de sista ändringarna innan Klipp stängdes sparades inte helt: projektet öppnades som det sparades före dem – den nyare filen finns kvar</string>
     <string name="projectcontroller_save_media_failed">Kunde inte spara mediafilen: %1$s</string>
     <string name="projectcontroller_side_backup_used">mediafilen var trasig – reservkopian användes</string>

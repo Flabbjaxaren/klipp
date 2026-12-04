@@ -749,7 +749,8 @@ private fun KlippAppContent(
             .put("safeZone", org.json.JSONObject().put("platform", state.safeZone ?: "").put("alpha", state.safeZoneAlpha.toDouble()))
             .put("matte", se.gendut.klipp.engine.ProjectMatte.toJson())
             .put("fit", se.gendut.klipp.engine.ProjectFit.toJson())
-            .put("magnetic", state.magSide.toJson()) }
+            .put("magnetic", state.magSide.toJson())
+            .put("duckMarks", DuckMark.toJson(state.duckMarks)) }
         // the pieces get the clip's grade as part of the split (undone with it) – no separate color step
         controller.onSplit = { old, fresh ->
             gs.grades[old]?.let { g -> gs.setAll(fresh.associateWith { g }, record = false) }
@@ -807,6 +808,7 @@ private fun KlippAppContent(
         controller.onExtraRestore = { o ->
             gs.load(o.optJSONObject("grades"))
             state.magSide = MagSide.fromJson(o.optJSONObject("magnetic"))
+            state.duckMarks = DuckMark.fromJson(o.optJSONObject("duckMarks"))
             se.gendut.klipp.engine.RenderCache.renderAll = false
             se.gendut.klipp.engine.RenderCache.halted = false
             se.gendut.klipp.engine.TransitionLooks.load(o.optJSONObject("transitionBlur"))
@@ -1359,7 +1361,9 @@ private fun KlippAppContent(
             AddAction.SOUND -> audioTools?.addSound?.let { add ->
                 // simple mode: Sounds, with the mockup's two switches under the list (ducking, a fade at the film's end)
                 val footer: (@Composable () -> Unit)? = if (state.simple) ({
-                    SimpleSoundSwitches(state, audioTools.duck, audioTools.unduck) { ids, end, on -> controller?.fadeSoundsAtEnd(ids, end, on) ?: Result.success(0) }
+                    // (simple mode's switch: only the ducking's own curves – one drawn by hand stays)
+                    SimpleSoundSwitches(state, { t, db -> controller?.autoDuck(t, db, keepOwnCurves = true) ?: Result.success(0) },
+                        { t -> controller?.removeDucking(t, onlyDucking = true) ?: Result.success(0) }) { ids, end, on -> controller?.fadeSoundsAtEnd(ids, end, on) ?: Result.success(0) }
                 }) else null
                 SoundFxSheet(onDismiss = { addSheet = null }, speech = true, title = if (state.simple) stringResource(R.string.simple_sounds) else null, footer = footer,
                     inUse = { controller?.mediaInUse() ?: emptySet() }) { file, name, secs -> add(file, name, secs); addSheet = null }

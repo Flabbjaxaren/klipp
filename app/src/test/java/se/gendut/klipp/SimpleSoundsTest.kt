@@ -29,8 +29,26 @@ class SimpleSoundsTest {
         st.commit(st.clips.map { if (it.id == 1L || it.id == 7L) it.copy(link = 100L) else it })
         assertEquals(listOf(1, 2), SimpleSounds.soundTracks(st))
         assertFalse(SimpleSounds.ducked(st))
-        st.clipLevels = mapOf(11L to ClipLevel(0f, listOf(UiKf(5f, 0L, "Linear", listOf(-12.0)))))
+        // the curve the ducking drew: ducked
+        val curve = listOf(UiKf(5f, 0L, "Linear", listOf(-12.0)), UiKf(7f, 48000L, "Linear", listOf(0.0)))
+        st.clipLevels = mapOf(11L to ClipLevel(0f, curve))
+        st.duckMarks = mapOf(11L to DuckMark(0.0, DuckMark.keysOf(curve)))
         assertTrue(SimpleSounds.ducked(st))
+    }
+
+    /** A volume curve drawn by hand is not ducking: the switch shows off, and its Off leaves the curve alone. */
+    @Test fun aHandDrawnVolumeCurveIsNotDucking() {
+        val st = simple()
+        val fadeIn = listOf(UiKf(1f, 0L, "Linear", listOf(-60.0)), UiKf(3f, 96000L, "Linear", listOf(0.0)))
+        st.clipLevels = mapOf(11L to ClipLevel(0f, fadeIn))
+        assertFalse(SimpleSounds.ducked(st))
+        // the ducking's curve, then edited by hand: no longer the ducking's
+        val ducked = listOf(UiKf(5f, 0L, "Linear", listOf(-12.0)), UiKf(7f, 48000L, "Linear", listOf(0.0)))
+        st.duckMarks = mapOf(11L to DuckMark(0.0, DuckMark.keysOf(ducked)))
+        st.clipLevels = mapOf(11L to ClipLevel(0f, ducked.map { if (it.mt == 48000L) it.copy(v = listOf(-3.0)) else it }))
+        assertFalse(SimpleSounds.ducked(st))
+        // the marks are saved with the project
+        assertEquals(st.duckMarks, DuckMark.fromJson(DuckMark.toJson(st.duckMarks)))
     }
 
     @Test fun theSoundsPlayingAtTheEndFadeOut() {

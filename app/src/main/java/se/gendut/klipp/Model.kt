@@ -254,6 +254,40 @@ data class ClipProps(
  * graph also its value(s) [v] and the ease handles' influence ([inInf], [outInf], 0..1).
  */
 /** An audio clip's level (dB) and its keyframes ("level"), for the volume line in the timeline. */
+/**
+ * The volume curve the automatic ducking drew on a clip: [base], the clip's level before it, and [keys], its level
+ * keyframes as the engine keeps them (media time, dB). A clip counts as ducked only while its curve is still exactly
+ * that – a curve drawn by hand is not ducking, and simple mode's switch that takes ducking away leaves it alone (it read
+ * every volume curve as ducking and flattened it).
+ */
+data class DuckMark(val base: Double, val keys: List<Pair<Long, Double>>) {
+    fun matches(cur: List<Pair<Long, Double>>): Boolean =
+        cur.size == keys.size && cur.sortedBy { it.first }.zip(keys.sortedBy { it.first }).all { (a, b) -> a.first == b.first && abs(a.second - b.second) < 1e-6 }
+
+    companion object {
+        /** A clip's level keyframes as (media time, dB). */
+        fun keysOf(kf: List<UiKf>?): List<Pair<Long, Double>> = kf.orEmpty().map { it.mt to (it.v.firstOrNull() ?: 0.0) }
+
+        fun toJson(marks: Map<Long, DuckMark>): org.json.JSONObject = org.json.JSONObject().apply {
+            for ((id, m) in marks) put(id.toString(), org.json.JSONObject().put("base", m.base)
+                .put("keys", org.json.JSONArray().apply { m.keys.forEach { (t, v) -> put(org.json.JSONArray().put(t).put(v)) } }))
+        }
+
+        fun fromJson(o: org.json.JSONObject?): Map<Long, DuckMark> {
+            o ?: return emptyMap()
+            val out = HashMap<Long, DuckMark>()
+            for (k in o.keys()) {
+                val id = k.toLongOrNull() ?: continue
+                val m = o.optJSONObject(k) ?: continue
+                val a = m.optJSONArray("keys") ?: continue
+                val keys = (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { p -> p.optLong(0) to p.optDouble(1) } }
+                out[id] = DuckMark(m.optDouble("base", 0.0), keys)
+            }
+            return out
+        }
+    }
+}
+
 data class ClipLevel(val db: Float, val kf: List<UiKf> = emptyList()) {
     private val keys = kf.sortedBy { it.t }.map { se.gendut.klipp.engine.Kf(it.mt, it.t.toDouble(), it.v, it.interp, it.inInf, it.outInf) }
     val animated get() = keys.isNotEmpty()
@@ -588,6 +622,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var trimView by mutableStateOf<TrimView?>(null)
     /** Each audio clip's level and its keyframes (the volume line on the clips). */
     var clipLevels by mutableStateOf<Map<Long, ClipLevel>>(emptyMap())
+    /** The volume curves the automatic ducking drew (clip → [DuckMark]), saved with the project. */
+    var duckMarks by mutableStateOf<Map<Long, DuckMark>>(emptyMap())
     /** The volume lines on the audio clips can be edited (taller audio tracks, the line takes touches). */
     var volLines by mutableStateOf(false)
     /**

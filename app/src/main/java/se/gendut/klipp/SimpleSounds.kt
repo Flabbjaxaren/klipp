@@ -42,10 +42,15 @@ object SimpleSounds {
         }
     }
 
-    /** Whether the sounds are lowered under speech now: a clip on [soundTracks] has a volume curve. */
+    /**
+     * Whether the sounds are lowered under speech now: a clip on [soundTracks] has the volume curve the ducking drew
+     * ([DuckMark]) – a curve drawn by hand is not ducking.
+     */
     fun ducked(state: EditorState): Boolean {
         val rows = soundTracks(state).map { state.tracks.audioRow(it) }.toSet()
-        return state.clips.any { it.track in rows && state.clipLevels[it.id]?.animated == true }
+        return state.clips.any { c ->
+            c.track in rows && state.duckMarks[c.id]?.matches(DuckMark.keysOf(state.clipLevels[c.id]?.kf)) == true && state.clipLevels[c.id]?.animated == true
+        }
     }
 
     /** Where the film's picture ends (the last video clip's end; without video, the last clip's). */

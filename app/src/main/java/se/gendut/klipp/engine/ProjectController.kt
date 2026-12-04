@@ -2968,9 +2968,31 @@ class ProjectController(
      * the other tracks (speech, voice-over), with smooth transitions – as volume keyframes on the music clips (their previous
      * volume keyframes are replaced). One undo step. Returns the number of ducked clips.
      */
-    suspend fun autoDuck(track: Int, reduceDb: Double): Result<Int> = editLock.withLock {
+    /** A clip's level keyframes as (media time, dB) – what a [se.gendut.klipp.DuckMark] compares. */
+    private fun levelKeys(c: ClipSnap): List<Pair<Long, Double>> = c.kf[KfKeys.LEVEL].orEmpty().map { it.mt to (it.v.firstOrNull() ?: 0.0) }
+
+    /** Whether [c]'s volume curve is the one the ducking drew (or it has none). */
+    private fun duckedOrFlat(c: ClipSnap): Boolean = !c.kf.containsKey(KfKeys.LEVEL) || state.duckMarks[c.id]?.matches(levelKeys(c)) == true
+
+    /** After a ducking run: the curves it drew on [bases]' clips (clip → its level before) are marked as ducking. */
+    private fun markDucking(bases: Map<Long, Double>) {
+        val q = snapshot.sequence ?: return
+        val now = (q.video + q.audio).flatMap { it.clips }.associateBy { it.id }
+        state.duckMarks = state.duckMarks.filterKeys { it !in bases } + bases.mapNotNull { (id, base) ->
+            now[id]?.takeIf { it.kf.containsKey(KfKeys.LEVEL) }?.let { id to se.gendut.klipp.DuckMark(base, levelKeys(it)) }
+        }
+    }
+
+    /**
+     * Lower the music on [track] under the speech. [keepOwnCurves]: a clip with a volume curve that isn't the ducking's
+     * (drawn by hand) is left as it is, with a word (simple mode's switch); otherwise every curve is replaced.
+     */
+    suspend fun autoDuck(track: Int, reduceDb: Double, keepOwnCurves: Boolean = false): Result<Int> = editLock.withLock {
         val q = snapshot.sequence ?: return@withLock Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_timeline_empty)))
-        val ids = q.audio.getOrNull(track)?.clips?.filter { it.enabled }?.map { it.id }.orEmpty()
+        val own = if (keepOwnCurves) q.audio.getOrNull(track)?.clips?.filter { it.enabled && !duckedOrFlat(it) }?.map { it.id }?.toSet().orEmpty() else emptySet()
+        if (own.isNotEmpty()) onMessage(Str.p(R.plurals.projectcontroller_duck_kept_own, own.size, own.size))
+        val ids = q.audio.getOrNull(track)?.clips?.filter { it.enabled && it.id !in own }?.map { it.id }.orEmpty()
+        if (ids.isEmpty() && own.isNotEmpty()) return@withLock Result.success(0)
         if (ids.isEmpty()) return@withLock Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_music, track + 1)))
         if (q.audio.withIndex().none { (i, t) -> i != track && t.clips.any { it.enabled } })
             return@withLock Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_speech)))
@@ -2987,11 +3009,14 @@ class ProjectController(
             ) { item -> uris[item]?.path?.let { p -> p.contains("/files/speech/") || p.contains("/files/voiceover/") } == true }
             val regions = SpeechDuck.regions(spoken + voices)
             var n = 0
+            val bases = HashMap<Long, Double>()
             group(Str.t(R.string.projectcontroller_undo_duck_music)) {
-                for (c in q.audio[track].clips.filter { it.enabled }) {
-                    // the clip's own level: with ducking on it already, its highest key (the level between the words) –
-                    // the level it had come down to was taken, so every new run lowered the music by the amount again
-                    val base = SpeechDuck.baseLevel(c.levelDb, c.kf[KfKeys.LEVEL]?.mapNotNull { it.v.firstOrNull() }.orEmpty())
+                for (c in q.audio[track].clips.filter { it.enabled && it.id !in own }) {
+                    // the clip's own level: with ducking on it already, the level before it (its mark), else its highest
+                    // key (the level between the words) – the level it had come down to was taken, so every new run
+                    // lowered the music by the amount again
+                    val mark = state.duckMarks[c.id]?.takeIf { it.matches(levelKeys(c)) }
+                    val base = mark?.base ?: SpeechDuck.baseLevel(c.levelDb, c.kf[KfKeys.LEVEL]?.mapNotNull { it.v.firstOrNull() }.orEmpty())
                     val keys = SpeechDuck.keys(regions, c.start, c.start + c.duration, base, reduceDb)
                     if (keys.isEmpty()) continue
                     // earlier ducking (volume keyframes) is replaced
@@ -3004,13 +3029,17 @@ class ProjectController(
                         engine.tryExec("effects.setParam", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level")
                             .put("value", v.coerceIn(-60.0, 15.0)).put("time", ticks).put("keyframe", true))
                     }
+                    bases[c.id] = base
                     n++
                 }
             }
             refresh()
+            markDucking(bases)
             return@withLock Result.success(n)
         }
         val arr = JSONArray().apply { ids.forEach { put(it) } }
+        // (the level each had before: the mark's, or its own)
+        val bases = q.audio[track].clips.filter { it.id in ids }.associate { c -> c.id to (state.duckMarks[c.id]?.takeIf { it.matches(levelKeys(c)) }?.base ?: c.levelDb) }
         var result: Result<Int> = Result.success(0)
         group(Str.t(R.string.projectcontroller_undo_duck_music)) {
             // the music is typed as music and ducked against all untyped audio (the speech) – the type doesn't change the sound in Klipp
@@ -3021,17 +3050,22 @@ class ProjectController(
                 .map { r -> r.optJSONArray("clips")?.let { a -> (0 until a.length()).count { a.getJSONObject(it).optJSONArray("regions")?.length() ?: 0 > 0 } } ?: 0 }
         }
         refresh()
+        markDucking(bases)
         result.recoverCatching { throw IllegalStateException(Str.t(R.string.projectcontroller_ducking_failed, friendly(it.message))) }
     }
 
-    /** Remove the ducking (the volume keyframes) from the music on [track]: the clips get their full level back. One undo step. */
-    suspend fun removeDucking(track: Int): Result<Int> = editLock.withLock {
+    /**
+     * Remove the ducking (the volume keyframes) from the music on [track]: the clips get their full level back – the level
+     * they had before it. [onlyDucking]: only the curves the ducking drew; one drawn by hand stays (simple mode's switch).
+     * One undo step.
+     */
+    suspend fun removeDucking(track: Int, onlyDucking: Boolean = false): Result<Int> = editLock.withLock {
         val q = snapshot.sequence ?: return@withLock Result.success(0)
-        val clips = q.audio.getOrNull(track)?.clips?.filter { it.kf.containsKey(KfKeys.LEVEL) }.orEmpty()
+        val clips = q.audio.getOrNull(track)?.clips?.filter { it.kf.containsKey(KfKeys.LEVEL) && (!onlyDucking || duckedOrFlat(it)) }.orEmpty()
         if (clips.isEmpty()) return@withLock Result.success(0)
         group(Str.t(R.string.projectcontroller_undo_remove_ducking)) {
             for (c in clips) {
-                val base = c.kf[KfKeys.LEVEL]?.maxOfOrNull { it.v.firstOrNull() ?: 0.0 } ?: c.levelDb
+                val base = state.duckMarks[c.id]?.takeIf { it.matches(levelKeys(c)) }?.base ?: c.kf[KfKeys.LEVEL]?.maxOfOrNull { it.v.firstOrNull() ?: 0.0 } ?: c.levelDb
                 engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level"))
                 setParam(c.id, "volume", "level", base)
             }
