@@ -123,6 +123,10 @@ object Frames {
      * roughly placed – not [exact] – may share one within a 25th.)
      */
     fun key(uri: Uri, sec: Double, exact: Boolean) = if (exact) "$uri@${Math.round(sec * 1000.0)}e" else "$uri@${(sec * 25).roundToInt()}s"
+
+    /** What the preview's still for a clip is fetched by: the clip, its file, the source time to the millisecond, the kind. */
+    data class StillAsk(val clip: Long, val uri: String, val ms: Long, val deep: Boolean)
+    fun stillAsk(clip: Long, uri: Uri, sec: Double, deep: Boolean) = StillAsk(clip, uri.toString(), Math.round(sec * 1000.0), deep)
     fun cached(uri: Uri, sec: Double): ImageBitmap? = synchronized(cache) { cache[key(uri, sec, true)] }
     /** The still through the video chain ([loadDeep]), if it is in the cache. */
     fun cachedDeep(uri: Uri, sec: Double): ImageBitmap? = synchronized(cache) { cache[key(uri, sec, true) + "d"] }
@@ -334,7 +338,9 @@ fun LivePreview(
             ?.let { hits[c.id] = it }
         // while the finger drags: the scrub frame (low-res, immediate) or the nearest keyframe; the exact frame at full
         // resolution once the playhead has rested for a moment or the finger is lifted
-        LaunchedEffect(c.id, (sec * 25).roundToInt(), deep) {
+        // (asked again for every frame and every file: by 25ths of a second, two frames of a 50 or 60 fps clip shared one
+        // ask and the second kept the first's picture; a proxy that became ready, or a relink, asked nothing new)
+        LaunchedEffect(Frames.stillAsk(c.id, uri, sec, deep)) {
             if (state.scrubbing) {
                 val quick = se.gendut.klipp.engine.ScrubFrames.load(media, sec, lo, hi)
                 if (quick != null) { frames[c.id] = quick; se.gendut.klipp.engine.ScrubFrames.prefetch(media, sec, lo, hi) }
