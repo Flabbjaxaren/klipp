@@ -2057,24 +2057,38 @@ class ProjectController(
         // the media the project has: a file removed from the project keeps its address in the list (undo brings it back
         // during the session), and on every later opening it was linked to nothing, failed and was counted – "Project
         // restored – 1 clip missing" with nothing missing. Only what the project still has is linked.
-        val inProject = runCatching { engine.snapshot().media.mapTo(HashSet()) { it.id } }.getOrNull()
-        // files are opened on a background thread (one system call per file – not on the main thread)
+        val inProjectMedia = runCatching { engine.snapshot().media }.getOrNull()
+        val inProject = inProjectMedia?.mapTo(HashSet()) { it.id }
+        // files are opened on a background thread (one system call per file – not on the main thread), with the name
+        // whose extension the engine needs: a sound file of a kind it reads only whole (MP3, FLAC, AIFF, ADTS AAC) is
+        // told by its extension, and a bare /proc/self/fd/N failed to link on every opening
+        class Opened(val id: Long, val u: Uri, val pfd: ParcelFileDescriptor?, val name: String?, val mime: String?)
         val opened = withContext(kotlinx.coroutines.Dispatchers.IO) {
             (0 until m.length()).mapNotNull { i ->
                 val o = m.optJSONObject(i) ?: return@mapNotNull null
                 val id = o.optLong("item", -1L).takeIf { it >= 0 } ?: return@mapNotNull null
                 if (inProject != null && id !in inProject) return@mapNotNull null
                 val u = runCatching { Uri.parse(o.getString("uri")) }.getOrNull() ?: return@mapNotNull null
-                Triple(id, u, runCatching { context.contentResolver.openFileDescriptor(u, "r") }.getOrNull())
+                val pfd = runCatching { context.contentResolver.openFileDescriptor(u, "r") }.getOrNull()
+                // (the name the file was imported under, as a fall-back: its extension is on the engine's old path)
+                val name = if (pfd == null) null else displayName(u).takeIf { it.contains('.') }
+                    ?: inProjectMedia?.firstOrNull { it.id == id }?.path?.substringAfterLast('/')
+                Opened(id, u, pfd, name, if (pfd == null) null else runCatching { context.contentResolver.getType(u) }.getOrNull())
             }
         }
         val unreachable = ArrayList<Long>()
-        for ((id, u, pfd) in opened) {
-            if (pfd == null) { missing++; offline[id] = u; unreachable += id; continue }
+        for (f in opened) {
+            val pfd = f.pfd
+            if (pfd == null) { missing++; offline[f.id] = f.u; unreachable += f.id; continue }
             fds += pfd
-            uris[id] = u
-            engine.tryExec("media.relink", JSONObject().put("item", id).put("path", "/proc/self/fd/${pfd.fd}").put("force", true))
-                .onFailure { missing++; se.gendut.klipp.CrashReport.note("relink $id: ${it.message}") }
+            uris[f.id] = f.u
+            engine.tryExec("media.relink", JSONObject().put("item", f.id).put("path", FdPath.of(pfd.fd, f.name, f.mime)).put("force", true).put("relinkOthers", false))
+                .onFailure { missing++; unreachable += f.id; se.gendut.klipp.CrashReport.note("relink ${f.id}: ${it.message}") }
+        }
+        // a file of the project with no link at all (a side file that is damaged, or older than its project file): the
+        // engine still has the previous run's address – missing too, rather than whatever that number is now
+        inProjectMedia?.filter { mi -> mi.path?.startsWith("/proc/self/fd/") == true && opened.none { it.id == mi.id } }?.forEach { mi ->
+            missing++; unreachable += mi.id
         }
         // unreachable files: the engine still has the previous run's address (/proc/self/fd/N) – the same number may now
         // be a different file, and then the export would read the wrong video. Marked as missing.
