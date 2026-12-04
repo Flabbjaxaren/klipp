@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -16,7 +17,8 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Rendered sound effects: noise reduction and speech enhance are worked out ahead, over the clip's whole range, and the
@@ -222,23 +224,32 @@ object AudioRenders {
     /** A clip whose file is there (any key that no job has). */
     private const val READY = "ready"
 
-    /** The export: missing files are made now. One that can't be made plays its effects live (as before). */
+    /**
+     * The export: missing files are made now. One that can't be made plays its effects live (as before). Cancelling
+     * lets go at once: the job already running goes on in the background (its file is kept), the ones this call would
+     * have run after it are left.
+     */
     suspend fun await(context: Context, s: Snapshot, uriOf: (Long) -> Uri?) = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         if (s.sequence?.audio?.any { t -> t.clips.any { it.enabled && hasRendered(it, t) } } != true) return@withContext
-        val done = CountDownLatch(1)
+        val done = CompletableDeferred<Unit>()
+        val stop = AtomicBoolean()
         worker.execute {
             try {
-                dir(app)
-                for (j in jobsOf(app, s, uriOf).mapNotNull { it.second }.distinctBy { it.key }) {
-                    if (failed.containsKey(j.key)) continue
-                    queued[j.key] = Unit
-                    run(app, j, force = true)
+                if (!stop.get()) {
+                    dir(app)
+                    for (j in jobsOf(app, s, uriOf).mapNotNull { it.second }.distinctBy { it.key }) {
+                        if (stop.get()) break
+                        if (failed.containsKey(j.key)) continue
+                        queued[j.key] = Unit
+                        run(app, j, force = true)
+                    }
                 }
             } catch (_: Throwable) {
-            } finally { done.countDown() }
+            } finally { done.complete(Unit) }
         }
-        done.await()
+        // waited for without holding a thread, so the export's cancel ends the wait (a blocking wait outlived it)
+        try { done.await() } catch (e: CancellationException) { stop.set(true); throw e }
     }
 
     /** One job (on the worker). */
@@ -363,4 +374,7 @@ object AudioRenders {
     }
 
     internal fun clearForTest() { synchronized(ready) { ready.clear() }; itemUris.clear(); clipSources.clear() }
+
+    /** For tests: [r] on the jobs' thread (to hold it busy). */
+    internal fun runOnWorkerForTest(r: Runnable) = worker.execute(r)
 }

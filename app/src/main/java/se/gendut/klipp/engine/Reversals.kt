@@ -23,6 +23,7 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -36,6 +37,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.cancellation.CancellationException
 import se.gendut.klipp.R
 import se.gendut.klipp.Str
 
@@ -183,25 +186,33 @@ object Reversals {
         }
     }
 
-    /** All reversed files (the export): missing ones are created now. Error = the export aborts with the error. */
+    /**
+     * All reversed files (the export): missing ones are created now. Error = the export aborts with the error.
+     * Cancelling lets go at once: the job already running on the jobs' thread goes on in the background (its file is
+     * kept for the preview), the ones this call would have run after it are left.
+     */
     suspend fun await(context: Context, s: Snapshot, uriOf: (Long) -> Uri?) = withContext(Dispatchers.IO) {
+        // nothing reversed: nothing to wait for (not even a job of another timeline still on the jobs' thread)
+        if (s.sequence?.let { q -> (q.video + q.audio).any { t -> t.clips.any { it.reverse && it.hold == null && it.text == null } } } != true) return@withContext
         val app = context.applicationContext
         dir(app)
-        val done = CountDownLatch(1)
-        var err: Throwable? = null
+        val done = CompletableDeferred<Unit>()
+        val stop = AtomicBoolean()
         // on the same thread as the background jobs: a job already running finishes first
         worker.execute {
             try {
                 // including those waiting in the queue (they run here and now; the queue then finds them done)
-                for (j in jobsOf(app, s, uriOf, skipPending = false)) {
+                if (!stop.get()) for (j in jobsOf(app, s, uriOf, skipPending = false)) {
+                    if (stop.get()) break
                     pending[j.key] = Unit
                     pendingRanges[j.key] = j
                     if (!run(app, j)) error(failed[j.key] ?: "reverse failed")
                 }
-            } catch (e: Throwable) { err = e } finally { done.countDown() }
+                done.complete(Unit)
+            } catch (e: Throwable) { done.completeExceptionally(e) }
         }
-        done.await()
-        err?.let { throw it }
+        // waited for without holding a thread, so the export's cancel ends the wait (a blocking wait outlived it)
+        try { done.await() } catch (e: CancellationException) { stop.set(true); throw e }
     }
 
     private fun name(j: Job): String = MessageDigest.getInstance("SHA-1").digest(j.key.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -304,22 +315,37 @@ object Reversals {
             .build()
         val done = CountDownLatch(1)
         var err: ExportException? = null
+        // kept, so that a transcode that takes too long can be stopped (on the main thread, where it was built)
+        val running = java.util.concurrent.atomic.AtomicReference<Transformer?>()
+        val boosts = java.util.concurrent.atomic.AtomicReference<Perf.Boost?>()
         main.post {
             // Snapdragon: the encoding threads on the big cores (see Perf.Boost)
-            val boost = Perf.Boost(c)
+            boosts.set(Perf.Boost(c))
             val t = Transformer.Builder(c)
                 .setAssetLoaderFactory(Perf.assetLoaderFactory(c))
                 .setVideoMimeType(mime)
                 .setEncoderFactory(enc)
                 .setVideoFrameProcessorFactory(VideoPipeline.processorFactory(ten != null))
                 .addListener(object : Transformer.Listener {
-                    override fun onCompleted(composition: Composition, exportResult: ExportResult) { boost.close(); done.countDown() }
-                    override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) { boost.close(); err = exportException; done.countDown() }
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) { boosts.getAndSet(null)?.close(); done.countDown() }
+                    override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) { boosts.getAndSet(null)?.close(); err = exportException; done.countDown() }
                 })
                 .build()
-            runCatching { t.start(comp, out.absolutePath) }.onFailure { e -> boost.close(); err = ExportException.createForUnexpected(Exception(e)); done.countDown() }
+            running.set(t)
+            runCatching { t.start(comp, out.absolutePath) }.onFailure { e -> boosts.getAndSet(null)?.close(); err = ExportException.createForUnexpected(Exception(e)); done.countDown() }
         }
-        if (!done.await(30, TimeUnit.MINUTES)) error("took too long")
+        if (!done.await(30, TimeUnit.MINUTES)) {
+            // stopped before the file is given up (the caller deletes it): left running, it held the encoder and kept
+            // writing, and the next try of the same range started a second one beside it
+            val cancelled = CountDownLatch(1)
+            main.post {
+                runCatching { running.getAndSet(null)?.cancel() }
+                runCatching { boosts.getAndSet(null)?.close() }
+                cancelled.countDown()
+            }
+            cancelled.await(5, TimeUnit.SECONDS)
+            error("took too long")
+        }
         err?.let { throw IllegalStateException("${it.errorCodeName} ${it.message}", it) }
     }
 
@@ -415,59 +441,116 @@ object Reversals {
             codec.start()
             val a = Math.round(j.a * 1_000_000); val b = Math.round(j.b * 1_000_000)
             ex.seekTo(a, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-            var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            var channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            var float = false
-            val info = MediaCodec.BufferInfo()
-            var inDone = false
-            raw.outputStream().buffered(1 shl 16).use { os ->
-                while (true) {
-                    if (!inDone) {
-                        val i = codec.dequeueInputBuffer(10_000)
-                        if (i >= 0) {
-                            val ib = codec.getInputBuffer(i)!!
-                            val n = ex.readSampleData(ib, 0)
-                            if (n < 0 || ex.sampleTime > b) { codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
-                            else { codec.queueInputBuffer(i, 0, n, ex.sampleTime, 0); ex.advance() }
-                        }
-                    }
-                    val o = codec.dequeueOutputBuffer(info, 10_000)
-                    if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        val f = codec.outputFormat
-                        rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE); channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                        float = f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == android.media.AudioFormat.ENCODING_PCM_FLOAT
-                        continue
-                    }
-                    if (o < 0) continue
-                    val ob = codec.getOutputBuffer(o)!!
-                    if (info.size > 0) {
-                        ob.position(info.offset); ob.limit(info.offset + info.size)
-                        // 16 bits out (float is rescaled)
-                        val pcm: ByteArray = if (float) {
-                            val fb = ob.order(ByteOrder.nativeOrder()).asFloatBuffer()
-                            val s = ByteArray(fb.remaining() * 2)
-                            var k = 0
-                            while (fb.hasRemaining()) { val v = (fb.get().coerceIn(-1f, 1f) * 32767f).toInt(); s[k++] = v.toByte(); s[k++] = (v shr 8).toByte() }
-                            s
-                        } else ByteArray(info.size).also { ob.get(it) }
-                        // only [a, b): frames before a and after b are cut away
-                        val frameBytes = 2 * channels
-                        val frames = pcm.size / frameBytes
-                        val t0 = info.presentationTimeUs
-                        val skip = if (t0 < a) ((a - t0) * rate / 1_000_000).toInt().coerceIn(0, frames) else 0
-                        val keep = (((b - t0) * rate / 1_000_000).toInt()).coerceIn(0, frames)
-                        if (keep > skip) os.write(pcm, skip * frameBytes, (keep - skip) * frameBytes)
-                    }
-                    codec.releaseOutputBuffer(o, false)
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+            val io = object : PcmDecoder {
+                override fun dequeueInputBuffer(timeoutUs: Long) = codec.dequeueInputBuffer(timeoutUs)
+                override fun inputBuffer(index: Int): ByteBuffer = codec.getInputBuffer(index)!!
+                override fun queueInputBuffer(index: Int, size: Int, timeUs: Long, flags: Int) = codec.queueInputBuffer(index, 0, size, timeUs, flags)
+                override fun dequeueOutputBuffer(info: MediaCodec.BufferInfo, timeoutUs: Long) = codec.dequeueOutputBuffer(info, timeoutUs)
+                override fun outputFormat(): Triple<Int, Int, Boolean> {
+                    val f = codec.outputFormat
+                    return Triple(f.getInteger(MediaFormat.KEY_SAMPLE_RATE), f.getInteger(MediaFormat.KEY_CHANNEL_COUNT),
+                        f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == android.media.AudioFormat.ENCODING_PCM_FLOAT)
                 }
+                override fun outputBuffer(index: Int): ByteBuffer = codec.getOutputBuffer(index)!!
+                override fun releaseOutputBuffer(index: Int) = codec.releaseOutputBuffer(index, false)
             }
-            return rate to channels
+            val src = object : PcmSource {
+                override fun readSampleData(buf: ByteBuffer) = ex.readSampleData(buf, 0)
+                override val sampleTime get() = ex.sampleTime
+                override fun advance() { ex.advance() }
+            }
+            return raw.outputStream().buffered(1 shl 16).use { os ->
+                drainPcm(io, src, a, b, fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE), fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT), os)
+            }
         } finally {
             runCatching { dec?.stop() }; runCatching { dec?.release() }
             ex.release()
         }
     }
+
+    /** The decoder as [drainPcm] uses it (the phone's MediaCodec; a stand-in in tests). */
+    internal interface PcmDecoder {
+        fun dequeueInputBuffer(timeoutUs: Long): Int
+        fun inputBuffer(index: Int): ByteBuffer
+        fun queueInputBuffer(index: Int, size: Int, timeUs: Long, flags: Int)
+        fun dequeueOutputBuffer(info: MediaCodec.BufferInfo, timeoutUs: Long): Int
+        /** (sample rate, channels, float samples) – asked after [MediaCodec.INFO_OUTPUT_FORMAT_CHANGED]. */
+        fun outputFormat(): Triple<Int, Int, Boolean>
+        fun outputBuffer(index: Int): ByteBuffer
+        fun releaseOutputBuffer(index: Int)
+    }
+
+    /** The compressed samples as [drainPcm] reads them (the phone's MediaExtractor; a stand-in in tests). */
+    internal interface PcmSource {
+        fun readSampleData(buf: ByteBuffer): Int
+        val sampleTime: Long
+        fun advance()
+    }
+
+    /**
+     * Decodes the source's samples from [a] (µs, the source already sought there) up to [b] through [codec] into [os]
+     * as 16-bit PCM; returns (sample rate, channels).
+     */
+    internal fun drainPcm(
+        codec: PcmDecoder, ex: PcmSource, a: Long, b: Long, rate0: Int, channels0: Int, os: java.io.OutputStream,
+        now: () -> Long = System::nanoTime, stallNs: Long = STALL_NS,
+    ): Pair<Int, Int> {
+        var rate = rate0
+        var channels = channels0
+        var float = false
+        val info = MediaCodec.BufferInfo()
+        var inDone = false
+        // the last time the decoder took a sample or gave something back: a decoder that stops doing either (one that
+        // never says the end of its output, or holds every buffer) ends the decode with an error – before, this loop
+        // spun for good and held the jobs' thread, and every later reverse, rendered effect and export behind it
+        var moved = now()
+        while (true) {
+            if (now() - moved > stallNs) error("the audio decoder stalled")
+            if (!inDone) {
+                val i = codec.dequeueInputBuffer(10_000)
+                if (i >= 0) {
+                    moved = now()
+                    val ib = codec.inputBuffer(i)
+                    val n = ex.readSampleData(ib)
+                    if (n < 0 || ex.sampleTime > b) { codec.queueInputBuffer(i, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
+                    else { codec.queueInputBuffer(i, n, ex.sampleTime, 0); ex.advance() }
+                }
+            }
+            val o = codec.dequeueOutputBuffer(info, 10_000)
+            if (o >= 0 || o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) moved = now()
+            if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                val (r, ch, fl) = codec.outputFormat()
+                rate = r; channels = ch; float = fl
+                continue
+            }
+            if (o < 0) continue
+            val ob = codec.outputBuffer(o)
+            if (info.size > 0) {
+                ob.position(info.offset); ob.limit(info.offset + info.size)
+                // 16 bits out (float is rescaled)
+                val pcm: ByteArray = if (float) {
+                    val fb = ob.order(ByteOrder.nativeOrder()).asFloatBuffer()
+                    val s = ByteArray(fb.remaining() * 2)
+                    var k = 0
+                    while (fb.hasRemaining()) { val v = (fb.get().coerceIn(-1f, 1f) * 32767f).toInt(); s[k++] = v.toByte(); s[k++] = (v shr 8).toByte() }
+                    s
+                } else ByteArray(info.size).also { ob.get(it) }
+                // only [a, b): frames before a and after b are cut away
+                val frameBytes = 2 * channels
+                val frames = pcm.size / frameBytes
+                val t0 = info.presentationTimeUs
+                val skip = if (t0 < a) ((a - t0) * rate / 1_000_000).toInt().coerceIn(0, frames) else 0
+                val keep = (((b - t0) * rate / 1_000_000).toInt()).coerceIn(0, frames)
+                if (keep > skip) os.write(pcm, skip * frameBytes, (keep - skip) * frameBytes)
+            }
+            codec.releaseOutputBuffer(o)
+            if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+        }
+        return rate to channels
+    }
+
+    /** How long the decoder may go without taking a sample or giving one back before it counts as stuck. */
+    internal const val STALL_NS = 15_000_000_000L
 
     /** [raw] (16-bit PCM) backwards as WAV, in chunks (memory suffices for long clips). */
     internal fun writeReversedWav(raw: File, out: File, rate: Int, channels: Int) {
@@ -536,4 +619,7 @@ object Reversals {
     }
 
     internal fun clearForTest() { synchronized(ready) { ready.clear() }; itemUris.clear() }
+
+    /** For tests: [r] on the jobs' thread (to hold it busy). */
+    internal fun runOnWorkerForTest(r: Runnable) = worker.execute(r)
 }
