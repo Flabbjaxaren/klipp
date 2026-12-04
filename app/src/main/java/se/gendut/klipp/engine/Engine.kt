@@ -307,7 +307,18 @@ data class ClipSnap(
      * track's rendered effects too plays only the track's effects after them ([AudioRenders.rewrite]).
      */
     val trackAfx: List<AfxSnap>? = null,
+    /**
+     * Set when a reversed clip plays its reversed file forwards ([Reversals.rewrite]): [reverse] is then false (the
+     * file runs forwards), but the keyframes still run backwards in media time ([keysReversed]).
+     */
+    val reversedFile: Boolean = false,
 ) {
+    /**
+     * The keyframes' time direction: backwards on a reversed clip, also once it plays its reversed file forwards
+     * ([reversedFile]) – the engine keeps the keys in the original media's time, so holds and eases stay put.
+     */
+    val keysReversed: Boolean get() = reverse || reversedFile
+
     /**
      * The source time (s in the file) shown at timeline time [t] – freeze frame, reverse and speed included
      * (the engine's source_time_at, without frame rounding).

@@ -208,17 +208,20 @@ private fun segmentMix(va: Double, vb: Double, p: Double, reversed: Boolean, e: 
     return vb + (va - vb) * e
 }
 
-/** The clip's properties at timeline time [t] (keyframes evaluated, a reversed clip's backwards). Without keyframes: unchanged. */
+/**
+ * The clip's properties at timeline time [t] (keyframes evaluated, a reversed clip's backwards – also while it plays its
+ * reversed file, [ClipSnap.keysReversed]). Without keyframes: unchanged.
+ */
 fun ClipSnap.at(t: Double): ClipSnap {
     if (kf.isEmpty()) return this
-    val p = kf[KfKeys.POSITION]?.xyAt(t, reverse)
+    val p = kf[KfKeys.POSITION]?.xyAt(t, keysReversed)
     return copy(
         x = p?.first ?: x,
         y = p?.second ?: y,
-        scale = kf[KfKeys.SCALE]?.valueAt(t, reversed = reverse) ?: scale,
-        rotation = kf[KfKeys.ROTATION]?.valueAt(t, reversed = reverse) ?: rotation,
-        opacity = kf[KfKeys.OPACITY]?.valueAt(t, reversed = reverse) ?: opacity,
-        levelDb = kf[KfKeys.LEVEL]?.valueAt(t, reversed = reverse) ?: levelDb,
+        scale = kf[KfKeys.SCALE]?.valueAt(t, reversed = keysReversed) ?: scale,
+        rotation = kf[KfKeys.ROTATION]?.valueAt(t, reversed = keysReversed) ?: rotation,
+        opacity = kf[KfKeys.OPACITY]?.valueAt(t, reversed = keysReversed) ?: opacity,
+        levelDb = kf[KfKeys.LEVEL]?.valueAt(t, reversed = keysReversed) ?: levelDb,
     )
 }
 

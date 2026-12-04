@@ -40,7 +40,7 @@ data class AudioPiece(
     val layoutItem: Long = item,
     /** The track's effects this piece plays after its own; null = the track's ([ClipSnap.trackAfx]). */
     val trackAfx: List<AfxSnap>? = null,
-    /** The clip plays its media backwards ([ClipSnap.reverse]): [levelKf] evaluate backwards too. */
+    /** The clip's keyframes run backwards ([ClipSnap.keysReversed], also from its reversed file): [levelKf] evaluate backwards too. */
     val reversed: Boolean = false,
 ) {
     val end get() = start + dur
@@ -57,7 +57,7 @@ object AudioPlanner {
     private const val EPS = 1e-6
 
     /** The clip's stream and channels on its piece (a crossfade's extra pieces too), and its direction for the level keys. */
-    private fun AudioPiece.sound(c: ClipSnap) = copy(stream = c.audioStream, channels = c.sourceChannels, layoutItem = c.layoutItem ?: c.item, trackAfx = c.trackAfx, reversed = c.reverse)
+    private fun AudioPiece.sound(c: ClipSnap) = copy(stream = c.audioStream, channels = c.sourceChannels, layoutItem = c.layoutItem ?: c.item, trackAfx = c.trackAfx, reversed = c.keysReversed)
 
     fun plan(t: TrackSnap, mediaDur: (Long) -> Double?): AudioTrackPlan {
         val clips = t.clips.sortedBy { it.start }

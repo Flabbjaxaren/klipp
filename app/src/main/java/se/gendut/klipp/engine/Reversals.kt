@@ -127,7 +127,7 @@ object Reversals {
         val (s0, s1) = rangeOf(c)
         val r = covering(uri, s0, s1, audio, streamFor(uri, c, audio)) ?: return c
         return c.copy(item = if (audio) r.aid else r.vid, sourceIn = (r.b - s1).coerceAtLeast(0.0), speed = kotlin.math.abs(c.speed), reverse = false,
-            layoutItem = c.layoutItem ?: c.item)
+            reversedFile = true, layoutItem = c.layoutItem ?: c.item)
     }
 
     /** Whether any reversed files exist (otherwise [playable] need not look). */

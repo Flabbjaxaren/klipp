@@ -391,7 +391,7 @@ object RenderCache {
     private fun videoKey(c: ClipSnap): String = listOf(
         c.item, r(c.start), r(c.duration), r(c.sourceIn), c.speed, c.x, c.y, c.scale, c.rotation, c.opacity,
         c.kf.filterKeys { it != KfKeys.LEVEL }, c.reverse, c.hold, c.enabled,
-    ).joinToString(";")
+    ).joinToString(";") + if (c.reversedFile) ";rk" else "" // keys backwards on a reversed file (pieces before were forwards)
 
     private fun r(v: Double) = Math.round(v * 1e5) / 1e5
 
