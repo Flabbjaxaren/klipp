@@ -1932,24 +1932,29 @@ class ProjectController(
         if (q != null) engine.tryExec("playhead.set", JSONObject().put("time", frameTicks(state.playhead.toDouble().coerceIn(0.0, q.duration.coerceAtLeast(0.0)))))
         // the project file and its side file as one pair (ProjectPair), and both or neither: a save cancelled after the
         // engine wrote the project file (a new save asked for meanwhile) never got to the side file
+        // (SaveSteps: a project file is never written over when what it replaces couldn't be kept)
         return withContext(NonCancellable) {
-            withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { ProjectPair.beforeSave(pf, mf) } }
-            engine.tryExec("file.save", JSONObject().put("path", pf.absolutePath)).onFailure {
-                onMessage(Str.t(R.string.projectcontroller_save_failed, it.message.orEmpty()))
-                return@withContext SaveOutcome.FAILED
-            }
-            try {
-                withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    writeAtomic(mf, ProjectPair.stamp(side, pf).toString(), bak = true)
-                    writeThumb(id, snap, links)
-                    runCatching { keepVersion(id, pf, mf) }
+            val r = SaveSteps.run(
+                keepPrevious = { withContext(kotlinx.coroutines.Dispatchers.IO) { ProjectPair.beforeSave(pf, mf) } },
+                writeProject = { engine.tryExec("file.save", JSONObject().put("path", pf.absolutePath)) },
+                writeSide = {
+                    withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        writeAtomic(mf, ProjectPair.stamp(side, pf).toString(), bak = true)
+                        writeThumb(id, snap, links)
+                        runCatching { keepVersion(id, pf, mf) }
+                    }
+                },
+            )
+            when (r.stop) {
+                SaveSteps.Stop.PREVIOUS -> {
+                    se.gendut.klipp.CrashReport.note("save stopped: the project file on disk couldn't be kept ($id)")
+                    onMessage(Str.t(R.string.projectcontroller_save_previous_failed))
                 }
-            } catch (e: java.io.IOException) {
-                onMessage(Str.t(R.string.projectcontroller_save_media_failed, e.message.orEmpty()))
-                return@withContext SaveOutcome.FAILED
+                SaveSteps.Stop.PROJECT_FILE -> onMessage(Str.t(R.string.projectcontroller_save_failed, r.detail.orEmpty()))
+                SaveSteps.Stop.SIDE_FILE -> onMessage(Str.t(R.string.projectcontroller_save_media_failed, r.detail.orEmpty()))
+                null -> projectsRevision++
             }
-            projectsRevision++
-            SaveOutcome.SAVED
+            r.outcome
         }
     }
 
@@ -2053,8 +2058,12 @@ class ProjectController(
     private suspend fun restoreNow() {
         val (side, sideNote0) = withContext(kotlinx.coroutines.Dispatchers.IO) { readSide(mediaFile) }
         // the project file the side file was written for (the app stopped between the two: the earlier pair, whole)
-        val settled = withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { ProjectPair.settle(projectFile, side, System.currentTimeMillis()) }.getOrDefault(ProjectPair.Settled.UNMATCHED)
+        val settled = withContext(kotlinx.coroutines.Dispatchers.IO) { ProjectPair.settle(projectFile, side, System.currentTimeMillis()) }
+        // (not opened as it is: it could be the wrong generation for its side file – the opening fails, said, and nothing
+        // is written over; it was taken as a file from elsewhere and opened without a word)
+        if (settled == ProjectPair.Settled.FAILED) {
+            se.gendut.klipp.CrashReport.note("open: the project's files couldn't be checked or put back ($currentId)")
+            throw java.io.IOException(Str.t(R.string.projectcontroller_pair_check_failed))
         }
         if (settled == ProjectPair.Settled.PREVIOUS) se.gendut.klipp.CrashReport.note("open: project file put back to the side file's pair ($currentId)")
         val sideNote = listOfNotNull(sideNote0, Str.t(R.string.projectcontroller_pair_previous).takeIf { settled == ProjectPair.Settled.PREVIOUS }).joinToString("; ").ifEmpty { null }

@@ -35,6 +35,8 @@
         <item quantity="other">%1$d klipp</item>
     </plurals>
     <string name="projectcontroller_save_failed">Kunde inte spara: %1$s</string>
+    <string name="projectcontroller_save_previous_failed">Kunde inte spara: den senast sparade versionen kunde inte behållas först, så inget skrevs. Projektet är fortfarande öppet med alla ändringar – försök igen, eller frigör utrymme på telefonen.</string>
+    <string name="projectcontroller_pair_check_failed">dess sparade filer kunde inte läsas för att kontrollera att de hör ihop – inget ändrades</string>
     <string name="projectcontroller_switch_stopped">Projektet kunde inte sparas, så det får vara öppet – inget av det går förlorat. Frigör lite utrymme på telefonen och försök igen.</string>
     <plurals name="projectcontroller_duck_kept_own">
         <item quantity="one">Ett ljud behåller sin egen volymkurva och sänks inte</item>

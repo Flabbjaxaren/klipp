@@ -6,6 +6,66 @@ package se.gendut.klipp.engine
  */
 enum class SaveOutcome { SAVED, SKIPPED, FAILED }
 
+/**
+ * The file operations a project's pair needs, in one place so a test can make each fail. They throw on a read or write
+ * error – never answer as if a file were absent.
+ */
+internal interface PairIo {
+    fun exists(f: java.io.File): Boolean = f.isFile
+    fun readText(f: java.io.File): String
+    fun hash(f: java.io.File): String
+    /** [from] to [to] through a temporary file and an atomic move (never half a file at [to]). */
+    fun copy(from: java.io.File, to: java.io.File)
+}
+
+internal object DiskPairIo : PairIo {
+    override fun readText(f: java.io.File): String = f.readText()
+    override fun hash(f: java.io.File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { i -> val b = ByteArray(1 shl 16); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+    override fun copy(from: java.io.File, to: java.io.File) {
+        val tmp = java.io.File(to.path + ".tmp")
+        from.copyTo(tmp, overwrite = true)
+        java.nio.file.Files.move(tmp.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+    }
+}
+
+/**
+ * One save of the project's two files, in order: the last whole pair kept ([ProjectPair.beforeSave]), the engine's
+ * project file, then the side file. A step that fails stops the ones after it: the project file is never written over
+ * when what it replaces couldn't be kept – the earlier pair's project file might be gone, and a side file failing next
+ * left no whole pair to open. The open project and its changes stay in memory either way ([SaveOutcome.FAILED]).
+ */
+internal object SaveSteps {
+    enum class Stop {
+        /** The project file on disk couldn't be told or kept: nothing was written. */
+        PREVIOUS,
+        /** The engine couldn't write the project file. */
+        PROJECT_FILE,
+        /** The side file couldn't be written (the project file is new; the earlier pair is kept – see [ProjectPair]). */
+        SIDE_FILE,
+    }
+
+    class Result(val outcome: SaveOutcome, val stop: Stop? = null, val detail: String? = null)
+
+    suspend fun run(
+        keepPrevious: suspend () -> ProjectPair.Prepared,
+        writeProject: suspend () -> kotlin.Result<*>,
+        writeSide: suspend () -> Unit,
+    ): Result {
+        if (keepPrevious() == ProjectPair.Prepared.FAILED) return Result(SaveOutcome.FAILED, Stop.PREVIOUS)
+        writeProject().exceptionOrNull()?.let { return Result(SaveOutcome.FAILED, Stop.PROJECT_FILE, it.message) }
+        try {
+            writeSide()
+        } catch (e: java.io.IOException) {
+            return Result(SaveOutcome.FAILED, Stop.SIDE_FILE, e.message)
+        }
+        return Result(SaveOutcome.SAVED)
+    }
+}
+
 /** Leaving the open project (opening another, starting a new one). */
 internal object ProjectSwitch {
     /**
@@ -30,32 +90,50 @@ internal object ProjectPair {
     /** The project file before the one being written: the one the side file on disk belongs to meanwhile. */
     fun prevOf(pf: java.io.File) = java.io.File(pf.path + ".prev")
 
-    fun hashOf(f: java.io.File): String? = if (!f.isFile) null else runCatching {
-        val md = java.security.MessageDigest.getInstance("SHA-256")
-        f.inputStream().use { i -> val b = ByteArray(1 shl 16); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }
-        md.digest().joinToString("") { "%02x".format(it) }
-    }.getOrNull()
+    /** The file's hash for a stamp; null when it can't be read (the side file is then written without one: see [beforeSave]). */
+    fun hashOf(f: java.io.File): String? = if (!f.isFile) null else runCatching { DiskPairIo.hash(f) }.getOrNull()
 
     fun stampOf(side: org.json.JSONObject?): String? = side?.optJSONObject(KEY)?.optString("fcproj")?.takeIf { it.isNotEmpty() }
 
-    private fun readJson(f: java.io.File): org.json.JSONObject? = if (!f.isFile) null else runCatching { org.json.JSONObject(f.readText()) }.getOrNull()
-
     /** Copies [from] to [to] through a temporary file and an atomic move (never half a file at [to]). */
-    fun copyAtomic(from: java.io.File, to: java.io.File) {
-        val tmp = java.io.File(to.path + ".tmp")
-        from.copyTo(tmp, overwrite = true)
-        java.nio.file.Files.move(tmp.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+    fun copyAtomic(from: java.io.File, to: java.io.File) = DiskPairIo.copy(from, to)
+
+    /** What [beforeSave] found and did. */
+    enum class Prepared {
+        /** No project file yet (a first save): nothing to keep. */
+        NOTHING,
+        /** The project file on disk – the side file's, or one without a stamp (older projects) – is kept as [prevOf]. */
+        KEPT,
+        /**
+         * The project file on disk isn't the side file's (an earlier save stopped between the two files, or the file came
+         * from elsewhere): [prevOf] – the last whole pair's, if any – stays as it is.
+         */
+        PREVIOUS_STAYS,
+        /** It couldn't be told or kept – a read, a hash or the copy failed: the project file must not be written over. */
+        FAILED,
     }
 
     /**
      * Before the engine writes [pf]: the project file now on disk is kept as [prevOf] – if it is the one the side file
      * [mf] belongs to (or that one has no stamp). An earlier save that wrote a project file but not its side file leaves
-     * the last complete pair's project file in place there.
+     * the last complete pair's project file in place there. A side file that can't be read, a project file that can't be
+     * hashed or a copy that fails is [Prepared.FAILED] – never taken as "no stamp" (that would copy a newer unpaired file
+     * over the last whole pair's) or "not the side file's" (that would write over a paired file with nothing kept).
+     * A damaged side file (not JSON) has no stamp to go by and counts as one without, as before.
      */
-    fun beforeSave(pf: java.io.File, mf: java.io.File) {
-        if (!pf.isFile) return
-        val stamp = stampOf(readJson(mf))
-        if (stamp == null || stamp == hashOf(pf)) copyAtomic(pf, prevOf(pf))
+    fun beforeSave(pf: java.io.File, mf: java.io.File, io: PairIo = DiskPairIo): Prepared {
+        if (!io.exists(pf)) return Prepared.NOTHING
+        val stamp = try {
+            if (!io.exists(mf)) null
+            else io.readText(mf).let { t -> try { stampOf(org.json.JSONObject(t)) } catch (e: org.json.JSONException) { null } }
+        } catch (e: Exception) {
+            return Prepared.FAILED
+        }
+        if (stamp != null) {
+            val h = try { io.hash(pf) } catch (e: Exception) { return Prepared.FAILED }
+            if (h != stamp) return Prepared.PREVIOUS_STAYS
+        }
+        return try { io.copy(pf, prevOf(pf)); Prepared.KEPT } catch (e: Exception) { Prepared.FAILED }
     }
 
     /** The side file [side], stamped with the project file [pf] the engine has just written. */
@@ -73,20 +151,29 @@ internal object ProjectPair {
         PREVIOUS,
         /** Neither matches (a project file written elsewhere, e.g. a package's): opened as it is. */
         UNMATCHED,
+        /**
+         * It couldn't be told or put back – a project file couldn't be hashed, or the copy back failed: the project is not
+         * opened (as it is, it could be the wrong generation for its side file), and nothing was written over.
+         */
+        FAILED,
     }
 
     /** Where a project file that is put aside is kept (not a name the projects page lists). */
     fun rescueOf(pf: java.io.File, now: Long) = java.io.File(pf.path + ".unpaired-" + now)
 
     /** Before a project is opened: makes [pf] the project file its side file [side] was written for (see [Settled]). */
-    fun settle(pf: java.io.File, side: org.json.JSONObject?, now: Long): Settled {
+    fun settle(pf: java.io.File, side: org.json.JSONObject?, now: Long, io: PairIo = DiskPairIo): Settled {
         val want = stampOf(side) ?: return Settled.NOT_STAMPED
-        if (hashOf(pf) == want) return Settled.PAIRED
         val prev = prevOf(pf)
-        if (hashOf(prev) != want) return Settled.UNMATCHED
-        if (pf.isFile) copyAtomic(pf, rescueOf(pf, now))
-        copyAtomic(prev, pf)
-        return Settled.PREVIOUS
+        return try {
+            if (io.exists(pf) && io.hash(pf) == want) return Settled.PAIRED
+            if (!io.exists(prev) || io.hash(prev) != want) return Settled.UNMATCHED
+            if (io.exists(pf)) io.copy(pf, rescueOf(pf, now))
+            io.copy(prev, pf)
+            Settled.PREVIOUS
+        } catch (e: Exception) {
+            Settled.FAILED
+        }
     }
 }
 

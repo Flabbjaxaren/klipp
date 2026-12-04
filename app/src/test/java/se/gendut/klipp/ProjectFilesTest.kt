@@ -12,6 +12,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import se.gendut.klipp.engine.ProjectPair
 import se.gendut.klipp.engine.ProjectPair.Settled
+import se.gendut.klipp.engine.ProjectPair.Prepared
+import se.gendut.klipp.engine.DiskPairIo
+import se.gendut.klipp.engine.PairIo
+import se.gendut.klipp.engine.SaveSteps
 import se.gendut.klipp.engine.ProjectSwitch
 import se.gendut.klipp.engine.SaveOutcome
 import java.io.File
@@ -119,5 +123,133 @@ class ProjectFilesTest {
         assertTrue("first save ${due - start} ms after the first change", due - start <= pacing.MAX_WAIT_MS)
         // a single change: the usual pause
         assertEquals(pacing.QUIET_MS, pacing.delayMs(10_000, 10_000))
+    }
+
+    // ---- F46: a save never writes over the project file when what it replaces couldn't be kept ----
+
+    /** The disk, with chosen operations failing as a full or failing storage would make them. */
+    private class FailingIo(var copyFails: Boolean = false, var hashFails: Boolean = false, var readFails: Boolean = false) : PairIo {
+        override fun readText(f: File): String = if (readFails) throw java.io.IOException("read refused") else DiskPairIo.readText(f)
+        override fun hash(f: File): String = if (hashFails) throw java.io.IOException("read refused") else DiskPairIo.hash(f)
+        override fun copy(from: File, to: File) = if (copyFails) throw java.io.IOException("no space left") else DiskPairIo.copy(from, to)
+    }
+
+    private var engineSaves = 0
+    private var sideSaves = 0
+
+    /** One save through the save's own steps (as the controller runs them), with [io] under the pair's step. */
+    private fun saveVia(io: PairIo, timeline: String, links: String) = kotlinx.coroutines.runBlocking {
+        SaveSteps.run(
+            keepPrevious = { ProjectPair.beforeSave(pf, mf, io) },
+            writeProject = { engineSaves++; pf.writeText(timeline); Result.success(Unit) },
+            writeSide = { sideSaves++; mf.writeText(ProjectPair.stamp(JSONObject().put("media", links), pf).toString()) },
+        )
+    }
+
+    /** A whole pair A (its project file and stamped side file) and the generation before it in .prev. */
+    private fun pairAWithPrevious() {
+        setUpFiles()
+        save("timeline 0", "links 0")
+        save("timeline A", "links A")
+        assertEquals("timeline 0", ProjectPair.prevOf(pf).readText())
+    }
+
+    private fun bytes() = Triple(pf.readText(), mf.readText(), ProjectPair.prevOf(pf).readText())
+
+    /** F46: the earlier pair can't be kept – the engine's save is never called, the save fails, A stays as it was. */
+    @Test fun aSaveStopsWhenThePreviousCantBeKept() {
+        pairAWithPrevious()
+        val a = bytes()
+        val io = FailingIo(copyFails = true)
+        // several in a row (each autosave tries again)
+        repeat(3) { n ->
+            val r = saveVia(io, "timeline B", "links B")
+            assertEquals("try $n", SaveOutcome.FAILED, r.outcome)
+            assertEquals(SaveSteps.Stop.PREVIOUS, r.stop)
+            assertEquals("the engine's save is not called", 0, engineSaves)
+            assertEquals(0, sideSaves)
+            assertEquals("pair A and its .prev untouched", a, bytes())
+            // and leaving the project – opening another, a new one – is stopped by that save (F01)
+            assertFalse(ProjectSwitch.mayLeave(r.outcome))
+        }
+        assertEquals(Settled.PAIRED, ProjectPair.settle(pf, JSONObject(mf.readText()), 1))
+        // storage back: the save goes through, A becomes the earlier pair
+        io.copyFails = false
+        val r = saveVia(io, "timeline B", "links B")
+        assertEquals(SaveOutcome.SAVED, r.outcome)
+        assertEquals("timeline A", ProjectPair.prevOf(pf).readText())
+        assertEquals(Settled.PAIRED, ProjectPair.settle(pf, JSONObject(mf.readText()), 1))
+    }
+
+    /** F46: a project file that can't be hashed is not taken as "not the side file's" – that wrote over it, nothing kept. */
+    @Test fun aHashErrorStopsTheSave() {
+        pairAWithPrevious()
+        val a = bytes()
+        assertEquals(Prepared.FAILED, ProjectPair.beforeSave(pf, mf, FailingIo(hashFails = true)))
+        val r = saveVia(FailingIo(hashFails = true), "timeline B", "links B")
+        assertEquals(SaveOutcome.FAILED, r.outcome)
+        assertEquals(0, engineSaves)
+        assertEquals(a, bytes())
+    }
+
+    /** F46: a side file that can't be read is not taken as one without a stamp (a newer unpaired file would replace .prev). */
+    @Test fun anUnreadableSideFileStopsTheSave() {
+        setUpFiles()
+        save("timeline 1", "links 1")
+        save("timeline 2", "links 2", sideWritten = false)
+        // .prev holds the last whole pair's file (timeline 1): copying timeline 2 over it would lose that pair
+        val before = bytes()
+        assertEquals(Prepared.FAILED, ProjectPair.beforeSave(pf, mf, FailingIo(readFails = true)))
+        assertEquals(before, bytes())
+        // read normally: the earlier pair's file stays where it is
+        assertEquals(Prepared.PREVIOUS_STAYS, ProjectPair.beforeSave(pf, mf))
+        assertEquals("timeline 1", ProjectPair.prevOf(pf).readText())
+    }
+
+    /** What stays as before: a first save, older projects without a stamp, a damaged side file, a save that went through. */
+    @Test fun legitimateCasesStillSave() {
+        setUpFiles()
+        assertEquals("a first save: nothing to keep", Prepared.NOTHING, ProjectPair.beforeSave(pf, mf))
+        pf.writeText("old timeline"); mf.writeText(JSONObject().put("media", "old").toString())
+        assertEquals("unstamped (older Klipp)", Prepared.KEPT, ProjectPair.beforeSave(pf, mf, FailingIo(hashFails = true)))
+        mf.writeText("{ not json")
+        assertEquals("a damaged side file: as unstamped", Prepared.KEPT, ProjectPair.beforeSave(pf, mf))
+        val r = saveVia(DiskPairIo, "timeline 2", "links 2")
+        assertEquals(SaveOutcome.SAVED, r.outcome)
+        assertEquals(1, engineSaves); assertEquals(1, sideSaves)
+    }
+
+    /** The side file's write failing after the project file: FAILED, and the earlier pair is what opens. */
+    @Test fun aFailedSideFileLeavesTheEarlierPair() {
+        pairAWithPrevious()
+        val r = kotlinx.coroutines.runBlocking {
+            SaveSteps.run(
+                keepPrevious = { ProjectPair.beforeSave(pf, mf) },
+                writeProject = { engineSaves++; pf.writeText("timeline B"); Result.success(Unit) },
+                writeSide = { throw java.io.IOException("no space left") },
+            )
+        }
+        assertEquals(SaveOutcome.FAILED, r.outcome)
+        assertEquals(SaveSteps.Stop.SIDE_FILE, r.stop)
+        assertEquals(Settled.PREVIOUS, ProjectPair.settle(pf, JSONObject(mf.readText()), 3))
+        assertEquals("timeline A", pf.readText())
+    }
+
+    /** F46: an opening whose check or putting back fails says so – never opened as a file from elsewhere (UNMATCHED). */
+    @Test fun aFailedCheckOrPutBackIsNotAnUnmatchedFile() {
+        setUpFiles()
+        save("timeline 1", "links 1")
+        val side = JSONObject(mf.readText())
+        assertEquals(Settled.FAILED, ProjectPair.settle(pf, side, 1, FailingIo(hashFails = true)))
+        save("timeline 2", "links 2", sideWritten = false)
+        // the copy back fails: FAILED, and the project file is as it was (nothing half written)
+        assertEquals(Settled.FAILED, ProjectPair.settle(pf, side, 2, FailingIo(copyFails = true)))
+        assertEquals("timeline 2", pf.readText())
+        // read normally: put back
+        assertEquals(Settled.PREVIOUS, ProjectPair.settle(pf, side, 2))
+        // a package's project (its files written together, stamp and all) opens paired; one from elsewhere unmatched
+        val pkg = File(tmp.root, "pkg.fcproj").apply { writeText("package timeline") }
+        assertEquals(Settled.PAIRED, ProjectPair.settle(pkg, ProjectPair.stamp(JSONObject(), pkg), 1))
+        assertEquals(Settled.UNMATCHED, ProjectPair.settle(pkg, JSONObject().put(ProjectPair.KEY, JSONObject().put("fcproj", "f00d")), 1))
     }
 }
