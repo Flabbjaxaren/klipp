@@ -150,7 +150,7 @@ object FollowPerson {
                 val q = controller.snapshot.sequence ?: return@launch
                 val plan = Reframe.plan(PersonFollow.centers(track), aspect, q.width, q.height, { t -> c.start + (t - c.sourceIn) / speed })
                     ?: error(Str.t(R.string.followperson_none))
-                controller.applyReframe(ch.clip, plan)
+                controller.applyReframe(ch.clip, plan, Str.t(R.string.followperson_title))
                 tracks[ch.clip] = track
                 // (followed through all of the clip, or lost on the way: said, so the rest can be done by hand)
                 val covered = if (hi - lo > 0.1) ((track.last().first - track.first().first) / (hi - lo)).coerceIn(0.0, 1.0) else 1.0

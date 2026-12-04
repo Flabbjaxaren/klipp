@@ -3294,11 +3294,11 @@ class ProjectController(
 
     /**
      * Auto reframe ([Reframe]): the clip's scale set to fill the frame and its position replaced by the plan's keyframes.
-     * One undo step.
+     * One undo step, named [label] (what was followed: Follow person's step was called "Follow face" too).
      */
-    suspend fun applyReframe(clipId: Long, plan: Reframe.Plan) = editLock.withLock {
+    suspend fun applyReframe(clipId: Long, plan: Reframe.Plan, label: String = Str.t(R.string.reframe_undo)) = editLock.withLock {
         val c = find(clipId)?.first ?: return@withLock
-        group(Str.t(R.string.reframe_undo)) {
+        group(label) {
             suspend fun cmd(param: String, extra: JSONObject.() -> Unit) =
                 engine.tryExec("effects.setParam", JSONObject().put("clip", clipId).put("effect", "motion").put("param", param).apply(extra))
             if (c.kf.containsKey(KfKeys.SCALE)) engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", clipId).put("effect", "motion").put("param", "scale"))
