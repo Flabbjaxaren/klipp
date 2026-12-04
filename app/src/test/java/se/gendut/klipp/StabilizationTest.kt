@@ -109,6 +109,52 @@ class StabilizationTest {
         println("solve 90 s: ${(System.nanoTime() - t0) / 1e6} ms")
     }
 
+    /**
+     * A tripod solve is linear in the path's length: the target (the path's mean) is computed once, not once per
+     * frame. A still camera keeps every target at 0, so the solve is the targets plus one coverage sweep – with the mean
+     * summed again for every frame, 100 000 frames took 4·10¹⁰ additions (about 40 s on a desktop). The time is
+     * measured, not left to @Test(timeout): the Robolectric runner doesn't stop a test that runs over.
+     */
+    @Test fun tripodSolveIsLinear() {
+        val m = 100_000
+        val p = WindowTrack(0.0, 1.0 / 30, FloatArray(m), FloatArray(m), FloatArray(m) { 1f }, FloatArray(m) { 1f }, smooth = 0f)
+        val t0 = System.nanoTime()
+        assertEquals(1f, Stabilization(p, 0.6f, 1, 1.2f).zoom(16f / 9f))
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        assertTrue("tripod solve of $m frames took $ms ms", ms < 5_000)
+    }
+
+    /** The tripod target is the old per-frame expression's value in every frame, bit for bit. */
+    @Test fun tripodTargetMatchesPerElementMean() {
+        val rnd = java.util.Random(7)
+        val cases = listOf(FloatArray(0), floatArrayOf(3.25f), floatArrayOf(-1f, 2.5f),
+            FloatArray(1000) { (rnd.nextGaussian() * 400).toFloat() },
+            FloatArray(1000) { if (it % 2 == 0) 1e6f * (1 + rnd.nextFloat()) else 1e-3f * rnd.nextFloat() })
+        for (v in cases) {
+            val t = Stabilization.tripodTarget(v)
+            assertEquals(v.size, t.size)
+            val want = java.lang.Float.floatToRawIntBits(v.average().toFloat())
+            for (x in t) assertEquals(want, java.lang.Float.floatToRawIntBits(x))
+        }
+    }
+
+    /** The solved tripod path, bit for bit (a checksum of every frame's transform and the zoom), with and without the fallback. */
+    private fun tripodChecksum(maxZoom: Float): Long {
+        val st = Stabilization(path, 0.5f, 1, maxZoom)
+        var h = java.lang.Float.floatToRawIntBits(st.zoom(16f / 9f)).toLong()
+        for (i in 0 until n) {
+            val a = st.transform(i * 0.04, 1920f, 1080f)
+            for (v in floatArrayOf(a.a, a.b, a.c, a.d, a.tx, a.ty)) h = h * 31 + java.lang.Float.floatToRawIntBits(v)
+        }
+        return h
+    }
+
+    @Test fun tripodSolvedPathUnchanged() {
+        // recorded from the solve that summed the mean per frame: the same Double mean, rounded to Float once
+        assertEquals(-6950500054531954909L, tripodChecksum(1.3f))
+        assertEquals(-3510958624894597695L, tripodChecksum(1.05f))
+    }
+
     @Test fun savedWithGrade() {
         val g = ClipGrade(stab = Stabilization(path, 0.4f))
         assertTrue(!g.isNeutral)

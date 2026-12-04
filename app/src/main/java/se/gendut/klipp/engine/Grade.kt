@@ -1041,7 +1041,7 @@ class Stabilization(val path: WindowTrack, val strength: Float = 0.6f, val mode:
         val pl = FloatArray(n) { kotlin.math.ln(path.s[it].coerceAtLeast(1e-3f)) }
         val pr = path.r.copyOf()
         // desired path
-        fun target(v: FloatArray): FloatArray = if (mode == 1) FloatArray(n) { v.average().toFloat() } else WindowTrack.gauss(v, sigma)
+        fun target(v: FloatArray): FloatArray = if (mode == 1) tripodTarget(v) else WindowTrack.gauss(v, sigma)
         var sx = target(px); var sy = target(py); var sl = target(pl); var sr = target(pr)
         fun fits(i: Int, z: Float) = covers(corr(px[i], py[i], pl[i], pr[i], sx[i], sy[i], sl[i], sr[i]), z, hw, hh)
         // smallest zoom that suffices for the desired path
@@ -1126,6 +1126,13 @@ class Stabilization(val path: WindowTrack, val strength: Float = 0.6f, val mode:
     override fun hashCode() = ((path.hashCode() * 31 + strength.hashCode()) * 31 + mode) * 31 + maxZoom.hashCode()
 
     companion object {
+        /**
+         * Tripod: every frame aims at the path's mean. The mean is summed once (in Double, in index order, rounded to
+         * Float once) and copied into every frame – summing it again per frame made a tripod solve quadratic in the
+         * path's length, seconds for a long 60 fps range.
+         */
+        internal fun tripodTarget(v: FloatArray): FloatArray { val m = v.average().toFloat(); return FloatArray(v.size) { m } }
+
         fun fromJson(o: JSONObject?): Stabilization? {
             val p = WindowTrack.fromJson(o?.optJSONObject("path")) ?: return null
             return Stabilization(p, o!!.optDouble("str", 0.6).toFloat(), o.optInt("mode", 0).coerceIn(0, 1), o.optDouble("zmax", 1.3).toFloat().coerceIn(1f, 1.5f))
