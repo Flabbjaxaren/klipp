@@ -75,6 +75,8 @@ class ProjectController(
 
     private val uris = mutableMapOf<Long, Uri>()
     private val crawSources = androidx.compose.runtime.mutableStateMapOf<Long, CrawSource>()
+    /** RAW develops that replaced one another with the same frames ([sourceFileOf]). */
+    private val sameFrames = se.gendut.klipp.SameFrames()
 
     fun crawSettings(item: Long): CrawSettings? = crawSources[item]?.settings
 
@@ -205,6 +207,8 @@ class ProjectController(
                 if (ok) {
                     sameFileAtOldAddress(was, pfd)
                     fds += pfd; uris[id] = new; offline.remove(id); MediaProbe.forget(new); n++
+                    // (a develop of the same source: an analysis running on the old one still fits)
+                    sameFrames.replaced(old, new)
                     // a placeholder's media and its clips take the clip's own name (they showed "…_placeholder_…"); a clip
                     // otherwise keeps the name it was put in with
                     if (Placeholder.isPlaceholder(old)) Placeholder.clipName(old)?.let { name ->
@@ -247,9 +251,10 @@ class ProjectController(
     /**
      * Which file an item plays, for checking that an analysis's result still belongs to it: the project's own file
      * (not a ProRes intermediate, which appears when its conversion is done), a made file's for a made item. A relink
-     * keeps the item's number but changes this.
+     * keeps the item's number but changes this; a RAW clip's develop replaced by another of the same source (a quick
+     * develop by its full one, a develop at other RAW settings) does not ([sameFrames]).
      */
-    fun sourceFileOf(item: Long): Uri? = if (item < 0) uriOf(item) else uris[item]
+    fun sourceFileOf(item: Long): Uri? = if (item < 0) uriOf(item) else sameFrames.identity(uris[item])
 
     /** A ProRes source's conversion state for the media panel; null = not ProRes. */
     fun proResStatus(item: Long): ProRes.Status? = uris[item]?.let { ProRes.statusOf(it) }
@@ -582,6 +587,7 @@ class ProjectController(
                 fds += pfd
                 val previous = uris[item]
                 uris[item] = Uri.fromFile(file)
+                previous?.let { sameFrames.replaced(it, Uri.fromFile(file)) }
                 offline.remove(item)
                 crawSources[item] = source.copy(settings = settings)
                 onRelink(source.settings)
@@ -2114,6 +2120,7 @@ class ProjectController(
     /** Opens [projectFile] in the engine (throws if it fails). The caller sets [restoring] and holds [editLock]. */
     private suspend fun restoreNow() {
         projectEpoch++
+        sameFrames.clear()
         val (side, sideNote0) = withContext(kotlinx.coroutines.Dispatchers.IO) { readSide(mediaFile) }
         // the project file the side file was written for (the app stopped between the two: the earlier pair, whole)
         val settled = withContext(kotlinx.coroutines.Dispatchers.IO) { ProjectPair.settle(projectFile, side, System.currentTimeMillis()) }
@@ -2234,6 +2241,7 @@ class ProjectController(
     /** Empty engine under a new project id: old addresses and file handles are released. */
     private suspend fun clearFor(id: String) {
         projectEpoch++
+        sameFrames.clear()
         engine.tryExec("file.newProject")
         // (what was copied belongs to the project it was copied in: its clips are of that project's files)
         copied = emptyList()

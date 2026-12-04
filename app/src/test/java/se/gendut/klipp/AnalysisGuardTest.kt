@@ -159,6 +159,40 @@ class AnalysisGuardTest {
         assertFalse(AnalysisGuard.sameReframeTarget(was, fileA, was.copy(start = 2.0), fileA))
     }
 
+    /**
+     * A MotionCam quick develop is replaced by its full develop on its own when that is done – the same clip, length and
+     * timing – and a develop at other RAW settings likewise: a reframe analysed meanwhile still lands. A relink by the
+     * person to another file, or a placeholder (one still picture) replaced by its develop, still turns it away.
+     */
+    @Test fun aDevelopSwapKeepsTheReframeButARelinkDoesNot() {
+        val dir = "file:///data/user/0/se.gendut.klipp/files/mcraw/"
+        val draft = Uri.parse(dir + "clip_ei800_draft_0123456789abcdef.mp4")
+        val full = Uri.parse(dir + "clip_ei800_fedcba9876543210.mp4")
+        val other = Uri.parse(dir + "clip_ei1600_00112233aabbccdd.mp4")
+        val card = Uri.parse(dir + "clip_placeholder_q1.mp4")
+        val was = ClipSnap(5L, 2L, "c", 1.0, 4.0, 0.5, 1.0, null)
+        val lines = SameFrames()
+        // the analysis starts on the quick develop; the full one takes its place before it is done
+        val file = lines.identity(draft)
+        lines.replaced(draft, full)
+        assertTrue(AnalysisGuard.sameReframeTarget(was, file, was, lines.identity(full)))
+        // one started after the swap matches too
+        assertTrue(AnalysisGuard.sameReframeTarget(was, lines.identity(full), was, lines.identity(full)))
+        // a develop at other RAW settings: still the same frames
+        lines.replaced(full, other)
+        assertTrue(AnalysisGuard.sameReframeTarget(was, file, was, lines.identity(other)))
+        // the person relinks the clip to another file: turned away
+        assertFalse(AnalysisGuard.sameReframeTarget(was, file, was, fileB))
+        // a placeholder's develop is not the card the faces were looked for in
+        val fresh = SameFrames()
+        val onCard = fresh.identity(card)
+        fresh.replaced(card, draft)
+        assertFalse(AnalysisGuard.sameReframeTarget(was, onCard, was, fresh.identity(draft)))
+        // a new project load forgets the lines
+        lines.clear()
+        assertFalse(AnalysisGuard.sameReframeTarget(was, file, was, lines.identity(full)))
+    }
+
     /** Speech: a transcript or captions made for one project load are not stored in the next (or after a failed open). */
     @Test fun speechResultsNeedTheSameProjectLoad() {
         assertTrue(AnalysisGuard.sameLoad(null, 4L))

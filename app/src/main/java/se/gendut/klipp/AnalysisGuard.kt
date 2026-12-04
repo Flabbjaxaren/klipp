@@ -52,6 +52,32 @@ internal object AnalysisGuard {
 }
 
 /**
+ * Which files show the same frames, for [AnalysisGuard.sameReframeTarget]: a RAW clip's develop replaced by another
+ * develop of the same source – a MotionCam quick develop by its full one when that is done (on its own, in the
+ * background), a develop at other RAW settings – keeps the clip, its length and timing; only the picture's quality or
+ * look differs, so a face found in the one is where it is in the other. Each such file is traced back to the file it
+ * took over from ([identity]); any other file (a relink by the person, a placeholder's card) stays its own.
+ */
+internal class SameFrames {
+    private val from = java.util.concurrent.ConcurrentHashMap<Uri, Uri>()
+
+    /**
+     * [new] took [old]'s place as a develop of the same source. A placeholder ([se.gendut.klipp.engine.Placeholder]:
+     * one still picture, the clip's middle frame) did not show the clip's frames: its develop is a file of its own.
+     */
+    fun replaced(old: Uri, new: Uri) {
+        if (se.gendut.klipp.engine.Placeholder.isPlaceholder(old)) return
+        val id = identity(old) ?: return
+        if (id == new) from.remove(new) else from[new] = id
+    }
+
+    /** The file [u] counts as for an analysis: the first develop in its line, or [u] itself. */
+    fun identity(u: Uri?): Uri? = u?.let { from[it] ?: it }
+
+    fun clear() = from.clear()
+}
+
+/**
  * The project is being left (another one opened or a new one made): the analyses running for it stop – their results
  * would not be kept – and what they show of it (messages, tracked points, the person chosen) goes, so none of it is
  * shown on, or applied to, the next project's clip with the same number. Model downloads go on (they belong to no
