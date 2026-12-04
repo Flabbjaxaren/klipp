@@ -1485,7 +1485,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     val want = -dt * orig.speed
                                     slipD = state.slipLimit(orig, want)
                                     if (DEBUG_GESTURES) println("slip move want=$want d=$slipD")
-                                    if (orig.kind == ClipKind.VIDEO) state.trimView = TrimView(orig.item, (orig.srcIn + slipD).toDouble())
+                                    if (orig.kind == ClipKind.VIDEO) state.trimView = orig.copy(srcIn = orig.srcIn + slipD).frameAt(orig.start)
                                 }
                                 rollPair != null && !lockedHit -> {
                                     val (l, r) = rollPair
@@ -1499,8 +1499,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     la?.let { x -> scope.launch { x.len.animateTo(l.length + d, spec) } }
                                     ra?.let { x -> scope.launch { x.start.animateTo(r.start + d, spec) }; scope.launch { x.len.animateTo(r.length - d, spec) } }
                                     loupe = ch.position
-                                    if (r.kind == ClipKind.VIDEO) state.trimView = TrimView(r.item, (r.srcIn + d * r.speed).toDouble(),
-                                        pair = l.takeIf { it.kind == ClipKind.VIDEO }?.let { TrimView(it.item, (it.srcIn + (it.length + d) * it.speed - FRAME).coerceAtLeast(it.srcIn).toDouble()) },
+                                    if (r.kind == ClipKind.VIDEO) state.trimView = r.frameAt(snapFrame(r.start + d)).copy(
+                                        pair = l.takeIf { it.kind == ClipKind.VIDEO }?.let { it.frameAt(snapFrame(it.end + d) - FRAME) },
                                         pairLeft = true)
                                 }
                                 razorDrag -> {
@@ -1591,9 +1591,10 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                         else null,
                                     )
                                     // the incoming frame, beside the outgoing clip's last frame when a clip ends right here
-                                    if (orig.kind == ClipKind.VIDEO) state.trimView = TrimView(orig.item, (orig.srcIn + (s - orig.start) * orig.speed).coerceAtLeast(0f).toDouble(),
+                                    // (the edge lands on a whole frame: the frame there, as the edit will start with it)
+                                    if (orig.kind == ClipKind.VIDEO) state.trimView = orig.frameAt(snapFrame(s)).copy(
                                         pair = state.clips.firstOrNull { it.track == orig.track && it.id != orig.id && it.kind == ClipKind.VIDEO && abs(it.end - orig.start) < 0.02f }
-                                            ?.let { l -> TrimView(l.item, (l.srcIn + l.length * l.speed - FRAME).coerceAtLeast(l.srcIn).toDouble()) },
+                                            ?.let { l -> l.frameAt(l.end - FRAME) },
                                         pairLeft = true)
                                     val spec = if (snap != null) Springs.snap() else Springs.follow()
                                     a.leftEdge = true
@@ -1635,9 +1636,10 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                         else null,
                                     )
                                     // the outgoing frame, beside the next clip's first frame when one starts right here
-                                    if (orig.kind == ClipKind.VIDEO) state.trimView = TrimView(orig.item, (orig.srcIn + (e - orig.start) * orig.speed - 0.04f).coerceAtLeast(orig.srcIn).toDouble(),
+                                    // (the last frame before the edge, which lands on a whole frame)
+                                    if (orig.kind == ClipKind.VIDEO) state.trimView = orig.frameAt(snapFrame(e) - FRAME).copy(
                                         pair = state.clips.firstOrNull { it.track == orig.track && it.id != orig.id && it.kind == ClipKind.VIDEO && abs(it.start - orig.end) < 0.02f }
-                                            ?.let { r -> TrimView(r.item, r.srcIn.toDouble()) },
+                                            ?.let { r -> r.frameAt(r.start) },
                                         pairLeft = false)
                                     val spec = if (snap != null) Springs.snap() else Springs.follow()
                                     a.leftEdge = false

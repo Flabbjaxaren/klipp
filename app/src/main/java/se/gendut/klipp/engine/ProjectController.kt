@@ -3949,6 +3949,7 @@ class ProjectController(
             enabled = enabled,
             hold = hold != null,
             reverse = reverse,
+            holdAt = hold?.toFloat(),
             group = group,
             label = se.gendut.klipp.ClipLabel.of(label),
             audioStream = audioStream,

@@ -80,6 +80,8 @@ data class Clip(
     val hold: Boolean = false,
     /** Plays in reverse. */
     val reverse: Boolean = false,
+    /** A freeze frame's source time (s): the one frame it shows (null = not a freeze frame, or not known). */
+    val holdAt: Float? = null,
     /** Compound clip: clips with the same group are selected, moved and graded together. */
     val group: Long? = null,
     /** Color label (a frame in the timeline); null = none. */
@@ -420,7 +422,35 @@ interface PropsBackend {
  * The frame at a clip edge being trimmed: media item and source time (s). [pair] = the frame on the other side of the
  * edit point (the neighboring clip's), shown beside it – on the left when [pairLeft].
  */
-data class TrimView(val item: Long, val sec: Double, val pair: TrimView? = null, val pairLeft: Boolean = false)
+/**
+ * A frame for the trim monitor: media [item]'s frame at source time [sec] – or, [ending], the frame that ends there (a
+ * reversed clip reads its source just below a time); [pair] the clip on the other side of the edit point.
+ */
+data class TrimView(val item: Long, val sec: Double, val pair: TrimView? = null, val pairLeft: Boolean = false, val ending: Boolean = false)
+
+/**
+ * The frame clip [c] shows at timeline time [t] (s), as the engine reads its source (a clip's source time at a timeline
+ * time): forward from its source in, reversed back from its source out – the frame ending there –, at its speed; a
+ * freeze frame its one frame. Trims keep the material where it lies, so the same mapping tells what a trimmed edge will
+ * show. The trim monitor, the roll and the slip all ask it: their frames were worked out forward only, and the outgoing
+ * frame 40 ms before the edge – a frame at 25 fps and normal speed only.
+ */
+fun Clip.frameAt(t: Float): TrimView {
+    if (hold) return TrimView(item, (holdAt ?: srcIn).toDouble())
+    val sp = abs(speed).toDouble()
+    val rel = (t - start).toDouble() * sp
+    return if (!reverse) TrimView(item, srcIn + rel) else TrimView(item, srcIn + length.toDouble() * sp - rel, ending = true)
+}
+
+/**
+ * The time to ask a nearest-frame lookup for so that it returns the frame that holds [sec] in a file of [fps] – the
+ * middle of that frame; [ending]: the frame that ends at [sec]. Unknown rate: [sec] (a hair before it when ending).
+ */
+fun sourceFrameMiddle(sec: Double, ending: Boolean, fps: Double?): Double {
+    val f = fps?.takeIf { it in 1.0..1000.0 } ?: return if (ending) (sec - 0.001).coerceAtLeast(0.0) else sec
+    val i = if (ending) kotlin.math.ceil(sec * f - 1e-3) - 1 else kotlin.math.floor(sec * f + 1e-3)
+    return (i.coerceAtLeast(0.0) + 0.5) / f
+}
 
 class EditorState(initial: List<Clip> = initialClips()) {
     var clips by mutableStateOf(initial)

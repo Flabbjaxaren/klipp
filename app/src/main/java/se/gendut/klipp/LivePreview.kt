@@ -628,11 +628,14 @@ private fun trimImage(controller: ProjectController, v: TrimView): ImageBitmap? 
     val ctx = LocalContext.current
     val uri = controller.uriOf(v.item)?.let { se.gendut.klipp.engine.Proxies.videoUri(it) } ?: return null
     var img by remember(v.item) { androidx.compose.runtime.mutableStateOf<ImageBitmap?>(null) }
-    Frames.cached(uri, v.sec)?.let { if (img !== it) img = it }
-    LaunchedEffect(uri, (v.sec * 25).roundToInt()) {
-        Frames.load(ctx, uri, v.sec, exact = false)?.let { img = it }
+    // the middle of the frame meant (the lookup takes the nearest frame); asked again for every frame – it went by 25ths
+    // of a second, so at 50 or 60 fps a step of one frame often kept the frame before
+    val at = se.gendut.klipp.sourceFrameMiddle(v.sec, v.ending, controller.snapshot.media.firstOrNull { it.id == v.item }?.fps)
+    Frames.cached(uri, at)?.let { if (img !== it) img = it }
+    LaunchedEffect(uri, Math.round(at * 1000.0)) {
+        Frames.load(ctx, uri, at, exact = false)?.let { img = it }
         kotlinx.coroutines.delay(90)
-        Frames.load(ctx, uri, v.sec, exact = true)?.let { img = it }
+        Frames.load(ctx, uri, at, exact = true)?.let { img = it }
     }
     return img
 }
