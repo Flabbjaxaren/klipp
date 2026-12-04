@@ -3,6 +3,8 @@
     <!-- Model.kt -->
     <string name="model_subtitle_prototype">Prototyp · låtsasklipp</string>
     <string name="model_track_locked">Spåret är låst</string>
+    <string name="model_split_at_edge">Inget att dela här – spelhuvudet står på klippets kant</string>
+    <string name="model_split_not_over">Flytta spelhuvudet över klippet för att dela det</string>
     <string name="model_select_two_clips">Markera minst två klipp</string>
     <string name="model_locked_not_moved">Klipp på låsta spår flyttas inte</string>
     <string name="model_locked_left">Klipp på låsta spår lämnas kvar</string>

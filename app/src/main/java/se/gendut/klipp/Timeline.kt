@@ -1781,7 +1781,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                             if (line != null && !(knife && !knifeBack.on)) {
                                 if (knife && line.second == line.third && orig != null) {
                                     // one track: the same as the razor's tap (linked sound follows the engine's rules)
-                                    if (line.first > orig.start + 0.04f && line.first < orig.end - 0.04f) { haptics.confirm(); state.split(orig.id, line.first) }
+                                    // (the same rule as every cut: at least a frame on each side; refused, it says why)
+                                    if (cutPoint(orig, line.first) != null) haptics.confirm()
+                                    state.split(orig.id, line.first)
                                 } else {
                                     val n = state.razorAcross(line.first, min(line.second, line.third)..max(line.second, line.third))
                                     if (n > 0) haptics.confirm()

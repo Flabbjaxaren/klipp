@@ -1839,7 +1839,7 @@ internal fun Modifier.swipeCut(state: EditorState, clip: Clip, pps: Float, hapti
             // the red line where it will cut, while the finger is down (as the timeline's knife)
             onKnife(t, true)
         }
-        if (back.on && t > c.start + 0.04f && t < c.end - 0.04f) { haptics.confirm(); state.split(c.id, t) }
+        if (back.on) { if (cutPoint(c, t) != null) haptics.confirm(); state.split(c.id, t) }
         onKnife(null, false)
     }
 }

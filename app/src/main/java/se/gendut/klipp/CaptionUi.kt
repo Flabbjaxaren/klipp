@@ -83,7 +83,8 @@ internal fun CaptionDock(state: EditorState) {
             },
             DockItem(Ic.Split, stringResource(R.string.captionui_split), "cap:Dela") {
                 val cap = c ?: return@DockItem
-                if (state.playhead <= cap.start + 0.04f || state.playhead >= cap.end - 0.04f) { state.onNotice?.invoke(Str.t(R.string.captionui_playhead_inside)); return@DockItem }
+                // (as a clip's cut: at least a frame on each side – 40 ms was a frame at 25 fps only)
+                if (snapFrame(state.playhead).let { it - cap.start <= FRAME / 2 || cap.end - it <= FRAME / 2 }) { state.onNotice?.invoke(Str.t(R.string.captionui_playhead_inside)); return@DockItem }
                 state.props?.splitCaption(cap.id, state.playhead)
             },
             DockItem(Ic.Plus, stringResource(R.string.captionui_new), "cap:Ny") {

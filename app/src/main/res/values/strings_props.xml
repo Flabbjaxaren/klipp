@@ -3,6 +3,8 @@
     <!-- Model.kt -->
     <string name="model_subtitle_prototype">Prototype · mock clips</string>
     <string name="model_track_locked">Track is locked</string>
+    <string name="model_split_at_edge">Nothing to split here – the playhead is on the clip\'s edge</string>
+    <string name="model_split_not_over">Move the playhead over the clip to split it</string>
     <string name="model_select_two_clips">Select at least two clips</string>
     <string name="model_locked_not_moved">Clips on locked tracks aren\'t moved</string>
     <string name="model_locked_left">Clips on locked tracks are left in place</string>

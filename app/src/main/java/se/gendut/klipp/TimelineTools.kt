@@ -46,7 +46,7 @@ object TimelineTools {
     fun lassoHits(poly: List<Offset>, rects: Map<Long, Rect>): Set<Long> =
         if (poly.size < 3) emptySet() else rects.filter { (_, r) -> overlaps(r, poly) }.keys
 
-    /** Clips the razor cuts at [at] on tracks [tracks] (not too close to an edge). */
-    fun razorCuts(clips: List<Clip>, at: Float, tracks: IntRange, margin: Float = 0.04f): List<Clip> =
-        clips.filter { it.track in tracks && at > it.start + margin && at < it.end - margin }
+    /** Clips the razor cuts at [at] on tracks [tracks]: those it leaves at least a frame on each side of ([cutPoint]). */
+    fun razorCuts(clips: List<Clip>, at: Float, tracks: IntRange): List<Clip> =
+        clips.filter { it.track in tracks && cutPoint(it, at) != null }
 }

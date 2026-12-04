@@ -435,6 +435,16 @@ data class TrimView(val item: Long, val sec: Double, val pair: TrimView? = null,
  * show. The trim monitor, the roll and the slip all ask it: their frames were worked out forward only, and the outgoing
  * frame 40 ms before the edge – a frame at 25 fps and normal speed only.
  */
+/**
+ * Where a cut at [at] lands in clip [c] – on the nearest whole frame, as the engine cuts – or null when it would leave
+ * less than a frame on a side (the playhead on the clip's edge, or not over it). A frame, not 40 ms: that was a frame
+ * at 25 fps only, refused a cut one frame from an edge even there, and at 50 or 60 fps one or two frames from it.
+ */
+fun cutPoint(c: Clip, at: Float): Float? {
+    val f = snapFrame(at)
+    return f.takeIf { it - c.start > FRAME / 2 && c.end - it > FRAME / 2 }
+}
+
 fun Clip.frameAt(t: Float): TrimView {
     if (hold) return TrimView(item, (holdAt ?: srcIn).toDouble())
     val sp = abs(speed).toDouble()
@@ -1260,7 +1270,7 @@ class EditorState(initial: List<Clip> = initialClips()) {
         val c = clips.firstOrNull { it.id == id } ?: return
         if (locked(c.track)) { onNotice?.invoke(Str.t(R.string.model_track_locked)); return }
         if (c.kind != ClipKind.VIDEO) { onNotice?.invoke(Str.t(R.string.model_freeze_video_only)); return }
-        backend?.freezeFrame(id, at.coerceIn(c.start, (c.end - 0.04f).coerceAtLeast(c.start)), seconds)
+        backend?.freezeFrame(id, at.coerceIn(c.start, (c.end - FRAME).coerceAtLeast(c.start)), seconds)
     }
 
     /** Play the clip in reverse (or forward again); linked audio follows. */
@@ -1272,9 +1282,14 @@ class EditorState(initial: List<Clip> = initialClips()) {
         backend?.setReverse(listOf(id), !c.reverse)
     }
 
+    /** Split clip [id] at [at] (on its nearest whole frame); a cut that would leave no frame on a side says why. */
     fun split(id: Long, at: Float) {
         val c = clips.firstOrNull { it.id == id } ?: return
-        if (at <= c.start + 0.04f || at >= c.end - 0.04f) return
+        if (cutPoint(c, at) == null) {
+            val over = snapFrame(at) >= c.start - FRAME / 2 && snapFrame(at) <= c.end + FRAME / 2
+            onNotice?.invoke(Str.t(if (over) R.string.model_split_at_edge else R.string.model_split_not_over))
+            return
+        }
         if (locked(c.track)) { onNotice?.invoke(Str.t(R.string.model_track_locked)); return }
         backend?.let { it.split(id, at); return }
         val leftLen = at - c.start
