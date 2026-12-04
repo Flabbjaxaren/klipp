@@ -695,9 +695,14 @@ void main() {
  */
 @OptIn(UnstableApi::class)
 class LookEffect(val look: Look) : GlEffect {
-    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(look, useHdr)
+    /** The look's uniform values – the look is fixed for the effect, so they are computed once, not every frame. */
+    internal val params = LookParams.of(look)
+    /** The LUT's share as a uniform (0..1). */
+    internal val lutMix = look.lutMix.coerceIn(0f, 1f)
 
-    private class Program(private val look: Look, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(look, params, lutMix, useHdr)
+
+    private class Program(look: Look, private val params: LookParams, private val lutMix: Float, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
         private val program: GlProgram
         private val lutTex: Int
         private val lut: CubeLut = look.lut?.takeIf { look.lutMix > 0.005f } ?: CubeLut.identity(2)
@@ -739,17 +744,16 @@ class LookEffect(val look: Look) : GlEffect {
                 program.use()
                 program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
                 program.setSamplerTexIdUniform("uLut", lutTex, 1)
-                val p = LookParams.of(look)
-                program.setFloatsUniform("uScale", p.scale)
-                program.setFloatUniform("uContrastFactor", p.contrastFactor)
-                program.setFloatUniform("uSatShift", p.satShift)
+                program.setFloatsUniform("uScale", params.scale)
+                program.setFloatUniform("uContrastFactor", params.contrastFactor)
+                program.setFloatUniform("uSatShift", params.satShift)
                 program.setFloatUniform("uUseLut", if (useLut) 1f else 0f)
                 program.setFloatUniform("uSize", lut.size.toFloat())
                 program.setFloatUniform("uTilesPerRow", lut.tilesPerRow.toFloat())
                 program.setFloatsUniform("uTexSize", texSize)
                 program.setFloatsUniform("uDomainMin", lut.domainMin)
                 program.setFloatsUniform("uDomainMax", lut.domainMax)
-                program.setFloatUniform("uMix", look.lutMix.coerceIn(0f, 1f))
+                program.setFloatUniform("uMix", lutMix)
                 program.bindAttributesAndUniforms()
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
                 GlUtil.checkGlError()
