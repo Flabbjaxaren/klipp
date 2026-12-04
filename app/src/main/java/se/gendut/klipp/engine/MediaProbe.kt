@@ -23,17 +23,56 @@ object MediaProbe {
     data class Info(val duration: Double, val videoStart: Double?, val fps: Double?)
 
     private val cache = ConcurrentHashMap<String, Info>()
-    private val failed = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Files that could not be read, with when (elapsedRealtime): they are not read again for [RETRY_MS]. It used to be a
+     * set that was never emptied – one passing error from a document provider left the file on the engine's lengths and
+     * rates for as long as the app ran. Now it is read again a while later, or at once when it is linked anew ([forget]).
+     */
+    private val failed = ConcurrentHashMap<String, Long>()
+    private const val RETRY_MS = 30_000L
+
+    /** One lock per file: callers that ask for the same file at the same time share one read of it (see [probe]). */
+    private val locks = ConcurrentHashMap<String, Any>()
+
+    /** What reads a file (the tests count the reads). */
+    internal var reader: (Context, Uri) -> Info? = ::read
 
     /** Already probed (immediate, for building playback on the main thread). */
     fun cached(uri: Uri?): Info? = uri?.let { cache[it.toString()] }
 
-    /** Probe the file (a few milliseconds, not on the main thread). null if it can't be read. */
+    /**
+     * Probe the file (a few milliseconds, not on the main thread). null if it can't be read.
+     *
+     * Each refresh right after an import or a project open started its own probe of the same new files, and the reads
+     * all found the cache empty, so the file was opened once per refresh (by several extractors each time). Now a
+     * second caller waits for the read already running and takes its result.
+     */
     fun probe(context: Context, uri: Uri): Info? {
         val key = uri.toString()
         cache[key]?.let { return it }
-        if (key in failed) return null
-        val info = runCatching {
+        synchronized(locks.computeIfAbsent(key) { Any() }) {
+            cache[key]?.let { return it }
+            if (failed[key]?.let { android.os.SystemClock.elapsedRealtime() - it < RETRY_MS } == true) return null
+            val info = runCatching { reader(context, uri) }.getOrNull()
+            if (info != null) { cache[key] = info; failed.remove(key) } else failed[key] = android.os.SystemClock.elapsedRealtime()
+            return info
+        }
+    }
+
+    /** The file is linked anew (relinked, found again, imported): a read that failed before is tried again at once. */
+    fun forget(uri: Uri) { failed.remove(uri.toString()) }
+
+    /**
+     * The files of [media] that need a probe and that no probe is reading yet: the file or its proxy not probed, and
+     * its key added to [inFlight] here (the caller removes it when its probe has ended – also when it was cancelled).
+     * Without that, every refresh while the first probe ran found the same files missing and started another.
+     */
+    internal fun <M> todo(media: List<Pair<M, Uri>>, inFlight: MutableSet<String>, proxyOf: (Uri) -> Uri): List<Pair<M, Uri>> =
+        media.filter { (_, u) -> (cached(u) == null || (proxyOf(u) != u && cached(proxyOf(u)) == null)) && inFlight.add(u.toString()) }
+
+    private fun read(context: Context, uri: Uri): Info? =
+        runCatching {
             val ex = MediaExtractorCompat(androidx.media3.extractor.DefaultExtractorsFactory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
             try {
                 ex.setDataSource(uri, 0)
@@ -61,9 +100,6 @@ object MediaProbe {
                 ex.release()
             }
         }.getOrNull()
-        if (info != null) cache[key] = info else failed += key
-        return info
-    }
 
     /**
      * The length that applies to a file: Media3's when available. If the engine's is shorter, that one is used (the
@@ -149,4 +185,7 @@ object MediaProbe {
 
     /** For tests. */
     internal fun put(uri: Uri, info: Info) { cache[uri.toString()] = info }
+
+    /** For tests: nothing probed or failed, the real reader. */
+    internal fun clearForTest() { cache.clear(); failed.clear(); reader = ::read }
 }

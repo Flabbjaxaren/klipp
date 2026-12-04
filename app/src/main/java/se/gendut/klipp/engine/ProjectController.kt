@@ -204,7 +204,7 @@ class ProjectController(
                     .put("path", FdPath.of(pfd.fd, displayName(new), "video/mp4")).put("force", true)).isSuccess
                 if (ok) {
                     sameFileAtOldAddress(was, pfd)
-                    fds += pfd; uris[id] = new; offline.remove(id); n++
+                    fds += pfd; uris[id] = new; offline.remove(id); MediaProbe.forget(new); n++
                     // a placeholder's media and its clips take the clip's own name (they showed "…_placeholder_…"); a clip
                     // otherwise keeps the name it was put in with
                     if (Placeholder.isPlaceholder(old)) Placeholder.clipName(old)?.let { name ->
@@ -339,7 +339,7 @@ class ProjectController(
         val p = JSONObject().put("item", item).put("path", FdPath.of(pfd.fd, displayName(doc), context.contentResolver.getType(doc)))
             .put("force", !checked).put("relinkOthers", false).put("match", JSONObject().put("fileName", false).put("extension", false))
         val ok = engine.tryExec("media.relink", p).isSuccess
-        if (ok) { fds += pfd; uris[item] = doc; offline.remove(item) } else runCatching { pfd.close() }
+        if (ok) { fds += pfd; uris[item] = doc; offline.remove(item); MediaProbe.forget(doc) } else runCatching { pfd.close() }
         return ok
     }
 
@@ -362,7 +362,7 @@ class ProjectController(
                     val pfd = withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { context.contentResolver.openFileDescriptor(u, "r") }.getOrNull() } ?: continue
                     val ok = engine.tryExec("media.relink", JSONObject().put("item", id)
                         .put("path", FdPath.of(pfd.fd, displayName(u), context.contentResolver.getType(u))).put("force", true)).isSuccess
-                    if (ok) { fds += pfd; uris[id] = u; offline.remove(id); found++ } else runCatching { pfd.close() }
+                    if (ok) { fds += pfd; uris[id] = u; offline.remove(id); MediaProbe.forget(u); found++ } else runCatching { pfd.close() }
                 }
                 refresh()
                 saveLocked()
@@ -478,6 +478,7 @@ class ProjectController(
                         val k = (0 until paths.length()).firstOrNull { paths.getString(it) == byPath[id] }
                             ?: i.takeIf { items.length() == opened.size } ?: continue
                         uris[id] = opened[k].uri
+                        MediaProbe.forget(opened[k].uri)
                         val craw = opened[k].craw
                         if (craw != null) crawSources[id] = craw else crawSources.remove(id)
                         used += k
@@ -1893,8 +1894,8 @@ class ProjectController(
      * are recomputed with them. If the engine's length differs by more than a frame, it's noted (diagnostics).
      */
     private fun probeMedia(snap: Snapshot) {
-        val todo = snap.media.mapNotNull { m -> uriOf(m.id)?.let { m to it } }
-            .filter { (_, u) -> MediaProbe.cached(u) == null || (Proxies.videoUri(u) != u && MediaProbe.cached(Proxies.videoUri(u)) == null) }
+        // (files a probe of an earlier refresh is still reading are left to it – see MediaProbe.todo)
+        val todo = MediaProbe.todo(snap.media.mapNotNull { m -> uriOf(m.id)?.let { m to it } }, probing, Proxies::videoUri)
         if (todo.isEmpty()) return
         scope.launch {
             var any = false
@@ -1916,8 +1917,14 @@ class ProjectController(
                 }
             }
             if (any) refresh(force = true)
+        }.invokeOnCompletion {
+            // done, failed or cancelled (also before it started): the files can be probed again
+            todo.forEach { (_, u) -> probing.remove(u.toString()) }
         }
     }
+
+    /** Files [probeMedia] is reading now (any thread may end a probe). */
+    private val probing: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     // ------------------------------------------------------------------ save / open
 
@@ -2152,6 +2159,7 @@ class ProjectController(
             if (pfd == null) { missing++; offline[f.id] = f.u; unreachable += f.id; continue }
             fds += pfd
             uris[f.id] = f.u
+            MediaProbe.forget(f.u)
             engine.tryExec("media.relink", JSONObject().put("item", f.id).put("path", FdPath.of(pfd.fd, f.name, f.mime)).put("force", true).put("relinkOthers", false))
                 .onFailure { missing++; unreachable += f.id; se.gendut.klipp.CrashReport.note("relink ${f.id}: ${it.message}") }
         }
@@ -3418,6 +3426,7 @@ class ProjectController(
                 val id = r.optJSONArray("items")?.optLong(0) ?: error("the import produced no clip")
                 imported = id
                 uris[id] = u
+                MediaProbe.forget(u)
                 engine.tryExec("clip.rename", JSONObject().put("item", id).put("name", name))
                 // magnetic: connected below the storyline on the first free track (a new one when all are taken) – it
                 // never covers other sound; on tracks: on the track asked for
