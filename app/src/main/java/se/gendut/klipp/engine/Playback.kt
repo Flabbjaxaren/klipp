@@ -479,6 +479,38 @@ object CompositionBuilder {
         )
     }
 
+    /**
+     * Is there something to export: a clip on a video track (a picture or a title – also on a hidden track or disabled,
+     * as before) or a caption. Captions alone are shown on the monitor (hasPicture) and now exported on black (see
+     * [needsBlankBase]); before, they were refused as an empty timeline. Sound alone is still refused.
+     */
+    fun exportHasContent(s: Snapshot): Boolean {
+        val q = s.sequence ?: return false
+        return q.video.any { it.clips.isNotEmpty() } || q.captions.isNotEmpty()
+    }
+
+    /**
+     * Does the export need a black picture under its text: titles or captions, but no picture sequence ([videoSeqs] = the
+     * layers' sequences). Only the whole timeline's export – the preview draws the text itself (and plays without a picture
+     * as before), a pre-rendered part ([range]) holds no text.
+     */
+    internal fun needsBlankBase(plan: LayerPlan?, videoSeqs: Int, range: ClosedFloatingPointRange<Double>?, export: Boolean): Boolean =
+        export && plan != null && videoSeqs == 0 && range == null && plan.overlays.isNotEmpty() && plan.length > 0.0
+
+    /**
+     * The black base under text without a picture (see [needsBlankBase]): one empty stretch over the whole plan, at the
+     * project's size and the export's frame rate – the blank image with a frame on every slot, as a layer's empty
+     * stretches in the export ([videoGap], KlippFrameFill); Media3's gap before [BlankFrame] is ready.
+     */
+    private fun blankBase(plan: LayerPlan, fps: Double): EditedMediaItemSequence {
+        val b = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
+        val fit = androidx.media3.effect.Presentation.createForWidthAndHeight(plan.width, plan.height, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT)
+        val fill = if (fps > 0.0) androidx.media3.effect.KlippFrameFill(FillPlanner(fps, Math.round(plan.origin * 1e6), Math.round(plan.total * 1e6),
+            listOf(Long.MIN_VALUE..Long.MAX_VALUE), Math.round(plan.origin * 1e6))) else null
+        videoGap(b, plan.length, multi = true, fps = fps, fit = fit, fill = fill)
+        return b.build()
+    }
+
     /** The composition, whether it needs the multi-layer compositor, and the time interpreters (for calibration against the player). */
     class Built(val composition: Composition, val multi: Boolean, val plan: LayerPlan?, val times: List<TimeBase>)
 
@@ -650,6 +682,11 @@ object CompositionBuilder {
         // the size the effects compute at (the downscale before them): the preview's, also when the frames are larger
         val (ew, eh) = if (plan == null || previewShort <= 0) 0 to 0 else previewSize(plan.width, plan.height, previewShort)
         plan?.layers?.forEach { l -> layerSequence(l, plan, videoUriOf, mdVideo, multi, clipTime, grades, liveGrades, nodeCache, uriOf, md, pw, ph, workW = ew, workH = eh, fps =  output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps, fillSlots = output != null, realStarts = realStarts, oneRenderer = output == null && LiveCuts.oneRenderer, hlg = output?.hlg == true)?.let { seqs += it } }
+        // text without a picture (titles only, the picture track hidden or its clips disabled, captions): a black base of
+        // the timeline's size and length for the titles and captions to be drawn on – they are effects on the picture's
+        // chain, and without a picture sequence there was none: the export failed ("the timeline is empty") or, with
+        // sound, made a sound-only file
+        if (needsBlankBase(plan, seqs.size, range, output != null)) seqs += blankBase(plan!!, output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps)
         val hasVideo = seqs.isNotEmpty()
         // export without audio (and pre-render): no audio sequences
         val audio = if (output?.audio == false || range != null) emptyList() else q.audio
@@ -1618,6 +1655,8 @@ object Exporter {
         context: Context, s: Snapshot, uriOf: (Long) -> Uri?, name: String, look: Look, master: Float,
         grades: Map<Long, ClipGrade>, fx: FxRegistry, settings: ExportSettings, side: ProjectSide, onProgress: (Int) -> Unit,
     ): Result<Uri> {
+        // the blank image (a black base under titles and captions without a picture, see CompositionBuilder.blankBase)
+        BlankFrame.init(context)
         // the freeze frames must exist (otherwise they became gaps in the file)
         runCatching { FrameHolds.await(context, FrameHolds.holdsOf(s, uriOf)) }.onFailure { return Result.failure(it) }
         // the reversed clips' files likewise (otherwise they played forwards in the file)

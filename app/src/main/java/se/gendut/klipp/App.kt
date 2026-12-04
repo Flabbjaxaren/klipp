@@ -388,7 +388,7 @@ private fun KlippAppContent(
             AppPrefs.setNotifyAsked(context)
             notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (c.snapshot.sequence?.video?.any { it.clips.isNotEmpty() } != true) { toaster.show(Str.t(R.string.app_timeline_empty)); return }
+        if (!se.gendut.klipp.engine.CompositionBuilder.exportHasContent(c.snapshot)) { toaster.show(Str.t(R.string.app_timeline_empty)); return }
         // MotionCam clips still in their placeholder or quick (half size) develop: the export waits for the full ones
         val drafts = c.snapshot.media.count { m -> c.uriOf(m.id).let { se.gendut.klipp.engine.McrawStore.isDraft(context, it) || se.gendut.klipp.engine.Placeholder.isPlaceholder(it) } }
         if (drafts > 0) { toaster.show(Str.p(R.plurals.mcraw_export_wait, drafts, drafts)); return }
@@ -401,6 +401,8 @@ private fun KlippAppContent(
     var shareNext by remember { mutableStateOf(false) }
     fun runExport(settings: se.gendut.klipp.engine.ExportSettings, name: String) {
         val c = controller ?: return
+        // (also asked here: "Try again" after a refused start comes straight here, with the timeline as it is now)
+        if (!se.gendut.klipp.engine.CompositionBuilder.exportHasContent(c.snapshot)) { toaster.show(Str.t(R.string.app_timeline_empty)); return }
         se.gendut.klipp.engine.ExportSettings.save(context, c.currentId, settings)
         lastExportAsk = settings to name
         // color-graded clips always become SDR (grading is done in SDR) – except HLG made from the grades' OpenDRT
