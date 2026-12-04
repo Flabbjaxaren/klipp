@@ -254,6 +254,67 @@ class ProjectResourcesTest {
         assertArrayEquals(brand, File(luts, "Brand (12ab34cd).cube").readBytes())
     }
 
+    @Test fun aNameTheLutOrFontImportGivesStaysTheSameWhenItsPackageComesBack() {
+        val luts = tmp.newFolder("import-luts")
+        val fonts = tmp.newFolder("import-fonts")
+        // what a provider may call a picked file: spaces and dots at the ends, a long name cut at a space, nothing left
+        val picked = listOf("Look .cube", " Look2.cube", ". .x.cube", "..y.cube", "a".repeat(39) + " b.cube", ".cube", "Brand (2).cube")
+        for ((i, d) in picked.withIndex()) {
+            val lut = LutStore.importName(d, "LUT")
+            val font = LutStore.importName(d.replace(".cube", ".ttf"), "Typsnitt")  // as Fonts.import names it
+            for (n in listOf(lut, font)) {
+                assertTrue("$d -> '$n'", n.isNotEmpty())
+                // a stored name is one the next import keeps as it is
+                assertEquals("$d -> '$n'", n, LutStore.clean(n))
+            }
+            // the import stored the file under it; the project's package carries that name back to this phone
+            val lutBytes = cube(0.1f + i / 20f).toByteArray()
+            val fontBytes = ByteArray(100 + i) { (i + 1).toByte() }
+            File(luts, "$lut.cube").writeBytes(lutBytes)
+            File(fonts, "$font.ttf").writeBytes(fontBytes)
+            val before = filesIn(luts, fonts)
+            val got = ProjectResources.install(listOf(
+                unpacked(ProjectResources.LUT, lut, lutBytes, "cube"),
+                unpacked(ProjectResources.FONT, font, fontBytes, "ttf"),
+            ), luts, fonts)
+            assertEquals(d, mapOf(lut to lut), got.luts)
+            assertEquals(d, mapOf(font to font), got.fonts)
+            assertEquals(d, before, filesIn(luts, fonts))
+        }
+    }
+
+    @Test fun aNameAnOlderImportKeptWithSpacesOrDotsAtItsEndsIsStillFound() {
+        // the LUT and font imports kept "Look " and " Acme" as they were; their packages carry those names
+        val luts = tmp.newFolder("kept-luts")
+        val fonts = tmp.newFolder("kept-fonts")
+        val look = cube(0.3f).toByteArray()
+        val acme = ByteArray(300) { 4 }
+        File(luts, "Look .cube").writeBytes(look)
+        File(luts, "Looks").mkdirs(); File(luts, "Looks/.x.cube").writeBytes(look)
+        File(fonts, " Acme.ttf").writeBytes(acme)
+        val before = filesIn(luts, fonts)
+        val got = ProjectResources.install(listOf(
+            unpacked(ProjectResources.LUT, "Look ", look, "cube"),
+            unpacked(ProjectResources.LUT, "Looks/.x", look, "cube"),
+            unpacked(ProjectResources.FONT, " Acme", acme, "ttf"),
+        ), luts, fonts)
+        assertEquals(mapOf("Look " to "Look ", "Looks/.x" to "Looks/.x"), got.luts)
+        assertEquals(mapOf(" Acme" to " Acme"), got.fonts)
+        assertEquals(before, filesIn(luts, fonts))
+
+        // other content under such a name is never used, and nothing is written under it: a clean name of its own
+        val other = cube(0.6f).toByteArray()
+        val moved = ProjectResources.install(listOf(unpacked(ProjectResources.LUT, "Look ", other, "cube")), luts, fonts)
+        val name = moved.luts.getValue("Look ")
+        assertTrue(name, name != "Look " && name == LutStore.clean(name))
+        assertArrayEquals(other, File(luts, "$name.cube").readBytes())
+        assertArrayEquals(look, File(luts, "Look .cube").readBytes())
+        // a name that would leave its folder is never taken as it is
+        File(luts, "x.cube").writeBytes(look)
+        val up = ProjectResources.install(listOf(unpacked(ProjectResources.LUT, "../x", look, "cube")), File(luts, "Looks"), fonts)
+        assertTrue(up.luts.getValue("../x"), !up.luts.getValue("../x").contains(".."))
+    }
+
     @Test fun aLutTooLargeForThePackageIsLeftOutNotFatal() {
         val limits = PackageLimits(maxOtherEntryBytes = 400)
         // Brand is larger than an entry may be: the package is made, without it, and says so

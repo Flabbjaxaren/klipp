@@ -145,15 +145,16 @@ object ProjectResources {
         for (k in 2..99) yield("${base.take(40 - tag.length - 4 - k.toString().length).trimEnd()} - $tag-$k")
     }
 
-    private val OLD_MADE = Regex("(.+) \\(([0-9a-f]{8})(-[0-9]{1,2})?\\)")
+    private val STORED = Regex("[\\p{L}\\p{N} _.()-]{1,40}")
 
     /**
-     * [part] (a package's name for a LUT, without its group, or a font) when it is a name an earlier import made with
-     * the fingerprint in brackets – such a name was not [clean]'s, but its file is here under it and a project names
-     * it; null for any other name.
+     * [part] (a package's name for a LUT, its group, or a font) when it can be a name this phone stored that [clean]
+     * would change: one an earlier import made with the fingerprint in brackets ("Brand (12ab34cd)"), or one the LUT and
+     * font imports kept with a space or dot at its ends ("Look ", " Acme", ".x"). The project names it and its file is
+     * here under it, so the identical file is used as it is; nothing is ever written under such a name. Null for a name
+     * with other characters or of dots and spaces only ("." and ".." are folders).
      */
-    private fun oldMade(part: String): String? =
-        part.takeIf { it.length <= 40 && OLD_MADE.matches(it) && clean(it) == it.replace('(', '_').replace(')', '_') }
+    private fun stored(part: String): String? = part.takeIf { STORED.matches(it) && it.any { c -> c != '.' && c != ' ' } }
 
     /** True when [f] is a file with [sha] (that resource's file, already here). */
     private fun same(f: File, sha: String) = f.isFile && sha256(f) == sha
@@ -163,7 +164,11 @@ object ProjectResources {
         val group = if (parts.size >= 2) clean(parts[parts.size - 2]) else ""
         val base = clean(parts.last()).ifEmpty { "LUT" }
         val folder = if (group.isEmpty()) dir else File(dir, group)
-        oldMade(parts.last())?.let { c -> if (same(File(folder, "$c.cube"), r.sha256)) return if (group.isEmpty()) c else "$group/$c" }
+        if (parts.size <= 2) {
+            val g = if (parts.size == 2) stored(parts[0]) else ""
+            val c = stored(parts.last())
+            if (g != null && c != null && same(File(if (g.isEmpty()) dir else File(dir, g), "$c.cube"), r.sha256)) return r.name
+        }
         for (c in candidates(base, r.sha256)) {
             val target = File(folder, "$c.cube")
             if (target.exists()) {
@@ -183,7 +188,7 @@ object ProjectResources {
     private fun installFont(r: ProjectPackage.UnpackedResource, dir: File, created: MutableList<File>): String? {
         val base = clean(r.name).ifEmpty { "Font" }
         val ext = r.file.extension.lowercase()
-        oldMade(r.name)?.let { c -> if (listOf("ttf", "otf").map { File(dir, "$c.$it") }.firstOrNull { it.exists() }?.let { same(it, r.sha256) } == true) return c }
+        stored(r.name)?.let { c -> if (listOf("ttf", "otf").map { File(dir, "$c.$it") }.firstOrNull { it.exists() }?.let { same(it, r.sha256) } == true) return c }
         for (c in candidates(base, r.sha256)) {
             // the file Fonts.typeface would take for the name (.ttf before .otf)
             val here = listOf("ttf", "otf").map { File(dir, "$c.$it") }.firstOrNull { it.exists() }

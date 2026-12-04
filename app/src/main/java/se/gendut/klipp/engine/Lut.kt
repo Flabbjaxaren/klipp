@@ -477,8 +477,20 @@ object LutStore {
     /** The name shown for [name]: without its group. */
     fun shortName(name: String): String = name.substringAfterLast('/')
 
-    // (no leading dots: "." or ".." from a zip's folder names would point outside the LUT folder)
-    internal fun clean(s: String) = s.replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").trim().trimStart('.').trim().take(40)
+    /**
+     * A name part as an import stores it: letters, digits, space, _ . - only, no leading dots or spaces (". ." or ".."
+     * from a zip's folder names would point outside the LUT folder), no trailing spaces, 40 characters at the most. A
+     * cleaned name is cleaned to itself: a project names it, its package carries it, and an import of that package on
+     * this phone ([ProjectResources.install]) finds the file under the same name. (The trim before the cut to 40 left a
+     * space at the end of a long name, and ". .x" came out as ".x" – names the next cleaning changed.)
+     */
+    internal fun clean(s: String) = s.replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").trimStart { it == '.' || it == ' ' }.take(40).trimEnd()
+
+    /**
+     * The name a picked file ([display], as its provider names it) is stored under: [clean] of it without its extension,
+     * [fallback] when nothing is left. The LUT and font imports both name their files so.
+     */
+    internal fun importName(display: String, fallback: String): String = clean(display.substringBeforeLast('.')).ifEmpty { fallback }
 
     /** The largest .cube read (a 129³ LUT is about 60 MB of text): a bigger zip entry is skipped, not read into memory. */
     private const val MAX_CUBE = 96L shl 20
@@ -573,7 +585,7 @@ object LutStore {
                 }.onFailure { failed++ }
             } else {
                 runCatching {
-                    val name = clean(display.substringBeforeLast('.')).ifEmpty { "LUT" }
+                    val name = importName(display, "LUT")
                     // (capped, as a zip's entries: a video picked by mistake was read whole into memory)
                     val text = context.contentResolver.openInputStream(uri)!!.use { readCapped(it) } ?: error("too big for a LUT")
                     val lut = CubeLut.parseCube(name, text) // throws if the file is not a valid 3D LUT
@@ -643,7 +655,7 @@ object LutStore {
         val raw = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
             if (c.moveToFirst()) c.getString(0) else null
         } ?: "LUT"
-        val name = raw.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").take(40)
+        val name = importName(raw, "LUT")
         val text = context.contentResolver.openInputStream(uri)!!.use { readCapped(it) } ?: throw IllegalArgumentException(Str.t(R.string.lut_error_size_unsupported, 0))
         val lut = CubeLut.parseCube(name, text) // throws if the file is not a valid 3D LUT
         java.io.File(dir, "$name.cube").writeText(text)

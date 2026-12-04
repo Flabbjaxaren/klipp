@@ -1321,7 +1321,9 @@ object Fonts {
         init(context)
         val raw = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "Typsnitt.ttf"
         val ext = raw.substringAfterLast('.', "ttf").lowercase().takeIf { it == "ttf" || it == "otf" } ?: "ttf"
-        val name = raw.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").take(40)
+        // (cleaned as the LUT import and a package's import clean a name: a name this import kept with a space or a
+        // dot at its ends was cleaned to another name when the project's package came back, and the font went in again)
+        val name = LutStore.importName(raw, "Typsnitt")
         val input = context.contentResolver.openInputStream(uri) ?: error("the file cannot be read")
         input.use { install(dir!!, name, ext, it) }
         cache.keys.removeAll { it.startsWith("$name|") }
