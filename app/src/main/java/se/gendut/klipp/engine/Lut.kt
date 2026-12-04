@@ -440,7 +440,12 @@ object LutStore {
     }
 
     /** After files changed: LUTs baked into OpenDRT or film with an old file are rebuilt, the list is reloaded. */
+    /** Rises whenever a LUT's contents may have changed (imported, replaced, deleted): what caches a LUT's output keys on it. */
+    @Volatile var generation = 0
+        private set
+
     private fun changed() {
+        generation++
         OpenDrt.clearCache()
         Spektra.clearCache()
         // the name list is UI state: changed on the main thread
@@ -561,6 +566,7 @@ object LutStore {
         java.io.File(dir, "$name.cube").writeText(text)
         cache[name] = lut
         missing.remove(name)
+        generation++
         // a LUT with the same name may have been baked together with OpenDRT – those are re-baked with the new one
         OpenDrt.clearCache()
         Spektra.clearCache()

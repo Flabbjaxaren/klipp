@@ -74,6 +74,22 @@ class VideoPipelineTest {
 
     private fun snap(): Snapshot = Snapshot.parse(JSONObject(javaClass.classLoader!!.getResource("snapshot.json")!!.readText()))
 
+    /** F07: the same grade object asked again after the decoding (or a LUT) changed gets a new key, not the memo's. */
+    @Test fun nodeCacheMemoFollowsTheSurroundings() {
+        val clip = snap().sequence!!.video[0].clips.first()
+        val uri = Uri.parse("file:///media/a.mp4")
+        val g = ClipGrade(listOf(GradeNode(1, gain = Wheel(0.2f, 0f, 0.1f), cache = true)))
+        val before = NodeCache.request(clip, uri, 60.0, g)!!.key
+        val was = androidx.media3.effect.KlippPrecision.sdrYuv
+        try {
+            androidx.media3.effect.KlippPrecision.sdrYuv = !was
+            assertNotEquals(before, NodeCache.request(clip, uri, 60.0, g)!!.key)
+        } finally {
+            androidx.media3.effect.KlippPrecision.sdrYuv = was
+        }
+        assertEquals(before, NodeCache.request(clip, uri, 60.0, g)!!.key)
+    }
+
     @Test fun nodeCacheKeyFollowsTheNodesUpToTheCachePoint() {
         val clip = snap().sequence!!.video[0].clips.first()
         val uri = Uri.parse("file:///media/a.mp4")
