@@ -27,7 +27,7 @@ import kotlin.math.sqrt
  */
 class CubeLut(val name: String, val size: Int, val data: FloatArray, val domainMin: FloatArray, val domainMax: FloatArray) {
     init {
-        require(size in 2..129) { Str.t(R.string.lut_error_size_unsupported, size) }
+        require(size in 2..MAX_SIZE) { Str.t(R.string.lut_error_size_unsupported, size) }
         require(data.size == size * size * size * 3) { "LUT data has the wrong length" }
     }
 
@@ -108,6 +108,11 @@ class CubeLut(val name: String, val size: Int, val data: FloatArray, val domainM
     }
 
     companion object {
+        /** The largest LUT supported (129³). */
+        const val MAX_SIZE = 129
+        /** The most values a .cube may hold (a 129³ LUT's). */
+        const val MAX_VALUES = MAX_SIZE * MAX_SIZE * MAX_SIZE * 3
+
         fun identity(n: Int, name: String = "Identity"): CubeLut {
             val d = FloatArray(n * n * n * 3)
             var i = 0
@@ -174,12 +179,20 @@ class CubeLut(val name: String, val size: Int, val data: FloatArray, val domainM
             // the value lines (all but a few) are read without a regex or new strings – a 65³ LUT has 275,000 of them,
             // and splitting each with a regex made a .zip of large LUTs take about a minute to import
             val tmp = FloatArray(4)
+            // values are never taken past what the declared size holds (or, before the size line, the largest LUT): a
+            // file claiming a huge LUT_3D_SIZE, or with endless value lines, grew the array to gigabytes before the
+            // size was checked
+            fun limit() = if (size > 0) size * size * size * 3 else MAX_VALUES
+            fun grow() {
+                if (count + 3 > limit()) throw IllegalArgumentException(Str.t(R.string.lut_error_value_count, count / 3 + 1, limit() / 3))
+                if (count + 3 > values.size) values = values.copyOf(minOf(limit(), maxOf(values.size * 2, if (size > 0) size * size * size * 3 else 0)))
+            }
             for (raw in text.lineSequence()) {
                 val c0 = raw.firstOrNull { it != ' ' && it != '\t' } ?: continue
                 if (c0.isDigit() || c0 == '-' || c0 == '+' || c0 == '.') {
                     val n = floats(raw, tmp)
                     if (n != 3) continue
-                    if (count + 3 > values.size) values = values.copyOf(maxOf(values.size * 2, size * size * size * 3))
+                    grow()
                     values[count++] = tmp[0]; values[count++] = tmp[1]; values[count++] = tmp[2]
                     continue
                 }
@@ -188,7 +201,11 @@ class CubeLut(val name: String, val size: Int, val data: FloatArray, val domainM
                 val parts = line.split(WS)
                 when (parts[0].uppercase()) {
                     "TITLE" -> {}
-                    "LUT_3D_SIZE" -> size = parts[1].toInt()
+                    "LUT_3D_SIZE" -> {
+                        size = parts[1].toInt()
+                        // (checked here, before anything is set aside for it)
+                        require(size in 2..MAX_SIZE) { Str.t(R.string.lut_error_size_unsupported, size) }
+                    }
                     "LUT_1D_SIZE" -> throw IllegalArgumentException(Str.t(R.string.lut_error_1d_unsupported))
                     "DOMAIN_MIN" -> dmin = floatArrayOf(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat())
                     "DOMAIN_MAX" -> dmax = floatArrayOf(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat())
@@ -198,7 +215,7 @@ class CubeLut(val name: String, val size: Int, val data: FloatArray, val domainM
                         val r = parts[0].toFloatOrNull() ?: continue
                         val g = parts[1].toFloatOrNull() ?: continue
                         val b = parts[2].toFloatOrNull() ?: continue
-                        if (count + 3 > values.size) values = values.copyOf(maxOf(values.size * 2, size * size * size * 3))
+                        grow()
                         values[count++] = r; values[count++] = g; values[count++] = b
                     }
                 }
@@ -402,7 +419,8 @@ object LutStore {
     /** The largest .cube read (a 129³ LUT is about 60 MB of text): a bigger zip entry is skipped, not read into memory. */
     private const val MAX_CUBE = 96L shl 20
 
-    private fun readCapped(input: java.io.InputStream): String? {
+    /** The text of [input], or null when it is longer than [max] bytes (not read into memory past that). */
+    internal fun readCapped(input: java.io.InputStream, max: Long = MAX_CUBE): String? {
         val out = java.io.ByteArrayOutputStream()
         val buf = ByteArray(64 shl 10)
         var total = 0L
@@ -410,7 +428,7 @@ object LutStore {
             val n = input.read(buf)
             if (n < 0) break
             total += n
-            if (total > MAX_CUBE) return null
+            if (total > max) return null
             out.write(buf, 0, n)
         }
         return out.toString(Charsets.UTF_8.name())
@@ -472,7 +490,8 @@ object LutStore {
             } else {
                 runCatching {
                     val name = clean(display.substringBeforeLast('.')).ifEmpty { "LUT" }
-                    val text = context.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+                    // (capped, as a zip's entries: a video picked by mistake was read whole into memory)
+                    val text = context.contentResolver.openInputStream(uri)!!.use { readCapped(it) } ?: error("too big for a LUT")
                     val lut = CubeLut.parseCube(name, text) // throws if the file is not a valid 3D LUT
                     java.io.File(d, "$name.cube").writeText(text)
                     forget(name)
@@ -537,7 +556,7 @@ object LutStore {
             if (c.moveToFirst()) c.getString(0) else null
         } ?: "LUT"
         val name = raw.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").take(40)
-        val text = context.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+        val text = context.contentResolver.openInputStream(uri)!!.use { readCapped(it) } ?: throw IllegalArgumentException(Str.t(R.string.lut_error_size_unsupported, 0))
         val lut = CubeLut.parseCube(name, text) // throws if the file is not a valid 3D LUT
         java.io.File(dir, "$name.cube").writeText(text)
         cache[name] = lut

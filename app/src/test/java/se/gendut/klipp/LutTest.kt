@@ -2,6 +2,7 @@ package se.gendut.klipp
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -155,5 +156,21 @@ class LutTest {
         val tri = CompositionBuilder.build(snap, uri, Look(lut = lut, tetra = false))!!
         assertTrue(tri.effects.videoEffects.first() is androidx.media3.effect.SingleColorLut)
         assertNotNull(tri)
+    }
+
+    /** F08: a declared size past the largest LUT is refused before anything is set aside for it. */
+    @Test fun anAbsurdSizeIsRefusedAtOnce() {
+        val e = runCatching { se.gendut.klipp.engine.CubeLut.parseCube("x", "LUT_3D_SIZE 894\n0 0 0\n") }.exceptionOrNull()
+        assertTrue("${e?.message}", e is IllegalArgumentException && e.message!!.contains("894"))
+        // more values than the size holds: stopped at the first one too many, not grown on
+        val extra = "LUT_3D_SIZE 2\n" + "0 0 0\n".repeat(9)
+        assertTrue(runCatching { se.gendut.klipp.engine.CubeLut.parseCube("x", extra) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    /** F08: a file picked by mistake (a video) is not read into memory past the cap. */
+    @Test fun aTooBigFileIsNotRead() {
+        val big = java.io.ByteArrayInputStream(ByteArray(10_000))
+        assertNull(se.gendut.klipp.engine.LutStore.readCapped(big, max = 4_000))
+        assertEquals("LUT", se.gendut.klipp.engine.LutStore.readCapped("LUT".byteInputStream(), max = 4_000))
     }
 }
