@@ -1041,17 +1041,31 @@ class ProjectController(
     }
 
     /**
-     * Several of the controller's own edits – each taking the edit lock itself – as one undo step [label] (the engine's
-     * groups nest). Simple mode's ducking switch ducked each sound track as a step of its own: one tap, two Undos.
+     * Simple mode's ducking switch: the ducking ([on]) or its removal on every sound track in [tracks] as one undo step,
+     * with the edit lock held from the group's start to its end. Each track was locked on its own inside a group opened
+     * outside the lock: an edit waiting for the lock (a sound tapped in the same sheet, an Undo, the bridge's edits) got
+     * in between two tracks and became part of the step – an Undo there undid the first track's ducking – and an
+     * autosave there wrote a project with only some tracks ducked. Runs in the controller's scope: tapping a sound
+     * closes the sheet, and the sheet's own scope stopped the run halfway. Says how it went, then [done] (main thread).
      */
-    suspend fun <T> asOneStep(label: String, block: suspend () -> T): T {
-        engine.tryExec("klipp.beginGroup", JSONObject())
-        try {
-            return block()
-        } finally {
-            withContext(NonCancellable) {
-                engine.tryExec("klipp.endGroup", JSONObject().put("label", label))
-                refresh()
+    fun simpleDucking(tracks: List<Int>, on: Boolean, done: () -> Unit) {
+        val label = Str.t(if (on) R.string.projectcontroller_undo_duck_music else R.string.projectcontroller_undo_remove_ducking)
+        scope.launch {
+            try {
+                var n = 0
+                var kept = 0
+                var err: String? = null
+                editLock.oneStep({ engine.tryExec("klipp.beginGroup", JSONObject()) }, {
+                    engine.tryExec("klipp.endGroup", JSONObject().put("label", label))
+                    refresh()
+                }) {
+                    // (the bodies that expect the lock: the public autoDuck/removeDucking take it and would wait for ever)
+                    for (t in tracks) (if (on) autoDuckLocked(t, -12.0, keepOwnCurves = true) { kept += it } else removeDuckingLocked(t, onlyDucking = true))
+                        .onSuccess { n += it }.onFailure { err = it.message }
+                }
+                onMessage(err ?: se.gendut.klipp.SimpleSounds.duckMessage(on, n, kept))
+            } finally {
+                done()
             }
         }
     }
@@ -3202,16 +3216,20 @@ class ProjectController(
      * Lower the music on [track] under the speech. [keepOwnCurves]: a clip with a volume curve that isn't the ducking's
      * (drawn by hand) is left as it is, with a word (simple mode's switch); otherwise every curve is replaced.
      */
-    suspend fun autoDuck(track: Int, reduceDb: Double, keepOwnCurves: Boolean = false, onKept: ((Int) -> Unit)? = null): Result<Int> = editLock.withLock {
-        val q = snapshot.sequence ?: return@withLock Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_timeline_empty)))
+    suspend fun autoDuck(track: Int, reduceDb: Double, keepOwnCurves: Boolean = false, onKept: ((Int) -> Unit)? = null): Result<Int> =
+        editLock.withLock { autoDuckLocked(track, reduceDb, keepOwnCurves, onKept) }
+
+    /** [autoDuck]'s work. The caller holds [editLock]. */
+    private suspend fun autoDuckLocked(track: Int, reduceDb: Double, keepOwnCurves: Boolean, onKept: ((Int) -> Unit)?): Result<Int> {
+        val q = snapshot.sequence ?: return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_timeline_empty)))
         val own = if (keepOwnCurves) q.audio.getOrNull(track)?.clips?.filter { it.enabled && !duckedOrFlat(it) }?.map { it.id }?.toSet().orEmpty() else emptySet()
         // (to [onKept] when the caller says what happened itself – a message here was replaced by its own at once)
         if (own.isNotEmpty()) onKept?.invoke(own.size) ?: onMessage(Str.p(R.plurals.projectcontroller_duck_kept_own, own.size, own.size))
         val ids = q.audio.getOrNull(track)?.clips?.filter { it.enabled && it.id !in own }?.map { it.id }.orEmpty()
-        if (ids.isEmpty() && own.isNotEmpty()) return@withLock Result.success(0)
-        if (ids.isEmpty()) return@withLock Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_music, track + 1)))
+        if (ids.isEmpty() && own.isNotEmpty()) return Result.success(0)
+        if (ids.isEmpty()) return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_music, track + 1)))
         if (q.audio.withIndex().none { (i, t) -> i != track && t.clips.any { it.enabled } })
-            return@withLock Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_speech)))
+            return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_speech)))
         // with a transcript: lowered under the words (SpeechDuck), not under every sound on the other tracks
         val others = q.audio.withIndex().filter { (i, _) -> i != track }.flatMap { (_, t) -> t.clips.filter { it.enabled }.map { it.start to it.start + it.duration } }
         val heard = engine.tryExec("transcript.inspect").getOrNull()?.optJSONArray("words")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty()
@@ -3251,7 +3269,7 @@ class ProjectController(
             }
             refresh()
             markDucking(bases)
-            return@withLock Result.success(n)
+            return Result.success(n)
         }
         val arr = JSONArray().apply { ids.forEach { put(it) } }
         // (the level each had before: the mark's, or its own)
@@ -3267,7 +3285,7 @@ class ProjectController(
         }
         refresh()
         markDucking(bases)
-        result.recoverCatching { throw IllegalStateException(Str.t(R.string.projectcontroller_ducking_failed, friendly(it.message))) }
+        return result.recoverCatching { throw IllegalStateException(Str.t(R.string.projectcontroller_ducking_failed, friendly(it.message))) }
     }
 
     /**
@@ -3275,10 +3293,13 @@ class ProjectController(
      * they had before it. [onlyDucking]: only the curves the ducking drew; one drawn by hand stays (simple mode's switch).
      * One undo step.
      */
-    suspend fun removeDucking(track: Int, onlyDucking: Boolean = false): Result<Int> = editLock.withLock {
-        val q = snapshot.sequence ?: return@withLock Result.success(0)
+    suspend fun removeDucking(track: Int, onlyDucking: Boolean = false): Result<Int> = editLock.withLock { removeDuckingLocked(track, onlyDucking) }
+
+    /** [removeDucking]'s work. The caller holds [editLock]. */
+    private suspend fun removeDuckingLocked(track: Int, onlyDucking: Boolean): Result<Int> {
+        val q = snapshot.sequence ?: return Result.success(0)
         val clips = q.audio.getOrNull(track)?.clips?.filter { it.kf.containsKey(KfKeys.LEVEL) && (!onlyDucking || duckedOrFlat(it)) }.orEmpty()
-        if (clips.isEmpty()) return@withLock Result.success(0)
+        if (clips.isEmpty()) return Result.success(0)
         group(Str.t(R.string.projectcontroller_undo_remove_ducking)) {
             for (c in clips) {
                 val base = state.duckMarks[c.id]?.takeIf { it.matches(levelKeys(c)) }?.base ?: c.kf[KfKeys.LEVEL]?.maxOfOrNull { it.v.firstOrNull() ?: 0.0 } ?: c.levelDb
@@ -3287,7 +3308,7 @@ class ProjectController(
             }
         }
         refresh()
-        Result.success(clips.size)
+        return Result.success(clips.size)
     }
 
     /**

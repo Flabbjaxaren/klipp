@@ -2,8 +2,10 @@ package se.gendut.klipp.engine
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import kotlin.contracts.ExperimentalContracts
 import kotlin.contracts.InvocationKind
 import kotlin.contracts.contract
@@ -43,5 +45,23 @@ suspend inline fun <T> EditLock.withLock(action: () -> T): T {
     } finally {
         holder = null
         mutex.unlock()
+    }
+}
+
+/**
+ * Several steps as one undo step, with the lock held from the group's start to its end: [begin] opens the engine's
+ * group, [block] makes the steps and [end] closes the group, even on cancellation. [block] runs with the lock held, so
+ * it calls the controller's bodies that expect that, never its public edits – they take the lock themselves and would
+ * wait for ever (it isn't reentrant). Simple mode's ducking switch opened its group outside the lock and locked each
+ * sound track's step on its own: an edit waiting for the lock (a sound tapped in the same sheet, an Undo) got in
+ * between two tracks and became part of the ducking's undo step, and an autosave there wrote half of it to disk.
+ */
+suspend fun <T> EditLock.oneStep(begin: suspend () -> Unit, end: suspend () -> Unit, block: suspend () -> T): T = withLock {
+    // (opened in full once the lock is taken: a group the engine opened but that was never closed took in every later step)
+    withContext(NonCancellable) { begin() }
+    try {
+        block()
+    } finally {
+        withContext(NonCancellable) { end() }
     }
 }

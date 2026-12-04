@@ -87,11 +87,12 @@ object SimpleSounds {
 @Composable
 internal fun SimpleSoundSwitches(
     state: EditorState,
-    duck: suspend (Int, Double, (Int) -> Unit) -> Result<Int>,
-    unduck: suspend (Int) -> Result<Int>,
+    /**
+     * The ducking (on) or its removal on every sound track given, as one undo step; it says how it went itself and then
+     * calls the last argument. It runs on when the sheet closes (a sound tapped in its list).
+     */
+    duckAll: (List<Int>, Boolean, () -> Unit) -> Unit,
     fadeAtEnd: suspend (List<Long>, Double, Boolean) -> Result<Int>,
-    /** Runs the switch's work on every sound track as one undo step (on: ducking, off: its removal). */
-    together: suspend (Boolean, suspend () -> Unit) -> Unit = { _, block -> block() },
 ) {
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
@@ -106,14 +107,7 @@ internal fun SimpleSoundSwitches(
             if (tracks.isEmpty()) { toaster?.show(Str.t(R.string.simple_duck_no_sound)); return@SwitchRow }
             busy = true
             haptics.confirm()
-            scope.launch {
-                var n = 0
-                var kept = 0
-                var err: String? = null
-                together(on) { for (t in tracks) (if (on) duck(t, -12.0) { kept += it } else unduck(t)).onSuccess { n += it }.onFailure { err = it.message } }
-                busy = false
-                toaster?.show(err ?: SimpleSounds.duckMessage(on, n, kept))
-            }
+            duckAll(tracks, on) { busy = false }
         }
         SwitchRow(stringResource(R.string.simple_fade_end), stringResource(R.string.simple_fade_end_hint), faded, "simple:fadeEnd") { on ->
             if (busy) return@SwitchRow
