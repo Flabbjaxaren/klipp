@@ -39,14 +39,31 @@ object McrawStore {
      * The develop of [src] (named [name]) at [ei] into [out] (an [OpenDrt.Input] key): the same source at the same
      * settings is the same file.
      */
-    fun fileFor(c: Context, src: Uri, name: String, ei: Int, out: String = DEFAULT_OUT, draft: Boolean = false, high: Boolean = false): File {
+    fun fileFor(c: Context, src: Uri, name: String, ei: Int, out: String = DEFAULT_OUT, draft: Boolean = false, high: Boolean = false): File =
+        nameFor(c, src, name, ei, out, draft, high) { CacheNames.id(it).take(16) }
+
+    /**
+     * The name [fileFor] gave before: the settings key's String.hashCode, which two sources can share – the second
+     * source was handed the first one's develop. Such a develop is still used for its own source ([develop] checks the
+     * source in the index), so the develops projects already have aren't made again.
+     */
+    private fun legacyFileFor(c: Context, src: Uri, name: String, ei: Int, out: String, draft: Boolean, high: Boolean): File =
+        nameFor(c, src, name, ei, out, draft, high) { it.hashCode().toUInt().toString(16) }
+
+    private fun nameFor(c: Context, src: Uri, name: String, ei: Int, out: String, draft: Boolean, high: Boolean, hash: (String) -> String): File {
         val base = name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9_.-]"), "_").take(60)
         // (a quick develop is the same whatever the quality: only the full one is made at High)
         val hq = high && !draft
         val key = src.toString() + "|ei" + ei + (if (out != DEFAULT_OUT) "|$out" else "") + (if (draft) "|draft" else "") + (if (hq) "|high" else "")
-        val h = key.hashCode().toUInt().toString(16)
+        val h = hash(key)
         return File(dir(c), "${base}_ei${ei}${if (out != DEFAULT_OUT) "_$out" else ""}${if (hq) "_hq" else ""}${if (draft) DRAFT else ""}_$h.mp4")
     }
+
+    /**
+     * Whether the develop [f] may be used for [src]: the index says it was made from [src], or says nothing (a develop
+     * whose note was lost; its name is [src]'s own).
+     */
+    internal fun reusable(c: Context, f: File, src: Uri): Boolean = infoOfFile(c, f)?.let { it.source == src } ?: true
 
     /** Whether [uri] is one of MotionCam's develops or placeholders (a path check only – safe on the main thread). */
     fun isMine(c: Context, uri: Uri?): Boolean =
@@ -74,9 +91,18 @@ object McrawStore {
         val ei = if (ei0 <= 0) McrawConvert.autoEi(c, src) ?: 800 else ei0
         val f = fileFor(c, src, name, ei, out, draft, high)
         if (f.exists() && f.length() > 0) {
+            // another source's develop under this name is never handed out, nor written over (its clips use it)
+            if (!reusable(c, f, src)) return McrawConvert.Result(null, se.gendut.klipp.Str.t(se.gendut.klipp.R.string.mcraw_name_taken, f.name), "")
             if (infoOfFile(c, f) == null) record(c, f, src, name, ei, out, auto, high)
             CameraLog.remember(Uri.fromFile(f), OpenDrt.Input.of(out))
             return McrawConvert.Result(Uri.fromFile(f), "Reused ${f.name}", "")
+        }
+        // a develop made under the old name is used only when the index says it is this source's (one without a note
+        // is developed again: it may be another source's)
+        val old = legacyFileFor(c, src, name, ei, out, draft, high)
+        if (old.exists() && old.length() > 0 && infoOfFile(c, old)?.source == src) {
+            CameraLog.remember(Uri.fromFile(old), OpenDrt.Input.of(out))
+            return McrawConvert.Result(Uri.fromFile(old), "Reused ${old.name}", "")
         }
         val r = McrawConvert.convert(c, src, f, ei, out, draft, high && !draft, progress)
         if (r.uri != null) {
