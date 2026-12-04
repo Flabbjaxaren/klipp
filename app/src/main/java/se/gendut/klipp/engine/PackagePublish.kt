@@ -31,6 +31,9 @@ object PackagePublish {
     /** Thrown before the destination is opened for writing: its earlier bytes couldn't be read and kept. */
     class EarlierUnreadable(cause: Throwable?) : IOException(cause)
 
+    /** Thrown inside [replace] when the destination, read back, doesn't hold the new file's bytes. */
+    class NotLanded : IOException("the new file did not land: the read-back differs from it")
+
     /** What a copy is written as until it is whole (a name [kept] never lists). */
     private const val PART = ".part"
     private const val BUF = 1 shl 16
@@ -57,11 +60,14 @@ object PackagePublish {
      * Replaces the destination ([openIn] reads it, [openOut] truncates and writes it) with [newFile]. Its earlier
      * bytes go to [keep] first (synced, written as a part file and then renamed, so a half copy is never taken for
      * one); if they can't be read, [EarlierUnreadable] is thrown and the destination is never opened for writing.
-     * [check] reads the destination back after the copy and throws when it isn't whole.
+     * The destination is read back after the copy and counts as replaced only when it holds exactly [newFile]'s bytes:
+     * a provider that takes the write but leaves the earlier file in place (itself a valid package) must not be taken
+     * for the new one, or the only copy of the earlier file would go. [check] (optional) reads it back once more and
+     * throws when it doesn't check out for the caller.
      */
     fun replace(
         newFile: File, keep: File, openIn: () -> InputStream?, openOut: () -> OutputStream?,
-        check: (InputStream) -> Unit,
+        check: ((InputStream) -> Unit)? = null,
     ): Result {
         val part = File(keep.parentFile, keep.name + PART)
         try {
@@ -76,7 +82,9 @@ object PackagePublish {
         }
         val cause = try {
             (openOut() ?: throw IOException("cannot be written")).use { o -> newFile.inputStream().use { it.copyTo(o, BUF) } }
-            (openIn() ?: throw IOException("cannot be read back")).use(check)
+            if (!(openIn() ?: throw IOException("cannot be read back")).use { sameBytes(newFile, it) })
+                throw NotLanded()
+            if (check != null) (openIn() ?: throw IOException("cannot be read back")).use(check)
             keep.delete()
             return Result.Published
         } catch (e: Exception) {

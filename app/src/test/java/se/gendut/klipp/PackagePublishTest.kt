@@ -103,6 +103,34 @@ class PackagePublishTest {
         assertEarlierInPlace()
     }
 
+    /**
+     * A provider that takes the write without an error but leaves the earlier bytes in place (a stale cache, a write
+     * that went elsewhere): the earlier file is a valid package too, so a read-back that only checks the structure
+     * would count it as the new one and throw away the only copy of it. Only the new package's own bytes count.
+     */
+    @Test fun writeIgnored_earlierValidPackageLeft_notPublished() {
+        val r = PackagePublish.replace(newPkg, keep, ::openIn, { OutputStream.nullOutputStream() }, check)
+        assertTrue("a destination still holding the earlier package is not the new one: $r", r is PackagePublish.Result.Restored)
+        assertTrue("the cause says it didn't land", (r as PackagePublish.Result.Restored).cause is PackagePublish.NotLanded)
+        assertEarlierInPlace()
+        assertFalse("the earlier file is in place, so its copy goes", keep.exists())
+    }
+
+    /** The read-back compares bytes with the new package also when the caller adds no check of its own. */
+    @Test fun readBackComparesBytesWithoutACallerCheck() {
+        var opens = 0
+        // the first write stops after one block without an error (a provider that cuts it off quietly); the restore writes
+        val r = PackagePublish.replace(newPkg, keep, ::openIn, {
+            if (++opens > 1) openOut() else Failing(openOut(), 1 shl 16).let { f -> object : FilterOutputStream(f) {
+                override fun write(b: ByteArray, off: Int, len: Int) { try { f.write(b, off, len) } catch (e: IOException) { } }
+            } }
+        })
+        assertTrue("a cut-off new package is not published: $r", r is PackagePublish.Result.Restored)
+        assertEarlierInPlace()
+        assertTrue(PackagePublish.replace(newPkg, keep, ::openIn, ::openOut) is PackagePublish.Result.Published)
+        assertArrayEquals(newPkg.readBytes(), dest.readBytes())
+    }
+
     private class Killed : Error("app killed")
 
     @Test fun appDiesAfterTruncate_copyFoundAgain() {

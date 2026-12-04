@@ -2508,6 +2508,7 @@ class ProjectController(
     private fun reasonOf(e: Throwable?): String = when (e) {
         is PackageTooLarge -> Str.t(R.string.projectcontroller_package_too_large)
         is PackagePublish.EarlierUnreadable -> Str.t(R.string.projectcontroller_package_earlier_unreadable)
+        is PackagePublish.NotLanded -> Str.t(R.string.projectcontroller_package_write_failed)
         else -> e?.message.orEmpty()
     }
 
@@ -2599,7 +2600,8 @@ class ProjectController(
             if (context.cacheDir.usableSpace < need || dir.usableSpace < need) throw java.io.IOException(Str.t(R.string.projectcontroller_package_no_space))
             val r = tmp.outputStream().use { pack(it) }
             tmp.inputStream().use { check(it) }
-            when (val p = PackagePublish.replace(tmp, keep, { context.contentResolver.openInputStream(to) }, { context.contentResolver.openOutputStream(to, "wt") }, ::check)) {
+            // (the read-back must hold the checked package's own bytes: an earlier valid package left in place is not it)
+            when (val p = PackagePublish.replace(tmp, keep, { context.contentResolver.openInputStream(to) }, { context.contentResolver.openOutputStream(to, "wt") })) {
                 PackagePublish.Result.Published -> Unit
                 is PackagePublish.Result.Restored -> throw ReplaceFailed(false, p.cause)
                 is PackagePublish.Result.Kept -> throw ReplaceFailed(true, p.cause)
@@ -2638,11 +2640,10 @@ class ProjectController(
                 find = { keptFile(key) ?: throw java.io.FileNotFoundException(Str.t(R.string.projectcontroller_package_read_failed)) },
                 holds = { PackagePublish.holdsBytes(listedSize(to)) { context.contentResolver.openInputStream(to) } },
                 replace = { f ->
-                    fun check(i: java.io.InputStream) { if (!PackagePublish.sameBytes(f, i)) throw java.io.IOException(Str.t(R.string.projectcontroller_package_write_failed)) }
                     val dir = replaceDir.apply { mkdirs() }
                     PackagePublish.sweepParts(dir)
                     val keep = File(dir, "${System.currentTimeMillis()}_${keptName(displayName(to))}")
-                    when (val p = PackagePublish.replace(f, keep, { context.contentResolver.openInputStream(to) }, { context.contentResolver.openOutputStream(to, "wt") }, ::check)) {
+                    when (val p = PackagePublish.replace(f, keep, { context.contentResolver.openInputStream(to) }, { context.contentResolver.openOutputStream(to, "wt") })) {
                         PackagePublish.Result.Published -> Unit
                         is PackagePublish.Result.Restored -> throw ReplaceFailed(false, p.cause)
                         is PackagePublish.Result.Kept -> throw ReplaceFailed(true, p.cause)
