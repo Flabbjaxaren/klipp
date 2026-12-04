@@ -95,9 +95,25 @@ object Proxies {
     private fun dir(c: Context) = File(c.filesDir, "proxies").apply { mkdirs() }
     private fun index(c: Context) = File(dir(c), "index.json")
     private fun key(u: Uri) = u.toString()
-    private fun fileFor(c: Context, u: Uri, sig: String) =
-        File(dir(c), "p_" + key(u).hashCode().toUInt().toString(16) + "_" + key(u).length + (if (sig == LEGACY_SIG) "" else "_$sig") +
-            (if (sig.endsWith("h")) Headroom.SUFFIX else ".mp4"))
+    private fun fileFor(c: Context, u: Uri, sig: String) = File(dir(c), fileName(key(u), sig))
+
+    /**
+     * A proxy's file name for source [key] at [sig]: named by a SHA-256 of the source's address. It was the address's
+     * String.hashCode and length, and two addresses of the same length can share those (as "Aa" and "BB" do): the
+     * second proxy was written over the first and both sources played one video. Files named the old way are still
+     * found through the index, which keeps each file's path.
+     */
+    internal fun fileName(key: String, sig: String): String {
+        val h = java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }.take(32)
+        return "p_" + h + "_" + sig + (if (sig.endsWith("h")) Headroom.SUFFIX else ".mp4")
+    }
+
+    /**
+     * The index's entries with no file of their own: two sources the old names gave one file. Neither can be trusted –
+     * the file holds one of them – so both are made again.
+     */
+    internal fun shared(entries: Map<String, File>): Set<String> =
+        entries.entries.groupBy { it.value.absolutePath }.values.filter { it.size > 1 }.flatten().mapTo(HashSet()) { it.key }
 
     /** The signature of proxy files from older versions (1080p, 12 Mbit/s H.264, 8-bit). */
     private const val LEGACY_SIG = "1080-1-8"
@@ -127,6 +143,8 @@ object Proxies {
                 val sg = e?.optString("s")?.ifBlank { null } ?: LEGACY_SIG
                 if (f.exists() && f.length() > 0) ready[k] = Entry(f, sg)
             }
+            // a file two sources shared (old names): dropped, both made again
+            for (k in shared(ready.mapValues { it.value.file })) ready.remove(k)?.file?.delete()
         }
     }
 
@@ -324,7 +342,8 @@ object Proxies {
                     if (tmp.renameTo(out)) {
                         val old = ready[k]
                         ready[k] = Entry(out, job.sig)
-                        if (old != null && old.file != out) old.file.delete()
+                        // (the old file only if no other source's entry points at it)
+                        if (old != null && old.file != out && ready.values.none { it.file == old.file }) old.file.delete()
                         save(c)
                         revision++
                     } else failed += k
