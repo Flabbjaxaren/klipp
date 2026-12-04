@@ -1080,6 +1080,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                 // heard while dragging: the change of the level where the playhead is (if it is in the clip)
                                 val ph = state.playhead
                                 state.liveLevelDelta = if (ph >= c.start && ph < c.end) shown.at(ph) - lv.at(ph) else null
+                                state.liveLevelClip = c.id
                                 // the level over the point being dragged (the line moves slower than the finger)
                                 val tipAt = va?.let { an ->
                                     val (bt, bb) = volBand(an)

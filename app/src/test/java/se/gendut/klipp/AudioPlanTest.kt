@@ -87,4 +87,20 @@ class AudioPlanTest {
         assertEquals((10000 * sqrt(0.5)).toInt().toDouble(), mid.toDouble(), 30.0)
         assertTrue(abs(end - 10000) < 30)
     }
+
+    /** F32: a dragged clip's volume is heard on that clip alone – raising too – not on the whole mix. */
+    @Test fun aDraggedLevelChangesItsClipOnly() {
+        val one = se.gendut.klipp.engine.AudioPiece(0.0, 4.0, 1, 0.0, 1.0, 0.0, clip = 1)
+        val two = se.gendut.klipp.engine.AudioPiece(0.0, 4.0, 2, 0.0, 1.0, 0.0, clip = 2)
+        val g1 = se.gendut.klipp.engine.GainRampProcessor(one, 1f)
+        val g2 = se.gendut.klipp.engine.GainRampProcessor(two, 1f)
+        try {
+            se.gendut.klipp.engine.LiveLevel.set(1L, 6f)
+            assertEquals(1.995f, g1.gainAt(1.0), 0.01f)
+            assertEquals(1f, g2.gainAt(1.0), 1e-6f)
+        } finally {
+            se.gendut.klipp.engine.LiveLevel.set(null, null)
+        }
+        assertEquals(1f, g1.gainAt(1.0), 1e-6f)
+    }
 }

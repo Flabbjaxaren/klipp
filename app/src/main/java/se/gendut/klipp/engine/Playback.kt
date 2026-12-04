@@ -160,9 +160,8 @@ object CompositionBuilder {
                     trackChain.takeIf { it != 0L }?.let { FxProcessor(it) },
                     GainRampProcessor(p, trackGain, clip = false, track = track.takeIf { it.hasAutomation }, master = master, meter = meter),
                 )
-            } else if (!p.varying && !track.hasAutomation && meter < 0) {
-                listOfNotNull(gainProcessor(trackGain * dbToGain(p.levelDb)))
             } else {
+                // (always the ramp, also for a fixed level: a fixed gain can't follow the clip's level while it is dragged)
                 listOf(GainRampProcessor(p, trackGain, track = track.takeIf { it.hasAutomation }, master = master, meter = meter))
             }
             b.addItem(

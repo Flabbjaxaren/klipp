@@ -620,17 +620,16 @@ fun PlaybackSync(
             }
         }
     }
-    // the volume slider is audible while dragging (lowering right away; raising up to the player's max volume)
+    // the volume slider is audible while dragging – on that clip alone, raising too (see LiveLevel)
     LaunchedEffect(playback) {
         // (and the volume line in the timeline: its change at the playhead)
-        snapshotFlow { state.live to state.liveLevelDelta }.collect { (live, line) ->
+        snapshotFlow { Triple(state.live, state.liveLevelDelta, state.liveLevelClip) }.collect { (live, line, lineClip) ->
             val committed = live?.takeIf { it.isAudio }?.let { controller.props(it.id)?.levelDb }
-            val db = when {
-                line != null -> line
-                live != null && committed != null -> live.levelDb - committed
-                else -> null
+            when {
+                line != null && lineClip != null -> se.gendut.klipp.engine.LiveLevel.set(lineClip, line)
+                live != null && committed != null -> se.gendut.klipp.engine.LiveLevel.set(live.id, live.levelDb - committed)
+                else -> se.gendut.klipp.engine.LiveLevel.set(null, null)
             }
-            playback.liveGain = db?.let { se.gendut.klipp.engine.CompositionBuilder.dbToGain(it.toDouble()).coerceIn(0f, 1f) } ?: 1f
         }
     }
 }

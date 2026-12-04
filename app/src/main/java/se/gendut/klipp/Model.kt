@@ -651,6 +651,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
     }
     /** While a volume line is dragged: how much (dB) the level at the playhead changes – heard right away. */
     var liveLevelDelta by mutableStateOf<Float?>(null)
+    /** The clip whose volume line [liveLevelDelta] belongs to. */
+    var liveLevelClip by mutableStateOf<Long?>(null)
     /** Track volume automation per audio track (A1, A2 …): (time, dB). Drawn as a line in the timeline. */
     var trackVolKf by mutableStateOf<List<List<Pair<Float, Float>>>>(emptyList())
     /** An audio effect slider is being dragged: (clip, effect index, parameter, value) to the playback chains. */

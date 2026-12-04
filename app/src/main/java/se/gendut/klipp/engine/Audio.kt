@@ -118,6 +118,28 @@ object AudioPlanner {
  * is measured after the volume (the mixer's meters).
  */
 @OptIn(UnstableApi::class)
+/**
+ * A clip's volume while it is being dragged (its slider, or its volume line in the timeline): heard on that clip alone.
+ * It was the whole mix's volume – every track went down with it, and raising it couldn't be heard (a player's volume
+ * stops at 1) – while the change, once let go, was the clip's alone. Heard as an effect slider's change is: after the
+ * sound already read ahead.
+ */
+object LiveLevel {
+    @Volatile var clip = -1L
+        private set
+    @Volatile var gain = 1f
+        private set
+
+    /** Clip [clip] [db] louder (or quieter) than its own level for now; null: none. */
+    fun set(clip: Long?, db: Float?) {
+        if (clip == null || db == null) { this.clip = -1L; gain = 1f; return }
+        gain = Math.pow(10.0, db / 20.0).toFloat()
+        this.clip = clip
+    }
+
+    fun gainFor(clip: Long): Float = if (clip == this.clip) gain else 1f
+}
+
 class GainRampProcessor(
     private val piece: AudioPiece,
     private val trackGain: Float,
@@ -139,7 +161,7 @@ class GainRampProcessor(
     /** The volume at a time (seconds from the start of the piece). */
     fun gainAt(local: Double): Float {
         val t = piece.start + local
-        val c = if (clip) CompositionBuilder.dbToGain(piece.levelAt(t)) * piece.gain(t) else 1f
+        val c = if (clip) CompositionBuilder.dbToGain(piece.levelAt(t)) * piece.gain(t) * LiveLevel.gainFor(piece.clip) else 1f
         val tr = if (track != null) CompositionBuilder.dbToGain(track.volumeAt(t)) * master else trackGain
         return c * tr
     }
