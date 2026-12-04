@@ -71,17 +71,19 @@ class TrimFrameTest {
         assertEquals(Float.MAX_VALUE, fwd.copy(hold = true).roomBefore())
     }
 
-    @Test fun theLookupIsAskedForTheMiddleOfTheFrameMeant() {
+    @Test fun theLookupIsAskedForTheTimeOfTheFrameMeant() {
         // 60 fps: the frame that holds 1.0 s is frame 60 – also for a time a hair below 1.0 that rounding left there
-        near(60.5 / 60, sourceFrameMiddle(1.0, ending = false, fps = 60.0))
-        near(60.5 / 60, sourceFrameMiddle(0.99999, ending = false, fps = 60.0))
+        near(60.0 / 60, sourceFrameTime(1.0, ending = false, fps = 60.0))
+        near(60.0 / 60, sourceFrameTime(0.99999, ending = false, fps = 60.0))
+        // a time inside a frame: that frame's own time
+        near(60.0 / 60, sourceFrameTime(1.01, ending = false, fps = 60.0))
         // the frame that ends at 1.0 s: frame 59
-        near(59.5 / 60, sourceFrameMiddle(1.0, ending = true, fps = 60.0))
+        near(59.0 / 60, sourceFrameTime(1.0, ending = true, fps = 60.0))
         // 25 fps
-        near(50.5 / 25, sourceFrameMiddle(2.04, ending = true, fps = 25.0))
-        near(51.5 / 25, sourceFrameMiddle(2.04, ending = false, fps = 25.0))
+        near(50.0 / 25, sourceFrameTime(2.04, ending = true, fps = 25.0))
+        near(51.0 / 25, sourceFrameTime(2.04, ending = false, fps = 25.0))
         // never before the first frame; the rate not known: as asked
-        near(0.5 / 30, sourceFrameMiddle(0.0, ending = true, fps = 30.0))
-        near(1.25, sourceFrameMiddle(1.25, ending = false, fps = null))
+        near(0.0, sourceFrameTime(0.0, ending = true, fps = 30.0))
+        near(1.25, sourceFrameTime(1.25, ending = false, fps = null))
     }
 }

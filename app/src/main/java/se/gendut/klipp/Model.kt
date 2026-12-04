@@ -472,13 +472,15 @@ fun Clip.frameAt(t: Float): TrimView {
 }
 
 /**
- * The time to ask a nearest-frame lookup for so that it returns the frame that holds [sec] in a file of [fps] – the
- * middle of that frame; [ending]: the frame that ends at [sec]. Unknown rate: [sec] (a hair before it when ending).
+ * The time to ask a nearest-frame lookup for so that it returns the frame that holds [sec] in a file of [fps] – that
+ * frame's own time (its start: a file's frames, a preview copy's above all, may lie a little off their nominal times,
+ * and the start stays nearest its frame either way – the middle was as near the next one); [ending]: the frame that
+ * ends at [sec]. Unknown rate: [sec] (a hair before it when ending).
  */
-fun sourceFrameMiddle(sec: Double, ending: Boolean, fps: Double?): Double {
+fun sourceFrameTime(sec: Double, ending: Boolean, fps: Double?): Double {
     val f = fps?.takeIf { it in 1.0..1000.0 } ?: return if (ending) (sec - 0.001).coerceAtLeast(0.0) else sec
     val i = if (ending) kotlin.math.ceil(sec * f - 1e-3) - 1 else kotlin.math.floor(sec * f + 1e-3)
-    return (i.coerceAtLeast(0.0) + 0.5) / f
+    return i.coerceAtLeast(0.0) / f
 }
 
 class EditorState(initial: List<Clip> = initialClips()) {
