@@ -140,6 +140,29 @@ object PackagePublish {
         }
     }
 
+    /**
+     * Writes a new package to a destination the user chose, working on [io]: [holds] tells whether it holds an earlier
+     * file, [write] makes the package there (replacing that earlier file, or into the empty destination) and returns
+     * only once the package is read back and checked. On a failure or a cancellation – also one that lands as [io]
+     * hands back, after the package was already checked whole – the destination is removed ([removeNew]) only while
+     * it was empty before and the package isn't known whole: a checked package is never taken away, and an earlier
+     * file is never removed here (its replace puts it back or keeps it).
+     */
+    suspend fun <T> writeNew(io: CoroutineContext, holds: () -> Boolean, write: (replacing: Boolean) -> T, removeNew: () -> Unit): T {
+        val ours = AtomicBoolean(false)
+        val published = AtomicBoolean(false)
+        try {
+            return withContext(io) {
+                val replacing = holds()
+                ours.set(!replacing)
+                write(replacing).also { published.set(true) }
+            }
+        } catch (e: Throwable) {
+            if (ours.get() && !published.get()) removeNew()
+            throw e
+        }
+    }
+
     /** Whether the destination holds exactly [file]'s bytes. */
     private fun sameAs(file: File, openIn: () -> InputStream?): Boolean = (openIn() ?: return false).use { sameBytes(file, it) }
 

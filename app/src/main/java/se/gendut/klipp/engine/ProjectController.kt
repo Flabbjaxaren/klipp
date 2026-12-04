@@ -2540,28 +2540,25 @@ class ProjectController(
         // and checked beside it first, the earlier file is copied into the app, and when the new one doesn't land whole
         // the earlier one is put back – or, when even that fails, kept in the app to be saved from the projects page.
         // What was there is told by its first byte, not a listed size (a provider may list none, or 0)
-        var ours = false
+        // A half-written file that this export created is no use and goes (a file that was there before is left) – but
+        // never a package already read back whole, also when a cancellation lands as the IO work hands back
         try {
             val c = pairForCopy(id) ?: return@launch
-            val w = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val replacing = PackagePublish.holdsBytes(listedSize(to)) { context.contentResolver.openInputStream(to) }
-                ours = !replacing
-                writePackage(id, c, withMedia, to, replacing)
-            }
+            val w = PackagePublish.writeNew(kotlinx.coroutines.Dispatchers.IO,
+                { PackagePublish.holdsBytes(listedSize(to)) { context.contentResolver.openInputStream(to) } },
+                { replacing -> writePackage(id, c, withMedia, to, replacing) },
+                { removeOurs(to) })
             onMessage(resourcesLeftOut(when {
                 !withMedia -> Str.t(R.string.projectcontroller_exported)
                 w.unreadable.isEmpty() -> Str.p(R.plurals.projectcontroller_exported_media, w.packed.size, w.packed.size)
                 else -> Str.p(R.plurals.projectcontroller_exported_missing, w.unreadable.size, w.unreadable.size)
             }, w.missingResources.size))
         } catch (e: CancellationException) {
-            if (ours) removeOurs(to)
             throw e
         } catch (e: ReplaceFailed) {
             if (e.kept) projectsRevision++
             onMessage(Str.t(if (e.kept) R.string.projectcontroller_export_failed_earlier_kept else R.string.projectcontroller_export_failed_earlier_unchanged, reasonOf(e.cause)))
         } catch (e: Exception) {
-            // a half-written file that this export created is no use: removed (a file that was there before is left)
-            if (ours) removeOurs(to)
             onMessage(Str.t(R.string.projectcontroller_export_project_failed, reasonOf(e)))
         } finally {
             packProgress = null
