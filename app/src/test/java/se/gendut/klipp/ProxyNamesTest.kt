@@ -31,3 +31,33 @@ class ProxyNamesTest {
         assertEquals(setOf("A", "B"), shared)
     }
 }
+
+/** F14: a proxy queued before a format change is made in the new format. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ProxyFormatTest {
+    private fun waitAndIdle() {
+        val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        val until = System.currentTimeMillis() + 5000
+        while (looper.isIdle && System.currentTimeMillis() < until) Thread.sleep(5)
+        looper.idle()
+    }
+
+    @Test fun aQueuedProxyFollowsAFormatChange() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        Proxies.init(ctx)
+        Proxies.setFormat(ctx, quality = 1, bits = 8)
+        Proxies.hold(true)
+        try {
+            Proxies.request(ctx, android.net.Uri.parse("file:///m/develop.mp4"))
+            waitAndIdle()
+            assertTrue(Proxies.queuedSigs().toString(), Proxies.queuedSigs().any { it.contains("-1-8") })
+            Proxies.setFormat(ctx, quality = 3, bits = 8)
+            waitAndIdle()
+            assertTrue("now ${Proxies.queuedSigs()}", Proxies.queuedSigs().isNotEmpty() && Proxies.queuedSigs().all { it.contains("-3-8") })
+        } finally {
+            Proxies.hold(false)
+            Proxies.setFormat(ctx, quality = 1, bits = 0)
+        }
+    }
+}
