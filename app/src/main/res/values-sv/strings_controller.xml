@@ -63,7 +63,7 @@
     <string name="projectcontroller_copy_name">%1$s (kopia)</string>
     <string name="projectcontroller_project_fallback_name">Projekt</string>
     <string name="projectcontroller_package_write_failed">Kunde inte skriva filen</string>
-    <string name="projectcontroller_package_no_space">Inte tillräckligt med ledigt utrymme för att göra paketet säkert innan det ersätter den gamla filen</string>
+    <string name="projectcontroller_package_no_space">Inte tillräckligt med ledigt utrymme för att göra paketet och ha kvar en kopia av den gamla filen tills den nya är på plats</string>
     <string name="projectcontroller_package_verify_failed">Paketet blev inte helt: %1$s</string>
     <string name="projectcontroller_backup_done">Säkerhetskopierat till %1$s</string>
     <string name="projectcontroller_backup_incomplete">Säkerhetskopierat, men %1$d mediefiler gick inte att läsa – kopian är ofullständig</string>
@@ -80,6 +80,11 @@
         <item quantity="other">Projektet är exporterat – %1$d mediefiler gick inte att läsa och saknas</item>
     </plurals>
     <string name="projectcontroller_export_project_failed">Kunde inte exportera projektet: %1$s</string>
+    <string name="projectcontroller_export_failed_earlier_unchanged">Kunde inte exportera projektet: %1$s. Filen du valde att ersätta är oförändrad.</string>
+    <string name="projectcontroller_export_failed_earlier_kept">Kunde inte exportera projektet: %1$s. Filen du valde att ersätta kunde inte läggas tillbaka – Klipp har kvar en kopia av den på projektsidan, spara den därifrån.</string>
+    <string name="projectcontroller_package_earlier_unreadable">filen du valde att ersätta går inte att läsa, så Klipp kan inte spara en kopia av den – den lämnades som den var</string>
+    <string name="projectcontroller_kept_saved">Kopian är sparad</string>
+    <string name="projectcontroller_kept_save_failed">Kunde inte spara kopian: %1$s – Klipp har den kvar</string>
     <string name="projectcontroller_imported">Importerat: %1$s</string>
     <string name="projectcontroller_imported_incomplete">”%1$s” importerat – %2$d mediefiler saknades när paketet gjordes och är offline</string>
     <string name="projectcontroller_imported_name">%1$s (importerad)</string>

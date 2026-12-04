@@ -179,6 +179,11 @@
     <string name="projectsscreen_safety_note">Projects and their earlier versions are kept inside Klipp: uninstalling the app or clearing its data removes them. A backup with media is a file of its own that you keep.</string>
     <string name="projectsscreen_versions_not_backup">Earlier versions are kept inside Klipp and are no backup: they go with the app if it is uninstalled.</string>
     <string name="projectsscreen_copying">Copying… %1$d %%</string>
+    <string name="projectsscreen_kept_title">Kept from a failed export: %1$s</string>
+    <string name="projectsscreen_kept_hint">The file you chose to replace couldn\'t be put back. Save it somewhere to keep it.</string>
+    <string name="projectsscreen_kept_remove">Remove</string>
+    <string name="projectsscreen_kept_remove_title">Remove %1$s?</string>
+    <string name="projectsscreen_kept_remove_text">Klipp\'s copy of the file is removed. If it is your only copy, it is gone.</string>
     <string name="projectsscreen_versions">Earlier versions…</string>
     <string name="projectsscreen_versions_title">Earlier versions of “%1$s”</string>
     <string name="projectsscreen_versions_hint">Kept every 10 minutes while you edit. The one you pick is restored as a new project beside this one; this one stays as it is.</string>

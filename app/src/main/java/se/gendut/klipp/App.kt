@@ -1937,4 +1937,7 @@ private fun controllerProjects(c: se.gendut.klipp.engine.ProjectController) = ob
         val (last, status) = c.backupStatus(id)
         return BackupInfo(last?.time, status == se.gendut.klipp.engine.Backups.Status.CHANGED, last?.complete ?: true)
     }
+    override fun keptFiles() = c.keptPackages()
+    override fun saveKept(key: String, to: android.net.Uri) { c.saveKept(key, to) }
+    override fun dropKept(key: String) { c.dropKept(key) }
 }

@@ -114,6 +114,12 @@ interface ProjectsBackend {
     fun backup(id: String, name: String) {}
     /** How project [id] stands with its backups (reads files: called off the main thread). */
     fun backupInfo(id: String): BackupInfo = BackupInfo(null, false, true)
+    /** Files a failed export couldn't put back, kept in the app: (key, the name the file had). Reads files: called off
+     *  the main thread. */
+    fun keptFiles(): List<Pair<String, String>> = emptyList()
+    /** Saves kept file [key] to [to] (removed from the app once it is saved whole). */
+    fun saveKept(key: String, to: android.net.Uri) {}
+    fun dropKept(key: String) {}
 }
 
 /** A project's last backup: when (null = never), whether the project changed since, whether all media were in it. */
@@ -262,6 +268,16 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
     val openDoc = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { backend.import(it) }
     }
+    // files a failed export couldn't put back (the user's earlier package): saved elsewhere or removed from here
+    val kept by produceState(emptyList<Pair<String, String>>(), backend, backend.revision) {
+        value = kotlinx.coroutines.withContext(backend.io) { backend.keptFiles() }
+    }
+    var pendingKept by rememberSaveable { mutableStateOf<String?>(null) }
+    var droppingKept by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val saveKeptDoc = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val k = pendingKept; pendingKept = null
+        if (uri != null && k != null) backend.saveKept(k, uri)
+    }
     // what is typed in the search field; null = not searching
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     val hero = projects.firstOrNull { it.current } ?: projects.firstOrNull()
@@ -312,6 +328,7 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
                     androidx.compose.material3.LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth().padding(top = 6.dp), color = K.Primary, trackColor = K.SurfaceHigh)
                 }
             }
+            for (k in kept) KeptRow(k.second, onSave = { pendingKept = k.first; saveKeptDoc.launch(k.second) }, onRemove = { droppingKept = k })
             LazyVerticalGrid(
                 GridCells.Adaptive(160.dp), Modifier.weight(1f).testTag("projectGrid"), state = grid,
                 // (room for New project under the last row)
@@ -455,6 +472,16 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
                 for (id in gone) backend.delete(id)
             }, modifier = Modifier.testTag("deleteSelectedOk")) { Text(stringResource(R.string.projectsscreen_delete), color = K.Error) } },
             dismissButton = { FlatTextButton(onClick = { deletingMany = false }) { Text(stringResource(R.string.projectsscreen_cancel)) } },
+            containerColor = K.SurfaceHigh,
+        )
+    }
+    droppingKept?.let { k ->
+        AlertDialog(
+            onDismissRequest = { droppingKept = null },
+            title = { Text(stringResource(R.string.projectsscreen_kept_remove_title, k.second)) },
+            text = { Text(stringResource(R.string.projectsscreen_kept_remove_text)) },
+            confirmButton = { FlatTextButton(onClick = { droppingKept = null; backend.dropKept(k.first) }) { Text(stringResource(R.string.projectsscreen_kept_remove), color = K.Error) } },
+            dismissButton = { FlatTextButton(onClick = { droppingKept = null }) { Text(stringResource(R.string.projectsscreen_cancel)) } },
             containerColor = K.SurfaceHigh,
         )
     }
@@ -627,6 +654,19 @@ private fun factsLabel(p: ProjectCard): String {
 }
 
 /** "All projects · 5" over the grid, with Import at its end. */
+/** A file a failed export couldn't put back, kept in the app: save it elsewhere, or remove it. */
+@Composable
+private fun KeptRow(name: String, onSave: () -> Unit, onRemove: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).testTag("keptFile")) {
+        Text(stringResource(R.string.projectsscreen_kept_title, name), color = K.OnSurface, fontSize = 14.sp)
+        Text(stringResource(R.string.projectsscreen_kept_hint), color = K.OnSurfaceVar, fontSize = 13.sp)
+        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(stringResource(R.string.projectsscreen_save), onSave, Modifier.testTag("keptSave"))
+            PillButton(stringResource(R.string.projectsscreen_kept_remove), onRemove, Modifier.testTag("keptRemove"), filled = false)
+        }
+    }
+}
+
 @Composable
 private fun AllProjectsRow(count: Int, onImport: () -> Unit) {
     val all = stringResource(R.string.projectsscreen_all_projects)

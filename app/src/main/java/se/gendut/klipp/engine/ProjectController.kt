@@ -2447,6 +2447,29 @@ class ProjectController(
         context.contentResolver.query(u, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
     }.getOrNull() ?: runCatching { context.contentResolver.openAssetFileDescriptor(u, "r")?.use { it.length } }.getOrNull()?.takeIf { it > 0 } ?: 0L
 
+    /** The size the provider lists for [u]; null when it lists none. */
+    private fun listedSize(u: Uri): Long? = runCatching {
+        context.contentResolver.query(u, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+    }.getOrNull()
+
+    /** Where the earlier file a package replaces is copied while the new one is written ([PackagePublish]). */
+    private val replaceDir get() = File(context.filesDir, "package-replace")
+
+    /** Removes a file this export (or save) made itself – a document, or a plain file from the bridge. */
+    private fun removeOurs(to: Uri) = runCatching {
+        if (to.scheme == "file") to.path?.let { File(it).delete() }
+        else android.provider.DocumentsContract.deleteDocument(context.contentResolver, to)
+    }
+
+    /** Replacing a file failed: [kept] = the earlier one couldn't be put back and is kept in the app. */
+    private class ReplaceFailed(val kept: Boolean, cause: Exception) : java.io.IOException(cause)
+
+    private fun reasonOf(e: Throwable?): String = when (e) {
+        is PackageTooLarge -> Str.t(R.string.projectcontroller_package_too_large)
+        is PackagePublish.EarlierUnreadable -> Str.t(R.string.projectcontroller_package_earlier_unreadable)
+        else -> e?.message.orEmpty()
+    }
+
     /** Progress callback that only updates the state once per percent (the copy loop calls it per 64 kB). */
     private fun progressOf(size: Long): (Long) -> Unit {
         var last = -1
@@ -2462,12 +2485,14 @@ class ProjectController(
         // (set before the save waits: a second tap meanwhile doesn't start another)
         packProgress = 0f
         // a file that was there before (the user chose to replace it) is never cut off or removed: the package is made
-        // and checked beside it first, and only a whole package replaces it
+        // and checked beside it first, the earlier file is copied into the app, and when the new one doesn't land whole
+        // the earlier one is put back – or, when even that fails, kept in the app to be saved from the projects page.
+        // What was there is told by its first byte, not a listed size (a provider may list none, or 0)
         var ours = false
         try {
             val c = pairForCopy(id) ?: return@launch
             val w = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val replacing = sizeOf(to) > 0
+                val replacing = PackagePublish.holdsBytes(listedSize(to)) { context.contentResolver.openInputStream(to) }
                 ours = !replacing
                 writePackage(id, c, withMedia, to, replacing)
             }
@@ -2477,12 +2502,15 @@ class ProjectController(
                 else -> Str.p(R.plurals.projectcontroller_exported_missing, w.unreadable.size, w.unreadable.size)
             })
         } catch (e: CancellationException) {
-            if (ours) runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, to) }
+            if (ours) removeOurs(to)
             throw e
+        } catch (e: ReplaceFailed) {
+            if (e.kept) projectsRevision++
+            onMessage(Str.t(if (e.kept) R.string.projectcontroller_export_failed_earlier_kept else R.string.projectcontroller_export_failed_earlier_unchanged, reasonOf(e.cause)))
         } catch (e: Exception) {
             // a half-written file that this export created is no use: removed (a file that was there before is left)
-            if (ours) runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, to) }
-            onMessage(Str.t(R.string.projectcontroller_export_project_failed, if (e is PackageTooLarge) Str.t(R.string.projectcontroller_package_too_large) else e.message.orEmpty()))
+            if (ours) removeOurs(to)
+            onMessage(Str.t(R.string.projectcontroller_export_project_failed, reasonOf(e)))
         } finally {
             packProgress = null
         }
@@ -2490,9 +2518,10 @@ class ProjectController(
 
     /**
      * Project [id] as a package in [to], read back and checked before it counts. [replacing]: [to] holds an earlier
-     * file – the package is made and checked in the cache first, so the earlier file is replaced only by a whole one.
-     * Throws on any failure (the caller decides what to remove). The project's files are [c], read as one generation
-     * ([pairForCopy]) – never the files on disk again while the media are packed.
+     * file – the package is made and checked in the cache first, and replaces the earlier file through
+     * [PackagePublish] (a [ReplaceFailed] when it doesn't land). Throws on any failure (the caller decides what to
+     * remove). The project's files are [c], read as one generation ([pairForCopy]) – never the files on disk again
+     * while the media are packed.
      */
     private fun writePackage(id: String, c: ProjectPair.PairCopy, withMedia: Boolean, to: Uri, replacing: Boolean): ProjectPackage.Written {
         // (a copy: the side file as read stays as the backup's fingerprint has it)
@@ -2504,27 +2533,96 @@ class ProjectController(
         val size = c.project.size.toLong() + (if (withMedia) links.sumOf { sizeOf(it.second) } else 0L)
         fun pack(o: java.io.OutputStream) =
             ProjectPackage.write(o, c.project, side, thumbFile(id).takeIf { it.exists() }?.readBytes(), media, se.gendut.klipp.BuildConfigShim.version, progress = progressOf(size))
-        val written = if (replacing) {
-            val tmp = File(context.cacheDir, "package_${System.currentTimeMillis()}.klipp")
-            try {
-                if (context.cacheDir.usableSpace < size + size / 20 + 50_000_000L) throw java.io.IOException(Str.t(R.string.projectcontroller_package_no_space))
-                val r = tmp.outputStream().use { pack(it) }
-                val v = tmp.inputStream().use { ProjectPackage.verify(it) }
-                if (!v.ok) throw java.io.IOException(Str.t(R.string.projectcontroller_package_verify_failed, v.problem.orEmpty()))
-                val out = context.contentResolver.openOutputStream(to, "wt") ?: throw java.io.IOException(Str.t(R.string.projectcontroller_package_write_failed))
-                out.use { o -> tmp.inputStream().use { it.copyTo(o, 1 shl 16) } }
-                r
-            } finally {
-                tmp.delete()
-            }
-        } else {
-            val out = context.contentResolver.openOutputStream(to, "wt") ?: throw java.io.IOException(Str.t(R.string.projectcontroller_package_write_failed))
-            out.use { pack(it) }
+        fun check(i: java.io.InputStream) {
+            val v = ProjectPackage.verify(i)
+            if (!v.ok) throw java.io.IOException(Str.t(R.string.projectcontroller_package_verify_failed, v.problem.orEmpty()))
         }
-        // read back what landed in the chosen place: only a whole package counts as saved
-        val v = context.contentResolver.openInputStream(to)?.use { ProjectPackage.verify(it) } ?: ProjectPackage.Verified(false, "cannot be read back")
-        if (!v.ok) throw java.io.IOException(Str.t(R.string.projectcontroller_package_verify_failed, v.problem.orEmpty()))
-        return written
+        if (!replacing) {
+            val out = context.contentResolver.openOutputStream(to, "wt") ?: throw java.io.IOException(Str.t(R.string.projectcontroller_package_write_failed))
+            val written = out.use { pack(it) }
+            // read back what landed in the chosen place: only a whole package counts as saved
+            (context.contentResolver.openInputStream(to) ?: throw java.io.IOException(Str.t(R.string.projectcontroller_package_verify_failed, "cannot be read back"))).use { check(it) }
+            return written
+        }
+        val tmp = File(context.cacheDir, "package_${System.currentTimeMillis()}.klipp")
+        // (the earlier file's copy is not kept in the cache: the next start's sweep there could remove it before it is saved)
+        val dir = replaceDir.apply { mkdirs() }
+        PackagePublish.sweepParts(dir)
+        val keep = File(dir, "${System.currentTimeMillis()}_${keptName(displayName(to))}")
+        try {
+            // room for the new package and the copy of the earlier file at once (one volume on a phone)
+            val need = size + size / 20 + sizeOf(to) + 50_000_000L
+            if (context.cacheDir.usableSpace < need || dir.usableSpace < need) throw java.io.IOException(Str.t(R.string.projectcontroller_package_no_space))
+            val r = tmp.outputStream().use { pack(it) }
+            tmp.inputStream().use { check(it) }
+            when (val p = PackagePublish.replace(tmp, keep, { context.contentResolver.openInputStream(to) }, { context.contentResolver.openOutputStream(to, "wt") }, ::check)) {
+                PackagePublish.Result.Published -> Unit
+                is PackagePublish.Result.Restored -> throw ReplaceFailed(false, p.cause)
+                is PackagePublish.Result.Kept -> throw ReplaceFailed(true, p.cause)
+            }
+            return r
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    /** A file name for a kept copy of an earlier file called [name] (no folders in it, not too long). */
+    private fun keptName(name: String): String = name.replace('/', '_').replace('\u0000', '_').take(120).ifBlank { "package.${ProjectPackage.EXT}" }
+
+    /**
+     * Earlier files a failed export couldn't put back, kept in the app: (key, the name the file had). Reads files:
+     * call off the main thread.
+     */
+    fun keptPackages(): List<Pair<String, String>> = PackagePublish.kept(replaceDir).map { it.name to it.name.substringAfter('_') }
+
+    private fun keptFile(key: String): File? = File(replaceDir, key).takeIf { key == File(key).name && it.isFile }
+
+    /**
+     * Saves kept file [key] to [to] (a document the user chose); the kept copy is removed only once the saved one is
+     * read back whole. A file [to] held before is replaced as an export replaces one ([PackagePublish]).
+     */
+    fun saveKept(key: String, to: Uri) = scope.launch {
+        if (packProgress != null) return@launch
+        packProgress = 0f
+        var ours = false
+        try {
+            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val f = keptFile(key) ?: throw java.io.FileNotFoundException(Str.t(R.string.projectcontroller_package_read_failed))
+                fun check(i: java.io.InputStream) { if (!PackagePublish.sameBytes(f, i)) throw java.io.IOException(Str.t(R.string.projectcontroller_package_write_failed)) }
+                if (PackagePublish.holdsBytes(listedSize(to)) { context.contentResolver.openInputStream(to) }) {
+                    val dir = replaceDir.apply { mkdirs() }
+                    PackagePublish.sweepParts(dir)
+                    val keep = File(dir, "${System.currentTimeMillis()}_${keptName(displayName(to))}")
+                    when (val p = PackagePublish.replace(f, keep, { context.contentResolver.openInputStream(to) }, { context.contentResolver.openOutputStream(to, "wt") }, ::check)) {
+                        PackagePublish.Result.Published -> Unit
+                        is PackagePublish.Result.Restored -> throw ReplaceFailed(false, p.cause)
+                        is PackagePublish.Result.Kept -> throw ReplaceFailed(true, p.cause)
+                    }
+                } else {
+                    ours = true
+                    (context.contentResolver.openOutputStream(to, "wt") ?: throw java.io.IOException(Str.t(R.string.projectcontroller_package_write_failed)))
+                        .use { o -> f.inputStream().use { it.copyTo(o, 1 shl 16) } }
+                    (context.contentResolver.openInputStream(to) ?: throw java.io.IOException(Str.t(R.string.projectcontroller_package_write_failed))).use { check(it) }
+                }
+                f.delete()
+            }
+            onMessage(Str.t(R.string.projectcontroller_kept_saved))
+        } catch (e: CancellationException) {
+            if (ours) removeOurs(to)
+            throw e
+        } catch (e: Exception) {
+            if (ours) removeOurs(to)
+            onMessage(Str.t(R.string.projectcontroller_kept_save_failed, reasonOf(if (e is ReplaceFailed) e.cause else e)))
+        } finally {
+            packProgress = null
+            projectsRevision++
+        }
+    }
+
+    /** Removes kept file [key] (the user chose to). */
+    fun dropKept(key: String) {
+        keptFile(key)?.delete()
+        projectsRevision++
     }
 
     /** The project's content as [Backups] fingerprints it. */

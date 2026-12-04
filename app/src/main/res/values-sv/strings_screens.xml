@@ -179,6 +179,11 @@
     <string name="projectsscreen_safety_note">Projekt och deras tidigare versioner sparas inne i Klipp: avinstalleras appen eller rensas dess data försvinner de. En säkerhetskopia med media är en egen fil som du behåller.</string>
     <string name="projectsscreen_versions_not_backup">Tidigare versioner sparas inne i Klipp och är ingen säkerhetskopia: de försvinner med appen om den avinstalleras.</string>
     <string name="projectsscreen_copying">Kopierar… %1$d %%</string>
+    <string name="projectsscreen_kept_title">Kvar från en misslyckad export: %1$s</string>
+    <string name="projectsscreen_kept_hint">Filen du valde att ersätta kunde inte läggas tillbaka. Spara den någonstans för att behålla den.</string>
+    <string name="projectsscreen_kept_remove">Ta bort</string>
+    <string name="projectsscreen_kept_remove_title">Ta bort %1$s?</string>
+    <string name="projectsscreen_kept_remove_text">Klipps kopia av filen tas bort. Om det är din enda kopia är den borta.</string>
     <string name="projectsscreen_versions">Tidigare versioner…</string>
     <string name="projectsscreen_versions_title">Tidigare versioner av ”%1$s”</string>
     <string name="projectsscreen_versions_hint">Sparas var tionde minut medan du redigerar. Den du väljer återställs som ett nytt projekt bredvid det här; det här ligger kvar som det är.</string>
