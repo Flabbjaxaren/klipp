@@ -130,7 +130,8 @@ class ProjectFilesTest {
     // ---- F46: a save never writes over the project file when what it replaces couldn't be kept ----
 
     /** The disk, with chosen operations failing as a full or failing storage would make them. */
-    private class FailingIo(var copyFails: Boolean = false, var hashFails: Boolean = false, var readFails: Boolean = false) : PairIo {
+    private class FailingIo(var copyFails: Boolean = false, var hashFails: Boolean = false, var readFails: Boolean = false, var writeFails: Boolean = false) : PairIo {
+        override fun writeText(f: File, text: String) = if (writeFails) throw java.io.IOException("no space left") else DiskPairIo.writeText(f, text)
         override fun readText(f: File): String = if (readFails) throw java.io.IOException("read refused") else DiskPairIo.readText(f)
         override fun hash(f: File): String = if (hashFails) throw java.io.IOException("read refused") else DiskPairIo.hash(f)
         override fun copy(from: File, to: File) = if (copyFails) throw java.io.IOException("no space left") else DiskPairIo.copy(from, to)
@@ -214,7 +215,9 @@ class ProjectFilesTest {
         setUpFiles()
         assertEquals("a first save: nothing to keep", Prepared.NOTHING, ProjectPair.beforeSave(pf, mf))
         pf.writeText("old timeline"); mf.writeText(JSONObject().put("media", "old").toString())
-        assertEquals("unstamped (older Klipp)", Prepared.KEPT, ProjectPair.beforeSave(pf, mf, FailingIo(hashFails = true)))
+        // unstamped (older Klipp): it is stamped first, so a project file that can't be hashed stops the save (F49)
+        assertEquals("unstamped, not hashable", Prepared.FAILED, ProjectPair.beforeSave(pf, mf, FailingIo(hashFails = true)))
+        assertEquals("unstamped (older Klipp)", Prepared.KEPT, ProjectPair.beforeSave(pf, mf))
         mf.writeText("{ not json")
         assertEquals("a damaged side file: as unstamped", Prepared.KEPT, ProjectPair.beforeSave(pf, mf))
         val r = saveVia(DiskPairIo, "timeline 2", "links 2")
@@ -350,5 +353,93 @@ class ProjectFilesTest {
         assertTrue(ProjectCopy.mayCopy(SaveOutcome.SAVED))
         // nothing to save (an empty project, or one held back): copied as it is on disk, as before
         assertTrue(ProjectCopy.mayCopy(SaveOutcome.SKIPPED))
+    }
+
+    // ---- F49: an older project's first save after the stamp came – stopped halfway, it opens as the older pair ----
+
+    /** A pair saved by a Klipp before the stamp: the project file A and its side file without one. */
+    private fun legacyPairA() {
+        setUpFiles()
+        pf.writeText("timeline A")
+        mf.writeText(JSONObject().put("media", "links A").put("extra", JSONObject().put("grade", "A's")).toString())
+    }
+
+    /** One save whose engine write lands and whose side file then fails (a full storage), as SaveSteps runs it. */
+    private fun halfSave(timeline: String, io: PairIo = DiskPairIo): Pair<SaveSteps.Result, Prepared?> {
+        var prepared: Prepared? = null
+        val r = kotlinx.coroutines.runBlocking {
+            SaveSteps.run(
+                keepPrevious = { ProjectPair.beforeSave(pf, mf, io).also { prepared = it } },
+                writeProject = { engineSaves++; pf.writeText(timeline); Result.success(Unit) },
+                writeSide = { throw java.io.IOException("no space left") },
+            )
+        }
+        return r to prepared
+    }
+
+    /** F49: the side file fails after the new timeline – the project opens as the older pair, never B with A's links. */
+    @Test fun aLegacyPairInterruptedOpensAsTheLegacyPair() {
+        legacyPairA()
+        val (r, _) = halfSave("timeline B")
+        assertEquals(SaveOutcome.FAILED, r.outcome)
+        assertEquals(SaveSteps.Stop.SIDE_FILE, r.stop)
+        assertEquals(Settled.PREVIOUS, ProjectPair.settle(pf, JSONObject(mf.readText()), 5))
+        assertEquals("timeline A", pf.readText())
+        assertEquals("the newer file is kept", "timeline B", ProjectPair.rescueOf(pf, 5).readText())
+        val side = JSONObject(mf.readText())
+        assertEquals("links A", side.getString("media"))
+        assertEquals("the rest of the side file as it was", "A's", side.getJSONObject("extra").getString("grade"))
+    }
+
+    /** F49: the app stopped between the two files (no error, the side file never came) – the same: A opens. */
+    @Test fun aLegacyPairStoppedHalfwayOpensAsTheLegacyPair() {
+        legacyPairA()
+        save("timeline B", "links B", sideWritten = false)
+        assertEquals(Settled.PREVIOUS, ProjectPair.settle(pf, JSONObject(mf.readText()), 6))
+        assertEquals("timeline A", pf.readText())
+        // the next autosave from there is an ordinary one: A is the earlier pair
+        save("timeline C", "links C")
+        assertEquals(Settled.PAIRED, ProjectPair.settle(pf, JSONObject(mf.readText()), 6))
+        assertEquals("timeline A", ProjectPair.prevOf(pf).readText())
+    }
+
+    /** F49: two failing saves in a row – the unpaired B never replaces A in .prev. */
+    @Test fun twoFailedSavesFromALegacyPairKeepTheLegacyPair() {
+        legacyPairA()
+        assertEquals(Prepared.KEPT, halfSave("timeline B").second)
+        assertEquals(Prepared.PREVIOUS_STAYS, halfSave("timeline C").second)
+        assertEquals("timeline A", ProjectPair.prevOf(pf).readText())
+        assertEquals(Settled.PREVIOUS, ProjectPair.settle(pf, JSONObject(mf.readText()), 7))
+        assertEquals("timeline A", pf.readText())
+    }
+
+    /** F49: an older project untouched still opens as it is; its first save going through opens paired. */
+    @Test fun aLegacyPairStillOpensAndSaves() {
+        legacyPairA()
+        assertEquals(Settled.NOT_STAMPED, ProjectPair.settle(pf, JSONObject(mf.readText()), 8))
+        assertEquals("timeline A", pf.readText())
+        val r = saveVia(DiskPairIo, "timeline B", "links B")
+        assertEquals(SaveOutcome.SAVED, r.outcome)
+        assertEquals(Settled.PAIRED, ProjectPair.settle(pf, JSONObject(mf.readText()), 8))
+        assertEquals("links B", JSONObject(mf.readText()).getString("media"))
+        assertEquals("timeline A", ProjectPair.prevOf(pf).readText())
+    }
+
+    /** F49: the older side file can't be stamped (a full storage) – the save stops before the engine writes anything. */
+    @Test fun aLegacyPairThatCantBeStampedStopsTheSave() {
+        legacyPairA()
+        val side = mf.readText()
+        val r = saveVia(FailingIo(writeFails = true), "timeline B", "links B")
+        assertEquals(SaveOutcome.FAILED, r.outcome)
+        assertEquals(SaveSteps.Stop.PREVIOUS, r.stop)
+        assertEquals("the engine's save is not called", 0, engineSaves)
+        assertEquals("timeline A", pf.readText())
+        assertEquals(side, mf.readText())
+        assertFalse(ProjectPair.prevOf(pf).exists())
+        // a damaged or absent side file has nothing to stamp: kept as before
+        mf.writeText("{ not json")
+        assertEquals(Prepared.KEPT, ProjectPair.beforeSave(pf, mf, FailingIo(writeFails = true)))
+        mf.delete()
+        assertEquals(Prepared.KEPT, ProjectPair.beforeSave(pf, mf, FailingIo(writeFails = true)))
     }
 }

@@ -17,6 +17,8 @@ internal interface PairIo {
     fun hash(f: java.io.File): String
     /** [from] to [to] through a temporary file and an atomic move (never half a file at [to]). */
     fun copy(from: java.io.File, to: java.io.File)
+    /** [text] as [f], through a temporary file synced to storage and an atomic move (never half a file at [f]). */
+    fun writeText(f: java.io.File, text: String)
 }
 
 internal object DiskPairIo : PairIo {
@@ -30,6 +32,15 @@ internal object DiskPairIo : PairIo {
         val tmp = java.io.File(to.path + ".tmp")
         from.copyTo(tmp, overwrite = true)
         java.nio.file.Files.move(tmp.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+    }
+    override fun writeText(f: java.io.File, text: String) {
+        val tmp = java.io.File(f.path + ".tmp")
+        try {
+            java.io.FileOutputStream(tmp).use { o -> o.write(text.toByteArray(Charsets.UTF_8)); o.fd.sync() }
+            java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            tmp.delete()
+        }
     }
 }
 
@@ -110,7 +121,10 @@ internal object ProjectPair {
     enum class Prepared {
         /** No project file yet (a first save): nothing to keep. */
         NOTHING,
-        /** The project file on disk – the side file's, or one without a stamp (older projects) – is kept as [prevOf]. */
+        /**
+         * The project file on disk – the side file's – is kept as [prevOf]. An older project's side file without a stamp
+         * is stamped for that project file first (see [beforeSave]).
+         */
         KEPT,
         /**
          * The project file on disk isn't the side file's (an earlier save stopped between the two files, or the file came
@@ -123,23 +137,34 @@ internal object ProjectPair {
 
     /**
      * Before the engine writes [pf]: the project file now on disk is kept as [prevOf] – if it is the one the side file
-     * [mf] belongs to (or that one has no stamp). An earlier save that wrote a project file but not its side file leaves
-     * the last complete pair's project file in place there. A side file that can't be read, a project file that can't be
-     * hashed or a copy that fails is [Prepared.FAILED] – never taken as "no stamp" (that would copy a newer unpaired file
-     * over the last whole pair's) or "not the side file's" (that would write over a paired file with nothing kept).
-     * A damaged side file (not JSON) has no stamp to go by and counts as one without, as before.
+     * [mf] belongs to. An earlier save that wrote a project file but not its side file leaves the last complete pair's
+     * project file in place there. A side file that can't be read, a project file that can't be hashed or a copy that
+     * fails is [Prepared.FAILED] – never taken as "no stamp" (that would copy a newer unpaired file over the last whole
+     * pair's) or "not the side file's" (that would write over a paired file with nothing kept).
+     *
+     * An older project's side file (saved before the stamp) is stamped for the project file on disk first, the rest of
+     * it as it was: without a stamp neither this nor [settle] could tell that whole older pair from a new project file
+     * beside the older side file. The first save of such a project stopping between the two files (a full storage, the
+     * app killed) then opened the new timeline with the older side file's links and grades, the older project file in
+     * .prev unused – and a second such save copied the unpaired file over it, leaving no whole pair at all. Stamping
+     * can't fail quietly either: an error there is [Prepared.FAILED], nothing written. A pair an older Klipp had already
+     * left mixed is stamped as it is (it opened that way before too); the versions folder is the way back for those.
+     * A damaged side file (not JSON) or none at all has nothing to stamp and is kept as it is, as before.
      */
     fun beforeSave(pf: java.io.File, mf: java.io.File, io: PairIo = DiskPairIo): Prepared {
         if (!io.exists(pf)) return Prepared.NOTHING
-        val stamp = try {
+        val side = try {
             if (!io.exists(mf)) null
-            else io.readText(mf).let { t -> try { stampOf(org.json.JSONObject(t)) } catch (e: org.json.JSONException) { null } }
+            else io.readText(mf).let { t -> try { org.json.JSONObject(t) } catch (e: org.json.JSONException) { null } }
         } catch (e: Exception) {
             return Prepared.FAILED
         }
+        val stamp = stampOf(side)
         if (stamp != null) {
             val h = try { io.hash(pf) } catch (e: Exception) { return Prepared.FAILED }
             if (h != stamp) return Prepared.PREVIOUS_STAYS
+        } else if (side != null) {
+            try { io.writeText(mf, ProjectPair.stamp(side, pf, io).toString()) } catch (e: Exception) { return Prepared.FAILED }
         }
         return try { io.copy(pf, prevOf(pf)); Prepared.KEPT } catch (e: Exception) { Prepared.FAILED }
     }
