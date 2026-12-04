@@ -1575,9 +1575,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                         val prevEnd = state.clips.filter { it.track == orig.track && it.id != orig.id && it.end <= orig.start + 0.001f }.maxOfOrNull { it.end }
                                         if (prevEnd != null) lo = max(lo, prevEnd)
                                     }
-                                    var s = (orig.start + dt).coerceInSafe(lo, orig.end - minOf(MIN_TRIM, orig.length))
+                                    var s = (orig.start + dt).coerceInSafe(lo, orig.end - minOf(FRAME, orig.length))
                                     val snap = if (state.magnet) state.nearestSnap(listOf(s), candidates, thr) else null
-                                    if (snap != null) s = (s + snap.first).coerceInSafe(lo, orig.end - minOf(MIN_TRIM, orig.length))
+                                    if (snap != null) s = (s + snap.first).coerceInSafe(lo, orig.end - minOf(FRAME, orig.length))
                                     applySnap(snap)
                                     lastTarget = s
                                     lastLen = orig.end - s
@@ -1623,9 +1623,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                         val nextStart = state.clips.filter { it.track == orig.track && it.id != orig.id && it.start >= orig.end - 0.001f }.minOfOrNull { it.start }
                                         if (nextStart != null) hi = min(hi, nextStart)
                                     }
-                                    var e = (orig.end + dt).coerceInSafe(orig.start + minOf(MIN_TRIM, orig.length), hi)
+                                    var e = (orig.end + dt).coerceInSafe(orig.start + minOf(FRAME, orig.length), hi)
                                     val snap = if (state.magnet) state.nearestSnap(listOf(e), candidates, thr) else null
-                                    if (snap != null) e = (e + snap.first).coerceInSafe(orig.start + minOf(MIN_TRIM, orig.length), hi)
+                                    if (snap != null) e = (e + snap.first).coerceInSafe(orig.start + minOf(FRAME, orig.length), hi)
                                     applySnap(snap)
                                     lastLen = e - orig.start
                                     loupe = ch.position
@@ -3009,9 +3009,6 @@ private fun TrackMenu(
         )
     }
 }
-
-/** The shortest a trim makes a clip (a clip that is already shorter keeps its length as the limit). */
-private const val MIN_TRIM = 0.5f
 
 /**
  * [coerceIn] that never throws: when the range is empty (a clip or caption shorter than the minimum, next to its
