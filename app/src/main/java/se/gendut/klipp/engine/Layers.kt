@@ -1317,9 +1317,10 @@ object Fonts {
     }
 
     /** Import a font; returns the name (throws if the file cannot be read as a font). */
-    fun import(context: android.content.Context, uri: android.net.Uri): String {
+    fun import(context: android.content.Context, uri: android.net.Uri, displayName: String? = null): String {
         init(context)
-        val raw = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "Typsnitt.ttf"
+        // ([displayName]: the test bridge's import of a file by path, which has no display name of its own)
+        val raw = displayName ?: context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "Typsnitt.ttf"
         val ext = raw.substringAfterLast('.', "ttf").lowercase().takeIf { it == "ttf" || it == "otf" } ?: "ttf"
         // (cleaned as the LUT import and a package's import clean a name: a name this import kept with a space or a
         // dot at its ends was cleaned to another name when the project's package came back, and the font went in again)

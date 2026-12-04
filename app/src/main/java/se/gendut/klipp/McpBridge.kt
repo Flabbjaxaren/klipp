@@ -574,6 +574,13 @@ object McpBridge {
             }
         },
         // (each test tool behind its own TEST_HOOKS: listOfNotNull's arguments are separate – an if covers only the first)
+        if (!BuildConfig.TEST_HOOKS) null else Tool("font_import", "Test build only (TEST_HOOKS): imports the font file at path as the caption " +
+            "style's font import does, under name (its file name as the picker would give it, e.g. Acme.ttf); returns the name it got.",
+            JSONObject().put("path", prop("string", "absolute path")).put("name", prop("string", "display name")), listOf("path", "name")) { a ->
+            val ctx = activity ?: error("no activity")
+            val got = se.gendut.klipp.engine.Fonts.import(ctx, android.net.Uri.fromFile(java.io.File(a.getString("path"))), a.getString("name"))
+            texts(JSONObject().put("name", got).toString())
+        },
         if (!BuildConfig.TEST_HOOKS) null else Tool("film_test", "Test build only (TEST_HOOKS): op=unscaled with on=true plays the film unscaled (as before N1: reference 0) " +
             "and rebuilds the player; on=false back to normal. op=preview with short sets the preview size for this session only (0 = full). " +
             "op=proxies with on turns proxies on/off for this session only. op=late with clip and delay_ms forgets the clip's source size and gives it back after the delay.",
