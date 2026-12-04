@@ -780,11 +780,18 @@ object AutoCaptions {
                 // DTW word times only for word transcripts (captions don't need them, and DTW turns flash attention off)
                 val dtw = model.dtw.takeIf { words }
                 se.gendut.klipp.CrashReport.note("speech: start ${model.name}, language=$lang, vad=${vad != null}, dtw=${dtw != null}")
-                val h = withContext(Dispatchers.IO) { Whisper.nativeInit(path, dtw?.heads) }
-                if (h == 0L) error("the model could not be loaded")
-                synchronized(handleLock) { handle = h }
                 val threads = (Runtime.getRuntime().availableProcessors() / 2 + 1).coerceIn(2, 6)
-                try {
+                // (the model is freed also when the job is called off while it loads – see NativeHandle)
+                NativeHandle.use(
+                    init = { Whisper.nativeInit(path, dtw?.heads) },
+                    free = { h ->
+                        // first remove it from [handle] (under the lock) – then no abort can reach the memory being freed
+                        synchronized(handleLock) { if (handle == h) handle = 0L }
+                        Whisper.nativeFree(h)
+                    },
+                ) { h ->
+                    if (h == 0L) error("the model could not be loaded")
+                    synchronized(handleLock) { handle = h }
                     message = run.work { pcm, maxLen, onPct ->
                         val out = withContext(Dispatchers.Default) {
                             Whisper.nativeTranscribe(h, pcm, lang, threads, maxLen, null, vad, dtw?.startMs ?: 0, dtw?.endMs ?: 0, dtw?.startCharMs ?: 0, dtw?.endCharMs ?: 0,
@@ -792,10 +799,6 @@ object AutoCaptions {
                         }
                         out?.toString(Charsets.UTF_8) ?: run { currentCoroutineContext().ensureActive(); error("speech recognition failed") }
                     }
-                } finally {
-                    // first remove it from [handle] (under the lock) – then no abort can reach the memory being freed
-                    synchronized(handleLock) { handle = 0L }
-                    withContext(NonCancellable + Dispatchers.IO) { Whisper.nativeFree(h) }
                 }
             } catch (e: CancellationException) {
                 message = Str.t(R.string.transcribe_canceled)
@@ -818,5 +821,24 @@ object AutoCaptions {
     fun cancel() {
         synchronized(handleLock) { handle.takeIf { it != 0L }?.let { Whisper.nativeAbort(it) } }
         job?.cancel()
+    }
+}
+
+/**
+ * A native handle (a loaded speech model) that is freed exactly once – also when the job is called off while it is
+ * being made. The handle came back from the background thread after the call-off, the job dropped the result, and the
+ * model (55–575 MB) stayed in memory for as long as the app ran.
+ */
+internal object NativeHandle {
+    suspend fun <T> use(init: () -> Long, free: (Long) -> Unit, block: suspend (Long) -> T): T {
+        val slot = java.util.concurrent.atomic.AtomicLong(0L)
+        try {
+            // (set inside the background call: kept even when the job's resumption is dropped)
+            withContext(Dispatchers.IO) { slot.set(init()) }
+            return block(slot.get())
+        } finally {
+            val h = slot.getAndSet(0L)
+            if (h != 0L) withContext(NonCancellable + Dispatchers.IO) { free(h) }
+        }
     }
 }
