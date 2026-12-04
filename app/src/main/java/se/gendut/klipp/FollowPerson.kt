@@ -95,7 +95,7 @@ object FollowPerson {
     /** The clip's source time shown at the playhead [t] (inside the clip: the nearest of its frames). */
     private fun sourceAt(controller: ProjectController, clipId: Long, t: Float): Double? {
         val c = controller.find(clipId)?.first ?: return null
-        return c.sourceAt(t.toDouble().coerceIn(c.start, c.start + (c.duration - 0.04).coerceAtLeast(0.0)))
+        return c.sourceAt(t.toDouble().coerceIn(c.start, c.start + (c.duration - FRAME).coerceAtLeast(0.0)))
     }
 
     /** The picture at the playhead and the persons in it (run when the sheet opens, and again from "Look again"). */

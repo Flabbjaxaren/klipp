@@ -302,7 +302,9 @@ fun LivePreview(
     // pictures (a photo, a logo): one image for every time – without it a picture had no still, and while one was in
     // sight the preview never had a whole picture: it stood still on the last one (or an ungraded one) until the finger rested
     val pictures = HashSet<Long>()
-    fun srcSec(c: ClipSnap) = c.sourceAt(c.start + (t - c.start).coerceIn(0.0, (c.duration - 0.04).coerceAtLeast(0.0)))
+    // (at most the clip's last frame – a project frame before its end: 40 ms was a frame at 25 fps only, and at 50 or 60
+    // fps the clip's last frames showed one from two frames before)
+    fun srcSec(c: ClipSnap) = c.sourceAt(c.start + (t - c.start).coerceIn(0.0, (c.duration - FRAME).coerceAtLeast(0.0)))
     // a clip's still must belong near the place shown: one from far away (a clip covered by a full-frame layer gets no
     // new stills – coming out from under it, its last one was from before the layer, 1.5 s off) was a flash of another
     // moment of the clip under; then the last whole picture stays (stale) until the place's own still is there
@@ -585,8 +587,9 @@ private fun DeepPrefetch(controller: ProjectController, state: EditorState) {
         val c = tr.clips.firstOrNull { it.text == null && t >= it.start - 5e-4 && t < it.end - 5e-4 } ?: continue
         val media = controller.uriOf(c.item) ?: continue
         val uri = se.gendut.klipp.engine.Proxies.videoUri(media)
-        val sec = se.gendut.klipp.engine.FrameSnap.clip(c, uri).let { sc -> sc.sourceAt(sc.start + (t - sc.start).coerceIn(0.0, (sc.duration - 0.04).coerceAtLeast(0.0))) }
-        LaunchedEffect(c.id, uri, (sec * 25).roundToInt()) {
+        val sec = se.gendut.klipp.engine.FrameSnap.clip(c, uri).let { sc -> sc.sourceAt(sc.start + (t - sc.start).coerceIn(0.0, (sc.duration - FRAME).coerceAtLeast(0.0))) }
+        // (asked again for every frame: by 25ths of a second, two frames of a 50 or 60 fps clip shared one ask)
+        LaunchedEffect(c.id, uri, Math.round(sec * 1000.0)) {
             // only once the playhead has rested a moment (not for every frame stepped past)
             kotlinx.coroutines.delay(400)
             Frames.loadDeep(ctx, uri, sec)
