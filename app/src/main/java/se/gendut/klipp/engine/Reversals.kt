@@ -550,10 +550,12 @@ object Reversals {
      * where a block starts later than the end of what is written (a stream that starts late, a gap in it), the frames
      * before [a] and those already written cut away (an overlap), nothing at or past [b], and at the end silence up to
      * the range's full length. The blocks used to be written back to back, so a late stream or a gap was squeezed out
-     * of the time and a reversed clip's sound landed early (or the rendered effects' sound did). A block within
-     * [SLACK_US] of the end is written straight on (times are rounded, often to whole milliseconds); a real late start
-     * or gap is longer, and a repeated block lies further back. A range that a WAV can't hold (4 GB of
-     * samples) is an error before anything is written.
+     * of the time and a reversed clip's sound landed early (or the rendered effects' sound did). The first block that
+     * reaches into the range is placed strictly at its own time (within a frame, the times' rounding): its frames
+     * before [a] are cut and a later start is silence first. Once that block is written, a block within [SLACK_US] of
+     * the end is written straight on (times are rounded, often to whole milliseconds); a real gap is longer, and a
+     * repeated block lies further back. A range that a WAV can't hold (4 GB of samples) is an error before anything
+     * is written.
      */
     internal class RangePlacer(private val sink: java.io.OutputStream, private val a: Long, private val b: Long) {
         companion object {
@@ -564,6 +566,14 @@ object Reversals {
         /** Sample frames written so far. */
         var written = 0L
             private set
+
+        /**
+         * Whether a block has been written, placed at its own time: from then on a block a little off the end of what
+         * is written follows straight on. Before it there is nothing to follow, and the slack would move the first
+         * block onto the range's start – keeping up to [SLACK_US] of sound from before [a], or dropping a real
+         * leading silence.
+         */
+        private var following = false
 
         private val zeros = ByteArray(1 shl 16)
 
@@ -581,10 +591,13 @@ object Reversals {
             // kept within the range (and an hour before it) before the multiplication, which a nonsense time would overflow
             val d = (ptsUs - a).coerceIn(-(b - a) - 3_600_000_000L, b - a)
             var at = Math.floorDiv(d * rate, 1_000_000L)
-            // a block within [SLACK_US] of the end of what is written follows straight on: container times are often
-            // whole milliseconds (a 21.33 ms block stamped 0, 21000, 43000 …) or a little off, and a one-frame
-            // tolerance cut or padded nearly every block of such a stream, which crackled all through
-            if (Math.abs(at - written) <= maxOf(1L, rate * SLACK_US / 1_000_000L)) at = written
+            // once a block is written, one within [SLACK_US] of the end of what is written follows straight on:
+            // container times are often whole milliseconds (a 21.33 ms block stamped 0, 21000, 43000 …) or a little
+            // off, and a one-frame tolerance cut or padded nearly every block of such a stream, which crackled all
+            // through. The first block keeps its own time (a frame of slack for the times' rounding): the slack there
+            // let up to 5 ms from before the range in, or squeezed out a real silence at its start
+            val slack = if (following) maxOf(1L, rate * SLACK_US / 1_000_000L) else 1L
+            if (Math.abs(at - written) <= slack) at = written
             var skip = 0L
             if (at < written) { skip = written - at; at = written }
             if (at >= end || skip >= n) return
@@ -592,6 +605,7 @@ object Reversals {
             val k = minOf(n - skip, end - at)
             sink.write(pcm, (skip * frameBytes).toInt(), (k * frameBytes).toInt())
             written += k
+            following = true
         }
 
         /** Silence up to the range's full length (a stream that ends before [b]). */
@@ -643,7 +657,7 @@ object Reversals {
     // ------------------------------------------------------------------ index on disk
 
     /** Bumped when reversed files come out differently: the old ones are then made anew. */
-    private const val INDEX = "index5.json"
+    private const val INDEX = "index6.json"
 
     private fun index(d: File) = File(d, INDEX)
 

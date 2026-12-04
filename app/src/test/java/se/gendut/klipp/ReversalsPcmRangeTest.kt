@@ -164,6 +164,74 @@ class ReversalsPcmRangeTest {
         assertEquals("the sound after the gap at its own time", 1000.toShort(), pcm[10 * n + 1440 + 10])
     }
 
+    /**
+     * [blocks] ([channels] interleaved 16-bit samples each) decoded at [rate] over [a, b) µs; the blocks are
+     * [n]-frame stretches of [source], the first starting at [first] µs, each stamped at its time rounded to the
+     * whole millisecond as many containers do.
+     */
+    private fun decodeRounded(rate: Int, channels: Int, n: Int, count: Int, first: Long, a: Long, b: Long): ShortArray {
+        val blocks = (0 until count).map { k ->
+            // the block's exact time in µs (k·n frames after [first]), rounded to a whole millisecond
+            val exact = first * rate + k.toLong() * n * 1_000_000L
+            val ms = Math.floorDiv(exact + rate * 500L, rate * 1000L)
+            ms * 1000 to ShortArray(n * channels) { i -> source(k * n + i / channels, i % channels) }
+        }
+        val os = ByteArrayOutputStream()
+        val dec = object : Reversals.PcmDecoder by Blocks(blocks) {
+            override fun outputFormat() = Triple(rate, channels, false)
+        }
+        Reversals.drainPcm(dec, NoSamples, a, b, rate, channels, os)
+        val bytes = ByteBuffer.wrap(os.toByteArray()).order(ByteOrder.nativeOrder())
+        return ShortArray(bytes.remaining() / 2) { bytes.short }
+    }
+
+    /** The source's sample at [frame] (counted from its first block) in [channel]: never 0, so silence shows. */
+    private fun source(frame: Int, channel: Int) = (1 + (frame * 8 + channel) % 30_000).toShort()
+
+    /** [pcm] is silence for [lead] frames, then the source from its frame [from] on, for the range's whole length. */
+    private fun assertSourceFrom(pcm: ShortArray, channels: Int, frames: Int, lead: Int, from: Int) {
+        assertEquals("the range's whole length", frames * channels, pcm.size)
+        for (f in 0 until frames) for (c in 0 until channels) {
+            val want = if (f < lead) 0.toShort() else source(from + f - lead, c)
+            val got = pcm[f * channels + c]
+            if (got != want) fail("frame $f channel $c is $got, not $want (silence for $lead frames, then the source from its frame $from)")
+        }
+    }
+
+    @Test fun aFirstBlockThreeMsBeforeTheRangeHasExactly144FramesCutAt48k() {
+        // the range starts at 1.000 s, the first decoded block at 0.997 s: its first 3 ms (144 frames) are before the
+        // range and go; the following blocks, stamped in whole ms, follow straight on
+        for (ch in intArrayOf(1, 2, 8)) {
+            val pcm = decodeRounded(48_000, ch, 1024, 30, 997_000, 1_000_000, 1_500_000)
+            assertSourceFrom(pcm, ch, 24_000, lead = 0, from = 144)
+        }
+    }
+
+    @Test fun aFirstBlockThreeMsBeforeTheRangeHasItsFramesBeforeTheRangeCutAt44k1() {
+        // 3 ms at 44.1 kHz is 132.3 frames: the 133 frames that start before the range go
+        for (ch in intArrayOf(1, 2)) {
+            val pcm = decodeRounded(44_100, ch, 1024, 30, 997_000, 1_000_000, 1_500_000)
+            assertSourceFrom(pcm, ch, 22_050, lead = 0, from = 133)
+        }
+    }
+
+    @Test fun aFirstBlockThreeMsAfterTheRangeStartKeepsItsLeadingSilence() {
+        // the sound starts 3 ms (144 frames) into the range: that much silence first, then the blocks straight on
+        for (ch in intArrayOf(1, 2, 8)) {
+            val pcm = decodeRounded(48_000, ch, 1024, 30, 1_003_000, 1_000_000, 1_500_000)
+            assertSourceFrom(pcm, ch, 24_000, lead = 144, from = 0)
+        }
+    }
+
+    @Test fun aPrimingBlockWithANegativeTimeHasItsPartBeforeZeroCut() {
+        // a decoder that hands the first (priming) block at −2 ms: the 89 frames before 0 (88.2 at 44.1 kHz) go
+        val pcm = decodeRounded(44_100, 2, 1024, 30, -2_000, 0, 500_000)
+        assertSourceFrom(pcm, 2, 22_050, lead = 0, from = 89)
+        // one wholly before 0 (960 frames, 20 ms) is dropped, and the block at 0 is the range's first
+        val whole = decodeRounded(48_000, 1, 960, 30, -20_000, 0, 500_000)
+        assertSourceFrom(whole, 1, 24_000, lead = 0, from = 960)
+    }
+
     @Test fun aRangeAWavCannotHoldIsRefusedBeforeAnythingIsWritten() {
         // 8 channels at 48 kHz for 6000 s is 4.6 GB of samples
         val os = ByteArrayOutputStream()
