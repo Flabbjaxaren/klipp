@@ -1165,6 +1165,8 @@ object Fonts {
             }
         }.getOrDefault(emptyMap())
         dir = java.io.File(context.filesDir, "fonts").apply { mkdirs() }
+        // an import the process died in the middle of (see [install]): its file never became a font
+        dir?.listFiles { f -> f.name.startsWith(IMPORT_PREFIX) && f.name.endsWith(".tmp") }?.forEach { it.delete() }
         custom.clear()
         dir?.listFiles { f -> f.extension.lowercase() in setOf("ttf", "otf") }?.sortedBy { it.name.lowercase() }?.forEach { custom += it.nameWithoutExtension }
     }
@@ -1315,12 +1317,53 @@ object Fonts {
         val raw = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "Typsnitt.ttf"
         val ext = raw.substringAfterLast('.', "ttf").lowercase().takeIf { it == "ttf" || it == "otf" } ?: "ttf"
         val name = raw.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").take(40)
-        val f = java.io.File(dir, "$name.$ext")
-        context.contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
-        runCatching { Typeface.createFromFile(f) }.getOrElse { f.delete(); error("the file is not a font") }
+        val input = context.contentResolver.openInputStream(uri) ?: error("the file cannot be read")
+        input.use { install(dir!!, name, ext, it) }
         cache.keys.removeAll { it.startsWith("$name|") }
         if (name !in custom) custom += name
         return name
     }
+
+    private const val IMPORT_PREFIX = ".import-"
+
+    /**
+     * Put the font read from [input] in [dir] as `name.ext`. The bytes go to a file of their own beside it first and
+     * become the font only once they have all arrived and read as a font ([isFont]): a font of the same name that is
+     * already installed (and used in projects, by name) stays as it was when the file is not a font or the read fails
+     * midway – it was written over before the check, and the check (Typeface.createFromFile) gives the default typeface
+     * for any file that exists rather than failing, so a broken file of the same name replaced the font for good. The
+     * rename within the folder replaces the old file in one step. The same name with the other extension goes after
+     * it: the lookup ([typeface]) takes the .ttf first and would keep the old font.
+     */
+    internal fun install(dir: java.io.File, name: String, ext: String, input: java.io.InputStream,
+                         isFont: (java.io.File) -> Boolean = ::readableFont): java.io.File {
+        val tmp = java.io.File.createTempFile(IMPORT_PREFIX, ".tmp", dir)
+        val to = java.io.File(dir, "$name.$ext")
+        try {
+            java.io.FileOutputStream(tmp).use { o -> input.copyTo(o, 1 shl 16); o.fd.sync() }
+            if (!isFont(tmp)) error("the file is not a font")
+            java.nio.file.Files.move(tmp.toPath(), to.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } catch (t: Throwable) {
+            tmp.delete()
+            throw t
+        }
+        // the font is in place: a stale twin that can't go is no reason to report the import as failed
+        runCatching { java.io.File(dir, "$name.${if (ext == "otf") "ttf" else "otf"}").delete() }
+        return to
+    }
+
+    /**
+     * Whether [f] begins as a font file does (TrueType, OpenType, PostScript in sfnt, a collection, WOFF/WOFF2) – the
+     * cheap part of [readableFont], also what the JVM tests check.
+     */
+    internal fun fontHeader(f: java.io.File): Boolean = runCatching {
+        val b = ByteArray(4)
+        val n = f.inputStream().use { i -> var r = 0; while (r < 4) { val k = i.read(b, r, 4 - r); if (k < 0) break; r += k }; r }
+        n == 4 && (b.contentEquals(byteArrayOf(0, 1, 0, 0)) || String(b, Charsets.ISO_8859_1) in setOf("OTTO", "true", "typ1", "ttcf", "wOFF", "wOF2"))
+    }.getOrDefault(false)
+
+    /** Whether [f] reads as a font: unlike Typeface.createFromFile, Font.Builder throws for data that isn't one. */
+    internal fun readableFont(f: java.io.File): Boolean =
+        fontHeader(f) && runCatching { android.graphics.fonts.Font.Builder(f).build() }.isSuccess
 }
 
