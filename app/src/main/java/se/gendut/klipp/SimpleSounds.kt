@@ -90,6 +90,8 @@ internal fun SimpleSoundSwitches(
     duck: suspend (Int, Double, (Int) -> Unit) -> Result<Int>,
     unduck: suspend (Int) -> Result<Int>,
     fadeAtEnd: suspend (List<Long>, Double, Boolean) -> Result<Int>,
+    /** Runs the switch's work on every sound track as one undo step (on: ducking, off: its removal). */
+    together: suspend (Boolean, suspend () -> Unit) -> Unit = { _, block -> block() },
 ) {
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
@@ -108,7 +110,7 @@ internal fun SimpleSoundSwitches(
                 var n = 0
                 var kept = 0
                 var err: String? = null
-                for (t in tracks) (if (on) duck(t, -12.0) { kept += it } else unduck(t)).onSuccess { n += it }.onFailure { err = it.message }
+                together(on) { for (t in tracks) (if (on) duck(t, -12.0) { kept += it } else unduck(t)).onSuccess { n += it }.onFailure { err = it.message } }
                 busy = false
                 toaster?.show(err ?: SimpleSounds.duckMessage(on, n, kept))
             }

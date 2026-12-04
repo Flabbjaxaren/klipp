@@ -1028,6 +1028,22 @@ class ProjectController(
         }
     }
 
+    /**
+     * Several of the controller's own edits – each taking the edit lock itself – as one undo step [label] (the engine's
+     * groups nest). Simple mode's ducking switch ducked each sound track as a step of its own: one tap, two Undos.
+     */
+    suspend fun <T> asOneStep(label: String, block: suspend () -> T): T {
+        engine.tryExec("klipp.beginGroup", JSONObject())
+        try {
+            return block()
+        } finally {
+            withContext(NonCancellable) {
+                engine.tryExec("klipp.endGroup", JSONObject().put("label", label))
+                refresh()
+            }
+        }
+    }
+
     private fun friendly(m: String?): String = when {
         m == null -> Str.t(R.string.projectcontroller_generic_failed)
         syncBlocked(m) -> Str.t(R.string.projectcontroller_sync_lock_blocks_ripple)

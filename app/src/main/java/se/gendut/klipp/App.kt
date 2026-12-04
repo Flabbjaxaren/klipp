@@ -1363,7 +1363,12 @@ private fun KlippAppContent(
                 val footer: (@Composable () -> Unit)? = if (state.simple) ({
                     // (simple mode's switch: only the ducking's own curves – one drawn by hand stays)
                     SimpleSoundSwitches(state, { t, db, kept -> controller?.autoDuck(t, db, keepOwnCurves = true, onKept = kept) ?: Result.success(0) },
-                        { t -> controller?.removeDucking(t, onlyDucking = true) ?: Result.success(0) }) { ids, end, on -> controller?.fadeSoundsAtEnd(ids, end, on) ?: Result.success(0) }
+                        { t -> controller?.removeDucking(t, onlyDucking = true) ?: Result.success(0) },
+                        { ids, end, on -> controller?.fadeSoundsAtEnd(ids, end, on) ?: Result.success(0) }) { on, block ->
+                        val c = controller
+                        if (c == null) block()
+                        else c.asOneStep(Str.t(if (on) R.string.projectcontroller_undo_duck_music else R.string.projectcontroller_undo_remove_ducking)) { block() }
+                    }
                 }) else null
                 SoundFxSheet(onDismiss = { addSheet = null }, speech = true, title = if (state.simple) stringResource(R.string.simple_sounds) else null, footer = footer,
                     inUse = { controller?.mediaInUse() ?: emptySet() }) { file, name, secs -> add(file, name, secs); addSheet = null }
