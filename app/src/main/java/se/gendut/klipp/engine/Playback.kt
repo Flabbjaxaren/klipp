@@ -845,6 +845,67 @@ class ProgramPlayback(private val context: Context) {
     @Volatile var project: String? = null
     /** The preview's sounds read the dragged level of the open project's clips – and only the preview's. */
     private val liveLevel = LiveLevel.provider { project }
+
+    // --- the scrub's hand-over from the still to the player's frame (ScrubHandoff) ---
+    private val handoff = ScrubHandoff()
+    /** The scrub's seek and how it stands (RealMode waits on it). */
+    var handoffView by androidx.compose.runtime.mutableStateOf(handoff.view)
+        private set
+    /** Frames handed to the screen are passed on only while one could be the receipt. */
+    @Volatile private var handoffListening = false
+    private var handoffSince = 0L
+    /** The scrub's own seek is under way (its plain seek doesn't call it off). */
+    private var scrubSeeking = false
+    private fun nowMs() = android.os.SystemClock.uptimeMillis()
+    private val handoffTick = Runnable { if (handoff.tick(nowMs())) noteHandoff(); publishHandoff() }
+
+    private fun publishHandoff() {
+        val v = handoff.view
+        if (v.phase == ScrubHandoff.Phase.CONFIRMED && handoffView.phase != ScrubHandoff.Phase.CONFIRMED) noteHandoff()
+        handoffView = v
+        handoffListening = handoff.listening
+        main.removeCallbacks(handoffTick)
+        handoff.deadline()?.let { main.postAtTime(handoffTick, it) }
+    }
+
+    private fun noteHandoff() = se.gendut.klipp.CrashReport.note(
+        "scrub frame %s after %d ms (request %d)".format(java.util.Locale.ROOT, handoff.phase.name.lowercase(), nowMs() - handoffSince, handoff.request))
+
+    /**
+     * The scrub's seek to [sec]: a request of its own – its frame on the screen ends it ([handoffView], see
+     * [ScrubHandoff]). Returns its id.
+     */
+    fun scrubSeek(sec: Double): Int {
+        val paused = !player.playWhenReady && cutFps > 0.0
+        handoffSince = nowMs()
+        val id = handoff.begin(slotUsOf(sec), Math.round(1e6 / cutFps.coerceAtLeast(1.0)), paused, handoffSince, pickWorstMs)
+        if (!hasContent) handoff.cancel()
+        else {
+            scrubSeeking = true
+            try { seek(sec) } finally { scrubSeeking = false }
+        }
+        publishHandoff()
+        return id
+    }
+
+    /** The timeline time (µs) of the frame slot [sec] lies in (as the paused pick and the export count slots). */
+    private fun slotUsOf(sec: Double): Long {
+        val fps = cutFps.coerceAtLeast(1.0)
+        return FrameGrid(fps).timeOf(Math.round(inside(sec) * fps))
+    }
+
+    /** The scrub is over without its frame: play, another project, the view closed. */
+    fun cancelHandoff() { handoff.cancel(); publishHandoff() }
+
+    /** The main player's frames handed to its view: for the layers (MainFrames) and as the scrub's receipt. */
+    private val frameMetadata = object : androidx.media3.exoplayer.video.VideoFrameMetadataListener {
+        override fun onVideoFrameAboutToBeRendered(presentationTimeUs: Long, releaseTimeNs: Long, format: androidx.media3.common.Format, mediaFormat: android.media.MediaFormat?) {
+            MainFrames.released.onVideoFrameAboutToBeRendered(presentationTimeUs, releaseTimeNs, format, mediaFormat)
+            if (!handoffListening) return
+            val t = presentationTimeUs + MainFrames.originUs
+            main.post { if (handoff.released(t)) publishHandoff() }
+        }
+    }
     private var renderedFirstFrame = false
     /** The player has shown a frame since the composition was built (otherwise the app shows a still instead of black). */
     var frameShown by androidx.compose.runtime.mutableStateOf(false)
@@ -938,6 +999,7 @@ class ProgramPlayback(private val context: Context) {
         }
 
         override fun onRenderedFirstFrame() {
+            if (handoff.renderedFirst()) publishHandoff()
             timeoutRetried = false
             renderedFirstFrame = true
             frameShown = true
@@ -1088,7 +1150,7 @@ class ProgramPlayback(private val context: Context) {
             .setAudioSink(MeterSink(androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context).setAudioTrackProvider(ProgramTracks).build()))
             // the program view: 10-bit surface (RGBA_1010102) when the setting is on; the chain computes in floating point (VideoPipeline)
             .setGlObjectsProvider(TenBitGlObjectsProvider(VideoPipeline.displayTenBit))
-            .build().also { it.addListener(listener); it.volume = if (recordingMute) 0f else liveGain; it.setVideoFrameMetadataListener(MainFrames.released) }
+            .build().also { it.addListener(listener); it.volume = if (recordingMute) 0f else liveGain; it.setVideoFrameMetadataListener(frameMetadata) }
     }
 
     /** The player's position, so the time interpretation can be calibrated should Media3 change time base. */
@@ -1290,6 +1352,8 @@ class ProgramPlayback(private val context: Context) {
         val from = CutSeek.startSec(positionSec, edges)
         if (from != positionSec) se.gendut.klipp.CrashReport.note("start: %.3f s is just before an edge – from %.3f s".format(java.util.Locale.ROOT, positionSec, from))
         preRollTo = if (from < positionSec) positionSec else null
+        // (playing: no scrub waits for its frame any more)
+        cancelHandoff()
         // (a paused pick left the player before the playhead: playback starts at the playhead)
         if (ended || from != positionSec || pausedSec != null || kotlin.math.abs(from - positionSec()) > 0.05) plainSeek(from)
         if (renderedFirstFrame) player.play()
@@ -1330,6 +1394,8 @@ class ProgramPlayback(private val context: Context) {
     }
 
     private fun plainSeek(sec: Double) {
+        // (a seek that isn't the scrub's – playing – calls its wait off)
+        if (!scrubSeeking) cancelHandoff()
         // a paused pick leaves the frame rate effect holding its input until the next seek's flush (see PausedPick)
         val held = pick.active
         pick.clear(); pausedSec = null; picking = false; main.removeCallbacks(pickTimeout)
@@ -1360,6 +1426,8 @@ class ProgramPlayback(private val context: Context) {
 
     private fun pausedSeek(sec: Double) {
         pauseGen++
+        // the scrub's request waits for this pick's frame (the same place chosen again – a rebuild – carries it on)
+        handoff.pickStarted(pauseGen, slotUsOf(sec), nowMs()); publishHandoff()
         // Media3's scrubbing mode (on while the playhead is dragged) runs a seek only once the one before showed a frame
         // – a pick shows none until it has the slot's frame, so its next seek waited for ever (measured on the vivo).
         // Off for the pick; the next drag turns it on again (RealMode)
@@ -1402,7 +1470,7 @@ class ProgramPlayback(private val context: Context) {
         CutTrace.log("pick", "result ${r.javaClass.simpleName} gen=${r.gen} (now $pauseGen) pos=${player.currentPosition} state=${player.playbackState}")
         if (r.gen != pauseGen || pausedSec == null) return
         when (r) {
-            is PausedPick.Result.Found -> { main.removeCallbacks(pickTimeout); picking = false }
+            is PausedPick.Result.Found -> { main.removeCallbacks(pickTimeout); picking = false; handoff.pickFound(r.gen, nowMs()); publishHandoff() }
             is PausedPick.Result.Exact -> {
                 // the slot holds an earlier frame: just before it (the first frame from there is it)
                 var ms = Math.floorDiv(r.frameUs + playOriginUs, 1000L) - 1
@@ -1417,12 +1485,6 @@ class ProgramPlayback(private val context: Context) {
     /** The time playback was asked to start at when it began earlier (CutSeek's pre-roll before an edge), until it gets there. */
     @Volatile var preRollTo: Double? = null
 
-    /** How many picks fell back to a seek of their own ([pickFallback]), and [framesShown] then – that seek's frame comes after. */
-    var pickFallbacks = 0
-        private set
-    var framesAtFallback = 0
-        private set
-
     /** The longest a paused pick takes (all its seeks timing out): what a still waiting for it holds out for. */
     val pickWorstMs: Long get() = MAX_PICK_SEEKS * PICK_TIMEOUT_MS + 500
 
@@ -1432,9 +1494,8 @@ class ProgramPlayback(private val context: Context) {
         main.removeCallbacks(pickTimeout)
         pick.clear()
         pausedSec = null
-        framesAtFallback = framesShown
-        pickFallbacks++
         picking = false
+        handoff.pickFailed(pauseGen, nowMs()); publishHandoff()
         se.gendut.klipp.CrashReport.note("paused frame at %.3f s: %s – the first frame at the playhead instead".format(java.util.Locale.ROOT, sec, why))
         // (a seek to where the player stands is ignored – the frames of the scan before would come through)
         val ms = seekMs(sec)
@@ -1445,6 +1506,8 @@ class ProgramPlayback(private val context: Context) {
     val positionSec: Double get() = positionSec()
 
     fun release() {
+        cancelHandoff()
+        main.removeCallbacks(handoffTick)
         main.removeCallbacks(assumeShown)
         main.removeCallbacks(deferredPlay)
         main.removeCallbacks(pickTimeout)

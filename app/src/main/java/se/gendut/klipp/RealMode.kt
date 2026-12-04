@@ -537,32 +537,40 @@ fun PlaybackSync(
             settle?.cancel()
             settle = launch {
                 kotlinx.coroutines.delay(70)
-                val before = playback.framesShown
-                val fallbacks = playback.pickFallbacks
-                playback.seek(ph.toDouble())
-                // this seek's frame: the still stays until the player has shown one – a slow decoder (4K, APV) took longer
-                // than the wait, and the still went over a frame of the place before (or black). At most 3 s, then the
-                // still goes anyway, noted
-                val shown = kotlinx.coroutines.withTimeoutOrNull(3000) { snapshotFlow { playback.framesShown }.first { it != before } } != null
-                // (the player's own picture in sight: it is this place's now – the titles with it)
-                if (!state.previewCovers) state.pictureAt = ph
-                // and the player is ready (not in the middle of new buffering) – then a few more frames, so the surface
-                // surely shows the frame before the still is removed (otherwise it could flash black)
-                kotlinx.coroutines.withTimeoutOrNull(600) {
-                    while (playback.player.playbackState != androidx.media3.common.Player.STATE_READY) kotlinx.coroutines.delay(16)
+                // this seek's frame on the screen – not any frame, not READY, not a timer (ScrubHandoff): the still
+                // stays until then. Its own request id: an earlier seek's frame or pick never ends this wait
+                var id = playback.scrubSeek(ph.toDouble())
+                var soughtAgain = false
+                while (true) {
+                    val v = snapshotFlow { playback.handoffView }.first { it.request != id || it.phase.final }
+                    // (another seek took over – its own wait follows)
+                    if (v.request != id) return@launch
+                    when (se.gendut.klipp.engine.ScrubHandoff.Policy.next(v.phase, soughtAgain)) {
+                        se.gendut.klipp.engine.ScrubHandoff.Policy.Action.DROP_STILL -> {
+                            // (the player's own picture in sight: it is this place's – the titles with it)
+                            if (!state.previewCovers) state.pictureAt = ph
+                            kotlinx.coroutines.delay(se.gendut.klipp.engine.ScrubHandoff.MARGIN_MS)
+                            state.scrubbing = false
+                            state.pictureAt = null
+                            return@launch
+                        }
+                        se.gendut.klipp.engine.ScrubHandoff.Policy.Action.SEEK_AGAIN -> {
+                            soughtAgain = true
+                            id = playback.scrubSeek(ph.toDouble())
+                        }
+                        se.gendut.klipp.engine.ScrubHandoff.Policy.Action.KEEP_STILL -> {
+                            // the still is this place's own frame: it stays until the player's frame comes after all, play is
+                            // pressed or the playhead moves – nothing is sought again
+                            se.gendut.klipp.CrashReport.note("scrub at %.3f s: no frame of the player's twice – the still stays".format(java.util.Locale.ROOT, ph))
+                            snapshotFlow { playback.handoffView }.first { it.request != id || it.phase == se.gendut.klipp.engine.ScrubHandoff.Phase.CONFIRMED || it.phase == se.gendut.klipp.engine.ScrubHandoff.Phase.CANCELLED }
+                        }
+                        se.gendut.klipp.engine.ScrubHandoff.Policy.Action.END -> {
+                            state.scrubbing = false
+                            state.pictureAt = null
+                            return@launch
+                        }
+                    }
                 }
-                // a paused pick (the export's frame for the slot) may take several seeks: the still stays until it is done
-                // – as long as a pick can take (it was cut at 2.5 s, half way through a slow pick)
-                val picked = kotlinx.coroutines.withTimeoutOrNull(playback.pickWorstMs) { snapshotFlow { playback.picking }.first { !it } } != null
-                // a pick that fell back seeks once more: its frame first (the still went before it was out)
-                if (playback.pickFallbacks != fallbacks) {
-                    val at = playback.framesAtFallback
-                    kotlinx.coroutines.withTimeoutOrNull(900) { snapshotFlow { playback.framesShown }.first { it != at } }
-                }
-                if (!shown || !picked) se.gendut.klipp.CrashReport.note("scrub settle at %.3f s: frame %s, pick %s – the still goes at the limit".format(java.util.Locale.ROOT, ph, if (shown) "shown" else "not shown", if (picked) "done" else "still picking"))
-                kotlinx.coroutines.delay(100)
-                state.scrubbing = false
-                state.pictureAt = null
             }
         } } finally { state.scrubbing = false; state.pictureAt = null }
     }
@@ -633,13 +641,15 @@ fun PlaybackSync(
             }
         }
     }
-    // another project: its clips' ids are its own – no drag of the one before is heard on them
+    // another project: its clips' ids are its own – no drag of the one before is heard on them, and a scrub of the one
+    // before waits for no frame
     LaunchedEffect(playback, controller.currentId) {
         se.gendut.klipp.engine.LiveLevel.clear()
         playback.project = controller.currentId
+        playback.cancelHandoff()
     }
-    // the preview closed in the middle of a drag: nothing stays dragged
-    androidx.compose.runtime.DisposableEffect(playback) { onDispose { se.gendut.klipp.engine.LiveLevel.clear() } }
+    // the preview closed in the middle of a drag or a scrub: nothing stays dragged, nothing waits
+    androidx.compose.runtime.DisposableEffect(playback) { onDispose { se.gendut.klipp.engine.LiveLevel.clear(); playback.cancelHandoff() } }
 }
 
 // ------------------------------------------------------------------ media panel
