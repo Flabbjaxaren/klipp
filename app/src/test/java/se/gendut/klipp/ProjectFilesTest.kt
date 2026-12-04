@@ -17,6 +17,8 @@ import se.gendut.klipp.engine.DiskPairIo
 import se.gendut.klipp.engine.PairIo
 import se.gendut.klipp.engine.SaveSteps
 import se.gendut.klipp.engine.ProjectSwitch
+import se.gendut.klipp.engine.ProjectCopy
+import se.gendut.klipp.engine.Backups
 import se.gendut.klipp.engine.SaveOutcome
 import java.io.File
 
@@ -132,6 +134,7 @@ class ProjectFilesTest {
         override fun readText(f: File): String = if (readFails) throw java.io.IOException("read refused") else DiskPairIo.readText(f)
         override fun hash(f: File): String = if (hashFails) throw java.io.IOException("read refused") else DiskPairIo.hash(f)
         override fun copy(from: File, to: File) = if (copyFails) throw java.io.IOException("no space left") else DiskPairIo.copy(from, to)
+        override fun readBytes(f: File): ByteArray = if (readFails) throw java.io.IOException("read refused") else DiskPairIo.readBytes(f)
     }
 
     private var engineSaves = 0
@@ -273,5 +276,79 @@ class ProjectFilesTest {
         assertEquals("the side file isn't written", sideBefore, mf.readText())
         assertEquals(Settled.PREVIOUS, ProjectPair.settle(pf, JSONObject(mf.readText()), 4))
         assertEquals("timeline A", pf.readText())
+    }
+
+    // ---- F48: a duplicate, a package export or a backup copies one generation of the project, never a half save ----
+
+    /** A copy's files written in a fresh folder (no .prev beside them), as a duplicate or an imported package has them. */
+    private fun materialise(c: ProjectPair.PairCopy): Pair<File, JSONObject> {
+        val dir = tmp.newFolder()
+        val f = File(dir, "copy.fcproj").apply { writeBytes(c.project) }
+        return f to JSONObject(c.side.toString())
+    }
+
+    /** F48: the open project's save stopped between the two files – its copy is the last whole pair, not the mix. */
+    @Test fun aCopyOfAHalfSavedProjectIsTheLastWholePair() {
+        setUpFiles()
+        save("timeline A", "links A")
+        save("timeline B", "links B", sideWritten = false)
+        val side = JSONObject(mf.readText())
+        // what the copies took until now – the project file on disk with the side file – is a mixed pair
+        assertFalse(ProjectPair.stampOf(side) == ProjectPair.sha256(pf.readBytes()))
+        val c = ProjectPair.forCopy(pf, side)
+        assertEquals("the last whole pair's timeline", "timeline A", String(c.project))
+        assertEquals("links A", c.side.getString("media"))
+        assertEquals(ProjectPair.stampOf(c.side), ProjectPair.sha256(c.project))
+        assertEquals(Settled.PREVIOUS, c.how)
+        // and the copy (no .prev beside it) opens as that pair, not as a project file from elsewhere
+        val (f, s2) = materialise(c)
+        assertEquals(Settled.PAIRED, ProjectPair.settle(f, s2, 1))
+        // the project itself is untouched by the copy (it heals when opened)
+        assertEquals("timeline B", pf.readText())
+        // a backup's fingerprint is of what it holds
+        assertEquals(Backups.fingerprint(f, s2), Backups.fingerprint(c.project, c.side))
+    }
+
+    /** F48: a whole pair copies as it is on disk – the same bytes as before, and the same backup fingerprint as its files. */
+    @Test fun aWholePairCopiesAsItIs() {
+        setUpFiles()
+        save("timeline 1", "links 1")
+        save("timeline 2", "links 2")
+        val side = JSONObject(mf.readText())
+        val c = ProjectPair.forCopy(pf, side)
+        assertEquals(Settled.PAIRED, c.how)
+        assertTrue(pf.readBytes().contentEquals(c.project))
+        assertEquals("backup status reads the files: still current", Backups.fingerprint(pf, side), Backups.fingerprint(c.project, c.side))
+        assertEquals(Settled.PAIRED, materialise(c).let { (f, s2) -> ProjectPair.settle(f, s2, 1) })
+    }
+
+    /** F48: older projects without a stamp, and a project file from elsewhere, copy as they are (as they open). */
+    @Test fun unstampedAndUnmatchedCopyAsTheyAre() {
+        setUpFiles()
+        pf.writeText("old timeline"); mf.writeText(JSONObject().put("media", "old").toString())
+        ProjectPair.forCopy(pf, JSONObject(mf.readText())).let {
+            assertEquals(Settled.NOT_STAMPED, it.how); assertEquals("old timeline", String(it.project))
+        }
+        // a stamp that matches neither the project file nor a .prev
+        ProjectPair.prevOf(pf).writeText("older timeline")
+        ProjectPair.forCopy(pf, JSONObject().put(ProjectPair.KEY, JSONObject().put("fcproj", "f00d"))).let {
+            assertEquals(Settled.UNMATCHED, it.how); assertEquals("old timeline", String(it.project))
+        }
+    }
+
+    /** F48: a project file that can't be read is an error, never an empty or older copy. */
+    @Test fun anUnreadableProjectFileStopsTheCopy() {
+        setUpFiles()
+        save("timeline 1", "links 1")
+        val e = runCatching { ProjectPair.forCopy(pf, JSONObject(mf.readText()), FailingIo(readFails = true)) }.exceptionOrNull()
+        assertTrue("$e", e is java.io.IOException)
+    }
+
+    /** F48: a failed save of the open project stops the copy – its newest work is in memory only. */
+    @Test fun aFailedSaveStopsTheCopy() {
+        assertFalse(ProjectCopy.mayCopy(SaveOutcome.FAILED))
+        assertTrue(ProjectCopy.mayCopy(SaveOutcome.SAVED))
+        // nothing to save (an empty project, or one held back): copied as it is on disk, as before
+        assertTrue(ProjectCopy.mayCopy(SaveOutcome.SKIPPED))
     }
 }

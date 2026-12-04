@@ -2314,13 +2314,33 @@ class ProjectController(
         projectsRevision++
     }
 
+    /**
+     * Project [id]'s two files as one generation to copy ([ProjectPair.forCopy]), the open project saved first – all
+     * under [editLock], so no save replaces one of the files between the reads (only these small files are read here;
+     * the media are packed after). Null, and said, when the open project's save failed: its newest work is in memory
+     * only, and the files may be a half save's. The copies went on after any save – reported done – and read the two
+     * files one after the other as they were on disk, unlocked: a new project file beside its predecessor's side file.
+     */
+    private suspend fun pairForCopy(id: String): ProjectPair.PairCopy? = editLock.withLock {
+        if (id == currentId && !ProjectCopy.mayCopy(saveLocked())) {
+            onMessage(Str.t(R.string.projectcontroller_copy_save_failed))
+            return@withLock null
+        }
+        withContext(Dispatchers.IO) {
+            ProjectPair.forCopy(File(projectDir, "$id.fcproj"), readSide(File(projectDir, "$id.media.json")).first).also {
+                // (copied as it is, as such a project also opens: refusing would leave no way to copy it at all)
+                if (it.how == ProjectPair.Settled.UNMATCHED) se.gendut.klipp.CrashReport.note("copy of $id: its project file isn't its side file's, copied as it is")
+            }
+        }
+    }
+
     fun duplicateProject(id: String) = scope.launch {
-        if (id == currentId) save()
         val nid = "p" + System.currentTimeMillis()
         try {
+            val c = pairForCopy(id) ?: return@launch
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                java.io.File(projectDir, "$id.fcproj").copyTo(java.io.File(projectDir, "$nid.fcproj"))
-                val o = readSide(java.io.File(projectDir, "$id.media.json")).first
+                java.io.File(projectDir, "$nid.fcproj").writeBytes(c.project)
+                val o = c.side
                 val meta = o.optJSONObject("meta") ?: JSONObject()
                 o.put("meta", meta.put("name", Str.t(R.string.projectcontroller_copy_name, meta.optString("name", Str.t(R.string.projectcontroller_project_fallback_name)))).put("modified", System.currentTimeMillis()))
                 writeAtomic(java.io.File(projectDir, "$nid.media.json"), o.toString())
@@ -2439,16 +2459,17 @@ class ProjectController(
      */
     fun exportProject(id: String, withMedia: Boolean, to: Uri) = scope.launch {
         if (packProgress != null) return@launch
-        if (id == currentId) save()
+        // (set before the save waits: a second tap meanwhile doesn't start another)
         packProgress = 0f
         // a file that was there before (the user chose to replace it) is never cut off or removed: the package is made
         // and checked beside it first, and only a whole package replaces it
         var ours = false
         try {
+            val c = pairForCopy(id) ?: return@launch
             val w = withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val replacing = sizeOf(to) > 0
                 ours = !replacing
-                writePackage(id, withMedia, to, replacing)
+                writePackage(id, c, withMedia, to, replacing)
             }
             onMessage(when {
                 !withMedia -> Str.t(R.string.projectcontroller_exported)
@@ -2470,18 +2491,19 @@ class ProjectController(
     /**
      * Project [id] as a package in [to], read back and checked before it counts. [replacing]: [to] holds an earlier
      * file – the package is made and checked in the cache first, so the earlier file is replaced only by a whole one.
-     * Throws on any failure (the caller decides what to remove).
+     * Throws on any failure (the caller decides what to remove). The project's files are [c], read as one generation
+     * ([pairForCopy]) – never the files on disk again while the media are packed.
      */
-    private fun writePackage(id: String, withMedia: Boolean, to: Uri, replacing: Boolean): ProjectPackage.Written {
-        val pf = File(projectDir, "$id.fcproj")
-        val side = readSide(File(projectDir, "$id.media.json")).first
+    private fun writePackage(id: String, c: ProjectPair.PairCopy, withMedia: Boolean, to: Uri, replacing: Boolean): ProjectPackage.Written {
+        // (a copy: the side file as read stays as the backup's fingerprint has it)
+        val side = JSONObject(c.side.toString())
         side.put("exportSettings", ExportSettings.load(context, id).toJson())
         val a = side.optJSONArray("media") ?: JSONArray()
         val links = (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { o -> runCatching { o.getLong("item") to Uri.parse(o.getString("uri")) }.getOrNull() } }
         val media = if (!withMedia) emptyList() else links.map { (item, u) -> ProjectPackage.Media(item, displayName(u)) { context.contentResolver.openInputStream(u) } }
-        val size = pf.length() + (if (withMedia) links.sumOf { sizeOf(it.second) } else 0L)
+        val size = c.project.size.toLong() + (if (withMedia) links.sumOf { sizeOf(it.second) } else 0L)
         fun pack(o: java.io.OutputStream) =
-            ProjectPackage.write(o, pf.readBytes(), side, thumbFile(id).takeIf { it.exists() }?.readBytes(), media, se.gendut.klipp.BuildConfigShim.version, progress = progressOf(size))
+            ProjectPackage.write(o, c.project, side, thumbFile(id).takeIf { it.exists() }?.readBytes(), media, se.gendut.klipp.BuildConfigShim.version, progress = progressOf(size))
         val written = if (replacing) {
             val tmp = File(context.cacheDir, "package_${System.currentTimeMillis()}.klipp")
             try {
@@ -2522,14 +2544,17 @@ class ProjectController(
     fun backupProject(id: String, name: String) = scope.launch {
         if (packProgress != null) return@launch
         val tree = Backups.folder(context) ?: return@launch
-        if (id == currentId) save()
+        // (set before the save waits: a second tap meanwhile doesn't start another)
         packProgress = 0f
         var doc: Uri? = null
         try {
+            val c = pairForCopy(id) ?: return@launch
             val now = System.currentTimeMillis()
             val file = se.gendut.klipp.ProjectPackageName.of(name, now)
             val w = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val fp = fingerprintOf(id)
+                // what the backup holds (a project whose last whole pair is in .prev: that one – its status then
+                // reads "changed" until a save makes the files whole again)
+                val fp = Backups.fingerprint(c.project, c.side)
                 val d = try {
                     Backups.createIn(context, tree, file)
                 } catch (e: SecurityException) {
@@ -2540,7 +2565,7 @@ class ProjectController(
                     throw FolderLost(e)
                 }
                 doc = d
-                val w = writePackage(id, withMedia = true, to = d, replacing = false)
+                val w = writePackage(id, c, withMedia = true, to = d, replacing = false)
                 Backups.record(context, id, Backups.Last(now, file, fp, complete = w.unreadable.isEmpty()))
                 w
             }

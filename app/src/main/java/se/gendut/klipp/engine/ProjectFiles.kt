@@ -13,6 +13,7 @@ enum class SaveOutcome { SAVED, SKIPPED, FAILED }
 internal interface PairIo {
     fun exists(f: java.io.File): Boolean = f.isFile
     fun readText(f: java.io.File): String
+    fun readBytes(f: java.io.File): ByteArray = f.readBytes()
     fun hash(f: java.io.File): String
     /** [from] to [to] through a temporary file and an atomic move (never half a file at [to]). */
     fun copy(from: java.io.File, to: java.io.File)
@@ -74,6 +75,16 @@ internal object ProjectSwitch {
      * The switch went on regardless, and those edits were gone with their undo history.
      */
     fun mayLeave(outcome: SaveOutcome) = outcome != SaveOutcome.FAILED
+}
+
+/** Copying a project (a duplicate, a package export, a backup). */
+internal object ProjectCopy {
+    /**
+     * Whether project files may be copied after the open project's save turned out [outcome]: not when it failed – the
+     * newest work is then in memory only, and the files on disk may be a new project file beside the side file of the
+     * one before (a save stopped between the two). The copy went on regardless and was reported done.
+     */
+    fun mayCopy(outcome: SaveOutcome) = outcome != SaveOutcome.FAILED
 }
 
 /**
@@ -159,6 +170,33 @@ internal object ProjectPair {
          * opened (as it is, it could be the wrong generation for its side file), and nothing was written over.
          */
         FAILED,
+    }
+
+    /** A project's two files as one generation, to be copied: [project]'s bytes and the side file [side] belongs to them. */
+    class PairCopy(val project: ByteArray, val side: org.json.JSONObject, val how: Settled)
+
+    fun sha256(b: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+
+    /**
+     * The project file [pf] and its side file [side] (as read) as one generation, for a copy: what [settle] would open,
+     * without touching the files. The project file is read once and its bytes – the ones returned – are what is checked
+     * against the stamp: [Settled.PAIRED]; the side file belongs to [prevOf] (a save stopped between the two files, the
+     * last whole pair is in .prev): those bytes, [Settled.PREVIOUS]; no stamp (older projects) or neither matches: the
+     * project file as it is ([Settled.NOT_STAMPED], [Settled.UNMATCHED] – as such a project also opens). Copies read the
+     * project file on disk beside the side file, whatever generation each was: a copy has no .prev, so a half-saved
+     * project's copy opened as the newer timeline with the older side file's links and grades, unchecked. Throws on a
+     * read error.
+     */
+    fun forCopy(pf: java.io.File, side: org.json.JSONObject, io: PairIo = DiskPairIo): PairCopy {
+        val bytes = io.readBytes(pf)
+        val want = stampOf(side) ?: return PairCopy(bytes, side, Settled.NOT_STAMPED)
+        if (sha256(bytes) == want) return PairCopy(bytes, side, Settled.PAIRED)
+        val prev = prevOf(pf)
+        if (io.exists(prev)) {
+            val p = io.readBytes(prev)
+            if (sha256(p) == want) return PairCopy(p, side, Settled.PREVIOUS)
+        }
+        return PairCopy(bytes, side, Settled.UNMATCHED)
     }
 
     /** Where a project file that is put aside is kept (not a name the projects page lists). */

@@ -74,6 +74,17 @@ object Backups {
         return md.digest().joinToString("") { "%02x".format(it) }.take(32)
     }
 
+    /**
+     * The same fingerprint of a project file's bytes as read for a backup ([ProjectPair.forCopy]) – what the backup
+     * holds, not the files on disk again (a save between the two reads, or a half-saved project, made them differ).
+     */
+    fun fingerprint(project: ByteArray, side: JSONObject?): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        md.update(project)
+        side?.let { s -> md.update(JSONObject(s.toString()).apply { remove("meta") }.toString().toByteArray(Charsets.UTF_8)) }
+        return md.digest().joinToString("") { "%02x".format(it) }.take(32)
+    }
+
     /** What to say about a project's backups. */
     enum class Status { NEVER, CURRENT, CHANGED }
 
