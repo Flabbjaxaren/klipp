@@ -504,6 +504,7 @@ object Reversals {
         // never says the end of its output, or holds every buffer) ends the decode with an error – before, this loop
         // spun for good and held the jobs' thread, and every later reverse, rendered effect and export behind it
         var moved = now()
+        val placer = RangePlacer(os, a, b)
         while (true) {
             if (now() - moved > stallNs) error("the audio decoder stalled")
             if (!inDone) {
@@ -535,18 +536,70 @@ object Reversals {
                     while (fb.hasRemaining()) { val v = (fb.get().coerceIn(-1f, 1f) * 32767f).toInt(); s[k++] = v.toByte(); s[k++] = (v shr 8).toByte() }
                     s
                 } else ByteArray(info.size).also { ob.get(it) }
-                // only [a, b): frames before a and after b are cut away
-                val frameBytes = 2 * channels
-                val frames = pcm.size / frameBytes
-                val t0 = info.presentationTimeUs
-                val skip = if (t0 < a) ((a - t0) * rate / 1_000_000).toInt().coerceIn(0, frames) else 0
-                val keep = (((b - t0) * rate / 1_000_000).toInt()).coerceIn(0, frames)
-                if (keep > skip) os.write(pcm, skip * frameBytes, (keep - skip) * frameBytes)
+                placer.put(info.presentationTimeUs, rate, 2 * channels, pcm)
             }
             codec.releaseOutputBuffer(o)
             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
         }
+        placer.finish(rate, 2 * channels)
         return rate to channels
+    }
+
+    /**
+     * Writes the decoded blocks of the range [a, b) (µs) where they belong in the range's time, frame 0 at [a]: silence
+     * where a block starts later than the end of what is written (a stream that starts late, a gap in it), the frames
+     * before [a] and those already written cut away (an overlap), nothing at or past [b], and at the end silence up to
+     * the range's full length. The blocks used to be written back to back, so a late stream or a gap was squeezed out
+     * of the time and a reversed clip's sound landed early (or the rendered effects' sound did). A block within a frame
+     * of the end is written straight on (the times round to whole frames). A range that a WAV can't hold (4 GB of
+     * samples) is an error before anything is written.
+     */
+    internal class RangePlacer(private val sink: java.io.OutputStream, private val a: Long, private val b: Long) {
+        /** Sample frames written so far. */
+        var written = 0L
+            private set
+
+        private val zeros = ByteArray(1 shl 16)
+
+        /** The range's length in frames at [rate]; refused when its samples would not fit a WAV. */
+        private fun frames(rate: Int, frameBytes: Int): Long {
+            val n = maxOf(0L, b - a) * rate / 1_000_000
+            if (n > AudioStreams.PcmPlacer.MAX_DATA / frameBytes) error(AudioStreams.PcmPlacer.TOO_LONG)
+            return n
+        }
+
+        /** Block [pcm] (16-bit samples, [frameBytes] a frame) at [ptsUs] in the file's time, [rate] frames a second. */
+        fun put(ptsUs: Long, rate: Int, frameBytes: Int, pcm: ByteArray) {
+            val end = frames(rate, frameBytes)
+            val n = (pcm.size / frameBytes).toLong()
+            // kept within the range (and an hour before it) before the multiplication, which a nonsense time would overflow
+            val d = (ptsUs - a).coerceIn(-(b - a) - 3_600_000_000L, b - a)
+            var at = Math.floorDiv(d * rate, 1_000_000L)
+            if (at in written - 1..written + 1) at = written
+            var skip = 0L
+            if (at < written) { skip = written - at; at = written }
+            if (at >= end || skip >= n) return
+            silence(at - written, frameBytes)
+            val k = minOf(n - skip, end - at)
+            sink.write(pcm, (skip * frameBytes).toInt(), (k * frameBytes).toInt())
+            written += k
+        }
+
+        /** Silence up to the range's full length (a stream that ends before [b]). */
+        fun finish(rate: Int, frameBytes: Int) {
+            val end = frames(rate, frameBytes)
+            if (end > written) silence(end - written, frameBytes)
+        }
+
+        private fun silence(frames: Long, frameBytes: Int) {
+            var left = frames * frameBytes
+            while (left > 0) {
+                val k = minOf(left, zeros.size.toLong()).toInt()
+                sink.write(zeros, 0, k)
+                left -= k
+            }
+            written += frames
+        }
     }
 
     /** How long the decoder may go without taking a sample or giving one back before it counts as stuck. */
@@ -558,11 +611,8 @@ object Reversals {
         val total = raw.length() / frameBytes * frameBytes
         RandomAccessFile(raw, "r").use { inp ->
             out.outputStream().buffered(1 shl 16).use { os ->
-                val h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
-                h.put("RIFF".toByteArray()).putInt((36 + total).toInt()).put("WAVE".toByteArray())
-                h.put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(channels.toShort()).putInt(rate).putInt(rate * frameBytes).putShort(frameBytes.toShort()).putShort(16)
-                h.put("data".toByteArray()).putInt(total.toInt())
-                os.write(h.array())
+                // (refused when the sizes would wrap: a WAV holds at most 4 GB of samples)
+                os.write(AudioStreams.PcmPlacer.wavHeader(rate, channels, total / frameBytes))
                 val chunk = (1 shl 16) / frameBytes * frameBytes
                 val buf = ByteArray(chunk)
                 val rev = ByteArray(chunk)
@@ -584,7 +634,7 @@ object Reversals {
     // ------------------------------------------------------------------ index on disk
 
     /** Bumped when reversed files come out differently: the old ones are then made anew. */
-    private const val INDEX = "index3.json"
+    private const val INDEX = "index4.json"
 
     private fun index(d: File) = File(d, INDEX)
 

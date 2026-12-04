@@ -328,8 +328,8 @@ object AudioStreams {
             }
 
             /** The most sample bytes a WAV can hold: its RIFF size (the data and 36 bytes of header) is 32 bits. */
-            private const val MAX_DATA = 0xFFFFFFFFL - 36
-            private const val TOO_LONG = "the stream reaches past what a WAV stand-in can hold (4 GB)"
+            internal const val MAX_DATA = 0xFFFFFFFFL - 36
+            internal const val TOO_LONG = "the stream reaches past what a WAV stand-in can hold (4 GB)"
         }
     }
 

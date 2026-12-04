@@ -89,7 +89,8 @@ object AudioRenders {
 
     private fun dir(c: Context): File = dir ?: run {
         val v = runCatching { Engine.nativeAfxVersion() }.getOrDefault(0)
-        val name = "afx-v$v"
+        // the app's part of the version: the decoded range keeps the source's time ([Reversals.RangePlacer], since 2)
+        val name = "afx-v$v-d2"
         // files from an earlier version come out differently: away with them
         c.filesDir.listFiles()?.filter { it.isDirectory && it.name.startsWith("afx-v") && it.name != name }?.forEach { it.deleteRecursively() }
         File(c.filesDir, name).apply { mkdirs() }.also { dir = it; load(it) }
