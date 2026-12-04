@@ -40,12 +40,14 @@ data class AudioPiece(
     val layoutItem: Long = item,
     /** The track's effects this piece plays after its own; null = the track's ([ClipSnap.trackAfx]). */
     val trackAfx: List<AfxSnap>? = null,
+    /** The clip plays its media backwards ([ClipSnap.reverse]): [levelKf] evaluate backwards too. */
+    val reversed: Boolean = false,
 ) {
     val end get() = start + dur
     fun gain(t: Double): Float = ramps.fold(1f) { g, r -> g * r.gain(t) }
     /** Does the volume need to follow time (fade or keyframes)? */
     val varying get() = ramps.isNotEmpty() || levelKf.isNotEmpty()
-    fun levelAt(t: Double): Double = levelKf.valueAt(t) ?: levelDb
+    fun levelAt(t: Double): Double = levelKf.valueAt(t, reversed = reversed) ?: levelDb
 }
 
 /** An audio track becomes a base sequence plus (for crossfades) a sequence of overlapping pieces. */
@@ -54,8 +56,8 @@ data class AudioTrackPlan(val base: List<AudioPiece>, val over: List<AudioPiece>
 object AudioPlanner {
     private const val EPS = 1e-6
 
-    /** The clip's stream and channels on its piece (a crossfade's extra pieces too). */
-    private fun AudioPiece.sound(c: ClipSnap) = copy(stream = c.audioStream, channels = c.sourceChannels, layoutItem = c.layoutItem ?: c.item, trackAfx = c.trackAfx)
+    /** The clip's stream and channels on its piece (a crossfade's extra pieces too), and its direction for the level keys. */
+    private fun AudioPiece.sound(c: ClipSnap) = copy(stream = c.audioStream, channels = c.sourceChannels, layoutItem = c.layoutItem ?: c.item, trackAfx = c.trackAfx, reversed = c.reverse)
 
     fun plan(t: TrackSnap, mediaDur: (Long) -> Double?): AudioTrackPlan {
         val clips = t.clips.sortedBy { it.start }

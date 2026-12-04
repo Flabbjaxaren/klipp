@@ -30,6 +30,17 @@ object KfEase {
         "Bezier", "AutoBezier", "ContinuousBezier" -> EASY
         else -> LINEAR
     }
+
+    /**
+     * The menu entry [ease] as the timeline shows it on a [reversed] clip, and back (the swap is its own inverse). The
+     * engine's ease in and out are in media time, which a reversed clip plays backwards: a keyframe that eases in (in
+     * media time) leaves eased along the timeline, so the menu offers it as ease out and stores ease out as ease in.
+     */
+    fun timeline(ease: String, reversed: Boolean): String = if (!reversed) ease else when (ease) {
+        IN -> OUT
+        OUT -> IN
+        else -> ease
+    }
 }
 
 object KfKeys {
@@ -110,8 +121,11 @@ fun cubicBezierYForX(x1: Double, y1: Double, x2: Double, y2: Double, x: Double):
     return by(s)
 }
 
-/** The value (component [i]) at timeline time [t]; before the first / after the last keyframe: its value. */
-fun List<Kf>.valueAt(t: Double, i: Int = 0): Double? {
+/**
+ * The value (component [i]) at timeline time [t] over keyframes sorted by timeline time; before the first / after the
+ * last keyframe: its value. [reversed] = the clip plays its media backwards ([ClipSnap.reverse]).
+ */
+fun List<Kf>.valueAt(t: Double, i: Int = 0, reversed: Boolean = false): Double? {
     if (isEmpty()) return null
     if (t <= first().t) return first().v.getOrNull(i)
     if (t >= last().t) return last().v.getOrNull(i)
@@ -121,23 +135,42 @@ fun List<Kf>.valueAt(t: Double, i: Int = 0): Double? {
             val va = a.v.getOrNull(i) ?: return null
             val vb = b.v.getOrNull(i) ?: return va
             val p = if (b.t > a.t) (t - a.t) / (b.t - a.t) else 1.0
-            return va + (vb - va) * ease(a, b, p)
+            return segmentValue(va, vb, p, reversed, a.interp, a.inInf, a.outInf, b.interp, b.inInf, b.outInf)
         }
     }
     return last().v.getOrNull(i)
 }
 
-/** The clip's properties at timeline time [t] (keyframes evaluated). Without keyframes: unchanged. */
+/**
+ * The value at [p] (0..1 along the timeline) of the segment from the timeline-left keyframe (value [va], interpolation
+ * [aInterp], influences [aIn]/[aOut]) to the timeline-right one ([vb], [bInterp], [bIn]/[bOut]), as the engine
+ * evaluates it. The engine keeps keyframes in media time and a segment starts at its media-earlier keyframe: that one's
+ * hold and outgoing ease, the other's incoming ease (keyframe.rs `value_at`). On a [reversed] clip the media runs
+ * backwards along the timeline, so the media-earlier keyframe is the RIGHT one: a hold there keeps the right value over
+ * the segment, and the curve runs from it at 1 − p (speed is constant within a clip). The bridge only mirrors the
+ * keyframes' times; their interpolations and influences stay on the same keyframes, so the roles turn here.
+ */
+fun segmentValue(
+    va: Double, vb: Double, p: Double, reversed: Boolean,
+    aInterp: String, aIn: Double, aOut: Double, bInterp: String, bIn: Double, bOut: Double,
+): Double {
+    if (!reversed) return va + (vb - va) * ease(aInterp, aOut, bInterp, bIn, p)
+    // exactly on the left keyframe: its value (the engine's exact match), not the right one's hold
+    if (p <= 0.0) return va
+    return vb + (va - vb) * ease(bInterp, bOut, aInterp, aIn, 1 - p)
+}
+
+/** The clip's properties at timeline time [t] (keyframes evaluated, a reversed clip's backwards). Without keyframes: unchanged. */
 fun ClipSnap.at(t: Double): ClipSnap {
     if (kf.isEmpty()) return this
     val p = kf[KfKeys.POSITION]
     return copy(
-        x = p?.valueAt(t, 0) ?: x,
-        y = p?.valueAt(t, 1) ?: y,
-        scale = kf[KfKeys.SCALE]?.valueAt(t) ?: scale,
-        rotation = kf[KfKeys.ROTATION]?.valueAt(t) ?: rotation,
-        opacity = kf[KfKeys.OPACITY]?.valueAt(t) ?: opacity,
-        levelDb = kf[KfKeys.LEVEL]?.valueAt(t) ?: levelDb,
+        x = p?.valueAt(t, 0, reverse) ?: x,
+        y = p?.valueAt(t, 1, reverse) ?: y,
+        scale = kf[KfKeys.SCALE]?.valueAt(t, reversed = reverse) ?: scale,
+        rotation = kf[KfKeys.ROTATION]?.valueAt(t, reversed = reverse) ?: rotation,
+        opacity = kf[KfKeys.OPACITY]?.valueAt(t, reversed = reverse) ?: opacity,
+        levelDb = kf[KfKeys.LEVEL]?.valueAt(t, reversed = reverse) ?: levelDb,
     )
 }
 

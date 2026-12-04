@@ -246,6 +246,8 @@ data class ClipProps(
     val clipEnd: Float = 0f,
     /** Audio effects (the engine's rack). */
     val afx: List<se.gendut.klipp.engine.AfxSnap> = emptyList(),
+    /** The clip plays its media backwards: the keyframe lanes and graphs turn the keyframes' holds and eases round. */
+    val reverse: Boolean = false,
 ) {
     val isTitle get() = title != null
 }
@@ -289,11 +291,15 @@ data class DuckMark(val base: Double, val keys: List<Pair<Long, Double>>) {
     }
 }
 
-data class ClipLevel(val db: Float, val kf: List<UiKf> = emptyList()) {
+data class ClipLevel(
+    val db: Float, val kf: List<UiKf> = emptyList(),
+    /** The clip plays its media backwards: its keyframes' holds and eases turn round on the timeline (see segmentValue). */
+    val reversed: Boolean = false,
+) {
     private val keys = kf.sortedBy { it.t }.map { se.gendut.klipp.engine.Kf(it.mt, it.t.toDouble(), it.v, it.interp, it.inInf, it.outInf) }
     val animated get() = keys.isNotEmpty()
     /** The level at timeline time [t], evaluated as the engine does. */
-    fun at(t: Float): Float = keys.valueAt(t.toDouble())?.toFloat() ?: db
+    fun at(t: Float): Float = keys.valueAt(t.toDouble(), reversed = reversed)?.toFloat() ?: db
 
     companion object {
         /** The level range the line edits (as the clip's volume slider). */

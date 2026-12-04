@@ -307,6 +307,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             onInfluence = { k, i, o, interp -> backend.setInfluence(p.id, key, k.mt, i, o, interp) },
             onValue = { k, v -> backend.setKeyframeValue(p.id, key, k.mt, v) },
             onDelete = { k -> backend.deleteKeyframe(p.id, key, k.mt) },
+            reversed = p.reverse,
             format = when (key) {
                 "level" -> { v -> "%+.1f dB".format(v).replace('-', '−') }
                 "scale", "opacity" -> { v -> fmtNum(v, " %") }

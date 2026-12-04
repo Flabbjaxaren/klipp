@@ -118,6 +118,13 @@ class AnimUi(
     val format: (Float) -> String = { "%.1f".format(it) },
     /** Removes a keyframe (from its long-press menu). Null = no such item. */
     val onDelete: ((UiKf) -> Unit)? = null,
+    /**
+     * The clip plays its media backwards. The engine's holds and eases are in media time, so along the timeline they
+     * turn round: a keyframe's hold keeps its value over the stretch BEFORE it (no engine setting holds a value on to
+     * the next keyframe there), its ease in is the timeline's ease out and its in handle sits on its right (see
+     * segmentValue). The lane, the graph and the menu show and edit them that way.
+     */
+    val reversed: Boolean = false,
 ) {
     val animated get() = keys.isNotEmpty()
     /** The clip fraction of timeline time [t]. */
@@ -135,7 +142,8 @@ class AnimUi(
 /** The keyframe menu (long-press a keyframe): the interpolation after it, and the graph. */
 @Composable
 private fun EaseMenu(k: UiKf, anim: AnimUi, onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    val cur = se.gendut.klipp.engine.KfEase.of(k.interp)
+    // (a reversed clip's ease in and out show as the timeline plays them)
+    val cur = se.gendut.klipp.engine.KfEase.timeline(se.gendut.klipp.engine.KfEase.of(k.interp), anim.reversed)
     androidx.compose.material3.DropdownMenu(true, onDismiss, shape = RoundedCornerShape(20.dp), containerColor = K.SurfaceHighest,
         modifier = Modifier.testTag("kfmenu:${anim.key}")) {
         Text(stringResource(R.string.keyframeui_interp_title), color = K.OnSurfaceVar, fontSize = 12.sp, fontWeight = FontWeight.Bold,
@@ -155,8 +163,8 @@ private fun EaseMenu(k: UiKf, anim: AnimUi, onDismiss: () -> Unit, onPick: (Stri
         )) {
             androidx.compose.material3.DropdownMenuItem(
                 text = { Text(stringResource(label), color = K.OnSurface, fontSize = 14.sp) },
-                leadingIcon = { EaseIcon(ease, ease == cur) },
-                onClick = { onPick(ease) },
+                leadingIcon = { EaseIcon(ease, ease == cur, anim.reversed) },
+                onClick = { onPick(se.gendut.klipp.engine.KfEase.timeline(ease, anim.reversed)) },
                 modifier = Modifier.testTag("kfease:$ease"),
             )
         }
@@ -182,9 +190,12 @@ private fun EaseMenu(k: UiKf, anim: AnimUi, onDismiss: () -> Unit, onPick: (Stri
     }
 }
 
-/** A small picture of the curve for each interpolation in the menu. */
+/**
+ * A small picture of the curve for each interpolation in the menu (the segment after the keyframe; on a [reversed]
+ * clip a hold is the segment before it, so its step comes first).
+ */
 @Composable
-private fun EaseIcon(ease: String, selected: Boolean) {
+private fun EaseIcon(ease: String, selected: Boolean, reversed: Boolean = false) {
     val col = if (selected) K.PrimarySoft else K.OnSurfaceVar
     Canvas(Modifier.size(22.dp)) {
         val w = size.width; val h = size.height
@@ -198,7 +209,7 @@ private fun EaseIcon(ease: String, selected: Boolean) {
         }
         for (i in 0..20) {
             val u = i / 20.0
-            val y = if (aI == "Hold") (if (i == 20) 1.0 else 0.0) else se.gendut.klipp.engine.ease(aI, se.gendut.klipp.engine.DEFAULT_INFLUENCE, bI, se.gendut.klipp.engine.DEFAULT_INFLUENCE, u)
+            val y = if (aI == "Hold") (if (if (reversed) i > 0 else i == 20) 1.0 else 0.0) else se.gendut.klipp.engine.ease(aI, se.gendut.klipp.engine.DEFAULT_INFLUENCE, bI, se.gendut.klipp.engine.DEFAULT_INFLUENCE, u)
             val px = (u * w).toFloat(); val py = (h - y * h).toFloat()
             if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
         }
@@ -374,7 +385,7 @@ fun KeyframeLane(anim: AnimUi) {
                     val d = drag
                     val ks = if (d == null) sortedKeys else anim.keys.map { k -> if (d.first == k) k.copy(t = d.second) else k }.sortedBy { it.t }
                     for (i in 0 until ks.size - 1) {
-                        drawLine(K.Primary.copy(alpha = if (ks[i].interp == "Hold") 0.3f else 0.7f), Offset(xOf(ks[i].t), cy), Offset(xOf(ks[i + 1].t), cy), 2.dp.toPx())
+                        drawLine(K.Primary.copy(alpha = if (holds(ks, i, anim.reversed)) 0.3f else 0.7f), Offset(xOf(ks[i].t), cy), Offset(xOf(ks[i + 1].t), cy), 2.dp.toPx())
                     }
                     val ph = xOf(anim.playhead)
                     drawRect(K.Primary, Offset(ph - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
@@ -489,8 +500,8 @@ private fun SmallIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, des
     ) { Icon(icon, desc, tint = if (filled) K.OnPrimary else if (enabled) K.OnSurface else K.OutlineVar, modifier = Modifier.size(18.dp)) }
 }
 
-/** The value of component [c] at timeline time [t] over keyframes sorted by time – the engine's curve. */
-internal fun List<UiKf>.graphValueAt(t: Float, c: Int): Double? {
+/** The value of component [c] at timeline time [t] over keyframes sorted by time – the engine's curve ([reversed]: see segmentValue). */
+internal fun List<UiKf>.graphValueAt(t: Float, c: Int, reversed: Boolean = false): Double? {
     if (isEmpty()) return null
     if (t <= first().t) return first().v.getOrNull(c)
     if (t >= last().t) return last().v.getOrNull(c)
@@ -499,7 +510,7 @@ internal fun List<UiKf>.graphValueAt(t: Float, c: Int): Double? {
     val va = a.v.getOrNull(c) ?: return null
     val vb = b.v.getOrNull(c) ?: return va
     val u = if (b.t > a.t) ((t - a.t) / (b.t - a.t)).toDouble() else 1.0
-    return va + (vb - va) * se.gendut.klipp.engine.ease(a.interp, a.outInf, b.interp, b.inInf, u)
+    return se.gendut.klipp.engine.segmentValue(va, vb, u, reversed, a.interp, a.inInf, a.outInf, b.interp, b.inInf, b.outInf)
 }
 
 /** The value range the graph shows: the keyframes' values with some air (a flat curve gets a band around it). */
@@ -538,6 +549,8 @@ private fun KfGraph(anim: AnimUi) {
     }
     val paint = remember { android.graphics.Paint().apply { isAntiAlias = true; color = android.graphics.Color.argb(150, 195, 198, 208) } }
     val comps = sortedState.value.maxOfOrNull { it.v.size } ?: 1
+    // a dragged handle's influence is kept by the keyframe's engine side (out = true), which on a reversed clip is the
+    // other one than its side on the screen
     // read through state: the gesture handler lives across recompositions and must see the current keyframes
     fun shown(): List<UiKf> {
         val sorted = sortedState.value
@@ -550,7 +563,7 @@ private fun KfGraph(anim: AnimUi) {
                 n = if (h.second) n.copy(outInf = h.third) else n.copy(inInf = h.third)
                 // a side without ease eases while its handle is dragged (as it will after release)
                 val i = sorted.indexOf(k)
-                se.gendut.klipp.engine.handleEase(sorted.getOrNull(i - 1)?.interp, k.interp, h.second)?.let { n = n.copy(interp = it) }
+                se.gendut.klipp.engine.handleEase(mediaPrev(sorted, i, a.reversed)?.interp, k.interp, h.second)?.let { n = n.copy(interp = it) }
             }
             n
         }
@@ -567,19 +580,20 @@ private fun KfGraph(anim: AnimUi) {
                             val ks = shown()
                             val grab = 22.dp.toPx()
                             // a handle, a point (any component) or else the playhead
-                            var handle: Triple<UiKf, Boolean, Float>? = null // key, out side, segment px
+                            var handle: Triple<UiKf, Boolean, Float>? = null // key, right side on screen, segment px
                             var best = grab
+                            val rev = a.reversed
                             for ((i, k) in ks.withIndex()) {
                                 val y = g.y(k.v.getOrNull(0) ?: continue)
                                 val kx = g.x(k.t)
-                                if (hasOut(ks, i)) {
+                                if (hasOut(ks, i, rev)) {
                                     val seg = g.x(ks[i + 1].t) - kx
-                                    val d = kotlin.math.hypot(kx + seg * k.outInf.toFloat() - down.position.x, y - down.position.y)
+                                    val d = kotlin.math.hypot(kx + seg * sideInfluence(k, true, rev).toFloat() - down.position.x, y - down.position.y)
                                     if (d < best) { best = d; handle = Triple(k, true, seg) }
                                 }
-                                if (hasIn(ks, i)) {
+                                if (hasIn(ks, i, rev)) {
                                     val seg = kx - g.x(ks[i - 1].t)
-                                    val d = kotlin.math.hypot(kx - seg * k.inInf.toFloat() - down.position.x, y - down.position.y)
+                                    val d = kotlin.math.hypot(kx - seg * sideInfluence(k, false, rev).toFloat() - down.position.x, y - down.position.y)
                                     if (d < best) { best = d; handle = Triple(k, false, seg) }
                                 }
                             }
@@ -612,7 +626,7 @@ private fun KfGraph(anim: AnimUi) {
                                         val ni = (dx / h.third.coerceAtLeast(1f)).toDouble().coerceIn(0.01, 1.0)
                                         val step = (ni * 20).toInt()
                                         if (step != lastStep) { if (lastStep != Int.MIN_VALUE) haptics.tick(); lastStep = step }
-                                        infl = Triple(h.first.mt, h.second, ni)
+                                        infl = Triple(h.first.mt, engineOut(h.second, a.reversed), ni)
                                     }
                                     pt != null -> value = Triple(pt.first.mt, pt.second, g.v(ch.position.y))
                                     else -> a.onJump(g.t(ch.position.x))
@@ -623,7 +637,7 @@ private fun KfGraph(anim: AnimUi) {
                             when {
                                 h != null && moved -> infl?.let { (_, out, ni) ->
                                     haptics.confirm()
-                                    val ease = se.gendut.klipp.engine.handleEase(ks.getOrNull(ks.indexOf(h.first) - 1)?.interp, h.first.interp, out)
+                                    val ease = se.gendut.klipp.engine.handleEase(mediaPrev(ks, ks.indexOf(h.first), a.reversed)?.interp, h.first.interp, out)
                                     a.onInfluence?.invoke(h.first, if (out) null else ni, if (out) ni else null, ease)
                                 }
                                 pt != null && moved -> value?.let { (_, c, nv) ->
@@ -654,7 +668,7 @@ private fun KfGraph(anim: AnimUi) {
                     var first = true
                     while (x <= size.width + step) {
                         val t = g.t(x.coerceAtMost(size.width))
-                        val v = ks.graphValueAt(t, c)
+                        val v = ks.graphValueAt(t, c, anim.reversed)
                         if (v != null) { val y = g.y(v); if (first) path.moveTo(x, y) else path.lineTo(x, y); first = false }
                         x += step
                     }
@@ -666,11 +680,12 @@ private fun KfGraph(anim: AnimUi) {
                     if (eased) drawCircle(K.PrimarySoft, 5.dp.toPx(), Offset(hx, y))
                     else drawCircle(K.Outline, 3.5f.dp.toPx(), Offset(hx, y))
                 }
+                val rev = anim.reversed
                 for ((i, k) in ks.withIndex()) {
                     val y = g.y(k.v.getOrNull(0) ?: continue)
                     val kx = g.x(k.t)
-                    if (hasOut(ks, i)) handle(kx, kx + (g.x(ks[i + 1].t) - kx) * k.outInf.toFloat(), y, se.gendut.klipp.engine.easesOut(k.interp))
-                    if (hasIn(ks, i)) handle(kx, kx - (kx - g.x(ks[i - 1].t)) * k.inInf.toFloat(), y, se.gendut.klipp.engine.easesIn(ks[i - 1].interp, k.interp))
+                    if (hasOut(ks, i, rev)) handle(kx, kx + (g.x(ks[i + 1].t) - kx) * sideInfluence(k, true, rev).toFloat(), y, sideEases(ks, i, true, rev))
+                    if (hasIn(ks, i, rev)) handle(kx, kx - (kx - g.x(ks[i - 1].t)) * sideInfluence(k, false, rev).toFloat(), y, sideEases(ks, i, false, rev))
                 }
                 for (k in ks) for (c in k.v.indices) {
                     val center = Offset(g.x(k.t), g.y(k.v[c]))
@@ -696,11 +711,31 @@ private fun KfGraph(anim: AnimUi) {
     }
 }
 
-/** Keyframe [i] has an outgoing handle: there is a next keyframe and the segment isn't a hold (a step has no curve). */
-internal fun hasOut(ks: List<UiKf>, i: Int) = i < ks.size - 1 && ks[i].interp != "Hold"
+/**
+ * The segment from keyframe [i] to the next (timeline order) is a hold: the engine holds a segment by its media-earlier
+ * keyframe's interpolation, which on a [reversed] clip is the right one.
+ */
+internal fun holds(ks: List<UiKf>, i: Int, reversed: Boolean = false) = (if (reversed) ks[i + 1] else ks[i]).interp == "Hold"
 
-/** Keyframe [i] has an incoming handle: there is a previous keyframe that doesn't hold. */
-internal fun hasIn(ks: List<UiKf>, i: Int) = i > 0 && ks[i - 1].interp != "Hold"
+/** Keyframe [i] has a handle on its right: there is a next keyframe and the segment isn't a hold (a step has no curve). */
+internal fun hasOut(ks: List<UiKf>, i: Int, reversed: Boolean = false) = i < ks.size - 1 && !holds(ks, i, reversed)
+
+/** Keyframe [i] has a handle on its left: there is a previous keyframe and that segment isn't a hold. */
+internal fun hasIn(ks: List<UiKf>, i: Int, reversed: Boolean = false) = i > 0 && !holds(ks, i - 1, reversed)
+
+/** A handle on a keyframe's [right] side on screen is its engine out side (else in) – the other way round on a [reversed] clip. */
+internal fun engineOut(right: Boolean, reversed: Boolean) = right != reversed
+
+/** The keyframe before [i] in media time (its Bezier can ease [i]'s incoming side): the right neighbour on a [reversed] clip. */
+internal fun mediaPrev(ks: List<UiKf>, i: Int, reversed: Boolean): UiKf? = if (reversed) ks.getOrNull(i + 1) else ks.getOrNull(i - 1)
+
+/** The influence of keyframe [k]'s handle on its [right] (else left) side on screen. */
+internal fun sideInfluence(k: UiKf, right: Boolean, reversed: Boolean) = if (engineOut(right, reversed)) k.outInf else k.inInf
+
+/** Keyframe [i]'s [right] (else left) side on screen eases, as the engine evaluates the segment there. */
+internal fun sideEases(ks: List<UiKf>, i: Int, right: Boolean, reversed: Boolean): Boolean =
+    if (engineOut(right, reversed)) se.gendut.klipp.engine.easesOut(ks[i].interp)
+    else se.gendut.klipp.engine.easesIn(mediaPrev(ks, i, reversed)?.interp ?: "Linear", ks[i].interp)
 
 /** Graph geometry: timeline time ↔ x through the lanes' zoom, value ↔ y over [range]. */
 private class Geo(val anim: AnimUi, val w: Float, val h: Float, val range: Pair<Double, Double>) {

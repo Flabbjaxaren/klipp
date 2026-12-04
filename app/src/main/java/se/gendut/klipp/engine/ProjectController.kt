@@ -1828,7 +1828,7 @@ class ProjectController(
             }
             state.trackVolKf = q.audio.map { t -> if (t.autoMode == "Off") emptyList() else t.volKf.map { it.first.toFloat() to it.second.toFloat() } }
             state.clipLevels = q.audio.flatMap { it.clips }.associate { c ->
-                c.id to se.gendut.klipp.ClipLevel(c.levelDb.toFloat(), c.kf[KfKeys.LEVEL]?.map { se.gendut.klipp.UiKf(it.t.toFloat(), it.mt, it.interp, it.v, it.inInf, it.outInf) }.orEmpty())
+                c.id to se.gendut.klipp.ClipLevel(c.levelDb.toFloat(), c.kf[KfKeys.LEVEL]?.map { se.gendut.klipp.UiKf(it.t.toFloat(), it.mt, it.interp, it.v, it.inInf, it.outInf) }.orEmpty(), c.reverse)
             }
         } ?: clearSequenceState()
         revision++
@@ -3453,7 +3453,7 @@ class ProjectController(
             seqW = q.width, seqH = q.height,
             kf = c0.kf.mapValues { (_, l) -> l.map { se.gendut.klipp.UiKf(it.t.toFloat(), it.mt, it.interp, it.v, it.inInf, it.outInf) } },
             clipStart = c0.start.toFloat(), clipEnd = c0.end.toFloat(),
-            afx = c0.afx,
+            afx = c0.afx, reverse = c0.reverse,
         )
     }
 
