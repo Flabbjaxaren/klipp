@@ -71,11 +71,13 @@ import kotlin.math.roundToInt
  */
 object FollowPerson {
     /**
-     * The picture the person is chosen in: the clip's frame at source time [at] and the persons found in it. [epoch] and
-     * [item]: the project load and the clip's media item it was taken from (a choice made in one project is not followed
-     * on the next one's clip with the same number).
+     * The picture the person is chosen in: the clip's frame at source time [at] and the persons found in it. [epoch],
+     * [item] and [file]: the project load, the clip's media item and the item's file it was taken from (a choice made in
+     * one project is not followed on the next one's clip with the same number, nor one made before a relink on the new
+     * file; null = no file check).
      */
-    class Choice(val clip: Long, val at: Double, val picture: ImageBitmap, val boxes: List<PersonBox>, val epoch: Long = -1L, val item: Long = -1L)
+    class Choice(val clip: Long, val at: Double, val picture: ImageBitmap, val boxes: List<PersonBox>, val epoch: Long = -1L,
+                 val item: Long = -1L, val file: android.net.Uri? = null)
 
     var choice by mutableStateOf<Choice?>(null)
         private set
@@ -114,6 +116,7 @@ object FollowPerson {
                 val epoch = controller.projectEpoch
                 val c = controller.find(clipId)?.first ?: error(Str.t(R.string.masktrack_file_missing))
                 val uri = controller.uriOf(c.item) ?: error(Str.t(R.string.masktrack_file_missing))
+                val file = controller.sourceFileOf(c.item)
                 val at = sourceAt(controller, clipId, playhead) ?: c.sourceIn
                 val pic = Frames.load(ctx, Proxies.videoUri(uri), at, exact = true) ?: error(Str.t(R.string.reframe_no_picture))
                 val boxes = withContext(Dispatchers.Default) {
@@ -121,7 +124,7 @@ object FollowPerson {
                 }
                 // (another project was opened while they were looked for: its clip with this number is another)
                 if (controller.projectEpoch != epoch) { choice = null; return@launch }
-                choice = Choice(clipId, at, pic, boxes, epoch, c.item)
+                choice = Choice(clipId, at, pic, boxes, epoch, c.item, file)
                 // the one nearest the middle to begin with
                 chosen = boxes.indices.minByOrNull { abs(boxes[it].cx - 0.5f) } ?: 0
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -144,6 +147,9 @@ object FollowPerson {
         if (ch.epoch != controller.projectEpoch) return
         val c = controller.find(ch.clip)?.first ?: return
         if (c.item != ch.item) return
+        // (relinked since the person was chosen: the picture and the boxes were another file's)
+        val file = controller.sourceFileOf(c.item)
+        if (ch.file != null && !AnalysisGuard.sameFile(ch.file, file)) { message = Str.t(R.string.analysis_not_kept); return }
         val uri = controller.uriOf(c.item) ?: return
         val epoch = ch.epoch
         job?.cancel()
@@ -162,8 +168,8 @@ object FollowPerson {
                 val q = controller.snapshot.sequence ?: return@launch
                 val plan = Reframe.plan(PersonFollow.centers(track), aspect, q.width, q.height, c::keyTimeAt)
                     ?: error(Str.t(R.string.followperson_none))
-                // (another project was opened, or the clip was moved or retimed meanwhile: the keyframes would not fit it)
-                if (!controller.applyReframe(ch.clip, plan, Str.t(R.string.followperson_title), epoch, expect = c)) {
+                // (another project was opened, or the clip was moved, retimed or relinked meanwhile: the keyframes would not fit it)
+                if (!controller.applyReframe(ch.clip, plan, Str.t(R.string.followperson_title), epoch, expect = c, file = file)) {
                     message = Str.t(R.string.analysis_not_kept)
                     return@launch
                 }

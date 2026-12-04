@@ -244,6 +244,13 @@ class ProjectController(
     /** The project's own file for an item (the original, also for a ProRes source). */
     fun originalUriOf(item: Long): Uri? = uris[item]
 
+    /**
+     * Which file an item plays, for checking that an analysis's result still belongs to it: the project's own file
+     * (not a ProRes intermediate, which appears when its conversion is done), a made file's for a made item. A relink
+     * keeps the item's number but changes this.
+     */
+    fun sourceFileOf(item: Long): Uri? = if (item < 0) uriOf(item) else uris[item]
+
     /** A ProRes source's conversion state for the media panel; null = not ProRes. */
     fun proResStatus(item: Long): ProRes.Status? = uris[item]?.let { ProRes.statusOf(it) }
 
@@ -3746,13 +3753,15 @@ class ProjectController(
      *
      * [epoch] and [expect]: the project load ([projectEpoch]) and the clip as they were when the analysis began – the
      * plan lands only there, on the clip still placed and timed as it was ([se.gendut.klipp.AnalysisGuard.sameTiming]):
-     * another project's clip with the same number, or a clip moved meanwhile, does not get it. False = nothing changed.
+     * another project's clip with the same number, or a clip moved meanwhile, does not get it. [file]: the item's file
+     * the analysis read ([sourceFileOf]) – a clip relinked to another file meanwhile does not get it either.
+     * False = nothing changed.
      */
     suspend fun applyReframe(clipId: Long, plan: Reframe.Plan, label: String = Str.t(R.string.reframe_undo),
-                             epoch: Long? = null, expect: ClipSnap? = null): Boolean = editLock.withLock {
+                             epoch: Long? = null, expect: ClipSnap? = null, file: Uri? = null): Boolean = editLock.withLock {
         if (!se.gendut.klipp.AnalysisGuard.sameLoad(epoch, projectEpoch)) return@withLock false
         val c = find(clipId)?.first ?: return@withLock false
-        if (expect != null && !se.gendut.klipp.AnalysisGuard.sameTiming(expect, c)) return@withLock false
+        if (expect != null && !se.gendut.klipp.AnalysisGuard.sameReframeTarget(expect, file, c, sourceFileOf(c.item))) return@withLock false
         group(label) {
             suspend fun cmd(param: String, extra: JSONObject.() -> Unit) =
                 engine.tryExec("effects.setParam", JSONObject().put("clip", clipId).put("effect", "motion").put("param", param).apply(extra))

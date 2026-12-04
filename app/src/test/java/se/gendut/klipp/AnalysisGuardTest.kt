@@ -124,6 +124,41 @@ class AnalysisGuardTest {
         assertFalse(AnalysisGuard.sameTiming(was, was.copy(reverse = true)))
     }
 
+    /**
+     * A reversed clip runs its source down from its out point (sourceIn + duration · speed): that point is what keys are
+     * placed from. A ripple trim of its In edge keeps start and sourceIn but moves the out point – the face positions
+     * would land on other frames – while a trim of its Out edge moves sourceIn and keeps the out point (harmless, as a
+     * forward clip's end trim is).
+     */
+    @Test fun aReversedClipsMappingIsCheckedFromItsOutPoint() {
+        val was = ClipSnap(5L, 2L, "c", 1.0, 4.0, 0.5, 2.0, null, reverse = true)
+        // In edge rippled 1 s shorter: the out point moved from 8.5 to 6.5
+        assertFalse(AnalysisGuard.sameTiming(was, was.copy(duration = 3.0)))
+        // Out edge trimmed 1 s shorter: sourceIn moves up 2 s, the out point stays at 8.5
+        assertTrue(AnalysisGuard.sameTiming(was, was.copy(duration = 3.0, sourceIn = 2.5)))
+        assertFalse(AnalysisGuard.sameTiming(was, was.copy(start = 1.5, duration = 3.5)))
+        // forward: an end trim still keeps the keys
+        val fwd = was.copy(reverse = false)
+        assertTrue(AnalysisGuard.sameTiming(fwd, fwd.copy(duration = 2.0)))
+    }
+
+    /** A clip made a freeze frame (or released from one) meanwhile shows other pictures than the faces were found in. */
+    @Test fun aChangedFreezeFrameIsNotReframed() {
+        val was = ClipSnap(5L, 2L, "c", 1.0, 4.0, 0.5, 1.0, null)
+        assertFalse(AnalysisGuard.sameTiming(was, was.copy(hold = 1.2)))
+        assertFalse(AnalysisGuard.sameTiming(was.copy(hold = 1.2), was))
+        assertTrue(AnalysisGuard.sameTiming(was.copy(hold = 1.2), was.copy(hold = 1.2)))
+    }
+
+    /** A relink keeps the media item's number: the reframe found on the old file does not land on the new one. */
+    @Test fun aReframeFromBeforeARelinkDoesNotLand() {
+        val was = ClipSnap(5L, 2L, "c", 1.0, 4.0, 0.5, 1.0, null)
+        assertTrue(AnalysisGuard.sameReframeTarget(was, fileA, was, fileA))
+        assertFalse(AnalysisGuard.sameReframeTarget(was, fileA, was, fileB))
+        assertFalse(AnalysisGuard.sameReframeTarget(was, fileA, was, null))
+        assertFalse(AnalysisGuard.sameReframeTarget(was, fileA, was.copy(start = 2.0), fileA))
+    }
+
     /** Speech: a transcript or captions made for one project load are not stored in the next (or after a failed open). */
     @Test fun speechResultsNeedTheSameProjectLoad() {
         assertTrue(AnalysisGuard.sameLoad(null, 4L))

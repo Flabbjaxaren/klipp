@@ -27,11 +27,28 @@ internal object AnalysisGuard {
         now != null && sameFile(was.uri, now.uri) && (was.item < 0 || now.item < 0 || was.item == now.item)
 
     /**
-     * Timeline-timed results (reframe keyframes): also where the clip begins and how its source runs. A trim at the end
-     * keeps them (the keyframes after it are not reached).
+     * Timeline-timed results (reframe keyframes): the clip still begins where it did and runs its source the same way –
+     * the same speed and direction from the same source point: a forward clip's [ClipSnap.sourceIn], a reversed clip's
+     * out point (sourceIn + duration · speed, which it counts down from), so a ripple trim of a reversed clip's In edge
+     * (start and sourceIn kept, the out point moved) does not take keys placed for other frames – and the same freeze
+     * frame. A trim at the end keeps them (the keyframes after it are not reached), also a reversed clip's.
      */
     fun sameTiming(was: ClipSnap, now: ClipSnap?): Boolean =
-        now != null && now.item == was.item && now.start == was.start && now.sourceIn == was.sourceIn && now.speed == was.speed && now.reverse == was.reverse
+        now != null && now.item == was.item && now.start == was.start && now.speed == was.speed &&
+            now.reverse == was.reverse && now.hold == was.hold && kotlin.math.abs(anchor(now) - anchor(was)) < ANCHOR_SLACK
+
+    /**
+     * A reframe's target ([sameTiming]) also still plays the file it was analysed from ([file], null = no such check;
+     * [nowFile] = the item's file now): a relink keeps the item's number but plays another file.
+     */
+    fun sameReframeTarget(was: ClipSnap, file: Uri?, now: ClipSnap?, nowFile: Uri?): Boolean =
+        (file == null || sameFile(file, nowFile)) && sameTiming(was, now)
+
+    /** The source time a clip's keys are placed from (see [ClipSnap.keyTimeAt]). */
+    private fun anchor(c: ClipSnap): Double = if (c.reverse) c.sourceIn + c.duration * kotlin.math.abs(c.speed) else c.sourceIn
+
+    /** Rounding between the engine's ticks and these seconds – far below a frame. */
+    private const val ANCHOR_SLACK = 1e-4
 }
 
 /**

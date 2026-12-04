@@ -30,6 +30,7 @@ object AutoReframe {
         val uri = controller.uriOf(c.item) ?: run { message = Str.t(R.string.masktrack_file_missing); return }
         // (the project load and the clip as they are now: the keyframes land only there – see applyReframe)
         val epoch = controller.projectEpoch
+        val file = controller.sourceFileOf(c.item)
         cancel()
         target = clipId
         progress = 0f
@@ -55,8 +56,8 @@ object AutoReframe {
                 val q = controller.snapshot.sequence ?: return@launch
                 val plan = Reframe.plan(centers.toList(), aspect, q.width, q.height, c::keyTimeAt)
                     ?: error(Str.t(R.string.reframe_no_face))
-                // (another project was opened, or the clip was moved or retimed meanwhile: the keyframes would not fit it)
-                if (!controller.applyReframe(clipId, plan, epoch = epoch, expect = c)) {
+                // (another project was opened, or the clip was moved, retimed or relinked meanwhile: the keyframes would not fit it)
+                if (!controller.applyReframe(clipId, plan, epoch = epoch, expect = c, file = file)) {
                     message = Str.t(R.string.analysis_not_kept)
                     notify?.invoke(message!!)
                     return@launch
