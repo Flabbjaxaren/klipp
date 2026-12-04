@@ -609,6 +609,16 @@ data class Snapshot(
     }
 }
 
+/** A typing session's saves (a caption's text, a title's): one undo step together. */
+object TypingSteps {
+    /**
+     * Whether a save from [session] for [id] replaces the step its previous save made ([last]: session, id, that step) –
+     * only while that step is still the latest one ([latest]): something done in between keeps both.
+     */
+    fun replaces(last: Triple<Any, Long, Long>?, session: Any?, id: Long, latest: Long?): Boolean =
+        session != null && last != null && last.first === session && last.second == id && latest == last.third
+}
+
 /** One parameter write of a property change ([PropWrites]). */
 data class PropWrite(val effect: String, val param: String, val value: Any)
 

@@ -3664,11 +3664,30 @@ class ProjectController(
         } }
     }
 
-    override fun setTitle(id: Long, text: String?, size: Float?, color: Int?, look: String?) {
+    /** The last text save of a title typing session: (session, clip, the undo step it made). */
+    private var titleTextStep: Triple<Any, Long, Long>? = null
+
+    override fun setTitle(id: Long, text: String?, size: Float?, color: Int?, look: String?, session: Any?) {
         scope.launch { editLock.withLock {
-            text?.let {
-                engine.tryExec("graphics.setText", JSONObject().put("clip", id).put("text", it)).onFailure { e -> onMessage(friendly(e.message)) }
-                engine.tryExec("clip.rename", JSONObject().put("clip", id).put("name", it.lines().firstOrNull()?.take(40) ?: Str.t(R.string.projectcontroller_default_title)))
+            text?.let { t ->
+                // the same typing session saving again, and its step still the latest: that step is replaced – the
+                // session stays one undo step, not one (or two) per pause in the typing
+                if (TypingSteps.replaces(titleTextStep, session, id, snapshot.undoIds.lastOrNull())) {
+                    engine.tryExec("edit.undo", JSONObject())
+                    refresh()
+                }
+                val before = find(id)?.first?.text?.text
+                if (before != t) {
+                    // the text and the name the timeline shows (its first line) as one step: Undo took back only the name
+                    // first, and the text with the next press
+                    group(Str.t(R.string.projectcontroller_undo_title_text)) {
+                        engine.tryExec("graphics.setText", JSONObject().put("clip", id).put("text", t)).onFailure { e -> onMessage(friendly(e.message)) }
+                        val name = t.lines().firstOrNull()?.trim()?.take(40)?.ifBlank { null } ?: Str.t(R.string.projectcontroller_default_title)
+                        engine.tryExec("clip.rename", JSONObject().put("clip", id).put("name", name))
+                    }
+                    refresh()
+                }
+                titleTextStep = if (session != null && before != t) Triple(session, id, snapshot.undoIds.lastOrNull() ?: -1L) else null
             }
             size?.let { setParam(id, "graphic_text", "size", it.coerceIn(1f, se.gendut.klipp.TITLE_SIZE_ENGINE_MAX).toDouble()) }
             color?.let { setParam(id, "graphic_text", "fill_color", "#%06x".format(it and 0xFFFFFF)) }
@@ -3684,8 +3703,7 @@ class ProjectController(
         scope.launch { editLock.withLock {
             // the same session saving again, and its step still the latest: that step is replaced (undone and made
             // again with the new text) – the session stays one undo step, not one per pause in the typing
-            val last = captionTextStep
-            if (session != null && last != null && last.first === session && last.second == id && snapshot.undoIds.lastOrNull() == last.third) {
+            if (TypingSteps.replaces(captionTextStep, session, id, snapshot.undoIds.lastOrNull())) {
                 engine.tryExec("edit.undo", JSONObject())
                 refresh()
             }

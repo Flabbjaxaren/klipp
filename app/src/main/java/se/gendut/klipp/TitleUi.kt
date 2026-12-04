@@ -494,6 +494,8 @@ fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: I
     var lines by remember(p.id) { mutableStateOf((p.title ?: "").split('\n')) }
     // text that has been typed but not yet sent to the engine
     val pending = remember(p.id) { mutableStateOf<String?>(null) }
+    // (the typing on this title in this panel: its saves make one undo step together)
+    val typing = remember(p.id) { Any() }
     // undo etc. from outside: follow the engine's text when nothing of our own is pending
     LaunchedEffect(p.id, p.title) {
         if (pending.value == null && lines.joinToString("\n") != (p.title ?: "")) lines = (p.title ?: "").split('\n')
@@ -502,7 +504,7 @@ fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: I
     LaunchedEffect(pending.value) {
         val text = pending.value ?: return@LaunchedEffect
         delay(600)
-        backend.setTitle(p.id, text = text)
+        backend.setTitle(p.id, text = text, session = typing)
         pending.value = null // restarts this effect – endLive gets its own coroutine
         scope.launch { state.endLive() }
     }
@@ -510,7 +512,7 @@ fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: I
     DisposableEffect(p.id) {
         val id = p.id
         onDispose {
-            pending.value?.let { text -> pending.value = null; backend.setTitle(id, text = text) }
+            pending.value?.let { text -> pending.value = null; backend.setTitle(id, text = text, session = typing) }
             // endLive has no time to run when the panel closes – drop the live picture here
             if (state.live?.id == id) state.live = null
         }

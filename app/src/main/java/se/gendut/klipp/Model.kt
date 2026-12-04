@@ -383,7 +383,11 @@ interface PropsBackend {
     /** A title at [at]; [onAdded] with its clip once it is on the timeline (not called when it can't be placed – the reason is shown). */
     /** A title at [at] for [seconds] (null: the default length from settings). */
     fun addTitle(text: String, at: Float, look: String = "", seconds: Double? = null, onAdded: (Long) -> Unit = {})
-    fun setTitle(id: Long, text: String? = null, size: Float? = null, color: Int? = null, look: String? = null)
+    /**
+     * A title's text, size, colour or look. [session] = the panel that typed the text (one typing session): a later save
+     * from the same session replaces the step its earlier one made, so typing is one undo step, as a caption's.
+     */
+    fun setTitle(id: Long, text: String? = null, size: Float? = null, color: Int? = null, look: String? = null, session: Any? = null)
     fun importCaptions()
     /**
      * A caption's text. [session] = the editor that typed it (one editing session): a later save from the same session

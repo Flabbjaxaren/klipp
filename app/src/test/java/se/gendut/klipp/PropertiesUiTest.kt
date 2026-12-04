@@ -65,7 +65,12 @@ class FakeProps : PropsBackend {
         onAdded(nextTitle)
     }
     var nextTitle = 500L
-    override fun setTitle(id: Long, text: String?, size: Float?, color: Int?, look: String?) { log += "settitle $text $size $color $look" }
+    /** The typing session of each title text save. */
+    val titleSessions = mutableListOf<Any?>()
+    override fun setTitle(id: Long, text: String?, size: Float?, color: Int?, look: String?, session: Any?) {
+        log += "settitle $text $size $color $look"
+        if (text != null) titleSessions += session
+    }
     override fun importCaptions() { log += "captions" }
     /** The editing session of each caption text save (see PropsBackend.setCaptionText). */
     val textSessions = mutableListOf<Any?>()

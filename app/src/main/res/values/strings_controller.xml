@@ -118,6 +118,7 @@
     <string name="projectcontroller_title_top_busy">No room for a title at the playhead: the top video track (V%1$d) is in use during the title\'s %2$s s, and a sequence has at most %3$d video tracks. Move the playhead, or make room on V%1$d.</string>
     <string name="projectcontroller_title_top_locked">The top video track (V%1$d) is locked, and a sequence has at most %2$d video tracks. Unlock it to add a title.</string>
     <string name="projectcontroller_undo_title">New title</string>
+    <string name="projectcontroller_undo_title_text">Title text</string>
     <string name="projectcontroller_undo_add_track">Add track</string>
     <string name="projectcontroller_undo_delete_track">Delete track</string>
     <string name="projectcontroller_title_failed">Couldn\'t create the title: %1$s</string>

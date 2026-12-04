@@ -30,3 +30,19 @@ class PropWritesTest {
         assertEquals(emptyList<String>(), params(960f, 540f, 120f, 0f))
     }
 }
+
+/** F37: a title's (and a caption's) typing session saves replace their own step while it is the latest. */
+class TypingStepsTest {
+    private val s = Any()
+
+    @Test fun theSameSessionReplacesItsOwnLatestStep() {
+        val last = Triple(s, 7L, 41L)
+        assertEquals(true, se.gendut.klipp.engine.TypingSteps.replaces(last, s, 7L, 41L))
+        // another session, another clip, a step done in between, or no session: a step of its own
+        assertEquals(false, se.gendut.klipp.engine.TypingSteps.replaces(last, Any(), 7L, 41L))
+        assertEquals(false, se.gendut.klipp.engine.TypingSteps.replaces(last, s, 8L, 41L))
+        assertEquals(false, se.gendut.klipp.engine.TypingSteps.replaces(last, s, 7L, 42L))
+        assertEquals(false, se.gendut.klipp.engine.TypingSteps.replaces(last, null, 7L, 41L))
+        assertEquals(false, se.gendut.klipp.engine.TypingSteps.replaces(null, s, 7L, 41L))
+    }
+}
