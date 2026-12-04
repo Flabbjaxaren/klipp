@@ -3233,22 +3233,33 @@ class ProjectController(
     private fun clampIn(c: ClipSnap, at: Double) = at.coerceIn(c.start, (c.end - 1.0 / snapshot.fps.coerceAtLeast(1.0)).coerceAtLeast(c.start))
 
     override fun toggleAnimation(id: Long, key: String, at: Float) {
+        scope.launch { editLock.withLock { toggleAnimationLocked(id, key, at); refresh() } }
+    }
+
+    /** Several of a clip's animations on/off at once (simple mode's badge): one undo step. */
+    override fun toggleAnimations(id: Long, keys: List<String>, at: Float) {
+        if (keys.isEmpty()) return
         scope.launch { editLock.withLock {
-            val (c, _, _) = find(id) ?: return@launch
+            group(Str.t(R.string.projectcontroller_undo_animation_off)) { for (k in keys) toggleAnimationLocked(id, k, at) }
+            refresh()
+        } }
+    }
+
+    private suspend fun toggleAnimationLocked(id: Long, key: String, at: Float) {
+            val (c, _, _) = find(id) ?: return
             val (eff, param) = KfKeys.engine(key)
             val tt = clampIn(c, at.toDouble())
             if (c.kf.containsKey(key)) {
-                // off: keep the value at the playhead as a fixed value
-                val v = c.at(tt)
+                // off: the value at the playhead stays as a fixed value – the engine keeps the one at its own playhead, so
+                // that is set first (one step; it was the value at wherever the engine's playhead had been left, put
+                // right by a second step – read from a timeline no longer current)
+                engine.tryExec("playhead.set", JSONObject().put("time", frameTicks(tt)))
                 engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", id).put("effect", eff).put("param", param)).onFailure { onMessage(friendly(it.message)) }
-                setParam(id, eff, param, valueOf(key, v))
             } else {
                 engine.tryExec("playhead.set", JSONObject().put("time", frameTicks(tt)))
                 engine.tryExec("effects.setParam", JSONObject().put("clip", id).put("effect", eff).put("param", param)
                     .put("value", valueOf(key, c)).put("keyframe", true).put("time", frameTicks(tt))).onFailure { onMessage(friendly(it.message)) }
             }
-            refresh()
-        } }
     }
 
     private fun valueOf(key: String, c: ClipSnap): Any = when (key) {

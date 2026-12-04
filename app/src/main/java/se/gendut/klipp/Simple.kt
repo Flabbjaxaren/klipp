@@ -300,7 +300,7 @@ class BadgeActions(private val state: EditorState, private val gs: GradeState?) 
         when (b.kind) {
             BadgeKind.COLOR -> g?.let { it.set(clip, it.of(clip).colorReset()) }
             // the stopwatch off: the value at the playhead stays as a fixed value
-            BadgeKind.KEYFRAMES -> state.clipExtras[clip]?.keyed.orEmpty().filter { it in KEYED }.forEach { state.props?.toggleAnimation(clip, it, state.playhead) }
+            BadgeKind.KEYFRAMES -> state.props?.toggleAnimations(clip, state.clipExtras[clip]?.keyed.orEmpty().filter { it in KEYED }, state.playhead)
             BadgeKind.MASK -> g?.let { layerOff(it, clip) { l -> l.copy(mask = null) } }
             BadgeKind.KEY -> g?.let { layerOff(it, clip) { l -> l.copy(key = null) } }
             BadgeKind.BLEND -> {

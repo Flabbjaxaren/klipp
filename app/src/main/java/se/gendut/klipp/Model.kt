@@ -396,6 +396,8 @@ interface PropsBackend {
     fun setCaptionText(id: Long, text: String, session: Any? = null) {}
     /** The stopwatch: turn animation on (keyframe at the playhead) or off (all keyframes removed, the value at the playhead stays). */
     fun toggleAnimation(id: Long, key: String, at: Float) {}
+    /** Several of a clip's animations toggled at [at], as one undo step. */
+    fun toggleAnimations(id: Long, keys: List<String>, at: Float) { for (k in keys) toggleAnimation(id, k, at) }
     /** Add a keyframe at [at] with the current value, or remove the keyframe already there. */
     fun toggleKeyframe(id: Long, key: String, at: Float) {}
     /** A ready-made movement on clip [id] as Scale keyframes: [zoomIn] true = a slow push in over the whole clip, false = out. */
