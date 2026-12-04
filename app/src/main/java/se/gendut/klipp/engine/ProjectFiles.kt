@@ -80,6 +80,50 @@ internal object SaveSteps {
     }
 }
 
+/**
+ * What a save does once its pair is whole on disk but no edit has to wait for: the projects page's thumbnail (a frame
+ * decoded from the first clip – from a tenth of a second to over a second for a 4K or APV source). It ran inside the
+ * save, so with the edit lock held, and every edit made meanwhile waited for the decode; the app's last save on close
+ * spent its couple of seconds on it too. It is now started by [launch] after the save, off the lock, one at a time: a
+ * save while one is still running starts none (the next save makes a newer one).
+ */
+internal class AfterSave(private val launch: (suspend () -> Unit) -> kotlinx.coroutines.Job) {
+    @Volatile private var job: kotlinx.coroutines.Job? = null
+
+    /** After a save that turned out [outcome]: [work] only after a whole pair ([SaveOutcome.SAVED]), never waited for. */
+    fun saved(outcome: SaveOutcome, work: suspend () -> Unit) {
+        if (outcome != SaveOutcome.SAVED) return
+        if (job?.isActive == true) return
+        job = launch(work)
+    }
+
+    /** Waits for the one running, if any (before a project's files are deleted, so it can't write one back). */
+    suspend fun join() { job?.join() }
+}
+
+/**
+ * The projects page's thumbnail `<id>.jpg`, written through a temporary file and an atomic move: a duplicate, a
+ * package or a version restored while it is being written (it is written after the save, off the edit lock) never
+ * reads half a JPEG, and an image that couldn't be made leaves the one before in place.
+ */
+internal object ThumbFile {
+    /**
+     * [encode] writes the image to the stream and says whether it made one. Nothing is kept when it made none or threw,
+     * or when the project ([project], its project file) is gone meanwhile – a deleted project gets no image back.
+     */
+    fun write(f: java.io.File, project: java.io.File, encode: (java.io.OutputStream) -> Boolean): Boolean {
+        val tmp = java.io.File(f.path + ".tmp")
+        try {
+            if (!tmp.outputStream().use(encode)) return false
+            if (!project.exists()) return false
+            java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            return true
+        } finally {
+            tmp.delete()
+        }
+    }
+}
+
 /** Leaving the open project (opening another, starting a new one). */
 internal object ProjectSwitch {
     /**

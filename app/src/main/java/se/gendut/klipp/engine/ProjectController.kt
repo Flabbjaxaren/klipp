@@ -99,6 +99,10 @@ class ProjectController(
     var projectsRevision by mutableIntStateOf(0)
         private set
     private var saveJob: kotlinx.coroutines.Job? = null
+    /** The projects page's thumbnail, made after a save off the edit lock ([AfterSave]). */
+    private val thumbs = AfterSave { work -> scope.launch(Dispatchers.IO) { work() } }
+    /** The first clip whose thumbnail couldn't be made ([writeThumb]): not tried again on every autosave. */
+    @Volatile private var thumbFailed: String? = null
     /** Extra UI state saved with the project (color, LUT, master volume). */
     var extraSave: () -> JSONObject = { JSONObject() }
     var onExtraRestore: (JSONObject) -> Unit = {}
@@ -1968,7 +1972,6 @@ class ProjectController(
                 writeSide = {
                     withContext(kotlinx.coroutines.Dispatchers.IO) {
                         writeAtomic(mf, ProjectPair.stamp(side, pf).toString(), bak = true)
-                        writeThumb(id, snap, links)
                         runCatching { keepVersion(id, pf, mf) }
                     }
                 },
@@ -1982,6 +1985,8 @@ class ProjectController(
                 SaveSteps.Stop.SIDE_FILE -> onMessage(Str.t(R.string.projectcontroller_save_media_failed, r.detail.orEmpty()))
                 null -> projectsRevision++
             }
+            // (from the values read above: the project may be another one by the time it runs)
+            thumbs.saved(r.outcome) { writeThumb(id, snap, links) }
             r.outcome
         }
     }
@@ -2036,22 +2041,29 @@ class ProjectController(
 
     private fun defaultName() = Str.t(R.string.projectcontroller_default_project_name, java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date()))
 
-    /** Small image for the projects page: the first frame of the first video clip. */
+    /**
+     * Small image for the projects page: the first frame of the first video clip. Runs after a save, off the edit lock
+     * ([AfterSave]); a first clip whose frame couldn't be had is not decoded again on each autosave (the throttle below
+     * goes by the file, and no file was made) – until the first clip, or where it starts, changes.
+     */
     private fun writeThumb(id: String, snap: Snapshot, links: Map<Long, Uri>) {
         val c = snap.sequence?.video?.firstOrNull { it.clips.isNotEmpty() }?.clips?.minByOrNull { it.start } ?: return
         val uri = links[c.item]?.let { ProRes.playable(it) } ?: return
         val f = thumbFile(id)
         if (f.exists() && System.currentTimeMillis() - f.lastModified() < 60_000) return
-        runCatching {
+        val key = "$id|${c.item}|${c.sourceIn}|$uri"
+        if (key == thumbFailed) return
+        val made = runCatching {
             val r = android.media.MediaMetadataRetriever()
             try {
                 r.setDataSource(context, uri)
                 val us = ((c.sourceIn + 0.5) * 1_000_000).toLong()
                 val b = (if (android.os.Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 480)
-                else r.getFrameAtTime(us)) ?: return
-                f.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }
+                else r.getFrameAtTime(us)) ?: return@runCatching false
+                ThumbFile.write(f, File(projectDir, "$id.fcproj")) { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }
             } finally { r.release() }
-        }
+        }.getOrDefault(false)
+        thumbFailed = if (made) null else key
     }
 
     /** Opens the most recently saved project and relinks media to new file handles. */
@@ -2363,6 +2375,8 @@ class ProjectController(
     /** Deletes a project (not the open one). The video files on the phone aren't touched. */
     fun deleteProject(id: String) = scope.launch {
         if (id == currentId) { onMessage(Str.t(R.string.projectcontroller_open_another_first)); return@launch }
+        // a thumbnail still being made from the project's last save would write its image back after the delete
+        thumbs.join()
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             for (ext in listOf("fcproj", "fcproj.prev", "media.json", "media.json.bak", "jpg")) java.io.File(projectDir, "$id.$ext").delete()
             projectDir.listFiles { f -> f.name.startsWith("$id.fcproj.unpaired-") }?.forEach { it.delete() }
