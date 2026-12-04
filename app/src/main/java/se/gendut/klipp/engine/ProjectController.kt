@@ -2735,6 +2735,7 @@ class ProjectController(
         } catch (e: Exception) {
             undo()
             onMessage(Str.t(R.string.projectcontroller_import_project_failed, when (e) {
+                is ProjectPackage.NewerFormat -> Str.t(R.string.projectcontroller_package_newer)
                 is ProjectPackage.NotAPackage -> Str.t(R.string.projectcontroller_not_a_package)
                 is ProjectPackage.NoSpace -> Str.t(R.string.projectcontroller_import_no_space)
                 is PackageTooLarge -> Str.t(R.string.projectcontroller_package_too_large)

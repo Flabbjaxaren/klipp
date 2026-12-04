@@ -99,6 +99,7 @@
     <string name="projectcontroller_sync_failed">Kunde inte synka på ljudet: %1$s</string>
     <string name="projectcontroller_import_project_failed">Kunde inte importera projektet: %1$s</string>
     <string name="projectcontroller_not_a_package">filen är inte ett Klipp-projekt</string>
+    <string name="projectcontroller_package_newer">det gjordes av en nyare version av Klipp – uppdatera Klipp för att öppna det</string>
     <string name="projectcontroller_import_no_space">det finns inte tillräckligt med ledigt utrymme på telefonen för att packa upp det (det behöver ungefär filens storlek, med 100 MB över)</string>
     <string name="projectcontroller_package_too_large">projektet är för stort för ett Klipp-projektpaket</string>
     <string name="projectcontroller_copy_save_failed">Projektet kunde inte sparas, så ingen kopia gjordes – de senaste ändringarna hade saknats i den. Frigör lite utrymme på telefonen och försök igen.</string>

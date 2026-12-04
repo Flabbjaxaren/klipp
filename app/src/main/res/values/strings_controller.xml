@@ -99,6 +99,7 @@
     <string name="projectcontroller_sync_failed">Couldn\'t sync by sound: %1$s</string>
     <string name="projectcontroller_import_project_failed">Couldn\'t import the project: %1$s</string>
     <string name="projectcontroller_not_a_package">the file isn\'t a Klipp project</string>
+    <string name="projectcontroller_package_newer">it was made by a newer version of Klipp – update Klipp to open it</string>
     <string name="projectcontroller_import_no_space">there isn\'t enough free space on the phone to unpack it (it needs about the size of the file, with 100 MB left over)</string>
     <string name="projectcontroller_package_too_large">the project is too large for a Klipp project package</string>
     <string name="projectcontroller_copy_save_failed">The project couldn\'t be saved, so no copy was made – the newest changes would have been missing from it. Free some space on the phone and try again.</string>

@@ -73,6 +73,7 @@ class ProjectPackageTest {
             e("project.fcproj", byteArrayOf(9))
             e("side.json", "{}".toByteArray())
             e("media/../../evil.sh", "x".toByteArray())
+            e("klipp.json", "{\"format\":1,\"media\":[]}".toByteArray())
         }
         val dir = tmp.newFolder("safe")
         ProjectPackage.read(ByteArrayInputStream(out.toByteArray()), dir)
@@ -146,5 +147,83 @@ class ProjectPackageTest {
         val v = ProjectPackage.verify(ByteArrayInputStream(out.toByteArray()))
         assertTrue(v.problem, v.ok)
         assertTrue(v.complete)
+    }
+
+    /** A zip of the given entries, in that order. */
+    private fun zip(vararg entries: Pair<String, String>): ByteArray = ByteArrayOutputStream().also { out ->
+        ZipOutputStream(out).use { z -> for ((n, b) in entries) { z.putNextEntry(ZipEntry(n)); z.write(b.toByteArray()); z.closeEntry() } }
+    }.toByteArray()
+
+    /** [read] refuses [bytes] as not a package, and leaves nothing in the media folder. */
+    private fun refused(bytes: ByteArray, what: String): ProjectPackage.NotAPackage {
+        val dir = tmp.newFolder()
+        val e = try { ProjectPackage.read(ByteArrayInputStream(bytes), dir); null } catch (e: ProjectPackage.NotAPackage) { e }
+        assertTrue("$what: refused", e != null)
+        assertEquals("$what: nothing left in the media folder", 0, dir.listFiles().orEmpty().size)
+        return e!!
+    }
+
+    @Test fun readRefusesAPackageWithoutManifest() {
+        // Klipp writes the manifest last: a package without one is cut short (or not made by Klipp)
+        refused(zip("project.fcproj" to "P", "side.json" to "{}", "media/3_a.mp4" to "VIDEO"), "no manifest")
+        refused(zip("project.fcproj" to "P", "side.json" to "{}", "media/3_a.mp4" to "VIDEO", "klipp.json" to "{not json"), "a damaged manifest")
+    }
+
+    @Test fun readRefusesANewerFormat() {
+        val e = refused(zip("project.fcproj" to "P", "side.json" to "{}", "klipp.json" to "{\"format\":99,\"media\":[]}"), "format 99")
+        assertEquals("told as a newer Klipp's", 99, (e as ProjectPackage.NewerFormat).format)
+    }
+
+    @Test fun readRefusesAManifestNamingAMissingFile() {
+        refused(zip("project.fcproj" to "P", "side.json" to "{}",
+            "klipp.json" to "{\"format\":1,\"media\":[{\"item\":3,\"name\":\"a.mp4\",\"file\":\"media/3_a.mp4\",\"size\":5}]}"), "a listed file missing")
+        refused(zip("project.fcproj" to "P", "side.json" to "{}", "media/3_a.mp4" to "VID",
+            "klipp.json" to "{\"format\":1,\"media\":[{\"item\":3,\"name\":\"a.mp4\",\"file\":\"media/3_a.mp4\",\"size\":5}]}"), "a listed file of another size")
+    }
+
+    @Test fun readRefusesAPackageCutBetweenEntries() {
+        val bytes = pkg(listOf(
+            ProjectPackage.Media(3, "a.mp4") { ByteArrayInputStream(ByteArray(200_000) { it.toByte() }) },
+            ProjectPackage.Media(5, "b.mp4") { ByteArrayInputStream(ByteArray(200_000) { (it * 3).toByte() }) },
+        ))
+        fun localHeader(name: String): Int {
+            val n = name.toByteArray()
+            val at = (0..bytes.size - n.size).first { i -> n.indices.all { bytes[i + it] == n[it] } }
+            return at - 30
+        }
+        // cut inside the next entry's local header: the zip reader takes it for the end of the entries
+        for (start in listOf(localHeader("media/5_b.mp4"), localHeader("klipp.json"))) {
+            for (keep in listOf(start, start + 10)) {
+                val cut = bytes.copyOf(keep)
+                refused(cut, "cut at $keep")
+                assertFalse("and it doesn't check out either", ProjectPackage.verify(ByteArrayInputStream(cut)).ok)
+            }
+        }
+        // cut after the manifest (in the zip's directory): every file is there, so it still imports whole
+        val u = ProjectPackage.read(ByteArrayInputStream(bytes.copyOf(bytes.size - 30)), tmp.newFolder())
+        assertEquals(setOf(3L, 5L), u.media.keys)
+    }
+
+    @Test fun readStillAcceptsAnOlderPackageWithoutSizes() {
+        val u = ProjectPackage.read(ByteArrayInputStream(zip("project.fcproj" to "P", "side.json" to "{}", "media/3_a.mp4" to "VIDEO",
+            "klipp.json" to "{\"format\":1,\"media\":[{\"item\":3,\"name\":\"a.mp4\",\"file\":\"media/3_a.mp4\"},{\"item\":5,\"name\":\"gone.mp4\"}],\"missing\":[5]}")), tmp.newFolder())
+        assertEquals("VIDEO", u.media.getValue(3).readText())
+        assertEquals(1, u.missing)
+    }
+
+    @Test fun aFileThatIsNoZipIsRefusedAtOnce() {
+        // the picker takes any file: a large video picked by mistake is refused after its first bytes, not read through
+        var consumed = 0L
+        val video = object : java.io.InputStream() {
+            override fun read(): Int = if (consumed++ < 1L shl 30) 0x11 else -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (consumed >= 1L shl 30) return -1
+                java.util.Arrays.fill(b, off, off + len, 0x11); consumed += len; return len
+            }
+        }
+        refused(ByteArray(0), "an empty file")
+        val dir = tmp.newFolder()
+        try { ProjectPackage.read(video, dir); org.junit.Assert.fail() } catch (_: ProjectPackage.NotAPackage) {}
+        assertTrue("read only $consumed bytes", consumed < 1L shl 20)
     }
 }

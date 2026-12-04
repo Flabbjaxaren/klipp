@@ -97,11 +97,16 @@ object ProjectPackage {
         /** Media files that couldn't be read when the package was made (they are offline in the project). */
         val missing: Int = 0)
 
-    class NotAPackage(msg: String) : Exception(msg)
+    open class NotAPackage(msg: String) : Exception(msg)
+
+    /** A package a newer Klipp made, in a format this one can't read. */
+    class NewerFormat(val format: Int) : NotAPackage("made by a newer Klipp (format $format)")
 
     /**
-     * Reads a package from [input]; media files go into [mediaDir] (created). Throws [NotAPackage] if the project
-     * or the side file is missing, [PackageTooLarge] past [limits] (the format's, and what this phone's memory holds:
+     * Reads a package from [input]; media files go into [mediaDir] (created). Throws [NotAPackage] if the project,
+     * the side file or the manifest is missing, or a media file the manifest lists is missing or not its size, and
+     * [NewerFormat] for a format this app can't read (the checks [verify] makes, all but the zip's end record);
+     * [PackageTooLarge] past [limits] (the format's, and what this phone's memory holds:
      * [PackageLimits.forHeap]), [NoSpace] when the phone would be left
      * with less than 100 MB free. Paths in the zip never leave [mediaDir], and a file already there is never
      * written over: two entries that come out as the same file name make the package refused. On any failure (or
@@ -162,16 +167,28 @@ object ProjectPackage {
             }
             val p = project ?: throw NotAPackage("no project in the file")
             val s = side ?: throw NotAPackage("no side file in the file")
+            // Klipp writes the manifest last, after every media file: a zip cut short just past an entry reads to its
+            // end without an error (the zip reader takes a cut local header for the end of the entries), and only the
+            // missing manifest tells it from a whole package. A file cut later, in the zip's directory, holds every
+            // entry and is read whole – its end is checked by [verify] (a write's proof), not here.
+            val m = manifest ?: throw NotAPackage("no manifest (cut short, or not made by Klipp)")
+            val format = m.optInt("format", 0)
+            if (format > FORMAT) throw NewerFormat(format)
             val media = HashMap<Long, File>()
-            manifest?.optJSONArray("media")?.let { a ->
+            m.optJSONArray("media")?.let { a ->
                 for (i in 0 until a.length()) {
                     val o = a.optJSONObject(i) ?: continue
-                    val f = files[o.optString("file")] ?: continue
+                    // a media file that couldn't be read when the package was made has no file (one of "missing")
+                    val name = o.optString("file")
+                    if (name.isEmpty()) continue
+                    val f = files[name] ?: throw NotAPackage("a media file is missing: $name")
+                    // (older format-1 manifests give no size)
+                    if (o.has("size") && o.optLong("size") != f.length()) throw NotAPackage("a media file is cut short: $name")
                     media[o.optLong("item", -1L).takeIf { it >= 0 } ?: continue] = f
                 }
             }
             done = true
-            return Unpacked(p, s, thumb, media, manifest?.optJSONArray("missing")?.length() ?: 0)
+            return Unpacked(p, s, thumb, media, m.optJSONArray("missing")?.length() ?: 0)
         } finally {
             if (!done) for (f in made.asReversed()) runCatching { f.delete() }
         }
