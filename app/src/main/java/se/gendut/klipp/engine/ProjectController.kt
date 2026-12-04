@@ -222,6 +222,9 @@ class ProjectController(
      */
     fun uriOf(item: Long): Uri? = if (item < 0) RenderCache.uriOf(item) ?: AudioRenders.uriOf(item) ?: Reversals.uriOf(item) else uris[item]?.let { ProRes.playable(it) }
 
+    /** The rate the source monitor steps a media item's frames at, and its marks are stored at ([MediaProbe.markRate]). */
+    private fun markRate(item: Long): Double? = snapshot.media.firstOrNull { it.id == item }?.let { MediaProbe.markRate(uriOf(item), it) }
+
     /**
      * [uriOf] as it is now, for work that outlives this controller (the export: its screen may close). The addresses are
      * taken now; a ProRes intermediate is looked up when asked (the export may wait for one, see [proResWaiting]).
@@ -622,10 +625,11 @@ class ProjectController(
 
     suspend fun setMarks(item: Long, inSec: Double?, outSec: Double?) {
         val p = JSONObject().put("item", item)
-        // (on the file's own frames – see FrameTime.markTicks)
-        val fps = snapshot.media.firstOrNull { it.id == item }?.takeIf { it.hasVideo }?.fps
-        p.put("in", inSec?.let { FrameTime.markTicks(it, fps, snapshot.fps) } ?: JSONObject.NULL)
-        p.put("out", outSec?.let { FrameTime.markTicks(it, fps, snapshot.fps) } ?: JSONObject.NULL)
+        // (on the frames the source monitor steps and shows, Out ending where its frame ends – see FrameTime.sourceMarkTicks)
+        val m = snapshot.media.firstOrNull { it.id == item }
+        val (inT, outT) = FrameTime.sourceMarkTicks(inSec, outSec, markRate(item), m?.takeIf { it.hasVideo }?.fps, snapshot.fps)
+        p.put("in", inT ?: JSONObject.NULL)
+        p.put("out", outT ?: JSONObject.NULL)
         editLock.withLock {
             engine.tryExec("project.setMarks", p).onFailure { onMessage(it.message ?: Str.t(R.string.projectcontroller_set_marks_failed)) }
             refresh()
@@ -821,9 +825,8 @@ class ProjectController(
     suspend fun copyToSource(clipId: Long): MediaInfo? {
         val q = snapshot.sequence ?: return null
         val c = (q.video + q.audio).flatMap { it.clips }.firstOrNull { it.id == clipId } ?: return null
-        // (Out on the clip's last frame of its own file – see FrameTime.copyMarks)
-        val fps = snapshot.media.firstOrNull { it.id == c.item }?.takeIf { it.hasVideo }?.fps
-        val (inT, outT) = FrameTime.copyMarks(c.sourceIn, c.duration, c.speed, fps, snapshot.fps)
+        // (Out on the clip's last frame as the source monitor steps its file – see FrameTime.copyMarks; setMarks stores it)
+        val (inT, outT) = FrameTime.copyMarks(c.sourceIn, c.duration, c.speed, markRate(c.item), snapshot.fps)
         setMarks(c.item, inT, outT)
         return snapshot.media.firstOrNull { it.id == c.item }
     }

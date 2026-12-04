@@ -140,6 +140,13 @@ object MediaProbe {
     /** A clip's frame rate: measured from its file when probed, else [engine]'s. */
     fun frameRate(uri: Uri?, engine: Double): Double = cached(uri)?.fps?.takeIf { it > 0.0 } ?: engine
 
+    /**
+     * The rate a source's frames are stepped, shown and marked at – the source monitor and the marks it stores
+     * (FrameTime.sourceMarkTicks) both ask here, so the frame shown is the frame stored: [m]'s [frameRate] (asked anew
+     * each time – a probe can finish while the source is open); null for a file without picture.
+     */
+    fun markRate(uri: Uri?, m: MediaInfo): Double? = if (m.hasVideo) frameRate(uri, m.fps) else null
+
     /** For tests. */
     internal fun put(uri: Uri, info: Info) { cache[uri.toString()] = info }
 }

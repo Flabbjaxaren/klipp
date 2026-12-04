@@ -31,9 +31,55 @@ object FrameTime {
     fun markTicks(sec: Double, mediaFps: Double?, projectFps: Double): Long = ticks(sec, mediaFps?.takeIf { it.isFinite() && it >= 1.0 } ?: projectFps)
 
     /**
+     * A source's In and Out as the source monitor shows them ([inSec], and [outSec] the start of the last frame) → the
+     * ticks the engine stores. The monitor steps, shows and marks on [sourceFps], the rate measured from the file's
+     * frames when it has been probed (MediaProbe.markRate); the engine reads the file at its own [engineFps] and counts Out
+     * as including one of ITS frames. Both marks go on the monitor's frames, and Out is stored that one engine frame
+     * before the end of the monitor's frame, so the clip the engine places ends where the frame marked ends. The marks
+     * went on the engine's frames: a phone's 100 fps file the engine reads as 120 (or 85.7) stored another frame than
+     * the one the monitor showed, and its Out a frame of the wrong length. When the two rates agree (a probe not yet
+     * made, an ordinary file) this is [markTicks] on both; without a picture ([sourceFps] null), the project's frames.
+     * [shownMarkOut] gives the stored Out back as the monitor's.
+     */
+    fun sourceMarkTicks(inSec: Double?, outSec: Double?, sourceFps: Double?, engineFps: Double?, projectFps: Double): Pair<Long?, Long?> {
+        val s = sourceFps?.takeIf { it.isFinite() && it >= 1.0 }
+        val e = engineFps?.takeIf { it.isFinite() && it >= 1.0 }
+        val inT = inSec?.let { markTicks(it, s, projectFps) }
+        val outT = outSec?.let { o ->
+            if (s == null || e == null || rate(s) == rate(e)) markTicks(o, s, projectFps)
+            else {
+                val (n, d) = rate(s)
+                (frameStart(Math.round(o * n / d) + 1, n, d) - frameTicks(e)).coerceAtLeast(0L)
+            }
+        }
+        return inT to outT
+    }
+
+    /**
+     * A stored Out (the engine's: one engine frame short of the clip's end, see [sourceMarkTicks]) as the source monitor
+     * shows it: the start of the monitor's frame that ends there. As stored when the rates agree. Shown as stored, the
+     * Out read a frame off – and went back through [sourceMarkTicks] on the next mark, moving again each time.
+     */
+    fun shownMarkOut(stored: Double, sourceFps: Double?, engineFps: Double?): Double {
+        val s = sourceFps?.takeIf { it.isFinite() && it >= 1.0 } ?: return stored
+        val e = engineFps?.takeIf { it.isFinite() && it >= 1.0 } ?: return stored
+        if (rate(s) == rate(e)) return stored
+        val (n, d) = rate(s)
+        val end = stored + frameTicks(e).toDouble() / TICKS_PER_SECOND
+        return (Math.round(end * n / d) - 1).coerceAtLeast(0L) * d.toDouble() / n
+    }
+
+    /** One frame at [fps] in ticks, as the engine counts it (`FrameRate::frame_duration`, rounded down). */
+    fun frameTicks(fps: Double): Long {
+        val (n, d) = rate(fps)
+        return TICKS_PER_SECOND * d / n
+    }
+
+    /**
      * The source marks that give a timeline clip back in the source monitor ("Open in Source"): In its source in, Out
-     * its last frame – the engine counts Out as including that frame, one of the file's frames ([mediaFps]) long. It was
-     * counted a project frame long, so a 60 fps clip in a 25 fps project came back a project frame short.
+     * the start of its last frame, one of the file's frames ([mediaFps]: the monitor's, see [sourceMarkTicks], which
+     * stores them) long. It was counted a project frame long, so a 60 fps clip in a 25 fps project came back a project
+     * frame short.
      */
     fun copyMarks(sourceIn: Double, duration: Double, speed: Double, mediaFps: Double?, projectFps: Double): Pair<Double, Double> {
         val frame = 1.0 / (mediaFps?.takeIf { it.isFinite() && it >= 1.0 } ?: projectFps.coerceAtLeast(1.0))
@@ -43,7 +89,11 @@ object FrameTime {
     /** Nearest whole frame to [sec] at [fps], in ticks (exactly the engine's frame boundary). */
     fun ticks(sec: Double, fps: Double): Long {
         val (n, d) = rate(fps)
-        val f = Math.round(sec * n / d)
+        return frameStart(Math.round(sec * n / d), n, d)
+    }
+
+    /** Frame [f]'s start at the rate n/d, in ticks. */
+    private fun frameStart(f: Long, n: Long, d: Long): Long {
         val per = TICKS_PER_SECOND * d
         return if (per % n == 0L) f * (per / n) else Math.round(f.toDouble() * per / n)
     }

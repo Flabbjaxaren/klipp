@@ -707,12 +707,15 @@ fun SourcePanel(
     val scope = rememberCoroutineScope()
     // the same clip already loaded (e.g. after the phone was rotated) → continue where we were
     var pos by remember(m) { mutableStateOf(if (source.currentItem == m.id) source.positionSec else (m.markIn ?: 0.0)) }
-    var markIn by remember(m) { mutableStateOf(m.markIn) }
-    var markOut by remember(m) { mutableStateOf(m.markOut) }
-    var playing by remember(m) { mutableStateOf(false) }
-    // (the rate the frames are at, measured from the file when probed – see MediaProbe.rateOf)
-    val fps = se.gendut.klipp.engine.MediaProbe.frameRate(uri, m.fps)
+    // (the rate the frames are at, measured from the file when probed – see MediaProbe.rateOf; the marks are stored on
+    // the same frames, see MediaProbe.markRate)
+    val fps = se.gendut.klipp.engine.MediaProbe.markRate(uri, m) ?: m.fps
     val frame = 1.0 / (if (fps > 1) fps else 25.0)
+    var markIn by remember(m) { mutableStateOf(m.markIn) }
+    // (the stored Out is one of the engine's frames short of the clip's end: shown as the start of this monitor's last
+    // frame – again when a probe changes the rate – see FrameTime.shownMarkOut)
+    var markOut by remember(m, fps) { mutableStateOf(m.markOut?.let { se.gendut.klipp.engine.FrameTime.shownMarkOut(it, fps, m.fps.takeIf { m.hasVideo }) }) }
+    var playing by remember(m) { mutableStateOf(false) }
     // the Text view instead of the picture, and its marked sentences
     var textMode by remember(m) { mutableStateOf(text != null && state.sourceInText) }
     LaunchedEffect(m) { state.sourceInText = false }
