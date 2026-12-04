@@ -73,6 +73,33 @@ class RenderCacheTest {
         assertEquals(0.8f, g.nodes[0].params().lut!!.data[0], 1e-6f)
     }
 
+    /**
+     * OPT05: a grade's key (its whole JSON, with every frame of a stabilization's or tracked window's path) is made once
+     * per planning, not again for every chunk the clip is in and each of its longer files – and the chunks' keys are the
+     * same as when every clip has a grade object of its own.
+     */
+    @Test fun eachGradeIsKeyedOncePerPlanning() {
+        // A (10) and B (13) on the main track, the upper clip (17) over both; B's last chunk has longer files
+        val plan = LayerPlanner.plan(snap("wipe")) { 30.0 }!!
+        val shared = ClipGrade(listOf(GradeNode(1, "Primär", contrast = 1.2f)))
+        val other = ClipGrade(listOf(GradeNode(1, "Primär", sat = 0.5f)))
+        val grades = mapOf(10L to other, 13L to shared, 17L to shared)
+        val made = ArrayList<ClipGrade>()
+        val c = RenderCache.chunks(plan, { grades[it] }, uriOf, 30.0, 1080) { g -> made += g; ",G" + g.toJson() }
+        assertTrue(c.any { it.longer.isNotEmpty() })
+        assertEquals(2, made.size)
+        assertTrue(made.any { it === shared } && made.any { it === other })
+        // the next planning keys them again (nothing is kept between calls: a new LUT under the same name is read)
+        RenderCache.chunks(plan, { grades[it] }, uriOf, 30.0, 1080) { g -> made += g; ",G" + g.toJson() }
+        assertEquals(4, made.size)
+        // the real keys: one object shared by three clips gives the same chunks as three equal objects
+        val copies = mapOf(10L to shared.copy(), 13L to shared.copy(), 17L to shared.copy())
+        assertEquals(
+            RenderCache.chunks(plan, { copies[it] }, uriOf, 30.0, 1080).map { it.hash to it.longer },
+            RenderCache.chunks(plan, { if (it in grades) shared else null }, uriOf, 30.0, 1080).map { it.hash to it.longer },
+        )
+    }
+
     /** F58: the same table under another DOMAIN is another picture – the chunks are made again; the identical file keeps them. */
     @Test fun aLutWithAnotherDomainMakesTheChunksAgain() {
         val ctx = org.robolectric.RuntimeEnvironment.getApplication()

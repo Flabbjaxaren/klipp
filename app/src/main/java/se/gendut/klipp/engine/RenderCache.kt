@@ -206,7 +206,19 @@ object RenderCache {
      * The chunks in [plan] (playback's plan, before substitution). [gradeOf] = the clips' grade, [uriOf] = the files,
      * [fps] = the project frame rate, [short] = the preview's short side (the files' size).
      */
-    fun chunks(plan: LayerPlan, gradeOf: (Long) -> ClipGrade?, uriOf: (Long) -> Uri?, fps: Double, short: Int): List<Chunk> {
+    fun chunks(plan: LayerPlan, gradeOf: (Long) -> ClipGrade?, uriOf: (Long) -> Uri?, fps: Double, short: Int): List<Chunk> =
+        chunks(plan, gradeOf, uriOf, fps, short, ::gradeKey)
+
+    /**
+     * [chunks] with the grades' keys made by [keyOf] (the tests count them). Each grade is keyed once per call: the key is
+     * the whole grade as JSON (a stabilization's or tracked window's path is five numbers a frame) and was made again for
+     * every chunk the clip is in and for each of its longer files, on the main thread, at every edit. A grade is never
+     * changed in place (an edit puts a new one), so the same object gives the same text all through the call; nothing is
+     * kept between calls, so a new LUT under the same name is read at the next one as before.
+     */
+    internal fun chunks(plan: LayerPlan, gradeOf: (Long) -> ClipGrade?, uriOf: (Long) -> Uri?, fps: Double, short: Int, keyOf: (ClipGrade) -> String): List<Chunk> {
+        val keys = java.util.IdentityHashMap<ClipGrade, String>()
+        val gradeKeyOf: (ClipGrade) -> String = { g -> keys.getOrPut(g) { keyOf(g) } }
         // each clip's file looked up once: the chunks and their longer files are keyed by the same proxy (one finishing
         // in between must not give one key the old and the next the new)
         val seqShort = minOf(plan.width, plan.height)
@@ -289,7 +301,7 @@ object RenderCache {
                         sb.append(",C").append(videoKey(c))
                         if (c.hasMotion(plan.width, plan.height) || c.hasOpacity || kotlin.math.abs(c.speed - 1.0) > 1e-3 || c.reverse) heavy = true
                         gradeOf(c.id)?.let { g ->
-                            sb.append(gradeKey(g))
+                            sb.append(gradeKeyOf(g))
                             if (!g.isNeutral || g.layer != null) heavy = true
                         }
                     }
@@ -297,7 +309,7 @@ object RenderCache {
                 }
             }
             val longer = plan.layers.flatMap { l -> l.segs.filter { it.end > a + 1e-6 && it.start < b - 1e-6 } }.singleOrNull()
-                ?.let { longerFiles(it, a, b, plan, gradeOf, uriOf, srcOf, fps, short) }.orEmpty()
+                ?.let { longerFiles(it, a, b, plan, gradeOf, gradeKeyOf, uriOf, srcOf, fps, short) }.orEmpty()
             out += Chunk(a, b, sha1(sb.toString()), heavy, longer, sources)
         }
         return out
@@ -308,7 +320,7 @@ object RenderCache {
      * edges, but the part outside it looks the same as before. The keys [chunks] gave the clip without that transition (at
      * the start, at the end or both), each with where the part starts in that file.
      */
-    private fun longerFiles(sg: Seg, a: Double, b: Double, plan: LayerPlan, gradeOf: (Long) -> ClipGrade?, uriOf: (Long) -> Uri?, srcOf: (Uri) -> Uri, fps: Double, short: Int): List<Pair<String, Double>> {
+    private fun longerFiles(sg: Seg, a: Double, b: Double, plan: LayerPlan, gradeOf: (Long) -> ClipGrade?, gradeKeyOf: (ClipGrade) -> String, uriOf: (Long) -> Uri?, srcOf: (Uri) -> Uri, fps: Double, short: Int): List<Pair<String, Double>> {
         val c = sg.clip ?: return emptyList()
         val s = sg.src as? SegSrc.Media ?: return emptyList()
         if (kotlin.math.abs(s.speed - 1.0) > 1e-3 || c.reverse || c.hold != null || sg.fx != null) return emptyList()
@@ -319,7 +331,7 @@ object RenderCache {
             sb.append("v").append(VERSION).append(if (androidx.media3.effect.KlippPrecision.sdrYuv) "y" else "").append('|').append(plan.width).append('x').append(plan.height).append('@').append(fps).append('/').append(short)
                 .append('|').append(r(from)).append('-').append(r(to)).append("|L0[").append(r(c.start)).append(',').append(r(c.end)).append(',')
                 .append("M").append(uriOf(s.item)).append(proxyKey(uriOf(s.item), srcOf)).append(refKey(uriOf(s.item))).append(',').append(r(c.sourceIn)).append(',').append(s.speed).append(",C").append(videoKey(c))
-            gradeOf(c.id)?.let { g -> sb.append(gradeKey(g)) }
+            gradeOf(c.id)?.let { g -> sb.append(gradeKeyOf(g)) }
             sb.append(']')
             return sha1(sb.toString())
         }
