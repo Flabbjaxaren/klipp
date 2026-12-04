@@ -648,28 +648,52 @@ object AutoCaptions {
         val q = controller.snapshot.sequence ?: run { message = Str.t(R.string.transcribe_no_sequence); return }
         val clips = q.audio.getOrNull(track)?.clips.orEmpty().filter { it.duration > 0.2 && it.item > 0 }.sortedBy { it.start }
         if (clips.isEmpty()) { message = Str.t(R.string.transcribe_no_audio, track + 1); return }
-        message = null
         // (the project load the clips are of: the captions and transcripts are stored only in it)
         val epoch = controller.projectEpoch
-        // held while reading which files already have a transcript (so a second tap doesn't start a second job)
-        running = true
-        scope.launch {
-            val known = try {
-                clips.map { it.item }.distinct().associateWith { controller.mediaWords(it) }
-            } finally { running = false }
+        captions(context, clips, object : CaptionProject {
+            override fun sameLoad() = controller.projectEpoch == epoch
+            override suspend fun words(item: Long) = controller.mediaWords(item)
+            override suspend fun import(srt: File) = controller.importCaptionFile(srt, Str.t(R.string.transcribe_track_name), epoch)
+            override suspend fun transcribe(run: Run, items: List<Long>, then: suspend () -> String): String {
+                if (!Whisper.available) return Str.t(R.string.transcribe_unavailable)
+                val sources = sourcesOf(controller, items)
+                return run.speech(context, model, language, words = true) { recognize ->
+                    transcribeWords(context, controller, model, language, sources, epoch, recognize)
+                    then()
+                }
+            }
+        })
+    }
+
+    /** What a captions run asks of the project its clips are in (a seam: the tests give their own). */
+    internal interface CaptionProject {
+        /** Still the project load the clips are of (another project opened: nothing read or made is kept). */
+        fun sameLoad(): Boolean
+        /** A media item's stored word transcript (empty: none yet). */
+        suspend fun words(item: Long): List<SpeechLine>
+        /** The captions file imported as the auto captions track; false = not kept (another project load). */
+        suspend fun import(srt: File): Boolean
+        /** Transcribes [items] (stored in the project), then [then] (the captions) – inside the caller's job; its message. */
+        suspend fun transcribe(run: Run, items: List<Long>, then: suspend () -> String): String
+    }
+
+    /**
+     * The captions run for [clips]: ONE job, registered as [job] (Cancel and leaving the project reach it) and [running]
+     * from the tap to its very end – the lookup of the transcripts already there, any recognition of the missing ones,
+     * the captions file and its import. (The lookup ran as a job of its own nobody could cancel, and with every transcript
+     * already there the captions were imported after Cancel; [running] went false before the import, so a second tap
+     * started a second run.)
+     */
+    internal fun captions(context: Context, clips: List<ClipSnap>, project: CaptionProject) {
+        if (running) return
+        message = null
+        launchRun {
+            val known = clips.map { it.item }.distinct().associateWith { project.words(it) }
             // (another project was opened while they were read: what was read is that project's)
-            if (controller.projectEpoch != epoch) { message = Str.t(R.string.analysis_not_kept); return@launch }
+            if (!project.sameLoad()) throw NotKept()
             val missing = known.filterValues { it.isEmpty() }.keys.toList()
-            if (missing.isEmpty()) {
-                message = runCatching { captionsFrom(context, controller, clips, known, Run(), epoch) }
-                    .getOrElse { e -> Str.t(R.string.transcribe_failed, e.message ?: e.javaClass.simpleName) }
-                return@launch
-            }
-            val sources = sourcesOf(controller, missing)
-            launchJob(context, model, language, words = true) { recognize ->
-                transcribeWords(context, controller, model, language, sources, epoch, recognize)
-                captionsFrom(context, controller, clips, known + missing.associateWith { controller.mediaWords(it) }, this, epoch)
-            }
+            if (missing.isEmpty()) captionsFrom(context, clips, known, this, project::import)
+            else project.transcribe(this, missing) { captionsFrom(context, clips, known + missing.associateWith { project.words(it) }, this, project::import) }
         }
     }
 
@@ -687,13 +711,15 @@ object AutoCaptions {
     private class NotKept : Exception()
 
     /** The clips' words on the timeline, grouped into lines, imported as the auto captions track (replacing the last one). */
-    private suspend fun captionsFrom(context: Context, controller: ProjectController, clips: List<ClipSnap>, words: Map<Long, List<SpeechLine>>, run: Run, epoch: Long): String {
+    private suspend fun captionsFrom(context: Context, clips: List<ClipSnap>, words: Map<Long, List<SpeechLine>>, run: Run, import: suspend (File) -> Boolean): String {
         val onTimeline = clips.flatMap { c -> SpeechText.onTimeline(words[c.item].orEmpty(), c.start, c.sourceIn, c.duration, c.speed, c.reverse) }
         val lines = SpeechText.tidy(SpeechText.group(SpeechText.clean(onTimeline)))
         if (lines.isEmpty()) return Str.t(R.string.transcribe_no_speech)
         val f = File(File(context.cacheDir, "captions").apply { mkdirs() }, "auto_${System.currentTimeMillis()}.srt")
         withContext(Dispatchers.IO) { f.writeText(SpeechText.srt(lines)) }
-        if (!controller.importCaptionFile(f, Str.t(R.string.transcribe_track_name), epoch)) return Str.t(R.string.analysis_not_kept)
+        // (called off meanwhile: no captions track)
+        currentCoroutineContext().ensureActive()
+        if (!import(f)) throw NotKept()
         return Str.p(R.plurals.transcribe_done, lines.size, lines.size, run.seconds())
     }
 
@@ -784,7 +810,7 @@ object AutoCaptions {
     }
 
     /** The job's start time (for "… in 12 s"). */
-    private class Run(val t0: Long = System.nanoTime()) { fun seconds() = (System.nanoTime() - t0) / 1e9 }
+    internal class Run(val t0: Long = System.nanoTime()) { fun seconds() = (System.nanoTime() - t0) / 1e9 }
 
     /**
      * One speech job: the model is loaded (on the CPU) and freed afterwards. [work] gets a recognizer (pcm, max segment
@@ -794,38 +820,19 @@ object AutoCaptions {
         if (!Whisper.available) { message = Str.t(R.string.transcribe_unavailable); item = null; return }
         message = null
         progress = 0f
+        launchRun { speech(context, model, language, words, work) }
+    }
+
+    /**
+     * The one job of a transcript or captions run: [running] and [job] from here until its finally; [work] returns the
+     * message to show (a call-off, a result not kept or an error give theirs).
+     */
+    private fun launchRun(work: suspend Run.() -> String) {
         running = true
         job = scope.launch {
             val run = Run()
             try {
-                if (!SpeechModels.ready(context, model)) error("the model is not downloaded")
-                phase = Str.t(R.string.transcribe_starting)
-                val path = SpeechModels.file(context, model).absolutePath
-                val lang = SpeechChoice.whisperLanguage(model, language)
-                val vad = withContext(Dispatchers.IO) { SpeechModels.vad(context) }
-                // DTW word times only for word transcripts (captions don't need them, and DTW turns flash attention off)
-                val dtw = model.dtw.takeIf { words }
-                se.gendut.klipp.CrashReport.note("speech: start ${model.name}, language=$lang, vad=${vad != null}, dtw=${dtw != null}")
-                val threads = (Runtime.getRuntime().availableProcessors() / 2 + 1).coerceIn(2, 6)
-                // (the model is freed also when the job is called off while it loads – see NativeHandle)
-                NativeHandle.use(
-                    init = { Whisper.nativeInit(path, dtw?.heads) },
-                    free = { h ->
-                        // first remove it from [handle] (under the lock) – then no abort can reach the memory being freed
-                        synchronized(handleLock) { if (handle == h) handle = 0L }
-                        Whisper.nativeFree(h)
-                    },
-                ) { h ->
-                    if (h == 0L) error("the model could not be loaded")
-                    synchronized(handleLock) { handle = h }
-                    message = run.work { pcm, maxLen, onPct ->
-                        val out = withContext(Dispatchers.Default) {
-                            Whisper.nativeTranscribe(h, pcm, lang, threads, maxLen, null, vad, dtw?.startMs ?: 0, dtw?.endMs ?: 0, dtw?.startCharMs ?: 0, dtw?.endCharMs ?: 0,
-                                dtw != null && Whisper.rawDtw) { pct -> scope.launch { onPct(pct) } }
-                        }
-                        out?.toString(Charsets.UTF_8) ?: run { currentCoroutineContext().ensureActive(); error("speech recognition failed") }
-                    }
-                }
+                message = run.work()
             } catch (e: CancellationException) {
                 message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.transcribe_canceled)
                 throw e
@@ -839,6 +846,40 @@ object AutoCaptions {
                 phase = ""
                 running = false
                 item = null
+            }
+        }
+    }
+
+    /** The model loaded (on the CPU) for [work] and freed afterwards – inside the calling job. */
+    private suspend fun Run.speech(context: Context, model: SpeechModel, language: String, words: Boolean,
+                                   work: suspend Run.(recognize: suspend (FloatArray, Int, (Int) -> Unit) -> String) -> String): String {
+        if (!SpeechModels.ready(context, model)) error("the model is not downloaded")
+        progress = 0f
+        phase = Str.t(R.string.transcribe_starting)
+        val path = SpeechModels.file(context, model).absolutePath
+        val lang = SpeechChoice.whisperLanguage(model, language)
+        val vad = withContext(Dispatchers.IO) { SpeechModels.vad(context) }
+        // DTW word times only for word transcripts (captions don't need them, and DTW turns flash attention off)
+        val dtw = model.dtw.takeIf { words }
+        se.gendut.klipp.CrashReport.note("speech: start ${model.name}, language=$lang, vad=${vad != null}, dtw=${dtw != null}")
+        val threads = (Runtime.getRuntime().availableProcessors() / 2 + 1).coerceIn(2, 6)
+        // (the model is freed also when the job is called off while it loads – see NativeHandle)
+        return NativeHandle.use(
+            init = { Whisper.nativeInit(path, dtw?.heads) },
+            free = { h ->
+                // first remove it from [handle] (under the lock) – then no abort can reach the memory being freed
+                synchronized(handleLock) { if (handle == h) handle = 0L }
+                Whisper.nativeFree(h)
+            },
+        ) { h ->
+            if (h == 0L) error("the model could not be loaded")
+            synchronized(handleLock) { handle = h }
+            work { pcm, maxLen, onPct ->
+                val out = withContext(Dispatchers.Default) {
+                    Whisper.nativeTranscribe(h, pcm, lang, threads, maxLen, null, vad, dtw?.startMs ?: 0, dtw?.endMs ?: 0, dtw?.startCharMs ?: 0, dtw?.endCharMs ?: 0,
+                        dtw != null && Whisper.rawDtw) { pct -> scope.launch { onPct(pct) } }
+                }
+                out?.toString(Charsets.UTF_8) ?: run { currentCoroutineContext().ensureActive(); error("speech recognition failed") }
             }
         }
     }
