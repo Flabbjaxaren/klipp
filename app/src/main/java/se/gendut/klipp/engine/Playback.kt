@@ -853,6 +853,13 @@ class ProgramPlayback(private val context: Context) {
         private set
     /** Frames handed to the screen are passed on only while one could be the receipt. */
     @Volatile private var handoffListening = false
+    /** The request current when a frame is reported (taken on the player's thread, before the main thread's queue). */
+    @Volatile private var handoffRequest = 0
+    /**
+     * The composition (and player) the frames come from: a new one with every setComposition and every new player – a
+     * frame reported under an older one is never a receipt for a pick started for the new one.
+     */
+    @Volatile private var compositionGen = 0
     private var handoffSince = 0L
     /** The scrub's own seek is under way (its plain seek doesn't call it off). */
     private var scrubSeeking = false
@@ -863,6 +870,7 @@ class ProgramPlayback(private val context: Context) {
         val v = handoff.view
         if (v.phase == ScrubHandoff.Phase.CONFIRMED && handoffView.phase != ScrubHandoff.Phase.CONFIRMED) noteHandoff()
         handoffView = v
+        handoffRequest = v.request
         handoffListening = handoff.listening
         main.removeCallbacks(handoffTick)
         handoff.deadline()?.let { main.postAtTime(handoffTick, it) }
@@ -878,7 +886,7 @@ class ProgramPlayback(private val context: Context) {
     fun scrubSeek(sec: Double): Int {
         val paused = !player.playWhenReady && cutFps > 0.0
         handoffSince = nowMs()
-        val id = handoff.begin(slotUsOf(sec), Math.round(1e6 / cutFps.coerceAtLeast(1.0)), paused, handoffSince, pickWorstMs)
+        val id = handoff.begin(slotUsOf(sec), Math.round(1e6 / cutFps.coerceAtLeast(1.0)), paused, handoffSince, pickWorstMs, compositionGen)
         if (!hasContent) handoff.cancel()
         else {
             scrubSeeking = true
@@ -902,8 +910,17 @@ class ProgramPlayback(private val context: Context) {
         override fun onVideoFrameAboutToBeRendered(presentationTimeUs: Long, releaseTimeNs: Long, format: androidx.media3.common.Format, mediaFormat: android.media.MediaFormat?) {
             MainFrames.released.onVideoFrameAboutToBeRendered(presentationTimeUs, releaseTimeNs, format, mediaFormat)
             if (!handoffListening) return
+            // (who it is for is taken now – the frame waits in the main thread's queue, and a new seek or composition can
+            // come meanwhile: then it is not that one's receipt)
+            val request = handoffRequest
+            val composition = compositionGen
+            val reported = System.nanoTime()
             val t = presentationTimeUs + MainFrames.originUs
-            main.post { if (handoff.released(t)) publishHandoff() }
+            main.post {
+                val ok = handoff.released(request, composition, t, releaseTimeNs, reported)
+                if (CutTrace.on) CutTrace.log("handoff", "frame t=$t release=${releaseTimeNs - reported} ns ahead req=$request comp=$composition → ${if (ok) "receipt" else "not this request's frame"} (${handoff.phase})")
+                if (ok) publishHandoff()
+            }
         }
     }
     private var renderedFirstFrame = false
@@ -999,7 +1016,6 @@ class ProgramPlayback(private val context: Context) {
         }
 
         override fun onRenderedFirstFrame() {
-            if (handoff.renderedFirst()) publishHandoff()
             timeoutRetried = false
             renderedFirstFrame = true
             frameShown = true
@@ -1271,6 +1287,7 @@ class ProgramPlayback(private val context: Context) {
             androidx.media3.transformer.KlippAudio.playbackMixSampleRate =
                 if (java.io.File(context.getExternalFilesDir(null), "diag/mixfirst").exists()) androidx.media3.common.Format.NO_VALUE
                 else s.sequence?.sampleRate?.takeIf { it > 0 } ?: 48_000
+            compositionGen++
             player.setComposition(built.composition, CutSeek.ms(inside(positionSec), cuts, cutFps, wasPlaying))
             // scrubbing mode only applies to the players that existed when it was turned on – the new ones (new build) get it too
             if (player.isScrubbingModeEnabled) { player.isScrubbingModeEnabled = false; player.isScrubbingModeEnabled = true }
@@ -1427,7 +1444,7 @@ class ProgramPlayback(private val context: Context) {
     private fun pausedSeek(sec: Double) {
         pauseGen++
         // the scrub's request waits for this pick's frame (the same place chosen again – a rebuild – carries it on)
-        handoff.pickStarted(pauseGen, slotUsOf(sec), nowMs()); publishHandoff()
+        handoff.pickStarted(pauseGen, slotUsOf(sec), nowMs(), compositionGen); publishHandoff()
         // Media3's scrubbing mode (on while the playhead is dragged) runs a seek only once the one before showed a frame
         // – a pick shows none until it has the slot's frame, so its next seek waited for ever (measured on the vivo).
         // Off for the pick; the next drag turns it on again (RealMode)
@@ -1471,7 +1488,11 @@ class ProgramPlayback(private val context: Context) {
         CutTrace.log("pick", "result ${r.javaClass.simpleName} gen=${r.gen} (now $pauseGen) pos=${player.currentPosition} state=${player.playbackState}")
         if (r.gen != pauseGen || pausedSec == null) return
         when (r) {
-            is PausedPick.Result.Found -> { main.removeCallbacks(pickTimeout); picking = false; handoff.pickFound(r.gen, nowMs()); publishHandoff() }
+            is PausedPick.Result.Found -> {
+                main.removeCallbacks(pickTimeout); picking = false
+                // (the frame found, by the time it goes out with: only it on the screen is the scrub's receipt)
+                handoff.pickFound(r.gen, r.outUs + playOriginUs, nowMs()); publishHandoff()
+            }
             is PausedPick.Result.Exact -> {
                 // the slot holds an earlier frame: just before it (the first frame from there is it)
                 var ms = Math.floorDiv(r.frameUs + playOriginUs, 1000L) - 1

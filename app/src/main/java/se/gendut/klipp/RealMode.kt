@@ -549,7 +549,9 @@ fun PlaybackSync(
                         se.gendut.klipp.engine.ScrubHandoff.Policy.Action.DROP_STILL -> {
                             // (the player's own picture in sight: it is this place's – the titles with it)
                             if (!state.previewCovers) state.pictureAt = ph
-                            kotlinx.coroutines.delay(se.gendut.klipp.engine.ScrubHandoff.MARGIN_MS)
+                            // not before the frame's own release time and a margin (see ScrubHandoff.dropAt)
+                            val waitMs = (v.dropAtNs - System.nanoTime()) / 1_000_000
+                            if (waitMs > 0) kotlinx.coroutines.delay(waitMs)
                             state.scrubbing = false
                             state.pictureAt = null
                             return@launch

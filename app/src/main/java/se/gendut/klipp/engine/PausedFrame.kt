@@ -20,8 +20,11 @@ package se.gendut.klipp.engine
  */
 class PausedPick(private val post: (Result) -> Unit) {
     sealed class Result(val gen: Int) {
-        /** The slot's frame is shown (its own time [frameUs], composition µs). */
-        class Found(gen: Int, val frameUs: Long) : Result(gen)
+        /**
+         * The slot's frame is shown: its own time [frameUs], and the time it goes out with ([outUs], the rule's presented
+         * time – or its own when the rule has none): what the player then hands to the screen (composition µs).
+         */
+        class Found(gen: Int, val frameUs: Long, val outUs: Long = frameUs) : Result(gen)
         /** The slot holds the frame at [frameUs]: seek again and show exactly it. */
         class Exact(gen: Int, val frameUs: Long) : Result(gen)
         /** The scan began too late to know: seek further back. */
@@ -105,14 +108,14 @@ class PausedPick(private val post: (Result) -> Unit) {
                     seen++
                     if (r.exactUs != Long.MIN_VALUE) {
                         when {
-                            kotlin.math.abs(tUs - r.exactUs) <= MATCH_US -> { state = State.DONE; out = Result.Found(r.gen, tUs); SHOW }
+                            kotlin.math.abs(tUs - r.exactUs) <= MATCH_US -> { state = State.DONE; out = Result.Found(r.gen, tUs, presentedUs ?: tUs); SHOW }
                             tUs > r.exactUs + MATCH_US -> { state = State.DROP; out = Result.Earlier(r.gen); HOLD }
                             else -> DROP
                         }
                     } else if (presentedUs == null) DROP
                     else if (presentedUs < r.slotUs - SLOT_US) { keptUs = tUs; keptIsFirst = seen == 1; DROP }
                     else if (presentedUs <= r.slotUs + r.ownUs) {
-                        if (seen > 1 || r.atSegmentStart) { state = State.DONE; out = Result.Found(r.gen, tUs); SHOW }
+                        if (seen > 1 || r.atSegmentStart) { state = State.DONE; out = Result.Found(r.gen, tUs, presentedUs); SHOW }
                         else { state = State.DROP; out = Result.Earlier(r.gen); HOLD }
                     } else {
                         state = State.DROP
