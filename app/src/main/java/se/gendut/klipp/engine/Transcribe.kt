@@ -44,14 +44,26 @@ object Whisper {
     @JvmStatic external fun nativeInit(modelPath: String, dtwHeads: String?): Long
     @JvmStatic external fun nativeFree(handle: Long)
     @JvmStatic external fun nativeAbort(handle: Long)
-    @JvmStatic external fun nativeTranscribe(handle: Long, pcm: FloatArray, language: String, threads: Int, maxLen: Int, prompt: String?, vadModel: String?, dtwStartMs: Int, dtwEndMs: Int, listener: Listener?): ByteArray?
+    @JvmStatic external fun nativeTranscribe(
+        handle: Long, pcm: FloatArray, language: String, threads: Int, maxLen: Int, prompt: String?, vadModel: String?,
+        dtwStartMs: Int, dtwEndMs: Int, dtwStartCharMs: Int, dtwEndCharMs: Int, dtwRaw: Boolean, listener: Listener?,
+    ): ByteArray?
+
+    /**
+     * Measuring a model's word-edge offsets (the developer bridge's speech_raw): word transcripts come out with each
+     * word's raw DTW times and token lengths instead of its edges (see words_by_dtw in whisper_jni.cpp) – never a
+     * transcript to use. Off unless turned on for a measurement; not kept between runs of the app.
+     */
+    @Volatile @JvmStatic var rawDtw = false
 }
 
 /**
  * Word times by DTW for a model: its alignment heads ("base", "small", "medium") and how far a word starts before
- * the DTW time of its first token / ends after that of its last (ms) – see words_by_dtw in whisper_jni.cpp.
+ * the DTW time of its first token / ends after that of its last: [startMs] and [endMs], and [startCharMs] and
+ * [endCharMs] more for each character of that token (a token's DTW time lies inside its own sound: further from its
+ * start the longer it is) – see words_by_dtw in whisper_jni.cpp.
  */
-data class SpeechDtw(val heads: String, val startMs: Int, val endMs: Int)
+data class SpeechDtw(val heads: String, val startMs: Int, val endMs: Int, val startCharMs: Int = 0, val endCharMs: Int = 0)
 
 /**
  * The speech models: KBLab's KB-Whisper (National Library of Sweden, trained on Swedish – clearly best for Swedish) and
@@ -62,20 +74,23 @@ data class SpeechDtw(val heads: String, val startMs: Int, val endMs: Int)
  * Licenses: KB-Whisper Apache-2.0, Whisper (OpenAI, ggml conversion) MIT – THIRD_PARTY.md.
  * [dtw]: word times for transcripts by DTW, with each model's offsets measured on speech with known word edges and
  * checked on separate recordings: KB-Whisper on Swedish (word edges a median ~40 ms off instead of ~180 ms); the
- * English-only models on English in several voices (a median ~60 ms off – whisper's own times were 150–700 ms off in
- * the median and put the last word before a pause a second or more late, so a text edit cut beside the word); the
- * multilingual ones on English, German and Spanish, the mean of the three (a word's start offset follows how its
- * language is split into tokens: about 300 ms in English, 200 ms in German and Spanish).
+ * English-only models on English in several voices (whisper's own times were 150–700 ms off in the median and put the
+ * last word before a pause a second or more late, so a text edit cut beside the word); the multilingual ones on
+ * English, German and Spanish together. An offset has a part per character of the token at the word's edge: with one
+ * offset whatever the token, a word's start came out about 300 ms before its first token's time in English (mostly one
+ * token a word) and 200 ms in German and Spanish (words split into shorter tokens) – the mean of the three left each
+ * 50–100 ms off; by the token's length the three share one line, and a word's start is a median 20–55 ms off in all of
+ * them (was 55–110).
  */
 enum class SpeechModel(val title: String, val url: String, val sha256: String, val bytes: Long, val language: String, val tier: Int, val dtw: SpeechDtw? = null) {
-    SV_FAST("KB-Whisper base", "https://huggingface.co/KBLab/kb-whisper-base/resolve/1499d2d2f0c7ed545bd6f2eec85287cf8d8c8b38/ggml-model-q5_0.bin", "aead29b356bca8840e72a8dc2286e2d69e6702639751a1e60cb3c8eacefec546", 55_295_450, "sv", 0, SpeechDtw("base", 250, 115)),
-    SV_BEST("KB-Whisper small", "https://huggingface.co/KBLab/kb-whisper-small/resolve/3564d61a42fc210ceaa55a22a96dd64478959c78/ggml-model-q5_0.bin", "6768836a51abc902e420c613153e6d418c90ea2774e913274d02ab23170225b7", 175_209_680, "sv", 1, SpeechDtw("small", 255, 105)),
-    SV_LARGE("KB-Whisper medium", "https://huggingface.co/KBLab/kb-whisper-medium/resolve/0abe10b9d7f75d0902656e5c06c5c4d549604dc5/ggml-model-q5_0.bin", "7f8762e0ade9e0073674c0d5acae942a0b1ea98add9baa008ee89c94eaba43d0", 539_212_484, "sv", 2, SpeechDtw("medium", 355, -55)),
-    MULTI_BASE("Whisper base", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin", "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", 59_707_625, "", 0, SpeechDtw("base", 250, 105)),
-    MULTI("Whisper small", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin", "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", 190_085_487, "", 1, SpeechDtw("small", 225, 150)),
-    MULTI_TURBO("Whisper large-v3-turbo", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin", "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2", 574_041_195, "", 2, SpeechDtw("large-v3-turbo", 240, 130)),
-    EN_BASE("Whisper base.en", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en-q5_1.bin", "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f", 59_721_011, "en", 0, SpeechDtw("base.en", 175, 240)),
-    EN_SMALL("Whisper small.en", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.en-q5_1.bin", "bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30", 190_098_681, "en", 1, SpeechDtw("small.en", 340, 100));
+    SV_FAST("KB-Whisper base", "https://huggingface.co/KBLab/kb-whisper-base/resolve/1499d2d2f0c7ed545bd6f2eec85287cf8d8c8b38/ggml-model-q5_0.bin", "aead29b356bca8840e72a8dc2286e2d69e6702639751a1e60cb3c8eacefec546", 55_295_450, "sv", 0, SpeechDtw("base", 105, -10, 53, 41)),
+    SV_BEST("KB-Whisper small", "https://huggingface.co/KBLab/kb-whisper-small/resolve/3564d61a42fc210ceaa55a22a96dd64478959c78/ggml-model-q5_0.bin", "6768836a51abc902e420c613153e6d418c90ea2774e913274d02ab23170225b7", 175_209_680, "sv", 1, SpeechDtw("small", 165, 5, 31, 40)),
+    SV_LARGE("KB-Whisper medium", "https://huggingface.co/KBLab/kb-whisper-medium/resolve/0abe10b9d7f75d0902656e5c06c5c4d549604dc5/ggml-model-q5_0.bin", "7f8762e0ade9e0073674c0d5acae942a0b1ea98add9baa008ee89c94eaba43d0", 539_212_484, "sv", 2, SpeechDtw("medium", 175, -55, 70, 0)),
+    MULTI_BASE("Whisper base", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin", "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", 59_707_625, "", 0, SpeechDtw("base", 70, 105, 51, 0)),
+    MULTI("Whisper small", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin", "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", 190_085_487, "", 1, SpeechDtw("small", 105, 40, 33, 25)),
+    MULTI_TURBO("Whisper large-v3-turbo", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin", "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2", 574_041_195, "", 2, SpeechDtw("large-v3-turbo", 105, 50, 36, 20)),
+    EN_BASE("Whisper base.en", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en-q5_1.bin", "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f", 59_721_011, "en", 0, SpeechDtw("base.en", 60, 150, 26, 22)),
+    EN_SMALL("Whisper small.en", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.en-q5_1.bin", "bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30", 190_098_681, "en", 1, SpeechDtw("small.en", 130, 30, 41, 15));
 
     /** "KB-Whisper small · 175 MB". */
     val detail: String get() = "$title · ${bytes / 1_000_000} MB"
@@ -772,7 +787,8 @@ object AutoCaptions {
                 try {
                     message = run.work { pcm, maxLen, onPct ->
                         val out = withContext(Dispatchers.Default) {
-                            Whisper.nativeTranscribe(h, pcm, lang, threads, maxLen, null, vad, dtw?.startMs ?: 0, dtw?.endMs ?: 0) { pct -> scope.launch { onPct(pct) } }
+                            Whisper.nativeTranscribe(h, pcm, lang, threads, maxLen, null, vad, dtw?.startMs ?: 0, dtw?.endMs ?: 0, dtw?.startCharMs ?: 0, dtw?.endCharMs ?: 0,
+                                dtw != null && Whisper.rawDtw) { pct -> scope.launch { onPct(pct) } }
                         }
                         out?.toString(Charsets.UTF_8) ?: run { currentCoroutineContext().ensureActive(); error("speech recognition failed") }
                     }

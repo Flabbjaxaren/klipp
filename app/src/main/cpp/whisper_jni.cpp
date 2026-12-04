@@ -80,33 +80,52 @@ bool has_word(const char *s) {
     return false;
 }
 
+// How long a token's text is: its letters and digits (UTF-8 characters; spaces and ASCII punctuation not counted), at
+// most 9 – the measure a word's edge offsets follow (see words_by_dtw).
+int token_chars(const char *s) {
+    int n = 0;
+    for (const unsigned char *c = (const unsigned char *) s; *c; ++c) {
+        if (*c < 0x80) { if (isalnum(*c)) ++n; }
+        else if ((*c & 0xC0) != 0x80) ++n;   // the first byte of a longer character
+    }
+    return n < 1 ? 1 : (n > 9 ? 9 : n);
+}
+
 /*
  * Word times by DTW (one word per segment: max_len 1 with word splitting). whisper's own token times put word edges
  * a median ~0.2 s off; the DTW alignment of the cross-attention is far tighter. whisper.cpp gives each token the
- * time the alignment LEAVES it (the first jump goes to the first token), so a word starts [startMs] before the DTW
- * time of its first token and ends [endMs] after that of its last – offsets measured per model against speech with
- * known word edges (KB-Whisper on Swedish: median error ~40 ms instead of ~180 ms; the other models on English: ~60 ms
- * instead of 150–700 ms, where whisper's own times put the word before a pause a second or more off). Neighbours that
- * overlap meet halfway.
+ * time the alignment LEAVES it (the first jump goes to the first token), a time inside the token's own sound: the
+ * longer the token, the further from its start. So a word starts [startMs] + [startCharMs] for each character of its
+ * first token before that token's DTW time, and ends [endMs] + [endCharMs] per character of its last token after
+ * that one's – offsets measured per model against speech with known word edges (KB-Whisper on Swedish, the other
+ * models on English, German and Spanish; with one offset whatever the token, a language split into short tokens
+ * needed another than one of whole-word tokens: about 200 ms against 300). Neighbours that overlap meet halfway.
  * Segments without a DTW time keep whisper's times; punctuation keeps the previous word's end.
+ *
+ * [raw] (measuring the offsets, never a transcript to use): each word's times are its first and last token's DTW
+ * times as they are, in whole 10 ms, with that token's length in the last digit (start 1234 = 1.23 s, 4 characters).
  */
-void words_by_dtw(whisper_context *w, std::vector<std::pair<int64_t, int64_t>> &times, int startMs, int endMs) {
+void words_by_dtw(whisper_context *w, std::vector<std::pair<int64_t, int64_t>> &times, int startMs, int endMs, int startCharMs, int endCharMs, bool raw) {
     const whisper_token eot = whisper_token_eot(w);
     std::vector<bool> word(times.size());
     int prev = -1;
     for (int i = 0; i < (int) times.size(); ++i) {
         if (!(word[i] = has_word(whisper_full_get_segment_text(w, i)))) continue;
         int64_t first = -1, last = -1;
+        int firstChars = 1, lastChars = 1;
         for (int k = 0; k < whisper_full_n_tokens(w, i); ++k) {
             if (whisper_full_get_token_id(w, i, k) >= eot) continue;
-            if (!has_word(whisper_full_get_token_text(w, i, k))) continue;
+            const char *text = whisper_full_get_token_text(w, i, k);
+            if (!has_word(text)) continue;
             const int64_t t = whisper_full_get_token_t_dtw(w, i, k);
             if (t < 0) continue;
-            if (first < 0) first = t;
-            last = t;
+            if (first < 0) { first = t; firstChars = token_chars(text); }
+            last = t; lastChars = token_chars(text);
         }
         if (first < 0) { prev = i; continue; }
-        int64_t t0 = std::max<int64_t>(0, first * 10 - startMs), t1 = std::max(t0 + 50, last * 10 + endMs);
+        if (raw) { times[i] = {first * 10 + firstChars, last * 10 + lastChars}; prev = i; continue; }
+        int64_t t0 = std::max<int64_t>(0, first * 10 - (startMs + startCharMs * firstChars));
+        int64_t t1 = std::max(t0 + 50, last * 10 + endMs + endCharMs * lastChars);
         if (prev >= 0 && times[prev].second > t0) {
             const int64_t mid = std::max((times[prev].second + t0) / 2, times[prev].first + 50);
             times[prev].second = mid;
@@ -163,10 +182,11 @@ JNIEXPORT void JNICALL Java_se_gendut_klipp_engine_Whisper_nativeAbort(JNIEnv *,
     if (c) c->abort.store(true);
 }
 
-// [dtwStartMs]/[dtwEndMs] (word transcripts on a DTW context, maxLen 1): see words_by_dtw below.
+// [dtwStartMs]/[dtwEndMs]/[dtwStartCharMs]/[dtwEndCharMs]/[dtwRaw] (word transcripts on a DTW context, maxLen 1): see
+// words_by_dtw above.
 JNIEXPORT jbyteArray JNICALL Java_se_gendut_klipp_engine_Whisper_nativeTranscribe(
         JNIEnv *env, jclass, jlong h, jfloatArray pcm, jstring lang, jint threads, jint maxLen, jstring prompt, jstring vadModel,
-        jint dtwStartMs, jint dtwEndMs, jobject listener) {
+        jint dtwStartMs, jint dtwEndMs, jint dtwStartCharMs, jint dtwEndCharMs, jboolean dtwRaw, jobject listener) {
     auto *c = reinterpret_cast<Ctx *>(h);
     if (!c || !pcm) return nullptr;
     c->abort.store(false);
@@ -244,7 +264,7 @@ JNIEXPORT jbyteArray JNICALL Java_se_gendut_klipp_engine_Whisper_nativeTranscrib
         }
         times[i] = {t0 * 10, t1 * 10};
     }
-    if (c->dtw && maxLen == 1) words_by_dtw(c->w, times, dtwStartMs, dtwEndMs);
+    if (c->dtw && maxLen == 1) words_by_dtw(c->w, times, dtwStartMs, dtwEndMs, dtwStartCharMs, dtwEndCharMs, dtwRaw == JNI_TRUE);
 
     std::string out = "[";
     for (int i = 0; i < segs; ++i) {

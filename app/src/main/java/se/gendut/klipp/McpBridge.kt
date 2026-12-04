@@ -391,6 +391,12 @@ object McpBridge {
             }
         },
         Tool("logs", "The app's recent event trail (the same as in crash reports).") { texts(CrashReport.trail().joinToString("\n")) },
+        Tool("speech_raw", "Measuring a speech model's word-edge offsets: on = word transcripts hold each word's raw DTW times (10 ms) with " +
+                "its first/last token's length in the last digit, not word edges – transcribe test recordings, read them, and turn it off again.",
+            JSONObject().put("on", prop("boolean", "raw DTW times in word transcripts"))) { a ->
+            if (a.has("on")) se.gendut.klipp.engine.Whisper.rawDtw = a.optBoolean("on")
+            texts("raw DTW: ${se.gendut.klipp.engine.Whisper.rawDtw}")
+        },
         Tool("threads", "The app's threads and where each one is (stack traces), for a hang: name = part of the thread's name to show only those.",
             JSONObject().put("name", prop("string", "part of a thread name (optional)"))) { a ->
             val want = a.optString("name")
