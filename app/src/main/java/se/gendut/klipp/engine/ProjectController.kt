@@ -248,8 +248,10 @@ class ProjectController(
 
     /**
      * Finds the project's missing files in a folder the user picked ([tree], and its subfolders): each by its file name –
-     * the name it was imported with, or the name in the project – and links it again, all in one go. Reports how many
-     * were found.
+     * the name it was imported with, or the name in the project – and links it again, all in one go. A file is linked
+     * only if the engine finds it the file the project was made with ([linkFile]): two subfolders may hold a C0001.MP4
+     * each, and the first found was linked as it was, whatever it held – a wrong take, said to be found. A missing file
+     * with files of its name but none of them the same is asked about ([relinkDoubts]). Reports how many were found.
      */
     fun relinkFromFolder(tree: Uri) = scope.launch {
         val missing = snapshot.media.filter { it.offline }
@@ -259,24 +261,60 @@ class ProjectController(
             runCatching { context.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             // the folder's files by name (lower case), subfolders a few levels down, a bounded number of entries
             val files = withContext(kotlinx.coroutines.Dispatchers.IO) { folderFiles(tree) }
-            fun nameOf(u: Uri?): String? = u?.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.lowercase()
+            fun nameOf(u: Uri?): String? = u?.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
             var found = 0
+            val doubts = mutableListOf<RelinkDoubt>()
             editLock.withLock {
                 for (m in missing) {
-                    val doc = listOfNotNull(nameOf(offline[m.id]), m.name.lowercase()).firstNotNullOfOrNull { files[it]?.firstOrNull() }
-                        ?.let { android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, it.id) } ?: continue
-                    val pfd = withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { context.contentResolver.openFileDescriptor(doc, "r") }.getOrNull() } ?: continue
-                    val ok = engine.tryExec("media.relink", JSONObject().put("item", m.id)
-                        .put("path", FdPath.of(pfd.fd, displayName(doc), context.contentResolver.getType(doc))).put("force", true)).isSuccess
-                    if (ok) { fds += pfd; uris[m.id] = doc; offline.remove(m.id); found++ } else runCatching { pfd.close() }
+                    val docs = FolderIndex.candidates(files, listOfNotNull(nameOf(offline[m.id]), m.name), m.fileSize)
+                        .map { it to android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, it.id) }
+                    if (docs.isEmpty()) continue
+                    if (docs.any { (_, doc) -> linkFile(m.id, doc, checked = true) }) found++
+                    else doubts += RelinkDoubt(m.id, m.name, m.fileSize, m.duration, docs)
                 }
                 refresh()
                 saveLocked()
             }
+            relinkDoubts = doubts
             onMessage(Str.t(R.string.projectcontroller_relinked, found, missing.size))
         } finally {
             busy = false
         }
+    }
+
+    /** Missing files the last folder search found only other files of the same name for ([RelinkDoubt]), asked one by one. */
+    var relinkDoubts by mutableStateOf<List<RelinkDoubt>>(emptyList())
+        private set
+
+    /** Links missing file [item] to the file [doc] the user chose among its [relinkDoubts] – as it is, unchecked. */
+    fun relinkAnyway(item: Long, doc: Uri) = scope.launch {
+        relinkDoubts = relinkDoubts.filter { it.item != item }
+        editLock.withLock {
+            if (snapshot.media.none { it.id == item && it.offline }) return@withLock
+            val ok = linkFile(item, doc, checked = false)
+            refresh()
+            saveLocked()
+            if (!ok) onMessage(Str.t(R.string.projectcontroller_relink_failed, displayName(doc)))
+        }
+    }
+
+    /** The missing file [item] stays missing: no more asking about it. */
+    fun dropRelinkDoubt(item: Long) { relinkDoubts = relinkDoubts.filter { it.item != item } }
+
+    /**
+     * Links missing media [item] to the file [doc]. [checked]: only if the engine finds it the file the project was made
+     * with – its content's fingerprint (recorded at import), length, picture size and rate; not its name or extension,
+     * which the app matched and the engine can't see (it reads the file by its descriptor). Unchecked: as it is (the
+     * user chose it). Each file is linked alone (the engine would carry a folder change found for one over to the
+     * others, which means nothing for descriptors). True when linked.
+     */
+    private suspend fun linkFile(item: Long, doc: Uri, checked: Boolean): Boolean {
+        val pfd = withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { context.contentResolver.openFileDescriptor(doc, "r") }.getOrNull() } ?: return false
+        val p = JSONObject().put("item", item).put("path", FdPath.of(pfd.fd, displayName(doc), context.contentResolver.getType(doc)))
+            .put("force", !checked).put("relinkOthers", false).put("match", JSONObject().put("fileName", false).put("extension", false))
+        val ok = engine.tryExec("media.relink", p).isSuccess
+        if (ok) { fds += pfd; uris[item] = doc; offline.remove(item) } else runCatching { pfd.close() }
+        return ok
     }
 
     /**
@@ -2002,6 +2040,7 @@ class ProjectController(
         // (what was copied belongs to the project it was copied in: its clips are of that project's files)
         copied = emptyList()
         state.clipboard = null
+        relinkDoubts = emptyList()
         uris.clear()
         offline.clear()
         crawSources.clear()

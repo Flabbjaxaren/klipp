@@ -334,6 +334,14 @@
     </plurals>
     <string name="medialibrary_allow_videos">Allow videos</string>
     <string name="medialibrary_find_in_folder">Find in folder</string>
+    <string name="medialibrary_relink_doubt_title">Not the same file</string>
+    <plurals name="medialibrary_relink_doubt_text">
+        <item quantity="one">“%2$s” in the folder is another file than the one the project was made with. Link it only if it is the same take – a converted copy, for example.</item>
+        <item quantity="other">The folder has %1$d files named “%2$s”, none of them the one the project was made with. Link one only if it is the same take – a converted copy, for example.</item>
+    </plurals>
+    <string name="medialibrary_relink_doubt_project">In the project: %1$s</string>
+    <string name="medialibrary_relink_doubt_link">Link %1$s</string>
+    <string name="medialibrary_relink_doubt_leave">Leave it missing</string>
     <string name="medialibrary_missing_badge">Missing</string>
     <string name="settings_render_auto">Render automatically (all projects)</string>
     <string name="settings_delete_renders_all">Delete renders (all projects)</string>

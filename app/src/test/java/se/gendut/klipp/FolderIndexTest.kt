@@ -51,6 +51,18 @@ class FolderIndexTest {
         assertEquals(setOf("r1.mp4", "r2.mp4", "a1.mp4"), FolderIndex.build("root", depth = 1, list = t::list).keys)
     }
 
+    @Test fun theCandidatesAreEveryFileOfEitherNameTheFilesOwnSizeFirst() {
+        val idx = mapOf(
+            "c0001.mp4" to listOf(Found("a", "Day 1/C0001.MP4", 100), Found("b", "Day 2/C0001.MP4", 200)),
+            "interview.mp4" to listOf(Found("b", "Day 2/C0001.MP4", 200), Found("i", "interview.mp4", null)),
+        )
+        // the name it was imported with and the name in the project; a file under both names once; the same size first
+        assertEquals(listOf("b", "a", "i"), FolderIndex.candidates(idx, listOf("C0001.MP4", "Interview.mp4"), 200).map { it.id })
+        // the size not known: as found
+        assertEquals(listOf("a", "b"), FolderIndex.candidates(idx, listOf("c0001.mp4", "C0001.mp4"), null).map { it.id })
+        assertEquals(emptyList<Found>(), FolderIndex.candidates(idx, listOf("other.mp4"), 5))
+    }
+
     @Test fun aCalledOffSearchStopsBetweenFolders() {
         val t = Tree(mapOf("root" to listOf(dir("a", "a"), dir("b", "b")), "a" to listOf(file("x", "x.mp4")), "b" to listOf(file("y", "y.mp4"))))
         var folders = 0

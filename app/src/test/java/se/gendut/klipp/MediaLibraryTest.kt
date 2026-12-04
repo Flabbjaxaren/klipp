@@ -60,6 +60,9 @@ class FakeLibrary : MediaLibrary {
         media = media.filter { it.id !in gone }
         this.bins = this.bins.filter { it.id !in bins }
     }
+    override var relinkDoubts by mutableStateOf(listOf<se.gendut.klipp.engine.RelinkDoubt>())
+    override fun relinkAnyway(item: Long, uri: Uri) { log += "relinkAnyway $item $uri"; relinkDoubts = relinkDoubts.filter { it.item != item } }
+    override fun dropRelinkDoubt(item: Long) { log += "drop $item"; relinkDoubts = relinkDoubts.filter { it.item != item } }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -99,6 +102,33 @@ class MediaLibraryTest {
         rule.onNodeWithTag("media:relink", useUnmergedTree = true).assertIsDisplayed()
         // and each missing file's card says so
         assertEquals(2, rule.onAllNodes(androidx.compose.ui.test.hasText("Saknas"), useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    /** A missing file the folder had only other files of the same name for: asked, never linked by itself. */
+    @Test fun aSameNamedOtherFileIsAskedAbout() {
+        val lib = FakeLibrary()
+        lib.media = lib.media.map { if (it.id != 1L) it.copy(offline = true) else it }
+        val a = se.gendut.klipp.engine.FolderIndex.Found("a", "Dag 1/hamn.mp4", 80_000_000)
+        val b = se.gendut.klipp.engine.FolderIndex.Found("b", "Dag 2/hamn.mp4", 120_000_000)
+        val c = se.gendut.klipp.engine.FolderIndex.Found("c", "drönare.mp4", null)
+        lib.relinkDoubts = listOf(
+            se.gendut.klipp.engine.RelinkDoubt(2, "hamn.mp4", 100_000_000, 12.0, listOf(a to Uri.parse("content://t/a"), b to Uri.parse("content://t/b"))),
+            se.gendut.klipp.engine.RelinkDoubt(3, "drönare.mp4", null, 20.0, listOf(c to Uri.parse("content://t/c"))),
+        )
+        show(lib)
+        rule.onNodeWithTag("relinkDoubt", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNode(androidx.compose.ui.test.hasText("Mappen har 2 filer som heter ”hamn.mp4”", substring = true), useUnmergedTree = true).assertIsDisplayed()
+        rule.onNode(androidx.compose.ui.test.hasText("I projektet: 12,0 s · 100 MB"), useUnmergedTree = true).assertIsDisplayed()
+        rule.onNode(androidx.compose.ui.test.hasText("Länka Dag 2/hamn.mp4 · 120 MB"), useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("relinkDoubt", useUnmergedTree = true).captureRoboImage("$dir/73_media_inte_samma_fil.png")
+        // the second of the same name chosen: linked as it is
+        rule.onNodeWithTag("relinkDoubt:1", useUnmergedTree = true).performClick(); idle()
+        assertEquals("relinkAnyway 2 content://t/b", lib.log.last())
+        // then the next file: one of its name – left missing
+        rule.onNode(androidx.compose.ui.test.hasText("”drönare.mp4” i mappen är en annan fil", substring = true), useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("relinkDoubt:leave", useUnmergedTree = true).performClick(); idle()
+        assertEquals("drop 3", lib.log.last())
+        assertEquals(0, rule.onAllNodes(androidx.compose.ui.test.hasTestTag("relinkDoubt"), useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
     @Test fun foldersMoveRenameAndOpen() {

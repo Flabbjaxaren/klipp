@@ -6,7 +6,7 @@ package se.gendut.klipp.engine
  * levels down and stops after [LIMIT] entries, counted one by one (one big folder stops it too), and [alive] is asked
  * between folders (it throws when the search is called off).
  */
-internal object FolderIndex {
+object FolderIndex {
     const val LIMIT = 20_000
     const val DEPTH = 4
 
@@ -43,4 +43,19 @@ internal object FolderIndex {
         }
         return out
     }
+
+    /**
+     * The files that may be a missing file of these [names] (as it was imported, as it is named in the project): every
+     * file of either name, those of the file's own [size] first – the engine's check reads each one's start and end.
+     */
+    fun candidates(index: Map<String, List<Found>>, names: List<String>, size: Long?): List<Found> =
+        names.map { it.lowercase() }.distinct().flatMap { index[it].orEmpty() }.distinctBy { it.id }
+            .sortedBy { if (size != null && it.size == size) 0 else 1 }
 }
+
+/**
+ * A missing file the picked folder had only other files of the same name for – none passed the engine's check that it
+ * is the file the project was made with (its content's fingerprint, length, picture size and rate). Asked: one of
+ * [files] linked anyway (a converted copy of the same take), or the file left missing.
+ */
+data class RelinkDoubt(val item: Long, val name: String, val size: Long?, val duration: Double, val files: List<Pair<FolderIndex.Found, android.net.Uri>>)

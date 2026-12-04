@@ -218,4 +218,5 @@
     <string name="projectcontroller_undo_caption_style">Caption style</string>
     <string name="projectcontroller_undo_delete_caption_tracks">Delete empty caption tracks</string>
     <string name="projectcontroller_relinked">Found %1$d of %2$d missing files</string>
+    <string name="projectcontroller_relink_failed">%1$s could not be opened</string>
 </resources>

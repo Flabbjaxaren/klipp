@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -77,6 +79,12 @@ interface MediaLibrary {
     fun delete(items: List<Long>, bins: List<Long>)
     /** Finds the missing files in a folder (and its subfolders) by name and links them again. */
     fun relinkFromFolder(tree: Uri) {}
+    /** Missing files the folder had only other files of the same name for: asked one by one. */
+    val relinkDoubts: List<se.gendut.klipp.engine.RelinkDoubt> get() = emptyList()
+    /** Links a missing file to the file the user chose among its doubt's – as it is. */
+    fun relinkAnyway(item: Long, uri: Uri) {}
+    /** A doubted missing file stays missing. */
+    fun dropRelinkDoubt(item: Long) {}
     /** The clips at the end of the timeline, in this order. */
     fun appendToTimeline(items: List<Long>) {}
     /** Some missing files came from Klipp's video picker: they need the videos read permission back, not a folder. */
@@ -410,6 +418,35 @@ fun MediaSheet(
             dismissButton = { FlatTextButton({ confirmDelete = false }) { Text(stringResource(R.string.medialibrary_cancel)) } },
         )
     }
+
+    // a missing file the folder had only other files of the same name for: link one anyway, or leave it missing
+    lib.relinkDoubts.firstOrNull()?.takeIf { visible }?.let { d ->
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        fun size(b: Long?) = b?.let { android.text.format.Formatter.formatShortFileSize(ctx, it) }
+        AlertDialog(
+            onDismissRequest = { lib.dropRelinkDoubt(d.item) },
+            containerColor = K.SurfaceHigh,
+            title = { Text(stringResource(R.string.medialibrary_relink_doubt_title), color = K.OnSurface) },
+            text = {
+                androidx.compose.foundation.layout.Column(
+                    Modifier.heightIn(max = 420.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()).testTag("relinkDoubt"),
+                ) {
+                    Text(pluralStringResource(R.plurals.medialibrary_relink_doubt_text, d.files.size, d.files.size, d.name), color = K.OnSurfaceVar)
+                    val facts = listOfNotNull(String.format(java.util.Locale.getDefault(), "%.1f s", d.duration).takeIf { d.duration > 0 }, size(d.size)).joinToString(" · ")
+                    if (facts.isNotEmpty()) Text(stringResource(R.string.medialibrary_relink_doubt_project, facts), color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                    d.files.forEachIndexed { i, (f, uri) ->
+                        FlatTextButton({ haptics.confirm(); lib.relinkAnyway(d.item, uri) }, Modifier.fillMaxWidth().testTag("relinkDoubt:$i")) {
+                            Text(listOfNotNull(stringResource(R.string.medialibrary_relink_doubt_link, f.path), size(f.size)).joinToString(" · "),
+                                color = K.Primary, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                FlatTextButton({ lib.dropRelinkDoubt(d.item) }, Modifier.testTag("relinkDoubt:leave")) { Text(stringResource(R.string.medialibrary_relink_doubt_leave)) }
+            },
+        )
+    }
 }
 
 /** The folder's full path, for the move menu ("B-roll / Drone"). */
@@ -521,6 +558,9 @@ fun controllerLibrary(c: se.gendut.klipp.engine.ProjectController) = object : Me
     override fun renameBin(bin: Long, name: String) { c.renameBin(bin, name) }
     override fun delete(items: List<Long>, bins: List<Long>) { c.deleteMedia(items, bins) }
     override fun relinkFromFolder(tree: Uri) { c.relinkFromFolder(tree) }
+    override val relinkDoubts get() = c.relinkDoubts
+    override fun relinkAnyway(item: Long, uri: Uri) { c.relinkAnyway(item, uri) }
+    override fun dropRelinkDoubt(item: Long) { c.dropRelinkDoubt(item) }
     override val missingFromLibrary get() = c.missingFromLibrary
     override fun reopenFromLibrary() { c.reopenFromLibrary() }
     override fun proRes(item: Long) = c.proResStatus(item)

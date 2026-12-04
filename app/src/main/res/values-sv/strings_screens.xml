@@ -334,6 +334,14 @@
     </plurals>
     <string name="medialibrary_allow_videos">Ge åtkomst till videor</string>
     <string name="medialibrary_find_in_folder">Hitta i mapp</string>
+    <string name="medialibrary_relink_doubt_title">Inte samma fil</string>
+    <plurals name="medialibrary_relink_doubt_text">
+        <item quantity="one">”%2$s” i mappen är en annan fil än den projektet gjordes med. Länka den bara om det är samma tagning – till exempel en konverterad kopia.</item>
+        <item quantity="other">Mappen har %1$d filer som heter ”%2$s”, ingen av dem den projektet gjordes med. Länka en bara om det är samma tagning – till exempel en konverterad kopia.</item>
+    </plurals>
+    <string name="medialibrary_relink_doubt_project">I projektet: %1$s</string>
+    <string name="medialibrary_relink_doubt_link">Länka %1$s</string>
+    <string name="medialibrary_relink_doubt_leave">Låt den saknas</string>
     <string name="medialibrary_missing_badge">Saknas</string>
     <string name="settings_render_auto">Rendera automatiskt (alla projekt)</string>
     <string name="settings_delete_renders_all">Ta bort renderingar (alla projekt)</string>
