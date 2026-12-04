@@ -805,9 +805,9 @@ class ProjectController(
     suspend fun copyToSource(clipId: Long): MediaInfo? {
         val q = snapshot.sequence ?: return null
         val c = (q.video + q.audio).flatMap { it.clips }.firstOrNull { it.id == clipId } ?: return null
-        val frame = 1.0 / snapshot.fps.coerceAtLeast(1.0)
-        val inT = c.sourceIn
-        val outT = (c.sourceIn + c.duration * c.speed - frame).coerceAtLeast(inT)
+        // (Out on the clip's last frame of its own file – see FrameTime.copyMarks)
+        val fps = snapshot.media.firstOrNull { it.id == c.item }?.takeIf { it.hasVideo }?.fps
+        val (inT, outT) = FrameTime.copyMarks(c.sourceIn, c.duration, c.speed, fps, snapshot.fps)
         setMarks(c.item, inT, outT)
         return snapshot.media.firstOrNull { it.id == c.item }
     }

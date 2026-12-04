@@ -30,6 +30,16 @@ object FrameTime {
      */
     fun markTicks(sec: Double, mediaFps: Double?, projectFps: Double): Long = ticks(sec, mediaFps?.takeIf { it.isFinite() && it >= 1.0 } ?: projectFps)
 
+    /**
+     * The source marks that give a timeline clip back in the source monitor ("Open in Source"): In its source in, Out
+     * its last frame – the engine counts Out as including that frame, one of the file's frames ([mediaFps]) long. It was
+     * counted a project frame long, so a 60 fps clip in a 25 fps project came back a project frame short.
+     */
+    fun copyMarks(sourceIn: Double, duration: Double, speed: Double, mediaFps: Double?, projectFps: Double): Pair<Double, Double> {
+        val frame = 1.0 / (mediaFps?.takeIf { it.isFinite() && it >= 1.0 } ?: projectFps.coerceAtLeast(1.0))
+        return sourceIn to (sourceIn + duration * kotlin.math.abs(speed) - frame).coerceAtLeast(sourceIn)
+    }
+
     /** Nearest whole frame to [sec] at [fps], in ticks (exactly the engine's frame boundary). */
     fun ticks(sec: Double, fps: Double): Long {
         val (n, d) = rate(fps)

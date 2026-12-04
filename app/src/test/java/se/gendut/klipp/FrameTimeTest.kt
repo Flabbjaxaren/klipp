@@ -41,4 +41,13 @@ class FrameTimeTest {
         assertEquals(se.gendut.klipp.engine.FrameTime.ticks(0.04, 25.0), se.gendut.klipp.engine.FrameTime.markTicks(0.04, null, 25.0))
     }
 
+    /** F36: Open in Source gives the clip back whole – Out is its last frame of the file's own length. */
+    @Test fun openInSourceGivesTheClipBackWhole() {
+        // a 2 s clip of a 60 fps file in a 25 fps project: the engine's end is Out + 1/60
+        val (inT, outT) = se.gendut.klipp.engine.FrameTime.copyMarks(1.0, 2.0, 1.0, 60.0, 25.0)
+        assertEquals(1.0, inT, 1e-9)
+        assertEquals(3.0, outT + 1.0 / 60, 1e-9)
+        // the project's own rate when the file has none (sound)
+        assertEquals(3.0, se.gendut.klipp.engine.FrameTime.copyMarks(1.0, 2.0, 1.0, null, 25.0).second + 0.04, 1e-9)
+    }
 }
