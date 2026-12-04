@@ -3300,8 +3300,9 @@ class ProjectController(
             val (c, _, _) = find(id) ?: return@launch
             if (c.text != null) return@launch
             val (eff, param) = KfKeys.engine(KfKeys.SCALE)
-            val s0 = c.kf[KfKeys.SCALE]?.firstOrNull()?.v?.firstOrNull() ?: c.scale
-            val (a, b) = if (zoomIn) s0 to s0 * 1.15 else s0 * 1.15 to s0
+            // (the clip's own scale: under an earlier zoom, its smaller end – see ZoomPreset.base)
+            val s0 = ZoomPreset.base(c.kf[KfKeys.SCALE].orEmpty().mapNotNull { it.v.firstOrNull() }, c.scale)
+            val (a, b) = ZoomPreset.keys(s0, zoomIn)
             group(Str.t(if (zoomIn) R.string.properties_preset_zoom_in else R.string.properties_preset_zoom_out)) {
                 // the clip's own scale animation goes; then a keyframe at its start and one on its last frame
                 if (c.kf.containsKey(KfKeys.SCALE)) engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", id).put("effect", eff).put("param", param))

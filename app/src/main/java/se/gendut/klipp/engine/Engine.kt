@@ -645,3 +645,25 @@ object PropWrites {
         return out
     }
 }
+
+/** Zoom in / Zoom out ([ProjectController.applyZoomPreset]): a scale curve from the clip's own scale to 115 % of it. */
+object ZoomPreset {
+    const val FACTOR = 1.15
+
+    /**
+     * The clip's own scale under a scale curve of [keys] (values in time order), or its fixed [static] one. A zoom's
+     * curve (two keys a [FACTOR] apart, either way round) stands on its smaller value; any other curve on its first key.
+     * It took the first key, and Zoom out's first key is the larger one: choosing Zoom out again grew the picture each
+     * time (115 → 132 → 152 %).
+     */
+    fun base(keys: List<Double>, static: Double): Double {
+        if (keys.size == 2) {
+            val (lo, hi) = minOf(keys[0], keys[1]) to maxOf(keys[0], keys[1])
+            if (lo > 0 && kotlin.math.abs(hi / lo - FACTOR) < 1e-6) return lo
+        }
+        return keys.firstOrNull() ?: static
+    }
+
+    /** The curve's two keys (start, end) for [base]. */
+    fun keys(base: Double, zoomIn: Boolean): Pair<Double, Double> = if (zoomIn) base to base * FACTOR else base * FACTOR to base
+}
