@@ -442,6 +442,11 @@ object Proxies {
         revision++
     }
 
+    /** Tests: [uri]'s finished proxy is [file] at [sig] (null: it has none). */
+    internal fun putReadyForTest(uri: Uri, file: File, sig: String?) {
+        if (sig == null) ready.remove(key(uri)) else ready[key(uri)] = Entry(file, sig)
+    }
+
     /** Proxy status for a file, for diagnostics. */
     fun statusOf(uri: Uri): String {
         val k = key(uri)

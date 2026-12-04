@@ -1061,7 +1061,7 @@ fun usesBlendModes(): Boolean = LocalGradeState.current?.grades?.values?.any { i
  */
 @Composable
 fun rememberWholeLook(controller: se.gendut.klipp.engine.ProjectController, playback: ProgramPlayback, state: EditorState, gs: GradeState?): Boolean {
-    val plan = rememberPreviewPlan(controller, { gs?.grades?.get(it) }, gs?.revision)
+    val plan = rememberPreviewPlan(controller, state, { gs?.grades?.get(it) }, gs?.revision)
     val whole = android.os.Build.VERSION.SDK_INT >= 33 && se.gendut.klipp.engine.GpuGrade.supported && !se.gendut.klipp.engine.GpuGrade.broken &&
         !playback.look.isNeutral && plan?.needsCompositor == true
     LaunchedEffect(whole) {

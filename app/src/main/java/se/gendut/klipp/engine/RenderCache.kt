@@ -103,6 +103,8 @@ object RenderCache {
         val a: Double, val b: Double, val hash: String, val heavy: Boolean,
         /** A plain part of a clip can play from a longer file of the same clip, if one was rendered: their keys and where in them this part starts (s). */
         val longer: List<Pair<String, Double>> = emptyList(),
+        /** The files its clips are rendered from, as its key holds them: each original → the proxy or the original itself (see [sourceOf]). */
+        val sources: Map<Uri, Uri> = emptyMap(),
     )
 
     // 25: files written while a node kept the values of a LUT imported again under its name hold the old table under the new key
@@ -205,6 +207,11 @@ object RenderCache {
      * [fps] = the project frame rate, [short] = the preview's short side (the files' size).
      */
     fun chunks(plan: LayerPlan, gradeOf: (Long) -> ClipGrade?, uriOf: (Long) -> Uri?, fps: Double, short: Int): List<Chunk> {
+        // each clip's file looked up once: the chunks and their longer files are keyed by the same proxy (one finishing
+        // in between must not give one key the old and the next the new)
+        val seqShort = minOf(plan.width, plan.height)
+        val srcs = HashMap<Uri, Uri>()
+        val srcOf: (Uri) -> Uri = { u -> srcs.getOrPut(u) { sourceOf(u, short, seqShort) } }
         val edges = sortedSetOf(plan.origin, plan.total)
         for (l in plan.layers) for (sg in l.segs) { edges += sg.start; edges += sg.end }
         // a transition window is a chunk of its own, also where it lies inside one piece (the transitions that show one
@@ -256,6 +263,7 @@ object RenderCache {
             sb.append("v").append(VERSION).append(if (androidx.media3.effect.KlippPrecision.sdrYuv) "y" else "").append('|').append(plan.width).append('x').append(plan.height).append('@').append(fps).append('/').append(short)
                 .append('|').append(r(a)).append('-').append(r(b))
             var heavy = plan.layers.count { l -> l.segs.any { it.end > a + 1e-6 && it.start < b - 1e-6 } } > 1
+            val sources = HashMap<Uri, Uri>()
             for ((li, l) in plan.layers.withIndex()) {
                 val segs = l.segs.filter { it.end > a + 1e-6 && it.start < b - 1e-6 }
                 if (segs.isEmpty()) continue
@@ -265,7 +273,11 @@ object RenderCache {
                 for (sg in segs) {
                     sb.append('[').append(r(sg.start)).append(',').append(r(sg.end)).append(',')
                     when (val s = sg.src) {
-                        is SegSrc.Media -> sb.append("M").append(uriOf(s.item)).append(proxyKey(uriOf(s.item), short, minOf(plan.width, plan.height))).append(refKey(uriOf(s.item))).append(',').append(r(s.srcIn)).append(',').append(s.speed)
+                        is SegSrc.Media -> {
+                            val u = uriOf(s.item)
+                            u?.let { sources[it] = srcOf(it) }
+                            sb.append("M").append(u).append(proxyKey(u, srcOf)).append(refKey(u)).append(',').append(r(s.srcIn)).append(',').append(s.speed)
+                        }
                         is SegSrc.Still -> { sb.append("S").append(uriOf(s.item)).append(refKey(uriOf(s.item))).append(',').append(r(s.sec)); heavy = true }
                     }
                     // ramps and transition windows only where they apply in the chunk (a transition further on does not change this one)
@@ -285,8 +297,8 @@ object RenderCache {
                 }
             }
             val longer = plan.layers.flatMap { l -> l.segs.filter { it.end > a + 1e-6 && it.start < b - 1e-6 } }.singleOrNull()
-                ?.let { longerFiles(it, a, b, plan, gradeOf, uriOf, fps, short) }.orEmpty()
-            out += Chunk(a, b, sha1(sb.toString()), heavy, longer)
+                ?.let { longerFiles(it, a, b, plan, gradeOf, uriOf, srcOf, fps, short) }.orEmpty()
+            out += Chunk(a, b, sha1(sb.toString()), heavy, longer, sources)
         }
         return out
     }
@@ -296,7 +308,7 @@ object RenderCache {
      * edges, but the part outside it looks the same as before. The keys [chunks] gave the clip without that transition (at
      * the start, at the end or both), each with where the part starts in that file.
      */
-    private fun longerFiles(sg: Seg, a: Double, b: Double, plan: LayerPlan, gradeOf: (Long) -> ClipGrade?, uriOf: (Long) -> Uri?, fps: Double, short: Int): List<Pair<String, Double>> {
+    private fun longerFiles(sg: Seg, a: Double, b: Double, plan: LayerPlan, gradeOf: (Long) -> ClipGrade?, uriOf: (Long) -> Uri?, srcOf: (Uri) -> Uri, fps: Double, short: Int): List<Pair<String, Double>> {
         val c = sg.clip ?: return emptyList()
         val s = sg.src as? SegSrc.Media ?: return emptyList()
         if (kotlin.math.abs(s.speed - 1.0) > 1e-3 || c.reverse || c.hold != null || sg.fx != null) return emptyList()
@@ -306,7 +318,7 @@ object RenderCache {
             val sb = StringBuilder()
             sb.append("v").append(VERSION).append(if (androidx.media3.effect.KlippPrecision.sdrYuv) "y" else "").append('|').append(plan.width).append('x').append(plan.height).append('@').append(fps).append('/').append(short)
                 .append('|').append(r(from)).append('-').append(r(to)).append("|L0[").append(r(c.start)).append(',').append(r(c.end)).append(',')
-                .append("M").append(uriOf(s.item)).append(proxyKey(uriOf(s.item), short, minOf(plan.width, plan.height))).append(refKey(uriOf(s.item))).append(',').append(r(c.sourceIn)).append(',').append(s.speed).append(",C").append(videoKey(c))
+                .append("M").append(uriOf(s.item)).append(proxyKey(uriOf(s.item), srcOf)).append(refKey(uriOf(s.item))).append(',').append(r(c.sourceIn)).append(',').append(s.speed).append(",C").append(videoKey(c))
             gradeOf(c.id)?.let { g -> sb.append(gradeKey(g)) }
             sb.append(']')
             return sha1(sb.toString())
@@ -327,13 +339,23 @@ object RenderCache {
         return sb.toString()
     }
 
-    /** Chunks are made from the proxy when there is one: a chunk made from the original is made again once the proxy exists (and back). */
-    // (a proxy with headroom keeps the super-whites a grade can pull down: another picture)
-    private fun proxyKey(u: Uri?, short: Int, seqShort: Int): String {
+    /**
+     * Chunks are made from the proxy when there is one: a chunk made from the original is made again once the proxy exists
+     * (and back) – and so is one made from a proxy in another format. The proxy's file name holds its format (size,
+     * quality, bit depth, and headroom: the super-whites a grade can pull down, see Proxies.fileName); a flag alone kept a
+     * transition rendered from a 720p Low proxy after the proxies were made again at 1080p High.
+     */
+    private fun proxyKey(u: Uri?, srcOf: (Uri) -> Uri): String {
         if (u == null) return ""
-        val src = sourceOf(u, short, seqShort)
-        return if (src != u) "~p" + (if (Headroom.isHeadroom(src)) "h" else "") else ""
+        val src = srcOf(u)
+        return if (src != u) "~p" + src.lastPathSegment else ""
     }
+
+    /**
+     * Whether a clip of [c] would now be rendered from another file than its key holds (a proxy finished, or was made
+     * again in another format, after the chunks were worked out): rendered now, the new picture went under the old key.
+     */
+    internal fun sourcesMoved(c: Chunk, short: Int, seqShort: Int): Boolean = c.sources.any { (u, src) -> sourceOf(u, short, seqShort) != src }
 
     /**
      * The file a part is rendered from: the proxy when there is one – but for files at the timeline's full size
@@ -963,6 +985,9 @@ object RenderCache {
                     kotlinx.coroutines.delay(500)
                 }
                 waitingForProxy = false
+                // (a proxy that finished meanwhile – waited for here or not – gives the chunk another key: worked out again
+                // with the next list, which the proxy's revision brings)
+                if (sourcesMoved(c, short, s.sequence?.let { minOf(it.width, it.height) } ?: 0)) { done += c.b - c.a; continue }
                 current = c.a to c.b
                 currentDone = 0f
                 val built = CompositionBuilder.buildFull(
