@@ -90,6 +90,27 @@ class VideoPipelineTest {
         assertEquals(before, NodeCache.request(clip, uri, 60.0, g)!!.key)
     }
 
+    /** F58: a LUT imported again with the same table but another DOMAIN gets a new node-cache key; the identical file keeps it. */
+    @Test fun nodeCacheKeyFollowsTheLutDomain() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        se.gendut.klipp.engine.LutStore.init(ctx)
+        val table = (0 until 8).joinToString("\n") { i -> "${i and 1} ${(i shr 1) and 1} ${(i shr 2) and 1}" }
+        fun import(domain: String): String {
+            val f = java.io.File(ctx.cacheDir, "LUT.cube").apply { writeText("LUT_3D_SIZE 2\n" + domain + table) }
+            return se.gendut.klipp.engine.LutStore.import(ctx, Uri.fromFile(f))
+        }
+        val clip = snap().sequence!!.video[0].clips.first()
+        val uri = Uri.parse("file:///media/a.mp4")
+        // the same node object throughout: the key must not depend on anything it remembers
+        val g = ClipGrade(listOf(GradeNode(1, lut = import(""), cache = true)))
+        val before = NodeCache.request(clip, uri, 60.0, g)!!.key
+        import("DOMAIN_MAX 2 2 2\n")
+        val after = NodeCache.request(clip, uri, 60.0, g)!!.key
+        assertNotEquals(before, after)
+        import("DOMAIN_MAX 2 2 2\n")
+        assertEquals(after, NodeCache.request(clip, uri, 60.0, g)!!.key)
+    }
+
     /** F15: a render being prepared when the cache is cleared never starts. */
     @Test fun aJobPreparedBeforeAClearNeverStarts() {
         val ctx = org.robolectric.RuntimeEnvironment.getApplication()

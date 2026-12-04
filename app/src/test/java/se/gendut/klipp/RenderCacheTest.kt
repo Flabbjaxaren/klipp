@@ -73,6 +73,32 @@ class RenderCacheTest {
         assertEquals(0.8f, g.nodes[0].params().lut!!.data[0], 1e-6f)
     }
 
+    /** F58: the same table under another DOMAIN is another picture – the chunks are made again; the identical file keeps them. */
+    @Test fun aLutWithAnotherDomainMakesTheChunksAgain() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        se.gendut.klipp.engine.LutStore.init(ctx)
+        // an identity table (red fastest), so the domain really changes the picture
+        val table = (0 until 8).joinToString("\n") { i -> "${i and 1} ${(i shr 1) and 1} ${(i shr 2) and 1}" }
+        fun import(domain: String): String {
+            val f = File(ctx.cacheDir, "LUT.cube").apply { writeText("LUT_3D_SIZE 2\n" + domain + table) }
+            return se.gendut.klipp.engine.LutStore.import(ctx, Uri.fromFile(f))
+        }
+        val name = import("")
+        val plan = LayerPlanner.plan(snap("wipe")) { 30.0 }!!
+        val g = ClipGrade(listOf(GradeNode(1, "Primär", lut = name)))
+        val before = RenderCache.chunks(plan, { id -> if (id == 13L) g else null }, uriOf, 30.0, 1080)
+        val mid = se.gendut.klipp.engine.LutStore.get(name)!!.applyTetrahedral(0.5f, 0.5f, 0.5f)[0]
+        assertEquals(name, import("DOMAIN_MAX 2 2 2\n"))
+        // the picture differs (0.5 is now a quarter of the way)
+        assertNotEquals(mid, se.gendut.klipp.engine.LutStore.get(name)!!.applyTetrahedral(0.5f, 0.5f, 0.5f)[0], 1e-4f)
+        val after = RenderCache.chunks(plan, { id -> if (id == 13L) g else null }, uriOf, 30.0, 1080)
+        assertEquals(before[0].hash, after[0].hash)
+        assertNotEquals(before[2].hash, after[2].hash)
+        // the identical file again: the same key, nothing is made again
+        import("DOMAIN_MAX 2 2 2\n")
+        assertEquals(after.map { it.hash }, RenderCache.chunks(plan, { id -> if (id == 13L) g else null }, uriOf, 30.0, 1080).map { it.hash })
+    }
+
     @Test fun readyChunksReplaceAllLayersThere() {
         RenderCache.init(ApplicationProvider.getApplicationContext())
         RenderCache.clear()

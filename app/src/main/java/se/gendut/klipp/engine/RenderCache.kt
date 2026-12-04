@@ -318,12 +318,12 @@ object RenderCache {
 
     /**
      * A clip's grade in the key: without the nodes' names (renaming a node doesn't change the image), with each LUT's
-     * contents (a new LUT under the same name must make the chunk again, as in the node cache).
+     * contents, table and domain (a new LUT under the same name must make the chunk again, as in the node cache).
      */
     private fun gradeKey(g: ClipGrade): String {
         // (the chain as it is computed: an OpenDRT a film makes idle is not in the picture, see ClipGrade.afterFilm)
         val sb = StringBuilder(",G").append(g.copy(nodes = g.chain.map { it.copy(label = "") }).toJson())
-        for (n in g.nodes) n.lut?.let { name -> runCatching { LutStore.get(name) }.getOrNull()?.data?.contentHashCode()?.let { sb.append(",lut").append(it) } }
+        for (n in g.nodes) n.lut?.let { name -> LutStore.cacheId(name)?.let { sb.append(",lut").append(it) } }
         return sb.toString()
     }
 

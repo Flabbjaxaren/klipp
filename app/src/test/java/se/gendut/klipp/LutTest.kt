@@ -36,6 +36,18 @@ class LutTest {
         1 1 1
     """.trimIndent()
 
+    /** F58: the cache identity holds the domain; with the usual 0..1 domain it is the table's hash, as the keys always were. */
+    @Test
+    fun cacheIdHoldsTheDomain() {
+        val plain = CubeLut.parseCube("a", cube2)
+        assertEquals(plain.data.contentHashCode().toString(), plain.cacheId)
+        val wide = CubeLut.parseCube("a", cube2.replace("DOMAIN_MAX 1 1 1", "DOMAIN_MAX 2 2 2"))
+        assertTrue(plain.data.contentEquals(wide.data))
+        assertTrue(plain.cacheId != wide.cacheId)
+        assertEquals(wide.cacheId, CubeLut.parseCube("b", cube2.replace("DOMAIN_MAX 1 1 1", "DOMAIN_MAX 2 2 2")).cacheId)
+        assertTrue(CubeLut.parseCube("a", cube2.replace("DOMAIN_MIN 0 0 0", "LUT_3D_INPUT_RANGE -0.5 1")).cacheId != plain.cacheId)
+    }
+
     @Test
     fun parsesCubeWithRedFastest() {
         val l = CubeLut.parseCube("t", cube2)

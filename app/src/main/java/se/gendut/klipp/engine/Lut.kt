@@ -31,6 +31,17 @@ class CubeLut(val name: String, val size: Int, val data: FloatArray, val domainM
         require(data.size == size * size * size * 3) { "LUT data has the wrong length" }
     }
 
+    /**
+     * What a cache key must hold of this LUT: the table and the domain (the same table over another DOMAIN_MIN/MAX is
+     * another picture). With the usual 0..1 domain it is the table's hash alone, as the keys always were, so the files
+     * already made for such LUTs keep their keys. Computed once: a LUT object never changes, an import replaces it.
+     */
+    val cacheId: String by lazy {
+        val d = data.contentHashCode().toString()
+        if (domainMin.all { it == 0f } && domainMax.all { it == 1f }) d
+        else d + "d" + domainMin.joinToString(",") + ":" + domainMax.joinToString(",")
+    }
+
     private fun idx(r: Int, g: Int, b: Int) = ((b * size + g) * size + r) * 3
 
     fun at(r: Int, g: Int, b: Int, out: FloatArray) {
@@ -534,6 +545,9 @@ object LutStore {
         }
         changed()
     }
+
+    /** The LUT's part of a cache key ([CubeLut.cacheId]), or null when there is no such LUT. */
+    fun cacheId(name: String): String? = runCatching { get(name) }.getOrNull()?.cacheId
 
     fun get(name: String): CubeLut? {
         cache[name]?.let { return it }

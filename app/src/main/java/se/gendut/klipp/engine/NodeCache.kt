@@ -142,8 +142,8 @@ object NodeCache {
         sb.append(androidx.media3.effect.KlippPrecision.sdrYuv).append('|')
         for (n in nodes) {
             sb.append(n.copy(cache = false, label = "").toJson().toString()).append('|')
-            // the LUT's contents (a new LUT with the same name must produce a new cache)
-            n.lut?.let { name -> runCatching { LutStore.get(name) }.getOrNull()?.data?.contentHashCode()?.let { sb.append("lut").append(it).append('|') } }
+            // the LUT's contents, table and domain (a new LUT with the same name must produce a new cache)
+            n.lut?.let { name -> LutStore.cacheId(name)?.let { sb.append("lut").append(it).append('|') } }
         }
         val key = MessageDigest.getInstance("SHA-1").digest(sb.toString().toByteArray()).joinToString("") { "%02x".format(it) }
         return Req(clip.id, uri, a, b, point, nodes, key, headroom)
