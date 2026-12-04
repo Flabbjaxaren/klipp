@@ -125,6 +125,45 @@ class ReversalsPcmRangeTest {
         assertTrue(pcm.all { it == 1000.toShort() })
     }
 
+    /** [blocks] decoded at 48 kHz mono over [a, b) µs. */
+    private fun decode48k(blocks: List<Pair<Long, ShortArray>>, a: Long, b: Long): ShortArray {
+        val os = ByteArrayOutputStream()
+        val dec = object : Reversals.PcmDecoder by Blocks(blocks) {
+            override fun outputFormat() = Triple(48_000, 1, false)
+        }
+        Reversals.drainPcm(dec, NoSamples, a, b, 48_000, 1, os)
+        val bytes = ByteBuffer.wrap(os.toByteArray()).order(ByteOrder.nativeOrder())
+        return ShortArray(bytes.remaining() / 2) { bytes.short }
+    }
+
+    @Test fun blocksWithMillisecondRoundedTimesAtARealRateAreJoinedBackToBack() {
+        // 1024-frame blocks (21.333 ms) at 48 kHz whose times a container gives in whole milliseconds (0, 21000,
+        // 43000, 64000 …): each is off by up to half a millisecond (24 frames), which is no gap and no overlap
+        val n = 1024
+        val blocks = (0 until 470).map { k ->
+            Math.round(k * n * 1000.0 / 48_000) * 1000L to ShortArray(n) { i -> ((k * n + i) % 30_000).toShort() }
+        }
+        val pcm = decode48k(blocks, 0, 10_000_000)
+        assertEquals("the range's whole length", 480_000, pcm.size)
+        for (i in pcm.indices) {
+            if (pcm[i] != (i % 30_000).toShort()) fail("frame $i is ${pcm[i]}, not the source's frame $i ${(i % 30_000)}")
+        }
+    }
+
+    @Test fun aRealGapAtARealRateStillBecomesSilence() {
+        // 48 kHz, 1024-frame blocks; the stream jumps 30 ms ahead after the tenth block
+        val n = 1024
+        val blocks = (0 until 20).map { k ->
+            val t = k * n * 1_000_000L / 48_000 + (if (k >= 10) 30_000L else 0L)
+            t to ShortArray(n) { 1000 }
+        }
+        val pcm = decode48k(blocks, 0, 500_000)
+        assertEquals(24_000, pcm.size)
+        assertEquals("sound before the gap", 1000.toShort(), pcm[10 * n - 1])
+        assertTrue("the 30 ms gap is silence", (10 * n + 10 until 10 * n + 1430).all { pcm[it] == 0.toShort() })
+        assertEquals("the sound after the gap at its own time", 1000.toShort(), pcm[10 * n + 1440 + 10])
+    }
+
     @Test fun aRangeAWavCannotHoldIsRefusedBeforeAnythingIsWritten() {
         // 8 channels at 48 kHz for 6000 s is 4.6 GB of samples
         val os = ByteArrayOutputStream()
