@@ -470,7 +470,10 @@ fun PlaybackSync(
                 val k = loopKey()
                 if (k != key) { key = k; range = loopRange() }
                 val r = range
-                if (r != null && p.playbackState != Player.STATE_IDLE && (pos < r.start - 0.5 / fps0 || pos >= r.endInclusive - 0.5 / fps0)) {
+                // (the start's pre-roll reached its time: from here the loop's own rules)
+                playback.preRollTo?.let { if (pos >= it) playback.preRollTo = null }
+                if (r != null && p.playbackState != Player.STATE_IDLE &&
+                    (se.gendut.klipp.engine.CutSeek.loopJumpsBack(pos, r.start, 0.5 / fps0, playback.preRollTo) || pos >= r.endInclusive - 0.5 / fps0)) {
                     state.playhead = r.start.toFloat(); loopHead[0] = state.playhead
                     if (p.playbackState == Player.STATE_ENDED) playback.start(r.start) else playback.seek(r.start)
                     lastPos = -1.0; stuckFrames = 0

@@ -785,6 +785,18 @@ object CutSeek {
      * The window grew with heavier files (2026-11-13, vivo, 4K APV at 25 % on proxies: 0.20–0.22 s before a cut stood
      * still 5 of 5 times, 0.24 s and further played; on the OnePlus, slower, up to about 0.5 s stood still).
      */
+    /**
+     * Whether a loop of [loopStart]..: playing at [pos] must jump back to its start – not while the start's pre-roll
+     * ([preRollTo]: the time asked for, begun up to [PRE_ROLL] before it) is still running towards it. The loop sought to
+     * its start the moment it saw the pre-rolled position before it: right into the window the pre-roll keeps out of, where
+     * the player stood still until the stuck-watch reloaded it.
+     */
+    fun loopJumpsBack(pos: Double, loopStart: Double, halfFrame: Double, preRollTo: Double?): Boolean {
+        if (pos >= loopStart - halfFrame) return false
+        val rolling = preRollTo != null && pos < preRollTo && preRollTo - pos <= PRE_ROLL * 10 + 1e-6 && loopStart - pos <= PRE_ROLL * 10 + 1e-6
+        return !rolling
+    }
+
     fun startSec(sec: Double, edges: DoubleArray): Double {
         var p = sec
         // (a step back can land just before an earlier edge – short pieces, e.g. a transition's: until it doesn't)
@@ -1268,6 +1280,7 @@ class ProgramPlayback(private val context: Context) {
         // not a few frames before the end of a piece: there the composition player never starts (see CutSeek.startSec)
         val from = CutSeek.startSec(positionSec, edges)
         if (from != positionSec) se.gendut.klipp.CrashReport.note("start: %.3f s is just before an edge – from %.3f s".format(java.util.Locale.ROOT, positionSec, from))
+        preRollTo = if (from < positionSec) positionSec else null
         // (a paused pick left the player before the playhead: playback starts at the playhead)
         if (ended || from != positionSec || pausedSec != null || kotlin.math.abs(from - positionSec()) > 0.05) plainSeek(from)
         if (renderedFirstFrame) player.play()
@@ -1391,6 +1404,9 @@ class ProgramPlayback(private val context: Context) {
             is PausedPick.Result.Earlier -> { pausedAttempt++; tryPaused() }
         }
     }
+
+    /** The time playback was asked to start at when it began earlier (CutSeek's pre-roll before an edge), until it gets there. */
+    @Volatile var preRollTo: Double? = null
 
     /** How many picks fell back to a seek of their own ([pickFallback]), and [framesShown] then – that seek's frame comes after. */
     var pickFallbacks = 0
