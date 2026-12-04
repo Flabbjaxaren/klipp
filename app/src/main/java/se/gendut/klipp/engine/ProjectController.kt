@@ -3011,10 +3011,11 @@ class ProjectController(
      * Lower the music on [track] under the speech. [keepOwnCurves]: a clip with a volume curve that isn't the ducking's
      * (drawn by hand) is left as it is, with a word (simple mode's switch); otherwise every curve is replaced.
      */
-    suspend fun autoDuck(track: Int, reduceDb: Double, keepOwnCurves: Boolean = false): Result<Int> = editLock.withLock {
+    suspend fun autoDuck(track: Int, reduceDb: Double, keepOwnCurves: Boolean = false, onKept: ((Int) -> Unit)? = null): Result<Int> = editLock.withLock {
         val q = snapshot.sequence ?: return@withLock Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_timeline_empty)))
         val own = if (keepOwnCurves) q.audio.getOrNull(track)?.clips?.filter { it.enabled && !duckedOrFlat(it) }?.map { it.id }?.toSet().orEmpty() else emptySet()
-        if (own.isNotEmpty()) onMessage(Str.p(R.plurals.projectcontroller_duck_kept_own, own.size, own.size))
+        // (to [onKept] when the caller says what happened itself – a message here was replaced by its own at once)
+        if (own.isNotEmpty()) onKept?.invoke(own.size) ?: onMessage(Str.p(R.plurals.projectcontroller_duck_kept_own, own.size, own.size))
         val ids = q.audio.getOrNull(track)?.clips?.filter { it.enabled && it.id !in own }?.map { it.id }.orEmpty()
         if (ids.isEmpty() && own.isNotEmpty()) return@withLock Result.success(0)
         if (ids.isEmpty()) return@withLock Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_music, track + 1)))

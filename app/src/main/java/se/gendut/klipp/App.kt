@@ -1362,7 +1362,7 @@ private fun KlippAppContent(
                 // simple mode: Sounds, with the mockup's two switches under the list (ducking, a fade at the film's end)
                 val footer: (@Composable () -> Unit)? = if (state.simple) ({
                     // (simple mode's switch: only the ducking's own curves – one drawn by hand stays)
-                    SimpleSoundSwitches(state, { t, db -> controller?.autoDuck(t, db, keepOwnCurves = true) ?: Result.success(0) },
+                    SimpleSoundSwitches(state, { t, db, kept -> controller?.autoDuck(t, db, keepOwnCurves = true, onKept = kept) ?: Result.success(0) },
                         { t -> controller?.removeDucking(t, onlyDucking = true) ?: Result.success(0) }) { ids, end, on -> controller?.fadeSoundsAtEnd(ids, end, on) ?: Result.success(0) }
                 }) else null
                 SoundFxSheet(onDismiss = { addSheet = null }, speech = true, title = if (state.simple) stringResource(R.string.simple_sounds) else null, footer = footer,

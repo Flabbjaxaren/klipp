@@ -76,4 +76,18 @@ class SimpleSoundsTest {
         st.transitions = listOf(UiTransition(3, 4, 12.5f, 13.5f, from = 9L, to = 10L))
         assertEquals(SimpleStripModel.Block.TRANSITION, SimpleStripModel.block(st, st.clip(9), false))
     }
+
+    /**
+     * The ducking switch's one message says which sounds kept their own volume curve (drawn by hand): that was a message
+     * of the controller's that the switch's own replaced at once – on the phone it was never seen (test build 381).
+     */
+    @Test fun theDuckMessageNamesSoundsLeftWithTheirOwnCurve() {
+        val done = Str.t(R.string.simple_duck_done)
+        val keptOne = Str.p(R.plurals.projectcontroller_duck_kept_own, 1, 1)
+        assertEquals(done, SimpleSounds.duckMessage(on = true, lowered = 2, kept = 0))
+        assertEquals("$done · $keptOne", SimpleSounds.duckMessage(on = true, lowered = 1, kept = 1))
+        // nothing lowered – every sound has a curve of its own: not "the sounds are lowered"
+        assertEquals(keptOne, SimpleSounds.duckMessage(on = true, lowered = 0, kept = 1))
+        assertEquals(Str.t(R.string.simple_duck_off), SimpleSounds.duckMessage(on = false, lowered = 0, kept = 3))
+    }
 }
