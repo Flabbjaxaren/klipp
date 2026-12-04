@@ -90,6 +90,24 @@ class VideoPipelineTest {
         assertEquals(before, NodeCache.request(clip, uri, 60.0, g)!!.key)
     }
 
+    /** F15: a render being prepared when the cache is cleared never starts. */
+    @Test fun aJobPreparedBeforeAClearNeverStarts() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val s = snap()
+        val clip = s.sequence!!.video[0].clips.first()
+        val g = ClipGrade(listOf(GradeNode(1, gain = Wheel(0.2f, 0f, 0.1f), cache = true)))
+        NodeCache.clear(ctx)
+        NodeCache.sync(ctx, s, mapOf(clip.id to g)) { Uri.parse("file:///media/a.mp4") }
+        // the probe runs on its own thread and posts the start: wait until it has
+        val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        val until = System.currentTimeMillis() + 5000
+        while (looper.isIdle && System.currentTimeMillis() < until) Thread.sleep(5)
+        // cleared before the posted start runs
+        NodeCache.clear(ctx)
+        looper.idle()
+        assertTrue("nothing rendering: ${NodeCache.progress}", NodeCache.progress.isEmpty())
+    }
+
     @Test fun nodeCacheKeyFollowsTheNodesUpToTheCachePoint() {
         val clip = snap().sequence!!.video[0].clips.first()
         val uri = Uri.parse("file:///media/a.mp4")
