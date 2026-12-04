@@ -35,6 +35,7 @@
         <item quantity="other">%1$d klipp</item>
     </plurals>
     <string name="projectcontroller_save_failed">Kunde inte spara: %1$s</string>
+    <string name="projectcontroller_switch_stopped">Projektet kunde inte sparas, så det får vara öppet – inget av det går förlorat. Frigör lite utrymme på telefonen och försök igen.</string>
     <string name="projectcontroller_save_media_failed">Kunde inte spara mediafilen: %1$s</string>
     <string name="projectcontroller_side_backup_used">mediafilen var trasig – reservkopian användes</string>
     <string name="projectcontroller_side_broken">mediafilen är trasig – klippen kunde inte länkas</string>

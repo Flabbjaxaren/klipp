@@ -1865,11 +1865,11 @@ class ProjectController(
     /** Save (waits until an ongoing edit is done – never half an undo step to disk). */
     suspend fun save() = editLock.withLock { saveLocked() }
 
-    /** Like [save]; the caller holds [editLock]. */
-    private suspend fun saveLocked() {
-        if (restoring || saveBlocked) return
+    /** Like [save]; the caller holds [editLock]. How it went: a failed save must stop a project switch ([ProjectSwitch]). */
+    private suspend fun saveLocked(): SaveOutcome {
+        if (restoring || saveBlocked) return SaveOutcome.SKIPPED
         val snap = snapshot
-        if (snap.sequence == null && snap.media.isEmpty()) return
+        if (snap.sequence == null && snap.media.isEmpty()) return SaveOutcome.SKIPPED
         // everything is read before anything waits – a project switch during the save must not mix up the projects
         val id = currentId
         val pf = projectFile
@@ -1891,7 +1891,7 @@ class ProjectController(
         if (q != null) engine.tryExec("playhead.set", JSONObject().put("time", frameTicks(state.playhead.toDouble().coerceIn(0.0, q.duration.coerceAtLeast(0.0)))))
         engine.tryExec("file.save", JSONObject().put("path", pf.absolutePath)).onFailure {
             onMessage(Str.t(R.string.projectcontroller_save_failed, it.message.orEmpty()))
-            return
+            return SaveOutcome.FAILED
         }
         try {
             withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1901,9 +1901,10 @@ class ProjectController(
             }
         } catch (e: java.io.IOException) {
             onMessage(Str.t(R.string.projectcontroller_save_media_failed, e.message.orEmpty()))
-            return
+            return SaveOutcome.FAILED
         }
         projectsRevision++
+        return SaveOutcome.SAVED
     }
 
     /**
@@ -2126,7 +2127,8 @@ class ProjectController(
         if (restoring) return@launch
         saveJob?.cancel()
         editLock.withLock {
-        saveLocked()
+        // (the open project is left only once it is saved: a failed save keeps it open, with its work)
+        if (!ProjectSwitch.mayLeave(saveLocked())) { onMessage(Str.t(R.string.projectcontroller_switch_stopped)); return@launch }
         // no saving while the engine switches projects (it would write the wrong content to the wrong file)
         restoring = true
         try {
@@ -2156,7 +2158,8 @@ class ProjectController(
         if (!File(projectDir, "$id.fcproj").exists()) { onMessage(Str.t(R.string.projectcontroller_project_missing)); return@launch }
         saveJob?.cancel()
         editLock.withLock {
-        saveLocked()
+        // (the open project is left only once it is saved: a failed save keeps it open, with its work)
+        if (!ProjectSwitch.mayLeave(saveLocked())) { onMessage(Str.t(R.string.projectcontroller_switch_stopped)); return@launch }
         val prev = currentId
         restoring = true
         try {
