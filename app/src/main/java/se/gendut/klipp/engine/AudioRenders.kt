@@ -30,7 +30,8 @@ import kotlin.coroutines.cancellation.CancellationException
  * them run there in the engine's DSP, in order); the effects after it play live on the file. A rendered effect on the
  * track (its inserts) is rendered the same way, into each of the track's clips: the file then holds the clip's effects
  * and the track's up to its last rendered one, and the clip plays only the track's effects after that – the track's
- * effects run per clip anyway (a chain per piece, see Playback), so the sound is the one the live chain would make. A clip's range is
+ * effects run per clip anyway (a chain per piece – a clip with its fades is one piece, see AudioPlanner and Playback), so the
+ * sound is the one the live chain would make (but for a dissolve's cut, where the live chains start over). A clip's range is
  * rendered with a margin (transitions' pre-roll, small trims) once its effects are in place – started when the
  * timeline changes ([ensure]), shown in the effect's card ([statusOf]). Until a file is ready the clip plays the effects
  * live; the export waits for the files ([await]). The files have their own ids ([ID_BASE] and down).

@@ -78,7 +78,19 @@ object AudioPlanner {
             val outs = t.transitions.filter { it.from == c.id }.map { outRamp(it, c) }
             val ramps = ins + outs
             val lk = c.kf[KfKeys.LEVEL].orEmpty()
-            if (ramps.isEmpty()) { base += AudioPiece(c.start, c.duration, c.item, c.sourceIn, c.speed, c.levelDb, levelKf = lk, clip = c.id, afx = c.afx).sound(c); continue }
+            // a ramp of no length has nothing to play (and a fade-out of none would read as silence all the way)
+            val real = ramps.filter { it.t1 - it.t0 > EPS }
+            // one piece for the whole clip with all its ramps: every piece is an item of its own with its own effect
+            // chains (Playback's audioSequence), so a piece per fade edge started the clip's and the track's effects
+            // over inside the clip – an echo's repeats stopped dead where a fade-out began. The ramps give the same
+            // volume folded together as split, as long as each one sits on its clip's edge: a fade-in from the clip's
+            // start (or before it), a fade-out to its end (or after it) – 1 outside their own span, as the pieces had.
+            // The engine keeps fades on the edges; one that doesn't reach its edge (a project made elsewhere) is split
+            // as before, so the clip plays at full volume after a fade-out that ends inside it instead of silent.
+            if (real.all { if (it.fadeIn) it.t0 <= c.start + EPS else it.t1 >= c.end - EPS }) {
+                base += AudioPiece(c.start, c.duration, c.item, c.sourceIn, c.speed, c.levelDb, real, lk, c.id, c.afx).sound(c)
+                continue
+            }
             // split at the ramp edges so each piece only has the ramps that apply there
             val cuts = sortedSetOf(c.start, c.end)
             for (r in ramps) { cuts += r.t0.coerceIn(c.start, c.end); cuts += r.t1.coerceIn(c.start, c.end) }

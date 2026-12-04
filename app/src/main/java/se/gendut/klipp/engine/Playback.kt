@@ -161,8 +161,10 @@ object CompositionBuilder {
             val speed = if (kotlin.math.abs(p.speed - 1.0) > 0.001) constantSpeed(p.speed.toFloat()) else null
             val chain = fx?.create(p.clip, p.afx) ?: 0L
             // the track's own effects (inserts) after the clip's: a chain per piece, so its state starts over at each
-            // piece (an echo's tail stops at the clip's end); a piece whose file holds the track's rendered effects
-            // plays only the track's effects after them
+            // piece (an echo's tail stops at the clip's end, and a gap carries none on). A clip is one piece on the base
+            // sequence, fades and all (AudioPlanner); in a dissolve its handle under the dissolve is a piece of its own
+            // on the other sequence, so both clips' effects start over at the cut. A piece whose file holds the track's
+            // rendered effects plays only the track's effects after them
             val trackChain = fx?.create(FxRegistry.trackKey(track.id), p.trackAfx ?: track.afx) ?: 0L
             val procs: List<androidx.media3.common.audio.AudioProcessor> = if (chain != 0L || trackChain != 0L) {
                 // effects between the clip's level (before) and the track's volume (after), as in the engine's mixer
