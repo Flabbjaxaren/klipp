@@ -173,7 +173,10 @@ class EngineContractTest {
     @Test
     fun neutralLookAddsNoEffects() {
         val comp = CompositionBuilder.build(snap(), { Uri.parse("file:///m/$it.mp4") })!!
-        assertTrue(comp.sequences.flatMap { it.editedMediaItems }.all { it.effects.videoEffects.filterNot { it is androidx.media3.effect.Presentation || it is se.gendut.klipp.engine.PrerollDrop }.isEmpty() && it.effects.audioProcessors.dropLast(1).isEmpty() })
+        // (no effects; a sound has only its volume ramp – at a fixed level too, so a dragged level can be heard on it, see
+        // LiveLevel – and the stereo upmix last)
+        assertTrue(comp.sequences.flatMap { it.editedMediaItems }.all { it.effects.videoEffects.filterNot { it is androidx.media3.effect.Presentation || it is se.gendut.klipp.engine.PrerollDrop }.isEmpty() &&
+            it.effects.audioProcessors.dropLast(1).all { p -> p is se.gendut.klipp.engine.GainRampProcessor } })
     }
 
     @Test
