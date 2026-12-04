@@ -259,6 +259,8 @@ fun LivePreview(
     look: se.gendut.klipp.engine.Look = se.gendut.klipp.engine.Look.NONE,
     /** Show even without dragging – e.g. until the player has shown its first frame, or while a new look is being built in. */
     force: Boolean = false,
+    /** The player has a frame on screen (a forced preview that isn't ready leaves it in sight rather than cover it with black). */
+    playerShowing: Boolean = false,
 ) {
     // the graded stills, kept while the preview is away (remembered before the returns below): when the player is
     // rebuilt after a change (no frame for a moment, see [force]) the last graded still is shown at once instead of the
@@ -458,13 +460,15 @@ fun LivePreview(
         for (m in listOf(frames, graded, titles)) (m.keys - ids).forEach { m.remove(it) }
     }
     // until every clip's first graded still is ready, nothing is drawn: the player's frame underneath (already graded)
-    // shows through. Otherwise every drag began with a flash of the ungraded (log) still, or black. Not when forced –
-    // then the player has no frame to show.
+    // shows through. Otherwise every drag began with a flash of the ungraded (log) still, or black. Forced (a rebuild, a
+    // new look): the same while the player has a frame to show – it was covered with black and then the raw still; only
+    // with no frame of the player's and no last picture of its own is what there is drawn (never a graded clip's raw still)
     // (and every title's picture: without it the preview stood without its title for the moment it took to draw)
-    val ready = force || layers.all { c ->
+    val allReady = layers.all { c ->
         if (c.text != null) titleFailed[c.id] == true || (halves[c.id]?.let { TitleBitmaps.cached(it, w / 2, h / 2) } ?: titles[c.id]) != null
         else if (c.id in ungraded) stillFor(c) != null else stillFor(c) != null && gradedFor(c) != null
     }
+    val ready = PreviewPaint.draws(allReady, force, playerShowing, hasScene[0])
     // the picture behind the playhead (a clip just scrubbed into, its still not there yet): the last one stays, and the
     // titles over it are drawn for its time – not the player's older frame under the new place's titles
     val behind = !ready || (bottom != null && bottomImg == null)
@@ -477,7 +481,8 @@ fun LivePreview(
     }
     if (!ready) {
         val img = lastBottom[0]
-        if (stale != null && hasScene[0]) Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
+        // (forced with no frame of the player's: the last whole picture stands until the new one is graded)
+        if ((stale != null || (force && !playerShowing)) && hasScene[0]) Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
             drawRect(Color.Black)
             drawLayer(lastScene)
         } else if (stale != null && img != null) Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
@@ -531,8 +536,9 @@ fun LivePreview(
             // stabilized clip: the same correction as playback, for the still's source time
             val stab = gs?.grades?.get(c.id)?.stab?.transform(shown.first, raw.width.toFloat(), raw.height.toFloat())
             // the graded image; if it belongs to an older still (the next one is being graded right now) it is shown
-            // anyway – better one frame late than an ungraded flash
-            val img = gradedFor(c) ?: raw
+            // anyway – better one frame late than an ungraded flash. A clip with a grade or a look is never drawn raw
+            // (a forced preview drew its log still until the grade was there)
+            val img = gradedFor(c) ?: raw.takeIf { c.id in ungraded } ?: continue
             val f = min(w.toFloat() / img.width, h.toFloat() / img.height)
             val iw = img.width * f * s
             val ih = img.height * f * s
@@ -744,4 +750,15 @@ internal fun scrubSized(b: android.graphics.Bitmap): android.graphics.Bitmap {
     val src = if (b.config == android.graphics.Bitmap.Config.HARDWARE) b.copy(android.graphics.Bitmap.Config.ARGB_8888, false) else b
     val k = SCRUB_GRADE_PX.toFloat() / long
     return android.graphics.Bitmap.createScaledBitmap(src, (src.width * k).roundToInt().coerceAtLeast(1), (src.height * k).roundToInt().coerceAtLeast(1), true)
+}
+
+/** When the preview draws its own picture over the player's (see LivePreview). */
+internal object PreviewPaint {
+    /**
+     * Whether the preview draws its stills: when every clip's (graded) still is ready – or, forced (a rebuild, a new
+     * look), when there is nothing else to show: no frame of the player's and no last whole picture of its own. A forced
+     * preview drew regardless, black and then the raw still over the player's valid frame.
+     */
+    fun draws(allReady: Boolean, force: Boolean, playerShowing: Boolean, hasLastPicture: Boolean): Boolean =
+        allReady || (force && !playerShowing && !hasLastPicture)
 }
