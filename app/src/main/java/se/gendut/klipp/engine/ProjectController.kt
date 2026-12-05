@@ -2830,14 +2830,14 @@ class ProjectController(
         val dir = mediaDirOf(nid)
         // the package's LUTs and fonts are unpacked here first, and put in place beside the app's own from there
         val resDir = File(context.cacheDir, "import_$nid")
-        // the LUT and font files this import put in place (removed again when it fails)
+        // the LUT and font files this import put in place
         var installed: ProjectResources.Installed? = null
-        // (once the project is in place it stays, also when a cancellation lands as the work hands back)
-        var published = false
-        fun undo() = if (published) Unit else runCatching {
-            dir.deleteRecursively(); File(projectDir, "$nid.fcproj").delete(); File(projectDir, "$nid.media.json").delete(); thumbFile(nid).delete()
-            installed?.let { ProjectResources.remove(it.created) }
-        }
+        // what the import made goes again when it fails – until its project is in place: from then on it stays, also when
+        // a cancellation lands as the work hands back, or the message after it fails
+        val run = ImportRun()
+        run.made { dir.deleteRecursively(); File(projectDir, "$nid.fcproj").delete(); File(projectDir, "$nid.media.json").delete(); thumbFile(nid).delete() }
+        // (the name it was imported under, once it is in place)
+        var imported: String? = null
         packProgress = 0f
         try {
             val name = withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -2851,6 +2851,7 @@ class ProjectController(
                 // project then names the one it got
                 val inst = ProjectResources.install(u.resources, File(context.filesDir, "luts"), File(context.filesDir, "fonts"), ProjectResources::valid)
                 installed = inst
+                run.made { ProjectResources.remove(inst.created) }
                 val side = ProjectPackage.relink(u.side, u.media.mapValues { Uri.fromFile(it.value).toString() })
                 ProjectResources.renameLuts(side, inst.luts)
                 val project = ProjectResources.renameFonts(u.project, inst.fonts)
@@ -2877,20 +2878,22 @@ class ProjectController(
                             // (only now the stores read them: an import that fails before leaves them as they were)
                             LutStore.installed(inst.luts.values)
                             Fonts.installed(inst.fonts.values)
-                            published = true
+                            run.inPlace()
                         }
                     }, undo = { removeMade(nid) })
                 }
+                imported = name.first
                 name
             }
             projectsRevision++
             val msg = if (name.second > 0) Str.t(R.string.projectcontroller_imported_incomplete, name.first, name.second) else Str.t(R.string.projectcontroller_imported, name.first)
             onMessage(if (name.third > 0) Str.p(R.plurals.projectcontroller_resources_not_brought, name.third, msg, name.third) else msg)
         } catch (e: CancellationException) {
-            undo()
+            run.failed()
             throw e
         } catch (e: Exception) {
-            undo()
+            // (failed after the project was put in place: it is there, and listed)
+            if (!run.failed()) { projectsRevision++; runCatching { onMessage(Str.t(R.string.projectcontroller_imported, imported.orEmpty())) }; return@launch }
             onMessage(Str.t(R.string.projectcontroller_import_project_failed, when (e) {
                 is ProjectPackage.NewerFormat -> Str.t(R.string.projectcontroller_package_newer)
                 is ProjectPackage.NotAPackage -> Str.t(R.string.projectcontroller_not_a_package)
@@ -2901,7 +2904,7 @@ class ProjectController(
         } catch (e: OutOfMemoryError) {
             // (the limits follow the heap, but not what else holds it at the moment: refused like a package too large,
             // and what the import made is removed, instead of the app going down with half a project left)
-            undo()
+            if (!run.failed()) { projectsRevision++; return@launch }
             onMessage(Str.t(R.string.projectcontroller_import_project_failed, Str.t(R.string.projectcontroller_package_too_large)))
         } finally {
             runCatching { resDir.deleteRecursively() }
