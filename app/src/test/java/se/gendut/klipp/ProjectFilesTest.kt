@@ -481,4 +481,25 @@ class ProjectFilesTest {
         assertEquals(Settled.PAIRED, ProjectPair.settle(ipf, JSONObject(imf.readText()), 1))
         assertEquals("old", JSONObject(imf.readText()).getString("media"))
     }
+
+    /**
+     * An import's project file – what lists a project – is written last: it came first, so an import was listed (and,
+     * the app dying between the two, left) without its side file, its media links gone.
+     */
+    @Test fun anImportsSideFileIsThereBeforeItsProjectFile() {
+        val dir = tmp.newFolder()
+        val ipf = File(dir, "p4.fcproj")
+        val imf = File(dir, "p4.media.json")
+        var projectFileThen: Boolean? = null
+        ProjectPair.writeImported(ipf, imf, "timeline".toByteArray(), JSONObject().put("media", "links"), { f, t ->
+            projectFileThen = ipf.exists()
+            DiskPairIo.writeText(f, t)
+        })
+        assertEquals("the project file was there before its side file", false, projectFileThen)
+        assertEquals(Settled.PAIRED, ProjectPair.settle(ipf, JSONObject(imf.readText()), 1))
+        // the app dying between the two: a side file alone, nothing listed
+        val dead = File(dir, "p5.fcproj")
+        runCatching { ProjectPair.writeImported(dead, File(dir, "p5.media.json"), "t".toByteArray(), JSONObject(), { f, t -> DiskPairIo.writeText(f, t); throw java.io.IOException("died") }) }
+        assertFalse(dead.exists())
+    }
 }

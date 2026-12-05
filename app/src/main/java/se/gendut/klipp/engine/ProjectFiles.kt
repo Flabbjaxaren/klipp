@@ -227,8 +227,10 @@ internal object ProjectPair {
     }
 
     /**
-     * An imported project's two files: [project] as [pf] (through a temporary file synced to storage and an atomic
-     * move), then the side file [side] – stamped for the project file as written – through [writeSide]. A package's side
+     * An imported project's two files: the side file [side] – stamped for [project]'s bytes – through [writeSide], then
+     * [project] as [pf] (through a temporary file synced to storage and an atomic move), checked to be those bytes. The
+     * project file last: it is what lists a project, so an import is never listed (nor left, when the app dies between
+     * the two) without its side file. A package's side
      * file carries the stamp of the project file it was packed with, but the import may change that file (fonts renamed
      * beside a different font of the same name): the side file then named bytes that were nowhere, the project opened as
      * a file from elsewhere, and its first save had no whole pair to keep – stopped between the two files, it opened the
@@ -237,6 +239,8 @@ internal object ProjectPair {
      */
     fun writeImported(pf: java.io.File, mf: java.io.File, project: ByteArray, side: org.json.JSONObject,
                       writeSide: (java.io.File, String) -> Unit, io: PairIo = DiskPairIo) {
+        val h = java.security.MessageDigest.getInstance("SHA-256").digest(project).joinToString("") { "%02x".format(it) }
+        writeSide(mf, side.put(KEY, org.json.JSONObject().put("fcproj", h)).toString())
         val tmp = java.io.File(pf.path + ".tmp")
         try {
             java.io.FileOutputStream(tmp).use { o -> o.write(project); o.fd.sync() }
@@ -244,7 +248,9 @@ internal object ProjectPair {
         } finally {
             tmp.delete()
         }
-        writeSide(mf, stamp(side, pf, io).toString())
+        // (the stamp is the file's as written)
+        val written = try { io.hash(pf) } catch (e: java.io.IOException) { throw e } catch (e: Exception) { throw java.io.IOException(e.message, e) }
+        if (written != h) throw java.io.IOException("the project file wasn't written as it was given")
     }
 
 
