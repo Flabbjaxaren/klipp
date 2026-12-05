@@ -21,7 +21,7 @@ object AutoReframe {
     var progress by mutableStateOf<Float?>(null)
         private set
     var message by mutableStateOf<String?>(null)
-    /** The clip the last reframe ran on (its [message], once it ended). */
+    /** The clip [message] is about: the last reframe's, or the last refused one's. */
     var messageFor by mutableStateOf<Long?>(null)
         private set
     private val scope = kotlinx.coroutines.MainScope()
@@ -32,8 +32,8 @@ object AutoReframe {
     fun start(ctx: Context, controller: ProjectController, clipId: Long, notify: ((String) -> Unit)? = null) {
         val (c, _, _) = controller.find(clipId) ?: return
         // (a freeze frame: one picture – nothing to follow; see AnalysisGuard.reframeBlocked)
-        AnalysisGuard.reframeBlocked(c.hold)?.let { why -> refuse(why, notify); return }
-        val uri = controller.uriOf(c.item) ?: run { message = Str.t(R.string.masktrack_file_missing); return }
+        AnalysisGuard.reframeBlocked(c.hold)?.let { why -> refuse(why, notify, clipId); return }
+        val uri = controller.uriOf(c.item) ?: run { message = Str.t(R.string.masktrack_file_missing); messageFor = clipId; return }
         // (the project load and the clip as they are now: the keyframes land only there – see applyReframe)
         val epoch = controller.projectEpoch
         val file = controller.sourceFileOf(c.item)
@@ -91,8 +91,8 @@ object AutoReframe {
      * here, and its "Stopped" then took the reason's place. While it runs, the reason is only told ([notify]); its card
      * keeps its progress, and its own message comes when it ends.
      */
-    internal fun refuse(why: String, notify: ((String) -> Unit)?) {
-        if (job?.isActive != true) message = why
+    internal fun refuse(why: String, notify: ((String) -> Unit)?, clipId: Long) {
+        if (job?.isActive != true) { message = why; messageFor = clipId }
         notify?.invoke(why)
     }
 

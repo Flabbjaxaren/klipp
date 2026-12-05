@@ -21,7 +21,7 @@ class ReframeRefusalTest {
         val running = Job()
         AutoReframe.job = running
         val told = mutableListOf<String>()
-        AutoReframe.refuse("a freeze frame", told::add)
+        AutoReframe.refuse("a freeze frame", told::add, clipId = 3)
         assertTrue("the other clip's reframe was stopped", running.isActive)
         assertEquals(listOf("a freeze frame"), told)
         // (the running one's card keeps its progress; its own message comes when it ends)
@@ -29,7 +29,13 @@ class ReframeRefusalTest {
     }
 
     @Test fun aRefusalWithNothingRunningGivesTheReason() {
-        AutoReframe.refuse("a freeze frame", null)
+        AutoReframe.refuse("a freeze frame", null, clipId = 3)
         assertEquals("a freeze frame", AutoReframe.message)
+    }
+
+    /** The reason given is this clip's: a freeze frame's card shows it, not as another clip's. */
+    @Test fun theReasonIsTheRefusedClips() {
+        AutoReframe.refuse("a freeze frame", null, clipId = 7)
+        assertEquals(7L, AutoReframe.messageFor)
     }
 }
