@@ -2296,11 +2296,10 @@ class ProjectController(
         if (!ProjectSwitch.mayLeave(saveLocked())) { onMessage(Str.t(R.string.projectcontroller_switch_stopped)); return@launch }
         // no saving while the engine switches projects (it would write the wrong content to the wrong file)
         // (its id as every new project's: [ProjectStore.reserve] – the time alone could be one a copy or import just took)
-        val nid = withContext(Dispatchers.IO) { store.reserve() }
+        val nid = store.reserve()
         restoring = true
         try {
-            clearFor(nid)
-            store.release(nid)
+            try { clearFor(nid) } finally { store.release(nid) }
             currentName = name.ifBlank { defaultName() }
             pendingSeq = PendingSequence(sampleRate, mono, fps?.takeIf { it.isFinite() && it >= 1.0 })
             export?.let { ExportSettings.save(context, currentId, it) }
@@ -2437,7 +2436,7 @@ class ProjectController(
             // read and written with no delete in between: the copy links the project's media, which a delete of the
             // project removed when it had looked for links before the copy was written. Made whole or not at all
             // ([ProjectStore.create]): a failed copy is removed before another operation can find it.
-            store.create({ nid = withContext(Dispatchers.IO) { store.reserve() }; pairForCopy(id) }, { c ->
+            store.create({ nid = store.reserve(); pairForCopy(id) }, { c ->
                 withContext(Dispatchers.IO) {
                     val o = c.side
                     val meta = o.optJSONObject("meta") ?: JSONObject()
@@ -2817,8 +2816,9 @@ class ProjectController(
      */
     fun importProject(from: Uri) = scope.launch {
         if (packProgress != null) return@launch
-        // (held until the project is in place: its media folder is made long before its files)
-        val nid = withContext(Dispatchers.IO) { store.reserve() }
+        // (held until the project is in place: its media folder is made long before its files; taken in the same step
+        // as the check above – nothing waits in between, so no second import or export starts meanwhile)
+        val nid = store.reserve()
         val dir = mediaDirOf(nid)
         // the package's LUTs and fonts are unpacked here first, and put in place beside the app's own from there
         val resDir = File(context.cacheDir, "import_$nid")
