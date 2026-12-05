@@ -17,9 +17,11 @@ import java.io.File
  *
  * A new project is published whole or not at all, under the lock: a failed write removes what it made before the lock
  * is let go (another operation never sees half a project), and a cancellation waits for the write (two small files)
- * instead of stopping it halfway.
+ * instead of stopping it halfway. Every way a project is made takes its id from [reserve].
  */
-internal class ProjectStore(private val projectDir: File, private val mediaRoot: File) {
+internal class ProjectStore(private val projectDir: File, private val mediaRoot: File,
+                            /** The open project's id: taken, also before its first save. */
+                            private val openId: () -> String? = { null }) {
     @PublishedApi internal val lock = Mutex()
 
     /** (tests: runs inside [create] between reading what the new project is made from and writing it) */
@@ -52,6 +54,29 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
             }
         }
     }
+
+    private val reserved = HashSet<String>()
+
+    /** (tests: the clock new ids are taken from) */
+    @Volatile internal var clockForTest: (() -> Long)? = null
+
+    /**
+     * A new project's id, held for the caller until [release]: none that a project's files (its versions, leftovers),
+     * thumbnail or media folder have, that [inUse] says is taken (the open project, not saved yet) or that another
+     * operation holds while it makes its project. Copies, restored versions, imports and new projects all take theirs
+     * here: the time alone, picked by each on its own, could give two of them the same id.
+     */
+    fun reserve(inUse: (String) -> Boolean = { false }): String = synchronized(reserved) {
+        var t = clockForTest?.invoke() ?: System.currentTimeMillis()
+        val names = projectDir.list().orEmpty()
+        val open = openId()
+        fun taken(id: String) = id in reserved || id == open || inUse(id) || File(mediaRoot, id).exists() || File(File(projectDir, "versions"), id).exists() ||
+            names.any { it.startsWith("$id.") || it.startsWith("$id (") }
+        while (taken("p$t")) t++
+        "p$t".also { reserved += it }
+    }
+
+    fun release(id: String) { synchronized(reserved) { reserved -= id } }
 
     /**
      * Deletes project [id]'s files – unless [mayDelete] says no (it is open), told under the lock, so a project opened

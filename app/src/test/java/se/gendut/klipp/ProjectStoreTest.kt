@@ -226,4 +226,25 @@ class ProjectStoreTest {
         }
         assertTrue(p2.none { it.exists() })
     }
+
+    /**
+     * Copies, imports and new projects took their ids each from the time on its own: at the same millisecond two got
+     * the same one, and the one that failed removed the other's files. Every id now comes from one place.
+     */
+    @Test fun newProjectsAtTheSameMomentGetDifferentIds() {
+        store.clockForTest = { 1_000L }
+        val got = java.util.Collections.synchronizedList(ArrayList<String>())
+        val threads = List(3) { Thread { got += store.reserve() } }
+        threads.forEach { it.start() }; threads.forEach { it.join() }
+        assertEquals(3, got.toSet().size)
+        assertEquals(setOf("p1000", "p1001", "p1002"), got.toSet())
+        // ids a project, its leftovers, its versions or media folder, or the open project have aren't given either
+        File(projects, "p1003.fcproj.prev").writeText("x")
+        File(projects, "versions/p1004").mkdirs()
+        File(media, "p1005").mkdirs()
+        assertEquals("p1007", store.reserve(inUse = { it == "p1006" }))
+        // a released id is free again once nothing on disk has it
+        store.release("p1000")
+        assertEquals("p1000", store.reserve())
+    }
 }

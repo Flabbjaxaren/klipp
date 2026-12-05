@@ -90,7 +90,7 @@ class ProjectController(
     private val offline = mutableMapOf<Long, Uri>()
     private val projectDir = java.io.File(context.filesDir, "projekt").apply { mkdirs() }
     /** Delete, copy, restore, open and rename of projects – one at a time ([ProjectStore]). */
-    private val store = ProjectStore(projectDir, File(context.filesDir, "media"))
+    private val store = ProjectStore(projectDir, File(context.filesDir, "media")) { currentId }
     private val prefs = context.getSharedPreferences("klipp", Context.MODE_PRIVATE)
     /** Current project (file name without extension). "aktuellt" = the project from before the projects page existed. */
     var currentId by mutableStateOf(prefs.getString("current", "aktuellt") ?: "aktuellt")
@@ -2295,9 +2295,12 @@ class ProjectController(
         // (the open project is left only once it is saved: a failed save keeps it open, with its work)
         if (!ProjectSwitch.mayLeave(saveLocked())) { onMessage(Str.t(R.string.projectcontroller_switch_stopped)); return@launch }
         // no saving while the engine switches projects (it would write the wrong content to the wrong file)
+        // (its id as every new project's: [ProjectStore.reserve] – the time alone could be one a copy or import just took)
+        val nid = withContext(Dispatchers.IO) { store.reserve() }
         restoring = true
         try {
-            clearFor("p" + System.currentTimeMillis())
+            clearFor(nid)
+            store.release(nid)
             currentName = name.ifBlank { defaultName() }
             pendingSeq = PendingSequence(sampleRate, mono, fps?.takeIf { it.isFinite() && it >= 1.0 })
             export?.let { ExportSettings.save(context, currentId, it) }
@@ -2404,17 +2407,7 @@ class ProjectController(
         }
     }
 
-    /**
-     * A new project's id no project, thumbnail or media folder has – told under [store]'s lock, where projects are
-     * made: the time alone could name one that was there, which the copy then wrote over (or, failing, removed).
-     */
-    private fun freshId(): String {
-        var t = System.currentTimeMillis()
-        while (listOf(File(projectDir, "p$t.fcproj"), File(projectDir, "p$t.media.json"), thumbFile("p$t"), mediaDirOf("p$t")).any { it.exists() }) t++
-        return "p$t"
-    }
-
-    /** The files a new project [id] was being made with – none were there before ([freshId]). */
+    /** The files a new project [id] was being made with – none were there before ([ProjectStore.reserve]). */
     private fun removeMade(id: String) {
         for (f in listOf(File(projectDir, "$id.fcproj"), File(projectDir, "$id.media.json"), thumbFile(id))) f.delete()
         projectDir.listFiles { f -> f.name.startsWith("$id.") && f.name.endsWith(".tmp") }?.forEach { it.delete() }
@@ -2443,7 +2436,7 @@ class ProjectController(
             // read and written with no delete in between: the copy links the project's media, which a delete of the
             // project removed when it had looked for links before the copy was written. Made whole or not at all
             // ([ProjectStore.create]): a failed copy is removed before another operation can find it.
-            store.create({ nid = withContext(Dispatchers.IO) { freshId() }; pairForCopy(id) }, { c ->
+            store.create({ nid = withContext(Dispatchers.IO) { store.reserve() }; pairForCopy(id) }, { c ->
                 withContext(Dispatchers.IO) {
                     val o = c.side
                     val meta = o.optJSONObject("meta") ?: JSONObject()
@@ -2456,6 +2449,8 @@ class ProjectController(
         } catch (e: Exception) {
             // (what the copy made is already removed; the app doesn't crash)
             onMessage(Str.t(R.string.projectcontroller_duplicate_failed, e.message.orEmpty()))
+        } finally {
+            if (nid.isNotEmpty()) store.release(nid)
         }
         projectsRevision++
     }
@@ -2513,7 +2508,7 @@ class ProjectController(
             // whole or not at all, as a copy is
             store.create({
                 withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    nid = freshId()
+                    nid = store.reserve()
                     val dir = versionDir(id)
                     File(dir, "$stamp.fcproj").readBytes() to readSide(File(dir, "$stamp.media.json")).first
                 }
@@ -2531,6 +2526,8 @@ class ProjectController(
             throw e
         } catch (e: Exception) {
             onMessage(Str.t(R.string.projectcontroller_version_failed, e.message.orEmpty()))
+        } finally {
+            if (nid.isNotEmpty()) store.release(nid)
         }
         projectsRevision++
     }
@@ -2819,9 +2816,8 @@ class ProjectController(
      */
     fun importProject(from: Uri) = scope.launch {
         if (packProgress != null) return@launch
-        var t = System.currentTimeMillis()
-        while (listOf(File(projectDir, "p$t.fcproj"), File(projectDir, "p$t.media.json"), thumbFile("p$t"), mediaDirOf("p$t")).any { it.exists() }) t++
-        val nid = "p$t"
+        // (held until the project is in place: its media folder is made long before its files)
+        val nid = withContext(Dispatchers.IO) { store.reserve() }
         val dir = mediaDirOf(nid)
         // the package's LUTs and fonts are unpacked here first, and put in place beside the app's own from there
         val resDir = File(context.cacheDir, "import_$nid")
@@ -2900,6 +2896,7 @@ class ProjectController(
             onMessage(Str.t(R.string.projectcontroller_import_project_failed, Str.t(R.string.projectcontroller_package_too_large)))
         } finally {
             runCatching { resDir.deleteRecursively() }
+            store.release(nid)
             packProgress = null
         }
     }
