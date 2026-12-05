@@ -101,7 +101,8 @@ object AudioChannels {
         val pick = resolve(play, layout, stream, sourceChannels) ?: return null
         if (stream != 0 || play != layout || pick.uri != play || ProRes.audioSlots(layout) != null) return pick
         return when (AudioStreams.timing(layout)) {
-            null, AudioStreams.Timing.REGULAR -> pick
+            // (uncertain: the file as it is – the preview warns, the export stops; [AudioStreams.Timing.UNCERTAIN])
+            null, AudioStreams.Timing.REGULAR, AudioStreams.Timing.UNCERTAIN -> pick
             // (the stand-in holds the first stream with all its channels: the same picks)
             AudioStreams.Timing.IRREGULAR -> AudioStreams.standIn(layout, 0)?.let { Pick(it, pick.picks) }
             AudioStreams.Timing.FAILED -> null

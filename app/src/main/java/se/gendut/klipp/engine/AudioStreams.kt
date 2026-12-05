@@ -31,8 +31,9 @@ import se.gendut.klipp.Str
  * - Stream k ≥ 1: Media3 plays only a file's first audio track, so a clip of another stream plays its stand-in.
  * - Stream 0, when its timing is off ([AudioTiming]: it starts late or has a gap): Media3 places a file's sound by
  *   counting its samples, so the gap closed up and a late start was lost or stretched the clip (F90/F91); such a
- *   stream plays from its stand-in too. Each file's first stream is checked once (in the background, at import, when
- *   a project opens, after a relink; the verdict is kept), and the export checks again and waits for the stand-in.
+ *   stream plays from its stand-in too. Each file's first stream is checked once (in the background, once a clip of
+ *   it is on the timeline – a project opened, a clip placed, a relink – or its sound is analysed; the verdict is
+ *   kept), and the export checks again and waits for the stand-in.
  *   Until a stand-in is ready the clip plays no sound (never the file's, known to be off its time), and the timeline's
  *   chip says the sound is being prepared.
  * See [AudioChannels].
@@ -50,8 +51,9 @@ object AudioStreams {
      * 4: silence on to the file's end (a clip past the end of the sound – a file whose sound stops before its picture,
      * or a late stream's – plays silence instead of a clip end the stand-in doesn't reach), and named by the file's size
      * and change time (a file replaced under the same address gets its own).
+     * 5: the first stream decoded by the player's reading (Media3's extractor), the times the player plays the file by.
      */
-    const val VERSION = 4
+    const val VERSION = 5
 
     /** Increments when a stand-in is ready (playback is then rebuilt). */
     var revision by mutableIntStateOf(0)
@@ -92,6 +94,7 @@ object AudioStreams {
     fun probe(context: Context, uri: Uri): List<Int>? {
         val k = uri.toString()
         counts[k]?.let { return it }
+        probeForTest?.let { f -> return f(uri)?.also { counts[k] = it } }
         val r = runCatching {
             val ex = MediaExtractor()
             try {
@@ -212,9 +215,11 @@ object AudioStreams {
     /**
      * The files whose first stream the timeline's audio clips play from the file itself (the clip's own sound, not
      * reversed – a reversed clip plays its reversed file), with the media's name; [export]: only what the export plays
-     * ([needed]'s rules: enabled clips on tracks that are heard, without ready rendered effects).
+     * ([needed]'s rules: enabled clips on tracks that are heard, without ready rendered effects); [derived]: also the
+     * clips that play a reversed or rendered file made from it (decoded by the device's times – an uncertain timing
+     * concerns them too).
      */
-    private fun firsts(s: Snapshot, uriOf: (Long) -> Uri?, export: Boolean = false, master: Float = 1f): List<Need> {
+    private fun firsts(s: Snapshot, uriOf: (Long) -> Uri?, export: Boolean = false, master: Float = 1f, derived: Boolean = false, onlyDerived: Boolean = false): List<Need> {
         val q = s.sequence ?: return emptyList()
         val anySolo = q.audio.any { it.solo }
         val out = ArrayList<Need>()
@@ -222,8 +227,13 @@ object AudioStreams {
         for (t in q.audio) {
             if (export && !CompositionBuilder.trackPlays(t, anySolo, master)) continue
             for (c in t.clips) {
-                if (c.audioStream != 0 || c.item < 0 || c.reverse) continue
-                if (export && (!c.enabled || AudioRenders.rewrite(c, t) !== c)) continue
+                if (c.audioStream != 0 || c.item < 0) continue
+                // [derived]: also clips that play a file made from this one by its times (reversed, rendered effects)
+                val viaFile = c.reverse || AudioRenders.rewrite(c, t) !== c
+                if (!derived && !onlyDerived && (c.reverse || (export && viaFile))) continue
+                // [onlyDerived]: just those
+                if (onlyDerived && !viaFile) continue
+                if (export && !c.enabled) continue
                 val u = uriOf(c.item)?.takeIf { ProRes.audioSlots(it) == null } ?: continue
                 if (out.any { it.uri == u }) continue
                 val name = byId[c.item]?.name?.takeIf { it.isNotEmpty() } ?: u.lastPathSegment ?: u.toString()
@@ -240,19 +250,35 @@ object AudioStreams {
     fun ensure(context: Context, s: Snapshot, uriOf: (Long) -> Uri?) {
         val c = context.applicationContext
         val used = HashSet<String>()
-        for ((u, k) in wanted(s, uriOf)) { start(c, u, k); used += key(u, k) }
+        for ((u, k) in wanted(s, uriOf)) { revalidate(c, u); start(c, u, k); used += key(u, k) }
         val firsts = firsts(s, uriOf)
+        // (also the files played through a reversed or rendered file: checked, and warned of when uncertain)
+        val sources = firsts(s, uriOf, derived = true)
+        val derived = firsts(s, uriOf, onlyDerived = true).map { it.uri }.toSet()
         onTimeline = firsts.map { it.uri.toString() }.toSet()
         val now = System.currentTimeMillis()
-        for (n in firsts) {
+        for (n in sources) {
             names[n.uri.toString()] = n.name
+            // (a file replaced under its address: its verdict and stand-in are forgotten, and it is checked again)
+            if (timings.containsKey(n.uri.toString())) revalidate(c, n.uri)
             val t = timings[n.uri.toString()]
             when (t?.timing) {
                 null -> check(c, n.uri)
-                Timing.IRREGULAR -> { used += key(n.uri, 0); start(c, n.uri, 0) }
+                Timing.IRREGULAR -> if (firsts.any { it.uri == n.uri }) { used += key(n.uri, 0); start(c, n.uri, 0) }
                 // a file that couldn't be read (a card not mounted yet, a grant not back): tried again now and then
                 Timing.FAILED -> if (now - t.at > RETRY_MS) check(c, n.uri, again = true)
+                // (said once: the preview plays it as it is, the export stops)
+                Timing.UNCERTAIN -> if (told.add("${n.uri}#uncertain")) {
+                    val why = t.why
+                    main.post { onMessage?.invoke(Str.t(R.string.audio_timing_uncertain, n.name, why)) }
+                }
                 Timing.REGULAR -> {}
+            }
+            // reversed or rendered sound of a file the two readings disagree on: placed by the device's reading, not
+            // the player's – said once (the export stops)
+            if (t != null && t.timing != Timing.FAILED && !t.derivedOk && n.uri in derived && told.add("${n.uri}#derived")) {
+                val why = t.why
+                main.post { onMessage?.invoke(Str.t(R.string.audio_timing_uncertain_derived, n.name, why)) }
             }
         }
         inUse = used
@@ -261,14 +287,28 @@ object AudioStreams {
 
     // ------------------------------------------------------------------ the first stream's timing (F90/F91)
 
-    /** A file's first stream: plays from the file ([REGULAR]), from its stand-in ([IRREGULAR]), or couldn't be checked. */
-    enum class Timing { REGULAR, IRREGULAR, FAILED }
+    /**
+     * A file's first stream, as checked for its own playback (the player's reading – see [verdict]):
+     * - [REGULAR]: verified in time;
+     * - [IRREGULAR]: off its time and correctable: plays from its stand-in, decoded by the same reading;
+     * - [UNCERTAIN]: can't be confirmed – the player can't read it (only the device can, and finds it in time). The
+     *   preview plays the file as it is, with a warning; the export stops and says so (never taken for in time);
+     * - [FAILED]: neither could read it.
+     * Reversed and rendered sound, placed by the device's reading, is verified separately ([derivedOk]).
+     */
+    enum class Timing { REGULAR, IRREGULAR, UNCERTAIN, FAILED }
 
     /** A verdict, for the file as it was ([identity]); [why] says what was found or what went wrong. */
-    private class Checked(val identity: String, val timing: Timing, val why: String, val at: Long = System.currentTimeMillis())
+    private class Checked(val identity: String, val timing: Timing, val why: String, val derivedOk: Boolean = true, val keep: Boolean = true, val at: Long = System.currentTimeMillis())
 
     /** A file that couldn't be checked is checked again (by [ensure]) after this long. */
     private const val RETRY_MS = 30_000L
+
+    /** Tests: a file's stream channel counts (Robolectric's extractor reads no real file). */
+    @Volatile internal var probeForTest: ((Uri) -> List<Int>?)? = null
+
+    /** Tests: the player's reading in place of Media3's. */
+    @Volatile internal var playerScanForTest: ((Context, Uri) -> AudioTiming.Report)? = null
 
     /** Tests: the device extractor's reading (Robolectric's extractor reads no real file). */
     @Volatile internal var deviceScanForTest: ((Context, Uri) -> AudioTiming.Report)? = null
@@ -283,7 +323,7 @@ object AudioStreams {
     fun timing(uri: Uri): Timing? = timings[uri.toString()]?.timing
 
     /**
-     * Checks [uri]'s first stream in the background (import, project open, relink; a file checked before has its
+     * Checks [uri]'s first stream in the background (a file on the timeline, one analysed; a file checked before has its
      * verdict kept – [TimingStore] – which is looked up at once, never behind another file's full read). [again]: also
      * a file checked this run (the export: it may have changed since; a FAILED one is read again). [name]: the media's.
      */
@@ -298,8 +338,13 @@ object AudioStreams {
             try {
                 val id = identity(c, uri)
                 val before = timings[k]
+                // the file can't be looked at just now: no verdict (what was known of it stays – it may be back soon)
+                if (id.startsWith("-1:")) {
+                    if (before == null || before.timing == Timing.FAILED) apply(c, uri, before, Checked(before?.identity ?: id, Timing.FAILED, Str.t(R.string.audio_timing_unreadable), keep = false), stored = true)
+                    return@execute
+                }
                 val kept = if (before != null && before.identity == id && before.timing != Timing.FAILED) before
-                    else TimingStore.get(c, "$k|$id")?.let { (t, why) -> Checked(id, t, why) }
+                    else TimingStore.get(c, "$k|$id")?.let { (t, ok, why) -> Checked(id, t, why, ok) }
                 if (kept != null) apply(c, uri, before, kept, stored = true)
                 else {
                     queued = true
@@ -325,7 +370,7 @@ object AudioStreams {
         if (before != null && before.identity != now.identity) { forget(k); probe(c, uri) }
         identities[k] = now.identity
         timings[k] = now
-        if (!stored && now.timing != Timing.FAILED) TimingStore.put(c, "$k|${now.identity}", now.timing, now.why)
+        if (!stored && now.keep && now.timing != Timing.FAILED) TimingStore.put(c, "$k|${now.identity}", now.timing, now.derivedOk, now.why)
         val shown = k in onTimeline
         when (now.timing) {
             Timing.IRREGULAR -> {
@@ -340,61 +385,169 @@ object AudioStreams {
                 // read again later (a card mounted, a grant back) – also while nothing on the timeline changes
                 if (shown) main.postDelayed({ if (timings[k] === now && k in onTimeline) check(c, uri, again = true) }, RETRY_MS)
             }
+            Timing.UNCERTAIN -> {
+                if (!stored) se.gendut.klipp.CrashReport.note("audio timing of ${uri.lastPathSegment}: uncertain (${now.why})")
+                val name = names[k] ?: uri.lastPathSegment ?: k
+                if (shown && told.add("$k#uncertain")) main.post { onMessage?.invoke(Str.t(R.string.audio_timing_uncertain, name, now.why)) }
+            }
             Timing.REGULAR -> {}
         }
-        // the player plays the file's sound while a check runs: only a verdict that takes it away (or gives it back)
-        // rebuilds it – and only for a file the timeline plays
-        if (shown && before?.timing != now.timing && (now.timing != Timing.REGULAR || before != null)) main.post { revision++ }
+        // the player plays the file's sound while a check runs: only a verdict that changes what it plays rebuilds it
+        // – and only for a file the timeline plays
+        if (shown && plays(before?.timing) != plays(now.timing)) main.post { revision++ }
+    }
+
+    /** What the player plays for a verdict (see [AudioChannels.played]): the file, its stand-in, or nothing. */
+    private fun plays(t: Timing?): Int = when (t) { null, Timing.REGULAR, Timing.UNCERTAIN -> 0; Timing.IRREGULAR -> 1; Timing.FAILED -> 2 }
+
+    /**
+     * Checks whether a file used for its streams ≥ 1 changed under its address (its size and change time), at most every
+     * [REVALIDATE_MS]: a file replaced there is another file – its stand-ins, stream counts and verdict are forgotten and
+     * made again. (The first stream's check does this for its own file, [check]; the export does it at once, [await].)
+     */
+    private fun revalidate(c: Context, uri: Uri, now: Boolean = false) {
+        val k = uri.toString()
+        val t = System.currentTimeMillis()
+        // (the preview's look waits while an export runs: what the export checked and waited for stays as it was)
+        if (!now && BackgroundWork.exporting) return
+        if (!now && t - (revalidated[k] ?: 0L) < REVALIDATE_MS) return
+        revalidated[k] = t
+        val work = {
+            val id = runCatching { identity(c, uri) }.getOrNull()
+            val old = identities[k]
+            // ("-1:…": the file couldn't be looked at just now – not a change)
+            if (id != null && !id.startsWith("-1:") && old != null && old != id) {
+                se.gendut.klipp.CrashReport.note("audio of ${uri.lastPathSegment}: the file changed – its stand-ins are made again")
+                forget(k)
+                timings.remove(k)
+                identities[k] = id
+                probe(c, uri)
+                main.post { revision++ }
+            } else if (id != null && old == null && !id.startsWith("-1:")) identities.putIfAbsent(k, id)
+        }
+        if (now) work() else looker.execute { work() }
+    }
+
+    private val revalidated = ConcurrentHashMap<String, Long>()
+    private const val REVALIDATE_MS = 10_000L
+
+    /**
+     * [uri]'s first stream's verdict, waited for (checked again: the file may have changed): for what reads the file's
+     * sound itself and must place it as the player plays it – speech recognition, beat detection ([SpeechAudio]). A
+     * ProRes intermediate plays as it is ([REGULAR]). Cancellable.
+     */
+    suspend fun awaitTiming(context: Context, uri: Uri): Timing = withContext(Dispatchers.IO) {
+        if (ProRes.audioSlots(uri) != null) return@withContext Timing.REGULAR
+        val k = uri.toString()
+        check(context, uri, again = true)
+        while (checking.contains(k)) delay(50)
+        timing(uri) ?: Timing.FAILED
     }
 
     /** Reads and judges [uri]'s first stream with both extractors ([verdict]). */
     private fun judge(c: Context, uri: Uri, id: String): Checked {
         scansForTest.incrementAndGet()
         val android = runCatching { deviceScanForTest?.invoke(c, uri) ?: AudioTiming.scan(c, uri, 0, AudioTiming.By.ANDROID) }
-        // Media3's reading (it reads the whole file, picture too) only where it can change the verdict: the device's
-        // extractor can't read the stream, or finds it off its time (then both must agree – [verdict])
-        val media3 = if (android.getOrNull()?.verdict == AudioTiming.Verdict.REGULAR) Result.failure(NotRead())
-            else runCatching { AudioTiming.scan(c, uri, 0, AudioTiming.By.MEDIA3) }
+        val media3 = runCatching { playerScanForTest?.invoke(c, uri) ?: AudioTiming.scan(c, uri, 0, AudioTiming.By.MEDIA3) }
         (android.exceptionOrNull() as? InterruptedException ?: media3.exceptionOrNull() as? InterruptedException)?.let { throw it }
-        val (t, why) = verdict(android, media3)
-        return Checked(id, t, why)
+        // a reading that broke off or stopped short (an I/O error, a card going away – not "this extractor reads no such
+        // stream"): no verdict now – FAILED, not kept, read again later
+        listOf(android, media3).mapNotNull { it.exceptionOrNull() }.firstOrNull { it !is AudioTiming.Unreadable && it !is AudioTiming.CantOpen }
+            ?.let { return Checked(id, Timing.FAILED, Str.t(R.string.audio_timing_unreadable) + " (${it.message ?: it.javaClass.simpleName})") }
+        // (an error mid-read is taken for the end by both extractors: two readings that end more than a second apart –
+        // one stopped short – are no verdict now; a track's own length can't tell, Matroska gives every track the file's)
+        val endA = android.getOrNull()?.lastUs?.takeIf { it >= 0 }
+        val endM = media3.getOrNull()?.lastUs?.takeIf { it >= 0 }
+        if (endA != null && endM != null && Math.abs(endA - endM) > 1_000_000L)
+            return Checked(id, Timing.FAILED, Str.t(R.string.audio_timing_unreadable) + " (the readings end at ${endA / 1000} and ${endM / 1000} ms)", keep = false)
+        // Ogg: Media3 times the packets by adding their lengths, so its reading is verified only when those add up to where
+        // the file's own pages say the sound ends (a granule jump – a gap, a cut stream – shows there)
+        val ogg = isOgg(c, uri)
+        val player = if (!ogg) media3 else media3.map { r -> r.copy(verified = r.verified && oggAgrees(c, uri, r)) }
+        val v = verdict(android, player, deviceEstimates = ogg)
+        // (one reader couldn't open the file: the verdict is used, not kept – it may open next time)
+        val opened = android.exceptionOrNull() !is AudioTiming.CantOpen && media3.exceptionOrNull() !is AudioTiming.CantOpen
+        return Checked(id, v.timing, v.why, v.derivedOk, keep = opened)
     }
 
+    /** Whether [r]'s packets end where [uri]'s last Ogg page says the sound ends (within [AudioTiming.DRIFT_US]). */
+    private fun oggAgrees(c: Context, uri: Uri, r: AudioTiming.Report): Boolean = runCatching {
+        val head = c.contentResolver.openInputStream(uri)?.use { it.readNBytesCompat(65_536) } ?: return@runCatching false
+        val tail = c.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+            java.io.FileInputStream(pfd.fileDescriptor).use { fis -> val ch = fis.channel; val n = minOf(65_536L, ch.size()); ch.position(ch.size() - n); val b = ByteBuffer.allocate(n.toInt()); while (b.hasRemaining() && ch.read(b) > 0) {}; b.array() }
+        } ?: return@runCatching false
+        val end = AudioTiming.oggEndUs(head, tail) ?: return@runCatching false
+        // (the last packet may be trimmed – Ogg's end trim: the pages may end up to its length before the packets do,
+        // never after them – a gap or a cut start puts the pages' end later)
+        val packetsEnd = r.lastUs + Math.round(r.blockUs)
+        end <= packetsEnd + AudioTiming.DRIFT_US && end >= packetsEnd - Math.round(r.blockUs) - AudioTiming.DRIFT_US
+    }.getOrDefault(false)
+
+    private fun java.io.InputStream.readNBytesCompat(n: Int): ByteArray {
+        val b = ByteArray(n); var k = 0
+        while (k < n) { val r = read(b, k, n - k); if (r < 0) break; k += r }
+        return b.copyOf(k)
+    }
+
+    /** Whether [uri] is an Ogg file (Android's Ogg reader estimates the packets' times within a page – [verdict]). */
+    internal fun isOgg(c: Context, uri: Uri): Boolean = runCatching {
+        c.contentResolver.openInputStream(uri)?.use { i -> val b = ByteArray(4); i.read(b) == 4 && String(b, Charsets.US_ASCII) == "OggS" } ?: false
+    }.getOrDefault(false)
+
+    /** A check's result: the verdict for the file's own playback, whether reversed and rendered sound agrees, and why. */
+    internal data class Verdict(val timing: Timing, val derivedOk: Boolean, val why: String)
+
     /**
-     * The verdict from the two extractors' reports: the device's (which the stand-in is decoded with) and Media3's (the
-     * player's own reading of the file).
-     * - Both read it: off its time ([Timing.IRREGULAR]) only when both say so and agree on where (the start – priming
-     *   below 0 counts as 0 – and the largest deviation, within [AudioTiming.DRIFT_US]). When they disagree (an edit
-     *   list one of them reads differently), the stand-in – placed by the device's times – could be no better than the
-     *   file, or worse: the file plays as it always has, and the disagreement is noted.
-     * - Only the device's reads it (or Media3's wasn't needed, [judge]): its verdict. Only Media3's (some PCM the device
-     *   can't read): in time as far as can be done – no stand-in can be decoded, so the file plays as it always has.
-     * - Neither: [Timing.FAILED] – never counted as in time.
+     * The verdict from the two readings: the player's (Media3's – what the preview and export play, and what the first
+     * stream's stand-in and speech analysis are decoded with) and the device's (Android's – what reversed and rendered
+     * sound and the waveform are decoded with). Only what is verified counts as in time:
+     * - both read it and agree (by their numbers: the start – priming below 0 counts as 0 – and the largest deviation
+     *   within [AudioTiming.DRIFT_US], whichever side of a threshold each falls): off its time by either –
+     *   [Timing.IRREGULAR] (the stand-in, placed by the times, is right either way); in time – [Timing.REGULAR] when a
+     *   reading is verified ([AudioTiming.Report.verified]), else [Timing.UNCERTAIN];
+     * - they disagree: [Timing.UNCERTAIN] – the preview plays the file as it is with a warning, the export stops;
+     * - only one reads it (the other reads no such stream, or couldn't open the file): its verdict – off its time:
+     *   [Timing.IRREGULAR] (its stand-in decoded by that reading); in time and verified: [Timing.REGULAR]; otherwise
+     *   [Timing.UNCERTAIN]. Only the device reads it and finds it in time: the player can't confirm it – UNCERTAIN;
+     * - neither: [Timing.FAILED].
+     * [deviceEstimates]: Android's reading is no reading (its Ogg reader estimates the packets' times within a page – a
+     * normal Ogg Opus file came out ±15 ms jittered, 37 ms late, against Media3's exact times): the player's alone
+     * decides, and reversed or rendered sound – placed by that estimate – is not verified ([Verdict.derivedOk]).
      */
-    internal fun verdict(android: Result<AudioTiming.Report>, media3: Result<AudioTiming.Report>): Pair<Timing, String> {
-        val a = android.getOrNull()
+    internal fun verdict(android: Result<AudioTiming.Report>, media3: Result<AudioTiming.Report>, deviceEstimates: Boolean = false): Verdict {
+        val a = android.getOrNull()?.takeUnless { deviceEstimates }
         val m = media3.getOrNull()
         fun ms(us: Long) = "%.0f".format(java.util.Locale.ROOT, us / 1000.0)
         fun said(r: AudioTiming.Report) = "first ${ms(r.firstUs)} ms, worst ${ms(r.worstUs)} ms at ${ms(r.worstAtUs)} ms (${r.how})"
-        if (a == null && m == null) return Timing.FAILED to Str.t(R.string.audio_timing_unreadable)
-        // only the device's extractor read it (Media3's reading not needed, or it failed): its verdict
-        if (m == null) return (if (a!!.verdict == AudioTiming.Verdict.IRREGULAR) Timing.IRREGULAR else Timing.REGULAR) to said(a)
-        // only Media3 reads it (24-bit big-endian PCM …): a stand-in – decoded by the device – can't be made, so the file
-        // plays as it always has, whatever Media3 finds
-        if (a == null) return Timing.REGULAR to (if (m.verdict == AudioTiming.Verdict.IRREGULAR) "not put in time: only the player reads it – ${said(m)}" else said(m))
-        val offA = a.verdict == AudioTiming.Verdict.IRREGULAR
-        val offM = m.verdict == AudioTiming.Verdict.IRREGULAR
-        if (!offA && !offM) return Timing.REGULAR to said(m)
-        val agree = offA && offM && Math.abs(maxOf(a.firstUs, 0) - maxOf(m.firstUs, 0)) <= AudioTiming.DRIFT_US &&
-            Math.abs(a.worstUs - m.worstUs) <= AudioTiming.DRIFT_US
-        return if (agree) Timing.IRREGULAR to said(a) else Timing.REGULAR to "the extractors disagree – device: ${said(a)}; player: ${said(m)}"
+        val off = AudioTiming.Verdict.IRREGULAR
+        val derived = !deviceEstimates
+        val est = if (deviceEstimates) "; " + Str.t(R.string.audio_timing_why_device_estimates) else ""
+        if (a == null && m == null) return Verdict(Timing.FAILED, false, Str.t(R.string.audio_timing_unreadable))
+        // off its time, but no reading a stand-in can be decoded from (big-endian or 24-bit PCM): not correctable here
+        val fixable = (a?.decodable ?: false) || (m?.decodable ?: false)
+        val notFixable = Str.t(R.string.audio_timing_why_player_only)
+        if (m == null) return if (a!!.verdict == off) (if (fixable) Verdict(Timing.IRREGULAR, derived, "device: " + said(a)) else Verdict(Timing.UNCERTAIN, derived, notFixable + " – device: " + said(a)))
+            else Verdict(Timing.UNCERTAIN, derived, Str.t(R.string.audio_timing_why_player_unreadable) + " – device: " + said(a))
+        if (a == null) return when {
+            m.verdict == off -> if (fixable) Verdict(Timing.IRREGULAR, derived, "player: " + said(m) + est) else Verdict(Timing.UNCERTAIN, derived, notFixable + " – player: " + said(m) + est)
+            m.verified -> Verdict(Timing.REGULAR, derived, "player: " + said(m) + est)
+            else -> Verdict(Timing.UNCERTAIN, derived, Str.t(R.string.audio_timing_why_unverified) + " – player: " + said(m) + est)
+        }
+        val agree = Math.abs(maxOf(a.firstUs, 0) - maxOf(m.firstUs, 0)) <= AudioTiming.DRIFT_US && Math.abs(a.worstUs - m.worstUs) <= AudioTiming.DRIFT_US
+        if (!agree) return Verdict(Timing.UNCERTAIN, false, Str.t(R.string.audio_timing_why_disagree) + " – device: ${said(a)}; player: ${said(m)}")
+        return when {
+            a.verdict == off || m.verdict == off -> if (fixable) Verdict(Timing.IRREGULAR, true, "player: " + said(m)) else Verdict(Timing.UNCERTAIN, true, notFixable + " – player: " + said(m))
+            a.verified || m.verified -> Verdict(Timing.REGULAR, true, "player: " + said(m))
+            else -> Verdict(Timing.UNCERTAIN, true, Str.t(R.string.audio_timing_why_unverified) + " – player: " + said(m))
+        }
     }
 
-    /** Media3's reading wasn't needed ([judge]). */
-    private class NotRead : Exception("not read")
+    /** Whether [uri]'s reversed and rendered sound is placed as the player places the file ([Verdict.derivedOk]). */
+    fun derivedOk(uri: Uri): Boolean = timings[uri.toString()]?.derivedOk ?: true
 
     /** A file that changed under its address: what was known of it belongs to the earlier file. */
     private fun forget(k: String) {
+        told.removeIf { it.startsWith("$k#") }
         counts.remove(k)
         ready.keys.removeIf { it.startsWith("$k#") }
         failed.keys.removeIf { it.startsWith("$k#") }
@@ -407,15 +560,16 @@ object AudioStreams {
     private object TimingStore {
         private const val NAME = "audio-timing.tsv"
         private const val MAX = 4000
-        private var lines: LinkedHashMap<String, Pair<Timing, String>>? = null
+        private var lines: LinkedHashMap<String, Triple<Timing, Boolean, String>>? = null
 
-        @Synchronized private fun load(c: Context): LinkedHashMap<String, Pair<Timing, String>> {
+        @Synchronized private fun load(c: Context): LinkedHashMap<String, Triple<Timing, Boolean, String>> {
             lines?.let { return it }
-            val m = LinkedHashMap<String, Pair<Timing, String>>()
+            val m = LinkedHashMap<String, Triple<Timing, Boolean, String>>()
             runCatching {
                 File(c.filesDir, NAME).takeIf { it.isFile }?.forEachLine { l ->
+                    // key, verdict, whether reversed/rendered sound agrees (1/0), why
                     val p = l.split('\t')
-                    if (p.size >= 3) runCatching { m[p[0]] = Timing.valueOf(p[1]) to p[2] }
+                    if (p.size >= 4) runCatching { m[p[0]] = Triple(Timing.valueOf(p[1]), p[2] == "1", p[3]) }
                 }
             }
             lines = m
@@ -424,17 +578,17 @@ object AudioStreams {
 
         private fun keyOf(k: String) = "$k|v${AudioTiming.VERSION}"
 
-        @Synchronized fun get(c: Context, k: String): Pair<Timing, String>? = load(c)[keyOf(k)]
+        @Synchronized fun get(c: Context, k: String): Triple<Timing, Boolean, String>? = load(c)[keyOf(k)]
 
-        @Synchronized fun put(c: Context, k: String, t: Timing, why: String) {
+        @Synchronized fun put(c: Context, k: String, t: Timing, derivedOk: Boolean, why: String) {
             val m = load(c)
             m.remove(keyOf(k))
-            m[keyOf(k)] = t to why.replace('\t', ' ').replace('\n', ' ')
+            m[keyOf(k)] = Triple(t, derivedOk, why.replace('\t', ' ').replace('\n', ' '))
             while (m.size > MAX) m.remove(m.keys.first())
             runCatching {
                 val f = File(c.filesDir, NAME)
                 val tmp = File(c.filesDir, "$NAME.tmp")
-                tmp.writeText(m.entries.joinToString("") { "${it.key}\t${it.value.first}\t${it.value.second}\n" })
+                tmp.writeText(m.entries.joinToString("") { "${it.key}\t${it.value.first}\t${if (it.value.second) 1 else 0}\t${it.value.third}\n" })
                 tmp.renameTo(f)
             }
         }
@@ -477,6 +631,11 @@ object AudioStreams {
         return out.distinctBy { key(it.uri, it.stream) }
     }
 
+    /** The export stopped: the timing of these files' sound (the media's name, why) can't be made sure of ([Timing.UNCERTAIN]). */
+    class TimingUncertainException(val files: List<Pair<String, String>>) : IllegalStateException(
+        Str.t(R.string.audio_timing_uncertain_export, files.joinToString("; ") { (name, why) -> Str.t(R.string.audio_timing_uncertain_item, name, why) })
+    )
+
     /** Stand-ins the export needs that couldn't be made: (the media's name, the stream, why). */
     class MissingStreamsException(val missing: List<Triple<String, Int, String>>) : IllegalStateException(
         Str.t(R.string.audio_streams_missing, missing.joinToString("; ") { (name, k, why) ->
@@ -502,22 +661,42 @@ object AudioStreams {
     suspend fun await(context: Context, s: Snapshot, uriOf: (Long) -> Uri?, master: Float = 1f, audio: Boolean = true) = withContext(Dispatchers.IO) {
         val c = context.applicationContext
         val firsts = if (audio) firsts(s, uriOf, export = true, master = master) else emptyList()
+        // every file whose first stream the export's sound comes from – also through a reversed or rendered file: an
+        // uncertain one stops the export whichever way it is played
+        val sources = if (audio) firsts(s, uriOf, export = true, master = master, derived = true) else emptyList()
+        val derived = if (audio) firsts(s, uriOf, export = true, master = master, onlyDerived = true).map { it.uri }.toSet() else emptySet()
         val need = ArrayList(needed(s, uriOf, master, audio))
         // the others are made in the background for the preview, as before; the export doesn't wait for them
-        if (need.isEmpty() && firsts.isEmpty()) { ensure(context, s, uriOf); return@withContext }
-        if (firsts.isNotEmpty()) {
-            for (n in firsts) { names[n.uri.toString()] = n.name; check(c, n.uri, again = true) }
+        if (need.isEmpty() && sources.isEmpty()) { ensure(context, s, uriOf); return@withContext }
+        if (sources.isNotEmpty()) {
+            for (n in sources) { names[n.uri.toString()] = n.name; check(c, n.uri, again = true) }
             // (the timeline's files: a verdict reached now starts the stand-in at once)
             onTimeline = onTimeline + firsts.map { it.uri.toString() }
-            while (firsts.any { checking.contains(it.uri.toString()) }) delay(100)
+            while (sources.any { checking.contains(it.uri.toString()) }) delay(100)
             val unchecked = ArrayList<Triple<String, Int, String>>()
-            for (n in firsts) when (timing(n.uri)) {
-                Timing.IRREGULAR -> need += n
-                Timing.REGULAR -> {}
-                else -> unchecked += Triple(n.name, -1, timings[n.uri.toString()]?.why ?: Str.t(R.string.audio_timing_unreadable))
+            val uncertain = ArrayList<Pair<String, String>>()
+            for (n in sources) {
+                val t = timings[n.uri.toString()]
+                val plays = firsts.any { it.uri == n.uri }
+                when (t?.timing) {
+                    // (a stand-in only where the file itself plays; a reversed or rendered file is placed by the times already)
+                    Timing.IRREGULAR -> if (plays) need += n
+                    Timing.REGULAR -> {}
+                    // (the player can't confirm the file's own playback; reversed or rendered sound is the device's)
+                    Timing.UNCERTAIN -> if (plays) uncertain += n.name to t.why
+                    // (also a file played only through its reversed or rendered file: those were placed by a reading not
+                    // checked now)
+                    else -> unchecked += Triple(n.name, -1, t?.why ?: Str.t(R.string.audio_timing_unreadable))
+                }
+                // reversed or rendered sound placed by a reading the player's doesn't confirm
+                if (t != null && t.timing != Timing.FAILED && !t.derivedOk && n.uri in derived) uncertain += n.name to t.why
             }
             if (unchecked.isNotEmpty()) throw MissingStreamsException(unchecked)
+            // sound whose timing can't be made sure of: never exported as if it were in time
+            if (uncertain.isNotEmpty()) throw TimingUncertainException(uncertain)
         }
+        // the files used for their streams ≥ 1: changed under their address since their stand-ins were made?
+        for (u in need.filter { it.stream > 0 }.map { it.uri }.distinct()) revalidate(c, u, now = true)
         // a key this export has made (or seen made) an attempt of its own at: its failure is the answer. One still being
         // made (the preview's) is waited for, and if that fails it is tried once more here
         val tried = HashSet<String>()
@@ -561,12 +740,16 @@ object AudioStreams {
                 if (!tmp.renameTo(out)) error("the stand-in couldn't be saved")
             }
             // (the file changed under its address while this was made: this stand-in is the earlier file's)
-            if (identities[uri.toString()] != madeFor) error("the file changed while its sound was prepared")
+            if (identities[uri.toString()] != madeFor) throw FileChanged()
             ready[key] = out
             MediaProbe.probe(c, Uri.fromFile(out))
             se.gendut.klipp.CrashReport.note("audio stream $stream of ${uri.lastPathSegment}: stand-in ready (${out.length() / 1000} kB)")
             main.post { revision++ }
             trim(c, out)
+        } catch (e: FileChanged) {
+            // not a failure: the new file's stand-in is made when the timeline asks again
+            se.gendut.klipp.CrashReport.note("audio stream $stream of ${uri.lastPathSegment}: the file changed while its sound was prepared")
+            main.post { revision++ }
         } catch (e: Throwable) {
             failed[key] = whyNot(e)
             se.gendut.klipp.CrashReport.note("audio stream $stream of ${uri.lastPathSegment}: ${e.message ?: e}")
@@ -591,6 +774,9 @@ object AudioStreams {
         else -> e.message ?: e.javaClass.simpleName
     }
 
+    /** The file changed under its address while its stand-in was made ([make]). */
+    private class FileChanged : Exception("the file changed while its sound was prepared")
+
     /** A stand-in that can't be made, said in the user's words (too long for a WAV, too little space). */
     class StandInException(message: String) : java.io.IOException(message)
 
@@ -609,12 +795,12 @@ object AudioStreams {
 
     /** Audio track [stream] (counted among the audio tracks) decoded into a 16-bit WAV that starts at the file's time 0. */
     private fun decodeToWav(c: Context, uri: Uri, stream: Int, out: File, onProgress: (Int) -> Unit = {}) {
-        val ex = MediaExtractor()
+        // the first stream by the player's reading (Media3's: the times it plays the file by, F90/F91), the device's when
+        // the player can't read it; a stream ≥ 1 by the device's (whose order numbers the streams)
+        val ex = if (stream == 0) playerSrc(c, uri) ?: Src(c, uri, player = false) else Src(c, uri, player = false)
         var dec: MediaCodec? = null
         try {
-            ex.setDataSource(c, uri, null)
-            val track = (0 until ex.trackCount).filter { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
-                .getOrNull(stream) ?: error("the file has no audio stream $stream")
+            val track = ex.audioTrack(stream) ?: error("the file has no audio stream $stream")
             ex.selectTrack(track)
             val fmt = ex.getTrackFormat(track)
             val codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).also { dec = it }
@@ -693,6 +879,39 @@ object AudioStreams {
     }
 
     /**
+     * The player's extractor for the first stream's stand-in, when it reads a stream the decode can take (not raw PCM
+     * other than 16-bit little-endian or float – Media3 marks big-endian in a key of its own); else null (and released).
+     */
+    private fun playerSrc(c: Context, uri: Uri): Src? {
+        val s = runCatching { Src(c, uri, player = true) }.getOrNull() ?: return null
+        val t = runCatching { s.audioTrack(0) }.getOrNull()
+        val f = t?.let { runCatching { s.getTrackFormat(it) }.getOrNull() }
+        val raw = f?.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_RAW
+        val enc = if (f != null && f.containsKey(MediaFormat.KEY_PCM_ENCODING)) f.getInteger(MediaFormat.KEY_PCM_ENCODING) else null
+        val bigEndian = f != null && f.containsKey("exo-pcm-encoding-int") && f.getInteger("exo-pcm-encoding-int") >= 0x10000000
+        val ok = f != null && (!raw || (!bigEndian && (enc == null || enc == android.media.AudioFormat.ENCODING_PCM_16BIT || enc == android.media.AudioFormat.ENCODING_PCM_FLOAT)))
+        if (!ok) { s.release(); return null }
+        return s
+    }
+
+    /** What a stand-in is decoded from: the player's extractor (Media3's) or the device's (Android's), one interface. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private class Src(c: Context, uri: Uri, player: Boolean) {
+        private val a: MediaExtractor? = if (player) null else MediaExtractor().also { e -> try { e.setDataSource(c, uri, null) } catch (t: Throwable) { e.release(); throw t } }
+        private val m = if (!player) null else androidx.media3.inspector.MediaExtractorCompat(androidx.media3.extractor.DefaultExtractorsFactory(),
+            androidx.media3.datasource.DefaultDataSource.Factory(c)).also { e -> try { e.setDataSource(uri, 0) } catch (t: Throwable) { e.release(); throw t } }
+        val trackCount: Int get() = a?.trackCount ?: m!!.trackCount
+        fun getTrackFormat(i: Int): MediaFormat = a?.getTrackFormat(i) ?: m!!.getTrackFormat(i)
+        fun selectTrack(i: Int) { if (a != null) a.selectTrack(i) else m!!.selectTrack(i) }
+        fun readSampleData(b: ByteBuffer, off: Int): Int = a?.readSampleData(b, off) ?: m!!.readSampleData(b, off)
+        val sampleTime: Long get() = a?.sampleTime ?: m!!.sampleTime
+        fun advance(): Boolean = a?.advance() ?: m!!.advance()
+        fun release() { a?.release(); m?.release() }
+        /** The [stream]th audio track's index, null when there is none. */
+        fun audioTrack(stream: Int): Int? = (0 until trackCount).filter { getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }.getOrNull(stream)
+    }
+
+    /**
      * Writes the decoded blocks of one stream where they belong in the file's time, frame 0 at the file's 0, by the
      * rule a decoded range follows too ([PcmBlocks], [Reversals.RangePlacer]): silence up to a block that starts later
      * than the end of what is written (a stream that starts after the file, a gap in it), however long that is; the
@@ -758,7 +977,7 @@ object AudioStreams {
         // (a check or stand-in still running from the last test finishes first)
         val t0 = System.currentTimeMillis()
         while ((checking.isNotEmpty() || pending.isNotEmpty()) && System.currentTimeMillis() - t0 < 5000) Thread.sleep(10)
-        scansForTest.set(0); onTimeline = emptySet()
+        scansForTest.set(0); onTimeline = emptySet(); revalidated.clear()
         counts.clear(); ready.clear(); failed.clear(); pending.clear(); decodeForTest = null; swept = false
         timings.clear(); checking.clear(); identities.clear(); names.clear(); told.clear(); inUse = emptySet(); TimingStore.clear()
     }

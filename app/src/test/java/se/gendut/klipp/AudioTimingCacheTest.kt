@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -40,7 +41,7 @@ class AudioTimingCacheTest {
     /** (Robolectric's own extractor reads no real file: the device's reading is Media3's here) */
     @org.junit.Before fun deviceReads() { AudioStreams.deviceScanForTest = { c, u -> se.gendut.klipp.engine.AudioTiming.scan(c, u, 0, se.gendut.klipp.engine.AudioTiming.By.MEDIA3) } }
 
-    @After fun clear() { AudioStreams.clearForTest(); AudioStreams.deviceScanForTest = null; dir.deleteRecursively() }
+    @After fun clear() { AudioStreams.clearForTest(); AudioStreams.deviceScanForTest = null; AudioStreams.playerScanForTest = null; AudioStreams.probeForTest = null; dir.deleteRecursively() }
 
     private fun media(name: String, from: String = name): Uri {
         val f = File(dir, name)
@@ -59,34 +60,43 @@ class AudioTimingCacheTest {
         return AudioStreams.timing(u)!!
     }
 
-    @Test fun bothExtractorsMustAgreeOnTheTimeBeingOffNeitherReadingItFails() {
+    @Test fun onlyWhatIsVerifiedCountsAsInTimeAConflictIsUncertain() {
         val ok = Result.success(report(AudioTiming.Verdict.REGULAR))
         val off = Result.success(report(AudioTiming.Verdict.IRREGULAR))
         val none = Result.failure<AudioTiming.Report>(AudioTiming.Unreadable("no audio"))
-        assertEquals(Timing.REGULAR, AudioStreams.verdict(ok, ok).first)
-        assertEquals(Timing.IRREGULAR, AudioStreams.verdict(off, off).first)
+        fun r(v: AudioTiming.Verdict, first: Long, worst: Long, verified: Boolean = true) =
+            Result.success(AudioTiming.Report(v, first, worst, 0, 95, 21333.3, "aac 1024", verified = verified))
+        fun v(a: Result<AudioTiming.Report>, m: Result<AudioTiming.Report>, est: Boolean = false) = AudioStreams.verdict(a, m, est).let { it.timing to it.derivedOk }
+        assertEquals(Timing.REGULAR to true, v(ok, ok))
         // (the device's report has the priming block before 0, the player's starts at 0: the same file)
-        val gapA = Result.success(AudioTiming.Report(AudioTiming.Verdict.IRREGULAR, -21_333, 3_500_000, 4_716_000, 95, 21333.3, "aac 1024"))
-        val gapM = Result.success(AudioTiming.Report(AudioTiming.Verdict.IRREGULAR, 0, 3_500_000, 4_737_333, 95, 21333.3, "aac 1024"))
-        assertEquals(Timing.IRREGULAR, AudioStreams.verdict(gapA, gapM).first)
-        // the extractors disagree (one reads an edit list the other ignores): the stand-in, placed by the device's
-        // times, could be no better than the file – the file plays as it always has
-        val (t, why) = AudioStreams.verdict(ok, off)
-        assertEquals(Timing.REGULAR, t)
-        assertTrue(why, why.contains("disagree"))
-        assertEquals(Timing.REGULAR, AudioStreams.verdict(off, ok).first)
-        val lateA = Result.success(AudioTiming.Report(AudioTiming.Verdict.IRREGULAR, 0, 0, 0, 95, 21333.3, "aac 1024"))
-        val lateM = Result.success(AudioTiming.Report(AudioTiming.Verdict.IRREGULAR, 1_978_667, 0, 0, 95, 21333.3, "aac 1024"))
-        assertEquals(Timing.REGULAR, AudioStreams.verdict(lateA, lateM).first)
-        // the device's extractor can't read 24-bit big-endian PCM, the player's can: no stand-in can be decoded, so the
-        // file plays as it always has
-        assertEquals(Timing.REGULAR, AudioStreams.verdict(none, ok).first)
-        assertEquals(Timing.REGULAR, AudioStreams.verdict(none, off).first)
-        // Media3's reading not needed (the device's found it in time) / the device's alone
-        assertEquals(Timing.REGULAR, AudioStreams.verdict(ok, none).first)
-        assertEquals(Timing.IRREGULAR, AudioStreams.verdict(off, none).first)
-        // read by neither: never taken for in time
-        assertEquals(Timing.FAILED, AudioStreams.verdict(none, none).first)
+        val gapA = r(AudioTiming.Verdict.IRREGULAR, -21_333, 3_500_000)
+        val gapM = r(AudioTiming.Verdict.IRREGULAR, 0, 3_500_000)
+        assertEquals(Timing.IRREGULAR to true, v(gapA, gapM))
+        // a conflict – the device finds no gap, the player a 3.5 s one: uncertain, never in time
+        val conflict = AudioStreams.verdict(r(AudioTiming.Verdict.REGULAR, 0, 0), gapM)
+        assertEquals(Timing.UNCERTAIN to false, conflict.timing to conflict.derivedOk)
+        assertTrue(conflict.why, conflict.why.contains(Str.t(R.string.audio_timing_why_disagree)))
+        assertEquals(Timing.UNCERTAIN, v(r(AudioTiming.Verdict.IRREGULAR, 0, 0), r(AudioTiming.Verdict.IRREGULAR, 1_978_667, 0)).first)
+        // readings that agree in their numbers but fall on either side of a threshold (a start 38 ms and 45 ms late):
+        // they agree – off its time by either, and the stand-in placed by the times is right either way
+        assertEquals(Timing.IRREGULAR to true, v(r(AudioTiming.Verdict.REGULAR, 38_000, 0), r(AudioTiming.Verdict.IRREGULAR, 45_000, 0)))
+        // in time by the steps of a codec of several lengths only: not verified – uncertain
+        assertEquals(Timing.UNCERTAIN, v(r(AudioTiming.Verdict.REGULAR, 0, 0, false), r(AudioTiming.Verdict.REGULAR, 0, 0, false)).first)
+        assertEquals(Timing.REGULAR, v(r(AudioTiming.Verdict.REGULAR, 0, 0, false), r(AudioTiming.Verdict.REGULAR, 0, 0, true)).first)
+        // only the player reads it (24-bit big-endian PCM): its verdict; verified or not
+        assertEquals(Timing.REGULAR to true, v(none, ok))
+        assertEquals(Timing.UNCERTAIN, v(none, r(AudioTiming.Verdict.REGULAR, 0, 0, false)).first)
+        assertEquals(Timing.IRREGULAR to true, v(none, off))
+        // only the device reads it: off – its stand-in puts it in time; in time – the player can't confirm it
+        assertEquals(Timing.IRREGULAR to true, v(off, none))
+        assertEquals(Timing.UNCERTAIN, v(ok, none).first)
+        assertEquals(Timing.FAILED, v(none, none).first)
+        // Android's Ogg reader estimates the times: no reading – the player's alone decides; reversed and rendered sound,
+        // placed by the estimate, isn't verified
+        assertEquals(Timing.REGULAR to false, v(r(AudioTiming.Verdict.IRREGULAR, 36_520, -81_562), ok, est = true))
+        val ogg = File(dir, "voice.opus").apply { writeBytes("OggS".toByteArray() + ByteArray(60)) }
+        assertTrue(AudioStreams.isOgg(ctx, Uri.fromFile(ogg)))
+        assertTrue(!AudioStreams.isOgg(ctx, media("gap.mp4")))
     }
 
     @Test fun whatPlaysWhileTheFileIsCheckedAndItsStandInMade() {
@@ -181,6 +191,204 @@ class AudioTimingCacheTest {
         val t0 = System.currentTimeMillis()
         while (AudioStreams.standIn(gap, 0) == null && System.currentTimeMillis() - t0 < 10_000) Thread.sleep(20)
         assertEquals(listOf(0), made)
+    }
+
+    @Test fun soundThePlayerCantConfirmStopsTheExportAndPlaysAsItIsInThePreview() {
+        // the player can't read the file's sound, the device reads it as in time: nothing confirms the playback
+        AudioStreams.playerScanForTest = { _, _ -> throw AudioTiming.Unreadable("no stream the player reads") }
+        AudioStreams.deviceScanForTest = { _, _ -> report(AudioTiming.Verdict.REGULAR) }
+        val gap = media("gap.mp4")
+        val made = ArrayList<Int>()
+        AudioStreams.decodeForTest = { _, _, k, out -> made += k; out.writeBytes(ByteArray(100)) }
+        val r = runBlocking { runCatching { AudioStreams.await(ctx, snap(), { gap }) } }
+        val e = r.exceptionOrNull()
+        assertTrue("the export went on with sound whose timing isn't sure: $e", e is AudioStreams.TimingUncertainException)
+        assertTrue(e!!.message!!, e.message!!.contains("klipp_a.mp4") && e.message!!.contains(Str.t(R.string.audio_timing_why_player_unreadable)))
+        assertEquals(Timing.UNCERTAIN, AudioStreams.timing(gap))
+        assertTrue("no stand-in for an uncertain file: $made", made.isEmpty())
+        // the preview plays it as it is (with the warning)
+        assertEquals(gap, AudioChannels.played(gap, gap, 0, emptyList())!!.uri)
+        // the clip's sound muted (its track), or an export without sound: it goes through
+        val muted = Snapshot.parse(JSONObject(javaClass.classLoader!!.getResource("snapshot_audio.json")!!.readText()).also {
+            it.getJSONObject("sequence").getJSONArray("audio").getJSONObject(0).put("muted", true) })
+        assertTrue(runBlocking { runCatching { AudioStreams.await(ctx, muted, { gap }) } }.isSuccess)
+        assertTrue(runBlocking { runCatching { AudioStreams.await(ctx, snap(), { gap }, audio = false) } }.isSuccess)
+        AudioStreams.playerScanForTest = null
+    }
+
+    @Test fun readingsThatDisagreeStopTheExportPlayedAsItIsOrReversedAndThePreviewWarns() {
+        // the device reads gap.mp4 as in time, the player finds the 1.5 s gap: a conflict
+        AudioStreams.deviceScanForTest = { _, _ -> report(AudioTiming.Verdict.REGULAR) }
+        val gap = media("gap.mp4")
+        val made = ArrayList<Int>()
+        AudioStreams.decodeForTest = { _, _, k, out -> made += k; out.writeBytes(ByteArray(100)) }
+        val plain = runBlocking { runCatching { AudioStreams.await(ctx, snap(), { gap }) } }
+        assertTrue("the export went on with a conflict: ${plain.exceptionOrNull()}", plain.exceptionOrNull() is AudioStreams.TimingUncertainException)
+        assertEquals(Timing.UNCERTAIN, AudioStreams.timing(gap))
+        assertTrue(!AudioStreams.derivedOk(gap))
+        assertTrue("a stand-in for a file whose timing isn't sure: $made", made.isEmpty())
+        val reversed = Snapshot.parse(JSONObject(javaClass.classLoader!!.getResource("snapshot_audio.json")!!.readText()).also { o ->
+            val c = o.getJSONObject("sequence").getJSONArray("audio").getJSONObject(0).getJSONArray("clips")
+            for (i in 0 until c.length()) c.getJSONObject(i).put("reverse", true)
+        })
+        val r = runBlocking { runCatching { AudioStreams.await(ctx, reversed, { gap }) } }
+        assertTrue("a reversed clip of it went through: ${r.exceptionOrNull()}", r.exceptionOrNull() is AudioStreams.TimingUncertainException)
+        // the preview: said once (for the file as it plays, and for its reversed clips)
+        val said = ArrayList<String>()
+        AudioStreams.onMessage = { said += it }
+        AudioStreams.ensure(ctx, reversed) { gap }
+        AudioStreams.ensure(ctx, reversed) { gap }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(said.toString(), 1, said.count { it.startsWith(Str.t(R.string.audio_timing_uncertain_derived, "klipp_a.mp4", "").substringBefore("(")) })
+        AudioStreams.onMessage = null
+        // played as it is in the preview (with the warning)
+        assertEquals(gap, AudioChannels.played(gap, gap, 0, emptyList())!!.uri)
+    }
+
+    @Test fun anOggFileIsVerifiedByItsPagesNotByItsPacketTimesAlone() {
+        // Media3 times an Ogg file's packets by adding their lengths: verified only when they end where the last page
+        // says the sound ends. Android's Ogg reading (an estimate) doesn't count.
+        AudioStreams.deviceScanForTest = { _, _ -> report(AudioTiming.Verdict.IRREGULAR) }
+        val ogg = media("voice.ogg")
+        AudioStreams.check(ctx, ogg)
+        assertEquals(Timing.REGULAR, waitForCheck(ogg))
+        assertTrue(!AudioStreams.derivedOk(ogg))
+        // the same file with its last page's granule a second further on (a gap the packet times can't show)
+        val bytes = javaClass.classLoader!!.getResource("audio_timing/voice.ogg")!!.readBytes()
+        var i = bytes.size - 27
+        while (i >= 0 && !(bytes[i] == 'O'.code.toByte() && bytes[i + 1] == 'g'.code.toByte() && bytes[i + 2] == 'g'.code.toByte() && bytes[i + 3] == 'S'.code.toByte())) i--
+        val g = java.nio.ByteBuffer.wrap(bytes, i + 6, 8).order(java.nio.ByteOrder.LITTLE_ENDIAN).long + 48_000
+        java.nio.ByteBuffer.wrap(bytes, i + 6, 8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(g)
+        val gap = Uri.fromFile(File(dir, "voice_gap.ogg").apply { writeBytes(bytes) })
+        AudioStreams.check(ctx, gap)
+        assertEquals(Timing.UNCERTAIN, waitForCheck(gap))
+        // the last packet trimmed (Ogg's end trim: the last page 10 ms short of the packets' end) – normal
+        java.nio.ByteBuffer.wrap(bytes, i + 6, 8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(g - 48_000 - 480)
+        val trimmed = Uri.fromFile(File(dir, "voice_trim.ogg").apply { writeBytes(bytes) })
+        AudioStreams.check(ctx, trimmed)
+        assertEquals(Timing.REGULAR, waitForCheck(trimmed))
+    }
+
+    @Test fun soundNoStandInCanBeDecodedFromIsUncertainNotOffItsTime() {
+        // only the player reads it (big-endian 24-bit PCM) and finds it off: the stand-in can't be decoded on the device
+        val none = Result.failure<AudioTiming.Report>(AudioTiming.Unreadable("no stream"))
+        val be = Result.success(report(AudioTiming.Verdict.IRREGULAR).copy(decodable = false))
+        val v = AudioStreams.verdict(none, be)
+        assertEquals(Timing.UNCERTAIN, v.timing)
+        assertTrue(v.why, v.why.contains(Str.t(R.string.audio_timing_why_player_only)))
+        // the device can decode it: correctable
+        assertEquals(Timing.IRREGULAR, AudioStreams.verdict(Result.success(report(AudioTiming.Verdict.IRREGULAR)), be).timing)
+    }
+
+    @Test fun theExportsLastCheckLeavesRenderedFilesAlone() {
+        // a clip whose rendered effect plays from a file of picked channels: the piece's item is the render (negative
+        // id), whose file has no verdict of its own – it must not stop the export
+        val render = File(dir, "render.wav").apply { writeBytes(AudioStreams.PcmPlacer.wavHeader(48_000, 2, 48_000) + ByteArray(4 * 48_000)) }
+        val o = JSONObject(javaClass.classLoader!!.getResource("snapshot_audio.json")!!.readText())
+        val c = o.getJSONObject("sequence").getJSONArray("audio").getJSONObject(0).getJSONArray("clips")
+        for (k in 0 until c.length()) c.getJSONObject(k).put("item", -(1L shl 40) - 5).put("sourceIn", 0.0)
+        val comp = runCatching { se.gendut.klipp.engine.CompositionBuilder.build(Snapshot.parse(o), { Uri.fromFile(render) }, output = se.gendut.klipp.engine.ExportSettings()) }
+        assertTrue(comp.exceptionOrNull()?.toString(), comp.isSuccess)
+    }
+
+    @Test fun readingsThatEndFarApartAreNoVerdict() {
+        // an I/O error mid-read is taken for the end by the extractors: the device's reading stops 3 s in, the player's
+        // reads on – one stopped short: no verdict now (not kept, read again), never a judgement of half the stream
+        AudioStreams.deviceScanForTest = { c, u -> AudioTiming.scan(c, u, 0, AudioTiming.By.MEDIA3).copy(lastUs = 3_000_000) }
+        val gap = media("gap.mp4")
+        AudioStreams.check(ctx, gap)
+        assertEquals(Timing.FAILED, waitForCheck(gap))
+        AudioStreams.deviceScanForTest = { c, u -> AudioTiming.scan(c, u, 0, AudioTiming.By.MEDIA3) }
+        AudioStreams.check(ctx, gap, again = true)
+        val t0 = System.currentTimeMillis()
+        while (AudioStreams.timing(gap) == Timing.FAILED && System.currentTimeMillis() - t0 < 10_000) Thread.sleep(20)
+        assertEquals(Timing.IRREGULAR, AudioStreams.timing(gap))
+    }
+
+    @Test fun aFileOneReaderCouldntOpenGetsAVerdictThatIsntKept() {
+        // (a provider still fetching the file: the device's reader couldn't open it – the player's verdict is used now,
+        // and the file is read again next time instead of a one-sided verdict kept for good)
+        AudioStreams.deviceScanForTest = { _, _ -> throw AudioTiming.CantOpen("not yet") }
+        val gap = media("gap.mp4")
+        AudioStreams.check(ctx, gap)
+        assertEquals(Timing.IRREGULAR, waitForCheck(gap))
+        AudioStreams.clearForTest()
+        AudioStreams.deviceScanForTest = { c, u -> AudioTiming.scan(c, u, 0, AudioTiming.By.MEDIA3) }
+        AudioStreams.check(ctx, gap)
+        assertEquals(Timing.IRREGULAR, waitForCheck(gap))
+        assertEquals("the one-sided verdict was kept", 1, AudioStreams.scansForTest.get())
+    }
+
+    @Test fun speechAnalysisWaitsForTheVerdictInsteadOfGuessingTheTimeBase() {
+        // the check takes a while: the decode's time base must not be chosen from the verdict not being there yet
+        val release = CountDownLatch(1)
+        AudioStreams.deviceScanForTest = { c, u -> release.await(10, TimeUnit.SECONDS); AudioTiming.scan(c, u, 0, AudioTiming.By.MEDIA3) }
+        val gap = media("gap.mp4")
+        val r = runBlocking {
+            val job = async(kotlinx.coroutines.Dispatchers.IO) { se.gendut.klipp.engine.SpeechAudio.byTime(ctx, gap) }
+            kotlinx.coroutines.delay(300)
+            assertTrue("decided before the verdict", job.isActive)
+            release.countDown()
+            job.await()
+        }
+        assertTrue("a file off its time is read by its times", r)
+        assertTrue(!runBlocking { se.gendut.klipp.engine.SpeechAudio.byTime(ctx, media("regular.mp4")) })
+        // cancellable
+        val slow = CountDownLatch(1)
+        AudioStreams.deviceScanForTest = { c, u -> slow.await(10, TimeUnit.SECONDS); AudioTiming.scan(c, u, 0, AudioTiming.By.MEDIA3) }
+        val late = media("late.mp4")
+        val cancelled = runBlocking {
+            val job = async(kotlinx.coroutines.Dispatchers.IO) { se.gendut.klipp.engine.SpeechAudio.byTime(ctx, late) }
+            kotlinx.coroutines.delay(200); job.cancel(); runCatching { job.await() }.exceptionOrNull()
+        }
+        slow.countDown()
+        assertTrue("$cancelled", cancelled is kotlinx.coroutines.CancellationException)
+        // a file that can't be read: an error, not a guess
+        val bad = Uri.fromFile(File(dir, "bad.mp4").apply { writeBytes(ByteArray(2048)) })
+        AudioStreams.deviceScanForTest = null
+        assertTrue(runBlocking { runCatching { se.gendut.klipp.engine.SpeechAudio.byTime(ctx, bad) } }.isFailure)
+    }
+
+    @Test fun aFileUsedOnlyForASecondStreamIsCheckedForChangeAndItsStandInMadeAgain() {
+        // a camera file whose clips use only its second microphone track; the file is replaced under its address
+        val cam = media("cam.mp4", from = "regular.mp4")
+        AudioStreams.probeForTest = { listOf(1, 1) }
+        val made = ArrayList<String>()
+        AudioStreams.decodeForTest = { _, _, k, out -> made += out.name; out.writeBytes(ByteArray(100 + made.size)) }
+        val second = Snapshot.parse(JSONObject(javaClass.classLoader!!.getResource("snapshot_audio.json")!!.readText()).also { o ->
+            val c = o.getJSONObject("sequence").getJSONArray("audio").getJSONObject(0).getJSONArray("clips")
+            for (i in 0 until c.length()) c.getJSONObject(i).put("audioStream", 1)
+        })
+        assertTrue(runBlocking { runCatching { AudioStreams.await(ctx, second, { cam }) } }.isSuccess)
+        val first = AudioStreams.standIn(cam, 1)
+        assertEquals(1, made.size)
+        File(cam.path!!).writeBytes(javaClass.classLoader!!.getResource("audio_timing/gap.mp4")!!.readBytes())
+        val again = runBlocking { runCatching { AudioStreams.await(ctx, second, { cam }) } }
+        assertTrue(again.exceptionOrNull()?.toString(), again.isSuccess)
+        assertEquals("the earlier file's stand-in was played for the new file", 2, made.size)
+        assertTrue(AudioStreams.standIn(cam, 1) != first)
+    }
+
+    @Test fun aReadingThatBrokeOffIsNoVerdictAndIsReadAgain() {
+        // the device's reading fails half way (an I/O error): not "uncertain" kept for good – no verdict, read again
+        AudioStreams.deviceScanForTest = { _, _ -> throw java.io.IOException("read error") }
+        val gap = media("gap.mp4")
+        AudioStreams.check(ctx, gap)
+        assertEquals(Timing.FAILED, waitForCheck(gap))
+        AudioStreams.deviceScanForTest = { c, u -> AudioTiming.scan(c, u, 0, AudioTiming.By.MEDIA3) }
+        AudioStreams.check(ctx, gap, again = true)
+        val t0 = System.currentTimeMillis()
+        while (AudioStreams.timing(gap) == Timing.FAILED && System.currentTimeMillis() - t0 < 10_000) Thread.sleep(20)
+        assertEquals(Timing.IRREGULAR, AudioStreams.timing(gap))
+        // a deterministic "this extractor can't read the stream" (24-bit big-endian PCM on the device) is a verdict
+        assertEquals(Timing.REGULAR, AudioStreams.verdict(Result.failure(AudioTiming.Unreadable("no stream")), Result.success(report(AudioTiming.Verdict.REGULAR))).timing)
+    }
+
+    @Test fun speechAnalysisOfAFileWithoutSoundIsEmptyNotAnError() {
+        // (no sound: no speech – the verdict isn't waited for, and a file that has none is no failed check)
+        val pcm = runBlocking { runCatching { se.gendut.klipp.engine.SpeechAudio.decode(ctx, media("noaudio.mp4"), 0.0, 3.0) } }
+        assertTrue(pcm.exceptionOrNull()?.toString(), pcm.isSuccess)
+        assertEquals(0, pcm.getOrThrow().size)
     }
 
     @Test fun tooLongForAWavOrTooLittleSpaceIsSaidBeforeAnythingIsWritten() {

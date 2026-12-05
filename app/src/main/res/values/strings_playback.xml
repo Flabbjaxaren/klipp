@@ -29,6 +29,15 @@
     <string name="audio_timing_prep_failed">The sound in “%1$s” couldn\'t be put in time (%2$s) – the clip plays without sound.</string>
     <string name="audio_standin_full">the storage ran full</string>
     <string name="audio_standin_gone">its prepared sound was removed while exporting</string>
+    <string name="audio_timing_uncertain">The timing of the sound in “%1$s” can\'t be made sure of (%2$s). The preview plays it as it is; an export with this clip\'s sound stops until it is muted.</string>
+    <string name="audio_timing_uncertain_export">The export stopped: the timing of this sound can\'t be made sure of – %1$s. Mute the clip\'s sound, or export without sound.</string>
+    <string name="audio_timing_uncertain_item">the sound of %1$s (%2$s)</string>
+    <string name="audio_timing_uncertain_derived">The reversed or rendered sound of “%1$s” can\'t be made sure of (%2$s): it is placed by the device\'s reading of the file, which the player\'s doesn\'t confirm. An export with such a clip stops.</string>
+    <string name="audio_timing_why_player_unreadable">the player can\'t read the sound</string>
+    <string name="audio_timing_why_player_only">only the player reads the sound and finds it off its time; it can\'t be prepared on this device</string>
+    <string name="audio_timing_why_disagree">the device and the player read its times differently</string>
+    <string name="audio_timing_why_device_estimates">the device\'s reading of this Ogg file estimates the times, so only the player\'s counts</string>
+    <string name="audio_timing_why_unverified">the times look right but can\'t be verified for this codec</string>
 
     <!-- Playback.kt -->
     <string name="playback_error">Playback: %1$s</string>

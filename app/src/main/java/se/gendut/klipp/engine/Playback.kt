@@ -156,6 +156,18 @@ object CompositionBuilder {
             // the clip's stream and channels: another file (a stream's stand-in, or the first stream's when its timing is
             // off) and/or a channel picker; none = as today
             val layout = uriOf(p.layoutItem) ?: file
+            // [strict] (the export): a file's own first stream with no verdict (the export waited for every one – one
+            // forgotten since, by a change under its address) isn't played as if it were in time
+            // (a media item's file only – a rendered or reversed file is Klipp's own, placed by the times. The export waited
+            // for every verdict (AudioStreams.await) and none is forgotten while it runs – a FAILED or UNCERTAIN one here
+            // would have stopped it there)
+            if (strict && p.stream == 0 && file == layout && p.item >= 0 && p.layoutItem >= 0 && ProRes.audioSlots(layout) == null) {
+                when (AudioStreams.timing(layout)) {
+                    AudioStreams.Timing.FAILED -> throw AudioStreams.MissingStreamsException(listOf(Triple(AudioStreams.nameOf(layout), -1, Str.t(R.string.audio_timing_unreadable))))
+                    AudioStreams.Timing.UNCERTAIN -> throw AudioStreams.TimingUncertainException(listOf(AudioStreams.nameOf(layout) to ""))
+                    else -> {}
+                }
+            }
             val pick = AudioChannels.played(file, layout, p.stream, p.channels) ?: run {
                 // [strict] (the export): a clip whose prepared sound is gone since the export waited for it (the system
                 // cleared the cache between attempts) fails the export – it must not be left out quietly

@@ -225,8 +225,11 @@ object SpeechAudio {
         val ex = MediaExtractorCompat(androidx.media3.extractor.DefaultExtractorsFactory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
         try {
             ex.setDataSource(uri, 0)
+            // (no sound: no speech – nothing to wait for)
             val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
                 ?: return@withContext FloatArray(0)
+            // the file's timing verdict (cancellable): it decides the time base; one that can't be had stops here
+            val byTime = byTime(context, uri)
             ex.selectTrack(track)
             val fmt = ex.getTrackFormat(track)
             val codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
@@ -240,8 +243,9 @@ object SpeechAudio {
                 var float = false
                 val rs = Resampler(target)
                 // by its times where the player plays it by them (a file whose timing is off plays from its stand-in); a
-                // file in time plays by its sample count, and is read so
-                val placer = TimePlacer(from, to, byTime = AudioStreams.timing(uri) == AudioStreams.Timing.IRREGULAR)
+                // file in time – or whose timing is uncertain, as the preview plays it – by its sample count, and is
+                // read so. The verdict is waited for (never guessed from a missing one): [byTime]
+                val placer = TimePlacer(from, to, byTime = byTime)
                 val info = MediaCodec.BufferInfo()
                 var inputDone = false
                 while (true) {
@@ -325,6 +329,18 @@ object SpeechAudio {
             }
             following = true
         }
+    }
+
+    /**
+     * Whether [uri]'s sound is read by its times (the player plays it from its time-placed stand-in) or block after
+     * block (as the player plays a file in time, or one whose timing is uncertain): the verdict is waited for,
+     * cancellably – a verdict not there yet used to mean "by count", the wrong time base for a file found off its time
+     * a moment later. A file that can't be checked throws (its sound can't be read either).
+     */
+    internal suspend fun byTime(context: Context, uri: Uri): Boolean = when (AudioStreams.awaitTiming(context, uri)) {
+        AudioStreams.Timing.IRREGULAR -> true
+        AudioStreams.Timing.FAILED -> throw java.io.IOException(Str.t(R.string.audio_timing_unreadable))
+        else -> false
     }
 
     /** Resampling (to 16 kHz for speech): the mean over each output sample's interval (low-pass and decimation in one). */

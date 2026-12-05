@@ -1916,11 +1916,9 @@ class ProjectController(
                     val a = MediaProbe.cached(u) == null
                     val info = MediaProbe.probe(context, u)
                     // its audio streams (a clip of the second, third … plays from a stand-in, see AudioChannels)
-                    if (m.hasAudio && ProRes.audioSlots(u) == null) {
-                        AudioStreams.probe(context, u)
-                        // and whether its first stream plays in time by its sample count (in the background; kept)
-                        AudioStreams.check(context, u, name = m.name)
-                    }
+                    // (whether its first stream plays in time is checked once a clip of it is on the timeline – AudioStreams.ensure
+                    // – or its sound is analysed: the player's reading reads the whole file)
+                    if (m.hasAudio && ProRes.audioSlots(u) == null) AudioStreams.probe(context, u)
                     Proxies.videoUri(u).takeIf { it != u }?.let { MediaProbe.probe(context, it) }
                     if (a && info != null) {
                         any = true
