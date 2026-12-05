@@ -7,8 +7,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The test build only: storage failures and process deaths at exact points of a save or a package write, which a
- * phone can't be made to give at will (a full disk at the side file, the app killed between the project file and its
- * side file, a card pulled after a package was truncated). Each point is armed for one hit through the agent bridge
+ * phone can't be made to give at will: a write failing as on a full disk or a removed card (an injected error, through
+ * the app's real code), the process ending between the project file and its side file. Each point is armed for one hit through the agent bridge
  * (tool save_fault, listed only in the test build); in any other build [enabled] is false and nothing ever happens.
  */
 object SaveFaults {
@@ -42,7 +42,10 @@ object SaveFaults {
     /** Throws as a full disk does when [at] was armed. */
     fun failIf(at: At) { if (hit(at)) throw IOException("No space left on device (test fault ${at.name})") }
 
-    /** Ends the process here when [at] was armed: what a phone's memory killer or a pulled battery does. */
+    /**
+     * Ends the process here when [at] was armed – an abrupt process death, as the memory killer or a crash gives. Not a
+     * power loss: what the system has already taken is still written from its cache.
+     */
     fun killIf(at: At) { if (hit(at)) die() }
 
     /** (tests replace the death) */
