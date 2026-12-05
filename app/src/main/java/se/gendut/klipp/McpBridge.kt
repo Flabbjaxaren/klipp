@@ -694,6 +694,17 @@ object McpBridge {
                 else -> error("op: status, run")
             }
         },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("lut_import", "Test build only (TEST_HOOKS): imports the .cube files at paths as the LUT picker " +
+            "does (LutStore.importAll; a file's name comes from its path here, so import under the same name to replace one); returns the names, " +
+            "the LUT generation and each name's cache id (its content).",
+            JSONObject().put("paths", JSONObject().put("type", "array").put("items", prop("string", "absolute path"))), listOf("paths")) { a ->
+            val ctx = activity ?: error("no activity")
+            val ps = a.getJSONArray("paths")
+            val uris = (0 until ps.length()).map { android.net.Uri.fromFile(java.io.File(ps.getString(it))) }
+            val r = se.gendut.klipp.engine.LutStore.importAll(ctx, uris)
+            val ids = JSONObject(); r.names.forEach { ids.put(it, se.gendut.klipp.engine.LutStore.cacheId(it) ?: JSONObject.NULL) }
+            texts(JSONObject().put("names", JSONArray(r.names)).put("failed", r.failed).put("generation", se.gendut.klipp.engine.LutStore.generation).put("cacheIds", ids).toString())
+        },
         if (!BuildConfig.TEST_HOOKS) null else Tool("audio_timing", "Test build only (TEST_HOOKS): checks the audio stream's timing at path as the " +
             "player's check does (AudioTiming.scan: block times against the sample count); returns the report and the time the check took. " +
             "path=cache lists the stand-ins in the cache folder instead.",
