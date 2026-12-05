@@ -2004,9 +2004,15 @@ class ProjectController(
         return withContext(NonCancellable) {
             val r = SaveSteps.run(
                 keepPrevious = { withContext(kotlinx.coroutines.Dispatchers.IO) { ProjectPair.beforeSave(pf, mf) } },
-                writeProject = { engine.tryExec("file.save", JSONObject().put("path", pf.absolutePath)) },
+                // (SaveFaults: the test build's storage faults and app deaths at these points; nothing in other builds)
+                writeProject = {
+                    if (SaveFaults.hit(SaveFaults.At.PROJECT_FILE)) Result.failure<JSONObject>(java.io.IOException("No space left on device (test fault)"))
+                    else engine.tryExec("file.save", JSONObject().put("path", pf.absolutePath))
+                },
                 writeSide = {
                     withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        SaveFaults.killIf(SaveFaults.At.KILL_BETWEEN)
+                        SaveFaults.failIf(SaveFaults.At.SIDE_FILE)
                         writeAtomic(mf, ProjectPair.stamp(side, pf).toString(), bak = true)
                         runCatching { keepVersion(id, pf, mf) }
                     }
@@ -2537,6 +2543,19 @@ class ProjectController(
         else android.provider.DocumentsContract.deleteDocument(context.contentResolver, to)
     }
 
+    /**
+     * [PackagePublish.replace]'s writes to [to]: the new file, then (when it didn't land) the earlier one put back. In
+     * the test build [SaveFaults] can fail the first after 64 KB, end the app there, or fail the second.
+     */
+    private fun replaceOut(to: Uri): () -> java.io.OutputStream? {
+        var n = 0
+        return {
+            if (++n > 1) SaveFaults.failIf(SaveFaults.At.PACKAGE_RESTORE)
+            val out = context.contentResolver.openOutputStream(to, "wt")
+            if (n == 1) out?.let(SaveFaults::packageOut) else out
+        }
+    }
+
     /** Replacing a file failed: [kept] = the earlier one couldn't be put back and is kept in the app. */
     private class ReplaceFailed(val kept: Boolean, cause: Exception) : java.io.IOException(cause)
 
@@ -2633,7 +2652,7 @@ class ProjectController(
             val r = tmp.outputStream().use { pack(it) }
             tmp.inputStream().use { check(it) }
             // (the read-back must hold the checked package's own bytes: an earlier valid package left in place is not it)
-            when (val p = PackagePublish.replace(tmp, keep, { context.contentResolver.openInputStream(to) }, { context.contentResolver.openOutputStream(to, "wt") })) {
+            when (val p = PackagePublish.replace(tmp, keep, { context.contentResolver.openInputStream(to) }, replaceOut(to))) {
                 PackagePublish.Result.Published -> Unit
                 is PackagePublish.Result.Restored -> throw ReplaceFailed(false, p.cause)
                 is PackagePublish.Result.Kept -> throw ReplaceFailed(true, p.cause)
@@ -2675,7 +2694,7 @@ class ProjectController(
                     val dir = replaceDir.apply { mkdirs() }
                     PackagePublish.sweepParts(dir)
                     val keep = File(dir, "${System.currentTimeMillis()}_${keptName(displayName(to))}")
-                    when (val p = PackagePublish.replace(f, keep, { context.contentResolver.openInputStream(to) }, { context.contentResolver.openOutputStream(to, "wt") })) {
+                    when (val p = PackagePublish.replace(f, keep, { context.contentResolver.openInputStream(to) }, replaceOut(to))) {
                         PackagePublish.Result.Published -> Unit
                         is PackagePublish.Result.Restored -> throw ReplaceFailed(false, p.cause)
                         is PackagePublish.Result.Kept -> throw ReplaceFailed(true, p.cause)

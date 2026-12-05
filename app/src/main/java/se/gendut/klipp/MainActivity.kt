@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val controller = remember {
-                    runCatching { ProjectController(applicationContext, state, scope) { toaster.show(it) } }.getOrNull()
+                    runCatching { ProjectController(applicationContext, state, scope) { se.gendut.klipp.engine.SaveFaults.heard(it); toaster.show(it) } }.getOrNull()
                 }
                 LaunchedEffect(controller) {
                     if (controller == null) toaster.show(Str.t(R.string.mainactivity_engine_failed))

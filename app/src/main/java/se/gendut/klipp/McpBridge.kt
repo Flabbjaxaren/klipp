@@ -581,6 +581,93 @@ object McpBridge {
             val got = se.gendut.klipp.engine.Fonts.import(ctx, android.net.Uri.fromFile(java.io.File(a.getString("path"))), a.getString("name"))
             texts(JSONObject().put("name", got).toString())
         },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("save_fault", "Test build only (TEST_HOOKS): storage faults and app deaths at exact points, and the " +
+            "project operations to run against them. op=arm (at: PROJECT_FILE | SIDE_FILE | KILL_BETWEEN | PACKAGE_WRITE | PACKAGE_RESTORE | " +
+            "KILL_IN_PACKAGE – one hit each), op=clear, op=status; op=save (the open project now: SAVED, SKIPPED or FAILED); op=doc (name, tree: " +
+            "a document of that name in a folder the app was granted – created if missing – returns its content uri and size); op=export " +
+            "(id, uri, media: a package to that document, as Projects → Export); op=kept (the files kept in the app); op=save_kept (key, uri); " +
+            "op=backup (id: to the backup folder); op=race (id, ops: e.g. [\"duplicate\",\"delete\"] or [\"open\",\"delete\"] – started at once, " +
+            "as quick taps would); op=versions (id); op=files (id: its files on disk with sizes); op=messages (the app's messages since the last call).",
+            JSONObject().put("op", prop("string", "arm | clear | status | save | doc | export | kept | save_kept | backup | race | versions | files | messages"))
+                .put("at", prop("string", "arm")).put("id", prop("string", "project id")).put("name", prop("string", "doc")).put("tree", prop("string", "doc: tree uri"))
+                .put("uri", prop("string", "export, save_kept")).put("media", prop("boolean", "export")).put("key", prop("string", "save_kept"))
+                .put("ops", prop("array", "race")).put("stamp", prop("number", "race: restore's version")),
+            listOf("op")) { a ->
+            val f = se.gendut.klipp.engine.SaveFaults
+            val c = ctl()
+            val ctx = activity ?: error("no activity")
+            fun status() = JSONObject().put("armed", JSONArray(f.armed().map { it.name }))
+            when (a.getString("op")) {
+                "arm" -> { f.arm(se.gendut.klipp.engine.SaveFaults.At.valueOf(a.getString("at"))); texts(status().toString()) }
+                "clear" -> { f.clear(); texts(status().toString()) }
+                "status" -> texts(status().toString())
+                "save" -> texts(JSONObject().put("outcome", runBlocking { c.save() }.name).put("current", c.currentId).toString())
+                "doc" -> {
+                    val tree = android.net.Uri.parse(a.getString("tree"))
+                    val name = a.getString("name")
+                    val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree))
+                    val kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree))
+                    var doc: android.net.Uri? = null
+                    ctx.contentResolver.query(kids, arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cur ->
+                        while (cur.moveToNext()) if (cur.getString(1) == name) doc = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, cur.getString(0))
+                    }
+                    val d = doc ?: android.provider.DocumentsContract.createDocument(ctx.contentResolver, parent, "application/octet-stream", name) ?: error("could not create")
+                    val size = ctx.contentResolver.openAssetFileDescriptor(d, "r")?.use { it.length } ?: -1L
+                    texts(JSONObject().put("uri", d.toString()).put("size", size).toString())
+                }
+                "export" -> {
+                    val u = android.net.Uri.parse(a.getString("uri"))
+                    runBlocking { c.exportProject(a.getString("id"), a.optBoolean("media", false), u).join() }
+                    val size = ctx.contentResolver.openAssetFileDescriptor(u, "r")?.use { it.length } ?: -1L
+                    texts(JSONObject().put("size", size).put("kept", JSONArray(c.keptPackages().map { it.first })).toString())
+                }
+                "kept" -> texts(JSONArray(c.keptPackages().map { JSONObject().put("key", it.first).put("name", it.second) }).toString())
+                "save_kept" -> {
+                    val u = android.net.Uri.parse(a.getString("uri"))
+                    runBlocking { c.saveKept(a.getString("key"), u).join() }
+                    val size = ctx.contentResolver.openAssetFileDescriptor(u, "r")?.use { it.length } ?: -1L
+                    texts(JSONObject().put("size", size).put("kept", JSONArray(c.keptPackages().map { it.first })).toString())
+                }
+                "backup" -> {
+                    val id = a.getString("id")
+                    runBlocking { c.backupProject(id, c.listProjects().firstOrNull { it.id == id }?.name ?: id).join() }
+                    texts(JSONObject().put("last", se.gendut.klipp.engine.Backups.last(ctx, id)?.toString()).toString())
+                }
+                "race" -> {
+                    val id = a.getString("id")
+                    val ops = a.getJSONArray("ops")
+                    val before = c.listProjects().map { it.id }.toSet()
+                    // all launched before any runs: the order quick taps on the projects page give
+                    val jobs = onMain {
+                        (0 until ops.length()).map { i ->
+                            when (ops.getString(i)) {
+                                "duplicate" -> c.duplicateProject(id)
+                                "delete" -> c.deleteProject(id)
+                                "open" -> c.openProject(id)
+                                "restore" -> c.restoreVersion(id, a.getLong("stamp"))
+                                "rename" -> c.renameProject(id, "renamed in race")
+                                else -> error("ops: duplicate, delete, open, restore, rename")
+                            }
+                        }
+                    }
+                    runBlocking { jobs.forEach { it.join() } }
+                    val added = c.listProjects().filter { it.id !in before }.map { it.id }
+                    texts(JSONObject().put("current", c.currentId).put("added", JSONArray(added)).put("still", c.listProjects().any { it.id == id }).toString())
+                }
+                "versions" -> texts(JSONArray(c.versions(a.getString("id")).map { JSONObject().put("stamp", it.stamp).put("clips", it.clips) }).toString())
+                "files" -> {
+                    val id = a.getString("id")
+                    val dir = java.io.File(ctx.filesDir, "projekt")
+                    val o = JSONObject()
+                    for (x in dir.listFiles { x -> x.name.startsWith("$id.") || x.name.startsWith("$id ") }.orEmpty().sortedBy { it.name }) o.put(x.name, x.length())
+                    val media = java.io.File(ctx.filesDir, "media/$id")
+                    o.put("media/", if (media.isDirectory) media.list()!!.size else -1)
+                    texts(o.toString())
+                }
+                "messages" -> texts(JSONArray(se.gendut.klipp.engine.SaveFaults.messages()).toString())
+                else -> error("op: arm, clear, status, save, doc, export, kept, save_kept, backup, race, versions, files, messages")
+            }
+        },
         if (!BuildConfig.TEST_HOOKS) null else Tool("audio_timing", "Test build only (TEST_HOOKS): checks the audio stream's timing at path as the " +
             "player's check does (AudioTiming.scan: block times against the sample count); returns the report and the time the check took. " +
             "path=cache lists the stand-ins in the cache folder instead.",
