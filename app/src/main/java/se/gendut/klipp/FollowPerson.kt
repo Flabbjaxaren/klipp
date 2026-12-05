@@ -91,6 +91,9 @@ object FollowPerson {
         private set
     var message by mutableStateOf<String?>(null)
         private set
+    /** Why the clip can't be followed at all (a freeze frame; it is also the [message]); null when it can. */
+    var blocked by mutableStateOf<String?>(null)
+        private set
     /** The followed person per clip, from the last time it was followed here: (source time, box) – for the moving frame. */
     val tracks = mutableStateMapOf<Long, List<Pair<Double, PersonBox>>>()
 
@@ -111,7 +114,8 @@ object FollowPerson {
         message = null
         progress = null
         // (a freeze frame: one picture – nothing to follow; see AnalysisGuard.reframeBlocked)
-        controller.find(clipId)?.first?.let { c -> AnalysisGuard.reframeBlocked(c.hold) }?.let { why -> choice = null; looking = false; message = why; return }
+        blocked = null
+        controller.find(clipId)?.first?.let { c -> AnalysisGuard.reframeBlocked(c.hold) }?.let { why -> choice = null; looking = false; message = why; blocked = why; return }
         looking = true
         job = scope.launch {
             try {
@@ -150,7 +154,7 @@ object FollowPerson {
         val c = controller.find(ch.clip)?.first ?: return
         if (c.item != ch.item) return
         // (made a freeze frame since the person was chosen)
-        AnalysisGuard.reframeBlocked(c.hold)?.let { why -> message = why; return }
+        AnalysisGuard.reframeBlocked(c.hold)?.let { why -> message = why; blocked = why; return }
         // (relinked since the person was chosen: the picture and the boxes were another file's)
         val file = controller.sourceFileOf(c.item)
         if (ch.file != null && !AnalysisGuard.sameFile(ch.file, file)) { message = Str.t(R.string.analysis_not_kept); return }
@@ -221,7 +225,7 @@ object FollowPerson {
     fun cancel() { job?.cancel(); job = null; looking = false; progress = null }
 
     /** The sheet closed: what was being chosen is let go (the clip's track stays, for the next time). */
-    fun close() { cancel(); choice = null; message = null }
+    fun close() { cancel(); choice = null; message = null; blocked = null }
 
     /** The following stopped by [leave] (its message says why). */
     private var left: kotlinx.coroutines.Job? = null
@@ -238,7 +242,7 @@ object FollowPerson {
     }
 
     /** For tests and previews: a choice as if it had been looked for. */
-    internal fun show(c: Choice?, pick: Int = 0) { choice = c; chosen = pick; looking = false; progress = null; message = null }
+    internal fun show(c: Choice?, pick: Int = 0) { choice = c; chosen = pick; looking = false; progress = null; message = null; blocked = null }
 }
 
 /** The sheet: the picture with the persons framed, which one is followed, and the button that follows them. */
@@ -274,6 +278,8 @@ internal fun FollowPersonSheet(state: EditorState, controller: ProjectController
             onFollow = { state.playing = false; FollowPerson.follow(ctx, controller) },
             onCancel = { FollowPerson.cancel() },
             onLookAgain = { state.playing = false; FollowPerson.tracks.remove(clipId); FollowPerson.look(ctx, controller, clipId, state.playhead) },
+            // (also when the clip is made a freeze frame with the sheet open)
+            blocked = FollowPerson.blocked ?: controller.find(clipId)?.first?.let { AnalysisGuard.reframeBlocked(it.hold) }?.takeIf { FollowPerson.progress == null },
         )
     }
 }
@@ -281,16 +287,23 @@ internal fun FollowPersonSheet(state: EditorState, controller: ProjectController
 /**
  * The picture with a frame around each person: the followed one in the accent with "Followed", the others dashed
  * with "Tap to follow" – a tap on a frame chooses that person. [followed]: the clip has been followed (the one frame
- * shown is where the person is at the playhead). Under it what is going on, and the button.
+ * shown is where the person is at the playhead). Under it what is going on, and the button. [blocked]: why the clip
+ * can't be followed (a freeze frame) – shown alone: "No person found … move the playhead" stood above it.
  */
 @Composable
 internal fun PersonPicker(
     picture: ImageBitmap?, boxes: List<PersonBox>, chosen: Int, followed: Boolean, looking: Boolean, progress: Float?, message: String?,
     onPick: (Int) -> Unit, onFollow: () -> Unit, onCancel: () -> Unit, onLookAgain: () -> Unit,
+    blocked: String? = null,
 ) {
     val haptics = rememberHaptics()
     val busy = progress != null
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // (refused – a freeze frame: the reason alone, with nothing to look for or follow)
+        if (blocked != null) {
+            Text(blocked, color = K.OnSurface, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.testTag("followPerson:hint"))
+            return@Column
+        }
         // what to do, in a line above the picture
         Text(
             when {
