@@ -94,14 +94,16 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
     }
 
     /**
-     * What a process death left behind in the projects' files; how many leftovers went. A new project (a copy, a
+     * What a process death, or a last link gone without a delete, left behind in the projects' files; how many
+     * leftovers went. A new project (a copy, a
      * restored version, an import) whose app died between its side file and its project file left the side file
      * alone: nothing lists it, and the media folders it linked – an imported project's – were kept for good, also once
      * that project and every copy of it were deleted. Such a project goes as a deleted one does ([delete]: its side
      * files, its own media folder and the folders it alone still kept), under the lock – no copy, restore or import is
      * then between its two files. Never one whose project file is there in any form (being replaced, set aside), whose
      * id is open, held ([reserve]: an import unpacking) or has versions, nor one changed within [minAge] (a new
-     * project's first save, which doesn't take the lock). [open] is the open project's links.
+     * project's first save, which doesn't take the lock). Then each media folder whose project is gone and that no
+     * project links any more goes, on the same terms. [open] is the open project's links.
      */
     suspend fun sweepLeftovers(open: Collection<String>, minAge: Long = LEFTOVER_AGE): Int = lock.withLock {
         withContext(Dispatchers.IO) {
@@ -114,7 +116,18 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
                     names.filter { it.startsWith("$id.") }.all { now - File(projectDir, it).lastModified() > minAge }
             }
             for (id in orphans) deleteFiles(id, open) { false }
-            orphans.size
+            // a media folder whose project is gone, kept for a copy that linked it, and that the copy no longer links (its
+            // clips removed, its versions pruned): nothing deletes it otherwise. Read once for all the folders; when
+            // a side file can't be read, none goes
+            val left = projectDir.list().orEmpty().toSet()
+            val inv = MediaRefs.collect(projectDir) + open
+            val unused = if (!inv.complete) emptyList() else mediaRoot.listFiles { f -> f.isDirectory }.orEmpty().filter { d ->
+                val id = d.name
+                left.none { it.startsWith("$id.") } && id != openNow && synchronized(reserved) { id !in reserved } &&
+                    now - d.lastModified() > minAge && !inv.mayUseUnder(Uri.fromFile(d).toString())
+            }
+            for (d in unused) d.deleteRecursively()
+            orphans.size + unused.size
         }
     }
 

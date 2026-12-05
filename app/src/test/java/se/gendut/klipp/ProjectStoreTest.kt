@@ -266,6 +266,43 @@ class ProjectStoreTest {
     }
 
     /**
+     * M4: an imported project deleted while a copy still linked its media folder kept the folder for the copy. When the
+     * copy's last link went another way – its clips removed and saved, its versions pruned – nothing deleted the folder.
+     */
+    @Test fun aMediaFolderWhoseProjectIsGoneAndThatNothingLinksIsSwept() {
+        project("p1", side(clip))
+        project("p2", side(clip))
+        assertTrue(runBlocking { deleteP1() })
+        assertTrue("kept for the copy", folder.exists())
+        File(projects, "p2.media.json").writeText(side())
+        aged(folder, 30)
+        assertEquals(1, runBlocking { store.sweepLeftovers(open = emptyList()) })
+        assertFalse("nothing links the folder, and it stayed", folder.exists())
+    }
+
+    /** A folder a project has, may still get, or links, is never swept – nor one that can't be told. */
+    @Test fun noMediaFolderThatMayBeUsedIsSwept() {
+        // a project's own (its develops, linked or not), a just-made one, the open project's, a held id's, a linked one
+        // and one with a damaged side file around
+        project("p5", side()); val own = aged(File(media, "p5").apply { mkdirs() }, 30)
+        val young = File(media, "p6").apply { mkdirs() }
+        val opened = aged(File(media, "p7").apply { mkdirs() }, 30)
+        val s = ProjectStore(projects, media) { "p7" }
+        val held = aged(File(media, s.reserve()).apply { mkdirs() }, 30)
+        project("p8", side(Uri.fromFile(File(media, "p20/a.mp4")).toString())); val linked = aged(File(media, "p20").apply { mkdirs() }, 30)
+        val byOpen = aged(File(media, "p21").apply { mkdirs() }, 30)
+        aged(folder, 30)
+        val p21 = Uri.fromFile(File(media, "p21/b.mp4")).toString()
+        assertEquals(0, runBlocking { s.sweepLeftovers(open = listOf(p21, clip)) })
+        assertTrue(listOf(own, young, opened, held, linked, byOpen, folder).all { it.exists() })
+        // (cut short: its links can't be read, but the folder's address is there)
+        File(projects, "p9.media.json").writeText(side(clip).dropLast(8))
+        File(projects, "p9.fcproj").writeText("x")
+        assertEquals(0, runBlocking { s.sweepLeftovers(open = listOf(p21)) })
+        assertTrue("swept though a damaged side file names it", folder.exists())
+    }
+
+    /**
      * Copies, imports and new projects took their ids each from the time on its own: at the same millisecond two got
      * the same one, and the one that failed removed the other's files. Every id now comes from one place.
      */
