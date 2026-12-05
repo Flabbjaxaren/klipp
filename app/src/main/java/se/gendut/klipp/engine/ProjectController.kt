@@ -2358,11 +2358,13 @@ class ProjectController(
     }
 
     fun renameProject(id: String, name: String) = scope.launch {
-        if (id == currentId) { currentName = name; save(); return@launch }
         val f = java.io.File(projectDir, "$id.media.json")
         try {
             // (not after a delete: the name alone would be written back as a side file with no project)
             store.exclusive {
+                // told under the lock: a project opened meanwhile takes the name as the open one, which its saves keep –
+                // its side file written here would be saved over with the name it had
+                if (id == currentId) { currentName = name; save(); return@exclusive }
                 withContext(kotlinx.coroutines.Dispatchers.IO) {
                     if (!java.io.File(projectDir, "$id.fcproj").exists()) throw java.io.FileNotFoundException(Str.t(R.string.projectcontroller_project_missing))
                     val o = readSide(f).first
@@ -2411,7 +2413,7 @@ class ProjectController(
         try {
             // read and written with no delete in between: the copy links the project's media, which a delete of the
             // project removed when it had looked for links before the copy was written
-            store.create({ nid = freshId(); pairForCopy(id) }) { c ->
+            store.create({ nid = withContext(Dispatchers.IO) { freshId() }; pairForCopy(id) }) { c ->
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 java.io.File(projectDir, "$nid.fcproj").writeBytes(c.project)
                 val o = c.side
