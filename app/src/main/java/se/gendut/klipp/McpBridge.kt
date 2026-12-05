@@ -647,7 +647,7 @@ object McpBridge {
                                 "restore" -> c.restoreVersion(id, a.getLong("stamp"))
                                 "rename" -> c.renameProject(id, "renamed in race")
                                 "new" -> c.newProject("S396 ny")
-                                else -> error("ops: duplicate, delete, open, restore, rename")
+                                else -> error("ops: duplicate, delete, open, restore, rename, new")
                             }
                         }
                     }
