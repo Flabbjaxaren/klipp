@@ -22,13 +22,14 @@ object AutoReframe {
         private set
     var message by mutableStateOf<String?>(null)
     private val scope = kotlinx.coroutines.MainScope()
-    private var job: kotlinx.coroutines.Job? = null
+    /** (internal: tests) */
+    internal var job: kotlinx.coroutines.Job? = null
 
     /** [notify]: the result also as a toast (started from the clip's menu, where the card isn't open). */
     fun start(ctx: Context, controller: ProjectController, clipId: Long, notify: ((String) -> Unit)? = null) {
         val (c, _, _) = controller.find(clipId) ?: return
         // (a freeze frame: one picture – nothing to follow; see AnalysisGuard.reframeBlocked)
-        AnalysisGuard.reframeBlocked(c.hold)?.let { why -> cancel(); message = why; notify?.invoke(why); return }
+        AnalysisGuard.reframeBlocked(c.hold)?.let { why -> refuse(why, notify); return }
         val uri = controller.uriOf(c.item) ?: run { message = Str.t(R.string.masktrack_file_missing); return }
         // (the project load and the clip as they are now: the keyframes land only there – see applyReframe)
         val epoch = controller.projectEpoch
@@ -80,6 +81,16 @@ object AutoReframe {
     }
 
     fun cancel() { job?.cancel(); job = null }
+
+    /**
+     * A start refused for [why] (a freeze frame). A reframe running on another clip is left to finish: it was stopped
+     * here, and its "Stopped" then took the reason's place. While it runs, the reason is only told ([notify]); its card
+     * keeps its progress, and its own message comes when it ends.
+     */
+    internal fun refuse(why: String, notify: ((String) -> Unit)?) {
+        if (job?.isActive != true) message = why
+        notify?.invoke(why)
+    }
 
     /** The reframe stopped by [leave] (its message says why). */
     private var left: kotlinx.coroutines.Job? = null
