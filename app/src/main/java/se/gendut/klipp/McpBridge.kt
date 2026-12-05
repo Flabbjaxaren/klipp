@@ -740,10 +740,30 @@ object McpBridge {
             "(default 0.1) after at least quiet_ms (default 150) below it, and the number of blocks.",
             JSONObject().put("op", prop("string", "start | stop")).put("threshold", prop("number", "")).put("quiet_ms", prop("number", "")), listOf("op")) { a ->
             when (a.getString("op")) {
-                "start" -> { se.gendut.klipp.engine.Meters.trace = ArrayList(); texts("tracing") }
+                "start" -> { se.gendut.klipp.engine.Meters.trace = ArrayList(); se.gendut.klipp.engine.Meters.traceLog = ArrayList(); texts("tracing") }
                 else -> {
                     val t = se.gendut.klipp.engine.Meters.trace ?: error("not tracing")
                     se.gendut.klipp.engine.Meters.trace = null
+                    val log = se.gendut.klipp.engine.Meters.traceLog.orEmpty().let { l -> synchronized(l) { l.toList() } }
+                    se.gendut.klipp.engine.Meters.traceLog = null
+                    // the arrival order, in runs: blocks (first–last timeline ms), positions (min–max ms), play/pause/flush
+                    val runs = org.json.JSONArray()
+                    val t0 = log.firstOrNull()?.get(0) ?: 0L
+                    var i = 0
+                    while (i < log.size && runs.length() < 400) {
+                        val k = log[i][1].toInt()
+                        var j = i
+                        var lo = Long.MAX_VALUE; var hi = Long.MIN_VALUE
+                        while (j < log.size && log[j][1].toInt() == k && (k == 0 || k == 1)) { lo = minOf(lo, log[j][2]); hi = maxOf(hi, log[j][2]); j++ }
+                        if (j == i) j = i + 1
+                        val at = (log[i][0] - t0) / 1_000_000
+                        runs.put(when (k) {
+                            0 -> "$at ms: blocks ${lo / 1000}–${hi / 1000} (${j - i})"
+                            1 -> "$at ms: position ${lo / 1000}–${hi / 1000}"
+                            2 -> "$at ms: play"; 3 -> "$at ms: pause"; else -> "$at ms: flush"
+                        })
+                        i = j
+                    }
                     val th = a.optDouble("threshold", 0.1).toFloat()
                     val quiet = a.optLong("quiet_ms", 150) * 1000
                     val blocks = synchronized(t) { t.sortedBy { it.first } }
@@ -752,7 +772,7 @@ object McpBridge {
                     for ((time, peak) in blocks) {
                         if (peak >= th) { if (time - lastLoud > quiet) on.put(time); lastLoud = time }
                     }
-                    texts(JSONObject().put("blocks", blocks.size).put("onsets", on).put("first", blocks.firstOrNull()?.first ?: -1).put("last", blocks.lastOrNull()?.first ?: -1).toString())
+                    texts(JSONObject().put("blocks", blocks.size).put("onsets", on).put("first", blocks.firstOrNull()?.first ?: -1).put("last", blocks.lastOrNull()?.first ?: -1).put("log", runs).toString())
                 }
             }
         },

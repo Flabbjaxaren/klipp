@@ -349,6 +349,23 @@ object Meters {
         put(LEFT, timeUs, left)
         put(RIGHT, timeUs, right)
         trace?.let { t -> synchronized(t) { if (t.size < TRACE_MAX) t += timeUs to maxOf(left, right) } }
+        note(TRACE_BLOCK, timeUs)
+    }
+
+    /**
+     * Test builds (meter_trace): while set, what reaches the sink in arrival order – [System.nanoTime], kind, value: a
+     * block's timeline time, the output position the sink reports, play, pause, flush. Tells blocks the sink was given
+     * ahead and then dropped (a flush) from what was heard (the position while it plays).
+     */
+    @Volatile var traceLog: ArrayList<LongArray>? = null
+    const val TRACE_BLOCK = 0
+    const val TRACE_POSITION = 1
+    const val TRACE_PLAY = 2
+    const val TRACE_PAUSE = 3
+    const val TRACE_FLUSH = 4
+
+    fun note(kind: Int, value: Long) {
+        traceLog?.let { t -> synchronized(t) { if (t.size < TRACE_MAX) t += longArrayOf(System.nanoTime(), kind.toLong(), value) } }
     }
 
     /** Test builds (the bridge's meter_trace): the program's blocks as they reach the sink – time and peak – while set. */
@@ -359,6 +376,7 @@ object Meters {
     fun position(us: Long) {
         posUs = us
         posAt = System.nanoTime()
+        note(TRACE_POSITION, us)
     }
 
     fun playing(on: Boolean) {
@@ -492,15 +510,18 @@ class MeterSink(sink: androidx.media3.exoplayer.audio.AudioSink) : androidx.medi
         playAtNs = System.nanoTime(); firstRaw = Long.MIN_VALUE; startNoted = false
         super.play()
         Meters.playing(true)
+        Meters.note(Meters.TRACE_PLAY, 0)
     }
 
     override fun pause() {
+        Meters.note(Meters.TRACE_PAUSE, 0)
         Meters.playing(false)
         clock.reset()
         super.pause()
     }
 
     override fun flush() {
+        Meters.note(Meters.TRACE_FLUSH, 0)
         Meters.playing(false)
         Meters.clear()
         clock.reset()
