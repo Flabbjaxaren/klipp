@@ -1252,7 +1252,8 @@ fun BoxPickOverlay(state: EditorState, modifier: Modifier = Modifier) {
  * Auto reframe and Follow person on a clip's card: the buttons, the running reframe's progress and how the last one
  * went ([message]; [ownMessage]: it was this clip's). A freeze frame gets the reason instead of the buttons – but a
  * reframe still running on a clip made a freeze frame meanwhile keeps its Cancel and progress (they were hidden), and
- * its message shows there when it ends; another clip's never does.
+ * its message shows there when it ends. Another clip's message never shows on a card, freeze frame or not: a moving
+ * clip's card shows the hint instead.
  */
 @Composable
 internal fun ReframeRow(
@@ -1275,7 +1276,7 @@ internal fun ReframeRow(
     progress?.takeIf { busy }?.let { pr ->
         androidx.compose.material3.LinearProgressIndicator(progress = { pr }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), color = K.Primary)
     }
-    (message?.takeIf { !busy } ?: if (!busy) stringResource(R.string.reframe_hint) else null)?.let {
+    (message?.takeIf { !busy && ownMessage } ?: if (!busy) stringResource(R.string.reframe_hint) else null)?.let {
         Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("reframe:msg"))
     }
 }

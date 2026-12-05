@@ -47,4 +47,16 @@ class ReframeRowTest {
         row(frozen = true, busy = false, message = "Följer ansiktet (12 nyckelbilder)", own = true)
         rule.onNodeWithTag("reframe:msg").assertTextEquals("Följer ansiktet (12 nyckelbilder)")
     }
+
+    /** Review of M6: a moving clip's card showed how another clip's reframe went; only a freeze frame's was its own. */
+    @Test fun aMovingClipShowsOnlyItsOwnMessage() {
+        val hint = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().getString(R.string.reframe_hint)
+        row(frozen = false, busy = false, message = "another clip's", own = false)
+        rule.onNodeWithTag("reframe:msg").assertTextEquals(hint)
+    }
+
+    @Test fun aMovingClipShowsItsOwnMessage() {
+        row(frozen = false, busy = false, message = "Följer ansiktet (12 nyckelbilder)", own = true)
+        rule.onNodeWithTag("reframe:msg").assertTextEquals("Följer ansiktet (12 nyckelbilder)")
+    }
 }
