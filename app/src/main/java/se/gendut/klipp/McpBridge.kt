@@ -709,6 +709,61 @@ object McpBridge {
             val ids = JSONObject(); r.names.forEach { ids.put(it, se.gendut.klipp.engine.LutStore.cacheId(it) ?: JSONObject.NULL) }
             texts(JSONObject().put("names", JSONArray(r.names)).put("failed", r.failed).put("generation", se.gendut.klipp.engine.LutStore.generation).put("cacheIds", ids).toString())
         },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("analysis", "Test build only (TEST_HOOKS): starts the clip analyses as their buttons do, for tests " +
+            "of what they do when the project changes meanwhile. op=reframe (clip: auto reframe), op=follow_look (clip, at: the persons at that " +
+            "time, as the sheet opens), op=follow (the person chosen first, as Follow), op=window (clip, node: track the node's window – turned on " +
+            "if off), op=mask (clip: track the layer mask – a default mask if none), op=pin (clip: the video under; title: track the title's corner " +
+            "pin – a default pin if none), op=title (at, seconds: a title added, its id), op=status (each analysis: target, progress, message).",
+            JSONObject().put("op", prop("string", "reframe | follow_look | follow | window | mask | pin | title | status")).put("clip", prop("number", "clip id"))
+                .put("title", prop("number", "pin: title clip id")).put("node", prop("number", "window: node id")).put("at", prop("number", "s"))
+                .put("seconds", prop("number", "title length")), listOf("op")) { a ->
+            val ctx = activity ?: error("no activity")
+            val gs = gradeState ?: error("the app isn't showing yet")
+            val c = ctl()
+            val st = state ?: error("no editor state")
+            fun cc(id: Long) = gs.clipInfo?.invoke(id) ?: error("clip $id isn't a video clip from a file")
+            val at = a.optDouble("at", st.playhead.toDouble()).toFloat()
+            when (a.getString("op")) {
+                "reframe" -> onMain { AutoReframe.start(ctx, c, a.getLong("clip")) }
+                "follow_look" -> onMain { FollowPerson.look(ctx, c, a.getLong("clip"), at) }
+                "follow" -> onMain { FollowPerson.follow(ctx, c) }
+                "window" -> onMain {
+                    val id = a.getLong("clip"); val node = a.optInt("node", 1)
+                    val g = gs.of(id)
+                    if (g.nodes.firstOrNull { it.id == node }?.win?.on != true)
+                        gs.set(id, g.copy(nodes = g.nodes.map { n -> if (n.id == node) n.copy(win = n.win.copy(shape = 1)) else n }))
+                    TrackService.start(ctx, gs, cc(id), node, at)
+                }
+                "mask" -> onMain {
+                    val id = a.getLong("clip")
+                    val g = gs.of(id)
+                    if (g.layer?.mask == null) gs.set(id, g.copy(layer = (g.layer ?: se.gendut.klipp.engine.LayerFx()).copy(mask = se.gendut.klipp.engine.LayerMask())))
+                    MaskTrackService.start(ctx, gs, cc(id), at)
+                }
+                "pin" -> onMain {
+                    val tid = a.getLong("title")
+                    val title = st.clips.firstOrNull { it.id == tid } ?: error("no title $tid")
+                    if (gs.pins[tid] == null) gs.setPin(tid, se.gendut.klipp.engine.CornerPin(floatArrayOf(0.3f, 0.3f, 0.7f, 0.3f, 0.7f, 0.7f, 0.3f, 0.7f)))
+                    PinTrackService.start(ctx, gs, title, cc(a.getLong("clip")), at)
+                }
+                "title" -> {
+                    val done = java.util.concurrent.CompletableFuture<Long>()
+                    onMain { c.addTitle("Pin", at, "", a.optDouble("seconds", 3.0)) { done.complete(it) } }
+                    return@Tool texts(JSONObject().put("title", done.get(10, java.util.concurrent.TimeUnit.SECONDS)).toString())
+                }
+                "status" -> Unit
+                else -> error("op: reframe, follow_look, follow, window, mask, pin, title, status")
+            }
+            texts(onMain {
+                fun o(target: Any?, progress: Float?, message: String?) = JSONObject().put("target", target?.toString() ?: JSONObject.NULL)
+                    .put("progress", progress?.toDouble() ?: JSONObject.NULL).put("message", message ?: JSONObject.NULL)
+                JSONObject().put("reframe", o(AutoReframe.target, AutoReframe.progress, AutoReframe.message))
+                    .put("follow", o(FollowPerson.choice?.clip, FollowPerson.progress, FollowPerson.message).put("looking", FollowPerson.looking).put("persons", FollowPerson.choice?.boxes?.size ?: 0))
+                    .put("window", o(TrackService.target, TrackService.progress, TrackService.message))
+                    .put("mask", o(MaskTrackService.target, MaskTrackService.progress, MaskTrackService.message))
+                    .put("pin", o(PinTrackService.target, PinTrackService.progress, PinTrackService.message))
+            }.toString())
+        },
         if (!BuildConfig.TEST_HOOKS) null else Tool("audio_timing", "Test build only (TEST_HOOKS): checks the audio stream's timing at path as the " +
             "player's check does (AudioTiming.scan: block times against the sample count); returns the report and the time the check took. " +
             "path=cache lists the stand-ins in the cache folder instead.",
