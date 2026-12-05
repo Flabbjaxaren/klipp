@@ -13,6 +13,13 @@ import se.gendut.klipp.engine.ClipSnap
  * a clip that is still the one it was made for; and leaving a project stops the analyses ([leaveProjectAnalyses]).
  */
 internal object AnalysisGuard {
+    /**
+     * Auto reframe and Follow person need moving video: a freeze frame ([hold], its source time) shows one picture the
+     * whole clip, and they analysed the moving stretch of the file behind it instead – keyframes for frames never shown.
+     * The reason to show, or null when the clip may be analysed. Asked by the buttons and again when the jobs start.
+     */
+    fun reframeBlocked(hold: Double?): String? = if (hold != null) Str.t(R.string.analysis_freeze_frame) else null
+
     /** The project load a result was made in ([then], null = no such check) is still the open one ([now]). */
     fun sameLoad(then: Long?, now: Long): Boolean = then == null || then == now
 

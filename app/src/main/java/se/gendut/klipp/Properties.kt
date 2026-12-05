@@ -390,7 +390,10 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             // auto reframe: fill the frame and keep the face in the middle (a clip of another shape than the sequence)
             val controller = state.props as? se.gendut.klipp.engine.ProjectController
             val ctx = androidx.compose.ui.platform.LocalContext.current
-            if (controller != null && !p.isTitle && !p.isAudio) {
+            // (a freeze frame: one picture – the reason instead of the buttons; the jobs refuse it too)
+            val frozen = state.clips.firstOrNull { it.id == p.id }?.hold == true
+            if (controller != null && !p.isTitle && !p.isAudio && frozen) DisabledReason(stringResource(R.string.analysis_freeze_frame), "reason:reframeFreeze")
+            else if (controller != null && !p.isTitle && !p.isAudio) {
                 val busy = AutoReframe.target == p.id
                 androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (busy) PillButton(stringResource(R.string.colortools_cancel), { AutoReframe.cancel() }, Modifier.testTag("reframe:cancel"), icon = Ic.Close, filled = false)

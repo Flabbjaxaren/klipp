@@ -27,6 +27,8 @@ object AutoReframe {
     /** [notify]: the result also as a toast (started from the clip's menu, where the card isn't open). */
     fun start(ctx: Context, controller: ProjectController, clipId: Long, notify: ((String) -> Unit)? = null) {
         val (c, _, _) = controller.find(clipId) ?: return
+        // (a freeze frame: one picture – nothing to follow; see AnalysisGuard.reframeBlocked)
+        AnalysisGuard.reframeBlocked(c.hold)?.let { why -> cancel(); message = why; notify?.invoke(why); return }
         val uri = controller.uriOf(c.item) ?: run { message = Str.t(R.string.masktrack_file_missing); return }
         // (the project load and the clip as they are now: the keyframes land only there – see applyReframe)
         val epoch = controller.projectEpoch

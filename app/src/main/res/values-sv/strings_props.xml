@@ -144,6 +144,7 @@
     <string name="reframe_hint">Fyller bilden och panorerar med ansiktet.</string>
     <string name="reframe_done">Följer ansiktet (%1$d nyckelbilder) – justera Position som vanliga nyckelbilder.</string>
     <string name="reframe_failed">Kunde inte omkomponera: %1$s</string>
+    <string name="analysis_freeze_frame">En frysbild visar en enda stillbild – automatisk omramning och Följ person behöver rörlig video. Placera den med Position och Skala i stället.</string>
     <string name="reframe_no_face">inget ansikte hittades i klippet</string>
     <string name="reframe_no_picture">klippets bildstorlek är okänd</string>
     <string name="reframe_undo">Följ ansikte</string>

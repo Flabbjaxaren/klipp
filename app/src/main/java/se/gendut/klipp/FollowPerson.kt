@@ -110,6 +110,8 @@ object FollowPerson {
         job?.cancel()
         message = null
         progress = null
+        // (a freeze frame: one picture – nothing to follow; see AnalysisGuard.reframeBlocked)
+        controller.find(clipId)?.first?.let { c -> AnalysisGuard.reframeBlocked(c.hold) }?.let { why -> choice = null; looking = false; message = why; return }
         looking = true
         job = scope.launch {
             try {
@@ -147,6 +149,8 @@ object FollowPerson {
         if (ch.epoch != controller.projectEpoch) return
         val c = controller.find(ch.clip)?.first ?: return
         if (c.item != ch.item) return
+        // (made a freeze frame since the person was chosen)
+        AnalysisGuard.reframeBlocked(c.hold)?.let { why -> message = why; return }
         // (relinked since the person was chosen: the picture and the boxes were another file's)
         val file = controller.sourceFileOf(c.item)
         if (ch.file != null && !AnalysisGuard.sameFile(ch.file, file)) { message = Str.t(R.string.analysis_not_kept); return }
