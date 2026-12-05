@@ -247,6 +247,25 @@ class ProjectStoreTest {
         assertFalse("the deleted project's media stayed", folder.exists())
     }
 
+    /**
+     * The death that leaves a side file alone almost always lands while the project file is being written: its
+     * temporary file ("p9.fcproj.tmp", "p9.fcproj123.tmp") stayed too, and counted as the project file – nothing was
+     * swept. An import's half-written side file ("p10.media.json123.tmp") kept its media folder the same way.
+     */
+    @Test fun aDeathsTemporaryFilesDontKeepItsLeftovers() {
+        project("p1", side(clip))
+        aged(File(projects, "p9.media.json").apply { writeText(side(clip)) }, 30)
+        aged(File(projects, "p9.fcproj.tmp").apply { writeText("<fcp") }, 30)
+        aged(File(projects, "p9.fcproj4471.tmp").apply { writeText("<fcp") }, 30)
+        assertTrue(runBlocking { deleteP1() })
+        val unpacked = aged(File(media, "p10").apply { mkdirs(); File(this, "b.mp4").writeText("x") }, 30)
+        aged(File(projects, "p10.media.json5521.tmp").apply { writeText("{") }, 30)
+        assertEquals(2, runBlocking { store.sweepLeftovers(open = emptyList()) })
+        assertEquals(emptyList<String>(), projects.list()!!.filter { it.startsWith("p9.") || it.startsWith("p10.") })
+        assertFalse(folder.exists())
+        assertFalse(unpacked.exists())
+    }
+
     /** What may still become a project, or is one, is never swept. */
     @Test fun noSideFileThatMayStillBeAProjectsIsSwept() {
         project("p1", side(clip))

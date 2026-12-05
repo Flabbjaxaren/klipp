@@ -108,14 +108,25 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
     suspend fun sweepLeftovers(open: Collection<String>, minAge: Long = LEFTOVER_AGE): Int = lock.withLock {
         withContext(Dispatchers.IO) {
             val now = System.currentTimeMillis()
-            val names = projectDir.list().orEmpty().toSet()
+            val all = projectDir.list().orEmpty().toSet()
             val openNow = openId()
+            // a write's temporary file ("p1.fcproj.tmp", "p1.fcproj123.tmp", "p1.media.json123.tmp") is no project file:
+            // the death that left a side file alone almost always came while the project file was being written, and
+            // its temporary file stayed too – counted as the project file, it kept everything. Past [minAge] no write
+            // is behind one, and it goes with the rest
+            fun free(id: String) = id != openNow && synchronized(reserved) { id !in reserved } &&
+                all.filter { it.startsWith("$id.") }.all { now - File(projectDir, it).lastModified() > minAge }
+            val names = all.filterNot { it.endsWith(".tmp") }.toSet()
             val orphans = names.mapNotNull { n -> SIDE.matchEntire(n)?.groupValues?.get(1) }.toSet().filter { id ->
-                names.none { it.startsWith("$id.fcproj") } && id != openNow && synchronized(reserved) { id !in reserved } &&
-                    !File(File(projectDir, "versions"), id).exists() &&
-                    names.filter { it.startsWith("$id.") }.all { now - File(projectDir, it).lastModified() > minAge }
+                names.none { it.startsWith("$id.fcproj") } && free(id) && !File(File(projectDir, "versions"), id).exists()
             }
             for (id in orphans) deleteFiles(id, open) { false }
+            // (temporary files of ids nothing else is left of now: a death mid-write)
+            val kept = projectDir.list().orEmpty().filterNot { it.endsWith(".tmp") }
+            for (n in all) if (n.endsWith(".tmp")) {
+                val id = n.substringBefore('.')
+                if (kept.none { it.startsWith("$id.") } && free(id)) File(projectDir, n).delete()
+            }
             // a media folder whose project is gone, kept for a copy that linked it, and that the copy no longer links (its
             // clips removed, its versions pruned): nothing deletes it otherwise. Read once for all the folders; when
             // a side file can't be read, none goes
