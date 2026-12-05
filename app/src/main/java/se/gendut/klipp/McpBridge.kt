@@ -53,6 +53,8 @@ object McpBridge {
     @Volatile var gradesOf: (() -> Map<Long, se.gendut.klipp.engine.ClipGrade>)? = null
     /** The grades themselves (test runs set a clip's grade and stabilization through the tool "grade"). */
     @Volatile var gradeState: GradeState? = null
+    /** Test builds: the timeline look (Look panel), for the lut_import tool's look option. */
+    @Volatile var timelineLook: ColorGrade? = null
     @Volatile private var server: LocalServerSocket? = null
     private val conns = java.util.Collections.synchronizedSet(HashSet<LocalSocket>())
 
@@ -697,11 +699,13 @@ object McpBridge {
         if (!BuildConfig.TEST_HOOKS) null else Tool("lut_import", "Test build only (TEST_HOOKS): imports the .cube files at paths as the LUT picker " +
             "does (LutStore.importAll; a file's name comes from its path here, so import under the same name to replace one); returns the names, " +
             "the LUT generation and each name's cache id (its content).",
-            JSONObject().put("paths", JSONObject().put("type", "array").put("items", prop("string", "absolute path"))), listOf("paths")) { a ->
+            JSONObject().put("paths", JSONObject().put("type", "array").put("items", prop("string", "absolute path"))).put("look", prop("boolean", "the first into the timeline look")), listOf("paths")) { a ->
             val ctx = activity ?: error("no activity")
             val ps = a.getJSONArray("paths")
             val uris = (0 until ps.length()).map { android.net.Uri.fromFile(java.io.File(ps.getString(it))) }
             val r = se.gendut.klipp.engine.LutStore.importAll(ctx, uris)
+            // look=true: the first one into the timeline look, as the picker does when opened from the Look panel
+            if (a.optBoolean("look") && r.names.isNotEmpty()) onMain { timelineLook?.lutName = r.names.first() }
             val ids = JSONObject(); r.names.forEach { ids.put(it, se.gendut.klipp.engine.LutStore.cacheId(it) ?: JSONObject.NULL) }
             texts(JSONObject().put("names", JSONArray(r.names)).put("failed", r.failed).put("generation", se.gendut.klipp.engine.LutStore.generation).put("cacheIds", ids).toString())
         },

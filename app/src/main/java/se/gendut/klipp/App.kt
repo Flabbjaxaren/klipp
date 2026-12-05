@@ -352,6 +352,8 @@ private fun KlippAppContent(
     }
     // (the agent bridge's render diagnostics read the grades as the pre-render does)
     LaunchedEffect(gs) { McpBridge.gradesOf = { HashMap(gs.grades) }; McpBridge.gradeState = gs }
+    // (the test build's bridge sets the timeline look's LUT as the Look panel does)
+    if (BuildConfig.TEST_HOOKS) LaunchedEffect(grade) { McpBridge.timelineLook = grade }
     LaunchedEffect(controller) { controller?.captionPicker = { captionPicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/*", "application/octet-stream", "*/*")) } }
     // nothing selected: properties close; a clip is selected: the caption is deselected (one selection at a time)
     LaunchedEffect(state.selected) { if (state.selected == null) state.inspecting = false else state.selectedCaption = null }
