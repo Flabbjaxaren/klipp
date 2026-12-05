@@ -669,6 +669,31 @@ object McpBridge {
                 else -> error("op: arm, clear, status, save, doc, export, kept, save_kept, backup, race, versions, files, messages")
             }
         },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("auto_captions", "Test build only (TEST_HOOKS): op=status – the speech language, tier, model and " +
+            "whether it is on the phone; op=run (track: audio track index) – the same job as Auto-generate captions for that track, waited for " +
+            "(no download: the model must be there); returns its message and the captions on the timeline (start, end, text).",
+            JSONObject().put("op", prop("string", "status | run")).put("track", prop("number", "run: audio track index")), listOf("op")) { a ->
+            val ctx = activity ?: error("no activity")
+            val e = se.gendut.klipp.engine.SpeechChoice
+            val lang = e.language(ctx); val tier = e.tier(ctx)
+            val m = e.model(lang, tier)
+            val ready = se.gendut.klipp.engine.SpeechModels.ready(ctx, m)
+            when (a.getString("op")) {
+                "status" -> texts(JSONObject().put("language", lang).put("tier", tier).put("model", m.name).put("ready", ready).toString())
+                "run" -> {
+                    check(ready) { "model ${m.name} isn't on the phone" }
+                    val c = ctl()
+                    onMain { se.gendut.klipp.engine.AutoCaptions.start(ctx, c, m, lang, a.getInt("track")) }
+                    val t0 = System.currentTimeMillis()
+                    Thread.sleep(300)
+                    while (se.gendut.klipp.engine.AutoCaptions.running && System.currentTimeMillis() - t0 < 600_000) Thread.sleep(250)
+                    val caps = JSONArray()
+                    c.snapshot.sequence?.captions?.forEach { k -> caps.put(JSONObject().put("track", k.track).put("start", k.start).put("end", k.start + k.duration).put("text", k.text)) }
+                    texts(JSONObject().put("ms", System.currentTimeMillis() - t0).put("message", se.gendut.klipp.engine.AutoCaptions.message ?: JSONObject.NULL).put("captions", caps).toString())
+                }
+                else -> error("op: status, run")
+            }
+        },
         if (!BuildConfig.TEST_HOOKS) null else Tool("audio_timing", "Test build only (TEST_HOOKS): checks the audio stream's timing at path as the " +
             "player's check does (AudioTiming.scan: block times against the sample count); returns the report and the time the check took. " +
             "path=cache lists the stand-ins in the cache folder instead.",
