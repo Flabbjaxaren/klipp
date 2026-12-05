@@ -582,7 +582,7 @@ object McpBridge {
             texts(JSONObject().put("name", got).toString())
         },
         if (!BuildConfig.TEST_HOOKS) null else Tool("save_fault", "Test build only (TEST_HOOKS): storage faults and app deaths at exact points, and the " +
-            "project operations to run against them. op=arm (at: PROJECT_FILE | SIDE_FILE | KILL_BETWEEN | PACKAGE_WRITE | PACKAGE_RESTORE | " +
+            "project operations to run against them. op=arm (at: PROJECT_FILE | SIDE_FILE | NEW_PROJECT_FILE | KILL_BETWEEN | PACKAGE_WRITE | PACKAGE_RESTORE | " +
             "KILL_IN_PACKAGE – one hit each), op=clear, op=status; op=save (the open project now: SAVED, SKIPPED or FAILED); op=doc (name, tree: " +
             "a document of that name in a folder the app was granted – created if missing – returns its content uri and size); op=export " +
             "(id, uri, media: a package to that document, as Projects → Export); op=kept (the files kept in the app); op=save_kept (key, uri); " +
@@ -646,6 +646,7 @@ object McpBridge {
                                 "open" -> c.openProject(id)
                                 "restore" -> c.restoreVersion(id, a.getLong("stamp"))
                                 "rename" -> c.renameProject(id, "renamed in race")
+                                "new" -> c.newProject("S396 ny")
                                 else -> error("ops: duplicate, delete, open, restore, rename")
                             }
                         }

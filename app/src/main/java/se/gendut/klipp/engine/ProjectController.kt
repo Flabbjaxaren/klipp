@@ -2420,6 +2420,7 @@ class ProjectController(
     private fun writeNew(id: String, project: ByteArray, side: JSONObject, thumb: ByteArray?) {
         writeAtomic(File(projectDir, "$id.media.json"), side.toString())
         thumb?.let { runCatching { thumbFile(id).writeBytes(it) } }
+        SaveFaults.failIf(SaveFaults.At.NEW_PROJECT_FILE)
         val pf = File(projectDir, "$id.fcproj")
         val tmp = File.createTempFile(pf.name, ".tmp", projectDir)
         try {

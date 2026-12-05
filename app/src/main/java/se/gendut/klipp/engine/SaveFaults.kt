@@ -20,6 +20,8 @@ object SaveFaults {
         PROJECT_FILE("the next save's project file fails"),
         /** The side file's write fails, after the project file was written. */
         SIDE_FILE("the next save's side file fails"),
+        /** A new project's (a copy's, a restored version's) project file fails, after its side file was written. */
+        NEW_PROJECT_FILE("the next copy's project file fails"),
         /** The app dies after the project file was written, before its side file. */
         KILL_BETWEEN("the app dies between the next save's project file and side file"),
         /** A package written over an earlier file fails after its first 64 KB (the earlier file already cut). */
