@@ -95,32 +95,37 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
 
     /**
      * What a process death, or a last link gone without a delete, left behind in the projects' files; how many
-     * leftovers went. A new project (a copy, a
-     * restored version, an import) whose app died between its side file and its project file left the side file
-     * alone: nothing lists it, and the media folders it linked – an imported project's – were kept for good, also once
-     * that project and every copy of it were deleted. Such a project goes as a deleted one does ([delete]: its side
-     * files, its own media folder and the folders it alone still kept), under the lock – no copy, restore or import is
-     * then between its two files. Never one whose project file is there in any form (being replaced, set aside), whose
-     * id is open, held ([reserve]: an import unpacking) or has versions, nor one changed within [minAge] (a new
-     * project's first save, which doesn't take the lock). Then each media folder whose project is gone and that no
-     * project links any more goes, on the same terms. [open] is the open project's links.
+     * leftovers went. A new project (a copy, a restored version, an import) whose app died between its side file and
+     * its project file left the side file alone: nothing lists it, and the media folders it linked – an imported
+     * project's – were kept for good, also once that project and every copy of it were deleted. Such a project goes as
+     * a deleted one does ([delete]: its side files, its own media folder and the folders it alone still kept), under
+     * the lock – no copy, restore or import is then between its two files. Then each media folder whose project is gone
+     * and that no project links any more goes.
+     *
+     * Never one whose project file is there in any form (being replaced, set aside), whose id is open, held ([reserve]:
+     * an import unpacking) or has versions, nor one changed within [minAge] (a new project's first save, which doesn't
+     * take the lock). [open] is the open project's links – read, as the open id,
+     * once the lock is held: the sweep is started inside an open's lock, and waits for it.
      */
-    suspend fun sweepLeftovers(open: Collection<String>, minAge: Long = LEFTOVER_AGE): Int = lock.withLock {
+    suspend fun sweepLeftovers(open: () -> Collection<String>, minAge: Long = LEFTOVER_AGE): Int = lock.withLock {
+        // (on the caller's thread, as [delete] reads them: the open project's state is the main thread's)
+        val openNow = openId()
+        val links = open()
         withContext(Dispatchers.IO) {
             val now = System.currentTimeMillis()
             val all = projectDir.list().orEmpty().toSet()
-            val openNow = openId()
+            val versions = File(projectDir, "versions")
+            fun untouchable(id: String) = id == openNow || synchronized(reserved) { id in reserved }
             // a write's temporary file ("p1.fcproj.tmp", "p1.fcproj123.tmp", "p1.media.json123.tmp") is no project file:
             // the death that left a side file alone almost always came while the project file was being written, and
             // its temporary file stayed too – counted as the project file, it kept everything. Past [minAge] no write
             // is behind one, and it goes with the rest
-            fun free(id: String) = id != openNow && synchronized(reserved) { id !in reserved } &&
-                all.filter { it.startsWith("$id.") }.all { now - File(projectDir, it).lastModified() > minAge }
+            fun free(id: String) = !untouchable(id) && all.filter { it.startsWith("$id.") }.all { now - File(projectDir, it).lastModified() > minAge }
             val names = all.filterNot { it.endsWith(".tmp") }.toSet()
             val orphans = names.mapNotNull { n -> SIDE.matchEntire(n)?.groupValues?.get(1) }.toSet().filter { id ->
-                names.none { it.startsWith("$id.fcproj") } && free(id) && !File(File(projectDir, "versions"), id).exists()
+                names.none { it.startsWith("$id.fcproj") } && free(id) && !File(versions, id).exists()
             }
-            for (id in orphans) deleteFiles(id, open) { false }
+            for (id in orphans) deleteFiles(id, links) { false }
             // (temporary files of ids nothing else is left of now: a death mid-write)
             val kept = projectDir.list().orEmpty().filterNot { it.endsWith(".tmp") }
             for (n in all) if (n.endsWith(".tmp")) {
@@ -131,11 +136,11 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
             // clips removed, its versions pruned): nothing deletes it otherwise. Read once for all the folders; when
             // a side file can't be read, none goes
             val left = projectDir.list().orEmpty().toSet()
-            val inv = MediaRefs.collect(projectDir) + open
+            val inv = MediaRefs.collect(projectDir) + links
             val unused = if (!inv.complete) emptyList() else mediaRoot.listFiles { f -> f.isDirectory }.orEmpty().filter { d ->
                 val id = d.name
-                left.none { it.startsWith("$id.") } && id != openNow && synchronized(reserved) { id !in reserved } &&
-                    now - d.lastModified() > minAge && !inv.mayUseUnder(Uri.fromFile(d).toString())
+                left.none { it.startsWith("$id.") } && !untouchable(id) && now - d.lastModified() > minAge &&
+                    !inv.mayUseUnder(Uri.fromFile(d).toString())
             }
             for (d in unused) d.deleteRecursively()
             orphans.size + unused.size

@@ -241,7 +241,7 @@ class ProjectStoreTest {
         aged(File(projects, "p9.media.json.bak").apply { writeText(side(clip)) }, 30)
         assertTrue(runBlocking { deleteP1() })
         assertTrue("kept for the side file", folder.exists())
-        assertEquals(1, runBlocking { store.sweepLeftovers(open = emptyList()) })
+        assertEquals(1, runBlocking { store.sweepLeftovers({ emptyList() }) })
         assertFalse(File(projects, "p9.media.json").exists())
         assertFalse(File(projects, "p9.media.json.bak").exists())
         assertFalse("the deleted project's media stayed", folder.exists())
@@ -260,7 +260,7 @@ class ProjectStoreTest {
         assertTrue(runBlocking { deleteP1() })
         val unpacked = aged(File(media, "p10").apply { mkdirs(); File(this, "b.mp4").writeText("x") }, 30)
         aged(File(projects, "p10.media.json5521.tmp").apply { writeText("{") }, 30)
-        assertEquals(2, runBlocking { store.sweepLeftovers(open = emptyList()) })
+        assertEquals(2, runBlocking { store.sweepLeftovers({ emptyList() }) })
         assertEquals(emptyList<String>(), projects.list()!!.filter { it.startsWith("p9.") || it.startsWith("p10.") })
         assertFalse(folder.exists())
         assertFalse(unpacked.exists())
@@ -279,7 +279,7 @@ class ProjectStoreTest {
         val s = ProjectStore(projects, media) { "p5" }
         val held = s.reserve()
         aged(File(projects, "$held.media.json").apply { writeText(side(clip)) }, 30)
-        assertEquals(0, runBlocking { s.sweepLeftovers(open = emptyList()) })
+        assertEquals(0, runBlocking { s.sweepLeftovers({ emptyList() }) })
         assertTrue(listOf("p1", "p2", "p3", "p4", "p5", held).all { File(projects, "$it.media.json").exists() })
         assertTrue(folder.exists())
     }
@@ -295,7 +295,7 @@ class ProjectStoreTest {
         assertTrue("kept for the copy", folder.exists())
         File(projects, "p2.media.json").writeText(side())
         aged(folder, 30)
-        assertEquals(1, runBlocking { store.sweepLeftovers(open = emptyList()) })
+        assertEquals(1, runBlocking { store.sweepLeftovers({ emptyList() }) })
         assertFalse("nothing links the folder, and it stayed", folder.exists())
     }
 
@@ -312,13 +312,46 @@ class ProjectStoreTest {
         val byOpen = aged(File(media, "p21").apply { mkdirs() }, 30)
         aged(folder, 30)
         val p21 = Uri.fromFile(File(media, "p21/b.mp4")).toString()
-        assertEquals(0, runBlocking { s.sweepLeftovers(open = listOf(p21, clip)) })
+        assertEquals(0, runBlocking { s.sweepLeftovers({ listOf(p21, clip) }) })
         assertTrue(listOf(own, young, opened, held, linked, byOpen, folder).all { it.exists() })
         // (cut short: its links can't be read, but the folder's address is there)
         File(projects, "p9.media.json").writeText(side(clip).dropLast(8))
         File(projects, "p9.fcproj").writeText("x")
-        assertEquals(0, runBlocking { s.sweepLeftovers(open = listOf(p21)) })
+        assertEquals(0, runBlocking { s.sweepLeftovers({ listOf(p21) }) })
         assertTrue("swept though a damaged side file names it", folder.exists())
+    }
+
+    /**
+     * Review of M1/M4: the sweep is started inside the open's lock and runs once that is let go – but the open
+     * project's links were read where it was started. A link the open project got while the sweep waited wasn't known
+     * to it, and the folder went. Both the open id and its links are now read once the sweep has the lock.
+     */
+    @Test fun theSweepTakesTheOpenProjectAsItIsOnceItHasTheLock() {
+        val openNow = java.util.concurrent.atomic.AtomicReference<String?>("p5")
+        val refs = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val s = ProjectStore(projects, media) { openNow.get() }
+        val linked = aged(File(media, "p21").apply { mkdirs(); File(this, "b.mp4").writeText("x") }, 30)
+        val opened = aged(File(media, "p23").apply { mkdirs() }, 30)
+        val swept = runBlocking {
+            withTimeout(10_000) {
+                val holding = CompletableDeferred<Unit>()
+                val go = CompletableDeferred<Unit>()
+                val holder = async(Dispatchers.Default) { s.exclusive { holding.complete(Unit); go.await() } }
+                holding.await()
+                // (started as the open starts it: while the lock is held)
+                val sweep = async(Dispatchers.Default) { s.sweepLeftovers({ refs.toList() }) }
+                delay(300)
+                assertFalse("ran without the lock", sweep.isCompleted)
+                openNow.set("p23")
+                refs += Uri.fromFile(File(linked, "b.mp4")).toString()
+                go.complete(Unit)
+                holder.await()
+                sweep.await()
+            }
+        }
+        assertEquals(0, swept)
+        assertTrue("a link the open project got while the sweep waited", linked.exists())
+        assertTrue("the project opened while the sweep waited", opened.exists())
     }
 
     /**

@@ -2214,8 +2214,8 @@ class ProjectController(
         // what a process death left in the projects' files (once a run: nothing new is left while the app runs)
         if (!leftoversSwept) {
             leftoversSwept = true
-            val open = openRefs()
-            scope.launch { runCatching { store.sweepLeftovers(open) } }
+            // (the open project's links read once the sweep has the lock: started here inside an open's lock, it waits)
+            scope.launch { runCatching { store.sweepLeftovers({ openRefs() }) } }
         }
         onMessage((if (missing == 0) Str.t(R.string.projectcontroller_restored) else Str.p(R.plurals.projectcontroller_restored_missing, missing, missing)) + (sideNote?.let { " ($it)" } ?: ""))
     }
