@@ -592,11 +592,35 @@ object McpBridge {
                 java.io.File(ctx.cacheDir, "streams").listFiles().orEmpty().sortedBy { it.name }.forEach { put(JSONObject().put("name", it.name).put("bytes", it.length()).put("modified", it.lastModified())) }
             }.toString())
             val t0 = android.os.SystemClock.elapsedRealtime()
+            // by=both: the app's own verdict from the two readings (AudioStreams.verdict)
+            if (a.optString("by") == "both") {
+                val u = android.net.Uri.fromFile(java.io.File(a.getString("path")))
+                val ra = runCatching { se.gendut.klipp.engine.AudioTiming.scan(ctx, u, 0, se.gendut.klipp.engine.AudioTiming.By.ANDROID) }
+                val rm = runCatching { se.gendut.klipp.engine.AudioTiming.scan(ctx, u, 0, se.gendut.klipp.engine.AudioTiming.By.MEDIA3) }
+                val v = se.gendut.klipp.engine.AudioStreams.verdict(ra, rm, se.gendut.klipp.engine.AudioStreams.isOgg(ctx, u))
+                return@Tool texts(JSONObject().put("verdict", v.timing.name).put("derived_ok", v.derivedOk).put("why", v.why).put("ms", android.os.SystemClock.elapsedRealtime() - t0).toString())
+            }
             val r = se.gendut.klipp.engine.AudioTiming.scan(ctx, android.net.Uri.fromFile(java.io.File(a.getString("path"))), a.optInt("stream", 0),
                 if (a.optString("by") == "media3") se.gendut.klipp.engine.AudioTiming.By.MEDIA3 else se.gendut.klipp.engine.AudioTiming.By.ANDROID)
             texts(JSONObject().put("verdict", r.verdict.name).put("first_us", r.firstUs).put("worst_us", r.worstUs).put("worst_at_us", r.worstAtUs)
                 .put("packets", r.packets).put("block_us", r.blockUs).put("how", r.how).put("ms", android.os.SystemClock.elapsedRealtime() - t0)
                 .put("gaps", org.json.JSONArray(r.gaps.map { org.json.JSONArray(listOf(it.first, it.second)) })).toString())
+        },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("speech_audio", "Test build only (TEST_HOOKS): decodes from–to seconds of the file at path as speech " +
+            "recognition and beat detection read it (SpeechAudio.decode: 16 kHz mono, after waiting for the timing verdict) and returns the times " +
+            "(s, from the range's start) where the level rises above threshold (default 0.1) after quiet_ms (default 150) below it, the verdict and the length.",
+            JSONObject().put("path", prop("string", "absolute path")).put("from", prop("number", "s")).put("to", prop("number", "s"))
+                .put("threshold", prop("number", "")).put("quiet_ms", prop("number", "")), listOf("path")) { a ->
+            val ctx = activity ?: error("no activity")
+            val uri = android.net.Uri.fromFile(java.io.File(a.getString("path")))
+            val from = a.optDouble("from", 0.0)
+            val pcm = runBlocking { se.gendut.klipp.engine.SpeechAudio.decode(ctx, uri, from, a.optDouble("to", 3600.0)) }
+            val th = a.optDouble("threshold", 0.1).toFloat()
+            val quiet = (a.optLong("quiet_ms", 150) * se.gendut.klipp.engine.SpeechAudio.RATE / 1000).toInt()
+            val on = org.json.JSONArray()
+            var last = -quiet - 1
+            for (i in pcm.indices) if (kotlin.math.abs(pcm[i]) >= th) { if (i - last > quiet) on.put(i.toDouble() / se.gendut.klipp.engine.SpeechAudio.RATE); last = i }
+            texts(JSONObject().put("timing", se.gendut.klipp.engine.AudioStreams.timing(uri)?.name ?: JSONObject.NULL).put("seconds", pcm.size.toDouble() / se.gendut.klipp.engine.SpeechAudio.RATE).put("onsets", on).toString())
         },
         if (!BuildConfig.TEST_HOOKS) null else Tool("meter_trace", "Test build only (TEST_HOOKS): op=start records the program mix's 10 ms blocks as " +
             "the audio sink gets them (their timeline time and peak); op=stop ends it and returns the times (µs) where the peak rises above threshold " +
