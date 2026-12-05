@@ -38,4 +38,22 @@ class ReframeRefusalTest {
         AutoReframe.refuse("a freeze frame", null, clipId = 7)
         assertEquals(7L, AutoReframe.messageFor)
     }
+
+    /**
+     * Review of M6: a start on a clip whose file is missing took the message for that clip while another clip's
+     * reframe ran – the running one's card then showed the hint instead of its result, and the missing clip's card
+     * showed that result as its own.
+     */
+    @Test fun aMissingFileLeavesAnotherClipsReframeItsMessage() {
+        AutoReframe.job = Job()
+        AutoReframe.fileMissing(clipId = 4)
+        assertNull(AutoReframe.message)
+        assertTrue("the message became the missing clip's", AutoReframe.messageFor != 4L)
+    }
+
+    @Test fun aMissingFileWithNothingRunningSaysSo() {
+        AutoReframe.fileMissing(clipId = 4)
+        assertEquals(4L, AutoReframe.messageFor)
+        assertTrue(AutoReframe.message != null)
+    }
 }
