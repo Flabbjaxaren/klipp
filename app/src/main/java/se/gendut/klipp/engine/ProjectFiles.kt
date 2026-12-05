@@ -422,6 +422,11 @@ object MediaRefs {
      * deleted; once they are, each one [keepsFolder] no longer keeps goes with [id]. Only [id]'s own folder was
      * looked at, so deleting the last copy left the imported media on the phone for good. A folder whose project is
      * there (or is being imported: no side file links it yet) is never one of these.
+     *
+     * The candidates are found by the folder's address anywhere in the side files' text, but whether a folder is kept
+     * ([keepsFolder], [collect]) counts only `media[].uri` – and a damaged side file's text. Today no other field
+     * names a file under the media folders. A field that does (added later) must be read in [collect] as well:
+     * otherwise a folder this finds is deleted although that field still uses it.
      */
     internal fun foldersLeftTo(id: String, projectDir: java.io.File, mediaRoot: java.io.File, uriOf: (java.io.File) -> String,
                                exists: (String) -> Boolean, io: PairIo = DiskPairIo): List<java.io.File> {
@@ -466,7 +471,11 @@ object MediaRefs {
         return java.io.File(f.parentFile, "$id.fcproj").exists()
     }
 
-    /** Every saved project's side files under [projectDir] – theirs, their backups, their versions' and rescued ones. */
+    /**
+     * Every saved project's side files under [projectDir] – theirs, their backups, their versions' and rescued ones.
+     * What a project uses is its `media[].uri`: a new field that names media files must be counted here too (see
+     * [foldersLeftTo]).
+     */
     internal fun collect(projectDir: java.io.File, io: PairIo = DiskPairIo): Inventory {
         val (texts, unreadable) = readAll(projectDir, 3, ::isSideFile, io)
         val uris = HashSet<String>()
