@@ -762,6 +762,8 @@ object McpBridge {
                     .put("window", o(TrackService.target, TrackService.progress, TrackService.message))
                     .put("mask", o(MaskTrackService.target, MaskTrackService.progress, MaskTrackService.message))
                     .put("pin", o(PinTrackService.target, PinTrackService.progress, PinTrackService.message))
+                    // the open project's corner pins: tracked or not (a result landing in the wrong project shows here)
+                    .put("pins", JSONObject().also { o -> gs.pins.forEach { (t, pin) -> o.put(t.toString(), pin.track != null) } })
             }.toString())
         },
         if (!BuildConfig.TEST_HOOKS) null else Tool("audio_timing", "Test build only (TEST_HOOKS): checks the audio stream's timing at path as the " +
