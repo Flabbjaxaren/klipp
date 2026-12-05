@@ -36,6 +36,7 @@
     <string name="audio_timing_why_player_unreadable">spelaren kan inte läsa ljudet</string>
     <string name="audio_timing_why_player_only">bara spelaren kan läsa ljudet, och dess tider avviker; det går inte att förbereda på den här enheten</string>
     <string name="audio_timing_why_disagree">enhetens och spelarens läsning av tiderna skiljer sig åt</string>
+    <string name="audio_timing_why_derived">dess baklänges- eller effektrenderade ljud placeras efter enhetens läsning av filen, som spelarens läsning inte bekräftar</string>
     <string name="audio_timing_why_device_estimates">enhetens läsning av den här Ogg-filen uppskattar tiderna, så bara spelarens räknas</string>
     <string name="audio_timing_why_unverified">tiderna ser rätt ut men kan inte verifieras för den här codecen</string>
 

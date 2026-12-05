@@ -36,6 +36,7 @@
     <string name="audio_timing_why_player_unreadable">the player can\'t read the sound</string>
     <string name="audio_timing_why_player_only">only the player reads the sound and finds it off its time; it can\'t be prepared on this device</string>
     <string name="audio_timing_why_disagree">the device and the player read its times differently</string>
+    <string name="audio_timing_why_derived">its reversed or rendered sound is placed by the device\'s reading of the file, which the player\'s doesn\'t confirm</string>
     <string name="audio_timing_why_device_estimates">the device\'s reading of this Ogg file estimates the times, so only the player\'s counts</string>
     <string name="audio_timing_why_unverified">the times look right but can\'t be verified for this codec</string>
 

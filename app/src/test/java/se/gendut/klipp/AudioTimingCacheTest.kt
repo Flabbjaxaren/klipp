@@ -291,6 +291,62 @@ class AudioTimingCacheTest {
         assertTrue(comp.exceptionOrNull()?.toString(), comp.isSuccess)
     }
 
+    /** The fixture's timeline with A1's clips given denoise (rendered ahead – not yet made here). */
+    private fun denoised() = Snapshot.parse(JSONObject(javaClass.classLoader!!.getResource("snapshot_audio.json")!!.readText()).also { o ->
+        val c = o.getJSONObject("sequence").getJSONArray("audio").getJSONObject(0).getJSONArray("clips")
+        for (i in 0 until c.length()) c.getJSONObject(i).put("afx", org.json.JSONArray().put(JSONObject().put("i", 0).put("id", "denoise").put("on", true).put("p", JSONObject().put("amount", 40.0))))
+    })
+
+    @Test fun aClipWhoseRenderIsntMadeYetCountsAsRenderedForTheCheck() {
+        // an Ogg voice note with denoise: the render isn't made when the export checks (it is made right after, from
+        // the device's estimated times) – the clip is a rendered one all the same, and its sound isn't verified
+        val ogg = media("voice.ogg")
+        AudioStreams.decodeForTest = { _, _, _, out -> out.writeBytes(ByteArray(100)) }
+        val r = runBlocking { runCatching { AudioStreams.await(ctx, denoised(), { ogg }) } }
+        assertTrue("a not yet rendered clip of an Ogg file went through: ${r.exceptionOrNull()}", r.exceptionOrNull() is AudioStreams.TimingUncertainException)
+        assertTrue(r.exceptionOrNull()!!.message!!, r.exceptionOrNull()!!.message!!.contains(Str.t(R.string.audio_timing_why_derived)))
+        assertEquals(Timing.REGULAR, AudioStreams.timing(ogg))
+        assertTrue(!AudioStreams.derivedOk(ogg))
+        // without the effect: the file's own playback, verified by its pages – it goes through
+        assertTrue(runBlocking { runCatching { AudioStreams.await(ctx, snap(), { ogg }) } }.isSuccess)
+        // the preview warns for it too
+        val said = ArrayList<String>()
+        AudioStreams.onMessage = { said += it }
+        AudioStreams.ensure(ctx, denoised()) { ogg }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(said.toString(), 1, said.count { it.startsWith(Str.t(R.string.audio_timing_uncertain_derived, "klipp_a.mp4", "").substringBefore("(")) })
+        AudioStreams.onMessage = null
+    }
+
+    @Test fun aVerdictNotKeptIsReadAgainInTheSameRun() {
+        // the device's reader couldn't open the file: the verdict isn't kept – not on disk, and not in memory either: the
+        // next check in the same run reads the file again (no clearForTest)
+        AudioStreams.deviceScanForTest = { _, _ -> throw AudioTiming.CantOpen("not yet") }
+        val gap = media("gap.mp4")
+        AudioStreams.check(ctx, gap)
+        assertEquals(Timing.IRREGULAR, waitForCheck(gap))
+        assertEquals(1, AudioStreams.scansForTest.get())
+        AudioStreams.deviceScanForTest = { c, u -> AudioTiming.scan(c, u, 0, AudioTiming.By.MEDIA3) }
+        assertEquals(Timing.IRREGULAR, runBlocking { AudioStreams.awaitTiming(ctx, gap) })
+        assertEquals("the verdict not kept was used again", 2, AudioStreams.scansForTest.get())
+        // now kept: the next check reads nothing
+        assertEquals(Timing.IRREGULAR, runBlocking { AudioStreams.awaitTiming(ctx, gap) })
+        assertEquals(2, AudioStreams.scansForTest.get())
+    }
+
+    @Test fun theExportsLastCheckStopsAnOriginalWithNoVerdict() {
+        // an original media file the export finds no verdict for (as the comment says: never played as if in time)
+        val gap = media("gap.mp4")
+        val r = runCatching { se.gendut.klipp.engine.CompositionBuilder.build(snap(), { gap }, output = se.gendut.klipp.engine.ExportSettings()) }
+        assertTrue("an original with no verdict was exported: ${r.exceptionOrNull()}", r.exceptionOrNull() is AudioStreams.MissingStreamsException)
+        // with its verdict: built
+        AudioStreams.check(ctx, gap)
+        waitForCheck(gap)
+        AudioStreams.decodeForTest = { _, _, _, out -> out.writeBytes(ByteArray(100)) }
+        assertTrue(runBlocking { runCatching { AudioStreams.await(ctx, snap(), { gap }) } }.isSuccess)
+        assertTrue(runCatching { se.gendut.klipp.engine.CompositionBuilder.build(snap(), { gap }, output = se.gendut.klipp.engine.ExportSettings()) }.isSuccess)
+    }
+
     @Test fun readingsThatEndFarApartAreNoVerdict() {
         // an I/O error mid-read is taken for the end by the extractors: the device's reading stops 3 s in, the player's
         // reads on – one stopped short: no verdict now (not kept, read again), never a judgement of half the stream

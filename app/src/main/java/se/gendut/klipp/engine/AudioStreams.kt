@@ -229,8 +229,11 @@ object AudioStreams {
             for (c in t.clips) {
                 if (c.audioStream != 0 || c.item < 0) continue
                 // [derived]: also clips that play a file made from this one by its times (reversed, rendered effects)
-                val viaFile = c.reverse || AudioRenders.rewrite(c, t) !== c
-                if (!derived && !onlyDerived && (c.reverse || (export && viaFile))) continue
+                // (a render made from the file: whether or not it is ready yet – it is made from the device's reading,
+                // also when it becomes ready only after this check; the file itself plays only while it isn't)
+                val renderReady = AudioRenders.rewrite(c, t) !== c
+                val viaFile = c.reverse || renderReady || AudioRenders.hasRendered(c, t)
+                if (!derived && !onlyDerived && (c.reverse || (export && renderReady))) continue
                 // [onlyDerived]: just those
                 if (onlyDerived && !viaFile) continue
                 if (export && !c.enabled) continue
@@ -320,7 +323,10 @@ object AudioStreams {
     private val checking = ConcurrentHashMap.newKeySet<String>()
 
     /** [uri]'s first stream's verdict, null while it isn't checked yet. */
-    fun timing(uri: Uri): Timing? = timings[uri.toString()]?.timing
+    fun timing(uri: Uri): Timing? = timings[uri.toString()]?.timing ?: timingForTest?.invoke(uri)
+
+    /** Tests: a verdict for files no check runs for (compositions built without the export's wait). */
+    @Volatile internal var timingForTest: ((Uri) -> Timing?)? = null
 
     /**
      * Checks [uri]'s first stream in the background (a file on the timeline, one analysed; a file checked before has its
@@ -340,10 +346,12 @@ object AudioStreams {
                 val before = timings[k]
                 // the file can't be looked at just now: no verdict (what was known of it stays – it may be back soon)
                 if (id.startsWith("-1:")) {
-                    if (before == null || before.timing == Timing.FAILED) apply(c, uri, before, Checked(before?.identity ?: id, Timing.FAILED, Str.t(R.string.audio_timing_unreadable), keep = false), stored = true)
+                    // (a verdict not kept isn't used in its place either)
+                    if (before == null || before.timing == Timing.FAILED || !before.keep) apply(c, uri, before, Checked(before?.identity ?: id, Timing.FAILED, Str.t(R.string.audio_timing_unreadable), keep = false), stored = true)
                     return@execute
                 }
-                val kept = if (before != null && before.identity == id && before.timing != Timing.FAILED) before
+                // (a verdict not kept – one reader couldn't open the file – is read again, in this run too)
+                val kept = if (before != null && before.keep && before.identity == id && before.timing != Timing.FAILED) before
                     else TimingStore.get(c, "$k|$id")?.let { (t, ok, why) -> Checked(id, t, why, ok) }
                 if (kept != null) apply(c, uri, before, kept, stored = true)
                 else {
@@ -542,6 +550,9 @@ object AudioStreams {
         }
     }
 
+    /** What [uri]'s check found (for messages). */
+    fun whyOf(uri: Uri): String = timings[uri.toString()]?.why ?: ""
+
     /** Whether [uri]'s reversed and rendered sound is placed as the player places the file ([Verdict.derivedOk]). */
     fun derivedOk(uri: Uri): Boolean = timings[uri.toString()]?.derivedOk ?: true
 
@@ -689,7 +700,7 @@ object AudioStreams {
                     else -> unchecked += Triple(n.name, -1, t?.why ?: Str.t(R.string.audio_timing_unreadable))
                 }
                 // reversed or rendered sound placed by a reading the player's doesn't confirm
-                if (t != null && t.timing != Timing.FAILED && !t.derivedOk && n.uri in derived) uncertain += n.name to t.why
+                if (t != null && t.timing != Timing.FAILED && !t.derivedOk && n.uri in derived) uncertain += n.name to (Str.t(R.string.audio_timing_why_derived) + " – " + t.why)
             }
             if (unchecked.isNotEmpty()) throw MissingStreamsException(unchecked)
             // sound whose timing can't be made sure of: never exported as if it were in time
@@ -977,7 +988,7 @@ object AudioStreams {
         // (a check or stand-in still running from the last test finishes first)
         val t0 = System.currentTimeMillis()
         while ((checking.isNotEmpty() || pending.isNotEmpty()) && System.currentTimeMillis() - t0 < 5000) Thread.sleep(10)
-        scansForTest.set(0); onTimeline = emptySet(); revalidated.clear()
+        scansForTest.set(0); onTimeline = emptySet(); revalidated.clear(); timingForTest = null
         counts.clear(); ready.clear(); failed.clear(); pending.clear(); decodeForTest = null; swept = false
         timings.clear(); checking.clear(); identities.clear(); names.clear(); told.clear(); inUse = emptySet(); TimingStore.clear()
     }
