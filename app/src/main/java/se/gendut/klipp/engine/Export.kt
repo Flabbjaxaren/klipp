@@ -118,10 +118,14 @@ data class ExportSettings(
             return runCatching { fromJson(s?.let { JSONObject(it) }) }.getOrDefault(ExportSettings())
         }
 
-        fun save(c: Context, projectId: String?, s: ExportSettings) {
+        /** [last]: also the settings projects without their own start from (an imported project's own aren't). */
+        fun save(c: Context, projectId: String?, s: ExportSettings, last: Boolean = true) {
             val j = s.toJson().toString()
-            prefs(c).edit().apply { projectId?.let { putString("p:$it", j) }; putString("last", j) }.apply()
+            prefs(c).edit().apply { projectId?.let { putString("p:$it", j) }; if (last || projectId == null) putString("last", j) }.apply()
         }
+
+        /** Project [projectId]'s own settings go (an import that failed). */
+        fun forget(c: Context, projectId: String) { prefs(c).edit().remove("p:$projectId").apply() }
     }
 }
 

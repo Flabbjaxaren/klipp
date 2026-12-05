@@ -2838,6 +2838,8 @@ class ProjectController(
         run.made { dir.deleteRecursively(); File(projectDir, "$nid.fcproj").delete(); File(projectDir, "$nid.media.json").delete(); thumbFile(nid).delete() }
         // (the name it was imported under, once it is in place)
         var imported: String? = null
+        // the package's export settings: the project's own once it is in place
+        var export: ExportSettings? = null
         packProgress = 0f
         try {
             val name = withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -2855,7 +2857,7 @@ class ProjectController(
                 val side = ProjectPackage.relink(u.side, u.media.mapValues { Uri.fromFile(it.value).toString() })
                 ProjectResources.renameLuts(side, inst.luts)
                 val project = ProjectResources.renameFonts(u.project, inst.fonts)
-                side.optJSONObject("exportSettings")?.let { ExportSettings.save(context, nid, ExportSettings.fromJson(it)) }
+                export = side.optJSONObject("exportSettings")?.let { ExportSettings.fromJson(it) }
                 side.remove("exportSettings")
                 val meta = side.optJSONObject("meta") ?: JSONObject()
                 // the same name as a project already here (e.g. imported back to the phone it came from): told apart
@@ -2874,6 +2876,9 @@ class ProjectController(
                         withContext(kotlinx.coroutines.Dispatchers.IO) {
                             // (the side file stamped for the project file as written – renamed fonts change its bytes)
                             ProjectPair.writeImported(File(projectDir, "$nid.fcproj"), File(projectDir, "$nid.media.json"), project, side, { f, t -> writeAtomic(f, t) })
+                            // (saved with the project, not before it: a failed import left them for its id; and never as
+                            // the settings new projects start from – an import isn't a choice of yours)
+                            export?.let { e -> run.made { ExportSettings.forget(context, nid) }; ExportSettings.save(context, nid, e, last = false) }
                             thumb?.let { runCatching { thumbFile(nid).writeBytes(it) } }
                             // (only now the stores read them: an import that fails before leaves them as they were)
                             LutStore.installed(inst.luts.values)
