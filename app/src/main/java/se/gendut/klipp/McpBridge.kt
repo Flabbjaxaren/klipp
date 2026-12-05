@@ -323,7 +323,7 @@ object McpBridge {
         Tool("projects", "Projects: op=list (id, name, modified, current), op=open (id; the current one is saved first), " +
                 "op=new (name, width, height, fps: an empty project with one sequence, opened), op=export_package (id, path, " +
                 "media: as Projects → Export, to a file path), op=import_package (path; cancel_ms: cancel the import that long " +
-                "after it starts), op=files (the app's project files and unpacked media folders, to see what an import left). " +
+                "after it starts), op=files (the app's project files, versions and unpacked media folders with their ages in s, to see what an import left). " +
                 "For test runs that work in a project of their own and reopen the user's afterwards.",
             JSONObject().put("op", prop("string", "list | open | new | export_package | import_package | files")).put("id", prop("string", "project id (open, export_package)"))
                 .put("name", prop("string", "new")).put("width", prop("number", "new")).put("height", prop("number", "new")).put("fps", prop("number", "new"))
@@ -365,7 +365,12 @@ object McpBridge {
                     texts(JSONObject()
                         .put("projekt", JSONArray(java.io.File(fd, "projekt").list().orEmpty().sorted()))
                         .put("media", JSONArray(java.io.File(fd, "media").listFiles().orEmpty().sortedBy { it.name }.map { d ->
-                            JSONObject().put("dir", d.name).put("files", d.list()?.size ?: 0).put("bytes", d.walkTopDown().filter { it.isFile }.sumOf { it.length() }) }))
+                            JSONObject().put("dir", d.name).put("files", d.list()?.size ?: 0).put("bytes", d.walkTopDown().filter { it.isFile }.sumOf { it.length() })
+                                .put("age_s", (System.currentTimeMillis() - d.lastModified()) / 1000) }))
+                        // (how long ago each project file changed: the leftovers sweep takes only what is old enough)
+                        .put("age_s", JSONObject().also { o -> java.io.File(fd, "projekt").listFiles().orEmpty().filter { it.isFile }
+                            .forEach { o.put(it.name, (System.currentTimeMillis() - it.lastModified()) / 1000) } })
+                        .put("versions", JSONArray(java.io.File(fd, "projekt/versions").list().orEmpty().sorted()))
                         .put("free", fd.usableSpace).toString())
                 }
                 else -> error("op is list, open, new, export_package, import_package or files")
@@ -585,7 +590,7 @@ object McpBridge {
         },
         if (!BuildConfig.TEST_HOOKS) null else Tool("save_fault", "Test build only (TEST_HOOKS): storage faults and app deaths at exact points, and the " +
             "project operations to run against them. op=arm (at: PROJECT_FILE | SIDE_FILE | NEW_PROJECT_FILE | KILL_BETWEEN | PACKAGE_WRITE | PACKAGE_RESTORE | " +
-            "KILL_IN_PACKAGE – one hit each), op=clear, op=status; op=save (the open project now: SAVED, SKIPPED or FAILED); op=doc (name, tree: " +
+            "KILL_IN_PACKAGE | KILL_IN_UNPACK | KILL_IN_IMPORT – one hit each), op=clear, op=status; op=save (the open project now: SAVED, SKIPPED or FAILED); op=doc (name, tree: " +
             "a document of that name in a folder the app was granted – created if missing – returns its content uri and size); op=export " +
             "(id, uri, media: a package to that document, as Projects → Export); op=kept (the files kept in the app); op=save_kept (key, uri); " +
             "op=backup (id: to the backup folder); op=race (id, ops: e.g. [\"duplicate\",\"delete\"] or [\"open\",\"delete\"] – started at once, " +

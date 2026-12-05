@@ -30,6 +30,10 @@ object SaveFaults {
         PACKAGE_RESTORE("putting the earlier file back fails"),
         /** The app dies after a package written over a file has cut it and written its first 64 KB. */
         KILL_IN_PACKAGE("the app dies 64 KB into the next package written over a file"),
+        /** The app dies once the next import has unpacked 1 MB of its media: a media folder no project has. */
+        KILL_IN_UNPACK("the app dies 1 MB into the next import's media"),
+        /** The app dies after the next import's side file was written, before its project file: a side file alone. */
+        KILL_IN_IMPORT("the app dies between the next import's side file and project file"),
     }
 
     private val armed = ConcurrentHashMap.newKeySet<At>()

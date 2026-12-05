@@ -2848,7 +2848,12 @@ class ProjectController(
                 // media are stored as they are: unpacked, about the package's size
                 if (size > 0 && File(context.filesDir, "media").apply { mkdirs() }.usableSpace < size + (100L shl 20)) throw ProjectPackage.NoSpace()
                 val u = (context.contentResolver.openInputStream(from) ?: throw java.io.IOException(Str.t(R.string.projectcontroller_package_read_failed)))
-                    .use { ProjectPackage.read(it, dir, check = { job?.ensureActive() }, progress = progressOf(size), resDir = resDir) }
+                    .use {
+                        val shown = progressOf(size)
+                        // (test build: the app dying mid-unpack, as the memory killer can)
+                        ProjectPackage.read(it, dir, check = { job?.ensureActive() }, resDir = resDir,
+                            progress = { n -> shown(n); if (n >= 1L shl 20) SaveFaults.killIf(SaveFaults.At.KILL_IN_UNPACK) })
+                    }
                 // the LUTs and fonts, before the project's files: never over a different file of the same name – the
                 // project then names the one it got
                 val inst = ProjectResources.install(u.resources, File(context.filesDir, "luts"), File(context.filesDir, "fonts"), ProjectResources::valid)
@@ -2875,7 +2880,8 @@ class ProjectController(
                     store.publish({
                         withContext(kotlinx.coroutines.Dispatchers.IO) {
                             // (the side file stamped for the project file as written – renamed fonts change its bytes)
-                            ProjectPair.writeImported(File(projectDir, "$nid.fcproj"), File(projectDir, "$nid.media.json"), project, side, { f, t -> writeAtomic(f, t) })
+                            ProjectPair.writeImported(File(projectDir, "$nid.fcproj"), File(projectDir, "$nid.media.json"), project, side,
+                                { f, t -> writeAtomic(f, t); SaveFaults.killIf(SaveFaults.At.KILL_IN_IMPORT) })
                             // (saved with the project, not before it: a failed import left them for its id; and never as
                             // the settings new projects start from – an import isn't a choice of yours)
                             export?.let { e -> run.made { ExportSettings.forget(context, nid) }; ExportSettings.save(context, nid, e, last = false) }
