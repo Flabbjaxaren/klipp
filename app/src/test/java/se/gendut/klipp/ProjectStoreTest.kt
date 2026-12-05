@@ -227,6 +227,44 @@ class ProjectStoreTest {
         assertTrue(p2.none { it.exists() })
     }
 
+    /** [f] last changed [minutes] ago. */
+    private fun aged(f: File, minutes: Int) = f.apply { setLastModified(System.currentTimeMillis() - minutes * 60_000L) }
+
+    /**
+     * M1: a copy (a restored version, an import) that died between its side file and its project file left the side
+     * file alone, unlisted. It linked the imported project's media folder, so that folder was kept for good after its
+     * project – and every copy of it – was deleted. Such a side file goes once it is older than any write in progress.
+     */
+    @Test fun aSideFileWhoseProjectFileNeverCameIsSweptAndItsMediaGoWithTheProject() {
+        project("p1", side(clip))
+        aged(File(projects, "p9.media.json").apply { writeText(side(clip)) }, 30)
+        aged(File(projects, "p9.media.json.bak").apply { writeText(side(clip)) }, 30)
+        assertTrue(runBlocking { deleteP1() })
+        assertTrue("kept for the side file", folder.exists())
+        assertEquals(1, runBlocking { store.sweepLeftovers(open = emptyList()) })
+        assertFalse(File(projects, "p9.media.json").exists())
+        assertFalse(File(projects, "p9.media.json.bak").exists())
+        assertFalse("the deleted project's media stayed", folder.exists())
+    }
+
+    /** What may still become a project, or is one, is never swept. */
+    @Test fun noSideFileThatMayStillBeAProjectsIsSwept() {
+        project("p1", side(clip))
+        // a project's own (also an old one), one written moments ago (its project file on the way), one whose project
+        // file is being replaced or was set aside, the open project's and one whose id is held
+        aged(File(projects, "p1.media.json"), 60)
+        File(projects, "p2.media.json").writeText(side(clip))
+        aged(File(projects, "p3.media.json").apply { writeText(side(clip)) }, 30); File(projects, "p3.fcproj.prev").writeText("x")
+        aged(File(projects, "p4.media.json").apply { writeText(side(clip)) }, 30); File(projects, "p4.fcproj.unpaired-1").writeText("x")
+        aged(File(projects, "p5.media.json").apply { writeText(side(clip)) }, 30)
+        val s = ProjectStore(projects, media) { "p5" }
+        val held = s.reserve()
+        aged(File(projects, "$held.media.json").apply { writeText(side(clip)) }, 30)
+        assertEquals(0, runBlocking { s.sweepLeftovers(open = emptyList()) })
+        assertTrue(listOf("p1", "p2", "p3", "p4", "p5", held).all { File(projects, "$it.media.json").exists() })
+        assertTrue(folder.exists())
+    }
+
     /**
      * Copies, imports and new projects took their ids each from the time on its own: at the same millisecond two got
      * the same one, and the one that failed removed the other's files. Every id now comes from one place.

@@ -93,6 +93,31 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
         true
     }
 
+    /**
+     * What a process death left behind in the projects' files; how many leftovers went. A new project (a copy, a
+     * restored version, an import) whose app died between its side file and its project file left the side file
+     * alone: nothing lists it, and the media folders it linked – an imported project's – were kept for good, also once
+     * that project and every copy of it were deleted. Such a project goes as a deleted one does ([delete]: its side
+     * files, its own media folder and the folders it alone still kept), under the lock – no copy, restore or import is
+     * then between its two files. Never one whose project file is there in any form (being replaced, set aside), whose
+     * id is open, held ([reserve]: an import unpacking) or has versions, nor one changed within [minAge] (a new
+     * project's first save, which doesn't take the lock). [open] is the open project's links.
+     */
+    suspend fun sweepLeftovers(open: Collection<String>, minAge: Long = LEFTOVER_AGE): Int = lock.withLock {
+        withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val names = projectDir.list().orEmpty().toSet()
+            val openNow = openId()
+            val orphans = names.mapNotNull { n -> SIDE.matchEntire(n)?.groupValues?.get(1) }.toSet().filter { id ->
+                names.none { it.startsWith("$id.fcproj") } && id != openNow && synchronized(reserved) { id !in reserved } &&
+                    !File(File(projectDir, "versions"), id).exists() &&
+                    names.filter { it.startsWith("$id.") }.all { now - File(projectDir, it).lastModified() > minAge }
+            }
+            for (id in orphans) deleteFiles(id, open) { false }
+            orphans.size
+        }
+    }
+
     private fun deleteFiles(id: String, open: Collection<String>, isSchemaBackup: (String) -> Boolean) {
         // (read before its files go: the folders of deleted projects only this one still linked)
         val left = runCatching {
@@ -111,3 +136,9 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
         for (d in left) if (!MediaRefs.keepsFolder(projectDir, Uri.fromFile(d).toString(), open)) d.deleteRecursively()
     }
 }
+
+/** How old a leftover must be before [ProjectStore.sweepLeftovers] takes it: older than any save or copy in progress. */
+internal const val LEFTOVER_AGE = 10 * 60_000L
+
+/** A project's side file or its backup ("p123.media.json", "p123.media.json.bak"): the id. */
+private val SIDE = Regex("""(p\d+)\.media\.json(\.bak)?""")

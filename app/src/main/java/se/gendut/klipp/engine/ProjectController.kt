@@ -89,6 +89,8 @@ class ProjectController(
     /** Addresses of media that couldn't be opened – saved anyway, otherwise they're gone after the next save. */
     private val offline = mutableMapOf<Long, Uri>()
     private val projectDir = java.io.File(context.filesDir, "projekt").apply { mkdirs() }
+    /** [ProjectStore.sweepLeftovers] has run in this process. */
+    private var leftoversSwept = false
     /** Delete, copy, restore, open and rename of projects – one at a time ([ProjectStore]). */
     private val store = ProjectStore(projectDir, File(context.filesDir, "media")) { currentId }
     private val prefs = context.getSharedPreferences("klipp", Context.MODE_PRIVATE)
@@ -2209,6 +2211,12 @@ class ProjectController(
         state.playhead = snapshot.playhead.toFloat()
         // intermediates of ProRes sources no project uses any more are deleted (big files)
         scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { ProRes.sweep(context, projectRefs()) } }
+        // what a process death left in the projects' files (once a run: nothing new is left while the app runs)
+        if (!leftoversSwept) {
+            leftoversSwept = true
+            val open = openRefs()
+            scope.launch { runCatching { store.sweepLeftovers(open) } }
+        }
         onMessage((if (missing == 0) Str.t(R.string.projectcontroller_restored) else Str.p(R.plurals.projectcontroller_restored_missing, missing, missing)) + (sideNote?.let { " ($it)" } ?: ""))
     }
 
