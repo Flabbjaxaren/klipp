@@ -392,25 +392,12 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             val ctx = androidx.compose.ui.platform.LocalContext.current
             // (a freeze frame: one picture – the reason instead of the buttons; the jobs refuse it too)
             val frozen = state.clips.firstOrNull { it.id == p.id }?.hold == true
-            if (controller != null && !p.isTitle && !p.isAudio && frozen) DisabledReason(stringResource(R.string.analysis_freeze_frame), "reason:reframeFreeze")
-            else if (controller != null && !p.isTitle && !p.isAudio) {
-                val busy = AutoReframe.target == p.id
-                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (busy) PillButton(stringResource(R.string.colortools_cancel), { AutoReframe.cancel() }, Modifier.testTag("reframe:cancel"), icon = Ic.Close, filled = false)
-                    else PillButton(stringResource(R.string.reframe_btn), { haptics.confirm(); state.playing = false; AutoReframe.start(ctx, controller, p.id) },
-                        Modifier.testTag("reframe:start"), icon = Ic.Face, filled = false)
-                    // a person without a face in view (walking away): chosen in the picture, in a sheet of its own
-                    if (!busy) state.onFollowPerson?.let { fp ->
-                        PillButton(stringResource(R.string.followperson_short), { haptics.press(); fp(p.id) }, Modifier.testTag("followPerson:open"), icon = Ic.Person, filled = false)
-                    }
-                }
-                AutoReframe.progress?.takeIf { busy }?.let { pr ->
-                    androidx.compose.material3.LinearProgressIndicator(progress = { pr }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), color = K.Primary)
-                }
-                (AutoReframe.message?.takeIf { !busy } ?: if (!busy) stringResource(R.string.reframe_hint) else null)?.let {
-                    Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("reframe:msg"))
-                }
-            }
+            if (controller != null && !p.isTitle && !p.isAudio) ReframeRow(
+                frozen = frozen, busy = AutoReframe.target == p.id, progress = AutoReframe.progress, message = AutoReframe.message,
+                ownMessage = AutoReframe.messageFor == p.id,
+                onStart = { haptics.confirm(); state.playing = false; AutoReframe.start(ctx, controller, p.id) }, onCancel = { AutoReframe.cancel() },
+                onFollowPerson = state.onFollowPerson?.let { fp -> { haptics.press(); fp(p.id) } },
+            )
         }
         // ready-made movement: Scale keyframes over the whole clip (they can still be changed)
         @Composable fun presets() = PanelCard(Modifier.padding(top = 10.dp), title = stringResource(R.string.properties_presets)) {
@@ -1258,5 +1245,37 @@ fun BoxPickOverlay(state: EditorState, modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(start = 6.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xAA000000))
                     .clickable { state.boxPick = null }.padding(horizontal = 8.dp, vertical = 4.dp).testTag("boxPick:cancel"))
         }
+    }
+}
+
+/**
+ * Auto reframe and Follow person on a clip's card: the buttons, the running reframe's progress and how the last one
+ * went ([message]; [ownMessage]: it was this clip's). A freeze frame gets the reason instead of the buttons – but a
+ * reframe still running on a clip made a freeze frame meanwhile keeps its Cancel and progress (they were hidden), and
+ * its message shows there when it ends; another clip's never does.
+ */
+@Composable
+internal fun ReframeRow(
+    frozen: Boolean, busy: Boolean, progress: Float?, message: String?, ownMessage: Boolean,
+    onStart: () -> Unit, onCancel: () -> Unit, onFollowPerson: (() -> Unit)?,
+) {
+    if (frozen) DisabledReason(stringResource(R.string.analysis_freeze_frame), "reason:reframeFreeze")
+    if (frozen && !busy) {
+        message?.takeIf { ownMessage }?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("reframe:msg")) }
+        return
+    }
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (busy) PillButton(stringResource(R.string.colortools_cancel), onCancel, Modifier.testTag("reframe:cancel"), icon = Ic.Close, filled = false)
+        else PillButton(stringResource(R.string.reframe_btn), onStart, Modifier.testTag("reframe:start"), icon = Ic.Face, filled = false)
+        // a person without a face in view (walking away): chosen in the picture, in a sheet of its own
+        if (!busy) onFollowPerson?.let { fp ->
+            PillButton(stringResource(R.string.followperson_short), fp, Modifier.testTag("followPerson:open"), icon = Ic.Person, filled = false)
+        }
+    }
+    progress?.takeIf { busy }?.let { pr ->
+        androidx.compose.material3.LinearProgressIndicator(progress = { pr }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), color = K.Primary)
+    }
+    (message?.takeIf { !busy } ?: if (!busy) stringResource(R.string.reframe_hint) else null)?.let {
+        Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("reframe:msg"))
     }
 }

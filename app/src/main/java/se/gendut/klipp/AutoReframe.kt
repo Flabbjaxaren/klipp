@@ -21,6 +21,9 @@ object AutoReframe {
     var progress by mutableStateOf<Float?>(null)
         private set
     var message by mutableStateOf<String?>(null)
+    /** The clip the last reframe ran on (its [message], once it ended). */
+    var messageFor by mutableStateOf<Long?>(null)
+        private set
     private val scope = kotlinx.coroutines.MainScope()
     /** (internal: tests) */
     internal var job: kotlinx.coroutines.Job? = null
@@ -36,6 +39,7 @@ object AutoReframe {
         val file = controller.sourceFileOf(c.item)
         cancel()
         target = clipId
+        messageFor = clipId
         progress = 0f
         message = null
         notify?.invoke(Str.t(R.string.reframe_working))
