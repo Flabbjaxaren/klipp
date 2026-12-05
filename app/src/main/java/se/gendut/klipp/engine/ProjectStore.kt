@@ -102,9 +102,10 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
      * the lock – no copy, restore or import is then between its two files. Then each media folder whose project is gone
      * and that no project links any more goes.
      *
-     * Never one whose project file is there in any form (being replaced, set aside), whose id is open, held ([reserve]:
-     * an import unpacking) or has versions, nor one changed within [minAge] (a new project's first save, which doesn't
-     * take the lock). [open] is the open project's links – read, as the open id,
+     * Never an id that is open, held ([reserve]: an import unpacking) or has versions – by any part of the sweep: an id
+     * whose versions are left is a delete that didn't finish, and its side files and folder stay with them. Nor one
+     * whose project file is there in any form (being replaced, set aside), nor one changed within [minAge] (a new
+     * project's first save, which doesn't take the lock). [open] is the open project's links – read, as the open id,
      * once the lock is held: the sweep is started inside an open's lock, and waits for it.
      */
     suspend fun sweepLeftovers(open: () -> Collection<String>, minAge: Long = LEFTOVER_AGE): Int = lock.withLock {
@@ -115,7 +116,7 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
             val now = System.currentTimeMillis()
             val all = projectDir.list().orEmpty().toSet()
             val versions = File(projectDir, "versions")
-            fun untouchable(id: String) = id == openNow || synchronized(reserved) { id in reserved }
+            fun untouchable(id: String) = id == openNow || synchronized(reserved) { id in reserved } || File(versions, id).exists()
             // a write's temporary file ("p1.fcproj.tmp", "p1.fcproj123.tmp", "p1.media.json123.tmp") is no project file:
             // the death that left a side file alone almost always came while the project file was being written, and
             // its temporary file stayed too – counted as the project file, it kept everything. Past [minAge] no write
@@ -123,7 +124,7 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
             fun free(id: String) = !untouchable(id) && all.filter { it.startsWith("$id.") }.all { now - File(projectDir, it).lastModified() > minAge }
             val names = all.filterNot { it.endsWith(".tmp") }.toSet()
             val orphans = names.mapNotNull { n -> SIDE.matchEntire(n)?.groupValues?.get(1) }.toSet().filter { id ->
-                names.none { it.startsWith("$id.fcproj") } && free(id) && !File(versions, id).exists()
+                names.none { it.startsWith("$id.fcproj") } && free(id)
             }
             for (id in orphans) deleteFiles(id, links) { false }
             // (temporary files of ids nothing else is left of now: a death mid-write)

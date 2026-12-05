@@ -355,6 +355,27 @@ class ProjectStoreTest {
     }
 
     /**
+     * Review of M1/M4: a side file alone was never swept while its id had versions, but that id's media folder was –
+     * once no side file or version linked it. An id whose versions are left (a delete the app died in, M9) is now
+     * untouched by every part of the sweep: its folder goes with the rest of it, when the delete is finished.
+     */
+    @Test fun noPartOfTheSweepTakesAnIdThatHasVersions() {
+        val v = File(projects, "versions/p30").apply { mkdirs() }
+        File(v, "1700000000000.fcproj").writeText("<fcpxml/>")
+        File(v, "1700000000000.media.json").writeText(side())
+        val own = aged(File(media, "p30").apply { mkdirs(); File(this, "a.mp4").writeText("x") }, 30)
+        aged(File(projects, "p31.media.json").apply { writeText(side()) }, 30)
+        File(projects, "versions/p31").mkdirs()
+        aged(File(projects, "p32.media.json").apply { writeText(side()) }, 30)
+        val ownOf32 = aged(File(media, "p32").apply { mkdirs() }, 30)
+        File(projects, "versions/p32").mkdirs()
+        assertEquals(0, runBlocking { store.sweepLeftovers({ emptyList() }) })
+        assertTrue("the folder of an id with versions", own.exists())
+        assertTrue(File(projects, "p31.media.json").exists())
+        assertTrue(File(projects, "p32.media.json").exists() && ownOf32.exists())
+    }
+
+    /**
      * Copies, imports and new projects took their ids each from the time on its own: at the same millisecond two got
      * the same one, and the one that failed removed the other's files. Every id now comes from one place.
      */
