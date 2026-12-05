@@ -74,10 +74,10 @@ class ProjectStoreTest {
     @Test fun aProjectCopiedWhileItIsDeletedKeepsItsMedia() {
         project("p1", side(clip))
         val ranBetween = deleteDuring {
-            store.create(read = { File(projects, "p1.fcproj").readBytes() to File(projects, "p1.media.json").readText() }) { (p, s) ->
+            store.create(read = { File(projects, "p1.fcproj").readBytes() to File(projects, "p1.media.json").readText() }, write = { (p, s) ->
                 File(projects, "p2.fcproj").writeBytes(p)
                 File(projects, "p2.media.json").writeText(s)
-            }
+            }, undo = {})
         }
         assertFalse("the delete ran between the copy's reading and writing", ranBetween)
         assertFalse(File(projects, "p1.fcproj").exists())
@@ -90,10 +90,10 @@ class ProjectStoreTest {
         val versions = File(projects, "versions/p1").apply { mkdirs() }
         project("p1", side(clip), versions, "100")
         val ranBetween = deleteDuring {
-            store.create(read = { File(versions, "100.fcproj").readBytes() to File(versions, "100.media.json").readText() }) { (p, s) ->
+            store.create(read = { File(versions, "100.fcproj").readBytes() to File(versions, "100.media.json").readText() }, write = { (p, s) ->
                 File(projects, "p3.fcproj").writeBytes(p)
                 File(projects, "p3.media.json").writeText(s)
-            }
+            }, undo = {})
         }
         assertFalse("the delete ran between the restore's reading and writing", ranBetween)
         assertFalse(versions.exists())
@@ -107,7 +107,7 @@ class ProjectStoreTest {
         runBlocking { assertTrue(deleteP1()) }
         val made = runBlocking {
             runCatching {
-                store.create(read = { File(versions, "100.fcproj").takeIf { it.exists() }?.readBytes() }) { p -> File(projects, "p3.fcproj").writeBytes(p) }
+                store.create(read = { File(versions, "100.fcproj").takeIf { it.exists() }?.readBytes() }, write = { p -> File(projects, "p3.fcproj").writeBytes(p) }, undo = {})
             }.getOrNull()
         }
         assertNull(made)
@@ -145,5 +145,85 @@ class ProjectStoreTest {
         assertFalse(File(projects, "p1.fcproj").exists())
         assertFalse(folder.exists())
         assertEquals(listOf("p5.fcproj", "p5.media.json"), projects.list()!!.filter { !File(projects, it).isDirectory }.sorted())
+    }
+
+    /** The files a copy as p2 makes (side file first, the project file – what lists it – last). */
+    private val p2 = listOf(File(projects, "p2.media.json"), File(projects, "p2.fcproj"))
+    private fun undoP2() { p2.forEach { it.delete() } }
+
+    /**
+     * A copy whose second file fails: what it made was removed outside the lock, after it – a project operation
+     * waiting for the lock (an open of the new project) could find the half copy first.
+     */
+    @Test fun aFailedCopyIsGoneBeforeAnotherOperationGetsTheLock() {
+        project("p1", side(clip))
+        val made = CompletableDeferred<Unit>()
+        val fail = CompletableDeferred<Unit>()
+        var seen: List<Boolean>? = null
+        runBlocking {
+            withTimeout(10_000) {
+                val copy = async(Dispatchers.Default) {
+                    runCatching {
+                        store.create(read = { File(projects, "p1.media.json").readText() }, write = { s ->
+                            p2[0].writeText(s)
+                            made.complete(Unit); fail.await()
+                            throw java.io.IOException("No space left on device")
+                        // (removing takes its time, as on a slow disk: the window the lock must cover)
+                        }, undo = { Thread.sleep(300); undoP2() })
+                    }
+                }
+                made.await()
+                val open = async(Dispatchers.Default) { store.exclusive { seen = p2.map { it.exists() } } }
+                delay(200)
+                fail.complete(Unit)
+                assertTrue(copy.await().isFailure)
+                open.await()
+            }
+        }
+        assertEquals("the open found the half copy", listOf(false, false), seen)
+        assertTrue(p2.none { it.exists() })
+        assertTrue("the source is untouched", File(projects, "p1.fcproj").exists())
+    }
+
+    /** Cancelled between its two files: the copy stopped there, its side file alone was left. It now finishes, whole. */
+    @Test fun aCopyCancelledHalfwayIsFinishedWholeNotLeftHalf() {
+        project("p1", side(clip))
+        val made = CompletableDeferred<Unit>()
+        val go = CompletableDeferred<Unit>()
+        runBlocking {
+            withTimeout(10_000) {
+                val copy = async(Dispatchers.Default) {
+                    store.create(read = { File(projects, "p1.fcproj").readBytes() to File(projects, "p1.media.json").readText() }, write = { (p, s) ->
+                        p2[0].writeText(s)
+                        made.complete(Unit); go.await()
+                        p2[1].writeBytes(p)
+                    }, undo = ::undoP2)
+                }
+                made.await()
+                copy.cancel()
+                delay(100)
+                go.complete(Unit)
+                runCatching { copy.await() }
+                assertTrue(copy.isCancelled)
+            }
+        }
+        assertEquals("half a project", listOf(true, true), p2.map { it.exists() })
+    }
+
+    /** A cancellation before the write (the read still running): nothing is made. */
+    @Test fun aCopyCancelledBeforeItsWriteMakesNothing() {
+        project("p1", side(clip))
+        val reading = CompletableDeferred<Unit>()
+        runBlocking {
+            withTimeout(10_000) {
+                val copy = async(Dispatchers.Default) {
+                    store.create(read = { reading.complete(Unit); delay(5_000); "x" }, write = { s -> p2[0].writeText(s); p2[1].writeText(s) }, undo = ::undoP2)
+                }
+                reading.await()
+                copy.cancel()
+                runCatching { copy.await() }
+            }
+        }
+        assertTrue(p2.none { it.exists() })
     }
 }

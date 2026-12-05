@@ -2414,26 +2414,47 @@ class ProjectController(
         return "p$t"
     }
 
+    /** The files a new project [id] was being made with – none were there before ([freshId]). */
+    private fun removeMade(id: String) {
+        for (f in listOf(File(projectDir, "$id.fcproj"), File(projectDir, "$id.media.json"), thumbFile(id))) f.delete()
+        projectDir.listFiles { f -> f.name.startsWith("$id.") && f.name.endsWith(".tmp") }?.forEach { it.delete() }
+    }
+
+    /**
+     * Writes a new project's files: its side file and thumbnail first, then its project file – what lists it – whole
+     * (via a synced temporary file), so a project is only ever listed with its side file there.
+     */
+    private fun writeNew(id: String, project: ByteArray, side: JSONObject, thumb: ByteArray?) {
+        writeAtomic(File(projectDir, "$id.media.json"), side.toString())
+        thumb?.let { runCatching { thumbFile(id).writeBytes(it) } }
+        val pf = File(projectDir, "$id.fcproj")
+        val tmp = File.createTempFile(pf.name, ".tmp", projectDir)
+        try {
+            java.io.FileOutputStream(tmp).use { o -> o.write(project); o.fd.sync() }
+            java.nio.file.Files.move(tmp.toPath(), pf.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            tmp.delete()
+        }
+    }
+
     fun duplicateProject(id: String) = scope.launch {
         var nid = ""
         try {
             // read and written with no delete in between: the copy links the project's media, which a delete of the
-            // project removed when it had looked for links before the copy was written
-            store.create({ nid = withContext(Dispatchers.IO) { freshId() }; pairForCopy(id) }) { c ->
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                java.io.File(projectDir, "$nid.fcproj").writeBytes(c.project)
-                val o = c.side
-                val meta = o.optJSONObject("meta") ?: JSONObject()
-                o.put("meta", meta.put("name", Str.t(R.string.projectcontroller_copy_name, meta.optString("name", Str.t(R.string.projectcontroller_project_fallback_name)))).put("modified", System.currentTimeMillis()))
-                writeAtomic(java.io.File(projectDir, "$nid.media.json"), o.toString())
-                thumbFile(id).takeIf { it.exists() }?.let { runCatching { it.copyTo(thumbFile(nid)) } }
-            }
-            } ?: return@launch
+            // project removed when it had looked for links before the copy was written. Made whole or not at all
+            // ([ProjectStore.create]): a failed copy is removed before another operation can find it.
+            store.create({ nid = withContext(Dispatchers.IO) { freshId() }; pairForCopy(id) }, { c ->
+                withContext(Dispatchers.IO) {
+                    val o = c.side
+                    val meta = o.optJSONObject("meta") ?: JSONObject()
+                    o.put("meta", meta.put("name", Str.t(R.string.projectcontroller_copy_name, meta.optString("name", Str.t(R.string.projectcontroller_project_fallback_name)))).put("modified", System.currentTimeMillis()))
+                    writeNew(nid, c.project, o, thumbFile(id).takeIf { it.exists() }?.let { f -> runCatching { f.readBytes() }.getOrNull() })
+                }
+            }, undo = { removeMade(nid) }) ?: return@launch
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // a half copy is removed, and the app doesn't crash
-            if (nid.isNotEmpty()) runCatching { java.io.File(projectDir, "$nid.fcproj").delete(); java.io.File(projectDir, "$nid.media.json").delete() }
+            // (what the copy made is already removed; the app doesn't crash)
             onMessage(Str.t(R.string.projectcontroller_duplicate_failed, e.message.orEmpty()))
         }
         projectsRevision++
@@ -2488,29 +2509,27 @@ class ProjectController(
         var nid = ""
         var restoredName = ""
         try {
-            // read and written with no delete of the project in between (its version links the project's media)
+            // read and written with no delete of the project in between (its version links the project's media); made
+            // whole or not at all, as a copy is
             store.create({
                 withContext(kotlinx.coroutines.Dispatchers.IO) {
                     nid = freshId()
                     val dir = versionDir(id)
                     File(dir, "$stamp.fcproj").readBytes() to readSide(File(dir, "$stamp.media.json")).first
                 }
-            }) { (project, o) ->
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                File(projectDir, "$nid.fcproj").writeBytes(project)
-                val meta = o.optJSONObject("meta") ?: JSONObject()
-                val time = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(stamp))
-                restoredName = Str.t(R.string.projectcontroller_version_name, meta.optString("name", Str.t(R.string.projectcontroller_project_fallback_name)), time)
-                o.put("meta", meta.put("name", restoredName).put("modified", System.currentTimeMillis()))
-                writeAtomic(File(projectDir, "$nid.media.json"), o.toString())
-                thumbFile(id).takeIf { it.exists() }?.let { runCatching { it.copyTo(thumbFile(nid)) } }
-            }
-            }
+            }, { (project, o) ->
+                withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val meta = o.optJSONObject("meta") ?: JSONObject()
+                    val time = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(stamp))
+                    restoredName = Str.t(R.string.projectcontroller_version_name, meta.optString("name", Str.t(R.string.projectcontroller_project_fallback_name)), time)
+                    o.put("meta", meta.put("name", restoredName).put("modified", System.currentTimeMillis()))
+                    writeNew(nid, project, o, thumbFile(id).takeIf { it.exists() }?.let { f -> runCatching { f.readBytes() }.getOrNull() })
+                }
+            }, undo = { removeMade(nid) })
             onMessage(Str.t(R.string.projectcontroller_version_restored, restoredName))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (nid.isNotEmpty()) runCatching { File(projectDir, "$nid.fcproj").delete(); File(projectDir, "$nid.media.json").delete() }
             onMessage(Str.t(R.string.projectcontroller_version_failed, e.message.orEmpty()))
         }
         projectsRevision++
@@ -2808,7 +2827,9 @@ class ProjectController(
         val resDir = File(context.cacheDir, "import_$nid")
         // the LUT and font files this import put in place (removed again when it fails)
         var installed: ProjectResources.Installed? = null
-        fun undo() = runCatching {
+        // (once the project is in place it stays, also when a cancellation lands as the work hands back)
+        var published = false
+        fun undo() = if (published) Unit else runCatching {
             dir.deleteRecursively(); File(projectDir, "$nid.fcproj").delete(); File(projectDir, "$nid.media.json").delete(); thumbFile(nid).delete()
             installed?.let { ProjectResources.remove(it.created) }
         }
@@ -2836,13 +2857,26 @@ class ProjectController(
                 val taken = listProjects().map { it.name }.toSet()
                 meta.put("name", if (n0 in taken) Str.t(R.string.projectcontroller_imported_name, n0) else n0)
                 side.put("meta", meta.put("modified", System.currentTimeMillis()))
-                // (the side file stamped for the project file as written – renamed fonts change its bytes)
-                ProjectPair.writeImported(File(projectDir, "$nid.fcproj"), File(projectDir, "$nid.media.json"), project, side, { f, t -> writeAtomic(f, t) })
-                u.thumb?.let { runCatching { thumbFile(nid).writeBytes(it) } }
-                // (only now the stores read them: an import that fails before leaves them as they were)
-                LutStore.installed(inst.luts.values)
-                Fonts.installed(inst.fonts.values)
-                Triple(meta.getString("name"), u.missing, u.missingResources + inst.failed)
+                Triple(meta.getString("name"), u.missing, u.missingResources + inst.failed) to Triple(project, side, u.thumb)
+            }.let { (name, made) ->
+                val (project, side, thumb) = made
+                val inst = installed!!
+                // the project put in place under the projects' lock, whole or not at all ([ProjectStore.publish]): the
+                // unpacking above ran without it
+                store.exclusive {
+                    store.publish({
+                        withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            // (the side file stamped for the project file as written – renamed fonts change its bytes)
+                            ProjectPair.writeImported(File(projectDir, "$nid.fcproj"), File(projectDir, "$nid.media.json"), project, side, { f, t -> writeAtomic(f, t) })
+                            thumb?.let { runCatching { thumbFile(nid).writeBytes(it) } }
+                            // (only now the stores read them: an import that fails before leaves them as they were)
+                            LutStore.installed(inst.luts.values)
+                            Fonts.installed(inst.fonts.values)
+                            published = true
+                        }
+                    }, undo = { removeMade(nid) })
+                }
+                name
             }
             projectsRevision++
             val msg = if (name.second > 0) Str.t(R.string.projectcontroller_imported_incomplete, name.first, name.second) else Str.t(R.string.projectcontroller_imported, name.first)

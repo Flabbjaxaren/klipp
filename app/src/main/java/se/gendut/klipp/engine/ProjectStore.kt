@@ -2,6 +2,7 @@ package se.gendut.klipp.engine
 
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -13,6 +14,10 @@ import java.io.File
  * folder; a copy or a restored version written in between linked a folder that was then gone (its media lost), and a
  * project opened in between had its files deleted under it. The delete – whether it may go ahead, what is linked, the
  * removal – now runs whole under one lock, and the others do their reading and writing under the same lock.
+ *
+ * A new project is published whole or not at all, under the lock: a failed write removes what it made before the lock
+ * is let go (another operation never sees half a project), and a cancellation waits for the write (two small files)
+ * instead of stopping it halfway.
  */
 internal class ProjectStore(private val projectDir: File, private val mediaRoot: File) {
     @PublishedApi internal val lock = Mutex()
@@ -25,13 +30,27 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
 
     /**
      * A new project from an existing one's files (a copy, a restored version): [read] what it is made from – null when
-     * there is nothing (the save failed, and that was said) – and [write] it, with no delete between the two.
+     * there is nothing (the save failed, and that was said) – and [write] it, with no delete between the two. A [write]
+     * that fails is undone ([undo]: only the files this operation made) while the lock is still held; a cancellation
+     * lets the write finish – the whole project stays – and is thrown after.
      */
-    suspend inline fun <T : Any> create(read: () -> T?, write: (T) -> Unit): T? = lock.withLock {
+    suspend inline fun <T : Any> create(read: () -> T?, crossinline write: suspend (T) -> Unit, crossinline undo: () -> Unit): T? = lock.withLock {
         val v = read() ?: return@withLock null
         pauseForTest?.invoke()
-        write(v)
+        publish({ write(v) }, undo)
         v
+    }
+
+    /** [write] whole or undone ([undo]), as in [create] – for a project made outside the lock first (an import). */
+    suspend inline fun publish(crossinline write: suspend () -> Unit, crossinline undo: () -> Unit) {
+        withContext(NonCancellable) {
+            try {
+                write()
+            } catch (e: Throwable) {
+                runCatching { undo() }
+                throw e
+            }
+        }
     }
 
     /**
