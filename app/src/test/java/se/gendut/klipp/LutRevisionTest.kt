@@ -2,6 +2,7 @@ package se.gendut.klipp
 
 import android.net.Uri
 import android.os.Looper
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -62,6 +63,28 @@ class LutRevisionTest {
         val src = File("src/main/java/se/gendut/klipp/RealMode.kt").readText()
         assertTrue("PlaybackSync doesn't follow LutStore.revision", Regex("""LaunchedEffect\(lutRevision\)[\s\S]{0,200}playback\.refresh\(""").containsMatchIn(src))
         val pb = File("src/main/java/se/gendut/klipp/engine/Playback.kt").readText()
-        assertTrue("a paused frame isn't drawn again for a new LUT", "LutStore.generation != shownLuts" in pb)
+        assertTrue("a paused frame isn't drawn again for a new LUT", "lutGen != shownLuts" in pb)
+    }
+
+    /**
+     * The timeline look (Look panel) under a re-imported name: [lookOf] is read in snapshotFlow (the player's look) and by
+     * the monitor – it gave the old table again, nothing it read having changed.
+     */
+    @Test fun theTimelineLookFollowsAFileImportedUnderItsName() = kotlinx.coroutines.runBlocking {
+        LutStore.init(ctx)
+        idle()
+        LutStore.importAll(ctx, listOf(cube("a") { r, g, b -> doubleArrayOf(0.5 + r * 0.5, g * 0.3, b * 0.3) }))
+        idle()
+        val g = ColorGrade().apply { lutName = "LUT" }
+        val seen = java.util.Collections.synchronizedList(ArrayList<Any?>())
+        val job = launch(kotlinx.coroutines.Dispatchers.Unconfined) { androidx.compose.runtime.snapshotFlow { lookOf(g).lut }.collect { seen += it } }
+        kotlinx.coroutines.delay(50)
+        LutStore.importAll(ctx, listOf(cube("b") { r, g2, b -> doubleArrayOf(r * 0.3, 0.5 + g2 * 0.5, b * 0.3) }))
+        idle()
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        kotlinx.coroutines.delay(100)
+        job.cancel()
+        assertEquals("the look kept the old table: $seen", 2, seen.size)
+        assertTrue(seen[0] !== seen[1])
     }
 }

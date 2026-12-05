@@ -1332,20 +1332,22 @@ class ProgramPlayback(private val context: Context) {
         val key = "#render" + plans.usedFiles + keyOf(s, uriOf) + "#hdr" + hdrMode + "#cache" + cacheUsage + "#preview" + VideoPipeline.previewShort + "/" + VideoPipeline.renderFull + "#dc" + DecodeCalibration.stamp + "#snap" + FrameSnap.revision + "#holds" + FrameHolds.revision + "#hv" + HoldVideos.revision + "#rev" + Reversals.revision + "#ar" + AudioRenders.revision + "#as" + AudioStreams.revision +
             // the film's reference and the preview's downscale follow the sources' sizes: a size that came late rebuilds
             "#sizes" + SourceSizes.revision + (if (CompositionBuilder.testUnscaledFilm) "#unscaled" else "")
-        // the grades' values go directly to the shader passes; only which nodes exist requires a rebuild
+        // the grades' values go directly to the shader passes; only which nodes exist requires a rebuild. (The LUT generation
+        // read once, before: one raised while they are published is told by the next refresh, not taken as shown)
+        val lutGen = LutStore.generation
         LiveGrades.publish(grades)
         if (!force && key == lastKey && hasContent) {
             // same structure: the chains get the engine's current parameter values (undo, released controls …)
             fx.sync(s.sequence?.audio?.flatMap { it.clips }.orEmpty(), s.sequence?.audio.orEmpty())
             // changed grade: a new frame is enough (if it is already playing the change shows directly). A seek to
             // exactly the same position is ignored – hence 1 ms forward, the same frame
-            if ((grades !== shownGrades || LutStore.generation != shownLuts) && !player.playWhenReady) nudge()
+            if ((grades !== shownGrades || lutGen != shownLuts) && !player.playWhenReady) nudge()
             shownGrades = grades
-            shownLuts = LutStore.generation
+            shownLuts = lutGen
             return null
         }
         shownGrades = grades
-        shownLuts = LutStore.generation
+        shownLuts = lutGen
         // Preview: Media3's CompositionPlayer does not support multiple video layers yet (only export does),
         // so the player shows the bottom layer and the app puts upper layers, titles and captions on top.
         // the old chains are released when the new composition has taken over (the audio thread can run them a while

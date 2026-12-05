@@ -1770,7 +1770,9 @@ fun hlgSdrNote(grades: Collection<se.gendut.klipp.engine.ClipGrade>): String? {
 
 fun lookOf(g: ColorGrade) = se.gendut.klipp.engine.Look(
     g.exposure.value, g.contrast.value, g.temp.value, g.tint.value, g.sat.value,
-    lut = g.lutName?.let { se.gendut.klipp.engine.LutStore.get(it) }, lutMix = g.lutMix.value, tetra = g.tetra,
+    // (the store's revision read too: a file imported under the look's name changes no value here, and the player's look,
+    // the monitor and the screen's LUT cache – which compare the table they hold – went on with the old one)
+    lut = g.lutName?.let { se.gendut.klipp.engine.LutStore.revision; se.gendut.klipp.engine.LutStore.get(it) }, lutMix = g.lutMix.value, tetra = g.tetra,
 )
 
 fun gradeToJson(g: ColorGrade, m: AudioMix): org.json.JSONObject = org.json.JSONObject()

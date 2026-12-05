@@ -746,7 +746,9 @@ private fun LayerVideo(
         runCatching { player.setVideoEffects(listOfNotNull(grid?.select, down) + fx + listOfNotNull(grid?.present)) }
         repaintLayer()
     }
-    LaunchedEffect(grade) {
+    // (and when a LUT's file changes – imported under a name in use: the layer's passes take its values again, and a
+    // paused layer is drawn again as the main player's frame is)
+    LaunchedEffect(grade, se.gendut.klipp.engine.LutStore.revision) {
         if (gc == null || grade == null) return@LaunchedEffect
         se.gendut.klipp.engine.LiveGrades.publish(mapOf(gc.id to grade))
         repaintLayer()
