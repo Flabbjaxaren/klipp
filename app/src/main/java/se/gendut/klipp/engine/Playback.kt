@@ -1261,6 +1261,8 @@ class ProgramPlayback(private val context: Context) {
     /** The clips' grades (the color mode). */
     var grades: Map<Long, ClipGrade> = emptyMap()
     private var shownGrades: Map<Long, ClipGrade>? = null
+    /** The [LutStore.generation] the shown frame was drawn under: another LUT under a name in use needs a new frame. */
+    private var shownLuts = -1
     var onLutFallback: () -> Unit = {}
     /** The audio effect chains for the current composition (live controls go here). */
     val fx = FxRegistry()
@@ -1337,11 +1339,13 @@ class ProgramPlayback(private val context: Context) {
             fx.sync(s.sequence?.audio?.flatMap { it.clips }.orEmpty(), s.sequence?.audio.orEmpty())
             // changed grade: a new frame is enough (if it is already playing the change shows directly). A seek to
             // exactly the same position is ignored – hence 1 ms forward, the same frame
-            if (grades !== shownGrades && !player.playWhenReady) nudge()
+            if ((grades !== shownGrades || LutStore.generation != shownLuts) && !player.playWhenReady) nudge()
             shownGrades = grades
+            shownLuts = LutStore.generation
             return null
         }
         shownGrades = grades
+        shownLuts = LutStore.generation
         // Preview: Media3's CompositionPlayer does not support multiple video layers yet (only export does),
         // so the player shows the bottom layer and the app puts upper layers, titles and captions on top.
         // the old chains are released when the new composition has taken over (the audio thread can run them a while

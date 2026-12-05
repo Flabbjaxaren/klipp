@@ -1,6 +1,8 @@
 package se.gendut.klipp.engine
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.opengl.GLES20
 import androidx.annotation.OptIn
 import androidx.media3.common.VideoFrameProcessingException
@@ -530,13 +532,25 @@ object LutStore {
     @Volatile var generation = 0
         private set
 
+    /**
+     * [generation] as UI state (raised on the main thread, after the names): the preview follows it. A file imported
+     * under a name already in use changes nothing in the project – no grade, no clip – so the preview went on showing
+     * the old table (its passes hold the values they were built with) while an export showed the new one.
+     */
+    var revision by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
+    private fun announce() {
+        android.os.Handler(android.os.Looper.getMainLooper()).post { refreshNames(); revision++ }
+    }
+
     private fun changed() {
         // the bakes go before the generation rises: what reads the new generation never finds a bake of the old table
         OpenDrt.clearCache()
         Spektra.clearCache()
         generation++
         // the name list is UI state: changed on the main thread
-        android.os.Handler(android.os.Looper.getMainLooper()).post { refreshNames() }
+        announce()
     }
 
     /**
@@ -668,7 +682,7 @@ object LutStore {
         Spektra.clearCache()
         generation++
         // the name list is UI state: changed on the main thread
-        android.os.Handler(android.os.Looper.getMainLooper()).post { refreshNames() }
+        announce()
         return name
     }
 

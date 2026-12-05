@@ -432,6 +432,13 @@ fun PlaybackSync(
     }
     // a proxy became ready (or was turned on/off): switch files while playback is stopped
     // (or a source's size became known: the film's reference and the preview's downscale, see SourceSizes)
+    // a LUT imported (also under a name in use) or deleted: the passes take its values again ([ProgramPlayback.update]
+    // publishes them; a paused frame is drawn again) – playing or not
+    val lutRevision = se.gendut.klipp.engine.LutStore.revision
+    val lutSeen = remember { intArrayOf(lutRevision) }
+    LaunchedEffect(lutRevision) {
+        if (lutRevision != lutSeen[0]) { lutSeen[0] = lutRevision; playback.refresh(state.playhead.toDouble()) }
+    }
     LaunchedEffect(se.gendut.klipp.engine.Proxies.revision, se.gendut.klipp.engine.Perf.hdrRevision, se.gendut.klipp.engine.VideoPipeline.previewShort, se.gendut.klipp.engine.VideoPipeline.renderFull, se.gendut.klipp.engine.SourceSizes.revision, state.playing) {
         if (!state.playing) playback.refresh(state.playhead.toDouble())
     }
