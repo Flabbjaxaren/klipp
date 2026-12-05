@@ -89,6 +89,8 @@ class ProjectController(
     /** Addresses of media that couldn't be opened – saved anyway, otherwise they're gone after the next save. */
     private val offline = mutableMapOf<Long, Uri>()
     private val projectDir = java.io.File(context.filesDir, "projekt").apply { mkdirs() }
+    /** Delete, copy, restore, open and rename of projects – one at a time ([ProjectStore]). */
+    private val store = ProjectStore(projectDir, File(context.filesDir, "media"))
     private val prefs = context.getSharedPreferences("klipp", Context.MODE_PRIVATE)
     /** Current project (file name without extension). "aktuellt" = the project from before the projects page existed. */
     var currentId by mutableStateOf(prefs.getString("current", "aktuellt") ?: "aktuellt")
@@ -2309,6 +2311,8 @@ class ProjectController(
 
     /** Open a saved project (the current one is saved first). If that fails, the previous one is reopened. */
     fun openProject(id: String) = scope.launch {
+        // (a delete of this project tapped meanwhile waits for it, then finds it open and leaves it)
+        store.exclusive {
         if (id == currentId || restoring) return@launch
         if (!File(projectDir, "$id.fcproj").exists()) { onMessage(Str.t(R.string.projectcontroller_project_missing)); return@launch }
         runCatching { onProjectLeaving() }
@@ -2344,6 +2348,7 @@ class ProjectController(
             restoring = false
         }
         }
+        }
         projectsRevision++
         // MotionCam develops no project uses any more go; and a word when Klipp's files pass the user's limit
         withContext(Dispatchers.IO) {
@@ -2356,10 +2361,14 @@ class ProjectController(
         if (id == currentId) { currentName = name; save(); return@launch }
         val f = java.io.File(projectDir, "$id.media.json")
         try {
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val o = readSide(f).first
-                o.put("meta", (o.optJSONObject("meta") ?: JSONObject()).put("name", name))
-                writeAtomic(f, o.toString(), bak = true)
+            // (not after a delete: the name alone would be written back as a side file with no project)
+            store.exclusive {
+                withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    if (!java.io.File(projectDir, "$id.fcproj").exists()) throw java.io.FileNotFoundException(Str.t(R.string.projectcontroller_project_missing))
+                    val o = readSide(f).first
+                    o.put("meta", (o.optJSONObject("meta") ?: JSONObject()).put("name", name))
+                    writeAtomic(f, o.toString(), bak = true)
+                }
             }
         } catch (e: java.io.IOException) {
             onMessage(Str.t(R.string.projectcontroller_rename_failed_reason, e.message.orEmpty()))
@@ -2387,10 +2396,22 @@ class ProjectController(
         }
     }
 
+    /**
+     * A new project's id no project, thumbnail or media folder has – told under [store]'s lock, where projects are
+     * made: the time alone could name one that was there, which the copy then wrote over (or, failing, removed).
+     */
+    private fun freshId(): String {
+        var t = System.currentTimeMillis()
+        while (listOf(File(projectDir, "p$t.fcproj"), File(projectDir, "p$t.media.json"), thumbFile("p$t"), mediaDirOf("p$t")).any { it.exists() }) t++
+        return "p$t"
+    }
+
     fun duplicateProject(id: String) = scope.launch {
-        val nid = "p" + System.currentTimeMillis()
+        var nid = ""
         try {
-            val c = pairForCopy(id) ?: return@launch
+            // read and written with no delete in between: the copy links the project's media, which a delete of the
+            // project removed when it had looked for links before the copy was written
+            store.create({ nid = freshId(); pairForCopy(id) }) { c ->
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 java.io.File(projectDir, "$nid.fcproj").writeBytes(c.project)
                 val o = c.side
@@ -2399,11 +2420,12 @@ class ProjectController(
                 writeAtomic(java.io.File(projectDir, "$nid.media.json"), o.toString())
                 thumbFile(id).takeIf { it.exists() }?.let { runCatching { it.copyTo(thumbFile(nid)) } }
             }
+            } ?: return@launch
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             // a half copy is removed, and the app doesn't crash
-            runCatching { java.io.File(projectDir, "$nid.fcproj").delete(); java.io.File(projectDir, "$nid.media.json").delete() }
+            if (nid.isNotEmpty()) runCatching { java.io.File(projectDir, "$nid.fcproj").delete(); java.io.File(projectDir, "$nid.media.json").delete() }
             onMessage(Str.t(R.string.projectcontroller_duplicate_failed, e.message.orEmpty()))
         }
         projectsRevision++
@@ -2411,30 +2433,14 @@ class ProjectController(
 
     /** Deletes a project (not the open one). The video files on the phone aren't touched. */
     fun deleteProject(id: String) = scope.launch {
-        if (id == currentId) { onMessage(Str.t(R.string.projectcontroller_open_another_first)); return@launch }
-        // a thumbnail still being made from the project's last save would write its image back after the delete
-        thumbs.join()
-        val open = openRefs()
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            // (read before its files go: the folders of deleted projects only this one still linked)
-            val left = runCatching {
-                MediaRefs.foldersLeftTo(id, projectDir, File(context.filesDir, "media"), { Uri.fromFile(it).toString() },
-                    { File(projectDir, "$it.fcproj").exists() })
-            }.getOrDefault(emptyList())
-            for (ext in listOf("fcproj", "fcproj.prev", "media.json", "media.json.bak", "jpg")) java.io.File(projectDir, "$id.$ext").delete()
-            projectDir.listFiles { f -> f.name.startsWith("$id.fcproj.unpaired-") }?.forEach { it.delete() }
-            // (side files kept under rescue names: they would keep the deleted project's media in use)
-            projectDir.listFiles { f -> f.name.startsWith("$id.media.json") && f.name.contains(".rescued-") }?.forEach { it.delete() }
-            projectDir.listFiles { f -> f.name.startsWith("$id (") && isSchemaBackup(f.name) }?.forEach { it.delete() }
-            versionDir(id).deleteRecursively()
-            // media unpacked from an imported package: removed with it, unless a project (a copy of it) may still use them
-            val dir = mediaDirOf(id)
-            if (dir.exists() && !MediaRefs.keepsFolder(projectDir, Uri.fromFile(dir).toString(), open)) dir.deleteRecursively()
-            // and a deleted project's folder kept for this one (a copy of an imported project): now no project may use it
-            for (d in left) if (!MediaRefs.keepsFolder(projectDir, Uri.fromFile(d).toString(), open)) d.deleteRecursively()
-            // the MotionCam develops only this project used
-            runCatching { McrawStore.clean(context, projectDir) }
-        }
+        // whether it is open is told under the lock, with the links read and the files removed: a copy, a restored
+        // version or an open of it waits, or is waited for ([ProjectStore])
+        val deleted = store.delete(id, mayDelete = { id != currentId }, open = { openRefs() }, isSchemaBackup = ::isSchemaBackup,
+            // a thumbnail still being made from the project's last save would write its image back after the delete
+            before = { thumbs.join() })
+        if (!deleted) { onMessage(Str.t(R.string.projectcontroller_open_another_first)); return@launch }
+        // the MotionCam develops only this project used
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { McrawStore.clean(context, projectDir) } }
         projectsRevision++
     }
 
@@ -2471,13 +2477,19 @@ class ProjectController(
 
     /** Earlier version [stamp] of project [id] as a new project beside it (the project itself is left as it is). */
     fun restoreVersion(id: String, stamp: Long) = scope.launch {
-        val nid = "p" + System.currentTimeMillis()
+        var nid = ""
         var restoredName = ""
         try {
+            // read and written with no delete of the project in between (its version links the project's media)
+            store.create({
+                withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    nid = freshId()
+                    val dir = versionDir(id)
+                    File(dir, "$stamp.fcproj").readBytes() to readSide(File(dir, "$stamp.media.json")).first
+                }
+            }) { (project, o) ->
             withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val dir = versionDir(id)
-                File(dir, "$stamp.fcproj").copyTo(File(projectDir, "$nid.fcproj"))
-                val o = readSide(File(dir, "$stamp.media.json")).first
+                File(projectDir, "$nid.fcproj").writeBytes(project)
                 val meta = o.optJSONObject("meta") ?: JSONObject()
                 val time = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(stamp))
                 restoredName = Str.t(R.string.projectcontroller_version_name, meta.optString("name", Str.t(R.string.projectcontroller_project_fallback_name)), time)
@@ -2485,11 +2497,12 @@ class ProjectController(
                 writeAtomic(File(projectDir, "$nid.media.json"), o.toString())
                 thumbFile(id).takeIf { it.exists() }?.let { runCatching { it.copyTo(thumbFile(nid)) } }
             }
+            }
             onMessage(Str.t(R.string.projectcontroller_version_restored, restoredName))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            runCatching { File(projectDir, "$nid.fcproj").delete(); File(projectDir, "$nid.media.json").delete() }
+            if (nid.isNotEmpty()) runCatching { File(projectDir, "$nid.fcproj").delete(); File(projectDir, "$nid.media.json").delete() }
             onMessage(Str.t(R.string.projectcontroller_version_failed, e.message.orEmpty()))
         }
         projectsRevision++
