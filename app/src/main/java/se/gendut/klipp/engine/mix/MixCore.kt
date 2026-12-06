@@ -208,9 +208,10 @@ internal class LiveBus(val project: String) {
  * – never applied in the middle of one, each exactly once.
  *
  * When it is heard: a change taken before output frame p acts on what its stage processes next, which – the chains'
- * latencies made up for by processing ahead – is ahead of p. A level change (before the clip chain) is heard from
- * p + clip latency + track latency, a clip chain's parameter from p + track latency, a track chain's from p. Never
- * before p; not sample-exact against the output.
+ * latencies made up for by processing ahead – is ahead of p. With a clip chain of latency Lc and a track chain of Lt:
+ * a level change (before the clip chain) is heard from p + Lc + Lt. A chain's parameter is heard from p + Lt (clip
+ * chain) or p (track chain) at the earliest – for one that acts at the chain's output – and up to that chain's own
+ * latency later for one that acts at its input (p + Lc + Lt, p + Lt). Never before p; not sample-exact.
  */
 internal class LiveQueue internal constructor() {
     private val q = ConcurrentLinkedQueue<LiveChange>()

@@ -62,12 +62,15 @@ class ContinuousMixTest {
         }
     }
 
-    /** A pure delay of [latency] frames whose output is scaled by a live parameter (effect 0, "gain"), at its output. */
-    private class LagGain(override val latency: Int) : Dsp {
+    /** A pure delay of [latency] frames scaled by a live parameter (effect 0, "gain") at its output – or at its input. */
+    private class LagGain(override val latency: Int, val atInput: Boolean = false) : Dsp {
         private val q = ArrayDeque<Float>().apply { repeat(latency) { add(0f) } }
         var g = 1f
         override fun process(samples: FloatArray, frames: Int) {
-            for (i in 0 until frames) { q.addLast(samples[i]); samples[i] = q.removeFirst() * g }
+            for (i in 0 until frames) {
+                if (atInput) { q.addLast(samples[i] * g); samples[i] = q.removeFirst() }
+                else { q.addLast(samples[i]); samples[i] = q.removeFirst() * g }
+            }
         }
         override fun setParam(effect: Int, param: String, value: Float): Float? {
             if (effect != 0 || param != "gain") return null
@@ -538,15 +541,16 @@ class ContinuousMixTest {
     /**
      * Live changes with look-ahead (the contract, design 2.6): a change is taken at the block boundary before output frame
      * p and acts on what its stage processes next – which, with the chains' latencies made up for, is ahead of p. With a
-     * clip chain of latency Lc and a track chain of Lt: a level change (before the clip chain) is heard from p + Lc + Lt, a
-     * clip chain's parameter from p + Lt, a track chain's from p. Not sample-exact against the output: it is never
-     * earlier than p, and later by at most the latencies after the stage.
+     * clip chain of latency Lc and a track chain of Lt: a level change (before the clip chain) is heard from p + Lc + Lt; a
+     * parameter acting at a chain's output from p + Lt (clip chain) or p (track chain), one acting at its input a chain's
+     * latency later (p + Lc + Lt, p + Lt). Never earlier than p, not sample-exact.
      */
     @Test fun liveChangesWithLatencyAreHeardWhereTheContractSays() {
         val lc = 11; val lt = 37; val p = 100
+        var atInput = false
         fun plan() = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(
-            voice(1, 0, const(400, 1f), dsp = { LagGain(lc) }),
-        ), dsp = { LagGain(lt) }, postGain = { 1f })))
+            voice(1, 0, const(400, 1f), dsp = { LagGain(lc, atInput) }),
+        ), dsp = { LagGain(lt, atInput) }, postGain = { 1f })))
         fun step(change: LiveChange): Int {
             val bus = LiveBus("P")
             val out = render(plan(), live = bus, block = { 50 }) { f -> if (f == p.toLong()) bus.post(change) }
@@ -558,6 +562,9 @@ class ContinuousMixTest {
         assertEquals("level", p + lc + lt, step(LiveChange.Level("P", 1, 0.5f)))
         assertEquals("clip chain parameter", p + lt, step(LiveChange.Param("P", 1, 0, "gain", 0.5f)))
         assertEquals("track chain parameter", p, step(LiveChange.Param("P", 1, 0, "gain", 0.5f, track = true)))
+        atInput = true
+        assertEquals("clip chain parameter at its input", p + lc + lt, step(LiveChange.Param("P", 1, 0, "gain", 0.5f)))
+        assertEquals("track chain parameter at its input", p + lt, step(LiveChange.Param("P", 1, 0, "gain", 0.5f, track = true)))
     }
 
     /** A clip and a track with the same number are different chains: a clip's parameter never reaches the track's chain. */
