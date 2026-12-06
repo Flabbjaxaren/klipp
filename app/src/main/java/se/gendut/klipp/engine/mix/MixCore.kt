@@ -151,13 +151,13 @@ internal data class ChainKey(val track: Boolean, val id: Long)
  * A live control's change (F32): for one clip (or a track's chain: its key), in one project.
  *
  * A value overrides what the plan says until it is reverted (null: open chains get back what they had, chains opened
- * later have the plan's own value) or the plan it overrides is replaced: an edit that is kept is saved, and the audio
- * gets it as a new plan – sessions opened from the new plan, with [LiveBus.forget] for that edit – not as a live value.
+ * later have the plan's own value) or a plan that holds it is committed ([LiveBus.commit]): an edit that is kept is
+ * saved, and the audio gets it as a new plan version, not as a live value.
  */
 internal sealed class LiveChange {
     abstract val project: String
-    /** What the change is for: a later change for the same target replaces it. */
-    internal abstract val target: Any
+    /** What the change is for: a later change for the same target replaces it (the key of [LiveBus.commit]). */
+    abstract val target: Any
     /** Clip [clipId]'s dragged level factor; null: reverted (the plan's level). */
     data class Level(override val project: String, val clipId: Long, val factor: Float?) : LiveChange() {
         override val target: Any get() = "level" to clipId
@@ -175,37 +175,62 @@ internal sealed class LiveChange {
  * A project's live controls (one per open project): the UI posts to it from any thread; every render session of the
  * project has its own [LiveQueue] from it, so an old and a new session (a seek) never take each other's changes. A
  * session's queue starts with the overrides in force, so a session opened during a drag has the dragged values.
+ *
+ * The version contract between the live overrides and the plans sessions are made from:
+ * - Each change gets a sequence number when posted ([post]); a later change for a target has a higher one.
+ * - The bus is at a plan version ([planVersion], 0 at first). A session can only be opened from a plan of that version
+ *   ([MixPlan.version]): one of an older plan – opened between a save and the switch – or of a plan not committed yet
+ *   is refused ([StalePlan]), so no session ever has neither the override nor the saved value.
+ * - [commit] moves the bus to a newer plan and says which edits that plan holds: per target, the sequence number of the
+ *   change whose value was saved. The override of a target goes only if it is that change or an older one; a newer
+ *   change (dragged on while the save was written) stays an override of the new plan.
  */
 internal class LiveBus(val project: String) {
     private val lock = Any()
-    private val current = LinkedHashMap<Any, LiveChange>()
+    private class Posted(val change: LiveChange, val seq: Long)
+    private val current = LinkedHashMap<Any, Posted>()
     private val queues = ArrayList<LiveQueue>()
+    private var seq = 0L
+    private var version = 0L
 
-    /** A change, to every session of the project (a change for another project is ignored). */
-    fun post(change: LiveChange) {
-        if (change.project != project) return
+    /** The plan version sessions are opened from now. */
+    val planVersion: Long get() = synchronized(lock) { version }
+
+    /**
+     * A change, to every session of the project: its sequence number ([commit] names saved changes by it). A change
+     * for another project is ignored (−1).
+     */
+    fun post(change: LiveChange): Long {
+        if (change.project != project) return -1
         synchronized(lock) {
+            val n = ++seq
             current.remove(change.target)
-            if (!change.reverts) current[change.target] = change
+            if (!change.reverts) current[change.target] = Posted(change, n)
             for (q in queues) q.offer(change)
+            return n
         }
     }
 
     /**
-     * The edits [saved] picks are in the saved project now: sessions opened from here on start without their overrides
-     * (their plan has the values). Every other override – a drag still going on elsewhere – stays. Sessions already
-     * running keep the values they have.
-     *
-     * Call it only once the saved plan is the one new sessions are opened from (the switch and this call in one step,
-     * by whoever owns both): a session of the old plan opened in between would have neither the override nor the saved
-     * value.
+     * Plan [newVersion] is the one sessions are opened from now, and it holds the edits in [saved] (target → the sequence
+     * number of the change it saved). Sessions opened from here on start without those overrides; a newer change of
+     * the same target, and every other override – a drag going on elsewhere – stays. Sessions already running keep the
+     * values they have until they are replaced.
      */
-    fun forget(saved: (LiveChange) -> Boolean) {
-        synchronized(lock) { current.values.removeAll { saved(it) } }
+    fun commit(newVersion: Long, saved: Map<Any, Long>) {
+        synchronized(lock) {
+            require(newVersion > version) { "plan $newVersion isn't newer than $version" }
+            for ((target, upTo) in saved) {
+                val p = current[target] ?: continue
+                if (p.seq <= upTo) current.remove(target)
+            }
+            version = newVersion
+        }
     }
 
-    internal fun subscribe(): LiveQueue = synchronized(lock) {
-        LiveQueue().also { q -> current.values.forEach(q::offer); queues += q }
+    internal fun subscribe(planVersion: Long): LiveQueue = synchronized(lock) {
+        if (planVersion != version) throw StalePlan(planVersion, version)
+        LiveQueue().also { q -> current.values.forEach { q.offer(it.change) }; queues += q }
     }
 
     internal fun unsubscribe(q: LiveQueue) = synchronized(lock) { queues.remove(q); Unit }
@@ -213,6 +238,9 @@ internal class LiveBus(val project: String) {
     /** (tests: sessions subscribed) */
     internal val sessions: Int get() = synchronized(lock) { queues.size }
 }
+
+/** A session opened from a plan that isn't the one the live controls are at: the caller takes the current plan. */
+internal class StalePlan(val plan: Long, val live: Long) : IllegalStateException("plan $plan, but the live controls are at plan $live")
 
 /**
  * One render session's live changes: filled by its [LiveBus] from any thread, taken by the render thread between blocks
@@ -501,6 +529,8 @@ internal class MixPlan(
     val totalFrames: Long,
     val tracks: List<TrackPlan>,
     val monoFold: Boolean = false,
+    /** Which plan of the project this is: sessions with live controls must be of the version their [LiveBus] is at. */
+    val version: Long = 0,
 ) {
     init {
         require(totalFrames >= 0)
@@ -542,7 +572,7 @@ internal class MixSession private constructor(
             require(at in 0..plan.totalFrames) { "outside the timeline" }
             require(maxBlockFrames > 0)
             val state = LiveState()
-            val queue = live?.subscribe()
+            val queue = live?.subscribe(plan.version)
             val opened = ArrayList<TrackSession>()
             // Everything from the subscription on – the tracks, their warm-up, the session itself – is undone if any of
             // it fails: the caller gets a session to close, or nothing left open.

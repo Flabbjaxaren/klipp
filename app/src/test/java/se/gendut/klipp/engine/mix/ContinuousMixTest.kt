@@ -544,7 +544,7 @@ class ContinuousMixTest {
 
     /**
      * A reverted override gives an open chain back the value it had, and chains opened later have the plan's own; once
-     * the edit is saved ([LiveBus.forget]), a new session starts from its plan, while one still running keeps its value.
+     * the edit is saved ([LiveBus.commit] of a new plan), a new session starts from that plan, while one still running keeps its value.
      */
     @Test fun aRevertedOrSavedOverrideEndsAsDefined() {
         val made = ArrayList<Echo>()
@@ -557,12 +557,14 @@ class ContinuousMixTest {
         near(0.1f, out[50], "overridden")
         assertEquals("clip 1's chain has its own value back", 0.5f, made[0].fb)
         near(0.5f, out[200], "clip 2 opened after the revert: the plan's value")
-        // saved: the bus forgets, a new session is the plan's, the running one keeps the value it has
+        // saved: plan 1 is committed with the edit, a new session is plan 1, the running one keeps the value it has
         val running = MixSession.open(plan, live = bus)
-        bus.post(LiveChange.Param("P", 1, 0, "feedback", 0.1f))
+        val saved = LiveChange.Param("P", 1, 0, "feedback", 0.1f)
+        val savedSeq = bus.post(saved)
         running.render(0, 10, FloatArray(10))
-        bus.forget { it is LiveChange.Param && it.key == 1L }
-        near(0.5f, render(plan, live = bus)[50], "a session opened after the save")
+        bus.commit(1, mapOf(saved.target to savedSeq))
+        val plan1 = MixPlan(plan.format, plan.totalFrames, plan.tracks, version = 1)
+        near(0.5f, render(plan1, live = bus)[50], "a session opened after the save")
         val rest = FloatArray(1024); running.render(10, 90, rest); running.close()
         near(0.1f, rest[40], "the session still running")
     }
@@ -668,14 +670,14 @@ class ContinuousMixTest {
         assertEquals("only the render thread set parameters", setOf(Thread.currentThread()), threads.toSet())
     }
 
-    /** Saving one edit forgets that edit's override only: another clip still being dragged keeps its value in a new session. */
+    /** Committing one saved edit drops that edit's override only: another clip still being dragged keeps its value in a new session. */
     @Test fun savingOneEditKeepsAnotherDrag() {
         val plan = MixPlan(mono, 200, listOf(TrackPlan(1, listOf(voice(1, 0, const(200, 1f)), echoClip(2, 0, 200)), null, { 1f })))
         val bus = LiveBus("P")
         bus.post(LiveChange.Level("P", 1, 0.5f))                     // clip 1: a drag going on
-        bus.post(LiveChange.Param("P", 2, 0, "feedback", 0.1f))      // clip 2: an edit, now saved
-        bus.forget { it is LiveChange.Param && it.key == 2L }
-        val out = render(plan, live = bus)
+        val edit = LiveChange.Param("P", 2, 0, "feedback", 0.1f)    // clip 2: an edit, now saved
+        bus.commit(1, mapOf(edit.target to bus.post(edit)))
+        val out = render(MixPlan(plan.format, plan.totalFrames, plan.tracks, version = 1), live = bus)
         near(0.5f + 1f, out[0], "clip 1 still at its dragged level (+ clip 2's impulse)")
         near(0.5f + 0.5f, out[50], "clip 2 from its plan again: 0.5")
     }
@@ -700,6 +702,42 @@ class ContinuousMixTest {
             near(1f + 1f, buf[0], "the latest level (+ the click)")
             assertEquals(0, s.liveWaiting)
         }
+    }
+
+    /**
+     * The save of a dragged value is acknowledged after the user dragged on: the plan that holds the older value doesn't
+     * take the newer drag's override with it – a session of the new plan has the newer value; a later save takes it.
+     */
+    @Test fun anOlderSavesAcknowledgementKeepsANewerDrag() {
+        fun plan(v: Long) = MixPlan(mono, 200, listOf(TrackPlan(1, listOf(echoClip(1, 0, 200)), null, { 1f })), version = v)
+        val bus = LiveBus("P")
+        val first = LiveChange.Param("P", 1, 0, "feedback", 0.1f)
+        val savedSeq = bus.post(first)                                         // this value is being saved
+        val newer = bus.post(LiveChange.Param("P", 1, 0, "feedback", 0.2f))    // dragged on meanwhile
+        assertTrue("sequence numbers rise", newer > savedSeq)
+        bus.commit(1, mapOf(first.target to savedSeq))                         // plan 1 holds 0.1
+        near(0.2f, render(plan(1), live = bus)[50], "the newer drag stays")
+        bus.commit(2, mapOf(first.target to newer))                            // plan 2 holds 0.2
+        near(0.5f, render(plan(2), live = bus)[50], "no override left: the plan's value (here the fixture's own)")
+    }
+
+    /**
+     * A session can be opened only from the plan the live controls are at: one of the old plan (opened between a save
+     * and the switch) or of a plan not committed yet is refused, and leaves nothing open; a commit must be newer.
+     */
+    @Test fun aSessionOfAnotherPlanVersionIsRefused() {
+        val log = Log()
+        fun plan(v: Long) = MixPlan(mono, 100, listOf(TrackPlan(1, listOf(voice(1, 0, const(100, 1f), log = log)), { Echo(1, 5, 0.5f, log) }, { 1f })), version = v)
+        val bus = LiveBus("P")
+        render(plan(0), live = bus)
+        try { MixSession.open(plan(1), live = bus); fail("a plan not committed") } catch (e: StalePlan) {}
+        bus.commit(1, emptyMap())
+        try { MixSession.open(plan(0), live = bus); fail("the old plan") } catch (e: StalePlan) {}
+        render(plan(1), live = bus)
+        try { bus.commit(1, emptyMap()); fail("not newer") } catch (e: IllegalArgumentException) {}
+        assertEquals(log.opened, log.closed)
+        assertEquals(0, bus.sessions)
+        render(plan(0))  // (an export has no live controls: any plan)
     }
 
     /** An export (no live controls) never has a live value, whatever is being dragged in the preview. */
