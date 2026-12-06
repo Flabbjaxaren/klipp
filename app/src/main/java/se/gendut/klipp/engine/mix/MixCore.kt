@@ -578,6 +578,8 @@ internal class MixSession private constructor(
         fun open(
             plan: MixPlan, at: Long = 0, live: LiveBus? = null,
             checkCancelled: () -> Unit = {}, maxBlockFrames: Int = 1024,
+            /** The warm-up's progress: the frame it has reached (towards [at]). */
+            warmed: (Long) -> Unit = {},
         ): MixSession {
             require(at in 0..plan.totalFrames) { "outside the timeline" }
             require(maxBlockFrames > 0)
@@ -599,6 +601,7 @@ internal class MixSession private constructor(
                         val n = minOf(maxBlockFrames.toLong(), at - f).toInt()
                         s.render(f, n, discard)
                         f += n
+                        warmed(f)
                     }
                 }
                 val tmp = MixBuffers.of(maxBlockFrames, plan.format.channels)
