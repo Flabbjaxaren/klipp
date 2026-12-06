@@ -138,6 +138,23 @@ class LivePreviewTest {
         } finally { e.detach(f); p.release() }
     }
 
+    /** The volume slider (or line): the clip's level dragged; another clip dragged next reverts the first; let go: none. */
+    @Test fun aDraggedLevelIsHeardOnItsClipAlone() {
+        val p = preview()
+        val e = ready(p, snap())
+        val f = e.attach()
+        try {
+            p.liveLevel(11, -6.0206f)
+            near(0.05f, heardAfterSeek(f, 1000), "clip 11 dragged −6 dB")
+            near(0.1f, heardAfterSeek(f, 4000), "clip 14 isn't")
+            p.liveLevel(14, -6.0206f)
+            near(0.1f, heardAfterSeek(f, 1000), "clip 11 reverted when another clip is dragged")
+            near(0.05f, heardAfterSeek(f, 4000), "clip 14 dragged")
+            p.liveLevel(null, null)
+            near(0.1f, heardAfterSeek(f, 4000), "let go")
+        } finally { e.detach(f); p.release() }
+    }
+
     @Test fun aDragCalledOffGivesThePlansValueBack() {
         val p = preview()
         val e = ready(p, snap(g11 = 0.8))
