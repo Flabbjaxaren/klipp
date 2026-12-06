@@ -611,7 +611,8 @@ fun PlaybackSync(
                 last = now
                 // (real buffering always loads – buffering without loading is the stall: 0.3 s of it is enough to tell,
                 // a second cost a visible hitch every time, seen on the vivo with 4K APV just after a cut)
-                if (still == 3 && p.playbackState == androidx.media3.common.Player.STATE_BUFFERING && p.playWhenReady && !p.isLoading) {
+                // (F68: the preview's continuous mix warming up after a seek isn't a stall – a seek on would start it over)
+                if (still == 3 && p.playbackState == androidx.media3.common.Player.STATE_BUFFERING && p.playWhenReady && !p.isLoading && !se.gendut.klipp.engine.mix.MixPreview.anyWarming) {
                     CrashReport.note("stall: buffering without loading at $now ms (buffered ${p.bufferedPosition}) – a frame on; loads: ${se.gendut.klipp.engine.Perf.asksLine()}")
                     p.seekTo(now + 40)
                     still = 0

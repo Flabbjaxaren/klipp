@@ -644,7 +644,9 @@ private fun KlippAppContent(
     }
     if (playback != null) LaunchedEffect(playback) {
         // freeze frames and reversed files: the picture is wrong until they exist (a gap, forwards) – swapped in at once
-        androidx.compose.runtime.snapshotFlow { listOf(se.gendut.klipp.engine.FrameHolds.revision, se.gendut.klipp.engine.Reversals.revision, se.gendut.klipp.engine.FrameSnap.revision, se.gendut.klipp.engine.HoldVideos.revision, se.gendut.klipp.engine.AudioStreams.revision) }.collect {
+        // (F68, test builds: the preview's continuous mix, once its order is ready or refused)
+        playback.mixToken = { controller?.let { c -> c.snapshotProject?.let { "$it#${c.projectEpoch}" } } }
+        androidx.compose.runtime.snapshotFlow { listOf(se.gendut.klipp.engine.FrameHolds.revision, se.gendut.klipp.engine.Reversals.revision, se.gendut.klipp.engine.FrameSnap.revision, se.gendut.klipp.engine.HoldVideos.revision, se.gendut.klipp.engine.AudioStreams.revision, se.gendut.klipp.engine.mix.ContinuousPreview.revision) }.collect {
             playback.refresh(state.playhead.toDouble())
         }
     }
@@ -814,7 +816,7 @@ private fun KlippAppContent(
             }
         }
         // (another project is about to be opened: the analyses running for this one stop – see leaveProjectAnalyses)
-        controller.onProjectLeaving = { leaveProjectAnalyses() }
+        controller.onProjectLeaving = { leaveProjectAnalyses(); playback?.mixPreview?.leave() }
         controller.onExtraRestore = { o ->
             gs.load(o.optJSONObject("grades"))
             state.magSide = MagSide.fromJson(o.optJSONObject("magnetic"))

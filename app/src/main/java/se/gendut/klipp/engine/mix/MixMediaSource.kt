@@ -1,0 +1,231 @@
+package se.gendut.klipp.engine.mix
+
+import android.content.Context
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
+import androidx.media3.decoder.DecoderInputBuffer
+import androidx.media3.exoplayer.FormatHolder
+import androidx.media3.exoplayer.LoadingInfo
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
+import androidx.media3.exoplayer.source.BaseMediaSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaPeriod
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.SampleStream
+import androidx.media3.exoplayer.source.SinglePeriodTimeline
+import androidx.media3.exoplayer.source.TrackGroupArray
+import androidx.media3.common.TrackGroup
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.upstream.Allocator
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.amr.AmrExtractor
+import androidx.media3.extractor.ts.AdtsExtractor
+import androidx.media3.datasource.TransferListener
+import java.nio.ByteOrder
+
+/*
+ * F68 step 6: the preview's continuous mix as a Media3 source. The composition's one audio item is
+ * `klippmix://<token>/<version>`; the player's MediaSource factory ([MixSourceFactory]) makes this source for it and
+ * the default one for everything else. The source reads the [MixFeeder] of that order ([MixPreview]): float stereo PCM
+ * at the project's rate (quantised to 16 bits by the player at the same point as the export), timestamps from its
+ * frames, never waiting – while the feeder warms up a read gives nothing and the player buffers.
+ *
+ * Media3 merges each audio item with a silence of the item's length (the composition player); every position the
+ * period takes and gives is clamped exactly as that silence clamps it, and its length is the item's, or the merge fails.
+ */
+@OptIn(UnstableApi::class)
+internal class MixMediaSource(private val entry: MixPreview.Entry, private val durationUs: Long, private var item: MediaItem) : BaseMediaSource() {
+    private val rate = entry.plan.format.sampleRate
+    private val ch = entry.plan.format.channels
+    private val format = Format.Builder()
+        .setSampleMimeType(MimeTypes.AUDIO_RAW).setChannelCount(ch).setSampleRate(rate).setPcmEncoding(C.ENCODING_PCM_FLOAT).build()
+
+    override fun prepareSourceInternal(mediaTransferListener: TransferListener?) {
+        refreshSourceInfo(SinglePeriodTimeline(durationUs, true, false, false, null, getMediaItem()))
+    }
+
+    override fun maybeThrowSourceInfoRefreshError() {}
+    override fun createPeriod(id: MediaSource.MediaPeriodId, allocator: Allocator, startPositionUs: Long): MediaPeriod = Period()
+    override fun releasePeriod(mediaPeriod: MediaPeriod) { (mediaPeriod as Period).release() }
+    override fun getMediaItem(): MediaItem = synchronized(this) { item }
+    override fun canUpdateMediaItem(mediaItem: MediaItem) = true
+    override fun updateMediaItem(mediaItem: MediaItem) { synchronized(this) { item = mediaItem } }
+    override fun releaseSourceInternal() {}
+
+    private fun clamp(us: Long) = Util.constrainValue(us, 0, durationUs)
+    private fun frameOf(us: Long) = SampleClock.frameAt(us * (se.gendut.klipp.engine.TICKS_PER_SECOND / 1_000_000), rate).coerceAtMost(entry.plan.totalFrames)
+    private fun usOf(frame: Long) = frame * 1_000_000 / rate
+
+    private inner class Period : MediaPeriod {
+        private val streams = ArrayList<Stream>()
+        private val feeder = entry.attach()
+        private var released = false
+
+        override fun prepare(callback: MediaPeriod.Callback, positionUs: Long) { callback.onPrepared(this) }
+        override fun maybeThrowPrepareError() {}
+        override fun getTrackGroups() = TrackGroupArray(TrackGroup(format))
+
+        override fun selectTracks(
+            selections: Array<out ExoTrackSelection?>, mayRetainStreamFlags: BooleanArray, streams: Array<SampleStream?>,
+            streamResetFlags: BooleanArray, positionUs: Long,
+        ): Long {
+            val p = clamp(positionUs)
+            for (i in selections.indices) {
+                if (streams[i] != null && (selections[i] == null || !mayRetainStreamFlags[i])) { this.streams.remove(streams[i]); streams[i] = null }
+                if (streams[i] == null && selections[i] != null) {
+                    val s = Stream().also { it.seekTo(p) }
+                    this.streams += s; streams[i] = s; streamResetFlags[i] = true
+                }
+            }
+            return p
+        }
+
+        override fun discardBuffer(positionUs: Long, toKeyframe: Boolean) {}
+        override fun readDiscontinuity(): Long = C.TIME_UNSET
+        override fun seekToUs(positionUs: Long): Long { val p = clamp(positionUs); streams.forEach { it.seekTo(p) }; return p }
+        override fun getAdjustedSeekPositionUs(positionUs: Long, seekParameters: SeekParameters): Long = clamp(positionUs)
+
+        /** As far as the feeder has rendered past the read point (the end: everything). */
+        override fun getBufferedPositionUs(): Long {
+            val s = streams.firstOrNull() ?: return C.TIME_END_OF_SOURCE
+            val end = s.frame + feeder.buffered
+            return if (end >= entry.plan.totalFrames) C.TIME_END_OF_SOURCE else usOf(end)
+        }
+        override fun getNextLoadPositionUs(): Long = bufferedPositionUs
+        override fun continueLoading(loadingInfo: LoadingInfo) = false
+        /** Honestly loading while the feeder warms up or fills its ring (Media3's stuck-buffering check reads this). */
+        override fun isLoading(): Boolean = bufferedPositionUs != C.TIME_END_OF_SOURCE
+        override fun reevaluateBuffer(positionUs: Long) {}
+
+        fun release() { if (!released) { released = true; entry.detach(feeder) } }
+
+        private inner class Stream : SampleStream {
+            var frame = 0L
+            private var sentFormat = false
+            private val buf = FloatArray(1024 * ch)
+            /** Frames read from the feeder and not yet given (a peek keeps them). */
+            private var held = 0
+
+            fun seekTo(us: Long) { frame = frameOf(us); held = 0; feeder.seek(frame) }
+
+            override fun isReady(): Boolean = held > 0 || feeder.buffered > 0 || frame >= entry.plan.totalFrames || feeder.failed != null
+            override fun maybeThrowError() { feeder.failed?.let { throw java.io.IOException("the continuous mix failed", it) } }
+
+            override fun readData(formatHolder: FormatHolder, buffer: DecoderInputBuffer, readFlags: Int): Int {
+                if (!sentFormat || readFlags and SampleStream.FLAG_REQUIRE_FORMAT != 0) {
+                    formatHolder.format = format; sentFormat = true
+                    return C.RESULT_FORMAT_READ
+                }
+                if (frame >= entry.plan.totalFrames) { buffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM); return C.RESULT_BUFFER_READ }
+                if (held == 0) {
+                    val n = feeder.read(frame, 1024, buf)
+                    if (n <= 0) return C.RESULT_NOTHING_READ
+                    held = n
+                }
+                buffer.timeUs = usOf(frame)
+                buffer.addFlag(C.BUFFER_FLAG_KEY_FRAME)
+                if (readFlags and SampleStream.FLAG_OMIT_SAMPLE_DATA == 0) {
+                    buffer.ensureSpaceForWrite(held * ch * 4)
+                    val b = buffer.data!!.order(ByteOrder.nativeOrder())
+                    for (i in 0 until held * ch) b.putFloat(buf[i])
+                }
+                if (readFlags and SampleStream.FLAG_PEEK == 0) { frame += held; held = 0 }
+                return C.RESULT_BUFFER_READ
+            }
+
+            override fun skipData(positionUs: Long): Int { val before = frame; seekTo(clamp(positionUs)); return ((frame - before) / 1024).toInt().coerceAtLeast(0) }
+        }
+    }
+}
+
+/**
+ * The preview player's MediaSource factory: the continuous mix for a `klippmix://` item, Media3's own default (as the
+ * composition player makes it) for everything else.
+ */
+@OptIn(UnstableApi::class)
+internal class MixSourceFactory(context: Context) : MediaSource.Factory {
+    private val default = DefaultMediaSourceFactory(
+        context,
+        DefaultExtractorsFactory()
+            .setAdtsExtractorFlags(AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
+            .setAmrExtractorFlags(AmrExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING),
+    ).setEnableClippingInMediaPeriod(true)
+
+    override fun setDrmSessionManagerProvider(p: DrmSessionManagerProvider): MediaSource.Factory = apply { default.setDrmSessionManagerProvider(p) }
+    override fun setLoadErrorHandlingPolicy(p: LoadErrorHandlingPolicy): MediaSource.Factory = apply { default.setLoadErrorHandlingPolicy(p) }
+    override fun getSupportedTypes(): IntArray = default.supportedTypes
+
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+        val uri = mediaItem.localConfiguration?.uri
+        if (uri?.scheme == MixPreview.SCHEME) {
+            val entry = MixPreview.entryOf(uri) ?: throw IllegalStateException("no continuous mix for $uri")
+            return MixMediaSource(entry, entry.durationUs, mediaItem)
+        }
+        return default.createMediaSource(mediaItem)
+    }
+}
+
+/**
+ * The preview's continuous mixes: per order – a project's load (token: its id and load) and plan version – the plan,
+ * its live controls and the feeder the player's period reads. A feeder lives while a period of its order is attached;
+ * when the order is replaced (a saved edit, another project) or the project left, its feeder is closed and a read hears
+ * nothing more. Everything runs from the player's thread, except [prepared]/[leave], which may come from the main thread.
+ */
+internal object MixPreview {
+    const val SCHEME = "klippmix"
+
+    class Entry(val token: String, val version: Long, val plan: MixPlan, val bus: LiveBus?) {
+        private var feeder: MixFeeder? = null
+        private var attached = 0
+        private var closed = false
+        val durationUs: Long get() = plan.totalFrames * 1_000_000 / plan.format.sampleRate
+        val uri: Uri get() = Uri.parse("$SCHEME://${Uri.encode(token)}/$version")
+
+        @Synchronized fun attach(): MixFeeder {
+            check(!closed) { "the continuous mix $token/$version was replaced" }
+            attached++
+            return feeder ?: MixFeeder(plan, bus).also { feeder = it }
+        }
+
+        @Synchronized fun detach(f: MixFeeder) {
+            if (--attached <= 0) { feeder?.close(); feeder = null; attached = 0 }
+        }
+
+        /** Warming up now (the stall watch waits for it instead of seeking on). */
+        val warming: Boolean @Synchronized get() = feeder?.warming == true
+
+        @Synchronized fun close() { closed = true; feeder?.close(); feeder = null }
+    }
+
+    private val entries = java.util.concurrent.ConcurrentHashMap<String, Entry>()
+
+    /** A ready order for [token]: replaces the older one of that token (its feeder closed). */
+    fun prepared(token: String, version: Long, plan: MixPlan, bus: LiveBus?): Entry {
+        val e = Entry(token, version, plan, bus)
+        entries.put(token, e)?.close()
+        return e
+    }
+
+    fun entryOf(uri: Uri): Entry? {
+        val token = Uri.decode(uri.host ?: return null)
+        val version = uri.lastPathSegment?.toLongOrNull() ?: return null
+        return entries[token]?.takeIf { it.version == version }
+    }
+
+    /** The project's load [token] is left (another project, closed, released): its mix stops at once. */
+    fun leave(token: String) { entries.remove(token)?.close() }
+
+    /** Every mix stops (the player released). */
+    fun leaveAll() { entries.keys.toList().forEach(::leave) }
+
+    /** Any mix warming up now. */
+    val anyWarming: Boolean get() = entries.values.any { it.warming }
+}

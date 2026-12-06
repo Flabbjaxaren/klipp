@@ -777,7 +777,7 @@ object CompositionBuilder {
         val anySolo = audio.any { it.solo }
         // (F68, test builds: the export's sound mixed by the continuous core – one WAV of the timeline's length instead of
         // the pieces; none when the project has no sound to play, as below)
-        if (continuous != null && output != null && audio.isNotEmpty()) continuous.uri?.let { seqs += mixedSequence(it, continuous.frames, continuous.rate) }
+        if (continuous != null && audio.isNotEmpty()) continuous.uri?.let { seqs += mixedSequence(it, continuous.frames, continuous.rate) }
         else for ((ti, t) in audio.withIndex()) {
             if (!trackPlays(t, anySolo, master)) continue
             val ap = AudioPlanner.plan(t, md)
@@ -1307,6 +1307,8 @@ class ProgramPlayback(private val context: Context) {
             .setAudioSink(MeterSink(androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context).setAudioTrackProvider(ProgramTracks).build()))
             // the program view: 10-bit surface (RGBA_1010102) when the setting is on; the chain computes in floating point (VideoPipeline)
             .setGlObjectsProvider(TenBitGlObjectsProvider(VideoPipeline.displayTenBit))
+            // (F68, test builds: the continuous mix's `klippmix://` item gets its own source; everything else Media3's own)
+            .apply { if (se.gendut.klipp.BuildConfig.TEST_HOOKS) setMediaSourceFactory(se.gendut.klipp.engine.mix.MixSourceFactory(context)) }
             .build().also { it.addListener(listener); it.volume = if (recordingMute) 0f else liveGain; it.setVideoFrameMetadataListener(frameMetadata) }
     }
 
@@ -1351,7 +1353,9 @@ class ProgramPlayback(private val context: Context) {
         renderChunks = chunks
         edges = CutSeek.edgesOf(s, chunks)
         cuts = plans.cuts
-        val key = "#render" + plans.usedFiles + keyOf(s, uriOf) + "#hdr" + hdrMode + "#cache" + cacheUsage + "#preview" + VideoPipeline.previewShort + "/" + VideoPipeline.renderFull + "#dc" + DecodeCalibration.stamp + "#snap" + FrameSnap.revision + "#holds" + FrameHolds.revision + "#hv" + HoldVideos.revision + "#rev" + Reversals.revision + "#ar" + AudioRenders.revision + "#as" + AudioStreams.revision +
+        // (F68, test builds: the preview's continuous mix when its order is ready, the old path – and why – until then)
+        val mix = mixPreview.update(s, uriOf, mixToken(), master)
+        val key = "#mix" + (mix?.uri ?: mixPreview.state) + "#render" + plans.usedFiles + keyOf(s, uriOf) + "#hdr" + hdrMode + "#cache" + cacheUsage + "#preview" + VideoPipeline.previewShort + "/" + VideoPipeline.renderFull + "#dc" + DecodeCalibration.stamp + "#snap" + FrameSnap.revision + "#holds" + FrameHolds.revision + "#hv" + HoldVideos.revision + "#rev" + Reversals.revision + "#ar" + AudioRenders.revision + "#as" + AudioStreams.revision +
             // the film's reference and the preview's downscale follow the sources' sizes: a size that came late rebuilds
             "#sizes" + SourceSizes.revision + (if (CompositionBuilder.testUnscaledFilm) "#unscaled" else "")
         // the grades' values go directly to the shader passes; only which nodes exist requires a rebuild. (The LUT generation
@@ -1380,7 +1384,7 @@ class ProgramPlayback(private val context: Context) {
         se.gendut.klipp.CrashReport.note("playback building: ${s.sequence?.video?.sumOf { it.clips.size } ?: 0} video clips, hdr=$hdrMode, proxy=${Proxies.enabled}, speed=${s.sequence?.video?.flatMap { it.clips }?.map { it.speed }?.filter { kotlin.math.abs(it - 1.0) > 0.001 }?.distinct()}")
         val built = runCatching { CompositionBuilder.buildFull(s, uriOf, playerLook, master, overlays = false, forceSingle = true, grades = grades, fx = fx, meters = true, hdrMode = hdrMode, videoUriOf = videoUri, liveGrades = true, nodeCache = true, previewShort = VideoPipeline.previewShort,
             outShort = s.sequence?.let { VideoPipeline.playerShortFor(it.width, it.height) } ?: VideoPipeline.previewShort,
-            planTransform = plans::transform, transitions = false, pick = pick, liveLevel = liveLevel, planned = plans.planned) }.getOrElse {
+            planTransform = plans::transform, transitions = false, pick = pick, liveLevel = liveLevel, planned = plans.planned, continuous = mix) }.getOrElse {
             keepOld()
             // never an empty error: without text it looked like everything went fine (and then "nothing to play")
             buildProblem = "${it.javaClass.simpleName}: ${it.message ?: Str.t(R.string.playback_no_message)}${where(it)}"
@@ -1670,7 +1674,14 @@ class ProgramPlayback(private val context: Context) {
         // the player (and its audio thread) first – then the chains it used
         player.release()
         fx.free(fx.takeAll())
+        mixPreview.release()
     }
+
+    /** F68 (test builds): the preview's continuous mix, planned off the main thread; [state] says what plays and why. */
+    val mixPreview = se.gendut.klipp.engine.mix.ContinuousPreview(context)
+
+    /** The project load the preview plays ("<id>#<load>"), for the continuous mix's isolation (set by the app). */
+    var mixToken: () -> String? = { null }
 }
 
 /** The source monitor: an ordinary ExoPlayer for one clip at a time. */

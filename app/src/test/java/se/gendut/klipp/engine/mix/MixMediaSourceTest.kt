@@ -1,0 +1,153 @@
+package se.gendut.klipp.engine.mix
+
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.decoder.DecoderInputBuffer
+import androidx.media3.exoplayer.FormatHolder
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.source.MediaPeriod
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.SampleStream
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.trackselection.FixedTrackSelection
+import androidx.media3.exoplayer.upstream.DefaultAllocator
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.nio.ByteOrder
+
+/**
+ * F68 step 6: the preview's Media3 source over the feeder – the period's contract with the composition player (its
+ * positions clamped as the merged silence clamps them, its length the item's), and the samples: the format first, then
+ * float PCM stamped by its frames, the same audio as a render from the start; a peek doesn't move on; the end.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class MixMediaSourceTest {
+    private val fmt = TrackFormat(1000, 2)
+
+    private class Clicks(val at: Set<Int>) : PcmSource {
+        override fun read(at: Long, frames: Int, dest: FloatArray) {
+            for (k in 0 until frames) { val v = if ((at + k).toInt() in this.at) 1f else 0.01f; dest[k * 2] = v; dest[k * 2 + 1] = -v }
+        }
+    }
+
+    private fun plan() = MixPlan(fmt, 3000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 500, 2500, { Clicks(setOf(100, 1200)) })), null, { 0.5f })))
+
+    private fun reference(p: MixPlan): FloatArray {
+        val out = FloatArray(p.totalFrames.toInt() * 2)
+        MixSession.open(p).use { s -> val b = FloatArray(2 * 1024); var f = 0L; while (f < p.totalFrames) { val n = minOf(1024L, p.totalFrames - f).toInt(); s.render(f, n, b); System.arraycopy(b, 0, out, f.toInt() * 2, n * 2); f += n } }
+        return out
+    }
+
+    private fun period(entry: MixPreview.Entry): Pair<MediaPeriod, SampleStream> {
+        val src = MixMediaSource(entry, entry.durationUs, MediaItem.Builder().setUri(entry.uri).build())
+        val p = src.createPeriod(MediaSource.MediaPeriodId(Any()), DefaultAllocator(true, 1024), 0)
+        p.prepare(object : MediaPeriod.Callback {
+            override fun onPrepared(mediaPeriod: MediaPeriod) {}
+            override fun onContinueLoadingRequested(source: MediaPeriod) {}
+        }, 0)
+        val streams = arrayOfNulls<SampleStream>(1)
+        val sel: Array<ExoTrackSelection?> = arrayOf(FixedTrackSelection(p.trackGroups[0], 0))
+        val start = p.selectTracks(sel, booleanArrayOf(false), streams, booleanArrayOf(false), 0)
+        assertEquals(0L, start)
+        return p to streams[0]!!
+    }
+
+    /** Reads from the stream as the renderer does (polling), until [frames] frames or the end. */
+    private fun play(s: SampleStream, frames: Int): Pair<FloatArray, List<Long>> {
+        val out = ArrayList<Float>(); val times = ArrayList<Long>()
+        val holder = FormatHolder()
+        val buf = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
+        val end = System.currentTimeMillis() + 10_000
+        while (out.size < frames * 2) {
+            buf.clear()
+            when (s.readData(holder, buf, 0)) {
+                C.RESULT_FORMAT_READ -> continue
+                C.RESULT_NOTHING_READ -> { check(System.currentTimeMillis() < end) { "nothing came" }; Thread.sleep(1); continue }
+                C.RESULT_BUFFER_READ -> {
+                    if (buf.isEndOfStream) break
+                    times += buf.timeUs
+                    val d = buf.data!!; d.flip(); val fb = d.order(ByteOrder.nativeOrder()).asFloatBuffer()
+                    while (fb.hasRemaining()) out += fb.get()
+                }
+            }
+        }
+        return out.toFloatArray() to times
+    }
+
+    @Test fun itPlaysTheMixStampedByItsFrames() {
+        val p = plan()
+        val ref = reference(p)
+        val e = MixPreview.prepared("p#1", 1, p, null)
+        try {
+            val (period, s) = period(e)
+            val holder = FormatHolder()
+            assertEquals(C.RESULT_FORMAT_READ, s.readData(holder, DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL), 0))
+            assertEquals(C.ENCODING_PCM_FLOAT, holder.format!!.pcmEncoding); assertEquals(1000, holder.format!!.sampleRate); assertEquals(2, holder.format!!.channelCount)
+            val (got, times) = play(s, 3000)
+            assertEquals(ref.size, got.size)
+            for (i in ref.indices) assertEquals("sample $i", ref[i], got[i], 0f)
+            assertEquals("stamped by frames", 0L, times.first())
+            assertTrue(times.zipWithNext().all { (a, b) -> b > a })
+            // (the end: end of stream, everything buffered)
+            val eos = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
+            assertEquals(C.RESULT_BUFFER_READ, s.readData(holder, eos, 0)); assertTrue(eos.isEndOfStream)
+            assertEquals(C.TIME_END_OF_SOURCE, period.bufferedPositionUs)
+            assertTrue(!period.isLoading)
+        } finally { MixPreview.leave("p#1") }
+    }
+
+    /** Positions are clamped as the merged silence clamps them (0…its length), and a seek plays from there. */
+    @Test fun aSeekIsClampedAsTheSilencesAndPlaysFromThere() {
+        val p = plan()
+        val ref = reference(p)
+        val e = MixPreview.prepared("p#2", 1, p, null)
+        try {
+            val (period, s) = period(e)
+            assertEquals(3_000_000L, e.durationUs)
+            assertEquals(0L, period.seekToUs(-5))
+            assertEquals(3_000_000L, period.seekToUs(9_000_000))
+            assertEquals(3_000_000L, period.getAdjustedSeekPositionUs(9_000_000, SeekParameters.EXACT))
+            assertEquals(1_700_000L, period.seekToUs(1_700_000))
+            s.readData(FormatHolder(), DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL), 0)  // (the format)
+            val (got, times) = play(s, 500)
+            assertEquals(1_700_000L, times.first())
+            for (i in 0 until 1000) assertEquals("sample $i", ref[1700 * 2 + i], got[i], 0f)
+        } finally { MixPreview.leave("p#2") }
+    }
+
+    /** A peek gives the samples without moving on (the next read gives them again). */
+    @Test fun aPeekDoesntMoveOn() {
+        val e = MixPreview.prepared("p#3", 1, plan(), null)
+        try {
+            val (_, s) = period(e)
+            val h = FormatHolder()
+            s.readData(h, DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL), 0)
+            val a = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
+            val end = System.currentTimeMillis() + 5000
+            while (s.readData(h, a, SampleStream.FLAG_PEEK) == C.RESULT_NOTHING_READ) { check(System.currentTimeMillis() < end); Thread.sleep(1); a.clear() }
+            val b = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
+            assertEquals(C.RESULT_BUFFER_READ, s.readData(h, b, 0))
+            assertEquals(a.timeUs, b.timeUs)
+        } finally { MixPreview.leave("p#3") }
+    }
+
+    /** The period released, or the project left: its feeder is closed and a read hears nothing. */
+    @Test fun leavingTheProjectStopsTheMix() {
+        val e = MixPreview.prepared("p#4", 1, plan(), null)
+        val (period, s) = period(e)
+        MixPreview.leave("p#4")
+        val buf = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
+        s.readData(FormatHolder(), buf, 0)
+        buf.clear()
+        val r = s.readData(FormatHolder(), buf, 0)
+        assertTrue("after leaving: nothing ($r)", r == C.RESULT_NOTHING_READ || (r == C.RESULT_BUFFER_READ && buf.isEndOfStream))
+        assertTrue(MixPreview.entryOf(e.uri) == null)
+        try { e.attach(); org.junit.Assert.fail("attached to a left mix") } catch (x: IllegalStateException) {}
+        (MixMediaSource(e, e.durationUs, MediaItem.EMPTY)).releasePeriod(period)
+    }
+}

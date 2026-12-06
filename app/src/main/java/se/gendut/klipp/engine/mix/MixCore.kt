@@ -658,6 +658,9 @@ internal class MixSession private constructor(
 object ContinuousAudio {
     @Volatile var export = false
         set(v) { require(!v || se.gendut.klipp.BuildConfig.TEST_HOOKS) { "the continuous mix is for test builds only" }; field = v }
+    /** The preview's continuous mix (step 6) – test builds only; the preview player is rebuilt when it changes. */
+    @Volatile var preview = false
+        set(v) { require(!v || se.gendut.klipp.BuildConfig.TEST_HOOKS) { "the continuous mix is for test builds only" }; field = v }
 }
 
 /** A [ClipVoiceFactory] from its parts: a source opened per voice, the clip's gain, and its chain (null: none). */

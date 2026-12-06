@@ -546,14 +546,19 @@ object McpBridge {
         // (each test tool behind its own TEST_HOOKS: listOfNotNull's arguments are separate – an if covers only the first)
         if (!BuildConfig.TEST_HOOKS) null else Tool("continuous_audio", "Test build only (TEST_HOOKS): F68's continuous mix for the export – op=on: the next exports' " +
             "sound is mixed by the continuous core (one voice per clip, one effect chain per track); op=off: the old path (the default); op=status.",
-            JSONObject().put("op", prop("string", "on | off | status")), listOf("op")) { a ->
+            JSONObject().put("op", prop("string", "on | off | preview_on | preview_off | status")), listOf("op")) { a ->
+            val c = se.gendut.klipp.engine.mix.ContinuousAudio
             when (a.getString("op")) {
-                "on" -> se.gendut.klipp.engine.mix.ContinuousAudio.export = true
-                "off" -> se.gendut.klipp.engine.mix.ContinuousAudio.export = false
+                "on" -> c.export = true
+                "off" -> c.export = false
+                // (the preview: its player is rebuilt with the continuous mix once its order is ready)
+                "preview_on" -> { c.preview = true; onMain { se.gendut.klipp.engine.mix.ContinuousPreview.revision++ } }
+                "preview_off" -> { c.preview = false; onMain { se.gendut.klipp.engine.mix.ContinuousPreview.revision++ } }
                 "status" -> Unit
-                else -> error("op is on, off or status")
+                else -> error("op is on, off, preview_on, preview_off or status")
             }
-            texts(if (se.gendut.klipp.engine.mix.ContinuousAudio.export) "on" else "off")
+            texts(JSONObject().put("export", c.export).put("preview", c.preview).put("previewState", se.gendut.klipp.engine.mix.ContinuousPreview.lastState)
+                .put("warming", se.gendut.klipp.engine.mix.MixPreview.anyWarming).toString())
         },
         if (!BuildConfig.TEST_HOOKS) null else Tool("frame_probe", "Test build only (TEST_HOOKS): the player's output frame before the screen's scaling. op=arm keeps every frame " +
             "drawn from now on (the last one); op=save writes the last one to diag/probe_<tag>.raw and returns its size, time and format, " +
