@@ -87,8 +87,8 @@ class ContinuousMixTest {
     private fun impulse(len: Int, at: Int, a: Float = 1f) = FloatArray(len).also { it[at] = a }
     private fun const(len: Int, v: Float) = FloatArray(len) { v }
 
-    private fun voice(id: Long, start: Long, data: FloatArray, ch: Int = 1, gain: (Long) -> Float = { 1f }, dsp: (() -> Dsp)? = null, log: Log? = null, random: Boolean = true) =
-        PlannedVoice(id, start, start + data.size / ch, { ArraySource(data, ch, random, log).also { log?.let { l -> l.opened++ } } }, gain, dsp, sourceRandomAccess = random)
+    private fun voice(id: Long, start: Long, data: FloatArray, ch: Int = 1, gain: (Long) -> Float = { 1f }, dsp: (() -> Dsp)? = null, log: Log? = null, random: Boolean = true, stateful: Boolean = true) =
+        PlannedVoice(id, start, start + data.size / ch, { ArraySource(data, ch, random, log).also { log?.let { l -> l.opened++ } } }, gain, dsp, sourceRandomAccess = random, dspStateful = stateful)
 
     private fun render(plan: MixPlan, block: (Int) -> Int = { 1024 }, at: Long = 0, queue: LiveQueue? = null, project: String = "P", between: (Long) -> Unit = {}): FloatArray {
         val ch = plan.format.channels
@@ -247,6 +247,37 @@ class ContinuousMixTest {
         val tail = render(plan, at = 1500)
         assertArrayEquals(whole.copyOfRange(1500, 2000), tail, 0f)
         assertTrue("read before the seek: ${log.reads}", log.reads.all { it >= 500 })
+    }
+
+    /**
+     * A clip whose chain holds no state, from a source readable anywhere, is started right at a seek's target – the plan
+     * and the voice agree on that – and sounds as in a render from the start.
+     */
+    @Test fun aSeekIntoAClipWithAStatelessChainStartsThere() {
+        val log = Log()
+        fun plan() = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(
+            voice(1, 0, FloatArray(400) { (it - 200) / 100f }, dsp = { Tanh() }, log = log, stateful = false),
+        ), null, { 1f })))
+        val whole = render(plan())
+        log.reads.clear()
+        val tail = render(plan(), at = 250, block = { 33 })
+        assertArrayEquals(whole.copyOfRange(250, 400), tail, 0f)
+        assertTrue("read before the seek: ${log.reads}", log.reads.all { it >= 250 })
+    }
+
+    /** A plan that calls a chain stateless is checked against the chain it gets: one with state is refused, never jumped into. */
+    @Test fun aPlansClaimOfNoStateIsCheckedAgainstTheChain() {
+        // the track's chain
+        val track = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(voice(1, 0, impulse(400, 0))), { Echo(1, 30, 0.5f) }, { 1f }, dspStateful = false)))
+        try { MixSession.open(track, at = 200).close(); fail("jumped into a track chain with state") } catch (e: IllegalStateException) {}
+        // a clip's chain
+        val clip = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(voice(1, 0, impulse(400, 0), dsp = { Echo(1, 30, 0.5f) }, stateful = false)), null, { 1f })))
+        try { MixSession.open(clip, at = 200).use { it.render(200, 10, FloatArray(10)) }; fail("jumped into a clip chain with state") } catch (e: IllegalStateException) {}
+        // a "stateless" chain with a latency is a delay: state
+        val lag = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(voice(1, 0, impulse(400, 0))), { Lag(1, 5) }, { 1f }, dspStateful = false)))
+        try { MixSession.open(lag, at = 200).close(); fail("jumped into a delay") } catch (e: IllegalStateException) {}
+        // (from the start, the same plans are fine)
+        render(track); render(clip); render(lag)
     }
 
     /** A chain's look-ahead is made up for: with pure delays on the clip and the track, the output is what it is without them. */

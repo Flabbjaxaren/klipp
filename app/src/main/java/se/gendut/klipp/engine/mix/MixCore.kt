@@ -57,6 +57,15 @@ internal interface Dsp : AutoCloseable {
 }
 
 /**
+ * Whether audio can be started in the middle – at a seek's target – and be the same as when rendered from the start:
+ * a source readable from anywhere and a chain (if any) that holds no state. A stateless chain has no latency (a delay is
+ * state). One rule for the plan's claim ([PlannedVoice.needsHistory], [TrackPlan.needsHistory]) and for the voice and the
+ * track that are actually opened, which check it against what they got.
+ */
+internal fun startsAnywhere(sourceRandomAccess: Boolean, dsp: Dsp?): Boolean =
+    sourceRandomAccess && (dsp == null || (!dsp.stateful && dsp.latency == 0))
+
+/**
  * A logical clip's own audio, at the timeline rate and format, from the clip's first audible frame (its handles
  * included): frame 0 is the voice's [ClipVoiceFactory.startFrame]. Reads are sequential (each from where the last one
  * ended) unless [randomAccess].
@@ -166,7 +175,8 @@ internal class ClipVoice(
         require(v >= 0 && v + frames <= length) { "outside the voice" }
         val expected = nextOut
         if (expected == null) {
-            require(v == 0L || (dsp == null && source.randomAccess)) { "a voice with history starts at its start" }
+            // (the plan said this voice starts anywhere: checked against the source and the chain it really got)
+            if (v != 0L) check(startsAnywhere(source.randomAccess, dsp)) { "voice $clipId needs its history: planned as starting anywhere, but its source or chain can't" }
             if (latency > 0) feed(v, latency, null)
         } else require(v == expected) { "voices are rendered in order" }
         feed(v + latency, frames, dest)
@@ -211,7 +221,7 @@ internal class TrackPlan(
     val dsp: (() -> Dsp)?,
     /** Track volume / automation × master at a timeline frame (applied after the track's effects). */
     val postGain: (Long) -> Float,
-    /** Whether the chain made by [dsp] holds state (false only for a chain known to be stateless, latency 0). */
+    /** Whether the chain made by [dsp] holds state (false only for a chain known to be stateless, latency 0 – checked when opened). */
     val dspStateful: Boolean = true,
 ) {
     init {
@@ -268,6 +278,8 @@ internal class TrackSession(
         try {
             val l = d?.latency ?: 0
             require(l >= 0) { "latency" }
+            // (the plan said this track holds no state: checked against the chain it really got)
+            if (start > 0 && d != null) check(startsAnywhere(true, d)) { "track ${plan.key}'s chain holds state: planned as stateless" }
             d?.let { live.register(plan.key, it) }
             dsp = d
             latency = l
@@ -474,10 +486,11 @@ internal class PlannedVoice(
     private val dsp: (() -> Dsp)? = null,
     /** The source can be read from anywhere (decoded already, or seekable to the sample). */
     private val sourceRandomAccess: Boolean = false,
-    /** Whether the chain made by [dsp] holds state. */
+    /** Whether the chain made by [dsp] holds state (false: stateless, latency 0 – checked when the voice starts midway). */
     private val dspStateful: Boolean = true,
 ) : ClipVoiceFactory {
-    override val needsHistory: Boolean get() = (dsp != null && dspStateful) || !sourceRandomAccess
+    // ([startsAnywhere] on what the plan says; the voice checks it on what it gets)
+    override val needsHistory: Boolean get() = !(sourceRandomAccess && (dsp == null || !dspStateful))
 
     override fun open(format: TrackFormat, live: LiveState, maxBlockFrames: Int): ClipVoice {
         val s = source()
