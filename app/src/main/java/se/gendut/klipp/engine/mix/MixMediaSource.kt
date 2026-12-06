@@ -234,6 +234,9 @@ internal object MixPreview {
     @Volatile internal var parkMs = 5000L
     private val parker = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { Thread(it, "klipp-mix-park").apply { isDaemon = true } }
 
+    /** Threads a seek's warm-up runs its tracks on (7a: tracks are independent until they are summed). */
+    @Volatile internal var warmThreads = maxOf(1, Runtime.getRuntime().availableProcessors() - 2)
+
     /** (tests) the core's block for the feeders made from now on (a test at 1 kHz takes small blocks to hear changes soon). */
     @Volatile internal var blockFrames = 1024
 
@@ -267,7 +270,7 @@ internal object MixPreview {
             holders.remove(by); holders += by; ownership++
             return feeder ?: MixFeeder(
                 plan, bus, aheadFrames = plan.format.sampleRate / AHEAD_PER_SECOND, block = blockFrames, current = ::currentPlan,
-                trailFrames = plan.format.sampleRate * TRAIL_SECONDS, onFailed = ::failedFeeder,
+                trailFrames = plan.format.sampleRate * TRAIL_SECONDS, onFailed = ::failedFeeder, warmThreads = warmThreads,
             ).also { feeder = it }
         }
 

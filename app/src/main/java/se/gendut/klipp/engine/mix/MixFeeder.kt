@@ -40,6 +40,8 @@ internal class MixFeeder(
     private val trailFrames: Int = 0,
     /** Told once when the feeder fails (its thread, after [failed] is set; not when closed meanwhile). */
     private val onFailed: (MixFeeder, Throwable) -> Unit = { _, _ -> },
+    /** Threads a seek's warm-up may run its tracks on (7a, [MixSession.open]'s `threads`). */
+    private val warmThreads: Int = 1,
 ) : AutoCloseable {
     private val ch = plan.format.channels
     private val lock = Object()
@@ -261,7 +263,7 @@ internal class MixFeeder(
             val p = current()
             try {
                 sessionsOpened++
-                return MixSession.open(p, t, live, checkCancelled = cancel, maxBlockFrames = block, warmed = { warmFrame = it })
+                return MixSession.open(p, t, live, checkCancelled = cancel, maxBlockFrames = block, warmed = { warmFrame = it }, threads = warmThreads)
             } catch (e: StalePlan) {
                 staleReopened++
                 // (the order not moved on yet – it is in the middle of the swap, or replaced and closing: wait for either)

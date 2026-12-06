@@ -109,11 +109,14 @@ internal class LiveState {
      */
     private val bases = HashMap<ChainKey, HashMap<Pair<Int, String>, Float>>()
 
+    // (synchronized: a seek's warm-up runs its tracks on threads of their own – 7a – and their voices and chains open,
+    // read their levels and close on those threads; the changes themselves are applied between blocks, never then)
+
     /** The live level factor of clip [clipId] (1 when nothing is dragged). */
-    fun level(clipId: Long): Float = levels[clipId] ?: 1f
+    @Synchronized fun level(clipId: Long): Float = levels[clipId] ?: 1f
 
     /** A chain opened under [key]: it gets the overrides there are for it first (a failure leaves it unregistered). */
-    internal fun register(key: ChainKey, dsp: Dsp) {
+    @Synchronized internal fun register(key: ChainKey, dsp: Dsp) {
         try {
             bases[key]?.forEach { (t, v) -> dsp.setParam(t.first, t.second, v) }
             overrides[key]?.forEach { (t, v) -> set(dsp, t, v) }
@@ -124,7 +127,7 @@ internal class LiveState {
         chains.getOrPut(key) { ArrayList(1) } += dsp
     }
 
-    internal fun unregister(key: ChainKey, dsp: Dsp) {
+    @Synchronized internal fun unregister(key: ChainKey, dsp: Dsp) {
         chains[key]?.let { it.remove(dsp); if (it.isEmpty()) chains.remove(key) }
         originals.remove(dsp)
     }
@@ -134,7 +137,7 @@ internal class LiveState {
         originals.getOrPut(dsp) { HashMap() }.putIfAbsent(t, before)
     }
 
-    internal fun apply(change: LiveChange) {
+    @Synchronized internal fun apply(change: LiveChange) {
         when (change) {
             is LiveChange.Level -> if (change.factor == null) levels.remove(change.clipId) else levels[change.clipId] = change.factor
             is LiveChange.Param -> {
@@ -443,7 +446,7 @@ internal class TrackSession(
     private val checkCancelled: () -> Unit,
     private val maxBlockFrames: Int,
     /** The first frame rendered: 0, or later only for a track with no history ([TrackPlan.needsHistory] false). */
-    start: Long = 0,
+    internal val start: Long = 0,
 ) : AutoCloseable {
     init {
         // (everything that can be checked before the chain exists is: a failure after it is made must close it)
@@ -596,6 +599,61 @@ internal class MixPlan(
  * (its earlier echoes, say, sound with the dragged value), so a seek during or after a drag may differ from what that
  * earlier session played. A committed edit is part of the plan and is replayed exactly.
  */
+/**
+ * Brings [tracks] from their start to [at], what they render thrown away (a seek's warm-up). On up to [threads] threads
+ * (7a): each track on one, its own buffer – they share nothing but the session's live state, which is synchronized, and
+ * take no live change meanwhile. The first failure (or cancellation) stops the others at their next block and is thrown
+ * once they have stopped; the caller closes the tracks.
+ */
+private fun warmUp(
+    tracks: List<TrackSession>, at: Long, block: Int, channels: Int, threads: Int,
+    checkCancelled: () -> Unit, warmed: (Long) -> Unit,
+) {
+    if (tracks.isEmpty()) return
+    val total = tracks.sumOf { at - it.start }.coerceAtLeast(1)
+    val done = java.util.concurrent.atomic.AtomicLong()
+    fun report(n: Int) { warmed(at * done.addAndGet(n.toLong()) / total) }
+    fun run(t: TrackSession, stop: () -> Unit) {
+        val discard = MixBuffers.of(block, channels)
+        var f = t.start
+        while (f < at) {
+            stop()
+            val n = minOf(block.toLong(), at - f).toInt()
+            t.render(f, n, discard)
+            f += n
+            report(n)
+        }
+    }
+    if (threads <= 1 || tracks.size == 1) { for (t in tracks) run(t) {}; return }
+    val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+    val stop = { if (failure.get() != null) throw java.util.concurrent.CancellationException("another track failed") }
+    // (the caller's thread takes the first track; the pool the others, as many at once as there are threads)
+    val pool = MixWarm.pool(threads)
+    val futures = tracks.drop(1).map { t -> pool.submit { try { run(t, stop) } catch (e: Throwable) { failure.compareAndSet(null, e) } } }
+    try { run(tracks[0], stop) } catch (e: Throwable) { failure.compareAndSet(null, e) }
+    for (fu in futures) {
+        while (true) {
+            try { fu.get(); break } catch (e: InterruptedException) { failure.compareAndSet(null, e) } catch (e: java.util.concurrent.ExecutionException) { failure.compareAndSet(null, e.cause ?: e); break }
+        }
+    }
+    // (checked once more: a cancellation while the others finished)
+    failure.get()?.let { throw it }
+    checkCancelled()
+}
+
+/** The warm-up's threads (7a): daemons, shared by every session, as many as the most a warm-up asked for. */
+internal object MixWarm {
+    private var executor: java.util.concurrent.ThreadPoolExecutor? = null
+    @Synchronized fun pool(threads: Int): java.util.concurrent.ExecutorService {
+        val e = executor
+        if (e != null && e.maximumPoolSize >= threads - 1) return e
+        val n = maxOf(1, threads - 1)
+        return java.util.concurrent.ThreadPoolExecutor(n, n, 30, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue()) { r ->
+            Thread(r, "klipp-mix-warm").apply { isDaemon = true }
+        }.also { it.allowCoreThreadTimeOut(true); executor = it }   // (the smaller one isn't shut: a warm-up may be handing it work; its threads end idle)
+    }
+}
+
 internal class MixSession private constructor(
     private val plan: MixPlan,
     private val bus: LiveBus?,
@@ -620,8 +678,14 @@ internal class MixSession private constructor(
         fun open(
             plan: MixPlan, at: Long = 0, live: LiveBus? = null,
             checkCancelled: () -> Unit = {}, maxBlockFrames: Int = 1024,
-            /** The warm-up's progress: the frame it has reached (towards [at]). */
+            /** The warm-up's progress: the frame it has reached (towards [at]; with several tracks, their share done). */
             warmed: (Long) -> Unit = {},
+            /**
+             * Threads the warm-up may run its tracks on (7a). The tracks are independent until they are summed, and the
+             * live changes are taken once before it (none during it): each track's state at [at] – and so everything
+             * rendered after – is the same as warmed one after another.
+             */
+            threads: Int = 1,
         ): MixSession {
             require(at in 0..plan.totalFrames) { "outside the timeline" }
             require(maxBlockFrames > 0)
@@ -633,19 +697,11 @@ internal class MixSession private constructor(
             try {
                 // (taken before the chains exist: the overrides are kept and given to each chain as it opens)
                 queue?.drain(state)
-                val discard = MixBuffers.of(maxBlockFrames, plan.format.channels)
                 for (t in plan.tracks) {
                     val start = if (t.needsHistory) 0L else at
-                    val s = TrackSession(plan.format, t, state, checkCancelled, maxBlockFrames, start)
-                    opened += s
-                    var f = start
-                    while (f < at) {
-                        val n = minOf(maxBlockFrames.toLong(), at - f).toInt()
-                        s.render(f, n, discard)
-                        f += n
-                        warmed(f)
-                    }
+                    opened += TrackSession(plan.format, t, state, checkCancelled, maxBlockFrames, start)
                 }
+                warmUp(opened.filter { it.start < at }, at, maxBlockFrames, plan.format.channels, threads, checkCancelled, warmed)
                 val tmp = MixBuffers.of(maxBlockFrames, plan.format.channels)
                 return MixSession(plan, live, queue, checkCancelled, maxBlockFrames, state, opened, at, tmp)
             } catch (e: Throwable) {
