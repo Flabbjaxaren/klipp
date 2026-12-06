@@ -226,7 +226,7 @@ class MixMediaSourceTest {
     }
 
     /**
-     * The player merged the start's pair (it keeps only the latest seek while it waits for a frame): only the target
+     * The player dropped the start's millisecond on (a seek to the millisecond it already stands at): only the target
      * arrives – it still takes the silence; and a user's seek after it doesn't inherit it.
      */
     @Test fun theStartsTargetAloneStillTakesItsSilence() {

@@ -231,8 +231,9 @@ internal object MixPreview {
          * A start moved back before the playhead ([CutSeek.startSec], the picture's or a rendered piece's edge), made with
          * the player's seeks to [seeksUs] (in order – the millisecond on, if any, and the target): from it up to timeline
          * frame [untilFrame] the mix is rendered – its effects' history – but played out as silence. Those very seeks take
-         * it, however late they come – also when the player merged them and only a later one of them arrives (it keeps
-         * only the latest seek while it waits for a frame: the millisecond on can be dropped and the target come alone);
+         * it, however late they come – also when only a later one of them arrives (the audio sequence's own player
+         * drops a seek to the millisecond it already stands at, and its position is its own: the millisecond on can be
+         * dropped and the target come alone);
          * the first seek that isn't one of them ends it (a new operation – a user's seek – never inherits it), and so does
          * the last of them taken.
          */
@@ -246,7 +247,7 @@ internal object MixPreview {
             if (hold < 0) return -1
             val at = holdSeeks.indexOf(us)
             if (at < 0 || frame >= hold) { hold = -1; holdSeeks.clear(); return -1 }
-            // (earlier ones of them that never came – merged by the player – are passed over)
+            // (earlier ones of them that never came – dropped by the player – are passed over)
             repeat(at + 1) { holdSeeks.removeFirst() }
             val h = hold
             if (holdSeeks.isEmpty()) hold = -1
