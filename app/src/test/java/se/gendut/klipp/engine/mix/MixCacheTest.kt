@@ -204,8 +204,11 @@ class MixCacheTest {
             java.io.RandomAccessFile(h.file, "rw").use { it.setLength(MixCache.HEADER + 5_100L * 2 * 4) }
             MixCache.handle(dir, "lose", fmt, p.totalFrames).release()
             assertEquals(5_100L, h.frontier)
+            // (what the ring already held from the cache plays out – it was the reference – then nothing more)
+            val held = readable(f, 5_300, 2000)
+            assertTrue("only what the ring held: $held", held <= 300 + 100)
             val end = System.currentTimeMillis() + 5000
-            while (!f.warming && System.currentTimeMillis() < end) { f.read(5_300, 100, FloatArray(200)); Thread.sleep(5) }
+            while (!f.warming && System.currentTimeMillis() < end) { f.read(5_300L + held, 100, FloatArray(200)); Thread.sleep(5) }
             assertTrue("warming while the session behind warms up", f.warming)
             gate.countDown()
             untilTakenOver(f)
@@ -232,6 +235,29 @@ class MixCacheTest {
             assertFalse(f.warming)
             assertArrayEquals(ref.copyOfRange(10_000, 12_000), head, 0f)
             assertArrayEquals(ref.copyOfRange(12_000, 14_000), play(f, 6_000, 1000), 0f)
+        }
+    }
+
+    /**
+     * A cache play that has reached the frontier while its ring still holds sound isn't warming up – a writer still
+     * filling keeps going; only once the ring has run dry is it.
+     */
+    @Test fun aCachePlayWithSoundLeftIsntWarmingUp() {
+        val p = plan()
+        val h = MixCache.handle(dir, "dry", fmt, p.totalFrames)
+        MixCache.fill(h, p, { h.frontier >= 6000 }, block = 1000)
+        val gate = java.util.concurrent.CountDownLatch(1)
+        MixFeeder(plan(gate = gate), aheadFrames = 1000, block = 100, settleMs = 0, cache = { h }).use { f ->
+            f.seek(5_500)
+            val end = System.currentTimeMillis() + 5000
+            while (f.buffered < 500 && System.currentTimeMillis() < end) Thread.sleep(2)
+            assertEquals("the ring holds up to the frontier", 500, f.buffered)
+            assertFalse("sound left: not warming", f.warming)
+            play(f, 5_500, 500)
+            while (!f.warming && System.currentTimeMillis() < end) { f.read(6_000, 100, FloatArray(200)); Thread.sleep(5) }
+            assertTrue("run dry at the frontier: warming", f.warming)
+            gate.countDown()
+            untilTakenOver(f)
         }
     }
 
