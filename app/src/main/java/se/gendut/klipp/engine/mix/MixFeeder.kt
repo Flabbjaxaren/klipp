@@ -173,6 +173,7 @@ internal class MixFeeder(
                     Step.Stop -> return
                     Step.Settle -> {}
                     is Step.Open -> {
+                        if (se.gendut.klipp.BuildConfig.TEST_HOOKS) android.util.Log.i("KlippMix", "feeder opens gen ${step.g} at frame ${step.t}")
                         session?.let { runCatching { it.close() } }
                         session = null
                         sessionGen = step.g

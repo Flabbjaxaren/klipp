@@ -56,4 +56,18 @@ class ContinuousPreviewTest {
             assertTrue(p.state, p.state.startsWith("old path: clip 14") && p.state.endsWith("(yet)"))
         } finally { p.release() }
     }
+
+    /**
+     * Play just before a clip's edge starts up to 0.6 s early (the composition player won't start a few frames before
+     * a piece ends) – in the old path at a sound clip's edge too. With the continuous mix the sound has no such edge: a
+     * sound clip's edge no longer moves the start; a picture's still does.
+     */
+    @Test fun aSoundClipsEdgeDoesntMoveTheStartWhenTheMixPlays() {
+        val q = s.sequence!!
+        val noPicture = s.copy(sequence = q.copy(video = emptyList()))
+        // (A1: a sound clip ends at 3.0 s – 2.8 s is within the window before it)
+        val old = se.gendut.klipp.engine.CutSeek.startSec(2.8, se.gendut.klipp.engine.CutSeek.edgesOf(noPicture, emptyList()))
+        assertTrue("the old path starts early: $old", old < 2.8)
+        assertEquals(2.8, se.gendut.klipp.engine.CutSeek.startSec(2.8, se.gendut.klipp.engine.CutSeek.edgesOf(noPicture, emptyList(), audio = false)), 0.0)
+    }
 }

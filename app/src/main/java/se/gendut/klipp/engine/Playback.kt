@@ -954,10 +954,12 @@ object CutSeek {
     const val PRE_ROLL = 0.6
 
     /** Every place a piece of the composition ends: clips and sound clips, transitions and the pre-rendered chunks. */
-    fun edgesOf(s: Snapshot, chunks: List<RenderCache.Chunk>): DoubleArray {
+    fun edgesOf(s: Snapshot, chunks: List<RenderCache.Chunk>, audio: Boolean = true): DoubleArray {
         val q = s.sequence ?: return DoubleArray(0)
         val e = ArrayList<Double>()
-        for (t in q.video + q.audio) {
+        // ([audio] false: the sound is the continuous mix – one item over the timeline, no piece of it ends at a clip's
+        // edge, so a sound clip's edge is no reason to start before the playhead)
+        for (t in q.video + (if (audio) q.audio else emptyList())) {
             for (c in t.clips) { e += c.start; e += c.start + c.duration }
             for (x in t.transitions) { e += x.start; e += x.end }
         }
@@ -1351,10 +1353,10 @@ class ProgramPlayback(private val context: Context) {
         val plans = PlaybackPlans.of(s, uriOf, videoUri, grades)
         val chunks = plans.chunks
         renderChunks = chunks
-        edges = CutSeek.edgesOf(s, chunks)
-        cuts = plans.cuts
         // (F68, test builds: the preview's continuous mix when its order is ready, the old path – and why – until then)
         val mix = mixPreview.update(s, uriOf, mixToken(), master)
+        edges = CutSeek.edgesOf(s, chunks, audio = mix?.uri == null)
+        cuts = plans.cuts
         val key = "#mix" + (mix?.uri ?: mixPreview.state) + "#render" + plans.usedFiles + keyOf(s, uriOf) + "#hdr" + hdrMode + "#cache" + cacheUsage + "#preview" + VideoPipeline.previewShort + "/" + VideoPipeline.renderFull + "#dc" + DecodeCalibration.stamp + "#snap" + FrameSnap.revision + "#holds" + FrameHolds.revision + "#hv" + HoldVideos.revision + "#rev" + Reversals.revision + "#ar" + AudioRenders.revision + "#as" + AudioStreams.revision +
             // the film's reference and the preview's downscale follow the sources' sizes: a size that came late rebuilds
             "#sizes" + SourceSizes.revision + (if (CompositionBuilder.testUnscaledFilm) "#unscaled" else "")
@@ -1509,6 +1511,7 @@ class ProgramPlayback(private val context: Context) {
         // (playing: no scrub waits for its frame any more)
         cancelHandoff()
         // (a paused pick left the player before the playhead: playback starts at the playhead)
+        seekTrace("start at $positionSec s: from $from, pausedSec $pausedSec, pos ${positionSec()}")
         if (ended || from != positionSec || pausedSec != null || kotlin.math.abs(from - positionSec()) > 0.05) plainSeek(from)
         if (renderedFirstFrame) player.play()
         else {
@@ -1558,8 +1561,12 @@ class ProgramPlayback(private val context: Context) {
         // timeline's start: go to start, play) the effect waited for ever, the sound and the clock ran with the picture
         // standing, and at the next item the player crept along. Sought a millisecond away first, the flush comes
         if (held && ms == player.currentPosition) player.seekTo(ms + 1)
+        seekTrace("plainSeek $sec s → $ms ms (pos ${player.currentPosition})")
         player.seekTo(ms)
     }
+
+    /** (test builds: the player's own seeks, beside the continuous mix's source trace – tag KlippSeek) */
+    private fun seekTrace(s: String) { if (se.gendut.klipp.BuildConfig.TEST_HOOKS) android.util.Log.i("KlippSeek", s) }
 
     // --- the paused player's frame (see PausedPick): the playhead stays, the decoder is sought before it ---
     private var playOriginUs = 0L
@@ -1612,6 +1619,7 @@ class ProgramPlayback(private val context: Context) {
     }
 
     private fun seekPick(r: PausedPick.Request, ms: Long, viaNext: Boolean = false) {
+        seekTrace("pick seek $ms ms (viaNext $viaNext)")
         if (++pausedSeeks > MAX_PICK_SEEKS) return pickFallback("too many seeks")
         pick.request(r)
         CutTrace.log("pick", "seek $ms (was ${player.currentPosition}, state ${player.playbackState}, pwr ${player.playWhenReady})${if (viaNext) " via +1" else ""}")
