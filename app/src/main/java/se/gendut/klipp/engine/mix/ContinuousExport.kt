@@ -21,55 +21,115 @@ import java.nio.ByteOrder
  * composition then plays that WAV as its only sound (the mono fold and the output rate after it, as before). A project
  * the core can't play ([ContinuousOrder.Unsupported]) is exported the old way, with the reason noted – decided before,
  * never as a fallback after a failure: a failure fails the export.
+ *
+ * The file always has one owner: [render] until it hands the [Mix] over (it deletes the file on any failure or
+ * cancellation, also one that comes after the file is published but before the result is returned), the export after.
+ * Files left by a process that died mid-render are swept at the next render.
  */
 object ContinuousExport {
     /** The export's mixed sound: [uri] of the WAV, or null – the project has no sound to play (as the old path: no sound). */
     class Mix(val uri: Uri?, val file: File?, val frames: Long, val rate: Int)
 
+    /** Space kept free beside the mix (the export's own file and the system need room too). */
+    private const val RESERVE_BYTES = 256L * 1024 * 1024
+
+    /** A mix file left behind is swept when it hasn't been written for this long (a render writes it all the time). */
+    private const val STALE_MS = 10 * 60 * 1000L
+
+    /** The disk hasn't room for the mix: [needed] bytes (the mix and a reserve), [usable] free. */
+    class NoRoom(val needed: Long, val usable: Long) :
+        java.io.IOException("not enough space for the export's sound: ${needed / 1_048_576} MB needed, ${usable / 1_048_576} MB free")
+
     /**
      * The mix for snapshot [s] (as the export takes it), or null if the old path plays it (the reason noted). Waits for
      * nothing: the export has awaited its reversals, stand-ins, renders and verdicts. Cancellable; on a failure or a
-     * cancellation nothing is left behind.
+     * cancellation nothing is left behind. [progress]: the share rendered (0–1).
      */
-    suspend fun render(context: Context, s: Snapshot, uriOf: (Long) -> Uri?, master: Float, rate: Int, note: (String) -> Unit): Mix? = withContext(Dispatchers.Default) {
-        val ctx = coroutineContext
-        val cancel = { ctx.ensureActive() }
-        // (the composition's own steps: playable, the in points on their frames, the files' lengths by the player's reader)
-        val sp = FrameSnap.snapshot(s.playable(), uriOf)
-        val durs = sp.media.associate { it.id to it.duration.takeIf { d -> d > 0 } }
-        val order = ContinuousPlanner.plan(
-            sp, rate, master,
-            md = { MediaProbe.length(uriOf(it), durs[it]) },
-            resolve = { CompositionBuilder.playedPick(it, uriOf, strict = true) },
-            source = { pick, start, speed, frames, fmt ->
-                val guard = DecodeGuard(cancel)
-                ClipAudioSource(MediaPcmDecoder(context, pick.uri, guard), start, speed, pick.picks, fmt, frames, guard)
-            },
-            chain = { effects, fmt -> NativeDsp.of(effects, fmt) },
-        )
-        when (order) {
-            is ContinuousOrder.Unsupported -> { note("continuous audio: ${order.reason} – the old path"); null }
-            is ContinuousOrder.Ready -> {
-                val plan = order.plan
-                if (plan.tracks.isEmpty() || plan.totalFrames == 0L) Mix(null, null, 0, rate)
-                else {
-                    val dir = File(context.cacheDir, "continuous").apply { mkdirs() }
-                    val out = File(dir, "mix_${System.nanoTime()}.wav")
-                    writeWav(plan, out, cancel)
-                    Mix(Uri.fromFile(out), out, plan.totalFrames, rate)
+    suspend fun render(
+        context: Context, s: Snapshot, uriOf: (Long) -> Uri?, master: Float, rate: Int, note: (String) -> Unit,
+        progress: (Float) -> Unit = {},
+    ): Mix? {
+        val dir = File(context.cacheDir, "continuous")
+        return renderPlanned(dir, rate, progress, note) { cancel ->
+            // (the composition's own steps: playable, the in points on their frames, the files' lengths by the player's reader)
+            val sp = FrameSnap.snapshot(s.playable(), uriOf)
+            val durs = sp.media.associate { it.id to it.duration.takeIf { d -> d > 0 } }
+            ContinuousPlanner.plan(
+                sp, rate, master,
+                md = { MediaProbe.length(uriOf(it), durs[it]) },
+                resolve = { CompositionBuilder.playedPick(it, uriOf, strict = true) },
+                source = { pick, start, speed, frames, fmt ->
+                    val guard = DecodeGuard(cancel)
+                    ClipAudioSource(MediaPcmDecoder(context, pick.uri, guard), start, speed, pick.picks, fmt, frames, guard)
+                },
+                chain = { effects, fmt -> NativeDsp.of(effects, fmt) },
+            )
+        }
+    }
+
+    /**
+     * The steps of [render] after the planning ([order]), into [dir]: the sweep, the space check, the WAV, the handover.
+     * [afterPublish] (tests): called once the file is whole, before the result is handed over.
+     */
+    internal suspend fun renderPlanned(
+        dir: File, rate: Int, progress: (Float) -> Unit, note: (String) -> Unit,
+        afterPublish: () -> Unit = {}, order: (cancel: () -> Unit) -> ContinuousOrder,
+    ): Mix? {
+        var made: File? = null
+        try {
+            return withContext(Dispatchers.Default) {
+                val ctx = coroutineContext
+                val cancel = { ctx.ensureActive() }
+                when (val o = order(cancel)) {
+                    is ContinuousOrder.Unsupported -> { note("continuous audio: ${o.reason} – the old path"); null }
+                    is ContinuousOrder.Ready -> {
+                        val plan = o.plan
+                        if (plan.tracks.isEmpty() || plan.totalFrames == 0L) Mix(null, null, 0, rate)
+                        else {
+                            dir.mkdirs()
+                            sweep(dir)
+                            val out = File(dir, "mix_${System.nanoTime()}.wav")
+                            made = out
+                            checkRoom(dir, wavBytes(plan))
+                            writeWav(plan, out, cancel, progress = progress)
+                            afterPublish()
+                            Mix(Uri.fromFile(out), out, plan.totalFrames, rate)
+                        }
+                    }
                 }
             }
+        } catch (e: Throwable) {
+            made?.let { f -> f.delete(); File(f.path + ".part").delete() }
+            throw e
+        }
+    }
+
+    /** The WAV's size in bytes for [plan] (header included), overflow-safe. */
+    internal fun wavBytes(plan: MixPlan): Long =
+        Math.addExact(44L, Math.multiplyExact(Math.multiplyExact(plan.totalFrames, plan.format.channels.toLong()), 4L))
+
+    /** Room in [dir] for [bytes] and the reserve, or [NoRoom]. */
+    internal fun checkRoom(dir: File, bytes: Long, usable: Long = dir.usableSpace) {
+        val needed = Math.addExact(bytes, RESERVE_BYTES)
+        if (usable < needed) throw NoRoom(needed, usable)
+    }
+
+    /** Mix files and parts in [dir] not written for [STALE_MS] (a render that died with its process). */
+    internal fun sweep(dir: File, now: Long = System.currentTimeMillis()) {
+        dir.listFiles()?.forEach { f ->
+            if (f.name.startsWith("mix_") && (f.name.endsWith(".wav") || f.name.endsWith(".wav.part")) && now - f.lastModified() > STALE_MS) f.delete()
         }
     }
 
     /**
      * [plan] rendered from the start into [out]: written as a part file and renamed when whole (never a half file under
-     * the name). 32-bit float WAV, exactly [MixPlan.totalFrames] frames.
+     * the name). 32-bit float WAV, exactly [MixPlan.totalFrames] frames. [progress]: the share written (0–1).
      */
-    internal fun writeWav(plan: MixPlan, out: File, checkCancelled: () -> Unit, block: Int = 4096) {
+    internal fun writeWav(plan: MixPlan, out: File, checkCancelled: () -> Unit, block: Int = 4096, progress: (Float) -> Unit = {}) {
         val ch = plan.format.channels
-        val bytes = plan.totalFrames * ch * 4
-        require(bytes + 36 <= 0xFFFFFFFFL) { "the mix is too long for one WAV" }
+        val total = wavBytes(plan)
+        require(total - 8 <= 0xFFFFFFFFL) { "the mix is too long for one WAV" }
+        val bytes = total - 44
         val part = File(out.path + ".part")
         try {
             RandomAccessFile(part, "rw").use { f ->
@@ -84,15 +144,18 @@ object ContinuousExport {
                 val bb = ByteBuffer.allocate(block * ch * 4).order(ByteOrder.LITTLE_ENDIAN)
                 MixSession.open(plan, checkCancelled = checkCancelled, maxBlockFrames = block).use { s ->
                     var at = 0L
+                    var shown = -1
                     while (at < plan.totalFrames) {
                         val n = minOf(block.toLong(), plan.totalFrames - at).toInt()
                         s.render(at, n, buf)
                         bb.clear(); bb.asFloatBuffer().put(buf, 0, n * ch)
                         f.write(bb.array(), 0, n * ch * 4)
                         at += n
+                        val pc = (at * 100 / plan.totalFrames).toInt()
+                        if (pc != shown) { shown = pc; progress(at.toFloat() / plan.totalFrames) }
                     }
                 }
-                check(f.length() == 44 + bytes) { "the mix's file isn't its length" }
+                check(f.length() == total) { "the mix's file isn't its length" }
             }
             check(part.renameTo(out)) { "the mix's file couldn't be published" }
         } catch (e: Throwable) {

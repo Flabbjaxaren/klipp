@@ -1749,7 +1749,7 @@ object Exporter {
         // (F68, test builds: the sound mixed by the continuous core, once for every attempt below; a failure fails the
         // export – a project it can't play is exported the old way, the reason noted)
         val mix = if (!se.gendut.klipp.engine.mix.ContinuousAudio.export || !settings.audio) null else try {
-            se.gendut.klipp.engine.mix.ContinuousExport.render(context, s, uriOf, master, s.sequence?.sampleRate?.takeIf { it > 0 } ?: 48000) { se.gendut.klipp.CrashReport.note(it) }
+            se.gendut.klipp.engine.mix.ContinuousExport.render(context, s, uriOf, master, s.sequence?.sampleRate?.takeIf { it > 0 } ?: 48000, note = { se.gendut.klipp.CrashReport.note(it) })
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { return Result.failure(e) }
         try {
             return exportAttempts(context, s, uriOf, name, look, master, grades, fx, settings, side, onProgress, mix)

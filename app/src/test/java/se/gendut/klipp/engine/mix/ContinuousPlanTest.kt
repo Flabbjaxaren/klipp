@@ -221,4 +221,67 @@ class ContinuousPlanTest {
         val old = CompositionBuilder.build(s, uriOf, output = ExportSettings())!!
         assertTrue(old.sequences.count { seq -> seq.editedMediaItems.any { it.removeVideo } } >= 2)
     }
+
+    // ---------------------------------------------------------------- the mix file's owner, room, sweep, progress
+
+    /**
+     * Cancelled after the file is whole but before the result is handed over (withContext then throws instead of
+     * returning): render, still its owner, deletes it – nothing is left behind.
+     */
+    @Test fun aLateCancellationLeavesNoMixFile() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "f68late-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val p = ready(plan())
+            var returned = false
+            var failure: Throwable? = null
+            kotlinx.coroutines.runBlocking {
+                lateinit var job: kotlinx.coroutines.Job
+                job = launch(kotlinx.coroutines.Dispatchers.IO) {
+                    try {
+                        ContinuousExport.renderPlanned(dir, rate, {}, {}, afterPublish = { job.cancel() }) { ContinuousOrder.Ready(p) }
+                        returned = true
+                    } catch (e: Throwable) { failure = e }
+                }
+                job.join()
+            }
+            assertTrue("no result handed over", !returned)
+            assertTrue("cancelled: $failure", failure is kotlinx.coroutines.CancellationException)
+            assertEquals("nothing left: ${dir.list()!!.toList()}", emptyList<String>(), dir.list()!!.toList())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun roomIsCheckedBeforeTheMixAndItsSizeCantOverflow() {
+        val p = ready(plan())
+        assertEquals(44L + 6L * rate * 2 * 4, ContinuousExport.wavBytes(p))
+        try { ContinuousExport.checkRoom(File("."), ContinuousExport.wavBytes(p), usable = 10_000_000L); fail("no room checked") } catch (e: ContinuousExport.NoRoom) {
+            assertTrue(e.message!!, e.message!!.contains("MB needed"))
+        }
+        ContinuousExport.checkRoom(File("."), ContinuousExport.wavBytes(p), usable = 1L shl 40)
+        val huge = MixPlan(TrackFormat(rate, 2), Long.MAX_VALUE / 4, emptyList())
+        try { ContinuousExport.wavBytes(huge); fail("overflowed") } catch (e: ArithmeticException) {}
+    }
+
+    @Test fun mixFilesLeftByADeadProcessAreSwept() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "f68sweep-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val old = listOf("mix_1.wav", "mix_2.wav.part").map { File(dir, it).apply { writeText("x"); setLastModified(System.currentTimeMillis() - 3_600_000) } }
+            val fresh = File(dir, "mix_3.wav.part").apply { writeText("x") }
+            val other = File(dir, "keep.wav").apply { writeText("x"); setLastModified(System.currentTimeMillis() - 3_600_000) }
+            ContinuousExport.sweep(dir)
+            assertTrue(old.none { it.exists() })
+            assertTrue("a render still writing is kept", fresh.exists())
+            assertTrue("not a mix file", other.exists())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun theRenderReportsItsProgress() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "f68prog-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val seen = ArrayList<Float>()
+            ContinuousExport.writeWav(ready(plan()), File(dir, "m.wav"), {}, progress = { seen += it })
+            assertEquals(1f, seen.last(), 0f)
+            assertTrue("rising", seen.zipWithNext().all { (a, b) -> b > a })
+            assertTrue("in steps, not per block: ${seen.size}", seen.size in 50..101)
+        } finally { dir.deleteRecursively() }
+    }
 }

@@ -26,8 +26,10 @@ import java.nio.ByteOrder
  * path ran one for speed at the file's rate and another to the mix rate, after the effects) – not the same sound: see
  * the design's list of signal changes.
  *
- * Nothing here waits forever or leaks: decoding checks for cancellation as it goes and gives up on a decoder that stops
- * making progress ([DecodeGuard]); every resource made is released on every failure path and on close.
+ * Decoding checks for cancellation between its calls and gives up on a decoder that stops making progress
+ * ([DecodeGuard]); every resource made is released on every failure path and on close. A single call blocked inside the
+ * extractor or the codec (a file provider that doesn't answer) can't be interrupted from here: it is noticed when it
+ * returns, not before.
  */
 
 /** Decoded audio of one file, in order: interleaved float blocks at the file's rate, all its channels. */
