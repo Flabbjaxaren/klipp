@@ -29,6 +29,11 @@ internal class MixFeeder(
     private val settleMs: Long = 40,
     private val block: Int = 1024,
     private val clock: () -> Long = System::nanoTime,
+    /**
+     * The plan a new session is opened from: its order's current one (a saved value moves the order to a new plan of
+     * the same structure – [MixPreview.Entry.swap]; [plan] gives the structure: length and format).
+     */
+    private val current: () -> MixPlan = { plan },
 ) : AutoCloseable {
     private val ch = plan.format.channels
     private val lock = Object()
@@ -51,6 +56,8 @@ internal class MixFeeder(
 
     /** (tests) sessions opened so far, and blocks rendered for a generation that was replaced (never published). */
     @Volatile var sessionsOpened = 0; private set
+    /** (tests) sessions refused as opened from a plan replaced meanwhile, and opened again from the current one. */
+    @Volatile var staleReopened = 0; private set
     @Volatile var droppedBlocks = 0; private set
 
     private val thread = Thread(::loop, "klipp-mix-feeder").apply { isDaemon = true; start() }
@@ -181,8 +188,7 @@ internal class MixFeeder(
                         val g = step.g
                         val cancel = { if (synchronized(lock) { closed || gen != g }) throw CancellationException("replaced by a newer seek") }
                         try {
-                            sessionsOpened++
-                            session = MixSession.open(plan, step.t, live, checkCancelled = cancel, maxBlockFrames = block, warmed = { warmFrame = it })
+                            session = openCurrent(step.t, cancel)
                         } catch (e: CancellationException) {
                             // (replaced while warming up: the next seek's turn)
                         } finally {
@@ -207,6 +213,25 @@ internal class MixFeeder(
             synchronized(lock) { if (!closed) failure = e; lock.notifyAll() }
         } finally {
             session?.let { runCatching { it.close() } }
+        }
+    }
+
+    /**
+     * A session at [t] from the order's current plan. A plan replaced between reading it and opening the session (the
+     * live controls committed to the new one meanwhile) is refused ([StalePlan]) – opened again from the current plan.
+     */
+    private fun openCurrent(t: Long, cancel: () -> Unit): MixSession {
+        var waits = 0
+        while (true) {
+            val p = current()
+            try {
+                sessionsOpened++
+                return MixSession.open(p, t, live, checkCancelled = cancel, maxBlockFrames = block, warmed = { warmFrame = it })
+            } catch (e: StalePlan) {
+                staleReopened++
+                // (the order not moved on yet – it is in the middle of the swap, or replaced and closing: wait for either)
+                if (current() === p) { cancel(); if (++waits > 400) throw e; Thread.sleep(5) }
+            }
         }
     }
 

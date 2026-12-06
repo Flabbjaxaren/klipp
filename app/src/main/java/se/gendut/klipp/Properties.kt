@@ -425,7 +425,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
                 0 -> PanelCard(Modifier.padding(top = 10.dp), title = stringResource(R.string.properties_volume)) {
                     val curve = simple && keyed("level")
                     PropSlider(stringResource(R.string.properties_volume), p.levelDb, -40f, 15f, 0f, { "%+.1f dB".format(it).replace('-', '−') }, "volume", anim = anim("level"),
-                        onLive = { v -> live { it.copy(levelDb = v) } }, enabled = !curve, onCancel = { state.dropLive(p.id) }) { backend.setProps(p.id, levelDb = it); done() }
+                        onLive = { v -> live { it.copy(levelDb = v) } }, enabled = !curve, onCancel = { state.dropLive(p.id) }) { state.onLevelSaving?.invoke(p.id, it); backend.setProps(p.id, levelDb = it); done() }
                     if (curve) DisabledReason(stringResource(R.string.simple_reason_volume_curve), "reason:volume")
                 }
                 // (simple mode: clean speech and remove noise as two switches – the same effects in the same rack)

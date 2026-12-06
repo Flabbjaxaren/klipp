@@ -865,7 +865,11 @@ object McpBridge {
                     for ((time, peak) in blocks) {
                         if (peak >= th) { if (time - lastLoud > quiet) on.put(time); lastLoud = time }
                     }
-                    texts(JSONObject().put("blocks", blocks.size).put("onsets", on).put("first", blocks.firstOrNull()?.first ?: -1).put("last", blocks.lastOrNull()?.first ?: -1).put("log", runs).toString())
+                    // (peaks=true: every block's [timeline ms, peak] – the level over time, e.g. a dragged effect's)
+                    val peaks = if (!a.optBoolean("peaks", false)) null else org.json.JSONArray().also { arr ->
+                        for ((time, peak) in blocks) arr.put(org.json.JSONArray().put(time / 1000).put(Math.round(peak * 10000) / 10000.0))
+                    }
+                    texts(JSONObject().put("blocks", blocks.size).put("onsets", on).put("peaks", peaks ?: JSONObject.NULL).put("first", blocks.firstOrNull()?.first ?: -1).put("last", blocks.lastOrNull()?.first ?: -1).put("log", runs).toString())
                 }
             }
         },

@@ -201,18 +201,41 @@ internal class MixSourceFactory(context: Context) : MediaSource.Factory {
 internal object MixPreview {
     const val SCHEME = "klippmix"
 
-    class Entry(val token: String, val version: Long, val plan: MixPlan, val bus: LiveBus?) {
+    /**
+     * One order of project load [token]: its structure [gen] (the address the player plays) and its current plan. A saved
+     * value that changes no structure ([swap]) moves the order to a new plan in place – no new address, no rebuild of the
+     * player: the playing session keeps the value it has (the live controls'), sessions opened after it the new plan's.
+     */
+    class Entry(val token: String, val gen: Long, plan: MixPlan, val bus: LiveBus?) {
         private var feeder: MixFeeder? = null
         private var attached = 0
         private var closed = false
+        @Volatile var plan: MixPlan = plan; private set
+        val version: Long get() = plan.version
         val durationUs: Long get() = plan.totalFrames * 1_000_000 / plan.format.sampleRate
-        val uri: Uri get() = Uri.parse("$SCHEME://${Uri.encode(token)}/$version")
+        val uri: Uri get() = Uri.parse("$SCHEME://${Uri.encode(token)}/$gen")
 
         @Synchronized fun attach(): MixFeeder {
-            check(!closed) { "the continuous mix $token/$version was replaced" }
+            check(!closed) { "the continuous mix $token/$gen was replaced" }
             attached++
-            return feeder ?: MixFeeder(plan, bus).also { feeder = it }
+            return feeder ?: MixFeeder(plan, bus, current = ::currentPlan).also { feeder = it }
         }
+
+        /** The plan a session is opened from now. */
+        @Synchronized fun currentPlan(): MixPlan = plan
+
+        /**
+         * A new plan of the same structure (a saved value): [commit] moves the live controls to it in the same step, so a
+         * session is never opened from one plan with the other's overrides.
+         */
+        @Synchronized fun swap(next: MixPlan, commit: () -> Unit) {
+            require(next.totalFrames == plan.totalFrames && next.format == plan.format) { "a swap keeps the structure" }
+            commit()
+            plan = next
+            if (se.gendut.klipp.BuildConfig.TEST_HOOKS) android.util.Log.i("KlippMix", "$token/$gen swaps to plan ${next.version} in place")
+        }
+
+        val isClosed: Boolean @Synchronized get() = closed
 
         @Synchronized fun detach(f: MixFeeder) {
             if (--attached <= 0) { feeder?.close(); feeder = null; attached = 0 }
@@ -274,16 +297,16 @@ internal object MixPreview {
     private val entries = java.util.concurrent.ConcurrentHashMap<String, Entry>()
 
     /** A ready order for [token]: replaces the older one of that token (its feeder closed). */
-    fun prepared(token: String, version: Long, plan: MixPlan, bus: LiveBus?): Entry {
-        val e = Entry(token, version, plan, bus)
+    fun prepared(token: String, gen: Long, plan: MixPlan, bus: LiveBus?): Entry {
+        val e = Entry(token, gen, plan, bus)
         entries.put(token, e)?.close()
         return e
     }
 
     fun entryOf(uri: Uri): Entry? {
         val token = Uri.decode(uri.host ?: return null)
-        val version = uri.lastPathSegment?.toLongOrNull() ?: return null
-        return entries[token]?.takeIf { it.version == version }
+        val gen = uri.lastPathSegment?.toLongOrNull() ?: return null
+        return entries[token]?.takeIf { it.gen == gen }
     }
 
     /** The project's load [token] is left (another project, closed, released): its mix stops at once. */

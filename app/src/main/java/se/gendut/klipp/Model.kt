@@ -669,6 +669,12 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var trackVolKf by mutableStateOf<List<List<Pair<Float, Float>>>>(emptyList())
     /** An audio effect slider is being dragged: (clip, effect index, parameter, value) to the playback chains. */
     var onFxLive: ((Long, Int, String, Double) -> Unit)? = null
+    /** An audio effect slider's drag called off: (clip, effect index, parameter, its saved value) – the drag must not stay. */
+    var onFxCancel: ((Long, Int, String, Double) -> Unit)? = null
+    /** Audio effect values are being saved: (clip, effect index, parameter → value) – the live controls' saving (F68). */
+    var onFxSaving: ((Long, Int, Map<String, Double>) -> Unit)? = null
+    /** A clip's dragged volume is being saved: (clip, its level in dB) – the live controls' saving (F68). */
+    var onLevelSaving: ((Long, Float) -> Unit)? = null
     var transitions by mutableStateOf(listOf<UiTransition>())
     /** Selected transition (tap it in the timeline). */
     var selectedTransition by mutableStateOf<Long?>(null)

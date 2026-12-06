@@ -580,6 +580,10 @@ private fun KlippAppContent(
     LaunchedEffect(state.playing) { if (!state.playing && voice.phase == -1) stopVoice() }
     val audioTools = remember(controller) {
         controller?.let { c ->
+            // (F68: a track's dragged effect values being saved – named as the live controls name them)
+            fun trackSaving(i: Int, slot: Int, m: Map<String, Double>) {
+                c.snapshot.sequence?.audio?.getOrNull(i)?.let { t -> state.onFxSaving?.invoke(se.gendut.klipp.engine.FxRegistry.trackKey(t.id), slot, m) }
+            }
             AudioTools(
                 tracks = { c.snapshot.sequence?.audio?.take(MAX_AUDIO_TRACKS).orEmpty() },
                 toggleKf = { i, at, db -> c.toggleTrackKeyframe(i, at, db) },
@@ -594,10 +598,11 @@ private fun KlippAppContent(
                         add = { c.addTrackFx(i, it) },
                         toggle = { c.toggleTrackFx(i, it) },
                         remove = { c.removeTrackFx(i, it) },
-                        setParam = { s, k, v -> c.setTrackFxParams(i, s, mapOf(k to v)) },
-                        setParams = { s, m -> c.setTrackFxParams(i, s, m) },
+                        setParam = { s, k, v -> trackSaving(i, s, mapOf(k to v)); c.setTrackFxParams(i, s, mapOf(k to v)) },
+                        setParams = { s, m -> trackSaving(i, s, m); c.setTrackFxParams(i, s, m) },
                         // heard directly in the playing chains, as a clip's
                         live = { s, k, v -> c.snapshot.sequence?.audio?.getOrNull(i)?.let { t -> state.onFxLive?.invoke(se.gendut.klipp.engine.FxRegistry.trackKey(t.id), s, k, v) } },
+                        cancel = { s, k, v -> c.snapshot.sequence?.audio?.getOrNull(i)?.let { t -> state.onFxCancel?.invoke(se.gendut.klipp.engine.FxRegistry.trackKey(t.id), s, k, v) } },
                         max = 5,
                         // a rendered effect on the track is worked out into each of its clips: the card shows how far
                         status = { e -> if (e.on && e.id in se.gendut.klipp.engine.AudioRenders.RENDERED) c.snapshot.sequence?.audio?.getOrNull(i)?.let { se.gendut.klipp.engine.AudioRenders.statusOfTrack(it) } else null },
@@ -861,7 +866,12 @@ private fun KlippAppContent(
         state.onCaptionsVisible = { controller.setCaptionsVisible(it) }
         state.uriOfItem = controller::uriOf
         // audio effect controls are heard directly (playback chains), without a rebuild
-        state.onFxLive = { clip, i, param, v -> playback?.fx?.live(clip, i, param, v) }
+        state.onFxLive = { clip, i, param, v -> playback?.fx?.live(clip, i, param, v); playback?.mixPreview?.liveParam(clip, i, param, v) }
+        // (a drag called off: the old path's chains get the saved value back, the continuous mix's override is reverted)
+        state.onFxCancel = { clip, i, param, v -> playback?.fx?.live(clip, i, param, v); playback?.mixPreview?.liveParam(clip, i, param, null) }
+        // (F68: a save names the dragged changes it saves – the continuous mix commits them with the plan holding them)
+        state.onFxSaving = { clip, i, m -> playback?.mixPreview?.saving(clip, i, m) }
+        state.onLevelSaving = { clip, db -> playback?.mixPreview?.levelSaving(clip, db) }
         // the master (fader and normalization) lives in the app, not the engine: to playback and saved – and an undo step
         // of its own, in the same history as the timeline (it used to be left out: undo took the latest cut instead)
         fun applyMaster() { playback?.master = mixMaster(mix); playback?.refresh(state.playhead.toDouble()); controller.requestSave() }

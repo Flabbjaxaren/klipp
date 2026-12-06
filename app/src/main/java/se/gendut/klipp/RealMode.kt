@@ -649,6 +649,12 @@ fun PlaybackSync(
                 live != null && committed != null -> se.gendut.klipp.engine.LiveLevel.set(project, live.id, live.levelDb - committed)
                 else -> se.gendut.klipp.engine.LiveLevel.clear()
             }
+            // (F68: the continuous mix hears the same drag through its live controls)
+            when {
+                line != null && lineClip != null -> playback.mixPreview.liveLevel(lineClip, line)
+                live != null && committed != null -> playback.mixPreview.liveLevel(live.id, (live.levelDb - committed).toFloat())
+                else -> playback.mixPreview.liveLevel(null, null)
+            }
         }
     }
     // another project: its clips' ids are its own – no drag of the one before is heard on them, and a scrub of the one

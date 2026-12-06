@@ -57,6 +57,8 @@ class AfxRackOps(
     val setParam: (Int, String, Double) -> Unit,
     val setParams: (Int, Map<String, Double>) -> Unit,
     val live: (Int, String, Double) -> Unit,
+    /** A drag called off: (effect, parameter, its saved value) – the dragged value must not stay. */
+    val cancel: (Int, String, Double) -> Unit = { _, _, _ -> },
     /** How many effects the rack holds at most (a track has five slots); null = no limit. */
     val max: Int? = null,
     /**
@@ -74,9 +76,10 @@ fun AudioFxSection(state: EditorState, p: ClipProps, backend: PropsBackend) {
             add = { backend.addAudioFx(p.id, it) },
             toggle = { backend.toggleAudioFx(p.id, it) },
             remove = { backend.removeAudioFx(p.id, it) },
-            setParam = { i, k, v -> backend.setAudioFxParam(p.id, i, k, v) },
-            setParams = { i, m -> backend.setAudioFxParams(p.id, i, m) },
+            setParam = { i, k, v -> state.onFxSaving?.invoke(p.id, i, mapOf(k to v)); backend.setAudioFxParam(p.id, i, k, v) },
+            setParams = { i, m -> state.onFxSaving?.invoke(p.id, i, m); backend.setAudioFxParams(p.id, i, m) },
             live = { i, k, v -> state.onFxLive?.invoke(p.id, i, k, v) },
+            cancel = { i, k, v -> state.onFxCancel?.invoke(p.id, i, k, v) },
             status = { e -> if (e.on && e.id in se.gendut.klipp.engine.AudioRenders.RENDERED) se.gendut.klipp.engine.AudioRenders.statusOf(p.id) else null },
         )
     }
@@ -221,6 +224,7 @@ private fun FxCard(e: AfxSnap, place: Int, open: Boolean, ops: AfxRackOps, onOpe
                             PropSlider(prm.label, v, prm.min, prm.max, prm.default, prm.format, "fx_${e.id}_${prm.id}",
                                 onLive = { nv -> ops.live(e.index, prm.id, nv.toDouble()) },
                                 lane = false,
+                                onCancel = { ops.cancel(e.index, prm.id, v.toDouble()) },
                             ) { nv -> ops.setParam(e.index, prm.id, nv.toDouble()) }
                         }
                     }
