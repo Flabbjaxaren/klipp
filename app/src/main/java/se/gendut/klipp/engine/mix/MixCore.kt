@@ -19,6 +19,15 @@ import java.util.IdentityHashMap
  * modulation's memory isn't bounded by any pre-roll – only a track that holds no state jumps straight there.
  */
 
+/**
+ * Where the render buffers come from: one place, so a test can make an allocation fail at any point of a session's
+ * making and check that what was made before it is closed.
+ */
+internal object MixBuffers {
+    @Volatile internal var alloc: (Int) -> FloatArray = { FloatArray(it) }
+    fun of(frames: Int, channels: Int): FloatArray = alloc(Math.multiplyExact(frames, channels))
+}
+
 /** The common audio format of a timeline: interleaved float PCM. */
 internal data class TrackFormat(val sampleRate: Int, val channels: Int) {
     init {
@@ -200,6 +209,9 @@ internal class LiveBus(val project: String) {
     }
 
     internal fun unsubscribe(q: LiveQueue) = synchronized(lock) { queues.remove(q); Unit }
+
+    /** (tests: sessions subscribed) */
+    internal val sessions: Int get() = synchronized(lock) { queues.size }
 }
 
 /**
@@ -270,7 +282,7 @@ internal class ClipVoice(
 ) : AutoCloseable {
     private val length = endFrame - startFrame
     private val latency = dsp?.latency ?: 0
-    private val buf = FloatArray(Math.multiplyExact(maxOf(maxBlockFrames, 1), format.channels))
+    private val buf = MixBuffers.of(maxOf(maxBlockFrames, 1), format.channels)
     /** The next output frame (voice-relative); null until the first render. */
     private var nextOut: Long? = null
     private var closed = false
@@ -369,8 +381,8 @@ internal class TrackSession(
 
     private val pending = plan.voices.sortedBy { it.startFrame }
     private val active = LinkedHashMap<Long, ClipVoice>()
-    private val mix = FloatArray(Math.multiplyExact(maxBlockFrames, format.channels))
-    private val scratch = FloatArray(mix.size)
+    private val mix = MixBuffers.of(maxBlockFrames, format.channels)
+    private val scratch = MixBuffers.of(maxBlockFrames, format.channels)
     private var nextFactory = 0
     private var position = start
     private var primed = false
@@ -511,8 +523,9 @@ internal class MixSession private constructor(
     private val live: LiveState,
     private val tracks: List<TrackSession>,
     private var position: Long,
+    /** A track's block (made in [open], inside its recovery: the constructor itself can't fail). */
+    private val tmp: FloatArray,
 ) : AutoCloseable {
-    private val tmp = FloatArray(Math.multiplyExact(maxBlockFrames, plan.format.channels))
     private var closed = false
     private var failed = false
 
@@ -527,13 +540,16 @@ internal class MixSession private constructor(
             checkCancelled: () -> Unit = {}, maxBlockFrames: Int = 1024,
         ): MixSession {
             require(at in 0..plan.totalFrames) { "outside the timeline" }
+            require(maxBlockFrames > 0)
             val state = LiveState()
             val queue = live?.subscribe()
-            // (taken before the chains exist: the overrides are kept and given to each chain as it opens)
-            queue?.drain(state)
             val opened = ArrayList<TrackSession>()
+            // Everything from the subscription on – the tracks, their warm-up, the session itself – is undone if any of
+            // it fails: the caller gets a session to close, or nothing left open.
             try {
-                val discard = FloatArray(Math.multiplyExact(maxBlockFrames, plan.format.channels))
+                // (taken before the chains exist: the overrides are kept and given to each chain as it opens)
+                queue?.drain(state)
+                val discard = MixBuffers.of(maxBlockFrames, plan.format.channels)
                 for (t in plan.tracks) {
                     val start = if (t.needsHistory) 0L else at
                     val s = TrackSession(plan.format, t, state, checkCancelled, maxBlockFrames, start)
@@ -545,12 +561,13 @@ internal class MixSession private constructor(
                         f += n
                     }
                 }
+                val tmp = MixBuffers.of(maxBlockFrames, plan.format.channels)
+                return MixSession(plan, live, queue, checkCancelled, maxBlockFrames, state, opened, at, tmp)
             } catch (e: Throwable) {
                 for (s in opened) runCatching { s.close() }.onFailure { e.addSuppressed(it) }
                 queue?.let { live.unsubscribe(it) }
                 throw e
             }
-            return MixSession(plan, live, queue, checkCancelled, maxBlockFrames, state, opened, at)
         }
     }
 

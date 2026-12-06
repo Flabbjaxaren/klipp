@@ -420,6 +420,35 @@ class ContinuousMixTest {
         assertEquals(2, closed)
     }
 
+    /**
+     * Whatever allocation fails while a mix session is being made – the tracks', the voices' or the session's own
+     * buffers – everything made before it is closed and the session's live subscription is gone.
+     */
+    @Test fun aSessionThatCantBeMadeLeavesNothingOpen() {
+        val log = Log()
+        val plan = MixPlan(mono, 400, listOf(
+            TrackPlan(1, listOf(voice(1, 0, const(400, 0.1f), dsp = { Echo(1, 5, 0.5f, log) }, log = log)), dsp = { Echo(1, 7, 0.5f, log) }, postGain = { 1f }),
+            TrackPlan(2, listOf(voice(2, 0, const(400, 0.1f), log = log)), dsp = { Echo(1, 9, 0.5f, log) }, postGain = { 1f }),
+        ))
+        val bus = LiveBus("P")
+        val before = MixBuffers.alloc
+        var failAt = 1
+        try {
+            while (true) {
+                var n = 0
+                MixBuffers.alloc = { size -> if (++n == failAt) throw OutOfMemoryError("allocation $failAt") else FloatArray(size) }
+                val s = try { MixSession.open(plan, at = 200, live = bus, maxBlockFrames = 64) } catch (e: OutOfMemoryError) { null }
+                if (s != null) { s.close(); break }
+                assertEquals("allocation $failAt failed: closed what was opened", log.opened, log.closed)
+                assertEquals("allocation $failAt failed: no live subscription left", 0, bus.sessions)
+                failAt++
+            }
+        } finally { MixBuffers.alloc = before }
+        assertTrue("every allocation of the making was tried: $failAt", failAt > 5)
+        assertEquals(log.opened, log.closed)
+        assertEquals(0, bus.sessions)
+    }
+
     /** The timeline is exactly its length in frames: never a frame more (F93's guarantee for what follows). */
     @Test fun theMixIsExactlyTheTimelinesLength() {
         val plan = MixPlan(mono, 1000, listOf(TrackPlan(1, listOf(voice(1, 900, const(100, 1f))), null, { 1f })))
