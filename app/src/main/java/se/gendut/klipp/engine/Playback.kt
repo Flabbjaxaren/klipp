@@ -194,6 +194,12 @@ object CompositionBuilder {
         return b.build()
     }
 
+    /** The continuous core's mixed sound ([frames] at [rate], the timeline's length) as the composition's one audio sequence. */
+    private fun mixedSequence(uri: Uri, frames: Long, rate: Int): EditedMediaItemSequence =
+        EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO)).addItem(
+            EditedMediaItem.Builder(MediaItem.fromUri(uri)).setDurationUs(frames * 1_000_000L / rate).setRemoveVideo(true).build()
+        ).build()
+
     /**
      * What a piece plays – the file and the channel picks – or null (nothing yet, or at all): the one resolver of the old
      * path's pieces and the continuous mix's voices (F68, frozen into its plan). The clip's stream and channels may be
@@ -565,7 +571,9 @@ object CompositionBuilder {
         output: ExportSettings? = null,
         /** The project's own looks beside the timeline (see [buildFull]). */
         side: ProjectSide = ProjectSide.live(),
-    ): Composition? = buildFull(s, uriOf, look, master, overlays, grades = grades, fx = fx, hdrMode = hdrMode, output = output, side = side)?.composition
+        /** The export's sound mixed by the continuous core (F68, test builds only): played instead of the pieces. */
+        continuous: se.gendut.klipp.engine.mix.ContinuousExport.Mix? = null,
+    ): Composition? = buildFull(s, uriOf, look, master, overlays, grades = grades, fx = fx, hdrMode = hdrMode, output = output, side = side, continuous = continuous)?.composition
 
     /**
      * Playback's plan before the pre-render substitution (as [buildFull] makes it): same lengths, layers without a playable
@@ -686,9 +694,11 @@ object CompositionBuilder {
          * instead of making it again. Only for the whole timeline (no [range]).
          */
         planned: Planned? = null,
+        /** The export's sound mixed by the continuous core (F68, test builds only, see [build]). */
+        continuous: se.gendut.klipp.engine.mix.ContinuousExport.Mix? = null,
     ): Built? {
         require(planned == null || (range == null && planned.transitions == transitions)) { "a planned snapshot is for the whole timeline with its own transitions" }
-        return buildPlayable(s.playable(), uriOf, look, master, overlays, forceSingle, grades, fx, meters, hdrMode, videoUriOf, liveGrades, output, nodeCache, previewShort, range, planTransform, transitions, visibleFrom, pick, outShort, side = side, liveLevel = liveLevel, planned = planned)
+        return buildPlayable(s.playable(), uriOf, look, master, overlays, forceSingle, grades, fx, meters, hdrMode, videoUriOf, liveGrades, output, nodeCache, previewShort, range, planTransform, transitions, visibleFrom, pick, outShort, side = side, liveLevel = liveLevel, planned = planned, continuous = continuous)
     }
 
     /** A source frame's time on the timeline (µs) for a file played at [speed] (0: the file's rate not known). */
@@ -726,6 +736,7 @@ object CompositionBuilder {
         side: ProjectSide = ProjectSide.live(),
         liveLevel: ((Long) -> Float)? = null,
         planned: Planned? = null,
+        continuous: se.gendut.klipp.engine.mix.ContinuousExport.Mix? = null,
     ): Built? {
         // the clips' in points on their own frames in the files this build reads (see FrameSnap)
         @Suppress("NAME_SHADOWING") val s = planned?.s ?: FrameSnap.snapshot(s, videoUriOf)
@@ -764,7 +775,10 @@ object CompositionBuilder {
         // export without audio (and pre-render): no audio sequences
         val audio = if (output?.audio == false || range != null) emptyList() else q.audio
         val anySolo = audio.any { it.solo }
-        for ((ti, t) in audio.withIndex()) {
+        // (F68, test builds: the export's sound mixed by the continuous core – one WAV of the timeline's length instead of
+        // the pieces; none when the project has no sound to play, as below)
+        if (continuous != null && output != null && audio.isNotEmpty()) continuous.uri?.let { seqs += mixedSequence(it, continuous.frames, continuous.rate) }
+        else for ((ti, t) in audio.withIndex()) {
             if (!trackPlays(t, anySolo, master)) continue
             val ap = AudioPlanner.plan(t, md)
             val m = if (meters) ti else -1
@@ -1732,6 +1746,23 @@ object Exporter {
         runCatching { AudioRenders.await(context, s, uriOf) }
         // the clips' first frame times in the originals (their in points on their own frames, see FrameSnap)
         runCatching { FrameSnap.await(context, s, uriOf) }
+        // (F68, test builds: the sound mixed by the continuous core, once for every attempt below; a failure fails the
+        // export – a project it can't play is exported the old way, the reason noted)
+        val mix = if (!se.gendut.klipp.engine.mix.ContinuousAudio.export || !settings.audio) null else try {
+            se.gendut.klipp.engine.mix.ContinuousExport.render(context, s, uriOf, master, s.sequence?.sampleRate?.takeIf { it > 0 } ?: 48000) { se.gendut.klipp.CrashReport.note(it) }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { return Result.failure(e) }
+        try {
+            return exportAttempts(context, s, uriOf, name, look, master, grades, fx, settings, side, onProgress, mix)
+        } finally {
+            mix?.file?.delete()
+        }
+    }
+
+    private suspend fun exportAttempts(
+        context: Context, s: Snapshot, uriOf: (Long) -> Uri?, name: String, look: Look, master: Float,
+        grades: Map<Long, ClipGrade>, fx: FxRegistry, settings: ExportSettings, side: ProjectSide, onProgress: (Int) -> Unit,
+        mix: se.gendut.klipp.engine.mix.ContinuousExport.Mix?,
+    ): Result<Uri> {
         val anyHdr = withContext(Dispatchers.IO) { CompositionBuilder.anyHdr(context, s, probe = true, uriOf = uriOf) }
         val anyTen = withContext(Dispatchers.IO) { CompositionBuilder.anyTenBit(context, s, uriOf) }
         // what is made: the same plan the export dialog showed (HDR or SDR, 8 or 10 bits, the codec for the size)
@@ -1743,24 +1774,24 @@ object Exporter {
             // HLG from the grades' OpenDRT: the chain stays SDR (log footage in, HLG code values out of the last node)
             // into a 10-bit surface; only the encoder and the file are told BT.2020 / HLG (see HlgEncoders)
             se.gendut.klipp.CrashReport.note("export: HLG from OpenDRT")
-            return exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), plan.effective, true, side, onProgress)
+            return exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), plan.effective, true, side, onProgress, mix)
         }
         if (plan.hdr) {
-            return exportOnce(context, s, uriOf, name, look, master, grades, fx, androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR, plan.effective, false, side, onProgress)
+            return exportOnce(context, s, uriOf, name, look, master, grades, fx, androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR, plan.effective, false, side, onProgress, mix)
         }
         val tenBit = plan.tenBit
         val st = plan.effective
-        var r = exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), st, tenBit, side, onProgress)
+        var r = exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), st, tenBit, side, onProgress, mix)
         // the HDR tone mapping did not work on the phone: the other path
         if (r.isFailure && anyHdr && r.exceptionOrNull() !is kotlinx.coroutines.CancellationException) {
             fx.free(fx.takeAll())
-            r = exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(true, true), st, tenBit, side, onProgress)
+            r = exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(true, true), st, tenBit, side, onProgress, mix)
         }
         // 10-bit failed (the encoder's input): once more in 8-bit with the chosen format
         if (r.isFailure && tenBit && r.exceptionOrNull() !is kotlinx.coroutines.CancellationException) {
             se.gendut.klipp.CrashReport.note("10-bit export failed (${r.exceptionOrNull()?.message}) – 8-bit")
             fx.free(fx.takeAll())
-            r = exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), settings.copy(hdr = false), false, side, onProgress)
+            r = exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), settings.copy(hdr = false), false, side, onProgress, mix)
         }
         return r
     }
@@ -1768,8 +1799,9 @@ object Exporter {
     private suspend fun exportOnce(
         context: Context, s: Snapshot, uriOf: (Long) -> Uri?, name: String, look: Look, master: Float,
         grades: Map<Long, ClipGrade>, fx: FxRegistry, hdrMode: Int, settings: ExportSettings, tenBit: Boolean, side: ProjectSide, onProgress: (Int) -> Unit,
+        mix: se.gendut.klipp.engine.mix.ContinuousExport.Mix? = null,
     ): Result<Uri> {
-        val comp = CompositionBuilder.build(s, uriOf, look, master, grades = grades, fx = fx, hdrMode = hdrMode, output = settings, side = side) ?: return Result.failure(IllegalStateException(Str.t(R.string.playback_timeline_empty)))
+        val comp = CompositionBuilder.build(s, uriOf, look, master, grades = grades, fx = fx, hdrMode = hdrMode, output = settings, side = side, continuous = mix) ?: return Result.failure(IllegalStateException(Str.t(R.string.playback_timeline_empty)))
         // Auto: a fixed bitrate for the file's format (not Media3's guess from the source frame rate)
         val q = s.sequence
         var st = if (settings.bitrateMbps > 0f || q == null) settings else settings.copy(bitrateMbps = settings.videoMbps(q.width, q.height, s.fps).toFloat())

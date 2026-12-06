@@ -648,9 +648,13 @@ internal class MixSession private constructor(
     }
 }
 
-/** The new audio path (F68) – off: the integration into export and preview isn't done (see the design). */
-internal object ContinuousAudio {
-    const val ENABLED = false
+/**
+ * The new audio path (F68). Off: the old path everywhere. The export's continuous mix (step 5) can be switched on only in
+ * test builds, by the test bridge (TEST_HOOKS) – for its verification; the preview isn't integrated (see the design).
+ */
+object ContinuousAudio {
+    @Volatile var export = false
+        set(v) { require(!v || se.gendut.klipp.BuildConfig.TEST_HOOKS) { "the continuous mix is for test builds only" }; field = v }
 }
 
 /** A [ClipVoiceFactory] from its parts: a source opened per voice, the clip's gain, and its chain (null: none). */

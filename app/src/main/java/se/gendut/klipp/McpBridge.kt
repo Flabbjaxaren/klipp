@@ -544,6 +544,17 @@ object McpBridge {
             texts(l.state)
         },
         // (each test tool behind its own TEST_HOOKS: listOfNotNull's arguments are separate – an if covers only the first)
+        if (!BuildConfig.TEST_HOOKS) null else Tool("continuous_audio", "Test build only (TEST_HOOKS): F68's continuous mix for the export – op=on: the next exports' " +
+            "sound is mixed by the continuous core (one voice per clip, one effect chain per track); op=off: the old path (the default); op=status.",
+            JSONObject().put("op", prop("string", "on | off | status")), listOf("op")) { a ->
+            when (a.getString("op")) {
+                "on" -> se.gendut.klipp.engine.mix.ContinuousAudio.export = true
+                "off" -> se.gendut.klipp.engine.mix.ContinuousAudio.export = false
+                "status" -> Unit
+                else -> error("op is on, off or status")
+            }
+            texts(if (se.gendut.klipp.engine.mix.ContinuousAudio.export) "on" else "off")
+        },
         if (!BuildConfig.TEST_HOOKS) null else Tool("frame_probe", "Test build only (TEST_HOOKS): the player's output frame before the screen's scaling. op=arm keeps every frame " +
             "drawn from now on (the last one); op=save writes the last one to diag/probe_<tag>.raw and returns its size, time and format, " +
             "the video views' sizes (SurfaceView: its buffer) and each clip's played file (original or proxy).",

@@ -1,0 +1,116 @@
+package se.gendut.klipp.engine.mix
+
+import se.gendut.klipp.engine.AfxSnap
+import se.gendut.klipp.engine.AudioChannels
+import se.gendut.klipp.engine.AudioPiece
+import se.gendut.klipp.engine.AudioPlanner
+import se.gendut.klipp.engine.CompositionBuilder
+import se.gendut.klipp.engine.Snapshot
+import se.gendut.klipp.engine.TrackSnap
+import se.gendut.klipp.engine.secToTicks
+
+/*
+ * F68 step 5: the timeline as the continuous core's immutable render order (a MixPlan) – made from the same plan the old
+ * path's pieces come from (AudioPlanner: the clips' ramps, the dissolves' handles and their caps by the sound the files
+ * have), so what sounds where is the old path's; only the cutting into pieces is gone. A clip's base pieces and its
+ * dissolve handles become ONE voice from its first audible frame to its last.
+ *
+ * Every boundary is a frame of one mapping from timeline ticks (SampleClock), never a length rounded on its own (F93).
+ * What a voice plays is resolved here, once, by the old path's resolver (CompositionBuilder.playedPick, with the export's
+ * strict checks of F90/F91) and frozen into the order: a source opened later – a seek's new session – plays that file,
+ * whatever the caches say by then.
+ */
+
+/** A continuous render order, or why this project can't have one (it is then played the old way – said, never silent). */
+internal sealed class ContinuousOrder {
+    class Ready(val plan: MixPlan) : ContinuousOrder()
+    class Unsupported(val reason: String) : ContinuousOrder()
+}
+
+internal object ContinuousPlanner {
+    private const val EPS = 1e-6
+
+    /**
+     * The order for snapshot [s] (playable, its in points on their frames – as the composition plans it) at [rate],
+     * stereo. [md]: the files' lengths (the planner's caps). [resolve]: what a piece plays ([CompositionBuilder.playedPick]
+     * with the export's strictness: it may throw – the export stops, as before). [source]: a voice's sound from its
+     * frozen pick. [chain]: the effects as a chain (null: none on).
+     */
+    fun plan(
+        s: Snapshot,
+        rate: Int,
+        master: Float,
+        md: (Long) -> Double?,
+        resolve: (AudioPiece) -> AudioChannels.Pick?,
+        source: (pick: AudioChannels.Pick, srcStartUs: Long, speed: Double, frames: Long, format: TrackFormat) -> PcmSource,
+        chain: (effects: List<AfxSnap>, format: TrackFormat) -> Dsp?,
+        version: Long = 0,
+    ): ContinuousOrder {
+        val q = s.sequence ?: return ContinuousOrder.Unsupported("no timeline")
+        val format = TrackFormat(rate, 2)
+        val total = SampleClock.frameAt(secToTicks(q.duration).coerceAtLeast(0), rate)
+        val anySolo = q.audio.any { it.solo }
+        val tracks = ArrayList<TrackPlan>()
+        for (t in q.audio) {
+            if (!CompositionBuilder.trackPlays(t, anySolo, master)) continue
+            val ap = AudioPlanner.plan(t, md)
+            val byClip = (ap.base + ap.over).groupBy { it.clip }
+            val voices = ArrayList<ClipVoiceFactory>()
+            for ((clipId, pieces) in byClip) {
+                val c = t.clips.firstOrNull { it.id == clipId } ?: return ContinuousOrder.Unsupported("track ${t.id}: a piece of no clip ($clipId)")
+                val first = pieces.minBy { it.start }
+                // a clip's pieces all play the clip: one file, one speed, one source time line, one set of effects
+                for (p in pieces) {
+                    if (p.item != first.item || p.stream != first.stream || p.channels != first.channels || p.layoutItem != first.layoutItem || p.speed != first.speed || p.afx != first.afx)
+                        return ContinuousOrder.Unsupported("clip $clipId: its pieces don't play one sound")
+                    if (kotlin.math.abs(p.srcIn - (c.sourceIn + (p.start - c.start) * c.speed)) > 1e-6 && !(p.srcIn == 0.0 && c.sourceIn + (p.start - c.start) * c.speed < 0))
+                        return ContinuousOrder.Unsupported("clip $clipId: a piece off its clip's source time")
+                }
+                if (first.speed <= 0) return ContinuousOrder.Unsupported("clip $clipId: played backwards without its reversed file")
+                // the track's effects after the clip's: a clip whose file holds some of the track's effects (rendered noise
+                // reduction or speech enhancement as a track insert, baked into each clip) can't be summed before them
+                if ((first.trackAfx ?: t.afx) != t.afx)
+                    return ContinuousOrder.Unsupported("track ${t.id}: a rendered effect (noise reduction or speech enhancement) as a track insert")
+                val pick = resolve(first) ?: continue // (nothing to play, as the old path: the piece was left out)
+                val startFrame = SampleClock.frameAt(secToTicks(pieces.minOf { it.start }).coerceAtLeast(0), rate)
+                val endFrame = minOf(total, SampleClock.frameAt(secToTicks(pieces.maxOf { it.end }).coerceAtLeast(0), rate))
+                if (endFrame <= startFrame) continue
+                // the source time at the voice's first frame: the clip's own line through that frame's time
+                val srcStart = c.sourceIn + (startFrame.toDouble() / rate - c.start) * c.speed
+                val srcStartUs = Math.round(srcStart * 1e6).coerceAtLeast(0)
+                val sorted = pieces.sortedBy { it.start }
+                val gain = { f: Long -> gainAt(sorted, f.toDouble() / rate) }
+                val effects = first.afx.filter { it.on }
+                val speed = first.speed
+                val frames = endFrame - startFrame
+                voices += PlannedVoice(
+                    clipId, startFrame, endFrame,
+                    source = { source(pick, srcStartUs, speed, frames, format) },
+                    gain = gain,
+                    dsp = if (effects.isEmpty()) null else ({ chain(effects, format) ?: error("clip $clipId: its effects made no chain") }),
+                    sourceRandomAccess = false,
+                )
+            }
+            if (voices.isEmpty()) continue
+            val trackFx = t.afx.filter { it.on }
+            tracks += TrackPlan(
+                t.id, voices,
+                dsp = if (trackFx.isEmpty()) null else ({ chain(trackFx, format) ?: error("track ${t.id}: its effects made no chain") }),
+                postGain = postGain(t, master, rate),
+            )
+        }
+        return ContinuousOrder.Ready(MixPlan(format, total, tracks, monoFold = false, version = version))
+    }
+
+    /** A clip's gain at timeline time [t]: its level (keyframes) × the ramps of the piece there – as the old path's pieces. */
+    internal fun gainAt(pieces: List<AudioPiece>, t: Double): Float {
+        val p = pieces.firstOrNull { t >= it.start - EPS && t < it.end + EPS } ?: return 0f
+        return CompositionBuilder.dbToGain(p.levelAt(t)) * p.gain(t)
+    }
+
+    /** The track's volume (automation) × master at a timeline frame – after the track's effects. */
+    internal fun postGain(t: TrackSnap, master: Float, rate: Int): (Long) -> Float =
+        if (t.hasAutomation) { f -> CompositionBuilder.dbToGain(t.volumeAt(f.toDouble() / rate)) * master }
+        else { val g = CompositionBuilder.dbToGain(t.volumeDb) * master; { _ -> g } }
+
+}
