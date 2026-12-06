@@ -231,8 +231,10 @@ internal object MixPreview {
          * A start moved back before the playhead ([CutSeek.startSec], the picture's or a rendered piece's edge), made with
          * the player's seeks to [seeksUs] (in order – the millisecond on, if any, and the target): from it up to timeline
          * frame [untilFrame] the mix is rendered – its effects' history – but played out as silence. Those very seeks take
-         * it, however late they come; the first seek that isn't the next of them ends it (a new operation – a user's seek
-         * – never inherits it), and so does the last of them taken.
+         * it, however late they come – also when the player merged them and only a later one of them arrives (it keeps
+         * only the latest seek while it waits for a frame: the millisecond on can be dropped and the target come alone);
+         * the first seek that isn't one of them ends it (a new operation – a user's seek – never inherits it), and so does
+         * the last of them taken.
          */
         @Synchronized fun holdUntil(seeksUs: List<Long>, untilFrame: Long) {
             holdSeeks = ArrayDeque(seeksUs.map { clampUs(it) })
@@ -242,8 +244,10 @@ internal object MixPreview {
         /** The silence for a seek to [us] (frame [frame]): the start's, if it is the start's next seek; else none, and the start's ends. */
         @Synchronized internal fun takeHold(us: Long, frame: Long): Long {
             if (hold < 0) return -1
-            if (holdSeeks.firstOrNull() != us || frame >= hold) { hold = -1; holdSeeks.clear(); return -1 }
-            holdSeeks.removeFirst()
+            val at = holdSeeks.indexOf(us)
+            if (at < 0 || frame >= hold) { hold = -1; holdSeeks.clear(); return -1 }
+            // (earlier ones of them that never came – merged by the player – are passed over)
+            repeat(at + 1) { holdSeeks.removeFirst() }
             val h = hold
             if (holdSeeks.isEmpty()) hold = -1
             return h
@@ -254,8 +258,9 @@ internal object MixPreview {
          * stands): a stream exactly at that target takes the start's silence when it reads.
          */
         @Synchronized internal fun holdHere(frame: Long): Long? {
-            if (hold < 0 || holdSeeks.size != 1) return null
-            val target = SampleClock.frameAt(holdSeeks.first() * (se.gendut.klipp.engine.TICKS_PER_SECOND / 1_000_000), plan.format.sampleRate)
+            if (hold < 0 || holdSeeks.isEmpty()) return null
+            // (the start's target: the last of its seeks – none of them came)
+            val target = SampleClock.frameAt(holdSeeks.last() * (se.gendut.klipp.engine.TICKS_PER_SECOND / 1_000_000), plan.format.sampleRate)
             if (frame != target) return null
             val h = hold
             hold = -1; holdSeeks.clear()

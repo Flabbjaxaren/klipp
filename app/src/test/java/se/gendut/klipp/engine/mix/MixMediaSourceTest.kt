@@ -225,6 +225,36 @@ class MixMediaSourceTest {
         } finally { MixPreview.leave("p#9") }
     }
 
+    /**
+     * The player merged the start's pair (it keeps only the latest seek while it waits for a frame): only the target
+     * arrives – it still takes the silence; and a user's seek after it doesn't inherit it.
+     */
+    @Test fun theStartsTargetAloneStillTakesItsSilence() {
+        val p = plan(); val ref = reference(p)
+        val e = MixPreview.prepared("p#11", 1, p, null)
+        try {
+            val (period, s) = period(e)
+            e.holdUntil(listOf(901_000L, 900_000L), 1500)
+            period.seekToUs(900_000)              // the millisecond on never came
+            assertSilentUntil(readFrom(s, 1000), 900, 1500, ref, "the target alone")
+            period.seekToUs(700_000)
+            val after = readFrom(s, 300)
+            for (i in after.indices) assertEquals("a user's seek after it, sample $i", ref[700 * 2 + i], after[i], 0f)
+        } finally { MixPreview.leave("p#11") }
+    }
+
+    /** Neither seek of the pair arrived (the player stood at the target already): silent from the start all the same. */
+    @Test fun neitherOfThePairArrivedStillSilentAtTheStart() {
+        val p = plan(); val ref = reference(p)
+        val e = MixPreview.prepared("p#12", 1, p, null)
+        try {
+            val (period, s) = period(e)
+            period.seekToUs(900_000)
+            e.holdUntil(listOf(901_000L, 900_000L), 1500)
+            assertSilentUntil(readFrom(s, 1000), 900, 1500, ref, "no seek of the pair")
+        } finally { MixPreview.leave("p#12") }
+    }
+
     /** The start's seek dropped (the player stood there already): a stream exactly at the start takes its silence on reading. */
     @Test fun aDroppedStartSeekStillTakesItsSilenceAtTheStart() {
         val p = plan(); val ref = reference(p)
