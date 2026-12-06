@@ -28,9 +28,9 @@ class MixCacheTest {
     @After fun clean() { dir.deleteRecursively(); MixCache.forget(); MixCache.capBytes = 1L shl 30 }
 
     /** [gate]: the first read waits for it (a warm-up held while the cache plays, let go by the test). */
-    private class Noise(val seed: Int, val slowNs: Long = 0, val gate: java.util.concurrent.CountDownLatch? = null) : PcmSource {
+    private class Noise(val seed: Int, val slowNs: Long = 0, val gate: java.util.concurrent.CountDownLatch? = null, val gateFrom: Long = 0) : PcmSource {
         override fun read(at: Long, frames: Int, dest: FloatArray) {
-            gate?.await()
+            if (at >= gateFrom) gate?.await()
             if (slowNs > 0) { val t = System.nanoTime(); while (System.nanoTime() - t < slowNs) Thread.onSpinWait() }
             for (k in 0 until frames) { val x = ((at + k) * 2654435761L + seed * 40503L).toInt(); val v = ((x ushr 8) and 0xffff) / 65536f - 0.5f; dest[k * 2] = v; dest[k * 2 + 1] = -v }
         }
@@ -42,8 +42,8 @@ class MixCacheTest {
         override fun setParam(effect: Int, param: String, value: Float): Float? { if (param != "fb") return null; val w = fb; fb = value; return w }
     }
 
-    private fun plan(frames: Long = 20_000, slowNs: Long = 0, version: Long = 0, gate: java.util.concurrent.CountDownLatch? = null, closes: java.util.concurrent.atomic.AtomicInteger? = null) = MixPlan(fmt, frames, (0 until 2).map { t ->
-        TrackPlan(t + 1L, listOf(PlannedVoice(t + 11L, 0, frames, { Noise(t, slowNs, gate) }, { 0.7f }, { Echo(113 + t, 0.4f, closes) })), { Echo(301, 0.5f, closes) }, { 1f })
+    private fun plan(frames: Long = 20_000, slowNs: Long = 0, version: Long = 0, gate: java.util.concurrent.CountDownLatch? = null, closes: java.util.concurrent.atomic.AtomicInteger? = null, gateFrom: Long = 0) = MixPlan(fmt, frames, (0 until 2).map { t ->
+        TrackPlan(t + 1L, listOf(PlannedVoice(t + 11L, 0, frames, { Noise(t, slowNs, gate, gateFrom) }, { 0.7f }, { Echo(113 + t, 0.4f, closes) })), { Echo(301, 0.5f, closes) }, { 1f })
     }, version = version)
 
     /** Waits (not reading: as playback at its pace leaves the session time) until the session behind took over. */
@@ -94,6 +94,7 @@ class MixCacheTest {
         val a = MixCache.handle(dir, "a", fmt, 5000); MixCache.fill(a, p, { false })
         val b = MixCache.handle(dir, "b", fmt, 5000); MixCache.fill(b, p, { false })
         a.file.setLastModified(System.currentTimeMillis() - 60_000)   // a used longest ago
+        a.release(); b.release()                                       // (no one uses them now)
         val c = MixCache.handle(dir, "c", fmt, 5000); MixCache.fill(c, p, { false })
         assertFalse("the least recently used went", a.file.exists())
         assertTrue(b.file.exists() && c.file.exists() && c.complete)
@@ -101,6 +102,132 @@ class MixCacheTest {
         val d = MixCache.handle(dir, "d", fmt, 5000)
         assertEquals("too big for the cap: nothing written", 0L, MixCache.fill(d, p, { false }))
         assertFalse(d.file.exists())
+    }
+
+    // ---- S7-1: one owner per file, room reserved, files in use kept
+
+    /** Two fills of different orders near the cap, side by side (both held mid-way): together never over the cap. */
+    @Test fun twoFillsSideBySideStayUnderTheCap() {
+        val p = plan(frames = 5000)
+        val size = MixCache.HEADER + 5000L * 2 * 4
+        MixCache.capBytes = size + size / 2
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val held = plan(frames = 5000, gate = gate)
+        val a = MixCache.handle(dir, "ra", fmt, 5000); val b = MixCache.handle(dir, "rb", fmt, 5000)
+        val ta = Thread { MixCache.fill(a, held, { false }) }.apply { start() }
+        val tb = Thread { MixCache.fill(b, held, { false }) }.apply { start() }
+        Thread.sleep(300)
+        gate.countDown(); ta.join(10_000); tb.join(10_000)
+        val total = dir.listFiles().orEmpty().sumOf { it.length() }
+        assertTrue("on disk $total, the cap ${MixCache.capBytes}", total <= MixCache.capBytes)
+        assertTrue("one of them filled", a.complete || b.complete)
+    }
+
+    /** Room is never made by deleting a file someone reads. */
+    @Test fun aFileInUseIsntDeletedForRoom() {
+        val p = plan(frames = 5000)
+        val size = MixCache.HEADER + 5000L * 2 * 4
+        MixCache.capBytes = size + size / 2
+        val a = filled(p, "ua")
+        a.file.setLastModified(System.currentTimeMillis() - 60_000)
+        val buf = FloatArray(200); assertEquals(100, a.read(0, 100, buf))     // read: in use
+        val b = MixCache.handle(dir, "ub", fmt, 5000)
+        MixCache.fill(b, p, { false })
+        assertTrue("the file in use kept", a.file.exists())
+        assertEquals(100, a.read(100, 100, buf))
+    }
+
+    /** The disk: a fill leaves the reserve free – too little room on the disk, nothing written. */
+    @Test fun aFillLeavesTheDisksReserveFree() {
+        val p = plan(frames = 5000)
+        val size = MixCache.HEADER + 5000L * 2 * 4
+        MixCache.usable = { size + MixCache.freeReserve - 1 }
+        try {
+            val h = MixCache.handle(dir, "disk", fmt, 5000)
+            assertEquals(0L, MixCache.fill(h, p, { false }))
+            assertFalse(h.file.exists())
+            MixCache.usable = { size + MixCache.freeReserve }
+            assertEquals(5000L, MixCache.fill(h, p, { false }))
+        } finally { MixCache.usable = { it.usableSpace } }
+    }
+
+    /**
+     * S7-3: one handle per key while it is used; its read handle closed when the last use is let go – never by an older
+     * user while a newer one reads; a use let go reads nothing more.
+     */
+    @Test fun theReadHandleIsClosedByTheLastUseOnly() {
+        val p = plan(frames = 5000)
+        val a1 = filled(p, "rh")
+        val a2 = MixCache.handle(dir, "rh", fmt, 5000)
+        assertTrue("one handle per key", a1 === a2)
+        val buf = FloatArray(200)
+        a2.read(0, 100, buf)
+        assertTrue(a2.isOpen)
+        a1.release()                                   // the older user lets go
+        assertTrue("still open for the newer", a2.isOpen)
+        assertEquals(100, a2.read(100, 100, buf))
+        a2.release()                                   // the last
+        assertFalse("closed", a2.isOpen)
+        try { a2.read(200, 100, buf); org.junit.Assert.fail("a use let go read") } catch (e: java.io.IOException) {}
+        assertFalse("not opened again by it", a2.isOpen)
+        val a3 = MixCache.handle(dir, "rh", fmt, 5000)
+        assertTrue("a new use: a new handle", a3 !== a2)
+        assertEquals(100, a3.read(0, 100, buf))
+    }
+
+    /** The order's use: a swap lets its old cache go, its close the one it has. */
+    @Test fun anOrderLetsGoOfItsCaches() {
+        val p = plan(frames = 5000)
+        val h1 = filled(p, "o1"); val h2 = filled(p, "o2")
+        val e = MixPreview.prepared("oc#1", 1, p, null, h1)
+        val buf = FloatArray(20); h1.read(0, 10, buf)
+        e.swap(p, h2) {}
+        assertFalse("the old one let go", h1.isOpen)
+        h2.read(0, 10, buf)
+        MixPreview.leave("oc#1")
+        assertFalse("the order closed: let go", h2.isOpen)
+    }
+
+    /** Playback, seeks and the export go first: a fill waits while it may not go on, and goes on after. */
+    @Test fun aFillWaitsWhileItMayNotGoOn() {
+        val p = plan(frames = 20_000)
+        var may = false
+        MixCache.mayFill = { may }
+        try {
+            val h = MixCache.handle(dir, "wait", fmt, p.totalFrames)
+            val t = Thread { MixCache.fill(h, p, { false }, block = 1000) }.apply { start() }
+            Thread.sleep(400)
+            assertEquals("nothing filled while it may not", 0L, h.frontier)
+            may = true
+            t.join(10_000)
+            assertTrue(h.complete)
+        } finally { MixCache.mayFill = { MixCache.foreground && !MixCache.exporting && !MixPreview.anyWarming } }
+    }
+
+    /**
+     * A → B → A: the first A writer still running (held) when a second A writer starts. One writer per file: what is filled
+     * never goes back, and the file ends as the reference.
+     */
+    @Test fun aSecondWriterOfTheSameFileWaitsForTheFirst() {
+        val p = plan(); val ref = reference(p)
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val h1 = MixCache.handle(dir, "aba", fmt, p.totalFrames)
+        // (held at 3.5 s: it has filled 3 s by then, its header said less – every second of sound)
+        val first = Thread { MixCache.fill(h1, plan(gate = gate, gateFrom = 3500), { false }, block = 500) }.apply { start() }
+        val until = System.currentTimeMillis() + 5000
+        while (h1.frontier < 3500 && System.currentTimeMillis() < until) Thread.sleep(2)
+        val seen = java.util.Collections.synchronizedList(ArrayList<Long>())
+        val h2 = MixCache.handle(dir, "aba", fmt, p.totalFrames)
+        val watch = Thread { val end = System.currentTimeMillis() + 3000; while (System.currentTimeMillis() < end) { seen += h2.frontier; Thread.sleep(1) } }.apply { start() }
+        val second = Thread { MixCache.fill(h2, p, { false }, block = 1000) }.apply { start() }
+        Thread.sleep(300)
+        // (the first is held: the second waits for it – it writes nothing meanwhile)
+        assertTrue("the second writer waits", second.isAlive)
+        assertEquals("nothing written by the second meanwhile", 3500L, h2.frontier)
+        gate.countDown()
+        first.join(10_000); second.join(10_000); watch.join()
+        for (i in 1 until seen.size) assertTrue("what is filled went back: ${seen[i - 1]} → ${seen[i]}", seen[i] >= seen[i - 1])
+        assertArrayEquals(ref, fileData(MixCache.handle(dir, "aba", fmt, p.totalFrames), p.totalFrames.toInt()), 0f)
     }
 
     // ---- the feeder playing from the cache
@@ -273,6 +400,27 @@ class MixCacheTest {
             Thread.sleep(200)
             assertEquals("the session behind closed its 3 chains", 3, closes.get())
             assertEquals("never handed over", -1L, f.handedOverAt)
+        }
+    }
+
+    /**
+     * S7-2: the cache's file removed while the session behind compares what it renders with it: a cache miss – the session
+     * goes on and takes over, nothing fails.
+     */
+    @Test fun aCacheFileRemovedWhileComparingIsntAFailure() {
+        val p = plan(); val ref = reference(p)
+        val h = filled(p, "cmp")
+        val gate = java.util.concurrent.CountDownLatch(1)
+        MixFeeder(plan(gate = gate), aheadFrames = 300, block = 100, settleMs = 0, cache = { h }).use { f ->
+            f.beforeCompare = { if (h.file.exists()) h.file.delete() }
+            f.seek(5_000)
+            val head = play(f, 5_000, 300)
+            gate.countDown()
+            untilTakenOver(f)
+            val rest = play(f, 5_300, 2000)
+            assertEquals(null, f.failed)
+            assertArrayEquals(ref.copyOfRange(10_000, 10_600), head, 0f)
+            assertArrayEquals(ref.copyOfRange(10_600, 14_600), rest, 0f)
         }
     }
 

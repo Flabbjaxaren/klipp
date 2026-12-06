@@ -96,6 +96,9 @@ internal class MixFeeder(
     /** The cache stopped standing for what is heard (a live change, an override, a new plan or cache, a read failing). */
     private var cacheStopped = false
 
+    /** (tests) called before the session behind reads the cache to compare (a seam to remove the file there). */
+    @Volatile internal var beforeCompare: ((Long) -> Unit)? = null
+
     /** (tests) called between a cache block's read and its publishing (a seam to order the handover by). */
     @Volatile internal var beforeCachePublish: ((Long, Int) -> Unit)? = null
     /** (tests) sessions refused as opened from a plan replaced meanwhile, and opened again from the current one. */
@@ -333,6 +336,7 @@ internal class MixFeeder(
                 val ss = openCurrent(t, cancel)
                 s = ss
                 val buf = FloatArray(block * ch); val ref = FloatArray(block * ch)
+                var compare = true
                 while (true) {
                     val goal = synchronized(lock) {
                         cancel()
@@ -352,8 +356,13 @@ internal class MixFeeder(
                     val n = minOf(block.toLong(), goal - ss.frame).toInt()
                     val at = ss.frame
                     ss.render(at, n, buf)
-                    // (what the cache gave for these frames: the same, bit for bit – or the cache isn't what it says)
-                    if (h.read(at, n, ref) == n) for (i in 0 until n * ch) if (buf[i] != ref[i]) { cacheMismatches++; break }
+                    // (what the cache gave for these frames: the same, bit for bit – or the cache isn't what it says. A file
+                    // gone or cut short meanwhile is a cache miss, not the feeder's failure: nothing more to compare)
+                    if (compare) {
+                        beforeCompare?.invoke(at)
+                        val got = try { h.read(at, n, ref) } catch (e: java.io.IOException) { compare = false; 0 }
+                        if (got == n) for (i in 0 until n * ch) if (buf[i] != ref[i]) { cacheMismatches++; break }
+                    }
                 }
             } catch (e: CancellationException) {
             } catch (e: Throwable) {

@@ -19,13 +19,15 @@ import se.gendut.klipp.engine.Snapshot
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ContinuousPreviewTest {
+    /** This test's own project load (an order of another test's load, left in the registry, never meets it). */
+    private val load = "cp${System.nanoTime()}#1"
     private val s = Snapshot.parse(JSONObject(javaClass.classLoader!!.getResource("snapshot_audio.json")!!.readText()))
     private val uriOf: (Long) -> Uri? = { Uri.parse("file:///m/$it.mp4") }
 
     private fun settled(p: ContinuousPreview): ContinuousExport.Mix? {
         val end = System.currentTimeMillis() + 5000
-        var m = p.update(s, uriOf, "p#1", 1f)
-        while (p.state == "preparing") { check(System.currentTimeMillis() < end) { "never planned" }; Thread.sleep(5); m = p.update(s, uriOf, "p#1", 1f) }
+        var m = p.update(s, uriOf, load, 1f)
+        while (p.state == "preparing") { check(System.currentTimeMillis() < end) { "never planned" }; Thread.sleep(5); m = p.update(s, uriOf, load, 1f) }
         return m
     }
 

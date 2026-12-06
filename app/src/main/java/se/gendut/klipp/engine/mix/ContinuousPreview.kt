@@ -325,12 +325,15 @@ class ContinuousPreview internal constructor(
         writer?.stop = true; writer = null
         if (h == null || h.complete) return
         val w = Writer(h.key); writer = w
+        // (the writer's own use of the file, taken now: the order may let its own go before the thread starts)
+        MixCache.retain(h)
         Thread({
             runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
             val t0 = System.nanoTime()
             runCatching { MixCache.fill(h, plan, stopped = { w.stop }) }
                 .onFailure { e -> if (e !is java.util.concurrent.CancellationException) se.gendut.klipp.CrashReport.note("mix cache: filling failed – ${e.javaClass.simpleName}: ${e.message}") }
             if (se.gendut.klipp.BuildConfig.TEST_HOOKS) android.util.Log.i("KlippMix", "cache ${h.key.take(8)} filled to ${h.frontier} of ${h.totalFrames} in ${(System.nanoTime() - t0) / 1_000_000} ms${if (w.stop) " (stopped)" else ""}")
+            h.release()
         }, "klipp-mix-cache").apply { isDaemon = true; start() }
     }
 
@@ -360,7 +363,8 @@ class ContinuousPreview internal constructor(
         }
         val handle = (result.getOrNull() as? ContinuousOrder.Ready)?.let { r -> runCatching { cacheFor(r, key, s, uriOf, master, picks.sorted()) }.getOrNull() }
         synchronized(lock) {
-            if (n != asked || token != this.token) return
+            // (a handle this order won't use is let go)
+            if (n != asked || token != this.token) { handle?.release(); return }
             // what the core can't play is a decision made before (Unsupported; a reversed clip whose file is still being
             // made is one too, until it is ready); anything else thrown is a failure: said, no sound – not the old path
             val o = result.getOrElse { e ->

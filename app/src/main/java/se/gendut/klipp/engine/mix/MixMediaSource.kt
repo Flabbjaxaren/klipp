@@ -340,7 +340,10 @@ internal object MixPreview {
             require(next.totalFrames == plan.totalFrames && next.format == plan.format) { "a swap keeps the structure" }
             commit()
             plan = next
+            // (the order's use of its cache: the new one taken over, the old one let go – the last use closes its file)
+            val old = cacheNow
             cacheNow = cache
+            old?.release()
             if (se.gendut.klipp.BuildConfig.TEST_HOOKS) android.util.Log.i("KlippMix", "$token/$gen swaps to plan ${next.version} in place")
         }
 
@@ -351,7 +354,10 @@ internal object MixPreview {
         /** How far a warm-up going on has come (0–1), or null. */
         val warmProgress: Float? @Synchronized get() = feeder?.takeIf { it.warming }?.progress
 
-        @Synchronized fun close() { closed = true; parked?.cancel(false); parked = null; feeder?.close(); feeder = null; holders.clear() }
+        @Synchronized fun close() {
+            closed = true; parked?.cancel(false); parked = null; feeder?.close(); feeder = null; holders.clear()
+            cacheNow?.release(); cacheNow = null
+        }
 
         /** A start's silence: its seeks (µs, in order) not yet taken, and the frame it lasts until. */
         private var holdSeeks = ArrayDeque<Long>()

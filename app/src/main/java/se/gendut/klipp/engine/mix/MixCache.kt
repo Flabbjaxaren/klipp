@@ -4,7 +4,6 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 /*
@@ -18,13 +17,31 @@ import java.util.concurrent.atomic.AtomicLong
  * The key is the order's audio (the snapshot's sound, its files and what is made of them, the master), the files'
  * identities, the format and the app's version (another version may render differently): a change of any of them is
  * another file.
+ *
+ * Ownership, one registry for all of it (under this object's lock): a key's [Handle] is one object in this process while
+ * anyone uses it – an order, a writer ([open] / [Handle.release]); its read handle is closed when the last use is
+ * released, and a use released can't read any more. One writer at a time per file ([fill] waits, on its own thread, for
+ * the one before). A fill reserves the file's whole size before it writes; room is made by deleting only files no one
+ * uses, counting what is reserved, and never past the disk's free space less [freeReserve].
  */
 internal object MixCache {
     const val FORMAT = 1
     private const val MAGIC = 0x4B4D5843 // "KMXC"
     const val HEADER = 64
     @Volatile var capBytes = 1L shl 30
+    /** What a fill leaves free on the disk (as the export's own check). */
+    @Volatile var freeReserve = 256L shl 20
+    /** (tests) the disk's free space. */
+    @Volatile internal var usable: (File) -> Long = { it.usableSpace }
     @Volatile private var root: File? = null
+
+    /**
+     * When a writer may go on (checked between its blocks): the app in front, no export running, no seek warming up –
+     * playback, seeks and the export go first. A writer waits, it doesn't stop.
+     */
+    @Volatile var mayFill: () -> Boolean = { foreground && !exporting && !MixPreview.anyWarming }
+    @Volatile var foreground = true
+    @Volatile var exporting = false
 
     /** The cache's directory ([context]'s cache dir; tests set their own). */
     fun init(dir: File) { root = dir.apply { mkdirs() } }
@@ -38,30 +55,38 @@ internal object MixCache {
         return md.digest().take(16).joinToString("") { "%02x".format(it) }
     }
 
-    /** What is filled of each file now (frames), in this process: the writers say it as they go. */
-    private val frontiers = ConcurrentHashMap<String, AtomicLong>()
+    private val lock = Object()
+    /** The handles in use: one per key. */
+    private val handles = HashMap<String, Handle>()
 
-    /** A file of [key] for [plan]'s format and length: what is filled of it, or null when there is none. */
-    class Handle(val key: String, val file: File, val format: TrackFormat, val totalFrames: Long) {
-        internal val filled: AtomicLong = frontiers.getOrPut(key) { AtomicLong(readFilled(file, format, totalFrames)) }.also { f ->
-            // (what this process knows is checked against the file: one deleted or cut short – the system clears caches –
-            // holds only what its length holds)
-            val holds = if (!file.isFile) 0L else minOf(f.get(), maxOf(0L, (file.length() - HEADER) / (format.channels * 4L)))
-            if (holds < f.get()) f.set(holds)
-        }
+    /** A key's file in use: what is filled of it; read it while the use isn't released. */
+    class Handle internal constructor(val key: String, val file: File, val format: TrackFormat, val totalFrames: Long) {
+        internal val filled = AtomicLong(readFilled(file, format, totalFrames))
         /** Frames filled from the start (all of them: complete). */
         val frontier: Long get() = filled.get()
         val complete: Boolean get() = frontier >= totalFrames
+        // (under MixCache's lock)
+        internal var users = 0
+        internal var writer: Any? = null
+        internal var reserved = 0L
+        // (under this handle's monitor)
         private var raf: RandomAccessFile? = null
         private var bb: ByteBuffer? = null
+        @Volatile private var released = false
 
-        /** Up to [frames] frames from [frame] into [dest] – only what is filled; the frames read (0: none there yet). */
-        /** As [read]; a file gone or cut short throws [java.io.IOException] (the frontier then held back to what it holds). */
+        /** The file's size when complete. */
+        val size: Long get() = HEADER + totalFrames * format.channels * 4L
+
+        /**
+         * Up to [frames] frames from [frame] into [dest] – only what is filled; the frames read (0: none there yet). A file
+         * gone or cut short – or every use released – throws [java.io.IOException]: a cache miss, not a failure.
+         */
         @Synchronized fun read(frame: Long, frames: Int, dest: FloatArray): Int {
+            if (released) throw java.io.IOException("the mix cache's file $key is released")
             val n = minOf(frames.toLong(), frontier - frame).toInt()
             if (n <= 0) return 0
             if (!file.isFile || file.length() < HEADER + (frame + n) * format.channels * 4L) {
-                runCatching { raf?.close() }; raf = null
+                closeLocked()
                 filled.set(if (file.isFile) maxOf(0L, (file.length() - HEADER) / (format.channels * 4L)) else 0L)
                 throw java.io.IOException("the mix cache's file $key is gone or shorter than said")
             }
@@ -69,20 +94,52 @@ internal object MixCache {
             val r = raf ?: RandomAccessFile(file, "r").also { raf = it }
             val buf = bb?.takeIf { it.capacity() >= n * ch * 4 } ?: ByteBuffer.allocate(n * ch * 4).order(ByteOrder.LITTLE_ENDIAN).also { bb = it }
             buf.clear(); buf.limit(n * ch * 4)
-            r.channel.read(buf, HEADER + frame * ch * 4)
+            try { r.channel.read(buf, HEADER + frame * ch * 4) } catch (e: java.io.IOException) { closeLocked(); throw e }
             buf.flip()
             buf.asFloatBuffer().get(dest, 0, n * ch)
             return n
         }
 
-        @Synchronized fun close() { runCatching { raf?.close() }; raf = null }
+        /** One use less: the last one closes the read handle (and this object leaves the registry). */
+        fun release() = MixCache.release(this)
+
+        /** (tests) the read handle open. */
+        internal val isOpen: Boolean @Synchronized get() = raf != null
+
+        @Synchronized internal fun closeForGood() { released = true; closeLocked() }
+        private fun closeLocked() { runCatching { raf?.close() }; raf = null }
+
+        /** (MixCache's lock) what this process knows checked against the file: one deleted or cut short holds what it holds. */
+        internal fun recheck() {
+            val holds = if (!file.isFile) 0L else minOf(filled.get(), maxOf(0L, (file.length() - HEADER) / (format.channels * 4L)))
+            if (holds < filled.get()) filled.set(holds)
+        }
     }
 
-    /** The handle of [key]'s file for an order of [format] and [totalFrames] (made when it is filled first). */
-    fun handle(dir: File, key: String, format: TrackFormat, totalFrames: Long): Handle =
-        Handle(key, File(dir, "$key.f32"), format, totalFrames).also { touch(it.file) }
+    /** A use of [key]'s file for an order of [format] and [totalFrames] – the one handle there is for it, or a new one. */
+    fun open(dir: File, key: String, format: TrackFormat, totalFrames: Long): Handle = synchronized(lock) {
+        val h = handles[key]?.takeIf { it.format == format && it.totalFrames == totalFrames }
+            ?: Handle(key, File(dir, "$key.f32"), format, totalFrames).also { handles[key] = it }
+        h.recheck()
+        h.users++
+        if (h.file.exists()) h.file.setLastModified(System.currentTimeMillis())
+        h
+    }
 
-    private fun touch(f: File) { if (f.exists()) f.setLastModified(System.currentTimeMillis()) }
+    /** [open] (the name the callers had). */
+    fun handle(dir: File, key: String, format: TrackFormat, totalFrames: Long): Handle = open(dir, key, format, totalFrames)
+
+    /** One more use of [h] (a writer of it). */
+    internal fun retain(h: Handle) = synchronized(lock) { h.users++ }
+
+    private fun release(h: Handle) {
+        val last = synchronized(lock) {
+            if (h.users <= 0) return
+            h.users--
+            (h.users == 0 && h.writer == null).also { if (it && handles[h.key] === h) handles.remove(h.key) }
+        }
+        if (last) h.closeForGood()
+    }
 
     /** The frames a file says are filled (0: none, or not a file of this format and length). */
     internal fun readFilled(file: File, format: TrackFormat, totalFrames: Long): Long {
@@ -101,14 +158,64 @@ internal object MixCache {
 
     /**
      * Fills [handle]'s file from the start with [plan] rendered from the timeline's start, without live controls, until
-     * it is complete or [stopped] (checked between blocks). What is filled already is rendered again (no state can be had
-     * without it) but not written again. Returns the frames filled. Room is made first: the least recently used files go
-     * until this one fits under [capBytes]; if it can't, nothing is written.
+     * it is complete or [stopped] (checked between blocks). The file's one writer: another writing it now is waited for (on
+     * this thread – never the UI's or the player's); its whole size reserved first (nothing written if there is no room).
+     * Between blocks it waits while [mayFill] says no. What is filled already is rendered again (no state can be had
+     * without it) but not written again. Returns the frames filled.
      */
     fun fill(handle: Handle, plan: MixPlan, stopped: () -> Boolean, threads: Int = 1, block: Int = 4096, said: (Long) -> Unit = {}): Long {
+        val me = Any()
+        retain(handle)
+        try {
+            if (!own(handle, me, stopped)) return handle.frontier
+            try {
+                if (!reserve(handle)) return handle.frontier
+                write(handle, plan, stopped, block, said)
+            } finally {
+                synchronized(lock) { handle.writer = null; handle.reserved = 0; lock.notifyAll() }
+            }
+            return handle.frontier
+        } finally { handle.release() }
+    }
+
+    /** [me] the file's one writer – waiting for the one before (stopped meanwhile: not). */
+    private fun own(h: Handle, me: Any, stopped: () -> Boolean): Boolean = synchronized(lock) {
+        while (h.writer != null) { if (stopped()) return false; lock.wait(50) }
+        h.writer = me
+        true
+    }
+
+    /**
+     * Room for [h]'s whole file under the cap, counting what every fill going on has reserved, and on the disk: the least
+     * recently used files no one uses are deleted first. False: there is none (nothing deleted for it then).
+     */
+    internal fun reserve(h: Handle): Boolean = synchronized(lock) {
+        val dir = h.file.parentFile!!.apply { mkdirs() }
+        val inUse = handles.values.associateBy { it.file }
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".f32") }.orEmpty().toList()
+        // (every file in use counted from the registry – what it holds or has reserved, whether the listing caught it being
+        // made or not – and the other files as they lie)
+        var used = handles.values.filter { it !== h }.sumOf { maxOf(if (it.file.exists()) it.file.length() else 0L, it.reserved) } +
+            files.filter { it != h.file && inUse[it] == null }.sumOf { it.length() }
+        val mine = if (h.file.exists()) h.file.length() else 0L
+        val need = h.size
+        if (need > capBytes) return false
+        // (the disk: what this file still grows by, and a reserve left free)
+        if (usable(dir) - (need - mine) < freeReserve) return false
+        val free = files.filter { it != h.file && inUse[it] == null }.sortedBy { it.lastModified() }
+        val gone = ArrayList<File>()
+        for (f in free) {
+            if (used + need <= capBytes) break
+            used -= f.length(); gone += f
+        }
+        if (used + need > capBytes) return false
+        for (f in gone) f.delete()
+        h.reserved = need
+        true
+    }
+
+    private fun write(handle: Handle, plan: MixPlan, stopped: () -> Boolean, block: Int, said: (Long) -> Unit) {
         val ch = plan.format.channels
-        val size = HEADER + plan.totalFrames * ch * 4
-        if (!makeRoom(handle.file.parentFile!!, size, keep = handle.file)) return handle.frontier
         // (the file as it is now: one deleted or cut short since is filled from where it really ends)
         val onDisk = if (handle.file.isFile) readFilled(handle.file, plan.format, plan.totalFrames) else 0L
         if (onDisk < handle.frontier) handle.filled.set(onDisk)
@@ -120,6 +227,9 @@ internal object MixCache {
             try { MixSession.open(plan, checkCancelled = { if (stopped()) throw java.util.concurrent.CancellationException("the cache's order went") }, maxBlockFrames = block).use { s ->
                 var at = 0L
                 while (at < plan.totalFrames) {
+                    if (stopped()) break
+                    // (playback, seeks and the export go first: wait, between blocks)
+                    while (!mayFill() && !stopped()) Thread.sleep(100)
                     if (stopped()) break
                     val n = minOf(block.toLong(), plan.totalFrames - at).toInt()
                     s.render(at, n, buf)
@@ -142,7 +252,6 @@ internal object MixCache {
             // (however it ended – done, stopped between blocks or inside one – the header says what is filled)
             header(r, plan, handle.frontier)
         }
-        return handle.frontier
     }
 
     private fun header(r: RandomAccessFile, plan: MixPlan, filled: Long) {
@@ -152,20 +261,9 @@ internal object MixCache {
         r.channel.write(h, 0)
     }
 
-    /** Room for [size] more bytes under the cap, the least recently used files deleted first ([keep] never). */
-    @Synchronized internal fun makeRoom(dir: File, size: Long, keep: File): Boolean {
-        if (size > capBytes) return false
-        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".f32") }.orEmpty().filter { it != keep }.sortedBy { it.lastModified() }
-        var used = files.sumOf { it.length() } + (if (keep.exists()) keep.length() else 0)
-        val need = size - (if (keep.exists()) keep.length() else 0)
-        for (f in files) {
-            if (used + need <= capBytes) break
-            val l = f.length()
-            if (f.delete()) { used -= l; frontiers.remove(f.name.removeSuffix(".f32")) }
-        }
-        return used + need <= capBytes
+    /** (tests) forget every handle (closed) – as a restart. */
+    internal fun forget() {
+        val all = synchronized(lock) { handles.values.toList().also { handles.clear() } }
+        all.forEach { it.closeForGood() }
     }
-
-    /** (tests) forget what this process knows of the files' frontiers. */
-    internal fun forget() = frontiers.clear()
 }
