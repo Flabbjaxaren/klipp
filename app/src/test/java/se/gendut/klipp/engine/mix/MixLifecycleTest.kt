@@ -1,0 +1,245 @@
+package se.gendut.klipp.engine.mix
+
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.decoder.DecoderInputBuffer
+import androidx.media3.exoplayer.FormatHolder
+import androidx.media3.exoplayer.source.MediaPeriod
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.SampleStream
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.trackselection.FixedTrackSelection
+import androidx.media3.exoplayer.upstream.DefaultAllocator
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.nio.ByteOrder
+
+/**
+ * F68 step 6 B: the preview mix's lifecycle across the player's periods. The period attached last owns the order's
+ * feeder: a composition rebuilt for its picture takes it over – its session and what it rendered, kept a while behind
+ * the read point – with no new warm-up; an older period then neither reads nor seeks it, and its release doesn't close
+ * it; released, the owner gives it back to the period before it. A new structure is a new order with a fresh feeder;
+ * a project left (even warming up) or the player released stops it; a feeder no period holds is closed after a while.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class MixLifecycleTest {
+    private val fmt = TrackFormat(1000, 2)
+
+    private class Ramp(val slowMs: Long = 0) : PcmSource {
+        override fun read(at: Long, frames: Int, dest: FloatArray) {
+            if (slowMs > 0) Thread.sleep(slowMs)
+            for (k in 0 until frames) { val v = ((at + k) % 1000) / 1000f; dest[k * 2] = v; dest[k * 2 + 1] = -v }
+        }
+    }
+
+    private fun plan(frames: Long = 6000, slowMs: Long = 0, gain: Float = 1f) =
+        MixPlan(fmt, frames, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, frames, { Ramp(slowMs) }, { gain })), null, { 1f })))
+
+    private fun reference(p: MixPlan): FloatArray {
+        val out = FloatArray(p.totalFrames.toInt() * 2)
+        MixSession.open(p).use { s -> val b = FloatArray(2 * 1024); var f = 0L; while (f < p.totalFrames) { val n = minOf(1024L, p.totalFrames - f).toInt(); s.render(f, n, b); System.arraycopy(b, 0, out, f.toInt() * 2, n * 2); f += n } }
+        return out
+    }
+
+    private class P(val source: MixMediaSource, val period: MediaPeriod, val stream: SampleStream) {
+        fun release() = source.releasePeriod(period)
+    }
+
+    /** A period of [e]'s order (a composition built with it), its stream started at frame [at]. */
+    private fun period(e: MixPreview.Entry, at: Long = 0): P {
+        val src = MixMediaSource(e, e.durationUs, MediaItem.Builder().setUri(e.uri).build())
+        val p = src.createPeriod(MediaSource.MediaPeriodId(Any()), DefaultAllocator(true, 1024), 0)
+        p.prepare(object : MediaPeriod.Callback {
+            override fun onPrepared(mediaPeriod: MediaPeriod) {}
+            override fun onContinueLoadingRequested(source: MediaPeriod) {}
+        }, 0)
+        val streams = arrayOfNulls<SampleStream>(1)
+        val sel: Array<ExoTrackSelection?> = arrayOf(FixedTrackSelection(p.trackGroups[0], 0))
+        p.selectTracks(sel, booleanArrayOf(false), streams, booleanArrayOf(false), at * 1000)
+        val s = streams[0]!!
+        s.readData(FormatHolder(), DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL), SampleStream.FLAG_REQUIRE_FORMAT)
+        return P(src, p, s)
+    }
+
+    /** Reads at least [frames] frames as the renderer does (polling) – whole buffers: all it read is returned. */
+    private fun play(s: SampleStream, frames: Int, ms: Long = 10_000): FloatArray {
+        val out = ArrayList<Float>()
+        val buf = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
+        val end = System.currentTimeMillis() + ms
+        while (out.size < frames * 2) {
+            buf.clear()
+            when (s.readData(FormatHolder(), buf, 0)) {
+                C.RESULT_NOTHING_READ -> { check(System.currentTimeMillis() < end) { "nothing came" }; Thread.sleep(1) }
+                C.RESULT_BUFFER_READ -> {
+                    if (buf.isEndOfStream) break
+                    val d = buf.data!!; d.flip(); val fb = d.order(ByteOrder.nativeOrder()).asFloatBuffer()
+                    while (fb.hasRemaining()) out += fb.get()
+                }
+                else -> {}
+            }
+        }
+        return out.toFloatArray()
+    }
+
+    private fun nothing(s: SampleStream): Boolean {
+        val buf = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
+        repeat(20) { buf.clear(); if (s.readData(FormatHolder(), buf, 0) != C.RESULT_NOTHING_READ) return false; Thread.sleep(2) }
+        return true
+    }
+
+    private fun sameAs(ref: FloatArray, from: Int, got: FloatArray, what: String) {
+        for (i in got.indices) assertEquals("$what, sample $i", ref[from * 2 + i], got[i], 0f)
+    }
+
+    @After fun clean() { MixPreview.leaveAll(); MixPreview.parkMs = 5000 }
+
+    /** A composition rebuilt for its picture (the new period attached, then the old released): no new warm-up. */
+    @Test fun aPictureRebuildTakesTheFeederOverWithNoWarmUp() {
+        val pl = plan(); val ref = reference(pl)
+        val e = MixPreview.prepared("lc#1", 1, pl, null)
+        val p1 = period(e)
+        play(p1.stream, 1500)
+        val f = e.feederNow!!
+        val opened = f.sessionsOpened
+        val p2 = period(e, at = 1000)           // the player's position: behind what was read ahead
+        p1.release()
+        sameAs(ref, 1000, play(p2.stream, 1500), "the new composition from the playhead")
+        assertSame("the same feeder", f, e.feederNow)
+        assertEquals("no new session", opened, f.sessionsOpened)
+        p2.release()
+    }
+
+    /** The other order: the old period released first (the feeder parked), the new one attached after. */
+    @Test fun aRebuildReleasingFirstTakesTheParkedFeeder() {
+        val pl = plan(); val ref = reference(pl)
+        val e = MixPreview.prepared("lc#2", 1, pl, null)
+        val p1 = period(e)
+        play(p1.stream, 1500)
+        val f = e.feederNow!!
+        val opened = f.sessionsOpened
+        p1.release()
+        assertSame("parked, not closed", f, e.feederNow)
+        val p2 = period(e, at = 1000)
+        sameAs(ref, 1000, play(p2.stream, 1500), "from the playhead")
+        assertEquals("no new session", opened, f.sessionsOpened)
+        p2.release()
+    }
+
+    /** Both periods alive: the old one neither reads nor seeks the feeder, and its release doesn't close it. */
+    @Test fun anOldPeriodNeitherReadsNorSeeksTheNewOnesFeeder() {
+        val pl = plan(); val ref = reference(pl)
+        val e = MixPreview.prepared("lc#3", 1, pl, null)
+        val p1 = period(e)
+        val read1 = play(p1.stream, 500).size / 2
+        val p2 = period(e, at = 500)
+        // (the feeder has rendered past the old period's position: were it let read, it could)
+        val f = e.feederNow!!
+        val end = System.currentTimeMillis() + 5000
+        while (f.buffered < read1 - 500 + 50 && System.currentTimeMillis() < end) Thread.sleep(2)
+        assertTrue("rendered past it", f.buffered >= read1 - 500 + 50)
+        assertTrue("the old period reads nothing", nothing(p1.stream))
+        p1.period.seekToUs(4_000_000)           // the old player seeks: not the feeder
+        val a = play(p2.stream, 1000)
+        sameAs(ref, 500, a, "the new period, undisturbed")
+        p1.release()
+        sameAs(ref, 500 + a.size / 2, play(p2.stream, 1000), "after the old one's release")
+        assertTrue(!e.feederNow!!.isClosed)
+        p2.release()
+    }
+
+    /** The newest released (its composition failed, say): the period before it owns the feeder again, from its own frame. */
+    @Test fun theNewestReleasedGivesTheFeederBack() {
+        val pl = plan(); val ref = reference(pl)
+        val e = MixPreview.prepared("lc#4", 1, pl, null)
+        val p1 = period(e)
+        val read = play(p1.stream, 1200).size / 2
+        val p2 = period(e, at = 3000)
+        play(p2.stream, 300)
+        p2.release()
+        sameAs(ref, read, play(p1.stream, 600), "the old period again, from where it was")
+        p1.release()
+    }
+
+    /** A change of structure is a new order: the old one's periods hear nothing, the new one starts fresh. */
+    @Test fun anAudioChangeIsANewOrderWithAFreshFeeder() {
+        val pl = plan(); val pl2 = plan(gain = 0.5f); val ref2 = reference(pl2)
+        val e = MixPreview.prepared("lc#5", 1, pl, null)
+        val p1 = period(e)
+        play(p1.stream, 800)
+        val old = e.feederNow!!
+        val e2 = MixPreview.prepared("lc#5", 2, pl2, null)
+        assertTrue("the old order's period hears nothing", nothing(p1.stream))
+        assertTrue(old.awaitEnded(2000))
+        val p2 = period(e2, at = 800)
+        assertNotSame(old, e2.feederNow)
+        sameAs(ref2, 800, play(p2.stream, 500), "the new order")
+        p1.release(); p2.release()
+    }
+
+    /** The project left while its feeder warms up (a seek far into a slow mix): it stops at once. */
+    @Test fun aProjectLeftWhileWarmingUpStopsIt() {
+        val e = MixPreview.prepared("lc#6", 1, plan(frames = 60_000, slowMs = 5), null)
+        val p1 = period(e, at = 55_000)
+        val f = e.feederNow!!
+        val end = System.currentTimeMillis() + 2000
+        while (!f.warming && System.currentTimeMillis() < end) Thread.sleep(2)
+        assertTrue("warming up", f.warming)
+        MixPreview.leave("lc#6")
+        assertTrue("stopped", f.awaitEnded(2000))
+        assertTrue(nothing(p1.stream))
+        p1.release()
+    }
+
+    /** The player released: every mix stops. */
+    @Test fun thePlayerReleasedStopsEveryMix() {
+        val a = MixPreview.prepared("lc#7a", 1, plan(), null)
+        val b = MixPreview.prepared("lc#7b", 1, plan(), null)
+        val pa = period(a); val pb = period(b)
+        play(pa.stream, 100); play(pb.stream, 100)
+        val fa = a.feederNow!!; val fb = b.feederNow!!
+        MixPreview.leaveAll()
+        assertTrue(fa.awaitEnded(2000) && fb.awaitEnded(2000))
+        assertTrue(nothing(pa.stream) && nothing(pb.stream))
+        pa.release(); pb.release()
+    }
+
+    /** A feeder no period holds is closed after its time (its decoders and chains freed). */
+    @Test fun aParkedFeederIsClosedAfterItsTime() {
+        MixPreview.parkMs = 100
+        val e = MixPreview.prepared("lc#8", 1, plan(), null)
+        val p1 = period(e)
+        play(p1.stream, 100)
+        val f = e.feederNow!!
+        p1.release()
+        assertTrue("closed after its time", f.awaitEnded(2000))
+        assertNull(e.feederNow)
+    }
+
+    /** A live change since: what was rendered isn't what a new session would play – the rebuild's seek opens one. */
+    @Test fun aLiveChangeMakesWhatWasRenderedUnusableForASeek() {
+        val bus = LiveBus("lc#9")
+        val pl = plan()
+        val e = MixPreview.prepared("lc#9", 1, pl, bus)
+        val p1 = period(e)
+        play(p1.stream, 1500)
+        val f = e.feederNow!!
+        val opened = f.sessionsOpened
+        bus.post(LiveChange.Level("lc#9", 1, 0.5f))
+        val p2 = period(e, at = 1000)
+        p1.release()
+        val got = play(p2.stream, 300)
+        assertEquals("a new session", opened + 1, f.sessionsOpened)
+        val ref = reference(pl)
+        assertEquals("with the change: half", ref[1000 * 2 + 2] * 0.5f, got[2], 1e-6f)
+        p2.release()
+    }
+}

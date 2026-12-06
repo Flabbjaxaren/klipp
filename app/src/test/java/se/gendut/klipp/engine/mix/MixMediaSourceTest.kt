@@ -278,7 +278,7 @@ class MixMediaSourceTest {
         val r = s.readData(FormatHolder(), buf, 0)
         assertTrue("after leaving: nothing ($r)", r == C.RESULT_NOTHING_READ || (r == C.RESULT_BUFFER_READ && buf.isEndOfStream))
         assertTrue(MixPreview.entryOf(e.uri) == null)
-        try { e.attach(); org.junit.Assert.fail("attached to a left mix") } catch (x: IllegalStateException) {}
+        try { e.attach(Any()); org.junit.Assert.fail("attached to a left mix") } catch (x: IllegalStateException) {}
         (MixMediaSource(e, e.durationUs, MediaItem.EMPTY)).releasePeriod(period)
     }
 }

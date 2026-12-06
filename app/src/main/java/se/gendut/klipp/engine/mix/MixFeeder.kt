@@ -11,7 +11,9 @@ import java.util.concurrent.CancellationException
  * - The latest seek wins: every seek bumps a generation; the session being made or played for an older one stops at its
  *   next block (its checkCancelled), and nothing rendered for it ever reaches the ring. A burst of seeks (a scrub that
  *   rests, Klipp's +1 ms/−1 ms pairs, paused picks) is let settle [settleMs] before a session is opened at all.
- * - A seek inside what is already rendered just moves the read point: no new session.
+ * - A seek inside what is already rendered just moves the read point: no new session. What is rendered is kept a while
+ *   behind the read point too ([trailFrames]: a composition rebuilt for its picture seeks back to the playhead, which
+ *   lies behind what the player read ahead) – as long as no live change reached the session since it was rendered.
  * - Reading never blocks: while a session warms up (or the ring is empty) a read gives nothing, and [warming] and
  *   [progress] say so – the player buffers, and the UI can show how far the warm-up has come.
  * - Closing (the project left, the composition replaced, the player released) stops the feeder: a read after it gives
@@ -34,6 +36,8 @@ internal class MixFeeder(
      * the same structure – [MixPreview.Entry.swap]; [plan] gives the structure: length and format).
      */
     private val current: () -> MixPlan = { plan },
+    /** How much of what was read is kept behind the read point for a seek back (frames; 0: none). */
+    private val trailFrames: Int = 0,
 ) : AutoCloseable {
     private val ch = plan.format.channels
     private val lock = Object()
@@ -42,12 +46,21 @@ internal class MixFeeder(
     private var gen = 0L
     private var target = 0L
     private var seekAt = 0L
-    /** The ring: frames [ringStart, ringStart + ringFrames) of generation [gen], from [head] in [ring]. */
-    private val ring = FloatArray(Math.multiplyExact(Math.addExact(aheadFrames, block), ch))
-    private val capacity = aheadFrames + block
+    /**
+     * The ring: frames [bufStart, bufStart + bufFrames) of generation [gen], from [head] in [ring]; the read point [readAt]
+     * lies within – before it the trail (kept up to [trailFrames]), from it what is ahead.
+     */
+    private val capacity = Math.addExact(Math.addExact(aheadFrames, block), trailFrames)
+    private val ring = FloatArray(Math.multiplyExact(capacity, ch))
     private var head = 0
-    private var ringStart = 0L
-    private var ringFrames = 0
+    private var bufStart = 0L
+    private var bufFrames = 0
+    private var readAt = 0L
+    /** Frames before this were rendered before a live change reached the session: no seek lands on them. */
+    private var validFrom = 0L
+    private var stamp = -1L
+    private val bufEnd: Long get() = bufStart + bufFrames
+    private val ahead: Int get() = (bufEnd - readAt).toInt()
     private var closed = false
     private var failure: Throwable? = null
     @Volatile private var warmFrame = 0L
@@ -79,16 +92,19 @@ internal class MixFeeder(
         val f = frame.coerceIn(0, plan.totalFrames)
         synchronized(lock) {
             if (closed) return
-            // (inside what is rendered for the current target: just move on to it)
-            if (gen > 0 && ringFrames > 0 && f >= ringStart && f < ringStart + ringFrames) {
-                drop((f - ringStart).toInt())
+            // (inside what is rendered – ahead, or kept behind – and with the live values in force now: just move to it. A
+            // live change since the last block was rendered makes none of it what a new session would play)
+            val fresh = (live?.changes ?: 0L) == stamp
+            if (gen > 0 && fresh && bufFrames > 0 && f >= maxOf(bufStart, validFrom) && f < bufEnd) {
+                readAt = f
+                trim()
                 lock.notifyAll()
                 return
             }
             gen++
             target = f
             seekAt = clock()
-            ringStart = f; ringFrames = 0; head = 0
+            bufStart = f; bufFrames = 0; readAt = f; head = 0; validFrom = f
             lock.notifyAll()
         }
     }
@@ -102,26 +118,34 @@ internal class MixFeeder(
         if (closed || failure != null) return -1
         if (gen == 0L) return 0
         if (frame >= plan.totalFrames) return -1
-        if (frame != ringStart) {
-            if (frame > ringStart && frame < ringStart + ringFrames) drop((frame - ringStart).toInt()) else return 0
+        if (frame != readAt) {
+            if (frame > readAt && frame < bufEnd) readAt = frame else return 0
         }
-        val n = minOf(frames, ringFrames)
+        val n = minOf(frames, ahead)
+        val from = head + (readAt - bufStart).toInt()
         for (k in 0 until n) {
-            val src = ((head + k) % capacity) * ch
+            val src = ((from + k) % capacity) * ch
             System.arraycopy(ring, src, dest, k * ch, ch)
         }
-        drop(n)
+        readAt += n
+        trim()
         lock.notifyAll()
         n
     }
 
     /** Frames rendered ahead of the read point now. */
-    val buffered: Int get() = synchronized(lock) { ringFrames }
+    val buffered: Int get() = synchronized(lock) { ahead }
+
+    /** Keeps at most [trailFrames] behind the read point. */
+    private fun trim() {
+        val excess = (readAt - bufStart - trailFrames).toInt()
+        if (excess > 0) drop(excess)
+    }
 
     private fun drop(n: Int) {
         head = (head + n) % capacity
-        ringStart += n
-        ringFrames -= n
+        bufStart += n
+        bufFrames -= n
     }
 
     /**
@@ -133,7 +157,7 @@ internal class MixFeeder(
         synchronized(lock) {
             if (closed) return
             closed = true
-            ringFrames = 0
+            bufFrames = 0; readAt = bufStart
             lock.notifyAll()
         }
     }
@@ -158,7 +182,7 @@ internal class MixFeeder(
 
     /** What the feeder does next (waits under the lock until there is something). */
     private fun next(sessionGen: Long): Step = synchronized(lock) {
-        while (!closed && (gen == 0L || (gen == sessionGen && (ringFrames >= aheadFrames || ringStart + ringFrames >= plan.totalFrames)))) lock.wait()
+        while (!closed && (gen == 0L || (gen == sessionGen && (ahead >= aheadFrames || bufEnd >= plan.totalFrames)))) lock.wait()
         when {
             closed -> Step.Stop
             gen != sessionGen -> {
@@ -200,12 +224,14 @@ internal class MixFeeder(
                         val at = s.frame
                         val n = minOf(block.toLong(), plan.totalFrames - at).toInt()
                         if (n <= 0) continue
+                        // (the live changes the session can have taken by now: read before it renders – see publish)
+                        val c = live?.changes ?: 0L
                         try {
                             s.render(at, n, buf)
                         } catch (e: CancellationException) {
                             continue
                         }
-                        publish(step.g, at, n, buf)
+                        publish(step.g, at, n, buf, c)
                     }
                 }
             }
@@ -236,13 +262,21 @@ internal class MixFeeder(
     }
 
     /** A rendered block into the ring – only if it is still the latest seek's and follows on from what is there. */
-    private fun publish(g: Long, at: Long, n: Int, buf: FloatArray) = synchronized(lock) {
-        if (closed || gen != g || at != ringStart + ringFrames) { droppedBlocks++; return@synchronized }
+    private fun publish(g: Long, at: Long, n: Int, buf: FloatArray, changes: Long) = synchronized(lock) {
+        if (closed || gen != g || at != bufEnd) { droppedBlocks++; return@synchronized }
+        // (a live change reached the session since the blocks before: they aren't what a seek now would hear)
+        if (changes != stamp) { stamp = changes; validFrom = maxOf(validFrom, at) }
+        // (room: the oldest of the trail goes – never what is ahead)
+        val over = bufFrames + n - capacity
+        if (over > 0) {
+            if (over > readAt - bufStart) { droppedBlocks++; return@synchronized }
+            drop(over)
+        }
         for (k in 0 until n) {
-            val dst = ((head + ringFrames + k) % capacity) * ch
+            val dst = ((head + bufFrames + k) % capacity) * ch
             System.arraycopy(buf, k * ch, ring, dst, ch)
         }
-        ringFrames += n
+        bufFrames += n
         lock.notifyAll()
     }
 }

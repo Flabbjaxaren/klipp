@@ -224,6 +224,9 @@ internal class LiveBus(val project: String) {
     private var seq = 0L
     private var version = 0L
 
+    /** Rises whenever the sessions playing get a change (a post, a commit's [commit] `toRunning`): what they rendered before may differ. */
+    @Volatile var changes = 0L; private set
+
     /** The plan version sessions are opened from now. */
     val planVersion: Long get() = synchronized(lock) { version }
 
@@ -239,6 +242,7 @@ internal class LiveBus(val project: String) {
             current.remove(change.target)
             if (!change.reverts) current[change.target] = Posted(change, n)
             for (q in queues) q.offer(change)
+            changes++
             return n
         }
     }
@@ -262,6 +266,7 @@ internal class LiveBus(val project: String) {
 
     private fun settleLocked(saved: Map<Any, Long>, toRunning: List<LiveChange>) {
         for (c in toRunning) if (c.project == project) for (q in queues) q.offer(c)
+        if (toRunning.isNotEmpty()) changes++
         for ((target, upTo) in saved) {
             val p = current[target] ?: continue
             if (p.seq <= upTo) current.remove(target)

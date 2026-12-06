@@ -35,6 +35,8 @@ class LivePreviewTest {
     private val uriOf: (Long) -> Uri? = { Uri.parse("file:///m/$it.mp4") }
     private val fmt = TrackFormat(1000, 2)
     private val plans = AtomicInteger()
+    /** The period the test reads as (an order's feeder belongs to the period attached last). */
+    private val me = Any()
     /** A planning the test holds back until it lets it go (the order plannings finish in, set by the test). */
     @Volatile private var gateOf: (Snapshot) -> java.util.concurrent.CountDownLatch? = { null }
 
@@ -113,7 +115,7 @@ class LivePreviewTest {
     @Test fun aDragIsHeardInThePlayingSessionInASeeksAndInAClipOpenedLater() {
         val p = preview()
         val e = ready(p, snap())
-        val f = e.attach()
+        val f = e.attach(me)
         try {
             f.seek(0)
             near(0.1f, read(f, 0, 100)[0], "before")
@@ -127,26 +129,26 @@ class LivePreviewTest {
             p.liveParam(FxRegistry.trackKey(5), 0, "t", 0.5)
             near(0.025f, heardAfterSeek(f, 500), "clip and track dragged")
             near(0.05f, heardAfterSeek(f, 3500), "clip 14: only the track's drag")
-        } finally { e.detach(f); p.release() }
+        } finally { e.detach(me); p.release() }
     }
 
     /** Paused (nothing read): the drag's steps are kept as its latest value – the next session plays that. */
     @Test fun aDragWhilePausedIsHeardAtTheNextPlay() {
         val p = preview()
         val e = ready(p, snap())
-        val f = e.attach()
+        val f = e.attach(me)
         try {
             f.seek(0); read(f, 0, 10)
             for (v in listOf(0.9, 0.7, 0.3)) p.liveParam(11, 0, "g", v)
             near(0.03f, heardAfterSeek(f, 2000), "the latest step")
-        } finally { e.detach(f); p.release() }
+        } finally { e.detach(me); p.release() }
     }
 
     /** The volume slider (or line): the clip's level dragged; another clip dragged next reverts the first; let go: none. */
     @Test fun aDraggedLevelIsHeardOnItsClipAlone() {
         val p = preview()
         val e = ready(p, snap())
-        val f = e.attach()
+        val f = e.attach(me)
         try {
             p.liveLevel(11, -6.0206f)
             near(0.05f, heardAfterSeek(f, 1000), "clip 11 dragged −6 dB")
@@ -156,19 +158,19 @@ class LivePreviewTest {
             near(0.05f, heardAfterSeek(f, 4000), "clip 14 dragged")
             p.liveLevel(null, null)
             near(0.1f, heardAfterSeek(f, 4000), "let go")
-        } finally { e.detach(f); p.release() }
+        } finally { e.detach(me); p.release() }
     }
 
     @Test fun aDragCalledOffGivesThePlansValueBack() {
         val p = preview()
         val e = ready(p, snap(g11 = 0.8))
-        val f = e.attach()
+        val f = e.attach(me)
         try {
             p.liveParam(11, 0, "g", 0.5)
             near(0.05f, heardAfterSeek(f, 1000), "dragged")
             p.liveParam(11, 0, "g", null)
             near(0.08f, heardAfterSeek(f, 1000), "called off: the plan's value")
-        } finally { e.detach(f); p.release() }
+        } finally { e.detach(me); p.release() }
     }
 
     /**
@@ -179,7 +181,7 @@ class LivePreviewTest {
         val p = preview()
         val e = ready(p, snap())
         val uri = e.uri
-        val f = e.attach()
+        val f = e.attach(me)
         try {
             p.liveParam(11, 0, "g", 0.5)
             val written = p.saving(11, 0, mapOf("g" to 0.5))
@@ -193,7 +195,7 @@ class LivePreviewTest {
             near(0.03f, heardAfterSeek(f, 1000), "the newer drag stays an override of the new plan")
             p.liveParam(11, 0, "g", null)
             near(0.05f, heardAfterSeek(f, 1000), "called off: the new plan's (saved) value")
-        } finally { e.detach(f); p.release() }
+        } finally { e.detach(me); p.release() }
     }
 
     /**
@@ -203,7 +205,7 @@ class LivePreviewTest {
     @Test fun afterASaveAnUndoIsHeard() {
         val p = preview()
         val e = ready(p, snap())
-        val f = e.attach()
+        val f = e.attach(me)
         try {
             p.liveParam(11, 0, "g", 0.5)
             p.saving(11, 0, mapOf("g" to 0.5))(10)
@@ -213,7 +215,7 @@ class LivePreviewTest {
             val v2 = e.version
             waitFor("the undo's plan") { p.update(snap(g11 = 1.0, serial = 10), uriOf, "p#1", 1f); e.version > v2 }
             near(0.1f, heardAfterSeek(f, 1000), "undone: a new session")
-        } finally { e.detach(f); p.release() }
+        } finally { e.detach(me); p.release() }
     }
 
     /**
@@ -231,9 +233,9 @@ class LivePreviewTest {
             // (an undo of a level and the value at once: a new structure)
             val e2 = ready(p, snap(g11 = 1.0, level11 = -6.0206, serial = 10))
             assertTrue("a new order", e2 !== e)
-            val f = e2.attach()
+            val f = e2.attach(me)
             near(0.05f, heardAfterSeek(f, 1000), "the new plan's value (0.1 × level ½ × g 1)")
-            e2.detach(f)
+            e2.detach(me)
         } finally { p.release() }
     }
 
@@ -256,7 +258,7 @@ class LivePreviewTest {
     @Test fun aDragAfterASaveCalledOffGoesBackToTheSavedValueInTheSameSession() {
         val p = preview()
         val e = ready(p, snap())
-        val f = e.attach()
+        val f = e.attach(me)
         val track = FxRegistry.trackKey(5)
         try {
             f.seek(0)
@@ -273,7 +275,7 @@ class LivePreviewTest {
             at = playUntil(f, at, 0.05f, "called off: back to B")
             assertTrue("within the timeline: $at", at < 6000)
             assertEquals("one session all along", 1, f.sessionsOpened)
-        } finally { e.detach(f); p.release() }
+        } finally { e.detach(me); p.release() }
     }
 
     /**
@@ -284,7 +286,7 @@ class LivePreviewTest {
     @Test fun aSaveUndoneBeforeItsPlanCameEndsTheDrag() {
         val p = preview()
         val e = ready(p, snap())
-        val f = e.attach()
+        val f = e.attach(me)
         val gate = java.util.concurrent.CountDownLatch(1)
         gateOf = { s -> gate.takeIf { s.sequence!!.audio[0].clips.first { it.id == 11L }.afx[0].params["g"] == 0.5 } }
         try {
@@ -307,7 +309,7 @@ class LivePreviewTest {
             playUntil(f, at, 0.1f, "still A")
             near(0.1f, heardAfterSeek(f, 2000), "a seek: A")
             assertEquals(1 + 1, f.sessionsOpened)
-        } finally { gate.countDown(); e.detach(f); p.release() }
+        } finally { gate.countDown(); e.detach(me); p.release() }
     }
 
     /**
@@ -317,7 +319,7 @@ class LivePreviewTest {
     @Test fun aDragCalledOffWhileASaveWaitsForItsPlanGoesBackToTheSavedDrag() {
         val p = preview()
         val e = ready(p, snap())
-        val f = e.attach()
+        val f = e.attach(me)
         val track = FxRegistry.trackKey(5)
         val gate = java.util.concurrent.CountDownLatch(1)
         gateOf = { s -> gate.takeIf { s.sequence!!.audio[0].afx[0].params["t"] == 0.5 } }
@@ -342,7 +344,7 @@ class LivePreviewTest {
             assertTrue("within the timeline: $at", at < 6000)
             assertEquals("one session all along", 1, f.sessionsOpened)
             near(0.05f, heardAfterSeek(f, 500), "a seek: B")
-        } finally { gate.countDown(); e.detach(f); p.release() }
+        } finally { gate.countDown(); e.detach(me); p.release() }
     }
 
     /**
@@ -353,7 +355,7 @@ class LivePreviewTest {
     @Test fun aFailedLaterWriteLeavesTheEarlierWritesValue() {
         val p = preview()
         val e = ready(p, snap())
-        val f = e.attach()
+        val f = e.attach(me)
         val track = FxRegistry.trackKey(5)
         val gate = java.util.concurrent.CountDownLatch(1)
         gateOf = { s -> gate.takeIf { s.sequence!!.audio[0].afx[0].params["t"] == 0.5 } }
@@ -374,21 +376,21 @@ class LivePreviewTest {
             gate.countDown()
             waitFor("B's plan swapped in") { p.update(snap(t5 = 0.5, serial = 10), uriOf, "p#1", 1f); e.version > v }
             playUntil(f, 4001, 0.05f, "B, the plan's")
-        } finally { gate.countDown(); e.detach(f); p.release() }
+        } finally { gate.countDown(); e.detach(me); p.release() }
     }
 
     /** A save that wrote nothing (the write failed, or changed nothing: −1): the drag ends at the plan's value. */
     @Test fun aSaveThatWroteNothingEndsTheDrag() {
         val p = preview()
         val e = ready(p, snap())
-        val f = e.attach()
+        val f = e.attach(me)
         try {
             p.liveParam(11, 0, "g", 0.5)
             near(0.05f, heardAfterSeek(f, 1000), "dragged")
             p.saving(11, 0, mapOf("g" to 0.5))(-1)
             assertEquals("nothing waits", 0, p.pendingWrites)
             near(0.1f, heardAfterSeek(f, 1000), "the plan's value: what the engine has")
-        } finally { e.detach(f); p.release() }
+        } finally { e.detach(me); p.release() }
     }
 
     /**
@@ -399,7 +401,7 @@ class LivePreviewTest {
     @Test fun aSaveIsSettledByItsWriteNotByItsValue() {
         val p = preview()
         val e = ready(p, snap())
-        val f = e.attach()
+        val f = e.attach(me)
         try {
             p.liveParam(11, 0, "g", 0.5)
             val written = p.saving(11, 0, mapOf("g" to 0.5))
@@ -411,7 +413,7 @@ class LivePreviewTest {
             waitFor("the write's plan (the engine kept 0.6)") { p.update(snap(g11 = 0.6, serial = 10), uriOf, "p#1", 1f); e.version > v }
             assertEquals("settled", 0, p.pendingWrites)
             near(0.06f, heardAfterSeek(f, 1000), "the engine's value, not the drag's")
-        } finally { e.detach(f); p.release() }
+        } finally { e.detach(me); p.release() }
     }
 
     /**
@@ -421,7 +423,7 @@ class LivePreviewTest {
     @Test fun quickSavesSettleInTheOrderOfTheirWrites() {
         val p = preview()
         val e = ready(p, snap())
-        val f = e.attach()
+        val f = e.attach(me)
         try {
             p.liveParam(11, 0, "g", 0.5)
             val w1 = p.saving(11, 0, mapOf("g" to 0.5))
@@ -438,14 +440,14 @@ class LivePreviewTest {
             near(0.1f, heardAfterSeek(f, 1000), "A")
             p.liveParam(11, 0, "g", null)
             near(0.1f, heardAfterSeek(f, 1000), "no drag left to call off")
-        } finally { e.detach(f); p.release() }
+        } finally { e.detach(me); p.release() }
     }
 
     /** A value changed with no drag for a clip not open yet: the playing session opens it later from the new value. */
     @Test fun aClipOpenedLaterInThePlayingSessionStartsFromTheNewValue() {
         val p = preview()
         val e = ready(p, snap())
-        val f = e.attach()
+        val f = e.attach(me)
         try {
             f.seek(0); read(f, 0, 10)
             val v = e.version
@@ -454,7 +456,7 @@ class LivePreviewTest {
             val played = read(f, 10, 3500)
             near(0.04f, played[(3500 - 1) * 2], "clip 14, opened at 3 s in the same session")
             assertEquals("no session opened for it", 1, f.sessionsOpened)
-        } finally { e.detach(f); p.release() }
+        } finally { e.detach(me); p.release() }
     }
 
     /**
@@ -492,7 +494,7 @@ class LivePreviewTest {
         }
         fun show() { seenValue = engine; seenSerial = serial; p.update(snap(t5 = engine, serial = serial), uriOf, token, 1f) }
         var e = ready(p, snap(t5 = engine, serial = serial), token)
-        var f = e.attach(); f.seek(0)
+        var f = e.attach(me); f.seek(0)
         var at = 0L
         val log = ArrayList<String>()
         try {
@@ -517,12 +519,12 @@ class LivePreviewTest {
                     ev == 8 && rnd.nextInt(3) == 0 && inFlight.isEmpty() -> {
                         // another project and this one again: a new load – no drag, no write of the old one
                         gate?.countDown(); gate = null
-                        e.detach(f)
+                        e.detach(me)
                         p.update(snap(), uriOf, "other#$seed", 1f)
                         load++; token = "r$seed#$load"; drag = null; writes.clear()
                         seenValue = engine; seenSerial = serial
                         e = ready(p, snap(t5 = engine, serial = serial), token)
-                        f = e.attach(); f.seek(0); at = 0
+                        f = e.attach(me); f.seek(0); at = 0
                         log += "project left and loaded again"
                     }
                     else -> continue
@@ -536,7 +538,7 @@ class LivePreviewTest {
                     throw AssertionError("${x.message}\n  after: ${log.takeLast(12).joinToString(" | ")}", x)
                 }
             }
-        } finally { gate?.countDown(); gateOf = { null }; e.detach(f); p.release() }
+        } finally { gate?.countDown(); gateOf = { null }; e.detach(me); p.release() }
     }
 
     /**
@@ -546,14 +548,14 @@ class LivePreviewTest {
     @Test fun aLevelSavedIsTheChangeTheSliderMade() {
         val p = preview()
         val e = ready(p, snap(level11 = -6.0))
-        val f = e.attach()
+        val f = e.attach(me)
         try {
             near(0.0501f, heardAfterSeek(f, 1000).let { Math.round(it * 10000) / 10000f }, "−6 dB")
             p.liveLevel(11, 2f)
             near(0.0631f, heardAfterSeek(f, 1000).let { Math.round(it * 10000) / 10000f }, "dragged +2 dB")
             p.levelSaving(11, 2f)            // let go: written, +2 dB from the saved level at the playhead
             near(0.0631f, heardAfterSeek(f, 1000).let { Math.round(it * 10000) / 10000f }, "while the write waits: still +2 dB")
-        } finally { e.detach(f); p.release() }
+        } finally { e.detach(me); p.release() }
     }
 
     /** A write made in a load left meanwhile (another project opened): its result is that load's – nothing here. */
@@ -566,9 +568,9 @@ class LivePreviewTest {
             val e2 = ready(p, snap(), "p#2")
             w(10)
             assertEquals(0, p.pendingWrites)
-            val f = e2.attach()
+            val f = e2.attach(me)
             near(0.1f, heardAfterSeek(f, 1000), "the new load: its plan's value")
-            e2.detach(f)
+            e2.detach(me)
         } finally { p.release() }
     }
 
@@ -576,7 +578,7 @@ class LivePreviewTest {
     @Test fun aValueChangedWithoutADragReachesThePlayingSession() {
         val p = preview()
         val e = ready(p, snap())
-        val f = e.attach()
+        val f = e.attach(me)
         try {
             f.seek(0); read(f, 0, 10)
             val v = e.version
@@ -584,7 +586,7 @@ class LivePreviewTest {
             val played = read(f, 10, 2400)
             near(0.05f, played[(2400 - 1) * 2], "the playing session, later")
             assertEquals("no session opened for it", 1, f.sessionsOpened)
-        } finally { e.detach(f); p.release() }
+        } finally { e.detach(me); p.release() }
     }
 
     /**
@@ -611,17 +613,17 @@ class LivePreviewTest {
         try {
             val e1 = ready(p, snap(), "p#1")
             p.liveParam(11, 0, "g", 0.5)
-            val f1 = e1.attach()
+            val f1 = e1.attach(me)
             near(0.05f, heardAfterSeek(f1, 1000), "dragged in its load")
-            e1.detach(f1)
+            e1.detach(me)
             val e2 = ready(p, snap(), "q#1")
-            val f2 = e2.attach()
+            val f2 = e2.attach(me)
             near(0.1f, heardAfterSeek(f2, 1000), "another project: clip 11 is its own")
-            e2.detach(f2)
+            e2.detach(me)
             val e3 = ready(p, snap(), "p#2")
-            val f3 = e3.attach()
+            val f3 = e3.attach(me)
             near(0.1f, heardAfterSeek(f3, 1000), "the project loaded again")
-            e3.detach(f3)
+            e3.detach(me)
             assertTrue("the first load's mix stopped", e1.isClosed)
         } finally { p.release() }
     }
