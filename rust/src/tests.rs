@@ -1771,3 +1771,218 @@ fn deleting_second_stream_sounds_needs_plain_delete() {
     ok(&mut b, "edit.clear", json!({"clips": ids}));
     assert_eq!(count(&b), vec![1, 1, 0, 0], "the plain delete takes just the two sounds");
 }
+
+// ---------------------------------------------------------------- F68: continuous chains (engine/mix's native adapter)
+
+/// Klipp's catalog effects with audible settings (AudioFxCatalog.kt), each alone, and all of them in one chain.
+fn f68_chains() -> Vec<(&'static str, serde_json::Value)> {
+    let one = |id: &str, p: serde_json::Value| json!([{"i": 0, "id": id, "on": true, "p": p}]);
+    let effects = vec![
+        ("denoise", json!({"amount": 60.0})),
+        ("speech_enhance", json!({"mix": 100.0})),
+        ("parametric_eq", json!({"master_gain": 3.0})),
+        ("dynamics_rack", json!({"comp_threshold": -30.0, "comp_ratio": 4.0, "lim_on": 1.0, "lim_threshold": -3.0})),
+        ("hard_limiter", json!({"max": -3.0, "boost": 6.0})),
+        ("pitch_shifter", json!({"semitones": 3.0})),
+        ("delay", json!({"delay": 0.25, "feedback": 50.0, "mix": 50.0})),
+        ("chorus_flanger", json!({"speed": 1.5, "intensity": 60.0, "mix": 50.0})),
+    ];
+    let mut out: Vec<(&'static str, serde_json::Value)> = effects.iter().map(|(id, p)| (*id, one(id, p.clone()))).collect();
+    let all: Vec<serde_json::Value> = effects.iter().enumerate().map(|(i, (id, p))| json!({"i": i, "id": id, "on": true, "p": p})).collect();
+    out.push(("all", serde_json::Value::Array(all)));
+    out
+}
+
+/// Stereo test audio: noise, a tone that comes and goes, clicks – deterministic.
+fn f68_signal(frames: usize, rate: u32) -> Vec<f32> {
+    let mut x = 0x2545F491u32;
+    let mut s = vec![0f32; frames * 2];
+    for f in 0..frames {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        let n = (x as f32 / u32::MAX as f32 - 0.5) * 0.08;
+        let t = f as f32 / rate as f32;
+        let tone = if (t * 2.0) as u32 % 2 == 0 { (t * 2.0 * std::f32::consts::PI * 330.0).sin() * 0.4 } else { 0.0 };
+        let click = if f % (rate as usize / 3) == 100 { 0.9 } else { 0.0 };
+        s[f * 2] = n + tone + click;
+        s[f * 2 + 1] = n * 0.7 + tone * 0.5 - click;
+    }
+    s
+}
+
+/// A chain as the adapter runs it: made, configured for the rate, reset once (so its values don't glide in from the DSP's
+/// defaults), then fed in calls of `blocks(k)` frames.
+fn f68_run(json: &serde_json::Value, continuous: bool, sig: &[f32], rate: u32, blocks: &dyn Fn(usize) -> usize) -> Vec<f32> {
+    let mut c = audio::FxChain::from_json(json).unwrap();
+    if continuous {
+        c = c.continuous();
+    }
+    c.latency_at(rate);
+    c.reset();
+    let mut out = sig.to_vec();
+    let (mut at, mut k) = (0usize, 0usize);
+    let frames = sig.len() / 2;
+    while at < frames {
+        let n = blocks(k).clamp(1, frames - at);
+        c.process(&mut out[at * 2..(at + n) * 2], 2, rate);
+        at += n;
+        k += 1;
+    }
+    out
+}
+
+/// The adapter's chains give the same audio however it is cut into calls – 1, 127, 1024 frames or a changing number –
+/// at 44.1 and 48 kHz, for every catalog effect and all of them together (the learning one included).
+#[test]
+fn f68_a_continuous_chain_doesnt_depend_on_block_sizes() {
+    for rate in [44_100u32, 48_000] {
+        let sig = f68_signal(rate as usize * 3 / 2, rate);
+        for (name, json) in f68_chains() {
+            let whole = f68_run(&json, true, &sig, rate, &|_| usize::MAX);
+            let splits: [(&str, &dyn Fn(usize) -> usize); 4] = [
+                ("1", &|_| 1),
+                ("127", &|_| 127),
+                ("1024", &|_| 1024),
+                ("varying", &|k| [5, 1, 333, 64, 1000, 17, 4096][k % 7]),
+            ];
+            for (split, b) in splits {
+                if split == "1" && name == "all" && rate == 44_100 {
+                    continue; // (the slowest case once is enough)
+                }
+                let got = f68_run(&json, true, &sig, rate, b);
+                let diff = whole.iter().zip(&got).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+                assert!(diff == 0.0, "{name} @ {rate}: blocks of {split} differ by {diff}");
+            }
+        }
+    }
+}
+
+/// Why the continuous chain exists: the old chain's denoise warms up on its first call's block, so its output depends
+/// on the block size (harmless there: every piece starts it afresh; wrong for one chain over a clip).
+#[test]
+fn f68_the_old_chains_warm_up_depends_on_the_first_block() {
+    let rate = 48_000;
+    let sig = f68_signal(rate as usize, rate);
+    let json = &f68_chains()[0].1;
+    let a = f68_run(json, false, &sig, rate, &|_| 1024);
+    let b = f68_run(json, false, &sig, rate, &|_| 4096);
+    let diff = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
+    assert!(diff > 1e-4, "the old warm-up didn't depend on the block: {diff}");
+}
+
+/// Latencies the adapter reports, per effect, at 44.1 and 48 kHz – and an impulse comes out exactly that late.
+#[test]
+fn f68_latencies_are_where_the_audio_comes_out() {
+    let expect = |id: &str, rate: u32| -> usize {
+        match id {
+            "denoise" => 2048 + audio::LEARN_FRAMES,
+            "pitch_shifter" => 2048,
+            "hard_limiter" => if rate == 48_000 { 248 } else { 229 },
+            _ => 0,
+        }
+    };
+    for rate in [44_100u32, 48_000] {
+        for (name, json) in f68_chains() {
+            let mut c = audio::FxChain::from_json(&json).unwrap().continuous();
+            let lat = c.latency_at(rate);
+            if name == "all" {
+                let sum: usize = f68_chains().iter().filter(|(n, _)| *n != "all").map(|(n, _)| expect(n, rate)).sum();
+                assert_eq!(lat, sum, "all @ {rate}");
+            } else {
+                assert_eq!(lat, expect(name, rate), "{name} @ {rate}");
+            }
+        }
+        // an impulse through effects that pass it: it comes out `latency` frames later
+        for (id, p) in [("hard_limiter", json!({"max": 0.0, "boost": 0.0})), ("pitch_shifter", json!({"semitones": 0.0})), ("parametric_eq", json!({"master_gain": 0.0}))] {
+            let json = json!([{"i": 0, "id": id, "on": true, "p": p}]);
+            let mut c = audio::FxChain::from_json(&json).unwrap().continuous();
+            let lat = c.latency_at(rate);
+            let frames = 3 * 4096;
+            let mut s = vec![0f32; frames * 2];
+            s[1000 * 2] = 0.5;
+            s[1000 * 2 + 1] = 0.5;
+            for blk in s.chunks_mut(2 * 300) {
+                c.process(blk, 2, rate);
+            }
+            let peak = (0..frames).max_by(|&a, &b| s[a * 2].abs().partial_cmp(&s[b * 2].abs()).unwrap()).unwrap();
+            assert_eq!(peak, 1000 + lat, "{id} @ {rate}: peak at {peak}, latency {lat}");
+        }
+    }
+}
+
+/// A chain from the start gives the same audio every time (a seek's new session processes from the start), and one that
+/// was used and reset the same as one reset before its first audio.
+#[test]
+fn f68_a_chain_from_the_start_is_the_same_every_time() {
+    let rate = 48_000;
+    let sig = f68_signal(rate as usize, rate);
+    for (name, json) in f68_chains() {
+        let a = f68_run(&json, true, &sig, rate, &|_| 512);
+        let b = f68_run(&json, true, &sig, rate, &|_| 512);
+        assert!(a == b, "{name}: not the same twice");
+        let mut c = audio::FxChain::from_json(&json).unwrap().continuous();
+        c.latency_at(rate);
+        c.reset();
+        let mut x = sig.clone();
+        c.process(&mut x, 2, rate);
+        c.reset();
+        let mut y = sig.clone();
+        c.process(&mut y, 2, rate);
+        assert!(y == f68_run(&json, true, &sig, rate, &|_| usize::MAX), "{name}: a reset chain isn't a new one");
+    }
+}
+
+/// Why the adapter resets a chain before its first audio: a chain that isn't reset glides from the DSP's defaults to its
+/// configured values over its first 20–100 ms (the old path's processor was reset by Media3's flush before it played).
+#[test]
+fn f68_a_chain_not_reset_glides_in_from_the_defaults() {
+    let rate = 48_000;
+    let sig = f68_signal(rate as usize / 2, rate);
+    let json = &f68_chains().into_iter().find(|(n, _)| *n == "parametric_eq").unwrap().1;
+    let mut fresh = audio::FxChain::from_json(json).unwrap().continuous();
+    let mut a = sig.clone();
+    fresh.process(&mut a, 2, rate);
+    let b = f68_run(json, true, &sig, rate, &|_| usize::MAX);
+    let early = a[..2 * 2400].iter().zip(&b[..2 * 2400]).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
+    let late = a[2 * 12000..].iter().zip(&b[2 * 12000..]).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
+    assert!(early > 1e-3, "no glide at the start: {early}");
+    assert!(late < 1e-4, "still apart after 250 ms: {late}");
+}
+
+/// Mono through a chain is the chain's stereo L=R output, averaged (as before; the continuous core feeds the timeline's
+/// stereo instead – a deliberate change, see the design).
+#[test]
+fn f68_mono_is_left_equals_right_averaged() {
+    let rate = 48_000;
+    let st = f68_signal(rate as usize / 2, rate);
+    let mono: Vec<f32> = st.chunks(2).map(|f| f[0]).collect();
+    let both: Vec<f32> = mono.iter().flat_map(|&v| [v, v]).collect();
+    for (name, json) in f68_chains() {
+        let mut m = mono.clone();
+        let mut c = audio::FxChain::from_json(&json).unwrap().continuous();
+        c.latency_at(rate);
+        c.reset();
+        c.process(&mut m, 1, rate);
+        let s = f68_run(&json, true, &both, rate, &|_| usize::MAX);
+        for (i, v) in m.iter().enumerate() {
+            let avg = (s[i * 2] + s[i * 2 + 1]) * 0.5;
+            assert!((v - avg).abs() <= 1e-6, "{name}: frame {i} {v} vs {avg}");
+        }
+    }
+}
+
+/// The adapter's parameter getter: the snapshot's value, then a live one, and none for what doesn't exist.
+#[test]
+fn f68_a_parameter_can_be_read_back() {
+    let json = json!([{"i": 3, "id": "delay", "on": true, "p": {"delay": 0.25, "feedback": 50.0, "mix": 50.0}}]);
+    let mut c = audio::FxChain::from_json(&json).unwrap().continuous();
+    assert_eq!(c.get_param(3, "feedback"), Some(50.0));
+    c.latency_at(48_000);
+    assert!(c.set_param(3, "feedback", 20.0));
+    assert_eq!(c.get_param(3, "feedback"), Some(20.0));
+    assert!(c.set_param(3, "feedback", 50.0));
+    assert_eq!(c.get_param(3, "feedback"), Some(50.0));
+    assert_eq!(c.get_param(3, "nothing"), None);
+    assert_eq!(c.get_param(4, "feedback"), None);
+}

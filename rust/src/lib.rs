@@ -896,6 +896,32 @@ mod jni_audio {
         .unwrap_or(0) as jlong
     }
 
+    /// A continuous chain (F68): like nativeFxNew, but an effect that learns warms up on a fixed hold of first frames,
+    /// so the output doesn't depend on the calls' block sizes. Never reset between pieces by its user.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_se_gendut_klipp_engine_Engine_nativeFxNewContinuous<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, json: JString<'a>) -> jlong {
+        super::jni_api::install_panic_hook();
+        let s = string(&mut env, &json);
+        std::panic::catch_unwind(|| {
+            let v: serde_json::Value = serde_json::from_str(&s).ok()?;
+            audio::FxChain::from_json(&v).map(|c| audio::chain_new(c.continuous()))
+        })
+        .ok()
+        .flatten()
+        .unwrap_or(0) as jlong
+    }
+
+    /// A parameter's value in the chain (rack index `index`); NaN if there is no such effect or parameter.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_se_gendut_klipp_engine_Engine_nativeFxGet<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, fx: jlong, index: jint, param: JString<'a>) -> jdouble {
+        let p = string(&mut env, &param);
+        let Some(c) = audio::chain_get(fx as u64) else { return f64::NAN };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            c.lock().unwrap_or_else(|e| e.into_inner()).get_param(index.max(0) as usize, &p).unwrap_or(f64::NAN)
+        }))
+        .unwrap_or(f64::NAN)
+    }
+
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_se_gendut_klipp_engine_Engine_nativeFxFree(_env: JNIEnv, _c: JClass, fx: jlong) {
         let _ = std::panic::catch_unwind(|| audio::chain_free(fx as u64));

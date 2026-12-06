@@ -181,6 +181,14 @@ class Engine {
         // audio effect chains (no session needed – see rust/src/audio.rs); requires the library to be loaded
         @JvmStatic external fun nativeFxNew(json: String): Long
         @JvmStatic external fun nativeFxFree(fx: Long)
+        /** A continuous chain (F68, engine/mix): an effect that learns warms up on a fixed hold, not on the first block. */
+        @JvmStatic external fun nativeFxNewContinuous(json: String): Long
+        /** A parameter's value in a chain (rack index); NaN if there is none. */
+        @JvmStatic external fun nativeFxGet(fx: Long, index: Int, param: String): Double
+        /** Whether the native library is loaded (the F68 adapter refuses to run without it instead of passing audio through). */
+        @JvmStatic fun nativeLoaded(): Boolean = loadError == null
+        /** (tests: native effect chains open) */
+        @JvmStatic external fun nativeFxCount(): Int
         @JvmStatic external fun nativeFxSet(fx: Long, index: Int, param: String, value: Double): Boolean
         @JvmStatic external fun nativeFxLatency(fx: Long, rate: Int): Int
         @JvmStatic external fun nativeFxReset(fx: Long)

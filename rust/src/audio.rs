@@ -19,6 +19,72 @@ pub struct FxChain {
     /// Per slot: the effect learns from the signal and hasn't heard any yet (after a build, rate change or reset).
     cold: Vec<bool>,
     warm_buf: [Vec<f32>; 2],
+    /// A continuous chain (F68: one chain for a clip's or a track's whole audio, never reset between pieces): an effect
+    /// that learns warms up on a fixed number of first frames instead of the first call's block, so the output doesn't
+    /// depend on how the audio is cut into calls. Per slot: the hold of a learning effect (None for the others).
+    continuous: bool,
+    held: Vec<Option<Hold>>,
+}
+
+/// Frames a learning effect collects in a continuous chain before its warm-up: the warm-up is made of exactly these,
+/// whatever the calls' block sizes – at the cost of this much more latency for the slot.
+pub const LEARN_FRAMES: usize = 2048;
+
+/// A learning effect's input delayed by [`LEARN_FRAMES`]: the first frames are collected, the effect warmed up with them
+/// (repeated for [`WARM_S`]) and only then fed – from the first frame on, delayed. Its first output frames are silence.
+struct Hold {
+    t: usize,
+    first: [Vec<f32>; 2],
+    ring: [Vec<f32>; 2],
+    at: usize,
+    warmed: bool,
+}
+
+impl Hold {
+    fn new() -> Self {
+        Hold { t: 0, first: [Vec::new(), Vec::new()], ring: [vec![0.0; LEARN_FRAMES], vec![0.0; LEARN_FRAMES]], at: 0, warmed: false }
+    }
+
+    /// `chans` (n frames) through the hold and the effect, in place.
+    fn run(&mut self, d: &mut dyn AudioEffect, chans: &mut [&mut [f32]; 2], rate: u32, warm_buf: &mut [Vec<f32>; 2]) {
+        let n = chans[0].len();
+        let before = self.t;
+        for f in 0..n {
+            for c in 0..2 {
+                let x = chans[c][f];
+                if before + f < LEARN_FRAMES {
+                    self.first[c].push(x);
+                }
+                chans[c][f] = self.ring[c][self.at];
+                self.ring[c][self.at] = x;
+            }
+            self.at = (self.at + 1) % LEARN_FRAMES;
+        }
+        self.t += n;
+        // output frames before LEARN_FRAMES are before the input's start: silence, not fed to the effect
+        let s = n.min(LEARN_FRAMES.saturating_sub(before));
+        for c in chans.iter_mut() {
+            c[..s].fill(0.0);
+        }
+        if s == n {
+            return;
+        }
+        if !self.warmed {
+            self.warmed = true;
+            let [wa, wb] = warm_buf;
+            let mut fed = 0usize;
+            while (fed as f32) < WARM_S * rate as f32 {
+                wa.clear();
+                wa.extend_from_slice(&self.first[0]);
+                wb.clear();
+                wb.extend_from_slice(&self.first[1]);
+                d.process(&mut [&mut wa[..], &mut wb[..]]);
+                fed += LEARN_FRAMES;
+            }
+        }
+        let [a, b] = chans;
+        d.process(&mut [&mut a[s..], &mut b[s..]]);
+    }
 }
 
 /// Effects that learn the signal before they act. The noise reduction tracks each band's noise floor by minimum
@@ -93,7 +159,28 @@ impl FxChain {
         if insts.is_empty() {
             return None;
         }
-        Some(FxChain { insts, dsp: Vec::new(), rate: 0, planar: [Vec::new(), Vec::new()], cold: Vec::new(), warm_buf: [Vec::new(), Vec::new()] })
+        Some(FxChain {
+            insts, dsp: Vec::new(), rate: 0, planar: [Vec::new(), Vec::new()], cold: Vec::new(), warm_buf: [Vec::new(), Vec::new()],
+            continuous: false, held: Vec::new(),
+        })
+    }
+
+    /// A continuous chain (see [`FxChain::continuous`]): learning effects warm up on a fixed hold, not the first block.
+    pub fn continuous(mut self) -> Self {
+        self.continuous = true;
+        self.rate = 0;
+        self
+    }
+
+    /// A parameter's value in the chain (the effect with rack index `index`), as set from the snapshot or live.
+    pub fn get_param(&self, index: usize, param: &str) -> Option<f64> {
+        let (_, inst) = self.insts.iter().find(|(i, _)| *i == index)?;
+        match inst.params.get(param)?.value {
+            ParamValue::Float(f) => Some(f),
+            ParamValue::Choice(c) => Some(c as f64),
+            ParamValue::Bool(b) => Some(if b { 1.0 } else { 0.0 }),
+            _ => None,
+        }
     }
 
     fn configure(&mut self, rate: u32) {
@@ -102,7 +189,8 @@ impl FxChain {
         }
         self.rate = rate;
         self.dsp = self.insts.iter().map(|(_, e)| audio_fx::configured(e, Tick::ZERO, rate)).collect();
-        self.cold = self.insts.iter().map(|(_, e)| learns(&e.effect)).collect();
+        self.cold = self.insts.iter().map(|(_, e)| learns(&e.effect) && !self.continuous).collect();
+        self.held = self.insts.iter().map(|(_, e)| (self.continuous && learns(&e.effect)).then(Hold::new)).collect();
     }
 
     /// Changes a parameter while dragging (the effect with rack index `index`). The state (filters, noise profile)
@@ -175,12 +263,16 @@ impl FxChain {
             d.reset();
         }
         for (c, (_, e)) in self.cold.iter_mut().zip(&self.insts) {
-            *c = learns(&e.effect);
+            *c = learns(&e.effect) && !self.continuous;
+        }
+        for h in self.held.iter_mut().flatten() {
+            *h = Hold::new();
         }
     }
 
     pub fn latency(&self) -> usize {
-        self.dsp.iter().flatten().map(|d| d.latency()).sum()
+        let held = self.dsp.iter().zip(&self.held).filter(|(d, h)| d.is_some() && h.is_some()).count();
+        self.dsp.iter().flatten().map(|d| d.latency()).sum::<usize>() + held * LEARN_FRAMES
     }
 
     /// The latency (samples) at a given sample rate – playback compensates for it.
@@ -211,6 +303,10 @@ impl FxChain {
             let mut chans: [&mut [f32]; 2] = [&mut a[..n], &mut b[..n]];
             for (i, d) in self.dsp.iter_mut().enumerate() {
                 let Some(d) = d else { continue };
+                if let Some(Some(h)) = self.held.get_mut(i) {
+                    h.run(d.as_mut(), &mut chans, rate, &mut self.warm_buf);
+                    continue;
+                }
                 if self.cold.get(i).copied().unwrap_or(false) {
                     self.cold[i] = false;
                     let [wa, wb] = &mut self.warm_buf;
