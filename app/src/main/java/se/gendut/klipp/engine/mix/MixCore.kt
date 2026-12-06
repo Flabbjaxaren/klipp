@@ -247,7 +247,10 @@ internal class LiveBus(val project: String) {
      * Plan [newVersion] is the one sessions are opened from now, and it holds the edits in [saved] (target → the sequence
      * number of the change it saved). Sessions opened from here on start without those overrides; a newer change of
      * the same target, and every other override – a drag going on elsewhere – stays. Sessions already running keep the
-     * values they have until they are replaced.
+     * values they have until they are replaced – except for [toRunning]: changes given to the sessions subscribed now
+     * only, in the same locked step (no session opened between them and the version's move misses them) – a newer plan
+     * of the same structure taking over a playing order: its values as their [LiveChange.Base], and the reverts of the
+     * overrides it ends. Never kept for sessions opened later.
      */
     fun commit(newVersion: Long, saved: Map<Any, Long>, toRunning: List<LiveChange> = emptyList()) {
         synchronized(lock) {
@@ -256,14 +259,6 @@ internal class LiveBus(val project: String) {
             version = newVersion
         }
     }
-
-    /**
-     * Edits settled with no new plan (the plan at hand holds them already – a save undone before its plan came, say):
-     * as [commit] without moving the version. [toRunning]: changes for the sessions subscribed now only, in the same
-     * locked step (no session opened between them and the settling misses them) – a [LiveChange.Base] and the revert of
-     * a settled drag; never kept for sessions opened later.
-     */
-    fun settle(saved: Map<Any, Long>, toRunning: List<LiveChange>) = synchronized(lock) { settleLocked(saved, toRunning) }
 
     private fun settleLocked(saved: Map<Any, Long>, toRunning: List<LiveChange>) {
         for (c in toRunning) if (c.project == project) for (q in queues) q.offer(c)

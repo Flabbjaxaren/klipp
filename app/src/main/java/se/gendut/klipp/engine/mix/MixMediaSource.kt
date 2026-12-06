@@ -207,6 +207,9 @@ internal object MixPreview {
      */
     const val AHEAD_PER_SECOND = 4
 
+    /** (tests) the core's block for the feeders made from now on (a test at 1 kHz takes small blocks to hear changes soon). */
+    @Volatile internal var blockFrames = 1024
+
     /**
      * One order of project load [token]: its structure [gen] (the address the player plays) and its current plan. A saved
      * value that changes no structure ([swap]) moves the order to a new plan in place – no new address, no rebuild of the
@@ -224,7 +227,7 @@ internal object MixPreview {
         @Synchronized fun attach(): MixFeeder {
             check(!closed) { "the continuous mix $token/$gen was replaced" }
             attached++
-            return feeder ?: MixFeeder(plan, bus, aheadFrames = plan.format.sampleRate / AHEAD_PER_SECOND, current = ::currentPlan).also { feeder = it }
+            return feeder ?: MixFeeder(plan, bus, aheadFrames = plan.format.sampleRate / AHEAD_PER_SECOND, block = blockFrames, current = ::currentPlan).also { feeder = it }
         }
 
         /** The plan a session is opened from now. */

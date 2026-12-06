@@ -678,12 +678,12 @@ class EditorState(initial: List<Clip> = initialClips()) {
     /** An audio effect slider's drag called off: (clip, effect index, parameter, its saved value) – the drag must not stay. */
     var onFxCancel: ((Long, Int, String, Double) -> Unit)? = null
     /**
-     * Audio effect values are being saved: (clip, effect index, parameters) – the live controls' saving (F68); what it
+     * Audio effect values are written: (clip, effect index, parameter → value) – the live controls' saving (F68); what it
      * returns is the write's callback ([PropsBackend.setAudioFxParams]'s `written`).
      */
-    var onFxSaving: ((Long, Int, Collection<String>) -> ((Long) -> Unit)?)? = null
-    /** A clip's dragged volume is being saved (clip): as [onFxSaving]. */
-    var onLevelSaving: ((Long) -> ((Long) -> Unit)?)? = null
+    var onFxSaving: ((Long, Int, Map<String, Double>) -> ((Long) -> Unit)?)? = null
+    /** A clip's volume is written (clip, its level in dB): as [onFxSaving]. */
+    var onLevelSaving: ((Long, Float) -> ((Long) -> Unit)?)? = null
     var transitions by mutableStateOf(listOf<UiTransition>())
     /** Selected transition (tap it in the timeline). */
     var selectedTransition by mutableStateOf<Long?>(null)

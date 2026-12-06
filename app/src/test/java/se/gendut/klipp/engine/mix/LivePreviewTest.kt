@@ -182,7 +182,7 @@ class LivePreviewTest {
         val f = e.attach()
         try {
             p.liveParam(11, 0, "g", 0.5)
-            val written = p.saving(11, 0, listOf("g"))!!
+            val written = p.saving(11, 0, mapOf("g" to 0.5))
             p.liveParam(11, 0, "g", 0.3)      // dragged on while the save is written
             written(10)
             val v = e.version
@@ -206,7 +206,7 @@ class LivePreviewTest {
         val f = e.attach()
         try {
             p.liveParam(11, 0, "g", 0.5)
-            p.saving(11, 0, listOf("g"))!!(10)
+            p.saving(11, 0, mapOf("g" to 0.5))(10)
             val v = e.version
             waitFor("the save's plan") { p.update(snap(g11 = 0.5, serial = 10), uriOf, "p#1", 1f); e.version > v }
             near(0.05f, heardAfterSeek(f, 1000), "saved")
@@ -225,7 +225,7 @@ class LivePreviewTest {
         val e = ready(p, snap())
         try {
             p.liveParam(11, 0, "g", 0.5)
-            p.saving(11, 0, listOf("g"))!!(10)
+            p.saving(11, 0, mapOf("g" to 0.5))(10)
             val v = e.version
             waitFor("the save's plan") { p.update(snap(g11 = 0.5, serial = 10), uriOf, "p#1", 1f); e.version > v }
             // (an undo of a level and the value at once: a new structure)
@@ -263,7 +263,7 @@ class LivePreviewTest {
             var at = playUntil(f, 0, 0.1f, "A")
             p.liveParam(track, 0, "t", 0.5)
             at = playUntil(f, at, 0.05f, "dragged to B")
-            p.saving(track, 0, listOf("t"))!!(10)
+            p.saving(track, 0, mapOf("t" to 0.5))(10)
             val v = e.version
             waitFor("B's plan swapped in") { p.update(snap(t5 = 0.5, serial = 10), uriOf, "p#1", 1f); e.version > v }
             at = playUntil(f, at, 0.05f, "B saved")
@@ -292,14 +292,14 @@ class LivePreviewTest {
             var at = playUntil(f, 0, 0.1f, "A")
             p.liveParam(11, 0, "g", 0.5)
             at = playUntil(f, at, 0.05f, "dragged to B")
-            val written = p.saving(11, 0, listOf("g"))!!
+            val written = p.saving(11, 0, mapOf("g" to 0.5))
             written(10)
             val v = e.version
             p.update(snap(g11 = 0.5, serial = 10), uriOf, "p#1", 1f)       // the save's snapshot: its planning held
             waitFor("B's planning started") { plans.get() >= 2 }
             p.update(snap(g11 = 1.0, serial = 10), uriOf, "p#1", 1f)       // undone before B's plan came
             at = playUntil(f, at, 0.1f, "the playing session: A again")
-            assertEquals("settled", 0, p.savesPending)
+            assertEquals("settled", 0, p.pendingWrites)
             gate.countDown()
             Thread.sleep(200)
             p.update(snap(g11 = 1.0, serial = 10), uriOf, "p#1", 1f)
@@ -326,7 +326,7 @@ class LivePreviewTest {
             var at = playUntil(f, 0, 0.1f, "A")
             p.liveParam(track, 0, "t", 0.5)
             at = playUntil(f, at, 0.05f, "dragged to B")
-            p.saving(track, 0, listOf("t"))!!(10)
+            p.saving(track, 0, mapOf("t" to 0.5))(10)
             val v = e.version
             p.update(snap(t5 = 0.5, serial = 10), uriOf, "p#1", 1f)        // B's planning: held
             waitFor("B's planning started") { plans.get() >= 2 }
@@ -334,14 +334,46 @@ class LivePreviewTest {
             at = playUntil(f, at, 0.03f, "dragged to C")
             p.liveParam(track, 0, "t", null)
             at = playUntil(f, at, 0.05f, "called off: back to the saved B, not A")
-            assertEquals("still waiting", 1, p.savesPending)
+            // (the save is seen already: B is the snapshot's value, which the plan doesn't hold yet)
             gate.countDown()
             waitFor("B's plan swapped in") { p.update(snap(t5 = 0.5, serial = 10), uriOf, "p#1", 1f); e.version > v }
-            assertEquals("settled", 0, p.savesPending)
+            assertEquals("settled", 0, p.pendingWrites)
             at = playUntil(f, at, 0.05f, "B, the plan's")
             assertTrue("within the timeline: $at", at < 6000)
             assertEquals("one session all along", 1, f.sessionsOpened)
             near(0.05f, heardAfterSeek(f, 500), "a seek: B")
+        } finally { gate.countDown(); e.detach(f); p.release() }
+    }
+
+    /**
+     * A4: two writes of one target, the later one fails, while the earlier one's plan is still being made (held). The
+     * engine has the earlier write's value (B): that is what is heard – not the plan before it (A) – in the playing session
+     * and after a seek, and still once B's plan is in.
+     */
+    @Test fun aFailedLaterWriteLeavesTheEarlierWritesValue() {
+        val p = preview()
+        val e = ready(p, snap())
+        val f = e.attach()
+        val track = FxRegistry.trackKey(5)
+        val gate = java.util.concurrent.CountDownLatch(1)
+        gateOf = { s -> gate.takeIf { s.sequence!!.audio[0].afx[0].params["t"] == 0.5 } }
+        try {
+            f.seek(0)
+            var at = playUntil(f, 0, 0.1f, "A")
+            p.liveParam(track, 0, "t", 0.5)
+            at = playUntil(f, at, 0.05f, "dragged to B")
+            p.saving(track, 0, mapOf("t" to 0.5))(10)                              // B written
+            val v = e.version
+            p.update(snap(t5 = 0.5, serial = 10), uriOf, "p#1", 1f)            // B's planning: held
+            waitFor("B's planning started") { plans.get() >= 2 }
+            p.liveParam(track, 0, "t", 0.3)
+            at = playUntil(f, at, 0.03f, "dragged to C")
+            p.saving(track, 0, mapOf("t" to 0.3))(-1)                              // C's write failed: the engine has B
+            at = playUntil(f, at, 0.05f, "the engine's B, not the plan before it")
+            near(0.05f, heardAfterSeek(f, 4000), "a seek: B")
+            gate.countDown()
+            waitFor("B's plan swapped in") { p.update(snap(t5 = 0.5, serial = 10), uriOf, "p#1", 1f); e.version > v }
+            playUntil(f, 4001, 0.05f, "B, the plan's")
         } finally { gate.countDown(); e.detach(f); p.release() }
     }
 
@@ -353,8 +385,8 @@ class LivePreviewTest {
         try {
             p.liveParam(11, 0, "g", 0.5)
             near(0.05f, heardAfterSeek(f, 1000), "dragged")
-            p.saving(11, 0, listOf("g"))!!(-1)
-            assertEquals("nothing waits", 0, p.savesPending)
+            p.saving(11, 0, mapOf("g" to 0.5))(-1)
+            assertEquals("nothing waits", 0, p.pendingWrites)
             near(0.1f, heardAfterSeek(f, 1000), "the plan's value: what the engine has")
         } finally { e.detach(f); p.release() }
     }
@@ -370,14 +402,14 @@ class LivePreviewTest {
         val f = e.attach()
         try {
             p.liveParam(11, 0, "g", 0.5)
-            val written = p.saving(11, 0, listOf("g"))!!
+            val written = p.saving(11, 0, mapOf("g" to 0.5))
             var v = e.version
             waitFor("a plan from before the write, with the same value") { p.update(snap(g11 = 0.5, serial = 9), uriOf, "p#1", 1f); e.version > v }
-            assertEquals("not settled by it", 1, p.savesPending)
+            assertEquals("not settled by it", 1, p.pendingWrites)
             written(10)
             v = e.version
             waitFor("the write's plan (the engine kept 0.6)") { p.update(snap(g11 = 0.6, serial = 10), uriOf, "p#1", 1f); e.version > v }
-            assertEquals("settled", 0, p.savesPending)
+            assertEquals("settled", 0, p.pendingWrites)
             near(0.06f, heardAfterSeek(f, 1000), "the engine's value, not the drag's")
         } finally { e.detach(f); p.release() }
     }
@@ -392,17 +424,17 @@ class LivePreviewTest {
         val f = e.attach()
         try {
             p.liveParam(11, 0, "g", 0.5)
-            val w1 = p.saving(11, 0, listOf("g"))!!
+            val w1 = p.saving(11, 0, mapOf("g" to 0.5))
             p.liveParam(11, 0, "g", 1.0)
-            val w2 = p.saving(11, 0, listOf("g"))!!
+            val w2 = p.saving(11, 0, mapOf("g" to 1.0))
             w1(10); w2(11)
             var v = e.version
             waitFor("B's plan") { p.update(snap(g11 = 0.5, serial = 10), uriOf, "p#1", 1f); e.version > v }
-            assertEquals("the second save waits", 1, p.savesPending)
+            assertEquals("the second save waits", 1, p.pendingWrites)
             near(0.1f, heardAfterSeek(f, 1000), "the drag back to A stays over B's plan")
             v = e.version
             waitFor("A's plan") { p.update(snap(g11 = 1.0, serial = 11), uriOf, "p#1", 1f); e.version > v }
-            assertEquals("settled", 0, p.savesPending)
+            assertEquals("settled", 0, p.pendingWrites)
             near(0.1f, heardAfterSeek(f, 1000), "A")
             p.liveParam(11, 0, "g", null)
             near(0.1f, heardAfterSeek(f, 1000), "no drag left to call off")
@@ -423,6 +455,104 @@ class LivePreviewTest {
             near(0.04f, played[(3500 - 1) * 2], "clip 14, opened at 3 s in the same session")
             assertEquals("no session opened for it", 1, f.sessionsOpened)
         } finally { e.detach(f); p.release() }
+    }
+
+    /**
+     * The rule, systematically: seeded random sequences of drags, call-offs, saves, writes done or failed (in the order
+     * they were made, as the engine's lock makes them), snapshots, undos, plannings held back and let go, and project
+     * loads. After every step the playing session (no seek) and a session opened by a seek hear what the rule says: the
+     * drag; else the latest write not seen yet (in flight, or done after the latest snapshot); else the latest snapshot's
+     * value – whatever plan is published meanwhile.
+     */
+    @Test fun theRuleHoldsOverRandomSequences() {
+        MixPreview.blockFrames = 16
+        try { for (seed in 1L..12L) ruleRun(seed, 45) } finally { MixPreview.blockFrames = 1024 }
+    }
+
+    private fun ruleRun(seed: Long, steps: Int) {
+        val rnd = java.util.Random(seed)
+        val track = FxRegistry.trackKey(5)
+        val p = preview()
+        var load = 1
+        var token = "r$seed#$load"
+        // the engine (its value and edit serial; the undo steps) and what the preview was shown
+        var engine = 1.0; var serial = 5L; val undo = ArrayList<Double>()
+        var seenValue = 1.0; var seenSerial = 5L
+        // the model's books
+        var drag: Double? = null
+        class W(val value: Double, val cb: (Long) -> Unit) { var serial: Long? = null; var failed = false }
+        val writes = ArrayList<W>()
+        var gate: java.util.concurrent.CountDownLatch? = null
+        gateOf = { gate }
+        fun expected(): Double {
+            drag?.let { return it }
+            val w = writes.filter { !it.failed && (it.serial == null || it.serial!! > seenSerial) }
+                .maxWithOrNull(compareBy<W>({ it.serial ?: Long.MAX_VALUE }, { writes.indexOf(it) }))
+            return w?.value ?: seenValue
+        }
+        fun show() { seenValue = engine; seenSerial = serial; p.update(snap(t5 = engine, serial = serial), uriOf, token, 1f) }
+        var e = ready(p, snap(t5 = engine, serial = serial), token)
+        var f = e.attach(); f.seek(0)
+        var at = 0L
+        val log = ArrayList<String>()
+        try {
+            for (step in 0 until steps) {
+                val inFlight = writes.filter { it.serial == null && !it.failed }
+                val ev = rnd.nextInt(10)
+                when {
+                    ev <= 1 -> { val v = (2 + rnd.nextInt(7)) / 10.0; drag = v; p.liveParam(track, 0, "t", v); log += "drag $v" }
+                    ev == 2 && drag != null -> { drag = null; p.liveParam(track, 0, "t", null); log += "call off" }
+                    ev == 3 && drag != null -> { val v = drag!!; drag = null; writes += W(v, p.saving(track, 0, mapOf("t" to v))); log += "save $v" }
+                    ev == 4 && inFlight.isNotEmpty() -> {
+                        val w = inFlight.first()
+                        if (rnd.nextInt(4) == 0) { w.failed = true; w.cb(-1); log += "write ${w.value} failed" }
+                        else { undo += engine; engine = w.value; serial++; w.serial = serial; w.cb(serial); log += "write ${w.value} done ($serial)" }
+                    }
+                    ev == 5 -> { show(); log += "snapshot $engine ($serial)" }
+                    ev == 6 && undo.isNotEmpty() && inFlight.isEmpty() -> { engine = undo.removeAt(undo.size - 1); log += "undo → $engine"; show() }
+                    ev == 7 -> {
+                        if (gate == null) { gate = java.util.concurrent.CountDownLatch(1); log += "hold plannings" }
+                        else { gate!!.countDown(); gate = null; log += "let plannings go" }
+                    }
+                    ev == 8 && rnd.nextInt(3) == 0 && inFlight.isEmpty() -> {
+                        // another project and this one again: a new load – no drag, no write of the old one
+                        gate?.countDown(); gate = null
+                        e.detach(f)
+                        p.update(snap(), uriOf, "other#$seed", 1f)
+                        load++; token = "r$seed#$load"; drag = null; writes.clear()
+                        seenValue = engine; seenSerial = serial
+                        e = ready(p, snap(t5 = engine, serial = serial), token)
+                        f = e.attach(); f.seek(0); at = 0
+                        log += "project left and loaded again"
+                    }
+                    else -> continue
+                }
+                val want = (expected() * 0.1).toFloat()
+                if (at > 5000) { f.seek(0); at = 0 }
+                try {
+                    at = playUntil(f, at, want, "seed $seed step $step", within = 900)
+                    if (step % 4 == 0) { val k = 500L + rnd.nextInt(4000); near(want, heardAfterSeek(f, k), "seed $seed step $step, a seek"); at = k + 1 }
+                } catch (x: AssertionError) {
+                    throw AssertionError("${x.message}\n  after: ${log.takeLast(12).joinToString(" | ")}", x)
+                }
+            }
+        } finally { gate?.countDown(); gateOf = { null }; e.detach(f); p.release() }
+    }
+
+    /** A write made in a load left meanwhile (another project opened): its result is that load's – nothing here. */
+    @Test fun aWriteOfALoadLeftIsIgnored() {
+        val p = preview()
+        try {
+            ready(p, snap(), "p#1")
+            p.liveParam(11, 0, "g", 0.5)
+            val w = p.saving(11, 0, mapOf("g" to 0.5))
+            val e2 = ready(p, snap(), "p#2")
+            w(10)
+            assertEquals(0, p.pendingWrites)
+            val f = e2.attach()
+            near(0.1f, heardAfterSeek(f, 1000), "the new load: its plan's value")
+            e2.detach(f)
+        } finally { p.release() }
     }
 
     /** A value changed with no drag (undo, a toggle): the playing session gets it – as the old path's chains do. */

@@ -582,7 +582,7 @@ private fun KlippAppContent(
         controller?.let { c ->
             // (F68: a track's dragged effect values being saved – named as the live controls name them)
             fun trackSaving(i: Int, slot: Int, m: Map<String, Double>): ((Long) -> Unit)? =
-                c.snapshot.sequence?.audio?.getOrNull(i)?.let { t -> state.onFxSaving?.invoke(se.gendut.klipp.engine.FxRegistry.trackKey(t.id), slot, m.keys) }
+                c.snapshot.sequence?.audio?.getOrNull(i)?.let { t -> state.onFxSaving?.invoke(se.gendut.klipp.engine.FxRegistry.trackKey(t.id), slot, m) }
             AudioTools(
                 tracks = { c.snapshot.sequence?.audio?.take(MAX_AUDIO_TRACKS).orEmpty() },
                 toggleKf = { i, at, db -> c.toggleTrackKeyframe(i, at, db) },
@@ -869,8 +869,8 @@ private fun KlippAppContent(
         // (a drag called off: the old path's chains get the saved value back, the continuous mix's override is reverted)
         state.onFxCancel = { clip, i, param, v -> playback?.fx?.live(clip, i, param, v); playback?.mixPreview?.liveParam(clip, i, param, null) }
         // (F68: a save names the dragged changes it saves – the continuous mix commits them with the plan holding them)
-        state.onFxSaving = { clip, i, params -> playback?.mixPreview?.saving(clip, i, params) }
-        state.onLevelSaving = { clip -> playback?.mixPreview?.levelSaving(clip) }
+        state.onFxSaving = { clip, i, values -> playback?.mixPreview?.saving(clip, i, values) }
+        state.onLevelSaving = { clip, db -> playback?.mixPreview?.levelSaving(clip, db) }
         // the master (fader and normalization) lives in the app, not the engine: to playback and saved – and an undo step
         // of its own, in the same history as the timeline (it used to be left out: undo took the latest cut instead)
         fun applyMaster() { playback?.master = mixMaster(mix); playback?.refresh(state.playhead.toDouble()); controller.requestSave() }
