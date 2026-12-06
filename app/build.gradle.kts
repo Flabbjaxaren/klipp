@@ -18,6 +18,8 @@ val releaseKey: Properties? = run {
  * (GPL-3.0 §6). From git, or from SOURCE_COMMIT in a source package (no .git there). "-dirty" when the working tree has
  * changes the commit doesn't have (such a build's source is not exactly the linked one).
  */
+// the instrumented audio tests against the test package (see testBuildType)
+val instrumentDesignTest = providers.gradleProperty("klipp.instrument").orNull == "designTest"
 val gitCommit: String = run {
     fun git(vararg a: String) = runCatching {
         val p = ProcessBuilder("git", *a).directory(rootDir).redirectErrorStream(true).start()
@@ -57,8 +59,11 @@ android {
         buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
     }
     // the GPU tests on a phone (src/androidTest): their own app id beside the installed Klipp, so running them never
-    // replaces it or touches its projects (`./gradlew connectedGpuTestAndroidTest`)
-    testBuildType = "gpuTest"
+    // replaces it or touches its projects (`./gradlew connectedGpuTestAndroidTest`).
+    // The audio tests (F68, engine/mix) run against the test package instead – release-signed, its own projects kept:
+    // `./gradlew -Pklipp.instrument=designTest assembleDesignTest assembleDesignTestAndroidTest`, then `adb install -r`
+    // both and `am instrument` – never connected*AndroidTest, which uninstalls the app (and its projects) afterwards.
+    testBuildType = if (instrumentDesignTest) "designTest" else "gpuTest"
     ndkVersion = "29.0.14206865"
     // per-app language in the system settings (Android 13+): English (default) and Swedish
     androidResources { generateLocaleConfig = true }
@@ -108,6 +113,12 @@ android {
             buildConfigField("boolean", "TEST_HOOKS", "true")
             manifestPlaceholders["appLabel"] = "Klipp test"
             matchingFallbacks += "release"
+            // (instrumented: the tests reach classes nothing in the app uses yet – not shrunk away)
+            if (instrumentDesignTest) {
+                isMinifyEnabled = false
+                isShrinkResources = false
+                versionNameSuffix = "-designtest.406-instrumented"
+            }
         }
     }
     packaging {
