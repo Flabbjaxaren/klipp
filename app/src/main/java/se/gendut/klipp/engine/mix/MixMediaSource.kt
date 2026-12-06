@@ -61,6 +61,8 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
     override fun releaseSourceInternal() {}
 
     private fun clamp(us: Long) = Util.constrainValue(us, 0, durationUs)
+    /** (test builds: what the source is asked and gives, for the device measurements) */
+    private fun trace(s: String) { if (se.gendut.klipp.BuildConfig.TEST_HOOKS) android.util.Log.i("KlippMix", "${entry.token}/${entry.version} $s") }
     private fun frameOf(us: Long) = SampleClock.frameAt(us * (se.gendut.klipp.engine.TICKS_PER_SECOND / 1_000_000), rate).coerceAtMost(entry.plan.totalFrames)
     private fun usOf(frame: Long) = frame * 1_000_000 / rate
 
@@ -90,7 +92,7 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
 
         override fun discardBuffer(positionUs: Long, toKeyframe: Boolean) {}
         override fun readDiscontinuity(): Long = C.TIME_UNSET
-        override fun seekToUs(positionUs: Long): Long { val p = clamp(positionUs); streams.forEach { it.seekTo(p) }; return p }
+        override fun seekToUs(positionUs: Long): Long { val p = clamp(positionUs); trace("period seekToUs $positionUs"); streams.forEach { it.seekTo(p) }; return p }
         override fun getAdjustedSeekPositionUs(positionUs: Long, seekParameters: SeekParameters): Long = clamp(positionUs)
 
         /** As far as the feeder has rendered past the read point (the end: everything). */
@@ -113,8 +115,9 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
             private val buf = FloatArray(1024 * ch)
             /** Frames read from the feeder and not yet given (a peek keeps them). */
             private var held = 0
+            private var readSince = false
 
-            fun seekTo(us: Long) { frame = frameOf(us); held = 0; feeder.seek(frame) }
+            fun seekTo(us: Long) { frame = frameOf(us); held = 0; readSince = false; feeder.seek(frame); trace("seek $us µs → frame $frame") }
 
             override fun isReady(): Boolean = held > 0 || feeder.buffered > 0 || frame >= entry.plan.totalFrames || feeder.failed != null
             override fun maybeThrowError() { feeder.failed?.let { throw java.io.IOException("the continuous mix failed", it) } }
@@ -128,6 +131,7 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
                 if (held == 0) {
                     val n = feeder.read(frame, 1024, buf)
                     if (n <= 0) return C.RESULT_NOTHING_READ
+                    if (!readSince) { readSince = true; trace("first read at frame $frame") }
                     held = n
                 }
                 buffer.timeUs = usOf(frame)
