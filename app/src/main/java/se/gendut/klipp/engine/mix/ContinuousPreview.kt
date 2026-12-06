@@ -334,8 +334,10 @@ class ContinuousPreview internal constructor(
                         ready = made
                         // (C1: the sound failing while it plays is said – a decoder or an effect in the feeder; a fresh
                         // feeder after it says continuous again. Only while this order is the ready one)
-                        made.onFailure = { e -> synchronized(lock) {
-                            if (ready === made) state = if (e == null) readyState else "failed: ${e.javaClass.simpleName}: ${e.message}"
+                        // the generation checked where the state is set (the order's lock taken inside the preview's, as a
+                        // plan's publishing takes them): a failure of a feeder replaced meanwhile says nothing
+                        made.onFailure = { g, e -> synchronized(lock) {
+                            if (ready === made && made.currentFeederGen() == g) state = if (e == null) readyState else "failed: ${e.javaClass.simpleName}: ${e.message}"
                         } }
                     }
                     ended.keys.forEach { posted.remove(it) }

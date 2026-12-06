@@ -234,6 +234,9 @@ internal object MixPreview {
     @Volatile internal var parkMs = 5000L
     private val parker = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { Thread(it, "klipp-mix-park").apply { isDaemon = true } }
 
+    /** How a feeder's state is told to its listener ([Entry.onFailure]): at once; a test holds events back to order them. */
+    @Volatile internal var deliver: (() -> Unit) -> Unit = { it() }
+
     /** Threads a seek's warm-up runs its tracks on (7a: tracks are independent until they are summed). */
     @Volatile internal var warmThreads = maxOf(1, Runtime.getRuntime().availableProcessors() - 2)
 
@@ -262,16 +265,23 @@ internal object MixPreview {
          * Period [by] attaches (a composition built with this order): it owns the feeder from now – the one there is, with
          * its session and what it rendered (a parked one too), or a new one.
          */
-        @Synchronized fun attach(by: Any): MixFeeder {
-            check(!closed) { "the continuous mix $token/$gen was replaced" }
-            parked?.cancel(false); parked = null
-            // (a feeder that failed is never handed on: a rebuilt composition tries afresh – and says so)
-            feeder?.takeIf { it.failed != null }?.let { it.close(); feeder = null; onFailure?.invoke(null) }
-            holders.remove(by); holders += by; ownership++
-            return feeder ?: MixFeeder(
-                plan, bus, aheadFrames = plan.format.sampleRate / AHEAD_PER_SECOND, block = blockFrames, current = ::currentPlan,
-                trailFrames = plan.format.sampleRate * TRAIL_SECONDS, onFailed = ::failedFeeder, warmThreads = warmThreads,
-            ).also { feeder = it }
+        fun attach(by: Any): MixFeeder {
+            var renewed: Long? = null
+            val f = synchronized(this) {
+                check(!closed) { "the continuous mix $token/$gen was replaced" }
+                parked?.cancel(false); parked = null
+                // (a feeder that failed is never handed on: a rebuilt composition tries afresh – and says so, below)
+                feeder?.takeIf { it.failed != null }?.let { it.close(); feeder = null }
+                holders.remove(by); holders += by; ownership++
+                feeder ?: MixFeeder(
+                    plan, bus, aheadFrames = plan.format.sampleRate / AHEAD_PER_SECOND, block = blockFrames, current = ::currentPlan,
+                    trailFrames = plan.format.sampleRate * TRAIL_SECONDS, onFailed = ::failedFeeder, warmThreads = warmThreads,
+                ).also { feeder = it; feederGen++; renewed = feederGen }
+            }
+            // (said outside this order's lock: the listener takes the preview's, which publishes plans holding its own
+            // first and then this one's – never the other way round)
+            renewed?.let { g -> deliver { onFailure?.invoke(g, null) } }
+            return f
         }
 
         /** [by] owns the order: its ownership and the order's current feeder; null: it doesn't. */
@@ -281,14 +291,19 @@ internal object MixPreview {
         }
 
         /**
-         * What the order's sound is doing, for the screen (C1): a failure of its feeder while it plays (a decoder or an
-         * effect throwing), or null – a fresh feeder after one (a rebuilt composition) clears it. Only the order's current
-         * feeder says it.
+         * What the order's sound is doing, for the screen (C1): (the feeder's generation, a failure of that feeder while it
+         * plays – a decoder or an effect throwing – or null: a fresh feeder). Never called under this order's lock. The
+         * listener applies an event only if its generation is still [currentFeederGen] when it applies it: a failure of a
+         * feeder replaced meanwhile says nothing.
          */
-        @Volatile var onFailure: ((Throwable?) -> Unit)? = null
+        @Volatile var onFailure: ((Long, Throwable?) -> Unit)? = null
+        /** Rises with every feeder this order makes. */
+        private var feederGen = 0L
+        /** The generation of the order's feeder now (0: none yet). */
+        @Synchronized fun currentFeederGen(): Long = if (closed) -1 else feederGen
         private fun failedFeeder(f: MixFeeder, e: Throwable) {
-            val said = synchronized(this) { !closed && feeder === f }
-            if (said) onFailure?.invoke(e)
+            val g = synchronized(this) { if (!closed && feeder === f) feederGen else null } ?: return
+            deliver { onFailure?.invoke(g, e) }
         }
 
         /**

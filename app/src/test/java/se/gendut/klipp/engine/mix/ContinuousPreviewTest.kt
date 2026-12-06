@@ -105,6 +105,67 @@ class ContinuousPreviewTest {
         } finally { p.release() }
     }
 
+    private fun failingOnce(fails: java.util.concurrent.atomic.AtomicInteger) = object : PcmSource {
+        override fun read(at: Long, frames: Int, dest: FloatArray) {
+            if (at >= 300 && fails.getAndDecrement() > 0) error("decoder died")
+            java.util.Arrays.fill(dest, 0, frames * 2, 0.1f)
+        }
+    }
+
+    private fun failFeeder(f: MixFeeder) {
+        f.seek(0)
+        val buf = FloatArray(512); var at = 0L
+        val end = System.currentTimeMillis() + 5000
+        while (f.failed == null && System.currentTimeMillis() < end) { val n = f.read(at, 256, buf); if (n > 0) at += n else Thread.sleep(2) }
+        check(f.failed != null)
+    }
+
+    /**
+     * C1, the lock order: an order's listener is never called under the order's lock – neither for a fresh feeder (from
+     * attach) nor for a failure (from the feeder's thread). The listener takes the preview's lock; a plan's publishing
+     * takes the preview's lock and then the order's: called under the order's, the two made a cycle.
+     */
+    @Test fun anOrdersListenerIsNeverCalledUnderTheOrdersLock() {
+        val fails = java.util.concurrent.atomic.AtomicInteger(1)
+        val e = MixPreview.prepared("c1#lock", 1, MixPlan(TrackFormat(1000, 2), 3000, listOf(TrackPlan(5, listOf(PlannedVoice(11, 0, 3000, { failingOnce(fails) })), null, { 1f }))), null)
+        val held = java.util.Collections.synchronizedList(ArrayList<Boolean>())
+        val got = java.util.concurrent.CountDownLatch(3)
+        e.onFailure = { _, _ -> held += Thread.holdsLock(e); got.countDown() }
+        try {
+            val f = e.attach(Any())          // a fresh feeder: said
+            failFeeder(f)                    // its failure: said from its thread
+            e.attach(Any())                  // the failed one replaced: said
+            assertTrue(got.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals("never under the order's lock", listOf(false, false, false), held.toList())
+        } finally { MixPreview.leave("c1#lock") }
+    }
+
+    /**
+     * C1, the race: a failure of a feeder replaced meanwhile, said after the retry's fresh feeder (the order of delivery
+     * held and set by the test), doesn't overwrite the state – the generation is checked where the state is set.
+     */
+    @Test fun aReplacedFeedersLateFailureDoesntOverwriteTheRetry() {
+        val fails = java.util.concurrent.atomic.AtomicInteger(1)
+        val plan = MixPlan(TrackFormat(1000, 2), 3000, listOf(TrackPlan(5, listOf(PlannedVoice(11, 0, 3000, { failingOnce(fails) })), null, { 1f })))
+        val p = preview { _, _, _, _ -> ContinuousOrder.Ready(plan) }
+        val held = java.util.Collections.synchronizedList(ArrayList<() -> Unit>())
+        try {
+            val m = settled(p)!!
+            val e = MixPreview.entryOf(m.uri!!)!!
+            MixPreview.deliver = { held += it }
+            val f1 = e.attach(Any())
+            failFeeder(f1)                   // its failure: held back
+            e.attach(Any())                  // the retry: a fresh feeder, said – held back too
+            val end = System.currentTimeMillis() + 2000
+            while (held.size < 3 && System.currentTimeMillis() < end) Thread.sleep(2)
+            assertEquals("fresh, failed, fresh again", 3, held.size)
+            held[0](); held[2]()             // the first feeder, then the retry: continuous
+            assertEquals("continuous", p.state)
+            held[1]()                        // the replaced feeder's failure, said late
+            assertEquals("the late failure says nothing", "continuous", p.state)
+        } finally { MixPreview.deliver = { it() }; p.release() }
+    }
+
     /**
      * Play just before a clip's edge starts up to 0.6 s early (the composition player won't start a few frames before
      * a piece ends) – in the old path at a sound clip's edge too. With the continuous mix the sound has no such edge: a
