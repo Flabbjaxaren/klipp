@@ -546,7 +546,7 @@ object McpBridge {
         // (each test tool behind its own TEST_HOOKS: listOfNotNull's arguments are separate – an if covers only the first)
         if (!BuildConfig.TEST_HOOKS) null else Tool("continuous_audio", "Test build only (TEST_HOOKS): F68's continuous mix for the export – op=on: the next exports' " +
             "sound is mixed by the continuous core (one voice per clip, one effect chain per track); op=off: the old path (the default); op=status.",
-            JSONObject().put("op", prop("string", "on | off | preview_on | preview_off | status")), listOf("op")) { a ->
+            JSONObject().put("op", prop("string", "on | off | preview_on | preview_off | status | render")), listOf("op")) { a ->
             val c = se.gendut.klipp.engine.mix.ContinuousAudio
             when (a.getString("op")) {
                 "on" -> c.export = true
@@ -555,7 +555,20 @@ object McpBridge {
                 "preview_on" -> { c.preview = true; onMain { se.gendut.klipp.engine.mix.ContinuousPreview.revision++ } }
                 "preview_off" -> { c.preview = false; onMain { se.gendut.klipp.engine.mix.ContinuousPreview.revision++ } }
                 "status" -> Unit
-                else -> error("op is on, off, preview_on, preview_off or status")
+                // (step 7's measurement: the whole mix of the open project rendered as the export renders it – its time and size)
+                "render" -> {
+                    val ctl = ctl(); val ctx = activity ?: error("no activity")
+                    val snap = ctl.snapshot
+                    val t0 = System.nanoTime()
+                    val mix = kotlinx.coroutines.runBlocking {
+                        se.gendut.klipp.engine.mix.ContinuousExport.render(ctx, snap, ctl::uriOf, 1f, snap.sequence?.sampleRate?.takeIf { it > 0 } ?: 48000, note = {})
+                    }
+                    val ms = (System.nanoTime() - t0) / 1_000_000
+                    val bytes = mix?.file?.length() ?: 0L
+                    se.gendut.klipp.engine.mix.ContinuousExport.discard(mix)
+                    return@Tool texts(JSONObject().put("ms", ms).put("bytes", bytes).put("frames", mix?.frames ?: 0).toString())
+                }
+                else -> error("op is on, off, preview_on, preview_off, status or render")
             }
             texts(JSONObject().put("export", c.export).put("preview", c.preview).put("previewState", se.gendut.klipp.engine.mix.ContinuousPreview.lastState)
                 .put("warming", se.gendut.klipp.engine.mix.MixPreview.anyWarming).toString())
