@@ -269,6 +269,25 @@ class ContinuousMixTest {
         near(0.03125f, tail[510 - 450], "the fifth echo, after the target")
     }
 
+    /**
+     * The seek guarantee is for a frozen plan with a fixed set of parameters: with an override in force, a seek gives
+     * what a render from the start with that value from the start gives – not a replay of when it was dragged.
+     */
+    @Test fun aSeekIsExactForTheParametersInForceNotForTheirHistory() {
+        fun plan() = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(voice(1, 0, impulse(400, 10), dsp = { Echo(1, 50, 0.5f) })), null, { 1f })))
+        val bus = LiveBus("P")
+        bus.post(LiveChange.Param("P", 1, 0, "feedback", 0.2f))
+        val fixed = render(plan(), live = bus)
+        val tail = render(plan(), at = 230, live = bus, block = { 41 })
+        assertArrayEquals("exact for the parameters in force", fixed.copyOfRange(230, 400), tail, 0f)
+        // a session in which the same drag happened at frame 200 played something else after it: no replay of that
+        val dragged = LiveBus("P")
+        val played = render(plan(), live = dragged, block = { 50 }) { f -> if (f == 200L) dragged.post(LiveChange.Param("P", 1, 0, "feedback", 0.2f)) }
+        // (echoes at 60, 110, 160 with 0.5: 0.125; at 210 and 260 with 0.2)
+        near(0.125f * 0.2f * 0.2f, played[260], "played: echoes built with 0.5, then 0.2")
+        near(0.2f * 0.2f * 0.2f * 0.2f * 0.2f, tail[260 - 230], "the seek: 0.2 from the start")
+    }
+
     /** A track that holds no state (no effects, sources readable anywhere) jumps to the target: nothing before it is read. */
     @Test fun aTrackWithoutStateJumpsStraightToTheSeek() {
         val log = Log()

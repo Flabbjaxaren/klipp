@@ -10,9 +10,12 @@ import java.util.IdentityHashMap
  * through it, never a reset), then the track's gain and the master. The old path cut a track into Media3 items, each with
  * fresh clip and track chains, so an echo or a compressor started over at every clip, fade edge and dissolve handle.
  *
- * Order (the app's, unchanged by F68 – see Klipp-builds/reviews/f68-design.md 2.1): source (stream, channels, speed,
- * resampled to the timeline rate) → clip level × ramps × live level → clip effects → Σ per track → track effects →
- * track volume/automation × master → mix (→ mono fold). Float throughout; nothing is clamped between the steps.
+ * Order (Klipp-builds/reviews/f68-design.md 2.1): source (stream, channels, speed, resampled to the timeline rate) →
+ * clip level × ramps × live level → clip effects → Σ per track → track effects → track volume/automation × master →
+ * mix (→ mono fold). The steps' order within a clip and after the track effects is the old path's; three things are
+ * deliberate signal changes from it: the track effects get the SUM of the track's clips (the old path ran each piece
+ * through its own track chain and summed after), the resampling comes before the effects (they ran at the source's
+ * rate), and the signal is float throughout (it was 16-bit, clamped, between the steps).
  *
  * Everything here is sequential and owned by one render thread. A seek is a new session that processes from the
  * timeline's start (without playing it) up to its target: the effects can't copy their state, and an echo's or a
@@ -540,9 +543,16 @@ internal class MixPlan(
 
 /**
  * The whole mix of a [MixPlan], from frame [at] on, in order, exactly [MixPlan.totalFrames] frames in all. Opening at a
- * later frame processes each track with history from the start up to it without output, so what follows is the same
- * as a render from the start; a track with no history jumps there. [live]: the project's live controls (none for an
- * export, which renders its frozen order) – the session takes its changes from a queue of its own.
+ * later frame processes each track with history from the start up to it without output; a track with no history jumps
+ * there. [live]: the project's live controls (none for an export, which renders its frozen order) – the session takes
+ * its changes from a queue of its own.
+ *
+ * What a seek guarantees: for a frozen plan and a fixed set of parameters – the plan's values with the overrides in
+ * force when the session opens, as if they had held from the timeline's start – the audio from [at] on is the same as
+ * that part of a render from the start with those same parameters. It does NOT replay a history of interactive
+ * changes: a drag that happened at some point of an earlier session is, in the new one, a value that held all along
+ * (its earlier echoes, say, sound with the dragged value), so a seek during or after a drag may differ from what that
+ * earlier session played. A committed edit is part of the plan and is replayed exactly.
  */
 internal class MixSession private constructor(
     private val plan: MixPlan,
