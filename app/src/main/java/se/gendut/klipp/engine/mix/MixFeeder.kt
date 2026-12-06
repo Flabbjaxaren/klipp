@@ -112,9 +112,11 @@ internal class MixFeeder(
 
     /** A session is being made (processing from the start up to its target): no sound yet. */
     val warming: Boolean get() = warmingNow || synchronized(lock) {
-        // (a cache's play that stopped – its file gone, a live change – gives nothing more until the session behind takes
-        // over: as a warm-up)
-        cacheGen == gen && cacheStopped && handed == null && behindFailure == null && !closed
+        // (a cache's play that can give nothing more until the session behind takes over – stopped (its file gone, a live
+        // change), or all the cache holds given (its writer paused or gone, the file cut short): as a warm-up. Then the
+        // writer gives way too, and the frontier stays where it is until the handover)
+        cacheGen == gen && handed == null && behindFailure == null && !closed &&
+            (cacheStopped || (bufEnd < plan.totalFrames && (cacheHandle?.frontier ?: 0L) <= bufEnd))
     }
 
     /** How far the warm-up has come (0–1; 1 when not warming). */

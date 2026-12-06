@@ -325,15 +325,15 @@ class ContinuousPreview internal constructor(
         writer?.stop = true; writer = null
         if (h == null || h.complete) return
         val w = Writer(h.key); writer = w
-        // (the writer's own use of the file, taken now: the order may let its own go before the thread starts)
+        // (the writer's own use of the file, taken now – the order may let its own go before the thread starts – and let go
+        // by the fill with its reservation, in one step)
         MixCache.retain(h)
         Thread({
             runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
             val t0 = System.nanoTime()
-            runCatching { MixCache.fill(h, plan, stopped = { w.stop }) }
+            runCatching { MixCache.fill(h, plan, stopped = { w.stop }, adopt = true) }
                 .onFailure { e -> if (e !is java.util.concurrent.CancellationException) se.gendut.klipp.CrashReport.note("mix cache: filling failed – ${e.javaClass.simpleName}: ${e.message}") }
             if (se.gendut.klipp.BuildConfig.TEST_HOOKS) android.util.Log.i("KlippMix", "cache ${h.key.take(8)} filled to ${h.frontier} of ${h.totalFrames} in ${(System.nanoTime() - t0) / 1_000_000} ms${if (w.stop) " (stopped)" else ""}")
-            h.release()
         }, "klipp-mix-cache").apply { isDaemon = true; start() }
     }
 

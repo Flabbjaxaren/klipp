@@ -140,18 +140,21 @@ class MixLifecycleTest {
         val e = MixPreview.prepared("lc#3", 1, pl, null)
         val p1 = period(e)
         val read1 = play(p1.stream, 500).size / 2
-        val p2 = period(e, at = 500)
+        // (the new period a little before where the old one read to – it reads whole blocks, so how far varies – so the
+        // feeder, a ring ahead of the new one, renders past the old one's position)
+        val at2 = maxOf(500, read1 - 200)
+        val p2 = period(e, at = at2.toLong())
         // (the feeder has rendered past the old period's position: were it let read, it could)
         val f = e.feederNow!!
         val end = System.currentTimeMillis() + 5000
-        while (f.buffered < read1 - 500 + 50 && System.currentTimeMillis() < end) Thread.sleep(2)
-        assertTrue("rendered past it", f.buffered >= read1 - 500 + 50)
+        while (f.buffered < read1 - at2 + 50 && System.currentTimeMillis() < end) Thread.sleep(2)
+        assertTrue("rendered past it: read to $read1, the new period at $at2, ${f.buffered} ahead", f.buffered >= read1 - at2 + 50)
         assertTrue("the old period reads nothing", nothing(p1.stream))
         p1.period.seekToUs(4_000_000)           // the old player seeks: not the feeder
         val a = play(p2.stream, 1000)
-        sameAs(ref, 500, a, "the new period, undisturbed")
+        sameAs(ref, at2, a, "the new period, undisturbed")
         p1.release()
-        sameAs(ref, 500 + a.size / 2, play(p2.stream, 1000), "after the old one's release")
+        sameAs(ref, at2 + a.size / 2, play(p2.stream, 1000), "after the old one's release")
         assertTrue(!e.feederNow!!.isClosed)
         p2.release()
     }

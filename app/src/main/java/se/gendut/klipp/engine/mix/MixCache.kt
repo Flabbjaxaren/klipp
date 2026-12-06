@@ -34,6 +34,8 @@ internal object MixCache {
     /** (tests) the disk's free space. */
     @Volatile internal var usable: (File) -> Long = { it.usableSpace }
     @Volatile private var root: File? = null
+    /** (tests) called when a fill has ended, before it returns. */
+    @Volatile internal var afterFill: ((Handle) -> Unit)? = null
     /** (tests) how a file made room for is removed. */
     @Volatile internal var unlink: (File) -> Unit = { it.delete() }
 
@@ -139,12 +141,14 @@ internal object MixCache {
     internal fun retain(h: Handle) = synchronized(lock) { h.users++ }
 
     private fun release(h: Handle) {
-        val last = synchronized(lock) {
-            if (h.users <= 0) return
-            h.users--
-            (h.users == 0 && h.writer == null).also { if (it && handles[h.key] === h) handles.remove(h.key) }
-        }
-        if (last) h.closeForGood()
+        if (synchronized(lock) { dropUse(h) }) h.closeForGood()
+    }
+
+    /** (under the lock) one use of [h] less; true when it was the last – [h] out of the registry, to be closed. */
+    private fun dropUse(h: Handle): Boolean {
+        if (h.users <= 0) return false
+        h.users--
+        return (h.users == 0 && h.writer == null).also { if (it && handles[h.key] === h) handles.remove(h.key) }
     }
 
     /** The frames a file says are filled (0: none, or not a file of this format and length). */
@@ -169,24 +173,32 @@ internal object MixCache {
      * Between blocks it waits while [mayFill] says no. What is filled already is rendered again (no state can be had
      * without it) but not written again. Returns the frames filled.
      */
-    fun fill(handle: Handle, plan: MixPlan, stopped: () -> Boolean, threads: Int = 1, block: Int = 4096, said: (Long) -> Unit = {}): Long {
+    fun fill(handle: Handle, plan: MixPlan, stopped: () -> Boolean, threads: Int = 1, block: Int = 4096, said: (Long) -> Unit = {}, adopt: Boolean = false): Long {
         val me = Any()
-        retain(handle)
+        // (the writer's use of the file: its own, or the one its caller took for it – [adopt])
+        if (!adopt) retain(handle)
+        var owned = false
         try {
             if (!own(handle, me, stopped)) return handle.frontier
-            try {
-                // (room: waited for while other fills still hold theirs – on this thread, as long as it isn't stopped)
-                while (true) when (reserve(handle)) {
-                    Room.Yes -> break
-                    Room.No -> return handle.frontier
-                    Room.Wait -> synchronized(lock) { if (stopped()) return handle.frontier; lock.wait(50) }
-                }
-                write(handle, plan, stopped, block, said)
-            } finally {
-                synchronized(lock) { handle.writer = null; handle.reserved = 0; lock.notifyAll() }
+            owned = true
+            // (room: waited for while other fills still hold theirs – on this thread, as long as it isn't stopped)
+            while (true) when (reserve(handle)) {
+                Room.Yes -> break
+                Room.No -> return handle.frontier
+                Room.Wait -> synchronized(lock) { if (stopped()) return handle.frontier; lock.wait(50) }
             }
+            write(handle, plan, stopped, block, said)
             return handle.frontier
-        } finally { handle.release() }
+        } finally {
+            // (the writer's end in one step – its place, its reservation and its use: a writer waiting for room, woken by
+            // it, finds this file reserved still or no one's, never in use with nothing to wait for)
+            val last = synchronized(lock) {
+                if (owned) { handle.writer = null; handle.reserved = 0 }
+                dropUse(handle).also { lock.notifyAll() }
+            }
+            if (last) handle.closeForGood()
+            afterFill?.invoke(handle)
+        }
     }
 
     /** [me] the file's one writer – waiting for the one before (stopped meanwhile: not). */

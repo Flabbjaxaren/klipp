@@ -144,6 +144,97 @@ class MixCacheTest {
         assertEquals("the next order's cache filled", 5000L, got)
     }
 
+    /**
+     * Q1: the writer before lets go of its reservation and of its use of the file in one step – the next order's writer,
+     * woken by it, never finds the file still in use with no reservation left to wait for.
+     */
+    @Test fun aStoppedWritersLastUseGoesWithItsReservation() {
+        val size = MixCache.HEADER + 5000L * 2 * 4
+        MixCache.capBytes = size + size / 2
+        val gate = java.util.concurrent.CountDownLatch(1)
+        var stopA = false
+        val a = MixCache.handle(dir, "la", fmt, 5000)
+        // (a moment between the fill's end and its return – as the app's writer thread logging its end)
+        MixCache.afterFill = { if (it === a) Thread.sleep(300) }
+        try {
+            val ta = Thread { MixCache.fill(a, plan(frames = 5000, gate = gate, gateFrom = 4000), { stopA }, block = 500) }.apply { start() }
+            val end = System.currentTimeMillis() + 10_000
+            while (a.frontier < 4000) { check(System.currentTimeMillis() < end); Thread.sleep(2) }
+            a.release(); stopA = true
+            var got = -1L
+            val tb = Thread { got = MixCache.fill(MixCache.handle(dir, "lb", fmt, 5000), plan(frames = 5000), { false }) }.apply { start() }
+            Thread.sleep(200)
+            gate.countDown(); ta.join(10_000); tb.join(10_000)
+            assertEquals("the next order's cache filled", 5000L, got)
+        } finally { MixCache.afterFill = null }
+    }
+
+    /** The app's writer adopts the order's use it was given: it goes with the writer's reservation too. */
+    @Test fun anAdoptedUseGoesWithTheReservation() {
+        val size = MixCache.HEADER + 5000L * 2 * 4
+        MixCache.capBytes = size + size / 2
+        val gate = java.util.concurrent.CountDownLatch(1)
+        var stopA = false
+        val a = MixCache.handle(dir, "aa", fmt, 5000)
+        MixCache.retain(a)                                  // (the writer's use, taken by the preview before its thread)
+        MixCache.afterFill = { if (it === a) Thread.sleep(300) }
+        try {
+            val ta = Thread { MixCache.fill(a, plan(frames = 5000, gate = gate, gateFrom = 4000), { stopA }, block = 500, adopt = true) }.apply { start() }
+            val end = System.currentTimeMillis() + 10_000
+            while (a.frontier < 4000) { check(System.currentTimeMillis() < end); Thread.sleep(2) }
+            a.release(); stopA = true
+            var got = -1L
+            val tb = Thread { got = MixCache.fill(MixCache.handle(dir, "ab", fmt, 5000), plan(frames = 5000), { false }) }.apply { start() }
+            Thread.sleep(200)
+            gate.countDown(); ta.join(10_000); tb.join(10_000)
+            assertEquals("the next order's cache filled", 5000L, got)
+            assertFalse("the adopted use let go", a.isOpen)
+        } finally { MixCache.afterFill = null }
+    }
+
+    /** Q2: the cache losing what had been played from it (its file removed, the writer saying so): warming up, then the session behind. */
+    @Test fun aCacheThatLosesWhatWasPlayedIsWarmingUp() {
+        val p = plan(); val ref = reference(p)
+        val h = filled(p, "lose")
+        val gate = java.util.concurrent.CountDownLatch(1)
+        MixFeeder(plan(gate = gate), aheadFrames = 300, block = 100, settleMs = 0, cache = { h }).use { f ->
+            f.seek(5_000)
+            val head = play(f, 5_000, 300)
+            // (cut short below what the play has given – an open finds it so)
+            java.io.RandomAccessFile(h.file, "rw").use { it.setLength(MixCache.HEADER + 5_100L * 2 * 4) }
+            MixCache.handle(dir, "lose", fmt, p.totalFrames).release()
+            assertEquals(5_100L, h.frontier)
+            val end = System.currentTimeMillis() + 5000
+            while (!f.warming && System.currentTimeMillis() < end) { f.read(5_300, 100, FloatArray(200)); Thread.sleep(5) }
+            assertTrue("warming while the session behind warms up", f.warming)
+            gate.countDown()
+            untilTakenOver(f)
+            assertEquals(null, f.failed)
+            assertArrayEquals(ref.copyOfRange(10_000, 10_600), head, 0f)
+        }
+    }
+
+    /** Q3: a cache's play that has given all the cache holds, its writer gone: warming up until the session behind takes over. */
+    @Test fun aCachePlayAtAFrontierNoOneMovesIsWarmingUp() {
+        val p = plan(); val ref = reference(p)
+        val h = MixCache.handle(dir, "front", fmt, p.totalFrames)
+        MixCache.fill(h, p, { h.frontier >= 6000 }, block = 1000)
+        assertEquals(6000L, h.frontier)
+        val gate = java.util.concurrent.CountDownLatch(1)
+        MixFeeder(plan(gate = gate), aheadFrames = 300, block = 100, settleMs = 0, cache = { h }).use { f ->
+            f.seek(5_000)
+            val head = play(f, 5_000, 1000)
+            val end = System.currentTimeMillis() + 5000
+            while (!f.warming && System.currentTimeMillis() < end) { f.read(6_000, 100, FloatArray(200)); Thread.sleep(5) }
+            assertTrue("warming at the frontier", f.warming)
+            gate.countDown()
+            untilTakenOver(f)
+            assertFalse(f.warming)
+            assertArrayEquals(ref.copyOfRange(10_000, 12_000), head, 0f)
+            assertArrayEquals(ref.copyOfRange(12_000, 14_000), play(f, 6_000, 1000), 0f)
+        }
+    }
+
     /** R2: a fill paused (the app in the background, an export) checks the disk again when it goes on. */
     @Test fun aPausedFillChecksTheDiskAgain() {
         val p = plan(frames = 20_000)
@@ -432,6 +523,8 @@ class MixCacheTest {
             bus.post(LiveChange.Param("d", 1, 0, "fb", 0.0f, track = true))
             val more = readable(f, 5_600, 2000)
             assertTrue("after the change only what the ring held: $more", more <= 300 + 100)
+            // (the cache stopped with frames still in it: nothing more until the session behind takes over – warming up)
+            assertTrue("warming until the session behind takes over", f.warming)
             gate.countDown()
             untilTakenOver(f)
             val later = play(f, 5_600L + more, 1000)
@@ -452,6 +545,7 @@ class MixCacheTest {
             cur = h2
             val more = readable(f, 5_400, 2000)
             assertTrue("only what the ring held: $more", more <= 400)
+            assertTrue("warming until the session behind takes over", f.warming)
             gate.countDown()
             untilTakenOver(f)
             assertArrayEquals(ref.copyOfRange(((5_400 + more) * 2).toInt(), ((5_400 + more) * 2 + 1000).toInt()), play(f, 5_400L + more, 500), 0f)
