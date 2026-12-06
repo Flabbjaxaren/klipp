@@ -1,6 +1,7 @@
 package se.gendut.klipp.engine.mix
 
 import android.net.Uri
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -136,14 +137,29 @@ class ContinuousPlanTest {
         try { plan(); fail("planned with a file of uncertain timing") } catch (e: AudioStreams.TimingUncertainException) {}
     }
 
-    /** What the core can't play is said, and the project is exported the old way – before, never after a failure. */
-    @Test fun whatTheCoreCantPlayIsSaid() {
+    /**
+     * A rendered-ahead effect (noise reduction, speech enhancement) as a track insert is out of the first integration –
+     * decided from the track's chain as asked for, the same whether its render is missing, ready or failed (it used to be
+     * caught only once a ready render had been baked into the clips).
+     */
+    @Test fun aRenderedAheadTrackInsertIsSaidWhateverItsRender() {
         val s = snap()
-        val rendered = s.copy(sequence = s.sequence!!.copy(audio = s.sequence!!.audio.mapIndexed { i, t ->
-            if (i == 0) t.copy(afx = listOf(AfxSnap(0, "denoise", true, emptyMap()), AfxSnap(1, "delay", true, emptyMap())), clips = t.clips.map { it.copy(trackAfx = listOf(AfxSnap(1, "delay", true, emptyMap()))) }) else t
+        fun withTrack(trackAfx: List<AfxSnap>?) = s.copy(sequence = s.sequence!!.copy(audio = s.sequence!!.audio.mapIndexed { i, t ->
+            if (i == 0) t.copy(afx = listOf(AfxSnap(0, "denoise", true, emptyMap()), AfxSnap(1, "delay", true, emptyMap())), clips = t.clips.map { it.copy(trackAfx = trackAfx) }) else t
         }))
-        val o = plan(rendered)
-        assertTrue("a rendered track effect: ${(o as? ContinuousOrder.Unsupported)?.reason}", o is ContinuousOrder.Unsupported && o.reason.contains("track insert"))
+        val states = mapOf(
+            "no render yet" to withTrack(null),
+            "rendered" to withTrack(listOf(AfxSnap(1, "delay", true, emptyMap()))),
+            "render failed" to withTrack(null),
+        )
+        for ((state, snap) in states) {
+            val o = plan(snap)
+            assertTrue("$state: ${(o as? ContinuousOrder.Ready)?.let { "planned" } ?: (o as ContinuousOrder.Unsupported).reason}",
+                o is ContinuousOrder.Unsupported && o.reason.contains("denoise as a track insert"))
+        }
+        // (one that is off doesn't count)
+        val off = s.copy(sequence = s.sequence!!.copy(audio = s.sequence!!.audio.mapIndexed { i, t -> if (i == 0) t.copy(afx = listOf(AfxSnap(0, "denoise", false, emptyMap()))) else t }))
+        assertTrue(plan(off) is ContinuousOrder.Ready)
     }
 
     /** A reversed clip whose reversed file isn't there (reverse on, speed 1) is never planned as the forward sound. */

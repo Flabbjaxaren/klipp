@@ -4,6 +4,7 @@ import se.gendut.klipp.engine.AfxSnap
 import se.gendut.klipp.engine.AudioChannels
 import se.gendut.klipp.engine.AudioPiece
 import se.gendut.klipp.engine.AudioPlanner
+import se.gendut.klipp.engine.AudioRenders
 import se.gendut.klipp.engine.CompositionBuilder
 import se.gendut.klipp.engine.Snapshot
 import se.gendut.klipp.engine.TrackSnap
@@ -59,6 +60,11 @@ internal object ContinuousPlanner {
         val tracks = ArrayList<TrackPlan>()
         for (t in q.audio) {
             if (!CompositionBuilder.trackPlays(t, anySolo, master)) continue
+            // a track insert that is rendered ahead (noise reduction, speech enhancement) is out of the first integration:
+            // decided from the track's chain as asked for – not from whether its render is ready, missing or failed
+            t.afx.firstOrNull { it.on && it.id in AudioRenders.RENDERED }?.let {
+                return ContinuousOrder.Unsupported("track ${t.id}: ${it.id} as a track insert (rendered ahead)")
+            }
             val ap = AudioPlanner.plan(t, md)
             val byClip = (ap.base + ap.over).groupBy { it.clip }
             val voices = ArrayList<ClipVoiceFactory>()
