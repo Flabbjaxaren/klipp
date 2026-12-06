@@ -194,7 +194,14 @@ internal class ClipAudioSource(
 /**
  * The device's decoder on the player's extractor (Media3's, as playback reads the file), the file's first audio track
  * (stream 0 of an original; a stand-in, a reversed or rendered file and the ProRes intermediate have one), every channel
- * kept, float out (16-bit is scaled, never clamped).
+ * kept, float out (8, 16, 24 and 32-bit integer PCM scaled, never clamped). The output encoding is what the codec gives:
+ * for uncompressed audio KEY_PCM_ENCODING describes the INPUT, so it is read, never asked for.
+ *
+ * An encoder's priming (the edit list's delay, KEY_ENCODER_DELAY – 1024 frames for AAC from ffmpeg and cameras) is taken
+ * off the blocks' times here, not by the codec: a codec told the delay drops that many frames from whatever it decodes
+ * first – right at the file's start, but a real 23 ms of sound when decoding starts inside the file (measured on the
+ * phone: a clip from 0.25 s came 785 frames late). And decoding starts 100 ms before the asked time, so a codec's first,
+ * unprimed frame (AAC's overlap) falls before the clip and is dropped with it.
  */
 internal class MediaPcmDecoder(context: Context, uri: Uri) : PcmDecoder {
     private val ex = MediaExtractorCompat(androidx.media3.extractor.DefaultExtractorsFactory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
@@ -204,7 +211,9 @@ internal class MediaPcmDecoder(context: Context, uri: Uri) : PcmDecoder {
     private var outputDone = false
     private var rate: Int
     private var channels: Int
-    private var float = false
+    private var encoding = android.media.AudioFormat.ENCODING_PCM_16BIT
+    /** The encoder's priming, as time: subtracted from every block's time. */
+    private val delayUs: Long
 
     init {
         ex.setDataSource(uri, 0)
@@ -216,7 +225,13 @@ internal class MediaPcmDecoder(context: Context, uri: Uri) : PcmDecoder {
         channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
         // (every channel: the picks may name any of them)
         fmt.setInteger(MediaFormat.KEY_MAX_OUTPUT_CHANNEL_COUNT, maxOf(channels, 2))
-        fmt.setInteger(MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_FLOAT)
+        // (uncompressed: the bytes pass through in the file's own encoding)
+        if (fmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) encoding = fmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+        // (the priming is taken off the times here; the codec mustn't drop frames itself)
+        val delay = if (fmt.containsKey(MediaFormat.KEY_ENCODER_DELAY)) fmt.getInteger(MediaFormat.KEY_ENCODER_DELAY) else 0
+        delayUs = delay * 1_000_000L / rate
+        fmt.removeKey(MediaFormat.KEY_ENCODER_DELAY)
+        fmt.removeKey(MediaFormat.KEY_ENCODER_PADDING)
         codec = try { MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!) } catch (e: Throwable) { ex.release(); throw e }
         try {
             codec.configure(fmt, null, null, 0)
@@ -227,7 +242,7 @@ internal class MediaPcmDecoder(context: Context, uri: Uri) : PcmDecoder {
     }
 
     override fun seek(us: Long) {
-        ex.seekTo(us, MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
+        ex.seekTo((us + delayUs - 100_000).coerceAtLeast(0), MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
     }
 
     override fun next(): PcmDecoder.Block? {
@@ -250,23 +265,36 @@ internal class MediaPcmDecoder(context: Context, uri: Uri) : PcmDecoder {
                 val f = codec.outputFormat
                 rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                 channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                float = runCatching { f.getInteger(MediaFormat.KEY_PCM_ENCODING) }.getOrNull() == android.media.AudioFormat.ENCODING_PCM_FLOAT
+                if (f.containsKey(MediaFormat.KEY_PCM_ENCODING)) encoding = f.getInteger(MediaFormat.KEY_PCM_ENCODING)
             } else if (o >= 0) {
                 outputDone = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                 var block: PcmDecoder.Block? = null
                 if (info.size > 0) {
                     val b = codec.getOutputBuffer(o)!!.order(ByteOrder.nativeOrder())
                     b.position(info.offset); b.limit(info.offset + info.size)
-                    val n = info.size / (if (float) 4 else 2)
-                    val s = FloatArray(n)
-                    if (float) b.asFloatBuffer().get(s) else { val sh = b.asShortBuffer(); for (k in 0 until n) s[k] = sh.get(k) / 32768f }
-                    block = PcmDecoder.Block(info.presentationTimeUs, rate, channels, s)
+                    block = PcmDecoder.Block(info.presentationTimeUs - delayUs, rate, channels, samples(b, info.size))
                 }
                 codec.releaseOutputBuffer(o, false)
                 if (block != null) return block
             }
         }
         return null
+    }
+
+    /** [size] bytes of [b] (from its position) in [encoding] as float samples. */
+    private fun samples(b: ByteBuffer, size: Int): FloatArray = when (encoding) {
+        android.media.AudioFormat.ENCODING_PCM_FLOAT -> FloatArray(size / 4).also { b.asFloatBuffer().get(it) }
+        android.media.AudioFormat.ENCODING_PCM_16BIT -> FloatArray(size / 2).also { val sh = b.asShortBuffer(); for (k in it.indices) it[k] = sh.get(k) / 32768f }
+        android.media.AudioFormat.ENCODING_PCM_8BIT -> FloatArray(size).also { for (k in it.indices) it[k] = ((b.get(b.position() + k).toInt() and 0xff) - 128) / 128f }
+        android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> FloatArray(size / 3).also {
+            val p = b.position()
+            for (k in it.indices) {
+                val v = (b.get(p + 3 * k).toInt() and 0xff) or ((b.get(p + 3 * k + 1).toInt() and 0xff) shl 8) or (b.get(p + 3 * k + 2).toInt() shl 16)
+                it[k] = v / 8_388_608f
+            }
+        }
+        android.media.AudioFormat.ENCODING_PCM_32BIT -> FloatArray(size / 4).also { val ib = b.asIntBuffer(); for (k in it.indices) it[k] = ib.get(k) / 2_147_483_648f }
+        else -> throw java.io.IOException("PCM encoding $encoding isn't supported")
     }
 
     override fun close() {
