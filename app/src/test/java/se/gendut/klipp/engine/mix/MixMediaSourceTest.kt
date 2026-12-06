@@ -136,6 +136,21 @@ class MixMediaSourceTest {
         } finally { MixPreview.leave("p#3") }
     }
 
+    /** A block kept by a peek isn't given once the project is left (peek → leave → read): nothing of it is heard. */
+    @Test fun aPeekedBlockIsntGivenAfterTheProjectIsLeft() {
+        val e = MixPreview.prepared("p#5", 1, plan(), null)
+        val (_, s) = period(e)
+        val h = FormatHolder()
+        s.readData(h, DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL), 0)
+        val a = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
+        val end = System.currentTimeMillis() + 5000
+        while (s.readData(h, a, SampleStream.FLAG_PEEK) == C.RESULT_NOTHING_READ) { check(System.currentTimeMillis() < end); Thread.sleep(1); a.clear() }
+        MixPreview.leave("p#5")
+        val b = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
+        assertEquals("the peeked block after leaving", C.RESULT_NOTHING_READ, s.readData(h, b, 0))
+        assertTrue(!s.isReady)
+    }
+
     /** The period released, or the project left: its feeder is closed and a read hears nothing. */
     @Test fun leavingTheProjectStopsTheMix() {
         val e = MixPreview.prepared("p#4", 1, plan(), null)

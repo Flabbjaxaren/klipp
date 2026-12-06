@@ -119,7 +119,7 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
 
             fun seekTo(us: Long) { frame = frameOf(us); held = 0; readSince = false; feeder.seek(frame); trace("seek $us µs → frame $frame") }
 
-            override fun isReady(): Boolean = held > 0 || feeder.buffered > 0 || frame >= entry.plan.totalFrames || feeder.failed != null
+            override fun isReady(): Boolean = !feeder.isClosed && (held > 0 || feeder.buffered > 0 || frame >= entry.plan.totalFrames || feeder.failed != null)
             override fun maybeThrowError() { feeder.failed?.let { throw java.io.IOException("the continuous mix failed", it) } }
 
             override fun readData(formatHolder: FormatHolder, buffer: DecoderInputBuffer, readFlags: Int): Int {
@@ -128,6 +128,9 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
                     return C.RESULT_FORMAT_READ
                 }
                 if (frame >= entry.plan.totalFrames) { buffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM); return C.RESULT_BUFFER_READ }
+                // (a block kept by a peek is given only while its mix still plays: after the project is left or the
+                // order replaced, nothing of it is heard)
+                if (feeder.isClosed) { held = 0; return C.RESULT_NOTHING_READ }
                 if (held == 0) {
                     val n = feeder.read(frame, 1024, buf)
                     if (n <= 0) return C.RESULT_NOTHING_READ
