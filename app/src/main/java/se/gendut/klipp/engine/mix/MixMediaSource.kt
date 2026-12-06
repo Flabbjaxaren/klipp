@@ -248,7 +248,10 @@ internal object MixPreview {
      * value that changes no structure ([swap]) moves the order to a new plan in place – no new address, no rebuild of the
      * player: the playing session keeps the value it has (the live controls'), sessions opened after it the new plan's.
      */
-    class Entry(val token: String, val gen: Long, plan: MixPlan, val bus: LiveBus?) {
+    class Entry(val token: String, val gen: Long, plan: MixPlan, val bus: LiveBus?, cache: MixCache.Handle? = null) {
+        /** The plan's mix cache (7b), or null – changed with the plan, in the same step. */
+        private var cacheNow: MixCache.Handle? = cache
+        @Synchronized fun currentCache(): MixCache.Handle? = cacheNow
         private var feeder: MixFeeder? = null
         /** The periods attached, in order: the last one owns the feeder. */
         private val holders = ArrayList<Any>()
@@ -275,7 +278,7 @@ internal object MixPreview {
                 holders.remove(by); holders += by; ownership++
                 feeder ?: MixFeeder(
                     plan, bus, aheadFrames = plan.format.sampleRate / AHEAD_PER_SECOND, block = blockFrames, current = ::currentPlan,
-                    trailFrames = plan.format.sampleRate * TRAIL_SECONDS, onFailed = ::failedFeeder, warmThreads = warmThreads,
+                    trailFrames = plan.format.sampleRate * TRAIL_SECONDS, onFailed = ::failedFeeder, warmThreads = warmThreads, cache = ::currentCache,
                 ).also { feeder = it; feederGen++; renewed = feederGen }
             }
             // (said outside this order's lock: the listener takes the preview's, which publishes plans holding its own
@@ -333,10 +336,11 @@ internal object MixPreview {
          * A new plan of the same structure (a saved value): [commit] moves the live controls to it in the same step, so a
          * session is never opened from one plan with the other's overrides.
          */
-        @Synchronized fun swap(next: MixPlan, commit: () -> Unit) {
+        @Synchronized fun swap(next: MixPlan, cache: MixCache.Handle? = null, commit: () -> Unit) {
             require(next.totalFrames == plan.totalFrames && next.format == plan.format) { "a swap keeps the structure" }
             commit()
             plan = next
+            cacheNow = cache
             if (se.gendut.klipp.BuildConfig.TEST_HOOKS) android.util.Log.i("KlippMix", "$token/$gen swaps to plan ${next.version} in place")
         }
 
@@ -400,8 +404,8 @@ internal object MixPreview {
     private val entries = java.util.concurrent.ConcurrentHashMap<String, Entry>()
 
     /** A ready order for [token]: replaces the older one of that token (its feeder closed). */
-    fun prepared(token: String, gen: Long, plan: MixPlan, bus: LiveBus?): Entry {
-        val e = Entry(token, gen, plan, bus)
+    fun prepared(token: String, gen: Long, plan: MixPlan, bus: LiveBus?, cache: MixCache.Handle? = null): Entry {
+        val e = Entry(token, gen, plan, bus, cache)
         entries.put(token, e)?.close()
         return e
     }

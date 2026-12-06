@@ -546,7 +546,7 @@ object McpBridge {
         // (each test tool behind its own TEST_HOOKS: listOfNotNull's arguments are separate – an if covers only the first)
         if (!BuildConfig.TEST_HOOKS) null else Tool("continuous_audio", "Test build only (TEST_HOOKS): F68's continuous mix for the export – op=on: the next exports' " +
             "sound is mixed by the continuous core (one voice per clip, one effect chain per track); op=off: the old path (the default); op=status.",
-            JSONObject().put("op", prop("string", "on | off | preview_on | preview_off | status | render")), listOf("op")) { a ->
+            JSONObject().put("op", prop("string", "on | off | preview_on | preview_off | status | render | cache_clear")), listOf("op")) { a ->
             val c = se.gendut.klipp.engine.mix.ContinuousAudio
             when (a.getString("op")) {
                 "on" -> c.export = true
@@ -555,6 +555,13 @@ object McpBridge {
                 "preview_on" -> { c.preview = true; onMain { se.gendut.klipp.engine.mix.ContinuousPreview.revision++ } }
                 "preview_off" -> { c.preview = false; onMain { se.gendut.klipp.engine.mix.ContinuousPreview.revision++ } }
                 "status" -> Unit
+                // (step 7b's measurement: the mix cache emptied – every file – to measure a first seek without it)
+                "cache_clear" -> {
+                    val d = se.gendut.klipp.engine.mix.MixCache.dir(activity ?: error("no activity"))
+                    val n = d.listFiles().orEmpty().count { it.delete() }
+                    se.gendut.klipp.engine.mix.MixCache.forget()
+                    return@Tool texts("deleted $n")
+                }
                 // (step 7's measurement: the whole mix of the open project rendered as the export renders it – its time and size)
                 "render" -> {
                     val ctl = ctl(); val ctx = activity ?: error("no activity")
@@ -570,7 +577,9 @@ object McpBridge {
                 }
                 else -> error("op is on, off, preview_on, preview_off, status or render")
             }
+            val cache = se.gendut.klipp.engine.mix.ContinuousPreview.lastCache
             texts(JSONObject().put("export", c.export).put("preview", c.preview).put("previewState", se.gendut.klipp.engine.mix.ContinuousPreview.lastState)
+                .put("cacheFilled", cache?.frontier ?: -1).put("cacheTotal", cache?.totalFrames ?: -1)
                 .put("warming", se.gendut.klipp.engine.mix.MixPreview.anyWarming).toString())
         },
         if (!BuildConfig.TEST_HOOKS) null else Tool("frame_probe", "Test build only (TEST_HOOKS): the player's output frame before the screen's scaling. op=arm keeps every frame " +

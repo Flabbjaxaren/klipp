@@ -227,6 +227,9 @@ internal class LiveBus(val project: String) {
     private var seq = 0L
     private var version = 0L
 
+    /** Some live control overrides the plan now (a drag, a write not seen yet): the mix cache isn't what is heard. */
+    val overriding: Boolean get() = synchronized(lock) { current.isNotEmpty() }
+
     /** Rises whenever the sessions playing get a change (a post, a commit's [commit] `toRunning`): what they rendered before may differ. */
     @Volatile var changes = 0L; private set
 

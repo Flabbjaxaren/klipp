@@ -30,8 +30,14 @@ class ContinuousPreview internal constructor(
     private val enabled: () -> Boolean,
     /** The planner (tests inject failures). */
     private val planner: ((Snapshot, (Long) -> Uri?, Float, Context) -> ContinuousOrder)?,
+    /** The mix cache's directory (7b); null: no cache. */
+    private val cacheDir: java.io.File? = null,
 ) {
-    constructor(context: Context) : this(context, { ContinuousAudio.preview }, null)
+    constructor(context: Context) : this(context, { ContinuousAudio.preview }, null, MixCache.dir(context))
+
+    /** The background writer filling the ready order's cache (7b): one at a time, stopped when its order goes. */
+    private class Writer(val key: String) { @Volatile var stop = false }
+    private var writer: Writer? = null
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "klipp-mix-plan").apply { isDaemon = true } }
     /** The order's planning failed (not a project the core can't play): the preview plays no sound, never the old way. */
     private var failedKey: String? = null
@@ -84,6 +90,13 @@ class ContinuousPreview internal constructor(
         /** The latest preview's [state] (the test bridge reads it). */
         @Volatile var lastState: String = "off"
             private set
+        /** The latest ready order's mix cache (the diagnostics and the test bridge read it). */
+        @Volatile internal var lastCache: MixCache.Handle? = null
+            internal set
+        /** The mix cache said in a line: how much is filled. */
+        fun describeCache(): String = lastCache?.let { h ->
+            "mix cache ${h.key.take(8)}: ${Math.round(100.0 * h.frontier / h.totalFrames.coerceAtLeast(1))} % filled (${h.frontier / h.format.sampleRate} of ${h.totalFrames / h.format.sampleRate} s)"
+        } ?: "mix cache: none"
         /** The latest preview's [state] for the screen (Compose state, set on the main thread). */
         var shown by androidx.compose.runtime.mutableStateOf("off")
             private set
@@ -264,11 +277,55 @@ class ContinuousPreview internal constructor(
     internal val live: LiveBus? get() = synchronized(lock) { bus }
 
     private fun leaveLocked() {
+        writer?.stop = true; writer = null; lastCache = null
         token?.let { MixPreview.leave(it) }
         token = null; bus = null; ready = null; readyKey = null; askedKey = null; failedKey = null; asked++
         readyStruct = null; readyValues = emptyMap(); drags.clear(); writes.clear(); posted.clear(); seen = emptyMap()
         seenSerial = Long.MIN_VALUE; levelClip = null; readyState = "continuous"
     }
+
+    /** The mix cache's handle for [plan] of snapshot [s] (7b): its key – the order's audio, the files' identities, the app. */
+    private fun cacheFor(plan: ContinuousOrder.Ready, key: String, s: Snapshot, uriOf: (Long) -> Uri?, master: Float): MixCache.Handle? {
+        val dir = cacheDir ?: return null
+        val p = plan.plan
+        if (p.tracks.isEmpty() || p.totalFrames == 0L) return null
+        val items = s.sequence?.audio.orEmpty().flatMap { t -> t.clips.map { it.item } }.distinct().sorted()
+        val parts = listOf(key, "master=$master", "fmt=${p.format.sampleRate}/${p.format.channels}/${p.totalFrames}/${p.monoFold}",
+            "app=${se.gendut.klipp.BuildConfig.VERSION_CODE}") + items.map { "item $it=" + identity(uriOf(it)) }
+        return MixCache.handle(dir, MixCache.keyOf(parts), p.format, p.totalFrames)
+    }
+
+    /** A file's identity for the cache's key: its size and when it was changed (a file replaced under the same name). */
+    private fun identity(u: Uri?): String {
+        if (u == null) return "none"
+        return runCatching {
+            if (u.scheme == "file") java.io.File(u.path!!).let { "$u:${it.length()}:${it.lastModified()}" }
+            else context.contentResolver.query(u, null, null, null, null)?.use { c ->
+                if (!c.moveToFirst()) return@use "$u"
+                val size = c.getColumnIndex(android.provider.OpenableColumns.SIZE).takeIf { it >= 0 }?.let { c.getLong(it) }
+                val mod = c.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED).takeIf { it >= 0 }?.let { c.getLong(it) }
+                "$u:$size:$mod"
+            } ?: "$u"
+        }.getOrDefault("$u")
+    }
+
+    /** The ready order's cache is filled in the background (one writer; the one before stopped). */
+    private fun fillLocked(h: MixCache.Handle?, plan: MixPlan) {
+        if (writer?.key == h?.key && h != null) return
+        writer?.stop = true; writer = null
+        if (h == null || h.complete) return
+        val w = Writer(h.key); writer = w
+        Thread({
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+            val t0 = System.nanoTime()
+            runCatching { MixCache.fill(h, plan, stopped = { w.stop }) }
+                .onFailure { e -> if (e !is java.util.concurrent.CancellationException) se.gendut.klipp.CrashReport.note("mix cache: filling failed – ${e.javaClass.simpleName}: ${e.message}") }
+            if (se.gendut.klipp.BuildConfig.TEST_HOOKS) android.util.Log.i("KlippMix", "cache ${h.key.take(8)} filled to ${h.frontier} of ${h.totalFrames} in ${(System.nanoTime() - t0) / 1_000_000} ms${if (w.stop) " (stopped)" else ""}")
+        }, "klipp-mix-cache").apply { isDaemon = true; start() }
+    }
+
+    /** (tests, the bridge) the ready order's cache: its frontier and length, or null. */
+    internal val cacheNow: MixCache.Handle? get() = synchronized(lock) { ready?.currentCache() }
 
     private fun prepare(n: Long, key: String, struct: String, s: Snapshot, uriOf: (Long) -> Uri?, token: String, master: Float, bus: LiveBus) {
         val result = runCatching {
@@ -289,6 +346,7 @@ class ContinuousPreview internal constructor(
                 version = 0,
             )
         }
+        val handle = (result.getOrNull() as? ContinuousOrder.Ready)?.let { r -> runCatching { cacheFor(r, key, s, uriOf, master) }.getOrNull() }
         synchronized(lock) {
             if (n != asked || token != this.token) return
             // what the core can't play is a decision made before (Unsupported; a reversed clip whose file is still being
@@ -296,6 +354,7 @@ class ContinuousPreview internal constructor(
             val o = result.getOrElse { e ->
                 if (e is PreparedSoundMissing) ContinuousOrder.Unsupported("${e.message} (yet)")
                 else {
+                    writer?.stop = true; writer = null
                     ready = null; readyKey = null; failedKey = key
                     state = "failed: ${e.javaClass.simpleName}: ${e.message}"
                     se.gendut.klipp.CrashReport.note("continuous preview: planning failed – ${e.stackTraceToString().take(1200)}")
@@ -304,7 +363,7 @@ class ContinuousPreview internal constructor(
             }
             when (o) {
                 null -> {}
-                is ContinuousOrder.Unsupported -> { ready = null; readyStruct = null; readyKey = key; failedKey = null; state = "old path: ${o.reason}" }
+                is ContinuousOrder.Unsupported -> { fillLocked(null, MixPlan(TrackFormat(1, 1), 0, emptyList())); ready = null; readyStruct = null; readyKey = key; failedKey = null; state = "old path: ${o.reason}" }
                 is ContinuousOrder.Ready -> {
                     version++
                     val plan = MixPlan(o.plan.format, o.plan.totalFrames, o.plan.tracks, o.plan.monoFold, version)
@@ -326,11 +385,11 @@ class ContinuousPreview internal constructor(
                             if (was == null || !same(was, v) || t in ended) running += baseOf(bus.project, t, v)
                         }
                         for (t in ended.keys) running += revertOf(bus.project, t)
-                        old.swap(plan) { bus.commit(version, saved, running) }
+                        old.swap(plan, handle) { bus.commit(version, saved, running) }
                     } else {
                         // (a new structure: a new order – the sessions of the old one are replaced, not changed)
                         bus.commit(version, saved)
-                        val made = MixPreview.prepared(token, ++gen, plan, bus)
+                        val made = MixPreview.prepared(token, ++gen, plan, bus, handle)
                         ready = made
                         // (C1: the sound failing while it plays is said – a decoder or an effect in the feeder; a fresh
                         // feeder after it says continuous again. Only while this order is the ready one)
@@ -343,6 +402,8 @@ class ContinuousPreview internal constructor(
                     ended.keys.forEach { posted.remove(it) }
                     readyKey = key; readyStruct = struct; readyValues = values; failedKey = null
                     reconcile(targets)
+                    fillLocked(handle, plan)
+                    lastCache = handle
                     readyState = if (plan.tracks.isEmpty()) "continuous (no sound)" else "continuous"
                     state = readyState
                 }

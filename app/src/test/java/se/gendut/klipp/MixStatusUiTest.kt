@@ -60,7 +60,7 @@ class MixStatusUiTest {
     @Test fun eachStateIsSaid() {
         val gate = java.util.concurrent.CountDownLatch(1)
         var answer: () -> ContinuousOrder = { error("unset") }
-        val p = ContinuousPreview(ApplicationProvider.getApplicationContext(), { true }) { _, _, _, _ -> gate.await(); answer() }
+        val p = ContinuousPreview(ApplicationProvider.getApplicationContext(), { true }, { _, _, _, _ -> gate.await(); answer() })
         label()
         try {
             answer = { ContinuousOrder.Ready(MixPlan(TrackFormat(1000, 2), 60_000, listOf(TrackPlan(5, listOf(PlannedVoice(11, 0, 60_000, { Slow() })), null, { 1f })), monoFold = false)) }

@@ -42,6 +42,12 @@ internal class MixFeeder(
     private val onFailed: (MixFeeder, Throwable) -> Unit = { _, _ -> },
     /** Threads a seek's warm-up may run its tracks on (7a, [MixSession.open]'s `threads`). */
     private val warmThreads: Int = 1,
+    /**
+     * The order's mix cache now (7b), or null. A seek inside what it holds plays from it at once – when no live control
+     * overrides anything – while a session warms up behind on a thread of its own, renders on to where the cache has
+     * been played and takes over there, at a block's edge.
+     */
+    private val cache: () -> MixCache.Handle? = { null },
 ) : AutoCloseable {
     private val ch = plan.format.channels
     private val lock = Object()
@@ -75,6 +81,18 @@ internal class MixFeeder(
 
     /** (tests) sessions opened so far, and blocks rendered for a generation that was replaced (never published). */
     @Volatile var sessionsOpened = 0; private set
+    /** (tests) seeks played from the cache, and frames a session took over from it; frames where they differed (0). */
+    @Volatile var cacheSeeks = 0; private set
+    @Volatile var handedOverAt = -1L; private set
+    @Volatile var cacheMismatches = 0L; private set
+
+    // ---- the cache's play (7b, under [lock]): the generation playing from it, where the session takes over (frozen when
+    // the session is a block from it), the session handed over, a failure of the session behind
+    private var cacheGen = -1L
+    private var cacheHandle: MixCache.Handle? = null
+    private var handoverAt = -1L
+    private var handed: MixSession? = null
+    private var behindFailure: Throwable? = null
     /** (tests) sessions refused as opened from a plan replaced meanwhile, and opened again from the current one. */
     @Volatile var staleReopened = 0; private set
     @Volatile var droppedBlocks = 0; private set
@@ -216,7 +234,20 @@ internal class MixFeeder(
                         if (se.gendut.klipp.BuildConfig.TEST_HOOKS) android.util.Log.i("KlippMix", "feeder opens gen ${step.g} at frame ${step.t}")
                         session?.let { runCatching { it.close() } }
                         session = null
+                        // (a session behind the cache handed over but not taken before this seek: closed)
+                        synchronized(lock) { handed?.also { handed = null }; }?.let { runCatching { it.close() } }
+                        synchronized(lock) { cacheGen = -1 }
                         sessionGen = step.g
+                        // (7b: inside what the cache holds, with no live control overriding: play it now, warm up behind)
+                        val h = cache()
+                        if (h != null && step.t < h.frontier && live?.overriding != true) {
+                            openChanges = live?.changes ?: 0L
+                            synchronized(lock) { cacheGen = step.g; cacheHandle = h; handoverAt = -1; handed = null; behindFailure = null }
+                            cacheSeeks++
+                            if (se.gendut.klipp.BuildConfig.TEST_HOOKS) android.util.Log.i("KlippMix", "feeder plays gen ${step.g} from the cache (filled to ${h.frontier})")
+                            behind(step.g, step.t, h)
+                            continue
+                        }
                         warmTarget = step.t; warmFrame = 0; warmingNow = true
                         val g = step.g
                         val cancel = { if (synchronized(lock) { closed || gen != g }) throw CancellationException("replaced by a newer seek") }
@@ -230,6 +261,18 @@ internal class MixFeeder(
                         }
                     }
                     is Step.Render -> {
+                        if (session == null && synchronized(lock) { cacheGen == step.g }) {
+                            // the cache's play: the session behind took over, or a block from the cache
+                            val taken = synchronized(lock) { behindFailure?.let { throw it }; handed?.also { handed = null; cacheGen = -1 } }
+                            if (taken != null) { session = taken; continue }
+                            val h = synchronized(lock) { cacheHandle }!!
+                            val from = synchronized(lock) { if (handoverAt >= 0 || gen != step.g) -1L else bufEnd }
+                            val n = if (from < 0) 0 else h.read(from, minOf(block.toLong(), plan.totalFrames - from).toInt(), buf)
+                            if (n > 0) publish(step.g, from, n, buf, live?.changes ?: 0L)
+                            // (the session about to take over, or the cache not filled further yet: a moment)
+                            else synchronized(lock) { if (gen == step.g && handed == null && behindFailure == null && !closed) lock.wait(5) }
+                            continue
+                        }
                         val s = session ?: continue
                         val at = s.frame
                         val n = minOf(block.toLong(), plan.totalFrames - at).toInt()
@@ -250,7 +293,54 @@ internal class MixFeeder(
             if (said) runCatching { onFailed(this, e) }
         } finally {
             session?.let { runCatching { it.close() } }
+            // (a session handed over and not taken: closed too)
+            synchronized(lock) { handed?.also { handed = null } }?.let { runCatching { it.close() } }
         }
+    }
+
+    /**
+     * The session behind the cache's play (7b), on a thread of its own: warmed up to [t] as any seek's, it renders on –
+     * what it renders thrown away, compared with the cache – to where the cache has been played (the ring's end; frozen
+     * once it is a block from it) and is handed to the feeder there. A newer seek or the feeder's close stops it; its
+     * failure is the feeder's.
+     */
+    private fun behind(g: Long, t: Long, h: MixCache.Handle) {
+        Thread({
+            var s: MixSession? = null
+            val cancel = { if (synchronized(lock) { closed || gen != g }) throw CancellationException("replaced by a newer seek") }
+            try {
+                val ss = openCurrent(t, cancel)
+                s = ss
+                val buf = FloatArray(block * ch); val ref = FloatArray(block * ch)
+                while (true) {
+                    val goal = synchronized(lock) {
+                        cancel()
+                        if (handoverAt < 0 && bufEnd - ss.frame <= block) handoverAt = bufEnd
+                        if (handoverAt >= 0) handoverAt else bufEnd
+                    }
+                    if (ss.frame >= goal) {
+                        if (synchronized(lock) { handoverAt >= 0 && ss.frame == handoverAt }) {
+                            synchronized(lock) { cancel(); handed = ss; handedOverAt = ss.frame; lock.notifyAll() }
+                            if (se.gendut.klipp.BuildConfig.TEST_HOOKS) android.util.Log.i("KlippMix", "session takes over gen $g at frame ${ss.frame}, $cacheMismatches frames differed")
+                            s = null
+                            return@Thread
+                        }
+                        synchronized(lock) { lock.wait(2) }
+                        continue
+                    }
+                    val n = minOf(block.toLong(), goal - ss.frame).toInt()
+                    val at = ss.frame
+                    ss.render(at, n, buf)
+                    // (what the cache gave for these frames: the same, bit for bit – or the cache isn't what it says)
+                    if (h.read(at, n, ref) == n) for (i in 0 until n * ch) if (buf[i] != ref[i]) { cacheMismatches++; break }
+                }
+            } catch (e: CancellationException) {
+            } catch (e: Throwable) {
+                synchronized(lock) { if (gen == g) behindFailure = e; lock.notifyAll() }
+            } finally {
+                s?.let { runCatching { it.close() } }
+            }
+        }, "klipp-mix-behind").apply { isDaemon = true; start() }
     }
 
     /**
