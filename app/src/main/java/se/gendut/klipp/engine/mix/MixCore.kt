@@ -2,6 +2,7 @@ package se.gendut.klipp.engine.mix
 
 import se.gendut.klipp.engine.TICKS_PER_SECOND
 import java.math.BigInteger
+import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /*
@@ -51,8 +52,8 @@ internal interface Dsp : AutoCloseable {
     val latency: Int get() = 0
     val stateful: Boolean get() = true
     fun process(samples: FloatArray, frames: Int)
-    /** A live parameter change ([LiveChange.Param]); false if the chain has no such effect or parameter. */
-    fun setParam(effect: Int, param: String, value: Float): Boolean = false
+    /** A live parameter change ([LiveChange.Param]): the value it had before, or null if the chain has no such effect or parameter. */
+    fun setParam(effect: Int, param: String, value: Float): Float? = null
     override fun close() {}
 }
 
@@ -78,48 +79,126 @@ internal interface PcmSource : AutoCloseable {
 }
 
 /**
- * What the render thread knows of the live controls, changed only between blocks ([LiveQueue]): a clip's dragged level,
- * and the chains live parameter changes go to.
+ * What a render session knows of the live controls, changed only between blocks ([LiveQueue]): a clip's dragged level,
+ * and parameter overrides for the chains, kept so that a chain opened later (a clip further on, a new session's chains)
+ * gets them too. A chain overridden remembers the value it had, given back when the override is reverted.
+ *
+ * Owned by one render thread.
  */
 internal class LiveState {
     private val levels = HashMap<Long, Float>()
     private val chains = HashMap<Long, MutableList<Dsp>>()
+    /** The overridden parameters per chain key: (effect, parameter) → value. */
+    private val overrides = HashMap<Long, LinkedHashMap<Pair<Int, String>, Float>>()
+    /** Per open chain, the value each overridden parameter had before its first override. */
+    private val originals = IdentityHashMap<Dsp, HashMap<Pair<Int, String>, Float>>()
 
     /** The live level factor of clip [clipId] (1 when nothing is dragged). */
     fun level(clipId: Long): Float = levels[clipId] ?: 1f
 
-    internal fun register(key: Long, dsp: Dsp) { chains.getOrPut(key) { ArrayList(1) } += dsp }
-    internal fun unregister(key: Long, dsp: Dsp) { chains[key]?.let { it.remove(dsp); if (it.isEmpty()) chains.remove(key) } }
+    /** A chain opened under [key]: it gets the overrides there are for it first (a failure leaves it unregistered). */
+    internal fun register(key: Long, dsp: Dsp) {
+        try {
+            overrides[key]?.forEach { (t, v) -> set(dsp, t, v) }
+        } catch (e: Throwable) {
+            originals.remove(dsp)
+            throw e
+        }
+        chains.getOrPut(key) { ArrayList(1) } += dsp
+    }
+
+    internal fun unregister(key: Long, dsp: Dsp) {
+        chains[key]?.let { it.remove(dsp); if (it.isEmpty()) chains.remove(key) }
+        originals.remove(dsp)
+    }
+
+    private fun set(dsp: Dsp, t: Pair<Int, String>, value: Float) {
+        val before = dsp.setParam(t.first, t.second, value) ?: return
+        originals.getOrPut(dsp) { HashMap() }.putIfAbsent(t, before)
+    }
 
     internal fun apply(change: LiveChange) {
         when (change) {
             is LiveChange.Level -> if (change.factor == null) levels.remove(change.clipId) else levels[change.clipId] = change.factor
-            is LiveChange.Param -> chains[change.key]?.forEach { it.setParam(change.effect, change.param, change.value) }
+            is LiveChange.Param -> {
+                val t = change.effect to change.param
+                val v = change.value
+                if (v != null) {
+                    overrides.getOrPut(change.key) { LinkedHashMap() }[t] = v
+                    chains[change.key]?.forEach { set(it, t, v) }
+                } else {
+                    overrides[change.key]?.let { it.remove(t); if (it.isEmpty()) overrides.remove(change.key) }
+                    chains[change.key]?.forEach { d -> originals[d]?.remove(t)?.let { d.setParam(t.first, t.second, it) } }
+                }
+            }
         }
     }
 }
 
-/** A live control's change (F32): for one clip (or a track's chain: its key), in one project. */
+/**
+ * A live control's change (F32): for one clip (or a track's chain: its key), in one project.
+ *
+ * A value overrides what the plan says until it is reverted (null: open chains get back what they had, chains opened
+ * later have the plan's own value) or the plan it overrides is replaced: an edit that is kept is saved, and the audio
+ * gets it as a new plan – a new session, opened after [LiveBus.forget] – not as a live value.
+ */
 internal sealed class LiveChange {
     abstract val project: String
-    /** Clip [clipId]'s dragged level factor; null: the drag ended (the saved level is in the plan). */
-    data class Level(override val project: String, val clipId: Long, val factor: Float?) : LiveChange()
-    /** A parameter of effect [effect] in the chain registered under [key] (a clip id, or a track's key). */
-    data class Param(override val project: String, val key: Long, val effect: Int, val param: String, val value: Float) : LiveChange()
+    /** What the change is for: a later change for the same target replaces it. */
+    internal abstract val target: Any
+    /** Clip [clipId]'s dragged level factor; null: reverted (the plan's level). */
+    data class Level(override val project: String, val clipId: Long, val factor: Float?) : LiveChange() {
+        override val target: Any get() = "level" to clipId
+    }
+    /** A parameter of effect [effect] in the chain(s) registered under [key] (a clip id, or a track's key); null: reverted. */
+    data class Param(override val project: String, val key: Long, val effect: Int, val param: String, val value: Float?) : LiveChange() {
+        override val target: Any get() = Triple(key, effect, param)
+    }
+    internal val reverts: Boolean get() = when (this) { is Level -> factor == null; is Param -> value == null }
 }
 
 /**
- * Live changes from the UI to a render session: posted from any thread, taken by the render thread between blocks –
- * never applied in the middle of one, each exactly once, and only those of the session's own project.
+ * A project's live controls (one per open project): the UI posts to it from any thread; every render session of the
+ * project has its own [LiveQueue] from it, so an old and a new session (a seek) never take each other's changes. A
+ * session's queue starts with the overrides in force, so a session opened during a drag has the dragged values.
  */
-internal class LiveQueue {
-    private val q = ConcurrentLinkedQueue<LiveChange>()
-    fun post(change: LiveChange) { q += change }
-    internal fun drain(project: String, into: LiveState) {
-        while (true) {
-            val c = q.poll() ?: return
-            if (c.project == project) into.apply(c)
+internal class LiveBus(val project: String) {
+    private val lock = Any()
+    private val current = LinkedHashMap<Any, LiveChange>()
+    private val queues = ArrayList<LiveQueue>()
+
+    /** A change, to every session of the project (a change for another project is ignored). */
+    fun post(change: LiveChange) {
+        if (change.project != project) return
+        synchronized(lock) {
+            current.remove(change.target)
+            if (!change.reverts) current[change.target] = change
+            for (q in queues) q.offer(change)
         }
+    }
+
+    /**
+     * The overrides are in the saved project now: sessions opened from here on start without them (from a plan that
+     * has them). Sessions already running keep the values they have.
+     */
+    fun forget() { synchronized(lock) { current.clear() } }
+
+    internal fun subscribe(): LiveQueue = synchronized(lock) {
+        LiveQueue().also { q -> current.values.forEach(q::offer); queues += q }
+    }
+
+    internal fun unsubscribe(q: LiveQueue) = synchronized(lock) { queues.remove(q); Unit }
+}
+
+/**
+ * One render session's live changes: filled by its [LiveBus] from any thread, taken by the render thread between blocks
+ * – never applied in the middle of one, each exactly once.
+ */
+internal class LiveQueue internal constructor() {
+    private val q = ConcurrentLinkedQueue<LiveChange>()
+    internal fun offer(change: LiveChange) { q += change }
+    internal fun drain(into: LiveState) {
+        while (true) into.apply(q.poll() ?: return)
     }
 }
 
@@ -386,12 +465,12 @@ internal class MixPlan(
 /**
  * The whole mix of a [MixPlan], from frame [at] on, in order, exactly [MixPlan.totalFrames] frames in all. Opening at a
  * later frame processes each track with history from the start up to it without output, so what follows is the same
- * as a render from the start; a track with no history jumps there. [queue]: the live controls (none for an export,
- * which renders its frozen order).
+ * as a render from the start; a track with no history jumps there. [live]: the project's live controls (none for an
+ * export, which renders its frozen order) – the session takes its changes from a queue of its own.
  */
 internal class MixSession private constructor(
     private val plan: MixPlan,
-    private val project: String,
+    private val bus: LiveBus?,
     private val queue: LiveQueue?,
     private val checkCancelled: () -> Unit,
     private val maxBlockFrames: Int,
@@ -407,18 +486,20 @@ internal class MixSession private constructor(
 
     companion object {
         fun open(
-            plan: MixPlan, at: Long = 0, project: String = "", queue: LiveQueue? = null,
+            plan: MixPlan, at: Long = 0, live: LiveBus? = null,
             checkCancelled: () -> Unit = {}, maxBlockFrames: Int = 1024,
         ): MixSession {
             require(at in 0..plan.totalFrames) { "outside the timeline" }
-            val live = LiveState()
-            queue?.drain(project, live)
+            val state = LiveState()
+            val queue = live?.subscribe()
+            // (taken before the chains exist: the overrides are kept and given to each chain as it opens)
+            queue?.drain(state)
             val opened = ArrayList<TrackSession>()
             try {
                 val discard = FloatArray(Math.multiplyExact(maxBlockFrames, plan.format.channels))
                 for (t in plan.tracks) {
                     val start = if (t.needsHistory) 0L else at
-                    val s = TrackSession(plan.format, t, live, checkCancelled, maxBlockFrames, start)
+                    val s = TrackSession(plan.format, t, state, checkCancelled, maxBlockFrames, start)
                     opened += s
                     var f = start
                     while (f < at) {
@@ -429,9 +510,10 @@ internal class MixSession private constructor(
                 }
             } catch (e: Throwable) {
                 for (s in opened) runCatching { s.close() }.onFailure { e.addSuppressed(it) }
+                queue?.let { live.unsubscribe(it) }
                 throw e
             }
-            return MixSession(plan, project, queue, checkCancelled, maxBlockFrames, live, opened, at)
+            return MixSession(plan, live, queue, checkCancelled, maxBlockFrames, state, opened, at)
         }
     }
 
@@ -445,7 +527,7 @@ internal class MixSession private constructor(
         try {
             checkCancelled()
             // (live changes only between blocks: never half a block with the old value)
-            queue?.drain(project, live)
+            queue?.drain(live)
             java.util.Arrays.fill(dest, 0, frames * ch, 0f)
             for (t in tracks) {
                 t.render(position, frames, tmp)
@@ -465,6 +547,7 @@ internal class MixSession private constructor(
     override fun close() {
         if (closed) return
         closed = true
+        queue?.let { bus?.unsubscribe(it) }
         var failure: Throwable? = null
         for (t in tracks) try { t.close() } catch (e: Throwable) { failure?.addSuppressed(e) ?: run { failure = e } }
         failure?.let { throw it }

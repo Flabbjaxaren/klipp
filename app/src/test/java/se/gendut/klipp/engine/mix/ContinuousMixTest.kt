@@ -46,9 +46,9 @@ class ContinuousMixTest {
             }
             this.frames += frames
         }
-        override fun setParam(effect: Int, param: String, value: Float): Boolean {
-            if (effect != 0 || param != "feedback") return false
-            fb = value; return true
+        override fun setParam(effect: Int, param: String, value: Float): Float? {
+            if (effect != 0 || param != "feedback") return null
+            val before = fb; fb = value; return before
         }
         override fun close() { log?.let { it.closed++ } }
     }
@@ -90,10 +90,10 @@ class ContinuousMixTest {
     private fun voice(id: Long, start: Long, data: FloatArray, ch: Int = 1, gain: (Long) -> Float = { 1f }, dsp: (() -> Dsp)? = null, log: Log? = null, random: Boolean = true, stateful: Boolean = true) =
         PlannedVoice(id, start, start + data.size / ch, { ArraySource(data, ch, random, log).also { log?.let { l -> l.opened++ } } }, gain, dsp, sourceRandomAccess = random, dspStateful = stateful)
 
-    private fun render(plan: MixPlan, block: (Int) -> Int = { 1024 }, at: Long = 0, queue: LiveQueue? = null, project: String = "P", between: (Long) -> Unit = {}): FloatArray {
+    private fun render(plan: MixPlan, block: (Int) -> Int = { 1024 }, at: Long = 0, live: LiveBus? = null, between: (Long) -> Unit = {}): FloatArray {
         val ch = plan.format.channels
         val out = FloatArray(((plan.totalFrames - at) * ch).toInt())
-        MixSession.open(plan, at, project, queue, maxBlockFrames = 1024).use { s ->
+        MixSession.open(plan, at, live, maxBlockFrames = 1024).use { s ->
             var f = at; var k = 0
             val buf = FloatArray(1024 * ch)
             while (f < plan.totalFrames) {
@@ -407,8 +407,8 @@ class ContinuousMixTest {
             TrackPlan(1, listOf(voice(1, 0, const(400, 1f))), null, { 1f }),
             TrackPlan(2, listOf(voice(2, 0, const(400, 0.001f))), null, { 1f }),
         ))
-        val q = LiveQueue()
-        val out = render(plan(), block = { 100 }, queue = q, project = "P") { f ->
+        val q = LiveBus("P")
+        val out = render(plan(), block = { 100 }, live = q) { f ->
             if (f == 100L) { q.post(LiveChange.Level("P", 1, 0.5f)); q.post(LiveChange.Level("Q", 2, 0f)) }
             if (f == 300L) q.post(LiveChange.Level("P", 1, null))
         }
@@ -427,11 +427,92 @@ class ContinuousMixTest {
             voice(1, 0, impulse(200, 0), dsp = { Echo(1, 50, 0.5f).also { echoes[1] = it } }),
             voice(2, 0, FloatArray(200), dsp = { Echo(1, 50, 0.5f).also { echoes[2] = it } }),
         ), null, { 1f })))
-        val q = LiveQueue()
-        val out = render(plan, block = { 75 }, queue = q) { f -> if (f == 75L) q.post(LiveChange.Param("P", 1, 0, "feedback", 0.1f)) }
+        val q = LiveBus("P")
+        val out = render(plan, block = { 75 }, live = q) { f -> if (f == 75L) q.post(LiveChange.Param("P", 1, 0, "feedback", 0.1f)) }
         near(0.5f, out[50], "before")
         near(0.05f, out[100], "after: 0.5 · 0.1")
         assertEquals(0.5f, echoes[2]!!.fb)
+    }
+
+    private fun echoClip(id: Long, start: Long, len: Int, made: MutableList<Echo>? = null) =
+        voice(id, start, impulse(len, 0), dsp = { Echo(1, 50, 0.5f).also { made?.add(it) } })
+
+    /** A parameter posted before the session opens, or before its first block, reaches the chain (it was lost: no chain yet). */
+    @Test fun aParameterBeforeTheFirstBlockIsntLost() {
+        val plan = MixPlan(mono, 200, listOf(TrackPlan(1, listOf(echoClip(1, 0, 200)), null, { 1f })))
+        val before = LiveBus("P").apply { post(LiveChange.Param("P", 1, 0, "feedback", 0.1f)) }
+        near(0.1f, render(plan, live = before)[50], "posted before the session")
+        val atOpen = LiveBus("P")
+        val out = render(plan, live = atOpen, block = { 25 }) { f -> if (f == 0L) atOpen.post(LiveChange.Param("P", 1, 0, "feedback", 0.1f)) }
+        near(0.1f, out[50], "posted before the first block")
+    }
+
+    /** A parameter for a clip that starts later reaches its chain when it opens. */
+    @Test fun aParameterForAClipFurtherOnReachesItWhenItOpens() {
+        val plan = MixPlan(mono, 300, listOf(TrackPlan(1, listOf(echoClip(1, 0, 100), echoClip(2, 100, 200)), null, { 1f })))
+        val bus = LiveBus("P")
+        val out = render(plan, live = bus, block = { 25 }) { f -> if (f == 25L) bus.post(LiveChange.Param("P", 2, 0, "feedback", 0.1f)) }
+        near(0.5f, out[50], "clip 1 untouched")
+        near(0.1f, out[150], "clip 2, opened after the change")
+    }
+
+    /**
+     * A new session (a seek) during a drag has the dragged value from its start, and two sessions alive at once both
+     * get every change – neither takes the other's.
+     */
+    @Test fun aNewSessionDuringADragHasTheDraggedValue() {
+        fun plan() = MixPlan(mono, 200, listOf(TrackPlan(1, listOf(echoClip(1, 0, 200)), null, { 1f })))
+        val bus = LiveBus("P")
+        val buf = FloatArray(1024)
+        val old = MixSession.open(plan(), live = bus)
+        old.render(0, 10, buf)
+        bus.post(LiveChange.Param("P", 1, 0, "feedback", 0.2f))
+        val seek = MixSession.open(plan(), at = 0, live = bus)
+        bus.post(LiveChange.Param("P", 1, 0, "feedback", 0.1f))
+        val o1 = FloatArray(200); System.arraycopy(buf, 0, o1, 0, 10)
+        old.render(10, 190, buf); System.arraycopy(buf, 0, o1, 10, 190)
+        seek.render(0, 200, buf)
+        old.close(); seek.close()
+        near(0.1f, o1[50], "the old session")
+        near(0.1f, buf[50], "the new session")
+        // (a session opened after both changes starts with the latest)
+        near(0.1f, render(plan(), live = bus)[50], "a session opened later")
+    }
+
+    /**
+     * A reverted override gives an open chain back the value it had, and chains opened later have the plan's own; once
+     * the edit is saved ([LiveBus.forget]), a new session starts from its plan, while one still running keeps its value.
+     */
+    @Test fun aRevertedOrSavedOverrideEndsAsDefined() {
+        val made = ArrayList<Echo>()
+        val plan = MixPlan(mono, 300, listOf(TrackPlan(1, listOf(echoClip(1, 0, 100, made), echoClip(2, 150, 150, made)), null, { 1f })))
+        val bus = LiveBus("P")
+        val out = render(plan, live = bus, block = { 25 }) { f ->
+            if (f == 0L) { bus.post(LiveChange.Param("P", 1, 0, "feedback", 0.1f)); bus.post(LiveChange.Param("P", 2, 0, "feedback", 0.2f)) }
+            if (f == 75L) { bus.post(LiveChange.Param("P", 1, 0, "feedback", null)); bus.post(LiveChange.Param("P", 2, 0, "feedback", null)) }
+        }
+        near(0.1f, out[50], "overridden")
+        assertEquals("clip 1's chain has its own value back", 0.5f, made[0].fb)
+        near(0.5f, out[200], "clip 2 opened after the revert: the plan's value")
+        // saved: the bus forgets, a new session is the plan's, the running one keeps the value it has
+        val running = MixSession.open(plan, live = bus)
+        bus.post(LiveChange.Param("P", 1, 0, "feedback", 0.1f))
+        running.render(0, 10, FloatArray(10))
+        bus.forget()
+        near(0.5f, render(plan, live = bus)[50], "a session opened after the save")
+        val rest = FloatArray(1024); running.render(10, 90, rest); running.close()
+        near(0.1f, rest[40], "the session still running")
+    }
+
+    /** An export (no live controls) never has a live value, whatever is being dragged in the preview. */
+    @Test fun anExportHasNoLiveOverrides() {
+        val plan = MixPlan(mono, 200, listOf(TrackPlan(1, listOf(echoClip(1, 0, 200)), null, { 1f })))
+        val bus = LiveBus("P")
+        bus.post(LiveChange.Param("P", 1, 0, "feedback", 0.1f))
+        bus.post(LiveChange.Level("P", 1, 0.5f))
+        val out = render(plan)
+        near(1f, out[0], "level")
+        near(0.5f, out[50], "parameter")
     }
 
     // ---------------------------------------------------------------- the clock
