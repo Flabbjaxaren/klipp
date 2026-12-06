@@ -261,16 +261,41 @@ class ContinuousPlanTest {
         try { ContinuousExport.wavBytes(huge); fail("overflowed") } catch (e: ArithmeticException) {}
     }
 
-    @Test fun mixFilesLeftByADeadProcessAreSwept() {
+    /**
+     * The sweep deletes mix files no one in the process has claimed (a dead process's), and never a claimed one – however
+     * old: ten minutes untouched doesn't prove a file abandoned (a long render, a cache entry in use).
+     */
+    @Test fun onlyUnclaimedMixFilesAreSwept() {
         val dir = File(System.getProperty("java.io.tmpdir"), "f68sweep-${System.nanoTime()}").apply { mkdirs() }
         try {
-            val old = listOf("mix_1.wav", "mix_2.wav.part").map { File(dir, it).apply { writeText("x"); setLastModified(System.currentTimeMillis() - 3_600_000) } }
-            val fresh = File(dir, "mix_3.wav.part").apply { writeText("x") }
-            val other = File(dir, "keep.wav").apply { writeText("x"); setLastModified(System.currentTimeMillis() - 3_600_000) }
+            val dead = listOf("mix_1.wav", "mix_2.wav.part").map { File(dir, it).apply { writeText("x") } }
+            val inUse = File(dir, "mix_3.wav").apply { writeText("x"); setLastModified(System.currentTimeMillis() - 24 * 3_600_000L) }
+            val writing = File(dir, "mix_4.wav.part").apply { writeText("x"); setLastModified(System.currentTimeMillis() - 24 * 3_600_000L) }
+            val other = File(dir, "keep.wav").apply { writeText("x") }
+            MixFiles.claim(inUse); MixFiles.claim(File(dir, "mix_4.wav"))
+            try {
+                ContinuousExport.sweep(dir)
+                assertTrue("unclaimed: swept", dead.none { it.exists() })
+                assertTrue("claimed, a day old: kept", inUse.exists())
+                assertTrue("a claimed file's part: kept", writing.exists())
+                assertTrue("not a mix file", other.exists())
+            } finally { MixFiles.release(inUse); MixFiles.release(File(dir, "mix_4.wav")) }
             ContinuousExport.sweep(dir)
-            assertTrue(old.none { it.exists() })
-            assertTrue("a render still writing is kept", fresh.exists())
-            assertTrue("not a mix file", other.exists())
+            assertTrue("released: swept", !inUse.exists() && !writing.exists())
+        } finally { dir.deleteRecursively() }
+    }
+
+    /** A render's file is claimed while the export has it and released when the export discards it. */
+    @Test fun anExportsMixIsClaimedUntilDiscarded() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "f68claim-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val p = ready(plan())
+            val mix = kotlinx.coroutines.runBlocking { ContinuousExport.renderPlanned(dir, rate, {}, {}) { ContinuousOrder.Ready(p) } }!!
+            assertTrue(MixFiles.claimed(mix.file!!))
+            ContinuousExport.sweep(dir)
+            assertTrue("in use: not swept", mix.file!!.exists())
+            ContinuousExport.discard(mix)
+            assertTrue(!mix.file!!.exists() && !MixFiles.claimed(mix.file!!))
         } finally { dir.deleteRecursively() }
     }
 

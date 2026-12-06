@@ -1754,7 +1754,7 @@ object Exporter {
         try {
             return exportAttempts(context, s, uriOf, name, look, master, grades, fx, settings, side, onProgress, mix)
         } finally {
-            mix?.file?.delete()
+            se.gendut.klipp.engine.mix.ContinuousExport.discard(mix)
         }
     }
 

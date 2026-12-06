@@ -23,8 +23,10 @@ import java.nio.ByteOrder
  * never as a fallback after a failure: a failure fails the export.
  *
  * The file always has one owner: [render] until it hands the [Mix] over (it deletes the file on any failure or
- * cancellation, also one that comes after the file is published but before the result is returned), the export after.
- * Files left by a process that died mid-render are swept at the next render.
+ * cancellation, also one that comes after the file is published but before the result is returned), the export after
+ * ([discard]). Every file in use is claimed in [MixFiles] from before it is made until it is deleted; the sweep deletes
+ * only files nobody in this (the app's only) process has claimed – those a process that died left behind. A file's age
+ * says nothing about whether it is still in use.
  */
 object ContinuousExport {
     /** The export's mixed sound: [uri] of the WAV, or null – the project has no sound to play (as the old path: no sound). */
@@ -33,8 +35,6 @@ object ContinuousExport {
     /** Space kept free beside the mix (the export's own file and the system need room too). */
     private const val RESERVE_BYTES = 256L * 1024 * 1024
 
-    /** A mix file left behind is swept when it hasn't been written for this long (a render writes it all the time). */
-    private const val STALE_MS = 10 * 60 * 1000L
 
     /** The disk hasn't room for the mix: [needed] bytes (the mix and a reserve), [usable] free. */
     class NoRoom(val needed: Long, val usable: Long) :
@@ -89,6 +89,7 @@ object ContinuousExport {
                             dir.mkdirs()
                             sweep(dir)
                             val out = File(dir, "mix_${System.nanoTime()}.wav")
+                            MixFiles.claim(out)
                             made = out
                             checkRoom(dir, wavBytes(plan))
                             writeWav(plan, out, cancel, progress = progress)
@@ -99,9 +100,16 @@ object ContinuousExport {
                 }
             }
         } catch (e: Throwable) {
-            made?.let { f -> f.delete(); File(f.path + ".part").delete() }
+            made?.let { f -> f.delete(); File(f.path + ".part").delete(); MixFiles.release(f) }
             throw e
         }
+    }
+
+    /** The export is done with [mix]: its file deleted and its claim released. */
+    fun discard(mix: Mix?) {
+        val f = mix?.file ?: return
+        f.delete()
+        MixFiles.release(f)
     }
 
     /** The WAV's size in bytes for [plan] (header included), overflow-safe. */
@@ -114,10 +122,10 @@ object ContinuousExport {
         if (usable < needed) throw NoRoom(needed, usable)
     }
 
-    /** Mix files and parts in [dir] not written for [STALE_MS] (a render that died with its process). */
-    internal fun sweep(dir: File, now: Long = System.currentTimeMillis()) {
+    /** Mix files and their parts in [dir] that no one has claimed ([MixFiles]): left by a process that died. */
+    internal fun sweep(dir: File) {
         dir.listFiles()?.forEach { f ->
-            if (f.name.startsWith("mix_") && (f.name.endsWith(".wav") || f.name.endsWith(".wav.part")) && now - f.lastModified() > STALE_MS) f.delete()
+            if (f.name.startsWith("mix_") && (f.name.endsWith(".wav") || f.name.endsWith(".wav.part")) && !MixFiles.claimed(f)) f.delete()
         }
     }
 
@@ -163,4 +171,17 @@ object ContinuousExport {
             throw e
         }
     }
+}
+
+/**
+ * The mix files in use in this process – a render's, an export's, later a mix cache's – each claimed before it is made
+ * and released once deleted. The sweep never touches a claimed one, however old (a long render or a cache entry in use);
+ * the app runs in one process, so a file no one here has claimed was left by one that died.
+ */
+internal object MixFiles {
+    private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    fun claim(f: File) { active += f.absolutePath }
+    fun release(f: File) { active -= f.absolutePath }
+    /** [f] or its part file is claimed. */
+    fun claimed(f: File): Boolean = active.contains(f.absolutePath) || active.contains(f.absolutePath.removeSuffix(".part"))
 }
