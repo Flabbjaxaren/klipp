@@ -61,6 +61,19 @@ class ContinuousMixTest {
         }
     }
 
+    /** A pure delay of [latency] frames whose output is scaled by a live parameter (effect 0, "gain"), at its output. */
+    private class LagGain(override val latency: Int) : Dsp {
+        private val q = ArrayDeque<Float>().apply { repeat(latency) { add(0f) } }
+        var g = 1f
+        override fun process(samples: FloatArray, frames: Int) {
+            for (i in 0 until frames) { q.addLast(samples[i]); samples[i] = q.removeFirst() * g }
+        }
+        override fun setParam(effect: Int, param: String, value: Float): Float? {
+            if (effect != 0 || param != "gain") return null
+            val before = g; g = value; return before
+        }
+    }
+
     /** Non-linear with state: an envelope follower driving a saturation. */
     private class Squash(val channels: Int) : Dsp {
         private var env = 0f
@@ -502,6 +515,31 @@ class ContinuousMixTest {
         near(0.5f, render(plan, live = bus)[50], "a session opened after the save")
         val rest = FloatArray(1024); running.render(10, 90, rest); running.close()
         near(0.1f, rest[40], "the session still running")
+    }
+
+    /**
+     * Live changes with look-ahead (the contract, design 2.6): a change is taken at the block boundary before output frame
+     * p and acts on what its stage processes next – which, with the chains' latencies made up for, is ahead of p. With a
+     * clip chain of latency Lc and a track chain of Lt: a level change (before the clip chain) is heard from p + Lc + Lt, a
+     * clip chain's parameter from p + Lt, a track chain's from p. Not sample-exact against the output: it is never
+     * earlier than p, and later by at most the latencies after the stage.
+     */
+    @Test fun liveChangesWithLatencyAreHeardWhereTheContractSays() {
+        val lc = 11; val lt = 37; val p = 100
+        fun plan() = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(
+            voice(1, 0, const(400, 1f), dsp = { LagGain(lc) }),
+        ), dsp = { LagGain(lt) }, postGain = { 1f })))
+        fun step(change: LiveChange): Int {
+            val bus = LiveBus("P")
+            val out = render(plan(), live = bus, block = { 50 }) { f -> if (f == p.toLong()) bus.post(change) }
+            assertTrue("never before the boundary", (0 until p).all { out[it] == 1f })
+            val at = out.indexOfFirst { it != 1f }
+            assertTrue("one step, held: $change", (at until 400).all { out[it] == 0.5f })
+            return at
+        }
+        assertEquals("level", p + lc + lt, step(LiveChange.Level("P", 1, 0.5f)))
+        assertEquals("clip chain parameter", p + lt, step(LiveChange.Param("P", 1, 0, "gain", 0.5f)))
+        assertEquals("track chain parameter", p, step(LiveChange.Param("P", 1, 0, "gain", 0.5f, track = true)))
     }
 
     /** A clip and a track with the same number are different chains: a clip's parameter never reaches the track's chain. */

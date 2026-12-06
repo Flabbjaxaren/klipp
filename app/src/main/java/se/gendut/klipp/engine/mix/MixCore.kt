@@ -199,6 +199,11 @@ internal class LiveBus(val project: String) {
 /**
  * One render session's live changes: filled by its [LiveBus] from any thread, taken by the render thread between blocks
  * – never applied in the middle of one, each exactly once.
+ *
+ * When it is heard: a change taken before output frame p acts on what its stage processes next, which – the chains'
+ * latencies made up for by processing ahead – is ahead of p. A level change (before the clip chain) is heard from
+ * p + clip latency + track latency, a clip chain's parameter from p + track latency, a track chain's from p. Never
+ * before p; not sample-exact against the output.
  */
 internal class LiveQueue internal constructor() {
     private val q = ConcurrentLinkedQueue<LiveChange>()
