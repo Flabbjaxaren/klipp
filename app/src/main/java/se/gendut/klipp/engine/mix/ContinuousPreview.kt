@@ -24,8 +24,17 @@ import java.util.concurrent.Executors
  * The project's load is its token ("<project id>#<load>"): a project left (another opened, closed, the player released)
  * stops its mix at once and drops its live controls; a new load starts with none.
  */
-class ContinuousPreview(private val context: Context) {
-    private val planner = Executors.newSingleThreadExecutor { Thread(it, "klipp-mix-plan").apply { isDaemon = true } }
+class ContinuousPreview internal constructor(
+    private val context: Context,
+    /** The switch (tests set their own). */
+    private val enabled: () -> Boolean,
+    /** The planner (tests inject failures). */
+    private val planner: ((Snapshot, (Long) -> Uri?, Float, Context) -> ContinuousOrder)?,
+) {
+    constructor(context: Context) : this(context, { ContinuousAudio.preview }, null)
+    private val worker = Executors.newSingleThreadExecutor { Thread(it, "klipp-mix-plan").apply { isDaemon = true } }
+    /** The order's planning failed (not a project the core can't play): the preview plays no sound, never the old way. */
+    private var failedKey: String? = null
     private val lock = Any()
     private var token: String? = null
     private var bus: LiveBus? = null
@@ -35,7 +44,10 @@ class ContinuousPreview(private val context: Context) {
     private var readyKey: String? = null
     private var ready: MixPreview.Entry? = null
 
-    /** What the preview plays and why: "off", "preparing", "continuous", or "old path: <reason>". */
+    /**
+     * What the preview plays and why: "off", "preparing", "continuous", "old path: <reason>" (a project the core can't play,
+     * known before it plays), or "failed: <error>" (the planning failed: no sound, said – never the old path instead).
+     */
     @Volatile var state: String = "off"
         private set(v) { field = v; lastState = v }
 
@@ -53,7 +65,7 @@ class ContinuousPreview(private val context: Context) {
      * [state]). Called on the main thread at every update; asks for a new order when the audio changed.
      */
     fun update(s: Snapshot, uriOf: (Long) -> Uri?, token: String?, master: Float): ContinuousExport.Mix? = synchronized(lock) {
-        if (!ContinuousAudio.preview || token == null) { leaveLocked(); state = "off"; return null }
+        if (!enabled() || token == null) { leaveLocked(); state = "off"; return null }
         if (token != this.token) { leaveLocked(); this.token = token; bus = LiveBus(token); version = 0 }
         val key = audioKey(s, uriOf, master)
         if (key != askedKey) {
@@ -61,8 +73,10 @@ class ContinuousPreview(private val context: Context) {
             val n = ++asked
             state = "preparing"
             val b = bus!!
-            planner.execute { prepare(n, key, s, uriOf, token, master, b) }
+            worker.execute { prepare(n, key, s, uriOf, token, master, b) }
         }
+        // (a failed planning: no sound at all rather than the old path)
+        if (failedKey == key) return ContinuousExport.Mix(null, null, 0, 0)
         ready?.takeIf { readyKey == key }?.let { e -> ContinuousExport.Mix(e.uri, null, e.plan.totalFrames, e.plan.format.sampleRate) }
     }
 
@@ -74,11 +88,12 @@ class ContinuousPreview(private val context: Context) {
 
     private fun leaveLocked() {
         token?.let { MixPreview.leave(it) }
-        token = null; bus = null; ready = null; readyKey = null; askedKey = null; asked++
+        token = null; bus = null; ready = null; readyKey = null; askedKey = null; failedKey = null; asked++
     }
 
     private fun prepare(n: Long, key: String, s: Snapshot, uriOf: (Long) -> Uri?, token: String, master: Float, bus: LiveBus) {
         val result = runCatching {
+            planner?.let { return@runCatching it(s, uriOf, master, context) }
             val sp = FrameSnap.snapshot(s.playable(), uriOf)
             val rate = sp.sequence?.sampleRate?.takeIf { it > 0 } ?: 48_000
             val durs = sp.media.associate { it.id to it.duration.takeIf { d -> d > 0 } }
@@ -97,16 +112,27 @@ class ContinuousPreview(private val context: Context) {
         }
         synchronized(lock) {
             if (n != asked || token != this.token) return
-            val o = result.getOrElse { ContinuousOrder.Unsupported(it.message ?: it.javaClass.simpleName) }
+            // what the core can't play is a decision made before (Unsupported; a reversed clip whose file is still being
+            // made is one too, until it is ready); anything else thrown is a failure: said, no sound – not the old path
+            val o = result.getOrElse { e ->
+                if (e is PreparedSoundMissing) ContinuousOrder.Unsupported("${e.message} (yet)")
+                else {
+                    ready = null; readyKey = null; failedKey = key
+                    state = "failed: ${e.javaClass.simpleName}: ${e.message}"
+                    se.gendut.klipp.CrashReport.note("continuous preview: planning failed – ${e.stackTraceToString().take(1200)}")
+                    null
+                }
+            }
             when (o) {
-                is ContinuousOrder.Unsupported -> { ready = null; readyKey = key; state = "old path: ${o.reason}" }
+                null -> {}
+                is ContinuousOrder.Unsupported -> { ready = null; readyKey = key; failedKey = null; state = "old path: ${o.reason}" }
                 is ContinuousOrder.Ready -> {
                     version++
                     val plan = MixPlan(o.plan.format, o.plan.totalFrames, o.plan.tracks, o.plan.monoFold, version)
                     // (no drag is saved by a rebuild of the preview's own: the bus moves to the new plan, its overrides kept)
                     bus.commit(version, emptyMap())
                     ready = MixPreview.prepared(token, version, plan, bus)
-                    readyKey = key
+                    readyKey = key; failedKey = null
                     state = if (plan.tracks.isEmpty()) "continuous (no sound)" else "continuous"
                 }
             }
@@ -127,6 +153,6 @@ class ContinuousPreview(private val context: Context) {
 
     fun release() {
         leave()
-        planner.shutdownNow()
+        worker.shutdownNow()
     }
 }
