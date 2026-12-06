@@ -198,7 +198,8 @@ fun PropSlider(
                                 return@awaitEachGesture
                             }
                         }
-                        if (abs(last - start) > 1e-4f || abs(last - current) > 1e-4f) commit(last)
+                        // (nothing to save – let go where it began: the live value goes, nothing stays dragged)
+                        if (abs(last - start) > 1e-4f || abs(last - current) > 1e-4f) commit(last) else cancelLive()
                     }
                 },
             contentAlignment = Alignment.CenterStart,
@@ -425,7 +426,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
                 0 -> PanelCard(Modifier.padding(top = 10.dp), title = stringResource(R.string.properties_volume)) {
                     val curve = simple && keyed("level")
                     PropSlider(stringResource(R.string.properties_volume), p.levelDb, -40f, 15f, 0f, { "%+.1f dB".format(it).replace('-', '−') }, "volume", anim = anim("level"),
-                        onLive = { v -> live { it.copy(levelDb = v) } }, enabled = !curve, onCancel = { state.dropLive(p.id) }) { backend.setLevel(p.id, it, state.onLevelSaving?.invoke(p.id, it)); done() }
+                        onLive = { v -> live { it.copy(levelDb = v) } }, enabled = !curve, onCancel = { state.dropLive(p.id) }) { backend.setLevel(p.id, it, state.onLevelSaving?.invoke(p.id, it - p.levelDb)); done() }
                     if (curve) DisabledReason(stringResource(R.string.simple_reason_volume_curve), "reason:volume")
                 }
                 // (simple mode: clean speech and remove noise as two switches – the same effects in the same rack)

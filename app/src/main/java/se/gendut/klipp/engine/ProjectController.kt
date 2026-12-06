@@ -3311,7 +3311,7 @@ class ProjectController(
     /** Parameters of the effect in [slot] on track A(index+1) – one undo step. */
     /** [written]: as [setAudioFxParams]'s. */
     fun setTrackFxParams(index: Int, slot: Int, values: Map<String, Double>, written: ((Long) -> Unit)? = null) {
-        if (values.isEmpty()) return
+        if (values.isEmpty()) { written?.invoke(-1); return }
         val fx = snapshot.sequence?.audio?.getOrNull(index)?.afx?.firstOrNull { it.index == slot }?.id ?: ""
         val p = JSONObject()
         for ((param, value) in values) p.put(param, when {
@@ -3322,10 +3322,13 @@ class ProjectController(
         })
         scope.launch {
             editLock.withLock {
-                val before = snapshot.editSerial
-                engine.tryExec("mixer.setInsert", JSONObject().put("strip", "A${index + 1}").put("slot", slot).put("params", p)).onFailure { onMessage(friendly(it.message)) }
-                refresh()
-                written?.invoke(if (snapshot.editSerial > before) snapshot.editSerial else -1)
+                var result = -1L
+                try {
+                    val before = snapshot.editSerial
+                    engine.tryExec("mixer.setInsert", JSONObject().put("strip", "A${index + 1}").put("slot", slot).put("params", p)).onFailure { onMessage(friendly(it.message)) }
+                    refresh()
+                    if (snapshot.editSerial > before) result = snapshot.editSerial
+                } finally { written?.invoke(result) }
             }
         }
     }
@@ -3591,28 +3594,32 @@ class ProjectController(
     override fun toggleAudioFx(id: Long, index: Int) = run("effects.toggleEnabled", JSONObject().put("clip", id).put("index", index)).let { }
     override fun setAudioFxParam(id: Long, index: Int, param: String, value: Double) = setAudioFxParams(id, index, mapOf(param to value))
 
+
     override fun setAudioFxParams(id: Long, index: Int, values: Map<String, Double>, written: ((Long) -> Unit)?) {
-        if (values.isEmpty()) return
+        if (values.isEmpty()) { written?.invoke(-1); return }
         scope.launch {
             val fx = find(id)?.first?.afx?.firstOrNull { it.index == index }?.id ?: ""
             editLock.withLock {
-                val before = snapshot.editSerial
-                group(AudioFxCatalog.label(fx), on = values.size > 1) {
-                    for ((param, value) in values) {
-                        // on/off parameters are bool in the engine, choices (slope) integers
-                        val v: Any = when {
-                            AudioFxCatalog.isToggle(fx, param) -> value > 0.5
-                            AudioFxCatalog.isChoice(param) -> Math.round(value).toInt()
-                            else -> value
+                var result = -1L
+                try {
+                    val before = snapshot.editSerial
+                    group(AudioFxCatalog.label(fx), on = values.size > 1) {
+                        for ((param, value) in values) {
+                            // on/off parameters are bool in the engine, choices (slope) integers
+                            val v: Any = when {
+                                AudioFxCatalog.isToggle(fx, param) -> value > 0.5
+                                AudioFxCatalog.isChoice(param) -> Math.round(value).toInt()
+                                else -> value
+                            }
+                            engine.tryExec("effects.setParam", JSONObject().put("clip", id).put("effect", index).put("param", param).put("value", v))
+                                .onFailure { onMessage(friendly(it.message)) }
                         }
-                        engine.tryExec("effects.setParam", JSONObject().put("clip", id).put("effect", index).put("param", param).put("value", v))
-                            .onFailure { onMessage(friendly(it.message)) }
                     }
-                }
-                refresh()
-                // (F68: the save's identity – the snapshot that has it, read under the lock before another edit; −1: no
-                // newer snapshot – the write or the reread failed, or nothing changed – nothing was saved)
-                written?.invoke(if (snapshot.editSerial > before) snapshot.editSerial else -1)
+                    refresh()
+                    // (F68: the save's identity – the snapshot that has it, read under the lock before another edit; −1: no
+                    // newer snapshot – the write or the reread failed, or nothing changed – nothing was saved; always said)
+                    if (snapshot.editSerial > before) result = snapshot.editSerial
+                } finally { written?.invoke(result) }
             }
         }
     }
@@ -3856,17 +3863,21 @@ class ProjectController(
 
     private fun setPropsWritten(id: Long, x: Float?, y: Float?, scale: Float?, rotation: Float?, opacity: Float?, levelDb: Float?, written: ((Long) -> Unit)?) {
         scope.launch { editLock.withLock {
-            val c = find(id)?.first?.at(state.playhead.toDouble()) ?: return@launch
-            val q = snapshot.sequence ?: return@launch
-            // (F68: the save's identity is a snapshot with a newer edit serial – −1 when there is none)
-            val before = snapshot.editSerial
-            // only what changes, and as one step (a move and a scale in the viewer: one Undo, one Redo)
-            val writes = PropWrites.of(c, q.width, q.height, x, y, scale, rotation, opacity, levelDb)
-            group(Str.t(R.string.properties_motion), on = writes.size > 1) {
-                for (w in writes) setParam(id, w.effect, w.param, w.value)
-            }
-            refresh()
-            written?.invoke(if (snapshot.editSerial > before) snapshot.editSerial else -1)
+            // (F68: the save's identity is a snapshot with a newer edit serial – −1 when there is none; every way out of
+            // here reports, or the preview would wait for this write for good)
+            var result = -1L
+            try {
+                val c = find(id)?.first?.at(state.playhead.toDouble()) ?: return@launch
+                val q = snapshot.sequence ?: return@launch
+                val before = snapshot.editSerial
+                // only what changes, and as one step (a move and a scale in the viewer: one Undo, one Redo)
+                val writes = PropWrites.of(c, q.width, q.height, x, y, scale, rotation, opacity, levelDb)
+                group(Str.t(R.string.properties_motion), on = writes.size > 1) {
+                    for (w in writes) setParam(id, w.effect, w.param, w.value)
+                }
+                refresh()
+                if (snapshot.editSerial > before) result = snapshot.editSerial
+            } finally { written?.invoke(result) }
         } }
     }
 

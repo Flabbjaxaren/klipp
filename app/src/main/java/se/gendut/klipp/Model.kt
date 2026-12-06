@@ -682,7 +682,10 @@ class EditorState(initial: List<Clip> = initialClips()) {
      * returns is the write's callback ([PropsBackend.setAudioFxParams]'s `written`).
      */
     var onFxSaving: ((Long, Int, Map<String, Double>) -> ((Long) -> Unit)?)? = null
-    /** A clip's volume is written (clip, its level in dB): as [onFxSaving]. */
+    /**
+     * A clip's volume is written: (clip, the change in dB from its saved level at the playhead – the slider's space, a
+     * keyframe's there): as [onFxSaving].
+     */
     var onLevelSaving: ((Long, Float) -> ((Long) -> Unit)?)? = null
     var transitions by mutableStateOf(listOf<UiTransition>())
     /** Selected transition (tap it in the timeline). */

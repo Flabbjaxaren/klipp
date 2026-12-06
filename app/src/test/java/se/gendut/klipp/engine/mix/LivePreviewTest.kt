@@ -539,6 +539,23 @@ class LivePreviewTest {
         } finally { gate?.countDown(); gateOf = { null }; e.detach(f); p.release() }
     }
 
+    /**
+     * A clip's level saved from the slider is the change from its saved level at the playhead (a keyframe's there, not
+     * the clip's own level): held as the level it makes on the clip's own (−6 dB here: the drag and the save +2 dB).
+     */
+    @Test fun aLevelSavedIsTheChangeTheSliderMade() {
+        val p = preview()
+        val e = ready(p, snap(level11 = -6.0))
+        val f = e.attach()
+        try {
+            near(0.0501f, heardAfterSeek(f, 1000).let { Math.round(it * 10000) / 10000f }, "−6 dB")
+            p.liveLevel(11, 2f)
+            near(0.0631f, heardAfterSeek(f, 1000).let { Math.round(it * 10000) / 10000f }, "dragged +2 dB")
+            p.levelSaving(11, 2f)            // let go: written, +2 dB from the saved level at the playhead
+            near(0.0631f, heardAfterSeek(f, 1000).let { Math.round(it * 10000) / 10000f }, "while the write waits: still +2 dB")
+        } finally { e.detach(f); p.release() }
+    }
+
     /** A write made in a load left meanwhile (another project opened): its result is that load's – nothing here. */
     @Test fun aWriteOfALoadLeftIsIgnored() {
         val p = preview()

@@ -151,8 +151,14 @@ class ContinuousPreview internal constructor(
     fun saving(registryKey: Long, effect: Int, values: Map<String, Double>): (Long) -> Unit =
         written(values.map { (prm, v) -> paramTarget(registryKey, effect, prm) to v })
 
-    /** A clip's level is written to the engine ([db]): as [saving]. */
-    fun levelSaving(clip: Long, db: Float): (Long) -> Unit = written(listOf(levelTarget(clip) to db.toDouble()))
+    /**
+     * A clip's level is written to the engine, [deltaDb] from its saved level (the slider's space: at the playhead, a
+     * keyframe's value there): as [saving], the level it makes held as a drag is – the engine's level + [deltaDb].
+     */
+    fun levelSaving(clip: Long, deltaDb: Float): (Long) -> Unit = synchronized(lock) {
+        val t = levelTarget(clip)
+        written(listOf(t to (seen[t] ?: 0.0) + deltaDb))
+    }
 
     private fun written(values: List<Pair<Any, Double>>): (Long) -> Unit = synchronized(lock) {
         val made = values.map { (t, v) -> drags.remove(t); Write(t, v) }

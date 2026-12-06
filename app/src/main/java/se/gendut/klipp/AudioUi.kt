@@ -205,8 +205,8 @@ private fun FxCard(e: AfxSnap, place: Int, open: Boolean, ops: AfxRackOps, onOpe
                     val live: (String, Double) -> Unit = { k, nv -> ops.live(e.index, k, nv) }
                     val commit: (Map<String, Double>) -> Unit = { m -> ops.setParams(e.index, m) }
                     when (def.graph) {
-                        "eq" -> EqGraph(e.id, e.params, live, commit)
-                        "comp" -> CompGraph(e.id, e.params, live, commit)
+                        "eq" -> EqGraph(e.id, e.params, live, commit) { k, v -> ops.cancel(e.index, k, v) }
+                        "comp" -> CompGraph(e.id, e.params, live, commit) { k, v -> ops.cancel(e.index, k, v) }
                     }
                     for (prm in def.params) {
                         val v = (e.params[prm.id] ?: prm.default.toDouble()).toFloat()

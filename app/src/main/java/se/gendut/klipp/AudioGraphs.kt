@@ -77,6 +77,8 @@ fun EqGraph(
     params: Map<String, Double>,
     onLive: (String, Double) -> Unit,
     onCommit: (Map<String, Double>) -> Unit,
+    /** A drag called off before it was let go (the graph left the screen mid-drag): (parameter, its saved value). */
+    onCancel: (String, Double) -> Unit = { _, _ -> },
 ) {
     val haptics = rememberHaptics()
     // values while dragging (and until the engine responds). Always the same map – the gesture holds a reference to it
@@ -91,6 +93,7 @@ fun EqGraph(
     val cur by rememberUpdatedState(eff)
     val liveCb by rememberUpdatedState(onLive)
     val commitCb by rememberUpdatedState(onCommit)
+    val cancelCb by rememberUpdatedState(onCancel)
     val lastTap = remember { longArrayOf(0L) }
     val lastKey = remember { arrayOf("") }
 
@@ -121,7 +124,7 @@ fun EqGraph(
                         val grab = down.position - near.second
                         val changed = HashMap<String, Double>()
                         var moved = false
-                        while (true) {
+                        try { while (true) {
                             val ev = awaitPointerEvent()
                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                             if (!ch.pressed) break
@@ -139,6 +142,11 @@ fun EqGraph(
                                 // a disabled band is turned on when dragged
                                 if (pv(band.on) < 0.5) { live[band.on] = 1.0; changed[band.on] = 1.0; liveCb(band.on, 1.0) }
                             }
+                        } } catch (e: kotlinx.coroutines.CancellationException) {
+                            // (the graph left mid-drag: nothing is saved, the live values go)
+                            dragging[0] = false
+                            if (moved) for (k in changed.keys) cancelCb(k, pv(k))
+                            throw e
                         }
                         dragging[0] = false
                         if (moved) {
@@ -243,6 +251,8 @@ fun CompGraph(
     params: Map<String, Double>,
     onLive: (String, Double) -> Unit,
     onCommit: (Map<String, Double>) -> Unit,
+    /** A drag called off before it was let go (the graph left the screen mid-drag): (parameter, its saved value). */
+    onCancel: (String, Double) -> Unit = { _, _ -> },
 ) {
     val haptics = rememberHaptics()
     // values while dragging (and until the engine responds). Always the same map – the gesture holds a reference to it
@@ -256,6 +266,7 @@ fun CompGraph(
     val cur by rememberUpdatedState(eff)
     val liveCb by rememberUpdatedState(onLive)
     val commitCb by rememberUpdatedState(onCommit)
+    val cancelCb by rememberUpdatedState(onCancel)
     var active by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxWidth().testTag("compGraph")) {
@@ -286,7 +297,7 @@ fun CompGraph(
                         haptics.tick()
                         val changed = HashMap<String, Double>()
                         var moved = false
-                        while (true) {
+                        try { while (true) {
                             val ev = awaitPointerEvent()
                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                             if (!ch.pressed) break
@@ -307,6 +318,12 @@ fun CompGraph(
                                 }
                             }
                             if (pv("comp_on") < 0.5) { live["comp_on"] = 1.0; changed["comp_on"] = 1.0; liveCb("comp_on", 1.0) }
+                        } } catch (e: kotlinx.coroutines.CancellationException) {
+                            // (the graph left mid-drag: nothing is saved, the live values go)
+                            active = null
+                            dragging[0] = false
+                            for (k in changed.keys) cancelCb(k, pv(k))
+                            throw e
                         }
                         active = null
                         dragging[0] = false
