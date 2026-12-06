@@ -117,6 +117,11 @@ internal class MixFeeder(
         ringFrames -= n
     }
 
+    /**
+     * Stops the feeder: from now on a read gives nothing (at once, whatever the feeder thread is doing). It doesn't wait
+     * – it is called on the main thread and Media3's playback thread: the feeder thread closes the session and everything
+     * it holds when its current step returns (a decoder or effect call it is inside isn't interrupted).
+     */
     override fun close() {
         synchronized(lock) {
             if (closed) return
@@ -124,11 +129,16 @@ internal class MixFeeder(
             ringFrames = 0
             lock.notifyAll()
         }
-        thread.join(5_000)
     }
+
+    /** Closed: nothing it holds is to be heard any more. */
+    val isClosed: Boolean get() = synchronized(lock) { closed }
 
     /** (tests) the feeder thread has ended (after [close]: the session and everything it held are closed). */
     val ended: Boolean get() = !thread.isAlive
+
+    /** (tests) waits up to [ms] for the feeder thread to end. */
+    internal fun awaitEnded(ms: Long): Boolean { thread.join(ms); return !thread.isAlive }
 
     // ---- the feeder thread: the only one that makes, uses and closes sessions
 

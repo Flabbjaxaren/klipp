@@ -166,7 +166,7 @@ class MixFeederTest {
         f.seek(7000)
         Thread.sleep(30)
         f.close()
-        assertTrue("thread ended", f.ended)
+        assertTrue("thread ended", f.awaitEnded(5000))
         assertEquals(-1, f.read(7000, 10, FloatArray(10)))
         f.seek(0)
         assertEquals(-1, f.read(0, 10, FloatArray(10)))
@@ -194,6 +194,35 @@ class MixFeederTest {
             assertEquals("the old load's drag didn't reach the new one", 1f, got[100], 0f)
             assertEquals(-1, fa.read(50, 10, FloatArray(10)))
         }
+    }
+
+    /**
+     * Closing doesn't wait for the feeder thread (it is called on the main and the playback thread): with the source
+     * stuck inside a read, close returns at once and nothing is heard from then on; once the read returns, the feeder
+     * ends and everything it held is closed.
+     */
+    @Test fun closingDoesntWaitForAStuckSourceAndFreesEverythingAfter() {
+        val log = Log()
+        val inRead = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        class Stuck : PcmSource {
+            init { log.opened++ }
+            override fun read(at: Long, frames: Int, dest: FloatArray) { inRead.countDown(); release.await(); java.util.Arrays.fill(dest, 0, frames, 0f) }
+            override fun close() { log.closed++ }
+        }
+        val p = MixPlan(fmt, 5000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, 5000, { Stuck() })), { Echo(300, 0.5f, log) }, { 1f })))
+        val f = MixFeeder(p, settleMs = 0)
+        f.seek(100)
+        assertTrue("the source is inside a read", inRead.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        val t0 = System.nanoTime()
+        f.close()
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        assertTrue("close waited $ms ms", ms < 50)
+        assertEquals(-1, f.read(100, 10, FloatArray(10)))
+        assertTrue("still inside the read", !f.ended)
+        release.countDown()
+        assertTrue("ended after the read returned", f.awaitEnded(5000))
+        assertEquals("all closed after", log.opened, log.closed)
     }
 
     /** A source that fails: the feeder says so and gives nothing; everything is closed. */
