@@ -87,9 +87,9 @@ internal interface PcmSource : AutoCloseable {
  */
 internal class LiveState {
     private val levels = HashMap<Long, Float>()
-    private val chains = HashMap<Long, MutableList<Dsp>>()
-    /** The overridden parameters per chain key: (effect, parameter) → value. */
-    private val overrides = HashMap<Long, LinkedHashMap<Pair<Int, String>, Float>>()
+    private val chains = HashMap<ChainKey, MutableList<Dsp>>()
+    /** The overridden parameters per chain: (effect, parameter) → value. */
+    private val overrides = HashMap<ChainKey, LinkedHashMap<Pair<Int, String>, Float>>()
     /** Per open chain, the value each overridden parameter had before its first override. */
     private val originals = IdentityHashMap<Dsp, HashMap<Pair<Int, String>, Float>>()
 
@@ -97,7 +97,7 @@ internal class LiveState {
     fun level(clipId: Long): Float = levels[clipId] ?: 1f
 
     /** A chain opened under [key]: it gets the overrides there are for it first (a failure leaves it unregistered). */
-    internal fun register(key: Long, dsp: Dsp) {
+    internal fun register(key: ChainKey, dsp: Dsp) {
         try {
             overrides[key]?.forEach { (t, v) -> set(dsp, t, v) }
         } catch (e: Throwable) {
@@ -107,7 +107,7 @@ internal class LiveState {
         chains.getOrPut(key) { ArrayList(1) } += dsp
     }
 
-    internal fun unregister(key: Long, dsp: Dsp) {
+    internal fun unregister(key: ChainKey, dsp: Dsp) {
         chains[key]?.let { it.remove(dsp); if (it.isEmpty()) chains.remove(key) }
         originals.remove(dsp)
     }
@@ -121,19 +121,23 @@ internal class LiveState {
         when (change) {
             is LiveChange.Level -> if (change.factor == null) levels.remove(change.clipId) else levels[change.clipId] = change.factor
             is LiveChange.Param -> {
+                val k = ChainKey(change.track, change.key)
                 val t = change.effect to change.param
                 val v = change.value
                 if (v != null) {
-                    overrides.getOrPut(change.key) { LinkedHashMap() }[t] = v
-                    chains[change.key]?.forEach { set(it, t, v) }
+                    overrides.getOrPut(k) { LinkedHashMap() }[t] = v
+                    chains[k]?.forEach { set(it, t, v) }
                 } else {
-                    overrides[change.key]?.let { it.remove(t); if (it.isEmpty()) overrides.remove(change.key) }
-                    chains[change.key]?.forEach { d -> originals[d]?.remove(t)?.let { d.setParam(t.first, t.second, it) } }
+                    overrides[k]?.let { it.remove(t); if (it.isEmpty()) overrides.remove(k) }
+                    chains[k]?.forEach { d -> originals[d]?.remove(t)?.let { d.setParam(t.first, t.second, it) } }
                 }
             }
         }
     }
 }
+
+/** Whose chain: a clip's (by its id) or a track's (by its key) – two namespaces, a clip 1 is not a track 1. */
+internal data class ChainKey(val track: Boolean, val id: Long)
 
 /**
  * A live control's change (F32): for one clip (or a track's chain: its key), in one project.
@@ -150,9 +154,11 @@ internal sealed class LiveChange {
     data class Level(override val project: String, val clipId: Long, val factor: Float?) : LiveChange() {
         override val target: Any get() = "level" to clipId
     }
-    /** A parameter of effect [effect] in the chain(s) registered under [key] (a clip id, or a track's key); null: reverted. */
-    data class Param(override val project: String, val key: Long, val effect: Int, val param: String, val value: Float?) : LiveChange() {
-        override val target: Any get() = Triple(key, effect, param)
+    /** A parameter of effect [effect] in clip [key]'s chain, or track [key]'s if [track]; null: reverted. */
+    data class Param(
+        override val project: String, val key: Long, val effect: Int, val param: String, val value: Float?, val track: Boolean = false,
+    ) : LiveChange() {
+        override val target: Any get() = listOf(track, key, effect, param)
     }
     internal val reverts: Boolean get() = when (this) { is Level -> factor == null; is Param -> value == null }
 }
@@ -244,7 +250,7 @@ internal class ClipVoice(
     init {
         require(length > 0) { "empty voice" }
         require(latency >= 0)
-        dsp?.let { live.register(clipId, it) }
+        dsp?.let { live.register(ChainKey(false, clipId), it) }
     }
 
     /** [frames] frames of the voice from timeline frame [timelineFrame] (within the voice) into [dest]. */
@@ -287,7 +293,7 @@ internal class ClipVoice(
         if (closed) return
         closed = true
         var failure: Throwable? = null
-        dsp?.let { d -> live.unregister(clipId, d); runCatching { d.close() }.onFailure { failure = it } }
+        dsp?.let { d -> live.unregister(ChainKey(false, clipId), d); runCatching { d.close() }.onFailure { failure = it } }
         runCatching { source.close() }.onFailure { e -> failure?.addSuppressed(e) ?: run { failure = e } }
         failure?.let { throw it }
     }
@@ -359,7 +365,7 @@ internal class TrackSession(
             require(l >= 0) { "latency" }
             // (the plan said this track holds no state: checked against the chain it really got)
             if (start > 0 && d != null) check(startsAnywhere(true, d)) { "track ${plan.key}'s chain holds state: planned as stateless" }
-            d?.let { live.register(plan.key, it) }
+            d?.let { live.register(ChainKey(true, plan.key), it) }
             dsp = d
             latency = l
         } catch (e: Throwable) {
@@ -444,7 +450,7 @@ internal class TrackSession(
         fun one(r: AutoCloseable) { try { r.close() } catch (e: Throwable) { failure?.addSuppressed(e) ?: run { failure = e } } }
         active.values.forEach(::one)
         active.clear()
-        dsp?.let { live.unregister(plan.key, it); one(it) }
+        dsp?.let { live.unregister(ChainKey(true, plan.key), it); one(it) }
         failure?.let { throw it }
     }
 }

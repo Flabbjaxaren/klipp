@@ -504,6 +504,20 @@ class ContinuousMixTest {
         near(0.1f, rest[40], "the session still running")
     }
 
+    /** A clip and a track with the same number are different chains: a clip's parameter never reaches the track's chain. */
+    @Test fun aClipsParameterDoesntReachATrackWithTheSameNumber() {
+        val echoes = HashMap<String, Echo>()
+        val plan = MixPlan(mono, 200, listOf(TrackPlan(1, listOf(
+            voice(1, 0, impulse(200, 0), dsp = { Echo(1, 50, 0.5f).also { echoes["clip"] = it } }),
+        ), dsp = { Echo(1, 70, 0.5f).also { echoes["track"] = it } }, postGain = { 1f })))
+        val bus = LiveBus("P")
+        render(plan, live = bus) { f -> if (f == 0L) bus.post(LiveChange.Param("P", 1, 0, "feedback", 0.1f)) }
+        assertEquals("the clip's chain", 0.1f, echoes["clip"]!!.fb)
+        assertEquals("the track's chain", 0.5f, echoes["track"]!!.fb)
+        render(plan, live = bus) { f -> if (f == 0L) bus.post(LiveChange.Param("P", 1, 0, "feedback", 0.3f, track = true)) }
+        assertEquals("the track's chain, by its own key", 0.3f, echoes["track"]!!.fb)
+    }
+
     /** An export (no live controls) never has a live value, whatever is being dragged in the preview. */
     @Test fun anExportHasNoLiveOverrides() {
         val plan = MixPlan(mono, 200, listOf(TrackPlan(1, listOf(echoClip(1, 0, 200)), null, { 1f })))
