@@ -152,29 +152,7 @@ object CompositionBuilder {
         var any = false
         val trackGain = dbToGain(track.volumeDb) * master
         for (p in pieces.sortedBy { it.start }) {
-            val file = uriOf(p.item) ?: continue
-            // the clip's stream and channels: another file (a stream's stand-in, or the first stream's when its timing is
-            // off) and/or a channel picker; none = as today
-            val layout = uriOf(p.layoutItem) ?: file
-            // [strict] (the export): a file's own first stream with no verdict (the export waited for every one – one
-            // forgotten since, by a change under its address) isn't played as if it were in time
-            // (an original media file only – a rendered, reversed or stand-in file is Klipp's own, placed by the times. The
-            // export waited for every verdict – AudioStreams.await – and none is forgotten while it runs: no verdict, a
-            // FAILED or an UNCERTAIN one here means the sound would be played unchecked, so it stops)
-            if (strict && p.stream == 0 && file == layout && p.item >= 0 && p.layoutItem >= 0 && ProRes.audioSlots(layout) == null) {
-                when (AudioStreams.timing(layout)) {
-                    null, AudioStreams.Timing.FAILED -> throw AudioStreams.MissingStreamsException(listOf(Triple(AudioStreams.nameOf(layout), -1, Str.t(R.string.audio_timing_unreadable))))
-                    AudioStreams.Timing.UNCERTAIN -> throw AudioStreams.TimingUncertainException(listOf(AudioStreams.nameOf(layout) to AudioStreams.whyOf(layout)))
-                    else -> {}
-                }
-            }
-            val pick = AudioChannels.played(file, layout, p.stream, p.channels) ?: run {
-                // [strict] (the export): a clip whose prepared sound is gone since the export waited for it (the system
-                // cleared the cache between attempts) fails the export – it must not be left out quietly
-                val prepared = (p.stream > 0 && ProRes.audioSlots(layout) == null) || AudioChannels.resolve(file, layout, p.stream, p.channels) != null
-                if (strict && prepared) throw AudioStreams.MissingStreamsException(listOf(Triple(AudioStreams.nameOf(layout), p.stream, Str.t(R.string.audio_standin_gone))))
-                null
-            } ?: continue
+            val pick = playedPick(p, uriOf, strict) ?: continue
             val uri = pick.uri
             // every piece ends at its length (Media3 keeps the block that runs past a clip's end whole: up to 100 ms of a
             // WAV – a stand-in, a reversed or rendered file, an imported recording – and a codec frame of others)
@@ -214,6 +192,36 @@ object CompositionBuilder {
         if (!any) return null
         if (total > t + 0.001) b.addGap(us(total - t))
         return b.build()
+    }
+
+    /**
+     * What a piece plays – the file and the channel picks – or null (nothing yet, or at all): the one resolver of the old
+     * path's pieces and the continuous mix's voices (F68, frozen into its plan). The clip's stream and channels may be
+     * another file (a stream's stand-in, or the first stream's when its timing is off) and/or a channel picker.
+     * [strict] (the export) throws where a sound would be played unchecked or left out quietly (F90/F91).
+     */
+    internal fun playedPick(p: AudioPiece, uriOf: (Long) -> Uri?, strict: Boolean): AudioChannels.Pick? {
+        val file = uriOf(p.item) ?: return null
+        val layout = uriOf(p.layoutItem) ?: file
+        // [strict] (the export): a file's own first stream with no verdict (the export waited for every one – one
+        // forgotten since, by a change under its address) isn't played as if it were in time
+        // (an original media file only – a rendered, reversed or stand-in file is Klipp's own, placed by the times. The
+        // export waited for every verdict – AudioStreams.await – and none is forgotten while it runs: no verdict, a
+        // FAILED or an UNCERTAIN one here means the sound would be played unchecked, so it stops)
+        if (strict && p.stream == 0 && file == layout && p.item >= 0 && p.layoutItem >= 0 && ProRes.audioSlots(layout) == null) {
+            when (AudioStreams.timing(layout)) {
+                null, AudioStreams.Timing.FAILED -> throw AudioStreams.MissingStreamsException(listOf(Triple(AudioStreams.nameOf(layout), -1, Str.t(R.string.audio_timing_unreadable))))
+                AudioStreams.Timing.UNCERTAIN -> throw AudioStreams.TimingUncertainException(listOf(AudioStreams.nameOf(layout) to AudioStreams.whyOf(layout)))
+                else -> {}
+            }
+        }
+        return AudioChannels.played(file, layout, p.stream, p.channels) ?: run {
+            // [strict] (the export): a clip whose prepared sound is gone since the export waited for it (the system
+            // cleared the cache between attempts) fails the export – it must not be left out quietly
+            val prepared = (p.stream > 0 && ProRes.audioSlots(layout) == null) || AudioChannels.resolve(file, layout, p.stream, p.channels) != null
+            if (strict && prepared) throw AudioStreams.MissingStreamsException(listOf(Triple(AudioStreams.nameOf(layout), p.stream, Str.t(R.string.audio_standin_gone))))
+            null
+        }
     }
 
     /**
