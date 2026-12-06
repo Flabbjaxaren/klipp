@@ -200,6 +200,12 @@ internal class MixSourceFactory(context: Context) : MediaSource.Factory {
  */
 internal object MixPreview {
     const val SCHEME = "klippmix"
+    /**
+     * The feeder's ring ahead of the read point: a quarter of a second. Media3 holds about 1.8 s of the mix ahead itself
+     * (measured on the phone: a slider's change is heard ~1.8 s on in the old path); a ring of a whole second on top made
+     * a drag heard ~2.9 s on.
+     */
+    const val AHEAD_PER_SECOND = 4
 
     /**
      * One order of project load [token]: its structure [gen] (the address the player plays) and its current plan. A saved
@@ -218,7 +224,7 @@ internal object MixPreview {
         @Synchronized fun attach(): MixFeeder {
             check(!closed) { "the continuous mix $token/$gen was replaced" }
             attached++
-            return feeder ?: MixFeeder(plan, bus, current = ::currentPlan).also { feeder = it }
+            return feeder ?: MixFeeder(plan, bus, aheadFrames = plan.format.sampleRate / AHEAD_PER_SECOND, current = ::currentPlan).also { feeder = it }
         }
 
         /** The plan a session is opened from now. */
