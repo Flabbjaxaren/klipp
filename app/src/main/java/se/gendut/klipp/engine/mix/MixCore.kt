@@ -237,10 +237,15 @@ internal class TrackSession(
     /** The first frame rendered: 0, or later only for a track with no history ([TrackPlan.needsHistory] false). */
     start: Long = 0,
 ) : AutoCloseable {
+    init {
+        // (everything that can be checked before the chain exists is: a failure after it is made must close it)
+        require(maxBlockFrames > 0)
+        require(start >= 0)
+        require(start == 0L || !plan.needsHistory) { "a track with history starts at the timeline's start" }
+    }
+
     private val pending = plan.voices.sortedBy { it.startFrame }
     private val active = LinkedHashMap<Long, ClipVoice>()
-    private val dsp: Dsp? = plan.dsp?.invoke()
-    private val latency = dsp?.latency ?: 0
     private val mix = FloatArray(Math.multiplyExact(maxBlockFrames, format.channels))
     private val scratch = FloatArray(mix.size)
     private var nextFactory = 0
@@ -253,10 +258,23 @@ internal class TrackSession(
     var mostOpen = 0
         private set
 
+    // The chain last: made after every buffer, and closed (once) if anything after its making fails – the caller never
+    // gets an object to close then.
+    private val dsp: Dsp?
+    private val latency: Int
+
     init {
-        require(maxBlockFrames > 0)
-        require(start == 0L || !plan.needsHistory) { "a track with history starts at the timeline's start" }
-        dsp?.let { live.register(plan.key, it) }
+        val d = plan.dsp?.invoke()
+        try {
+            val l = d?.latency ?: 0
+            require(l >= 0) { "latency" }
+            d?.let { live.register(plan.key, it) }
+            dsp = d
+            latency = l
+        } catch (e: Throwable) {
+            if (d != null) runCatching { d.close() }.onFailure { e.addSuppressed(it) }
+            throw e
+        }
     }
 
     /** Exactly [frames] frames from timeline frame [timelineFrame], the next in order, into [dest]. */

@@ -325,6 +325,36 @@ class ContinuousMixTest {
         }
     }
 
+    /**
+     * A track chain that was made is closed – exactly once – when the track's session can't be made after all (a bad
+     * block size, a chain that can't tell its latency): the caller never got an object it could close.
+     */
+    @Test fun aTrackChainIsClosedWhenItsSessionCantBeMade() {
+        var opened = 0; var closed = 0
+        class Counting(val badLatency: Boolean) : Dsp {
+            init { opened++ }
+            override val latency: Int get() = if (badLatency) throw IllegalStateException("latency") else 0
+            override fun process(samples: FloatArray, frames: Int) {}
+            override fun close() { closed++ }
+        }
+        for ((name, blocks, bad) in listOf(Triple("no block size", 0, false), Triple("latency fails", 64, true))) {
+            opened = 0; closed = 0
+            val plan = TrackPlan(1, emptyList(), { Counting(bad) }, { 1f })
+            try { TrackSession(mono, plan, LiveState(), {}, blocks); fail("$name: made") } catch (e: RuntimeException) {}
+            assertEquals("$name: closed what it opened", opened, closed)
+            assertTrue("$name: closed at most once", closed <= 1)
+        }
+        // (and through a mix session: the tracks before it are closed too)
+        opened = 0; closed = 0
+        val plan = MixPlan(mono, 100, listOf(
+            TrackPlan(1, emptyList(), { Counting(false) }, { 1f }),
+            TrackPlan(2, emptyList(), { Counting(true) }, { 1f }),
+        ))
+        try { MixSession.open(plan).close(); fail("opened") } catch (e: IllegalStateException) {}
+        assertEquals(2, opened)
+        assertEquals(2, closed)
+    }
+
     /** The timeline is exactly its length in frames: never a frame more (F93's guarantee for what follows). */
     @Test fun theMixIsExactlyTheTimelinesLength() {
         val plan = MixPlan(mono, 1000, listOf(TrackPlan(1, listOf(voice(1, 900, const(100, 1f))), null, { 1f })))
