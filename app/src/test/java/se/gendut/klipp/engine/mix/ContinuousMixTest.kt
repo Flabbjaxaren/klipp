@@ -651,6 +651,28 @@ class ContinuousMixTest {
         near(0.5f + 0.5f, out[50], "clip 2 from its plan again: 0.5")
     }
 
+    /**
+     * A session that isn't rendering (paused) holds one waiting change per target, not every drag step: the next block
+     * applies the latest of each, nothing in between.
+     */
+    @Test fun anIdleSessionKeepsOnlyTheLatestChangePerTarget() {
+        val made = ArrayList<Echo>()
+        val plan = MixPlan(mono, 200, listOf(TrackPlan(1, listOf(echoClip(1, 0, 200, made), voice(2, 0, const(200, 1f))), null, { 1f })))
+        val bus = LiveBus("P")
+        MixSession.open(plan, live = bus).use { s ->
+            for (k in 1..10_000) {
+                bus.post(LiveChange.Param("P", 1, 0, "feedback", k / 20_000f))
+                bus.post(LiveChange.Level("P", 2, k / 10_000f))
+            }
+            assertEquals("waiting", 2, s.liveWaiting)
+            val buf = FloatArray(200)
+            s.render(0, 100, buf)
+            near(0.5f, made.single().fb, "the latest feedback")
+            near(1f + 1f, buf[0], "the latest level (+ the click)")
+            assertEquals(0, s.liveWaiting)
+        }
+    }
+
     /** An export (no live controls) never has a live value, whatever is being dragged in the preview. */
     @Test fun anExportHasNoLiveOverrides() {
         val plan = MixPlan(mono, 200, listOf(TrackPlan(1, listOf(echoClip(1, 0, 200)), null, { 1f })))

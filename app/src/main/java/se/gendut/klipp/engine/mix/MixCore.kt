@@ -3,7 +3,6 @@ package se.gendut.klipp.engine.mix
 import se.gendut.klipp.engine.TICKS_PER_SECOND
 import java.math.BigInteger
 import java.util.IdentityHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
 
 /*
  * F68: the timeline's audio as one graph – one voice per logical clip (its transition handles included) with a private
@@ -214,10 +213,26 @@ internal class LiveBus(val project: String) {
  * latency later for one that acts at its input (p + Lc + Lt, p + Lt). Never before p; not sample-exact.
  */
 internal class LiveQueue internal constructor() {
-    private val q = ConcurrentLinkedQueue<LiveChange>()
-    internal fun offer(change: LiveChange) { q += change }
+    // (the latest change per target, in the order of their last change: a session that doesn't render – paused – holds
+    // one per target, not every step of a drag; the latest is all a block would have kept anyway)
+    private var waitingChanges = LinkedHashMap<Any, LiveChange>()
+
+    internal fun offer(change: LiveChange) {
+        synchronized(this) {
+            waitingChanges.remove(change.target)
+            waitingChanges[change.target] = change
+        }
+    }
+
+    /** (tests: changes waiting) */
+    internal val waiting: Int get() = synchronized(this) { waitingChanges.size }
+
     internal fun drain(into: LiveState) {
-        while (true) into.apply(q.poll() ?: return)
+        val taken = synchronized(this) {
+            if (waitingChanges.isEmpty()) return
+            waitingChanges.also { waitingChanges = LinkedHashMap() }
+        }
+        for (c in taken.values) into.apply(c)
     }
 }
 
@@ -502,6 +517,9 @@ internal class MixSession private constructor(
     private var failed = false
 
     val frame: Long get() = position
+
+    /** (tests: live changes waiting for the next block) */
+    internal val liveWaiting: Int get() = queue?.waiting ?: 0
 
     companion object {
         fun open(
