@@ -23,7 +23,11 @@ import java.nio.ByteOrder
  *   speed) together with the resampling to the timeline's rate → mono to both sides → exactly the voice's frames: silence
  *   where the material ends.
  * Deliberate differences: float throughout (the player made it 16-bit first), and one Sonic for speed and rate (the old
- * path ran one for speed at the file's rate and another to the mix rate, after the effects).
+ * path ran one for speed at the file's rate and another to the mix rate, after the effects) – not the same sound: see
+ * the design's list of signal changes.
+ *
+ * Nothing here waits forever or leaks: decoding checks for cancellation as it goes and gives up on a decoder that stops
+ * making progress ([DecodeGuard]); every resource made is released on every failure path and on close.
  */
 
 /** Decoded audio of one file, in order: interleaved float blocks at the file's rate, all its channels. */
@@ -36,10 +40,35 @@ internal interface PcmDecoder : AutoCloseable {
 }
 
 /**
+ * How decoding is kept from hanging: [checkCancelled] is called at every step (a cancelled export or a replaced
+ * preview session stops within one step), and a decoder that neither takes input nor gives sound for [stallNs] – only
+ * format changes, empty buffers or nothing – or gives blocks that never get anywhere is given up on with an error.
+ * [nanoTime] is the clock (replaceable in tests).
+ */
+internal class DecodeGuard(
+    val checkCancelled: () -> Unit = {},
+    val stallNs: Long = 10_000_000_000L,
+    val nanoTime: () -> Long = System::nanoTime,
+) {
+    private var lastProgress = Long.MIN_VALUE
+
+    /** Something moved (input taken, output given). */
+    fun progressed() { lastProgress = nanoTime() }
+
+    /** One step of waiting: cancelled, or stalled for too long, throws. */
+    fun step() {
+        checkCancelled()
+        val now = nanoTime()
+        if (lastProgress == Long.MIN_VALUE) lastProgress = now
+        if (now - lastProgress > stallNs) throw java.io.IOException("the audio decoder stopped making progress")
+    }
+}
+
+/**
  * One clip's voice from its played file: [srcStartUs] is the source time at voice frame 0 (where the clip's audible
  * part – handles included – starts in the file), [speed] the clip's speed (> 0: a reversed clip plays its reversed file
  * forwards), [picks] the channels to play (empty: the stream as it is, at most 2 channels), [frames] the voice's length at
- * [format]'s rate. Read in order only.
+ * [format]'s rate. Read in order only. It owns [decoder]: closed with it, and if it can't be made.
  */
 internal class ClipAudioSource(
     private val decoder: PcmDecoder,
@@ -48,13 +77,17 @@ internal class ClipAudioSource(
     private val picks: List<Int>,
     private val format: TrackFormat,
     private val frames: Long,
+    private val guard: DecodeGuard = DecodeGuard(),
+    /** Speed and rate in one: [sonicResampler] (replaceable in tests). */
+    private val resampler: (speed: Float, outRate: Int) -> AudioProcessor = ::sonicResampler,
 ) : PcmSource {
     // (the player applies a speed only when it differs by more than 0.1 %: the same here)
     private val speed = if (kotlin.math.abs(speed - 1.0) > 0.001) speed else 1.0
     private var next = 0L
     private var ended = false
     private var started = false
-    private var sonic: SonicAudioProcessor? = null
+    private var pastStart = false
+    private var sonic: AudioProcessor? = null
     private var inRate = 0
     private var inChannels = 0
     private var outChannels = 0
@@ -62,18 +95,28 @@ internal class ClipAudioSource(
     private var fifo = FloatArray(0)
     private var fifoFrames = 0
     private var sonicIn: ByteBuffer = ByteBuffer.allocateDirect(0)
+    /** Blocks in a row that gave nothing and didn't move on in time (a decoder going round in circles). */
+    private var idle = 0
+    private var lastBlockUs = Long.MIN_VALUE
+    private var closed = false
 
     init {
-        require(speed > 0) { "speed" }
-        require(srcStartUs >= 0) { "source start" }
-        require(frames > 0) { "length" }
-        require(picks.size <= 2) { "at most two channels are picked" }
-        decoder.seek(srcStartUs)
+        try {
+            require(speed > 0) { "speed" }
+            require(srcStartUs >= 0) { "source start" }
+            require(frames > 0) { "length" }
+            require(picks.size <= 2) { "at most two channels are picked" }
+            decoder.seek(srcStartUs)
+        } catch (e: Throwable) {
+            runCatching { decoder.close() }.onFailure { e.addSuppressed(it) }
+            throw e
+        }
     }
 
     override val randomAccess: Boolean get() = false
 
     override fun read(at: Long, frames: Int, dest: FloatArray) {
+        check(!closed) { "source closed" }
         require(at == next) { "a decoded source is read in order" }
         require(at + frames <= this.frames) { "past the voice's end" }
         val ch = format.channels
@@ -99,6 +142,7 @@ internal class ClipAudioSource(
     /** More frames into the fifo; false when there are none (the file ended). */
     private fun fill(): Boolean {
         while (fifoFrames == 0) {
+            guard.checkCancelled()
             if (ended) return false
             val b = decoder.next()
             if (b == null) {
@@ -111,16 +155,22 @@ internal class ClipAudioSource(
                 setUp(b.rate, b.channels)
             }
             check(b.rate == inRate && b.channels == inChannels) { "the file's format changed mid-stream" }
+            val blockFrames = b.samples.size / b.channels
+            // (blocks that give nothing – empty, or before the start – must at least move on in time)
+            if (blockFrames == 0 || b.timeUs <= lastBlockUs) {
+                if (++idle > MAX_IDLE_BLOCKS) throw java.io.IOException("the audio decoder gives blocks that get nowhere")
+            } else idle = 0
+            lastBlockUs = maxOf(lastBlockUs, b.timeUs)
+            if (blockFrames == 0) continue
             // from the first frame at or after the source start; after that every frame, by count
             var k0 = 0
             if (!pastStart) {
                 val skip = Math.ceil((srcStartUs - b.timeUs) * b.rate / 1e6 - 1e-9).toLong()
-                val blockFrames = b.samples.size / b.channels
                 if (skip >= blockFrames) continue
                 k0 = skip.coerceAtLeast(0).toInt()
                 pastStart = true
             }
-            val picked = pick(b.samples, k0, b.samples.size / b.channels)
+            val picked = pick(b.samples, k0, blockFrames)
             val s = sonic
             if (s == null) append(picked, picked.size / outChannels)
             else {
@@ -129,6 +179,7 @@ internal class ClipAudioSource(
                 sonicIn.asFloatBuffer().put(picked)
                 sonicIn.limit(picked.size * 4)
                 while (sonicIn.hasRemaining()) {
+                    guard.checkCancelled()
                     s.queueInput(sonicIn)
                     drain(s)
                 }
@@ -137,20 +188,20 @@ internal class ClipAudioSource(
         return true
     }
 
-    private var pastStart = false
-
     private fun setUp(rate: Int, channels: Int) {
         inRate = rate
         inChannels = channels
         outChannels = if (picks.isEmpty()) minOf(channels, 2) else picks.size
         if (speed == 1.0 && rate == format.sampleRate) return
-        sonic = SonicAudioProcessor().apply {
-            setSpeed(speed.toFloat())
-            setPitch(speed.toFloat())
-            setOutputSampleRateHz(format.sampleRate)
-            configure(AudioProcessor.AudioFormat(rate, outChannels, C.ENCODING_PCM_FLOAT))
-            flush(AudioProcessor.StreamMetadata.DEFAULT)
+        val s = resampler(speed.toFloat(), format.sampleRate)
+        try {
+            s.configure(AudioProcessor.AudioFormat(rate, outChannels, C.ENCODING_PCM_FLOAT))
+            s.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        } catch (e: Throwable) {
+            runCatching { s.reset() }.onFailure { e.addSuppressed(it) }
+            throw e
         }
+        sonic = s
     }
 
     /** Frames [from, until) of an interleaved block, picked: outChannels each. */
@@ -168,7 +219,7 @@ internal class ClipAudioSource(
         return out
     }
 
-    private fun drain(s: SonicAudioProcessor) {
+    private fun drain(s: AudioProcessor) {
         val out = s.output.order(ByteOrder.nativeOrder())
         val n = out.remaining() / 4
         if (n == 0) return
@@ -186,96 +237,201 @@ internal class ClipAudioSource(
     }
 
     override fun close() {
-        sonic?.reset()
-        decoder.close()
+        if (closed) return
+        closed = true
+        closeAll(listOf({ sonic?.reset() }, { decoder.close() }))
+    }
+
+    companion object {
+        /** Blocks in a row that give nothing and don't move on in time before a decoder is given up on. */
+        const val MAX_IDLE_BLOCKS = 1000
     }
 }
 
+/** Varispeed (pitch follows speed, as the player's speed) and the output rate, in one Sonic. */
+internal fun sonicResampler(speed: Float, outRate: Int): AudioProcessor = SonicAudioProcessor().apply {
+    setSpeed(speed)
+    setPitch(speed)
+    setOutputSampleRateHz(outRate)
+}
+
+/** Runs every [steps] even when some throw; the first failure is thrown, the others suppressed in it. */
+internal fun closeAll(steps: List<() -> Unit>) {
+    var failure: Throwable? = null
+    for (s in steps) try { s() } catch (e: Throwable) { failure?.addSuppressed(e) ?: run { failure = e } }
+    failure?.let { throw it }
+}
+
+/** The extractor's calls a decoder makes (the real one: [Media3Extractor]). */
+internal interface AudioExtractor : AutoCloseable {
+    val trackCount: Int
+    fun format(track: Int): MediaFormat
+    fun select(track: Int)
+    fun seekTo(us: Long)
+    /** A sample into [buf]; -1 at the end. */
+    fun readSample(buf: ByteBuffer): Int
+    val sampleTime: Long
+    fun advance()
+}
+
+/** The codec's calls a decoder makes (the real one: [DeviceCodec]). */
+internal interface AudioCodec {
+    fun configure(format: MediaFormat)
+    fun start()
+    fun dequeueInput(timeoutUs: Long): Int
+    fun inputBuffer(i: Int): ByteBuffer
+    fun queueInput(i: Int, size: Int, timeUs: Long, end: Boolean)
+    /** An output buffer index, [MediaCodec.INFO_OUTPUT_FORMAT_CHANGED], or another negative INFO_ value. */
+    fun dequeueOutput(info: MediaCodec.BufferInfo, timeoutUs: Long): Int
+    val outputFormat: MediaFormat
+    fun outputBuffer(i: Int): ByteBuffer
+    fun releaseOutput(i: Int)
+    fun stop()
+    fun release()
+}
+
+/** The player's extractor (Media3's, as playback reads the file). */
+internal class Media3Extractor(context: Context, uri: Uri) : AudioExtractor {
+    private val ex = MediaExtractorCompat(androidx.media3.extractor.DefaultExtractorsFactory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
+
+    init {
+        try { ex.setDataSource(uri, 0) } catch (e: Throwable) { runCatching { ex.release() }.onFailure { e.addSuppressed(it) }; throw e }
+    }
+
+    override val trackCount get() = ex.trackCount
+    override fun format(track: Int): MediaFormat = ex.getTrackFormat(track)
+    override fun select(track: Int) = ex.selectTrack(track)
+    override fun seekTo(us: Long) = ex.seekTo(us, MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
+    override fun readSample(buf: ByteBuffer) = ex.readSampleData(buf, 0)
+    override val sampleTime get() = ex.sampleTime
+    override fun advance() { ex.advance() }
+    override fun close() = ex.release()
+}
+
+/** The device's decoder for [mime]. */
+internal class DeviceCodec(mime: String) : AudioCodec {
+    private val c = MediaCodec.createDecoderByType(mime)
+    override fun configure(format: MediaFormat) = c.configure(format, null, null, 0)
+    override fun start() = c.start()
+    override fun dequeueInput(timeoutUs: Long) = c.dequeueInputBuffer(timeoutUs)
+    override fun inputBuffer(i: Int): ByteBuffer = c.getInputBuffer(i)!!
+    override fun queueInput(i: Int, size: Int, timeUs: Long, end: Boolean) =
+        c.queueInputBuffer(i, 0, size, timeUs, if (end) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
+    override fun dequeueOutput(info: MediaCodec.BufferInfo, timeoutUs: Long) = c.dequeueOutputBuffer(info, timeoutUs)
+    override val outputFormat: MediaFormat get() = c.outputFormat
+    override fun outputBuffer(i: Int): ByteBuffer = c.getOutputBuffer(i)!!
+    override fun releaseOutput(i: Int) = c.releaseOutputBuffer(i, false)
+    override fun stop() = c.stop()
+    override fun release() = c.release()
+}
+
 /**
- * The device's decoder on the player's extractor (Media3's, as playback reads the file), the file's first audio track
- * (stream 0 of an original; a stand-in, a reversed or rendered file and the ProRes intermediate have one), every channel
- * kept, float out (8, 16, 24 and 32-bit integer PCM scaled, never clamped). The output encoding is what the codec gives:
- * for uncompressed audio KEY_PCM_ENCODING describes the INPUT, so it is read, never asked for.
+ * The device's decoder on the player's extractor, the file's first audio track (stream 0 of an original; a stand-in, a
+ * reversed or rendered file and the ProRes intermediate have one), every channel kept, float out (8, 16, 24 and 32-bit
+ * integer PCM scaled, never clamped). The output encoding is what the codec gives: for uncompressed audio
+ * KEY_PCM_ENCODING describes the INPUT, so it is read, never asked for.
  *
  * An encoder's priming (the edit list's delay, KEY_ENCODER_DELAY – 1024 frames for AAC from ffmpeg and cameras) is taken
  * off the blocks' times here, not by the codec: a codec told the delay drops that many frames from whatever it decodes
  * first – right at the file's start, but a real 23 ms of sound when decoding starts inside the file (measured on the
  * phone: a clip from 0.25 s came 785 frames late). And decoding starts 100 ms before the asked time, so a codec's first,
  * unprimed frame (AAC's overlap) falls before the clip and is dropped with it.
+ *
+ * Made in steps, and whatever of it was made is released if a later step throws; closed in steps that all run.
  */
-internal class MediaPcmDecoder(context: Context, uri: Uri) : PcmDecoder {
-    private val ex = MediaExtractorCompat(androidx.media3.extractor.DefaultExtractorsFactory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
-    private val codec: MediaCodec
+internal class MediaPcmDecoder(
+    openExtractor: () -> AudioExtractor,
+    openCodec: (String) -> AudioCodec,
+    private val guard: DecodeGuard = DecodeGuard(),
+) : PcmDecoder {
+    constructor(context: Context, uri: Uri, guard: DecodeGuard = DecodeGuard()) : this({ Media3Extractor(context, uri) }, ::DeviceCodec, guard)
+
+    private val ex: AudioExtractor
+    private val codec: AudioCodec
     private val info = MediaCodec.BufferInfo()
     private var inputDone = false
     private var outputDone = false
-    private var rate: Int
-    private var channels: Int
+    private var rate = 0
+    private var channels = 0
     private var encoding = android.media.AudioFormat.ENCODING_PCM_16BIT
     /** The encoder's priming, as time: subtracted from every block's time. */
     private val delayUs: Long
+    private var closed = false
 
     init {
-        ex.setDataSource(uri, 0)
-        val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
-            ?: run { ex.release(); throw java.io.IOException("no audio in $uri") }
-        ex.selectTrack(track)
-        val fmt = ex.getTrackFormat(track)
-        rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-        channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-        // (every channel: the picks may name any of them)
-        fmt.setInteger(MediaFormat.KEY_MAX_OUTPUT_CHANNEL_COUNT, maxOf(channels, 2))
-        // (uncompressed: the bytes pass through in the file's own encoding)
-        if (fmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) encoding = fmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
-        // (the priming is taken off the times here; the codec mustn't drop frames itself)
-        val delay = if (fmt.containsKey(MediaFormat.KEY_ENCODER_DELAY)) fmt.getInteger(MediaFormat.KEY_ENCODER_DELAY) else 0
-        delayUs = delay * 1_000_000L / rate
-        fmt.removeKey(MediaFormat.KEY_ENCODER_DELAY)
-        fmt.removeKey(MediaFormat.KEY_ENCODER_PADDING)
-        codec = try { MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!) } catch (e: Throwable) { ex.release(); throw e }
+        val made = ArrayList<() -> Unit>()
         try {
-            codec.configure(fmt, null, null, 0)
+            ex = openExtractor()
+            made += { ex.close() }
+            val track = (0 until ex.trackCount).firstOrNull { ex.format(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+                ?: throw java.io.IOException("no audio in the file")
+            ex.select(track)
+            val fmt = ex.format(track)
+            rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            // (every channel: the picks may name any of them)
+            fmt.setInteger(MediaFormat.KEY_MAX_OUTPUT_CHANNEL_COUNT, maxOf(channels, 2))
+            // (uncompressed: the bytes pass through in the file's own encoding)
+            if (fmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) encoding = fmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+            // (the priming is taken off the times here; the codec mustn't drop frames itself)
+            val delay = if (fmt.containsKey(MediaFormat.KEY_ENCODER_DELAY)) fmt.getInteger(MediaFormat.KEY_ENCODER_DELAY) else 0
+            delayUs = delay * 1_000_000L / rate
+            fmt.removeKey(MediaFormat.KEY_ENCODER_DELAY)
+            fmt.removeKey(MediaFormat.KEY_ENCODER_PADDING)
+            codec = openCodec(fmt.getString(MediaFormat.KEY_MIME)!!)
+            made.add(0) { codec.release() }
+            codec.configure(fmt)
             codec.start()
         } catch (e: Throwable) {
-            codec.release(); ex.release(); throw e
+            runCatching { closeAll(made) }.onFailure { e.addSuppressed(it) }
+            throw e
         }
     }
 
     override fun seek(us: Long) {
-        ex.seekTo((us + delayUs - 100_000).coerceAtLeast(0), MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
+        check(!closed) { "decoder closed" }
+        ex.seekTo((us + delayUs - 100_000).coerceAtLeast(0))
     }
 
     override fun next(): PcmDecoder.Block? {
+        check(!closed) { "decoder closed" }
+        guard.progressed()
         while (!outputDone) {
+            guard.step()
             if (!inputDone) {
-                val i = codec.dequeueInputBuffer(5_000)
+                val i = codec.dequeueInput(5_000)
                 if (i >= 0) {
-                    val n = ex.readSampleData(codec.getInputBuffer(i)!!, 0)
+                    val n = ex.readSample(codec.inputBuffer(i))
                     if (n < 0) {
-                        codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        codec.queueInput(i, 0, 0, true)
                         inputDone = true
                     } else {
-                        codec.queueInputBuffer(i, 0, n, ex.sampleTime, 0)
+                        codec.queueInput(i, n, ex.sampleTime, false)
                         ex.advance()
                     }
+                    guard.progressed()
                 }
             }
-            val o = codec.dequeueOutputBuffer(info, 5_000)
+            val o = codec.dequeueOutput(info, 5_000)
             if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 val f = codec.outputFormat
                 rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                 channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                 if (f.containsKey(MediaFormat.KEY_PCM_ENCODING)) encoding = f.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                // (not progress: a codec that only changes its format, or gives empty buffers, gets nowhere)
             } else if (o >= 0) {
                 outputDone = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                 var block: PcmDecoder.Block? = null
-                if (info.size > 0) {
-                    val b = codec.getOutputBuffer(o)!!.order(ByteOrder.nativeOrder())
-                    b.position(info.offset); b.limit(info.offset + info.size)
-                    block = PcmDecoder.Block(info.presentationTimeUs - delayUs, rate, channels, samples(b, info.size))
+                try {
+                    if (info.size > 0) {
+                        val b = codec.outputBuffer(o).order(ByteOrder.nativeOrder())
+                        b.position(info.offset); b.limit(info.offset + info.size)
+                        block = PcmDecoder.Block(info.presentationTimeUs - delayUs, rate, channels, samples(b, info.size))
+                    }
+                } finally {
+                    codec.releaseOutput(o)
                 }
-                codec.releaseOutputBuffer(o, false)
-                if (block != null) return block
+                if (block != null) { guard.progressed(); return block }
             }
         }
         return null
@@ -298,8 +454,8 @@ internal class MediaPcmDecoder(context: Context, uri: Uri) : PcmDecoder {
     }
 
     override fun close() {
-        runCatching { codec.stop() }
-        codec.release()
-        ex.release()
+        if (closed) return
+        closed = true
+        closeAll(listOf({ codec.stop() }, { codec.release() }, { ex.close() }))
     }
 }
