@@ -151,6 +151,34 @@ class MixMediaSourceTest {
         assertTrue(!s.isReady)
     }
 
+    /**
+     * A start moved back before the playhead (the picture's or a rendered piece's edge): the mix is rendered from the
+     * start – its effects' history – but played out as silence until the playhead, then as it is; a later seek plays
+     * at once.
+     */
+    @Test fun aStartBeforeThePlayheadIsSilentUntilIt() {
+        val p = plan()
+        val ref = reference(p)
+        val e = MixPreview.prepared("p#6", 1, p, null)
+        try {
+            val (period, s) = period(e)
+            e.holdUntil(1500)                     // the playhead at 1.5 s, the start moved back to 0.9 s
+            // (the player's millisecond on and back: both seeks are the start's)
+            period.seekToUs(901_000)
+            assertEquals(900_000L, period.seekToUs(900_000))
+            s.readData(FormatHolder(), DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL), 0)
+            val (got, _) = play(s, 1000)          // 0.9–1.9 s
+            for (i in 0 until 600 * 2) assertEquals("before the playhead, sample $i", 0f, got[i], 0f)
+            for (i in 600 * 2 until 1000 * 2) assertEquals("from the playhead, sample $i", ref[900 * 2 + i], got[i], 0f)
+            assertTrue("the click at 1.2 s (before the playhead) wasn't heard", ref[1200 * 2] != 0f)
+            // (a seek after the start's: no silence)
+            Thread.sleep(MixPreview.HOLD_MS + 50)
+            period.seekToUs(900_000)
+            val (again, _) = play(s, 400)
+            for (i in again.indices) assertEquals(ref[900 * 2 + i], again[i], 0f)
+        } finally { MixPreview.leave("p#6") }
+    }
+
     /** The period released, or the project left: its feeder is closed and a read hears nothing. */
     @Test fun leavingTheProjectStopsTheMix() {
         val e = MixPreview.prepared("p#4", 1, plan(), null)

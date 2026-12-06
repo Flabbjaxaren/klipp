@@ -80,6 +80,17 @@ class ContinuousPreview internal constructor(
         ready?.takeIf { readyKey == key }?.let { e -> ContinuousExport.Mix(e.uri, null, e.plan.totalFrames, e.plan.format.sampleRate) }
     }
 
+    /**
+     * Play starts at [fromSec], before the playhead [playheadSec] (the composition player can't start just before a
+     * picture's or a rendered piece's edge): the mix plays out silence until the playhead – its effects run from the
+     * start as ever, nothing before the playhead is heard.
+     */
+    fun startBefore(fromSec: Double, playheadSec: Double) = synchronized(lock) {
+        val e = ready ?: return
+        if (fromSec >= playheadSec) return
+        e.holdUntil(SampleClock.frameAt(se.gendut.klipp.engine.secToTicks(playheadSec), e.plan.format.sampleRate))
+    }
+
     /** The project load is left: its mix stops and its live controls are dropped. */
     fun leave() = synchronized(lock) { leaveLocked() }
 

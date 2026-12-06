@@ -1512,6 +1512,8 @@ class ProgramPlayback(private val context: Context) {
         cancelHandoff()
         // (a paused pick left the player before the playhead: playback starts at the playhead)
         seekTrace("start at $positionSec s: from $from, pausedSec $pausedSec, pos ${positionSec()}")
+        // (F68: started before the playhead – the continuous mix stays silent until it, see ContinuousPreview.startBefore)
+        if (from < positionSec) mixPreview.startBefore(from, positionSec)
         if (ended || from != positionSec || pausedSec != null || kotlin.math.abs(from - positionSec()) > 0.05) plainSeek(from)
         if (renderedFirstFrame) player.play()
         else {

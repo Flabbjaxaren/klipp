@@ -116,8 +116,16 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
             /** Frames read from the feeder and not yet given (a peek keeps them). */
             private var held = 0
             private var readSince = false
+            /** Frames before this are rendered (the effects' history) but given as silence: a start before the playhead. */
+            private var holdUntil = -1L
 
-            fun seekTo(us: Long) { frame = frameOf(us); held = 0; readSince = false; feeder.seek(frame); trace("seek $us µs → frame $frame") }
+            fun seekTo(us: Long) {
+                frame = frameOf(us); held = 0; readSince = false
+                // (the seek of a start before the playhead takes its hold; any other seek has none)
+                holdUntil = entry.takeHold(frame)
+                feeder.seek(frame)
+                trace("seek $us µs → frame $frame" + if (holdUntil >= 0) ", silent until frame $holdUntil" else "")
+            }
 
             override fun isReady(): Boolean = !feeder.isClosed && (held > 0 || feeder.buffered > 0 || frame >= entry.plan.totalFrames || feeder.failed != null)
             override fun maybeThrowError() { feeder.failed?.let { throw java.io.IOException("the continuous mix failed", it) } }
@@ -142,7 +150,9 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
                 if (readFlags and SampleStream.FLAG_OMIT_SAMPLE_DATA == 0) {
                     buffer.ensureSpaceForWrite(held * ch * 4)
                     val b = buffer.data!!.order(ByteOrder.nativeOrder())
-                    for (i in 0 until held * ch) b.putFloat(buf[i])
+                    // (before the playhead the start was moved back to: silence – the effects ran, nothing is played out)
+                    val quiet = if (holdUntil > frame) minOf(held.toLong(), holdUntil - frame).toInt() else 0
+                    for (i in 0 until held * ch) b.putFloat(if (i < quiet * ch) 0f else buf[i])
                 }
                 if (readFlags and SampleStream.FLAG_PEEK == 0) { frame += held; held = 0 }
                 return C.RESULT_BUFFER_READ
@@ -188,6 +198,8 @@ internal class MixSourceFactory(context: Context) : MediaSource.Factory {
  */
 internal object MixPreview {
     const val SCHEME = "klippmix"
+    /** How long after a start before the playhead its seeks take its silence. */
+    const val HOLD_MS = 300L
 
     class Entry(val token: String, val version: Long, val plan: MixPlan, val bus: LiveBus?) {
         private var feeder: MixFeeder? = null
@@ -210,6 +222,27 @@ internal object MixPreview {
         val warming: Boolean @Synchronized get() = feeder?.warming == true
 
         @Synchronized fun close() { closed = true; feeder?.close(); feeder = null }
+
+        private var hold = -1L
+        private var holdAt = 0L
+        private var holdSeeks = 0
+
+        /**
+         * The start's seek is moved back before the playhead ([CutSeek.startSec], the picture's or a rendered piece's
+         * edge): from it up to timeline frame [frame] the mix is rendered – its effects' history – but played out as
+         * silence. The start's seeks take it (up to two – the player may seek a millisecond on and back – within
+         * [HOLD_MS], each before the playhead); any other seek has none.
+         */
+        @Synchronized fun holdUntil(frame: Long) { hold = frame; holdAt = clock(); holdSeeks = 0 }
+
+        @Synchronized internal fun takeHold(seekFrame: Long): Long {
+            if (hold < 0) return -1
+            if (seekFrame >= hold || clock() - holdAt > HOLD_MS || holdSeeks >= 2) { hold = -1; return -1 }
+            holdSeeks++
+            return hold
+        }
+
+        private fun clock() = System.nanoTime() / 1_000_000
     }
 
     private val entries = java.util.concurrent.ConcurrentHashMap<String, Entry>()
