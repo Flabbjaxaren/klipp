@@ -21,6 +21,12 @@ import se.gendut.klipp.engine.secToTicks
  * whatever the caches say by then.
  */
 
+/**
+ * A clip whose prepared sound must exist and doesn't (its reversed file): the order can't be made, and the export stops
+ * with the clip named – never planned as the forward sound.
+ */
+internal class PreparedSoundMissing(message: String) : IllegalStateException(message)
+
 /** A continuous render order, or why this project can't have one (it is then played the old way – said, never silent). */
 internal sealed class ContinuousOrder {
     class Ready(val plan: MixPlan) : ContinuousOrder()
@@ -66,7 +72,11 @@ internal object ContinuousPlanner {
                     if (kotlin.math.abs(p.srcIn - (c.sourceIn + (p.start - c.start) * c.speed)) > 1e-6 && !(p.srcIn == 0.0 && c.sourceIn + (p.start - c.start) * c.speed < 0))
                         return ContinuousOrder.Unsupported("clip $clipId: a piece off its clip's source time")
                 }
-                if (first.speed <= 0) return ContinuousOrder.Unsupported("clip $clipId: played backwards without its reversed file")
+                // backwards is the clip's direction (reverse), not its speed: playable() has replaced a reversed clip whose
+                // file is ready (reverse off, the reversed file forwards); one still reversed has none – the export waited
+                // for it, so it stops here instead of planning the forward sound
+                if (c.reverse) throw PreparedSoundMissing("clip $clipId: its reversed sound isn't ready")
+                if (!first.speed.isFinite() || first.speed <= 0) throw IllegalStateException("clip $clipId: speed ${first.speed}")
                 // the track's effects after the clip's: a clip whose file holds some of the track's effects (rendered noise
                 // reduction or speech enhancement as a track insert, baked into each clip) can't be summed before them
                 if ((first.trackAfx ?: t.afx) != t.afx)

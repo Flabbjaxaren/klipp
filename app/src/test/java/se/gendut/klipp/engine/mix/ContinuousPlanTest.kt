@@ -146,6 +146,13 @@ class ContinuousPlanTest {
         assertTrue("a rendered track effect: ${(o as? ContinuousOrder.Unsupported)?.reason}", o is ContinuousOrder.Unsupported && o.reason.contains("track insert"))
     }
 
+    /** A reversed clip whose reversed file isn't there (reverse on, speed 1) is never planned as the forward sound. */
+    @Test fun aReversedClipWithoutItsFileIsNotPlannedForwards() {
+        val s = snap()
+        val rev = s.copy(sequence = s.sequence!!.copy(audio = s.sequence!!.audio.mapIndexed { i, t -> if (i == 0) t.copy(clips = t.clips.map { it.copy(reverse = it.id == 14L, speed = 1.0) }) else t }))
+        try { plan(rev); fail("planned forwards") } catch (e: PreparedSoundMissing) { assertTrue(e.message!!.contains("14")) }
+    }
+
     /** Nothing playable – the old path then exports no sound: so does the order (no tracks). */
     @Test fun nothingToPlayIsAnOrderWithoutTracks() {
         assertTrue(ready(plan(resolve = { null })).tracks.isEmpty())
