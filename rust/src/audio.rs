@@ -155,6 +155,49 @@ impl FxChain {
         Self::new(insts)
     }
 
+    /// Strictly (the continuous chains, F68): every effect asked for is in the chain, or there is no chain – an unknown
+    /// or unsupported effect, a slot given twice, an unknown or non-numeric parameter is an error, never skipped. (The
+    /// effects that are off are left out by the caller.)
+    pub fn from_json_strict(v: &serde_json::Value) -> Result<Self, String> {
+        let list = v.as_array().ok_or("not a list")?;
+        let mut insts = Vec::new();
+        for e in list {
+            let id = e["id"].as_str().ok_or_else(|| format!("no effect id: {e}"))?;
+            if e["on"].as_bool() == Some(false) {
+                return Err(format!("{id}: an effect that is off was asked for"));
+            }
+            let i = e["i"].as_u64().ok_or_else(|| format!("{id}: no slot"))? as usize;
+            if insts.iter().any(|(j, _)| *j == i) {
+                return Err(format!("{id}: slot {i} given twice"));
+            }
+            if !audio_fx::supported(id) {
+                return Err(format!("{id}: not an effect that can be played"));
+            }
+            let def = filmcraft_engine::project::find_effect(id).ok_or_else(|| format!("{id}: unknown effect"))?;
+            let mut inst = def.instance();
+            if let Some(p) = e["p"].as_object() {
+                for (k, x) in p {
+                    let f = x.as_f64().ok_or_else(|| format!("{id}.{k}: not a number"))?;
+                    let prm = inst.params.get_mut(k).ok_or_else(|| format!("{id}.{k}: unknown parameter"))?;
+                    prm.value = match prm.value {
+                        ParamValue::Bool(_) => ParamValue::Bool(f > 0.5),
+                        ParamValue::Choice(_) => ParamValue::Choice(f.max(0.0).round() as u32),
+                        ParamValue::Float(_) => ParamValue::Float(f),
+                        _ => return Err(format!("{id}.{k}: not a number parameter")),
+                    };
+                }
+            }
+            insts.push((i, inst));
+        }
+        Self::new(insts).ok_or_else(|| "no effects".to_string())
+    }
+
+    /// How many of the chain's effects have no DSP at `rate` (configures it): a continuous chain must have none.
+    pub fn missing_at(&mut self, rate: u32) -> usize {
+        self.configure(rate);
+        self.dsp.iter().filter(|d| d.is_none()).count()
+    }
+
     pub fn new(insts: Vec<(usize, EffectInstance)>) -> Option<Self> {
         if insts.is_empty() {
             return None;

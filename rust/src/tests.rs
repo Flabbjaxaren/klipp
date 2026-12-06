@@ -1986,3 +1986,31 @@ fn f68_a_parameter_can_be_read_back() {
     assert_eq!(c.get_param(3, "nothing"), None);
     assert_eq!(c.get_param(4, "feedback"), None);
 }
+
+/// A continuous chain is made strictly: every effect asked for is in it, or there is none – an unknown or unsupported
+/// effect, a slot twice, an unknown or non-numeric parameter, an effect that is off are errors (the old chains skip them).
+#[test]
+fn f68_a_continuous_chain_has_every_effect_or_none() {
+    for (name, json) in f68_chains() {
+        let mut c = audio::FxChain::from_json_strict(&json).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for rate in [44_100, 48_000] {
+            assert_eq!(c.missing_at(rate), 0, "{name} @ {rate}");
+        }
+    }
+    let bad = [
+        ("unknown effect", json!([{"i": 0, "id": "no_such_effect", "on": true, "p": {}}])),
+        ("unsupported", json!([{"i": 0, "id": "volume", "on": true, "p": {}}])),
+        ("slot twice", json!([{"i": 0, "id": "delay", "on": true, "p": {}}, {"i": 0, "id": "chorus_flanger", "on": true, "p": {}}])),
+        ("unknown parameter", json!([{"i": 0, "id": "delay", "on": true, "p": {"no_such": 1.0}}])),
+        ("not a number", json!([{"i": 0, "id": "delay", "on": true, "p": {"feedback": "x"}}])),
+        ("off", json!([{"i": 0, "id": "delay", "on": false, "p": {}}])),
+        ("no slot", json!([{"id": "delay", "on": true, "p": {}}])),
+        ("one good, one unknown", json!([{"i": 0, "id": "delay", "on": true, "p": {}}, {"i": 1, "id": "no_such_effect", "on": true, "p": {}}])),
+        ("empty", json!([])),
+    ];
+    for (what, json) in bad {
+        assert!(audio::FxChain::from_json_strict(&json).is_err(), "{what} made a chain");
+    }
+    // (the old chains still skip what they can't play)
+    assert!(audio::FxChain::from_json(&json!([{"i": 0, "id": "delay", "on": true, "p": {}}, {"i": 1, "id": "no_such_effect", "on": true, "p": {}}])).is_some());
+}

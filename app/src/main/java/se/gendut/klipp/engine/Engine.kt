@@ -185,6 +185,8 @@ class Engine {
         @JvmStatic external fun nativeFxNewContinuous(json: String): Long
         /** A parameter's value in a chain (rack index); NaN if there is none. */
         @JvmStatic external fun nativeFxGet(fx: Long, index: Int, param: String): Double
+        /** How many of a chain's effects couldn't be built at [rate] (configures it); -1 for an unknown chain. */
+        @JvmStatic external fun nativeFxMissing(fx: Long, rate: Int): Int
         /** Whether the native library is loaded (the F68 adapter refuses to run without it instead of passing audio through). */
         @JvmStatic fun nativeLoaded(): Boolean = loadError == null
         /** (tests: native effect chains open) */

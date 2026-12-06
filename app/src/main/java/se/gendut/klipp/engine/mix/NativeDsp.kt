@@ -7,8 +7,9 @@ import java.nio.ByteOrder
 
 /*
  * F68 step 4: the engine's audio effects (rust/src/audio.rs FxChain → filmcraft-audio-dsp) as the continuous core's
- * [Dsp]. Unlike the old path's processor, nothing here fails quietly: a chain that can't be made, a library that isn't
- * loaded, a call that fails – each throws, so a clip never plays dry while it should have effects.
+ * [Dsp]. Unlike the old path's processor, nothing here fails quietly: a chain that can't be made – or is made without
+ * every effect asked for (an unknown or unsupported effect, an unknown parameter, a DSP that couldn't be built) – a
+ * library that isn't loaded, a call that fails: each throws, so a clip never plays dry or half-dry.
  *
  * The chain is a continuous one (nativeFxNewContinuous): an effect that learns (the noise reduction) warms up on a fixed
  * hold of its first frames, not on its first call's block, so the output doesn't depend on how the core cuts the audio
@@ -18,9 +19,11 @@ import java.nio.ByteOrder
 /** The native chains' calls (replaceable in tests – the real ones are [EngineNative]). */
 internal interface NativeFx {
     fun loaded(): Boolean
-    /** A continuous chain from the effects' JSON; 0 if none could be made. */
+    /** A continuous chain from the effects' JSON, every one of them or none (0). */
     fun create(json: String): Long
     fun latency(fx: Long, rate: Int): Int
+    /** How many of the chain's effects have no DSP at [rate]. */
+    fun missing(fx: Long, rate: Int): Int
     fun reset(fx: Long)
     /** [frames] interleaved float frames in place in the direct [buf]; false if it failed (the audio is then untouched). */
     fun process(fx: Long, buf: ByteBuffer, frames: Int, channels: Int, rate: Int): Boolean
@@ -34,6 +37,7 @@ internal object EngineNative : NativeFx {
     override fun loaded() = Engine.nativeLoaded()
     override fun create(json: String) = Engine.nativeFxNewContinuous(json)
     override fun latency(fx: Long, rate: Int) = Engine.nativeFxLatency(fx, rate)
+    override fun missing(fx: Long, rate: Int) = Engine.nativeFxMissing(fx, rate)
     override fun reset(fx: Long) = Engine.nativeFxReset(fx)
     override fun process(fx: Long, buf: ByteBuffer, frames: Int, channels: Int, rate: Int) =
         Engine.nativeFxProcessDirect(fx, buf, 0, frames, channels, true, rate)
@@ -69,8 +73,11 @@ internal class NativeDsp private constructor(
             val fx = native.create(json)
             check(fx != 0L) { "the effect chain couldn't be made: $json" }
             try {
-                // (configures the chain for the timeline's rate: from here on it is never reconfigured)
+                // (configures the chain for the timeline's rate: from here on it is never reconfigured) – and every effect
+                // asked for must have been built: a chain with some of them left out is no chain
                 val latency = native.latency(fx, format.sampleRate)
+                val missing = native.missing(fx, format.sampleRate)
+                check(missing == 0) { "$missing of the chain's effects couldn't be built: $json" }
                 check(latency in 0..format.sampleRate * 10) { "latency $latency" }
                 return NativeDsp(native, fx, format, latency)
             } catch (e: Throwable) {

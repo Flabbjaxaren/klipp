@@ -902,13 +902,21 @@ mod jni_audio {
     pub extern "system" fn Java_se_gendut_klipp_engine_Engine_nativeFxNewContinuous<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, json: JString<'a>) -> jlong {
         super::jni_api::install_panic_hook();
         let s = string(&mut env, &json);
+        // strict: every effect asked for, or no chain (0) – never a chain with some of them left out
         std::panic::catch_unwind(|| {
             let v: serde_json::Value = serde_json::from_str(&s).ok()?;
-            audio::FxChain::from_json(&v).map(|c| audio::chain_new(c.continuous()))
+            audio::FxChain::from_json_strict(&v).ok().map(|c| audio::chain_new(c.continuous()))
         })
         .ok()
         .flatten()
         .unwrap_or(0) as jlong
+    }
+
+    /// How many of the chain's effects couldn't be built at `rate` (configures it); -1 for an unknown chain.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_se_gendut_klipp_engine_Engine_nativeFxMissing(_env: JNIEnv, _c: JClass, fx: jlong, rate: jint) -> jint {
+        let Some(c) = audio::chain_get(fx as u64) else { return -1 };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| c.lock().unwrap_or_else(|e| e.into_inner()).missing_at(rate.max(1) as u32) as jint)).unwrap_or(-1)
     }
 
     /// A parameter's value in the chain (rack index `index`); NaN if there is no such effect or parameter.
