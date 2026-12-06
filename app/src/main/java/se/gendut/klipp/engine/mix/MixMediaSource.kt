@@ -304,6 +304,8 @@ internal object MixPreview {
 
         /** Warming up now (the stall watch waits for it instead of seeking on). */
         val warming: Boolean @Synchronized get() = feeder?.warming == true
+        /** How far a warm-up going on has come (0–1), or null. */
+        val warmProgress: Float? @Synchronized get() = feeder?.takeIf { it.warming }?.progress
 
         @Synchronized fun close() { closed = true; parked?.cancel(false); parked = null; feeder?.close(); feeder = null; holders.clear() }
 
@@ -375,6 +377,9 @@ internal object MixPreview {
 
     /** Every mix stops (the player released). */
     fun leaveAll() { entries.keys.toList().forEach(::leave) }
+
+    /** How far the warm-up going on has come (0–1; the least of them), or null when none is. */
+    val warmProgress: Float? get() = entries.values.mapNotNull { it.warmProgress }.minOrNull()
 
     /** Any mix warming up now. */
     val anyWarming: Boolean get() = entries.values.any { it.warming }

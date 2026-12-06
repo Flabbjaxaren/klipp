@@ -71,7 +71,11 @@ class ContinuousPreview internal constructor(
      * known before it plays), or "failed: <error>" (the planning failed: no sound, said – never the old path instead).
      */
     @Volatile var state: String = "off"
-        private set(v) { field = v; lastState = v }
+        private set(v) {
+            field = v; lastState = v
+            // (for the screen: the preview's sound said beside "Program")
+            android.os.Handler(android.os.Looper.getMainLooper()).post { shown = v }
+        }
 
     companion object {
         /** Bumped when an order is ready or refused: the player is rebuilt (App watches it with the other revisions). */
@@ -79,6 +83,9 @@ class ContinuousPreview internal constructor(
             internal set
         /** The latest preview's [state] (the test bridge reads it). */
         @Volatile var lastState: String = "off"
+            private set
+        /** The latest preview's [state] for the screen (Compose state, set on the main thread). */
+        var shown by androidx.compose.runtime.mutableStateOf("off")
             private set
     }
 

@@ -318,9 +318,11 @@ fun ProgramMonitor(
             // long-press "Program" = diagnostics (which path playback takes, the layers, timings). Not on the color page:
             // its own labels lie in that corner (which side is the still when comparing, the scopes)
             var diag by remember { mutableStateOf(false) }
+            // (F68, test builds: the continuous mix's state beside it – the reason and the error in the diagnostics)
+            val mixLabel = mixStatusLabel()
             if (gs?.active != true) Column(Modifier.align(Alignment.TopStart).padding(10.dp)) {
                 Text(
-                    stringResource(R.string.realmode_program) +
+                    stringResource(R.string.realmode_program) + (mixLabel?.let { " · $it" } ?: "") +
                         se.gendut.klipp.engine.Proxies.progress.values.let { v -> if (v.isEmpty()) "" else " · " + stringResource(R.string.realmode_proxy_status, v.firstOrNull { it >= 0 }?.let { "$it %" } ?: stringResource(R.string.realmode_proxy_queued)) + (if (v.size > 1) " (${v.size})" else "") },
                     color = K.OnSurface, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0x99000000))
@@ -359,7 +361,7 @@ fun ProgramMonitor(
                                 "at the playhead: " + (if (rendered) "pre-rendered file" else "live, ${layers.size} video layer(s)") +
                                     layers.joinToString("") { (n, c) -> controller.uriOf(c.item)?.let { u -> "\n  $n: " + if (se.gendut.klipp.engine.Proxies.videoUri(u) != u) "proxy" else "original" } ?: "" } + "\n"
                             }
-                            text = playback.diagnostics() + here + clipInfo + se.gendut.klipp.engine.Proxies.describe() + se.gendut.klipp.engine.ProRes.describe() + SyncStats.describe()
+                            text = playback.diagnostics() + here + "continuous sound: ${se.gendut.klipp.engine.mix.ContinuousPreview.lastState}\n" + clipInfo + se.gendut.klipp.engine.Proxies.describe() + se.gendut.klipp.engine.ProRes.describe() + SyncStats.describe()
                             kotlinx.coroutines.delay(250)
                         }
                     }
@@ -1013,7 +1015,7 @@ fun ScrubBar(
 // ------------------------------------------------------------------ export
 
 @Composable
-fun ExportOverlay(progress: Int?, modifier: Modifier = Modifier, onCancel: () -> Unit = {}) {
+fun ExportOverlay(progress: Int?, modifier: Modifier = Modifier, mixing: Int? = null, onCancel: () -> Unit = {}) {
     AnimatedVisibility(progress != null, enter = fadeIn(), exit = fadeOut(), modifier = modifier) {
         Box(Modifier.fillMaxSize().background(Color(0xCC000000)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }, contentAlignment = Alignment.Center) {
             Column(
@@ -1022,15 +1024,42 @@ fun ExportOverlay(progress: Int?, modifier: Modifier = Modifier, onCancel: () ->
             ) {
                 Text(stringResource(R.string.realmode_exporting), color = K.OnSurface, fontSize = 22.sp, lineHeight = 28.sp, fontFamily = Type.Heavy)
                 Spacer(Modifier.height(16.dp))
-                val p by animateFloatAsState((progress ?: 0) / 100f, spring(1f, 200f), label = "ep")
+                // (F68: the sound mixed first – its own progress, said as such)
+                val p by animateFloatAsState((mixing ?: progress ?: 0) / 100f, spring(1f, 200f), label = "ep")
                 WavyProgress(p, Modifier.width(240.dp).height(20.dp))
                 Spacer(Modifier.height(10.dp))
-                Text("${progress ?: 0} %", color = K.OnSurfaceVar, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                Text(
+                    if (mixing != null) stringResource(R.string.realmode_export_mixing, mixing) else "${progress ?: 0} %",
+                    color = K.OnSurfaceVar, fontSize = 13.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.testTag("exportProgress"),
+                )
                 Spacer(Modifier.height(8.dp))
                 // stops the export itself (it runs on whether this screen stays or not)
                 FlatTextButton(onClick = onCancel, modifier = Modifier.testTag("exportCancel")) { Text(stringResource(R.string.app_cancel)) }
             }
         }
+    }
+}
+
+/**
+ * The preview's continuous mix as said beside "Program" (test builds, the switch on): preparing; catching up after a
+ * seek, with how far; continuous; the old path (a project it can't play – a decision made before it plays); failed (an
+ * error: no sound, never the old path instead). Null: off.
+ */
+@Composable
+internal fun mixStatusLabel(): String? {
+    val s = se.gendut.klipp.engine.mix.ContinuousPreview.shown
+    var warm by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(s) {
+        warm = null
+        while (s.startsWith("continuous")) { warm = se.gendut.klipp.engine.mix.MixPreview.warmProgress; kotlinx.coroutines.delay(200) }
+    }
+    return when {
+        s == "off" -> null
+        s == "preparing" -> stringResource(R.string.realmode_mix_preparing)
+        s.startsWith("old path") -> stringResource(R.string.realmode_mix_old_path)
+        s.startsWith("failed") -> stringResource(R.string.realmode_mix_failed)
+        warm != null -> stringResource(R.string.realmode_mix_warming, Math.round(warm!! * 100))
+        else -> stringResource(R.string.realmode_mix_continuous)
     }
 }
 

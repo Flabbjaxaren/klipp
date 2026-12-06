@@ -290,6 +290,12 @@
     <string name="realmode_overwrite">Skriv över</string>
     <string name="realmode_edit_target">Till %1$s · tryck på ett spårnamn i tidslinjen för att välja ett annat</string>
     <string name="realmode_exporting">Exporterar</string>
+    <string name="realmode_export_mixing">Mixar ljudet · %1$d %%</string>
+    <string name="realmode_mix_preparing">ljud: förbereds</string>
+    <string name="realmode_mix_warming">ljud: kommer ikapp %1$d %%</string>
+    <string name="realmode_mix_continuous">ljud: kontinuerligt</string>
+    <string name="realmode_mix_old_path">ljud: gamla vägen</string>
+    <string name="realmode_mix_failed">ljud: fel</string>
     <plurals name="projectsscreen_proxy_progress">
         <item quantity="one">Pågår: %1$d fil(er).</item>
         <item quantity="other">Pågår: %1$d fil(er).</item>

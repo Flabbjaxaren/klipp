@@ -76,6 +76,20 @@ class ExportJobsTest {
         assertNull(ExportJobs.status)
     }
 
+    /** F68: the sound mixed first is said as such, with its own progress, until the export's own progress comes. */
+    @Test fun theSoundMixedFirstIsSaidUntilTheExportsProgress() {
+        val gate = CompletableDeferred<Unit>()
+        val step = CompletableDeferred<Unit>()
+        val id = startAndRun("Mix", { _, p -> ExportJobs.mixing(40); step.await(); p(10); gate.await(); Result.success(file) })
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(40, ExportJobs.status?.mixing)
+        step.complete(Unit)
+        assertEquals(null, ExportJobs.status?.mixing)
+        assertEquals(10, ExportJobs.status?.percent)
+        gate.complete(Unit)
+        ExportJobs.ack(id)
+    }
+
     /** The prefs mark as the next start would read it – without clearing it for the job (read, then put back). */
     private fun peekMark(): ExportGuard.Notice? {
         val p = c.getSharedPreferences("export_guard", 0)
