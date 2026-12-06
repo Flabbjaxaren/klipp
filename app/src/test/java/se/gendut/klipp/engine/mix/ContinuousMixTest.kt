@@ -53,8 +53,9 @@ class ContinuousMixTest {
         override fun close() { log?.let { it.closed++ } }
     }
 
-    /** A pure delay of [latency] frames that says so (a look-ahead effect with no other change). */
-    private class Lag(val channels: Int, override val latency: Int) : Dsp {
+    /** A pure delay of [latency] frames that says so (a look-ahead effect with no other change). [claimsNoState]: one that wrongly says it holds none. */
+    private class Lag(val channels: Int, override val latency: Int, val claimsNoState: Boolean = false) : Dsp {
+        override val stateful get() = !claimsNoState
         private val q = ArrayDeque<Float>().apply { repeat(latency * channels) { add(0f) } }
         override fun process(samples: FloatArray, frames: Int) {
             for (i in 0 until frames * channels) { q.addLast(samples[i]); samples[i] = q.removeFirst() }
@@ -301,11 +302,13 @@ class ContinuousMixTest {
         // a clip's chain
         val clip = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(voice(1, 0, impulse(400, 0), dsp = { Echo(1, 30, 0.5f) }, stateful = false)), null, { 1f })))
         try { MixSession.open(clip, at = 200).use { it.render(200, 10, FloatArray(10)) }; fail("jumped into a clip chain with state") } catch (e: IllegalStateException) {}
-        // a "stateless" chain with a latency is a delay: state
-        val lag = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(voice(1, 0, impulse(400, 0))), { Lag(1, 5) }, { 1f }, dspStateful = false)))
-        try { MixSession.open(lag, at = 200).close(); fail("jumped into a delay") } catch (e: IllegalStateException) {}
+        // a chain that says it holds no state but has a latency is a delay: state – refused by its latency alone
+        val lag = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(voice(1, 0, impulse(400, 0))), { Lag(1, 5, claimsNoState = true) }, { 1f }, dspStateful = false)))
+        try { MixSession.open(lag, at = 200).close(); fail("jumped into a delay (track)") } catch (e: IllegalStateException) {}
+        val lagClip = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(voice(1, 0, impulse(400, 0), dsp = { Lag(1, 5, claimsNoState = true) }, stateful = false)), null, { 1f })))
+        try { MixSession.open(lagClip, at = 200).use { it.render(200, 10, FloatArray(10)) }; fail("jumped into a delay (clip)") } catch (e: IllegalStateException) {}
         // (from the start, the same plans are fine)
-        render(track); render(clip); render(lag)
+        render(track); render(clip); render(lag); render(lagClip)
     }
 
     /** A chain's look-ahead is made up for: with pure delays on the clip and the track, the output is what it is without them. */
@@ -569,6 +572,64 @@ class ContinuousMixTest {
         assertEquals("the track's chain", 0.5f, echoes["track"]!!.fb)
         render(plan, live = bus) { f -> if (f == 0L) bus.post(LiveChange.Param("P", 1, 0, "feedback", 0.3f, track = true)) }
         assertEquals("the track's chain, by its own key", 0.3f, echoes["track"]!!.fb)
+        assertEquals("… and not the clip's (it keeps its own override)", 0.1f, echoes["clip"]!!.fb)
+    }
+
+    /** A revert of an override that reached a chain already open (not one given at its registration) gives it its value back. */
+    @Test fun aRevertGivesAnOpenChainItsValueBack() {
+        val made = ArrayList<Echo>()
+        val plan = MixPlan(mono, 300, listOf(TrackPlan(1, listOf(echoClip(1, 0, 300, made)), null, { 1f })))
+        val bus = LiveBus("P")
+        val out = render(plan, live = bus, block = { 25 }) { f ->
+            if (f == 25L) { bus.post(LiveChange.Param("P", 1, 0, "feedback", 0.1f)); bus.post(LiveChange.Param("P", 1, 0, "feedback", 0.2f)) }
+            if (f == 125L) bus.post(LiveChange.Param("P", 1, 0, "feedback", null))
+        }
+        near(0.2f, out[50], "overridden twice: the last")
+        near(0.04f, out[100], "0.2²")
+        near(0.04f * 0.5f, out[150], "reverted: its own 0.5 again")
+        assertEquals(0.5f, made.single().fb)
+    }
+
+    /**
+     * Changes posted from another thread while the render thread renders: each reaches the chain on the render thread,
+     * between blocks – an output block is never half old value, half new.
+     */
+    @Test fun changesFromAnotherThreadApplyOnTheRenderThreadBetweenBlocks() {
+        val threads = java.util.Collections.synchronizedSet(HashSet<Thread>())
+        class Probe : Dsp {
+            var g = 1f
+            override fun process(samples: FloatArray, frames: Int) { for (i in 0 until frames) samples[i] *= g }
+            override fun setParam(effect: Int, param: String, value: Float): Float? { threads += Thread.currentThread(); val b = g; g = value; return b }
+        }
+        val total = 200_000L
+        val plan = MixPlan(mono, total, listOf(TrackPlan(1, listOf(voice(1, 0, const(total.toInt(), 1f), dsp = { Probe() })), null, { 1f })))
+        val bus = LiveBus("P")
+        val stop = java.util.concurrent.atomic.AtomicBoolean()
+        val poster = Thread {
+            var k = 0
+            while (!stop.get()) {
+                bus.post(LiveChange.Param("P", 1, 0, "g", 0.5f + (k % 7) / 10f))
+                bus.post(LiveChange.Level("P", 1, 0.5f + (k % 5) / 10f))
+                k++
+            }
+        }.apply { start() }
+        val buf = FloatArray(97)
+        var changes = 0
+        try {
+            MixSession.open(plan, live = bus, maxBlockFrames = 97).use { s ->
+                var f = 0L
+                var last = Float.NaN
+                while (f < total) {
+                    val n = minOf(97L, total - f).toInt()
+                    s.render(f, n, buf)
+                    for (i in 1 until n) assertEquals("block at $f is one value", buf[0], buf[i], 0f)
+                    if (buf[0] != last) changes++
+                    last = buf[0]; f += n
+                }
+            }
+        } finally { stop.set(true); poster.join() }
+        assertTrue("changes were heard: $changes", changes > 10)
+        assertEquals("only the render thread set parameters", setOf(Thread.currentThread()), threads.toSet())
     }
 
     /** An export (no live controls) never has a live value, whatever is being dragged in the preview. */
