@@ -81,14 +81,13 @@ class ContinuousPreview internal constructor(
     }
 
     /**
-     * Play starts at [fromSec], before the playhead [playheadSec] (the composition player can't start just before a
-     * picture's or a rendered piece's edge): the mix plays out silence until the playhead – its effects run from the
-     * start as ever, nothing before the playhead is heard.
+     * Play starts before the playhead [playheadSec] (the composition player can't start just before a picture's or a
+     * rendered piece's edge) with the player's seeks to [seeksMs], in this order: the mix plays out silence until the
+     * playhead – its effects run from the start as ever, nothing before the playhead is heard. Only these seeks take it.
      */
-    fun startBefore(fromSec: Double, playheadSec: Double) = synchronized(lock) {
+    fun startBefore(seeksMs: List<Long>, playheadSec: Double) = synchronized(lock) {
         val e = ready ?: return
-        if (fromSec >= playheadSec) return
-        e.holdUntil(SampleClock.frameAt(se.gendut.klipp.engine.secToTicks(playheadSec), e.plan.format.sampleRate))
+        e.holdUntil(seeksMs.map { it * 1000 }, SampleClock.frameAt(se.gendut.klipp.engine.secToTicks(playheadSec), e.plan.format.sampleRate))
     }
 
     /** The project load is left: its mix stops and its live controls are dropped. */

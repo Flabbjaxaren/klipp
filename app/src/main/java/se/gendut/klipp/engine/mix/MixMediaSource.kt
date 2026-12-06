@@ -122,7 +122,7 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
             fun seekTo(us: Long) {
                 frame = frameOf(us); held = 0; readSince = false
                 // (the seek of a start before the playhead takes its hold; any other seek has none)
-                holdUntil = entry.takeHold(frame)
+                holdUntil = entry.takeHold(us, frame)
                 feeder.seek(frame)
                 trace("seek $us µs → frame $frame" + if (holdUntil >= 0) ", silent until frame $holdUntil" else "")
             }
@@ -139,6 +139,8 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
                 // (a block kept by a peek is given only while its mix still plays: after the project is left or the
                 // order replaced, nothing of it is heard)
                 if (feeder.isClosed) { held = 0; return C.RESULT_NOTHING_READ }
+                // (the start's seek wasn't made – the player stood there already: its silence holds from here all the same)
+                entry.holdHere(frame)?.let { holdUntil = it }
                 if (held == 0) {
                     val n = feeder.read(frame, 1024, buf)
                     if (n <= 0) return C.RESULT_NOTHING_READ
@@ -198,8 +200,6 @@ internal class MixSourceFactory(context: Context) : MediaSource.Factory {
  */
 internal object MixPreview {
     const val SCHEME = "klippmix"
-    /** How long after a start before the playhead its seeks take its silence. */
-    const val HOLD_MS = 300L
 
     class Entry(val token: String, val version: Long, val plan: MixPlan, val bus: LiveBus?) {
         private var feeder: MixFeeder? = null
@@ -223,26 +223,46 @@ internal object MixPreview {
 
         @Synchronized fun close() { closed = true; feeder?.close(); feeder = null }
 
+        /** A start's silence: its seeks (µs, in order) not yet taken, and the frame it lasts until. */
+        private var holdSeeks = ArrayDeque<Long>()
         private var hold = -1L
-        private var holdAt = 0L
-        private var holdSeeks = 0
 
         /**
-         * The start's seek is moved back before the playhead ([CutSeek.startSec], the picture's or a rendered piece's
-         * edge): from it up to timeline frame [frame] the mix is rendered – its effects' history – but played out as
-         * silence. The start's seeks take it (up to two – the player may seek a millisecond on and back – within
-         * [HOLD_MS], each before the playhead); any other seek has none.
+         * A start moved back before the playhead ([CutSeek.startSec], the picture's or a rendered piece's edge), made with
+         * the player's seeks to [seeksUs] (in order – the millisecond on, if any, and the target): from it up to timeline
+         * frame [untilFrame] the mix is rendered – its effects' history – but played out as silence. Those very seeks take
+         * it, however late they come; the first seek that isn't the next of them ends it (a new operation – a user's seek
+         * – never inherits it), and so does the last of them taken.
          */
-        @Synchronized fun holdUntil(frame: Long) { hold = frame; holdAt = clock(); holdSeeks = 0 }
-
-        @Synchronized internal fun takeHold(seekFrame: Long): Long {
-            if (hold < 0) return -1
-            if (seekFrame >= hold || clock() - holdAt > HOLD_MS || holdSeeks >= 2) { hold = -1; return -1 }
-            holdSeeks++
-            return hold
+        @Synchronized fun holdUntil(seeksUs: List<Long>, untilFrame: Long) {
+            holdSeeks = ArrayDeque(seeksUs.map { clampUs(it) })
+            hold = if (holdSeeks.isEmpty()) -1 else untilFrame
         }
 
-        private fun clock() = System.nanoTime() / 1_000_000
+        /** The silence for a seek to [us] (frame [frame]): the start's, if it is the start's next seek; else none, and the start's ends. */
+        @Synchronized internal fun takeHold(us: Long, frame: Long): Long {
+            if (hold < 0) return -1
+            if (holdSeeks.firstOrNull() != us || frame >= hold) { hold = -1; holdSeeks.clear(); return -1 }
+            holdSeeks.removeFirst()
+            val h = hold
+            if (holdSeeks.isEmpty()) hold = -1
+            return h
+        }
+
+        /**
+         * The start's target seek wasn't made because the player stood at it already (the player drops a seek to where it
+         * stands): a stream exactly at that target takes the start's silence when it reads.
+         */
+        @Synchronized internal fun holdHere(frame: Long): Long? {
+            if (hold < 0 || holdSeeks.size != 1) return null
+            val target = SampleClock.frameAt(holdSeeks.first() * (se.gendut.klipp.engine.TICKS_PER_SECOND / 1_000_000), plan.format.sampleRate)
+            if (frame != target) return null
+            val h = hold
+            hold = -1; holdSeeks.clear()
+            return h
+        }
+
+        private fun clampUs(us: Long) = us.coerceIn(0, durationUs)
     }
 
     private val entries = java.util.concurrent.ConcurrentHashMap<String, Entry>()
