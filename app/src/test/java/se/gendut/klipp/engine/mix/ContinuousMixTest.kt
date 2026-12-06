@@ -250,6 +250,21 @@ class ContinuousMixTest {
         }
     }
 
+    /**
+     * A track with no chain of its own but a clip chain with state, from a source readable anywhere: the clip's history
+     * still counts – the seek processes it from the start (the echo of a click long before the target is there).
+     */
+    @Test fun aSeekIntoAClipWithAStatefulChainProcessesItFromTheStart() {
+        fun plan() = MixPlan(mono, 600, listOf(TrackPlan(1, listOf(
+            voice(1, 0, impulse(600, 10), dsp = { Echo(1, 100, 0.5f) }),
+        ), null, { 1f })))
+        assertTrue("the plan says so", plan().tracks[0].needsHistory)
+        val whole = render(plan())
+        val tail = render(plan(), at = 450, block = { 64 })
+        assertArrayEquals(whole.copyOfRange(450, 600), tail, 0f)
+        near(0.03125f, tail[510 - 450], "the fifth echo, after the target")
+    }
+
     /** A track that holds no state (no effects, sources readable anywhere) jumps to the target: nothing before it is read. */
     @Test fun aTrackWithoutStateJumpsStraightToTheSeek() {
         val log = Log()
