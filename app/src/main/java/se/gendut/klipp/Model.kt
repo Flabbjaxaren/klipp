@@ -458,8 +458,14 @@ interface PropsBackend {
     fun removeAudioFx(id: Long, index: Int) {}
     fun toggleAudioFx(id: Long, index: Int) {}
     fun setAudioFxParam(id: Long, index: Int, param: String, value: Double) {}
-    /** Several parameters at once (one undo step) – e.g. an EQ handle that changes frequency and level. */
-    fun setAudioFxParams(id: Long, index: Int, values: Map<String, Double>) { values.forEach { (k, v) -> setAudioFxParam(id, index, k, v) } }
+    /**
+     * Several parameters at once (one undo step) – e.g. an EQ handle that changes frequency and level. [written]: called
+     * once the engine has them, with the edit serial of the snapshot the write made (F68: a save's identity), or −1 when
+     * the write made no newer snapshot (it failed, or changed nothing).
+     */
+    fun setAudioFxParams(id: Long, index: Int, values: Map<String, Double>, written: ((Long) -> Unit)? = null) { values.forEach { (k, v) -> setAudioFxParam(id, index, k, v) } }
+    /** A clip's volume set (as [setProps]); [written] as [setAudioFxParams]'s. */
+    fun setLevel(id: Long, levelDb: Float, written: ((Long) -> Unit)? = null) = setProps(id, levelDb = levelDb)
     fun setCaptionsVisible(visible: Boolean)
     val captionsVisible: Boolean
     val hasCaptionTrack: Boolean
@@ -671,10 +677,13 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var onFxLive: ((Long, Int, String, Double) -> Unit)? = null
     /** An audio effect slider's drag called off: (clip, effect index, parameter, its saved value) – the drag must not stay. */
     var onFxCancel: ((Long, Int, String, Double) -> Unit)? = null
-    /** Audio effect values are being saved: (clip, effect index, parameter → value) – the live controls' saving (F68). */
-    var onFxSaving: ((Long, Int, Map<String, Double>) -> Unit)? = null
-    /** A clip's dragged volume is being saved: (clip, its level in dB) – the live controls' saving (F68). */
-    var onLevelSaving: ((Long, Float) -> Unit)? = null
+    /**
+     * Audio effect values are being saved: (clip, effect index, parameters) – the live controls' saving (F68); what it
+     * returns is the write's callback ([PropsBackend.setAudioFxParams]'s `written`).
+     */
+    var onFxSaving: ((Long, Int, Collection<String>) -> ((Long) -> Unit)?)? = null
+    /** A clip's dragged volume is being saved (clip): as [onFxSaving]. */
+    var onLevelSaving: ((Long) -> ((Long) -> Unit)?)? = null
     var transitions by mutableStateOf(listOf<UiTransition>())
     /** Selected transition (tap it in the timeline). */
     var selectedTransition by mutableStateOf<Long?>(null)

@@ -103,6 +103,11 @@ internal class LiveState {
     private val overrides = HashMap<ChainKey, LinkedHashMap<Pair<Int, String>, Float>>()
     /** Per open chain, the value each overridden parameter had before its first override. */
     private val originals = IdentityHashMap<Dsp, HashMap<Pair<Int, String>, Float>>()
+    /**
+     * The values this session's plan no longer holds ([LiveChange.Base]: a newer plan of the same structure took over
+     * while the session plays): a chain opened later starts from them, a reverted override goes back to them.
+     */
+    private val bases = HashMap<ChainKey, HashMap<Pair<Int, String>, Float>>()
 
     /** The live level factor of clip [clipId] (1 when nothing is dragged). */
     fun level(clipId: Long): Float = levels[clipId] ?: 1f
@@ -110,6 +115,7 @@ internal class LiveState {
     /** A chain opened under [key]: it gets the overrides there are for it first (a failure leaves it unregistered). */
     internal fun register(key: ChainKey, dsp: Dsp) {
         try {
+            bases[key]?.forEach { (t, v) -> dsp.setParam(t.first, t.second, v) }
             overrides[key]?.forEach { (t, v) -> set(dsp, t, v) }
         } catch (e: Throwable) {
             originals.remove(dsp)
@@ -143,6 +149,17 @@ internal class LiveState {
                     chains[k]?.forEach { d -> originals[d]?.remove(t)?.let { d.setParam(t.first, t.second, it) } }
                 }
             }
+            is LiveChange.Base -> {
+                val k = ChainKey(change.track, change.key)
+                val t = change.effect to change.param
+                bases.getOrPut(k) { HashMap() }[t] = change.value
+                val overridden = overrides[k]?.containsKey(t) == true
+                // (overridden: the value it goes back to when reverted; else the value itself, now)
+                chains[k]?.forEach { d ->
+                    if (overridden) originals.getOrPut(d) { HashMap() }[t] = change.value
+                    else d.setParam(t.first, t.second, change.value)
+                }
+            }
         }
     }
 }
@@ -171,7 +188,18 @@ internal sealed class LiveChange {
     ) : LiveChange() {
         override val target: Any get() = listOf(track, key, effect, param)
     }
-    internal val reverts: Boolean get() = when (this) { is Level -> factor == null; is Param -> value == null }
+    /**
+     * The value a newer plan of the same structure holds for a parameter, given to the sessions playing when it took
+     * over ([LiveBus.commit]'s `toRunning`): their base from then on – an override reverted goes back to it, a chain
+     * opened later starts from it, a parameter not overridden takes it at once. Never posted: sessions opened from the
+     * newer plan have it as their plan's.
+     */
+    data class Base(
+        override val project: String, val key: Long, val effect: Int, val param: String, val value: Float, val track: Boolean = false,
+    ) : LiveChange() {
+        override val target: Any get() = listOf("base", track, key, effect, param)
+    }
+    internal val reverts: Boolean get() = when (this) { is Level -> factor == null; is Param -> value == null; is Base -> false }
 }
 
 /**
@@ -204,6 +232,7 @@ internal class LiveBus(val project: String) {
      * for another project is ignored (−1).
      */
     fun post(change: LiveChange): Long {
+        require(change !is LiveChange.Base) { "a base goes to the running sessions with a commit or a settling" }
         if (change.project != project) return -1
         synchronized(lock) {
             val n = ++seq
@@ -220,14 +249,27 @@ internal class LiveBus(val project: String) {
      * the same target, and every other override – a drag going on elsewhere – stays. Sessions already running keep the
      * values they have until they are replaced.
      */
-    fun commit(newVersion: Long, saved: Map<Any, Long>) {
+    fun commit(newVersion: Long, saved: Map<Any, Long>, toRunning: List<LiveChange> = emptyList()) {
         synchronized(lock) {
             require(newVersion > version) { "plan $newVersion isn't newer than $version" }
-            for ((target, upTo) in saved) {
-                val p = current[target] ?: continue
-                if (p.seq <= upTo) current.remove(target)
-            }
+            settleLocked(saved, toRunning)
             version = newVersion
+        }
+    }
+
+    /**
+     * Edits settled with no new plan (the plan at hand holds them already – a save undone before its plan came, say):
+     * as [commit] without moving the version. [toRunning]: changes for the sessions subscribed now only, in the same
+     * locked step (no session opened between them and the settling misses them) – a [LiveChange.Base] and the revert of
+     * a settled drag; never kept for sessions opened later.
+     */
+    fun settle(saved: Map<Any, Long>, toRunning: List<LiveChange>) = synchronized(lock) { settleLocked(saved, toRunning) }
+
+    private fun settleLocked(saved: Map<Any, Long>, toRunning: List<LiveChange>) {
+        for (c in toRunning) if (c.project == project) for (q in queues) q.offer(c)
+        for ((target, upTo) in saved) {
+            val p = current[target] ?: continue
+            if (p.seq <= upTo) current.remove(target)
         }
     }
 

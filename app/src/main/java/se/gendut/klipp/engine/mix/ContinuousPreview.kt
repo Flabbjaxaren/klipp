@@ -52,9 +52,17 @@ class ContinuousPreview internal constructor(
     // ---- live controls (F32, design 2.6)
     /** Per target, the sequence number of the change overriding it now (none once reverted or saved). */
     private val overriding = HashMap<Any, Long>()
-    /** A dragged value being saved: the change saved and the value written. A plan holding that value commits it. */
-    private class Saving(val seq: Long, val value: Double)
+    /**
+     * A drag let go and being saved: the change saved ([seq]) and, once the engine has it, the edit serial of the
+     * snapshot its write made ([written]). Until a plan from a snapshot at or after that serial plays, the drag stays an
+     * override (the plan before it doesn't hold the save); from then on that plan's value is the truth – the save's, or
+     * an undo's or another edit's that came after it – and the drag is settled.
+     */
+    private class Saving(var seq: Long, val change: LiveChange) { var written: Long? = null }
+    /** Per target, the change overriding it now (what a save saves). */
+    private val lastChange = HashMap<Any, LiveChange>()
     private val savings = HashMap<Any, Saving>()
+    private var readyState = "continuous"
     /** The clip whose level is dragged now (one at a time, as [se.gendut.klipp.engine.LiveLevel]). */
     private var levelClip: Long? = null
 
@@ -86,12 +94,19 @@ class ContinuousPreview internal constructor(
         // (only effects' values changed: the ready order plays on – the live controls have the values – while the new
         // plan is made, and takes it in place)
         val valuesOnly = ready != null && readyStruct == struct
+        // (the ready order is this very audio – a save undone before its plan came, say: nothing to plan, an order
+        // asked meanwhile is dropped, and the saves this snapshot has are settled against it)
+        val atReady = ready != null && readyKey == key
+        if (atReady) settleInPlace(s.editSerial)
         if (key != askedKey) {
             askedKey = key
             val n = ++asked
-            if (!valuesOnly) state = "preparing"
-            val b = bus!!
-            worker.execute { prepare(n, key, struct, s, uriOf, token, master, b) }
+            if (atReady) state = readyState
+            else {
+                if (!valuesOnly) state = "preparing"
+                val b = bus!!
+                worker.execute { prepare(n, key, struct, s, uriOf, token, master, b) }
+            }
         }
         // (a failed planning: no sound at all rather than the old path)
         if (failedKey == key) return ContinuousExport.Mix(null, null, 0, 0)
@@ -106,41 +121,110 @@ class ContinuousPreview internal constructor(
     fun liveParam(registryKey: Long, effect: Int, param: String, value: Double?) = synchronized(lock) {
         val b = bus ?: return
         val track = registryKey < 0
-        val c = LiveChange.Param(b.project, if (track) -1L - registryKey else registryKey, effect, param, value?.toFloat(), track)
-        posted(c, b.post(c))
+        post(b, LiveChange.Param(b.project, if (track) -1L - registryKey else registryKey, effect, param, value?.toFloat(), track))
     }
 
     /** A clip's level dragged [db] from its own (the slider, the volume line); null clip or dB: no clip dragged. */
     fun liveLevel(clip: Long?, db: Float?) = synchronized(lock) {
         val b = bus ?: return
         val was = levelClip
-        if (was != null && was != clip) { val c = LiveChange.Level(b.project, was, null); posted(c, b.post(c)) }
+        if (was != null && was != clip) post(b, LiveChange.Level(b.project, was, null))
         levelClip = if (clip != null && db != null) clip else null
         if (clip == null) return
-        val c = LiveChange.Level(b.project, clip, db?.let { Math.pow(10.0, it / 20.0).toFloat() })
-        posted(c, b.post(c))
+        post(b, LiveChange.Level(b.project, clip, db?.let { Math.pow(10.0, it / 20.0).toFloat() }))
     }
-
-    private fun posted(c: LiveChange, n: Long) { if (n < 0) return; if (c.reverts) overriding.remove(c.target) else overriding[c.target] = n }
 
     /**
-     * Dragged values are saved ([values]: param → value written, of effect [effect] of [registryKey]'s rack): each is
-     * the change overriding it now – the plan that holds the value commits that very change (design 2.6), a newer drag
-     * stays an override.
+     * Posts [c] and keeps the books. A drag called off while a save of that target waits for its plan goes back to the
+     * saved drag, not to the plan before it: the save's change is posted again (and stays the save's) – until its plan
+     * settles it, the saved value is what a drag is called off to.
      */
-    fun saving(registryKey: Long, effect: Int, values: Map<String, Double>) = synchronized(lock) {
-        val track = registryKey < 0
-        val key = if (track) -1L - registryKey else registryKey
-        for ((prm, v) in values) {
-            val t = LiveChange.Param("", key, effect, prm, null, track).target
-            overriding[t]?.let { savings[t] = Saving(it, v) }
-        }
+    private fun post(b: LiveBus, c: LiveChange) {
+        val sv = savings[c.target]
+        val change = if (c.reverts && sv != null) sv.change else c
+        val n = b.post(change)
+        if (n < 0) return
+        if (change.reverts) { overriding.remove(c.target); lastChange.remove(c.target) }
+        else { overriding[c.target] = n; lastChange[c.target] = change; if (change === sv?.change) sv.seq = n }
     }
 
-    /** A clip's dragged level is saved as [db] (its level): the plan holding it commits the drag. */
-    fun levelSaving(clip: Long, db: Float) = synchronized(lock) {
-        val t = LiveChange.Level("", clip, null).target
-        overriding[t]?.let { savings[t] = Saving(it, db.toDouble()) }
+    /**
+     * Dragged values are being saved (parameters [params] of effect [effect] of [registryKey]'s rack): each is the change
+     * overriding it now. The returned callback is the save's write (the engine's edit serial after it, see
+     * [se.gendut.klipp.engine.ProjectController.setAudioFxParams]): the first plan from a snapshot at or after it settles
+     * the drag – commits that very change (design 2.6); a newer drag stays an override. Null: no drag to save.
+     */
+    fun saving(registryKey: Long, effect: Int, params: Collection<String>): ((Long) -> Unit)? = synchronized(lock) {
+        val track = registryKey < 0
+        val key = if (track) -1L - registryKey else registryKey
+        savingOf(params.map { LiveChange.Param("", key, effect, it, null, track).target })
+    }
+
+    /** A clip's dragged level is being saved: as [saving]. */
+    fun levelSaving(clip: Long): ((Long) -> Unit)? = synchronized(lock) { savingOf(listOf(LiveChange.Level("", clip, null).target)) }
+
+    private fun savingOf(targets: List<Any>): ((Long) -> Unit)? {
+        val made = targets.mapNotNull { t -> overriding[t]?.let { n -> Saving(n, lastChange.getValue(t)).also { savings[t] = it } } }
+        if (made.isEmpty()) return null
+        return { serial -> synchronized(lock) {
+            if (serial >= 0) made.forEach { it.written = serial }
+            else {
+                // (nothing was written – the write failed or changed nothing: the drag ends at what the engine has, the
+                // plan's value, as the slider shows it after the reread)
+                val b = bus
+                for (sv in made) {
+                    val t = savings.entries.firstOrNull { it.value === sv }?.key ?: continue
+                    savings.remove(t)
+                    if (b != null && overriding[t] == sv.seq) post(b, revertOf(sv.change))
+                }
+            }
+        } }
+    }
+
+    private fun revertOf(c: LiveChange): LiveChange = when (c) {
+        is LiveChange.Param -> c.copy(value = null)
+        is LiveChange.Level -> c.copy(factor = null)
+        is LiveChange.Base -> c
+    }
+
+    /** (tests) saves not settled yet. */
+    internal val savesPending: Int get() = synchronized(lock) { savings.size }
+
+    /** The saves written at or before edit serial [serial]: a plan from a snapshot at [serial] has them (or what came after). */
+    private fun settledAt(serial: Long): Map<Any, Saving> = savings.filterValues { sv -> sv.written?.let { it <= serial } == true }
+
+    /**
+     * What settling [settled] against a plan holding [values] gives the sessions playing on (their order goes on):
+     * each parameter's value as their base, and the revert of a drag no newer one replaced – the chain then sits at the
+     * plan's value. (A newer drag stays: its revert goes back to the base.)
+     */
+    private fun settleChanges(settled: Map<Any, Saving>, values: Map<Any, Double>, project: String): List<LiveChange> {
+        val out = ArrayList<LiveChange>()
+        for ((t, sv) in settled) {
+            val newer = overriding[t] != sv.seq
+            when {
+                t is List<*> -> {
+                    val (track, key, eff, prm) = t
+                    values[t]?.let { out += LiveChange.Base(project, key as Long, eff as Int, prm as String, it.toFloat(), track as Boolean) }
+                    if (!newer) out += LiveChange.Param(project, key as Long, eff as Int, prm as String, null, track as Boolean)
+                }
+                t is Pair<*, *> && !newer -> out += LiveChange.Level(project, t.second as Long, null)
+            }
+        }
+        return out
+    }
+
+    private fun settledDone(settled: Map<Any, Saving>) {
+        for ((t, sv) in settled) { savings.remove(t); if (overriding[t] == sv.seq) { overriding.remove(t); lastChange.remove(t) } }
+    }
+
+    /** Saves the ready order already holds (the snapshot at [serial] is its audio): settled with no new plan. */
+    private fun settleInPlace(serial: Long) {
+        val b = bus ?: return
+        val settled = settledAt(serial)
+        if (settled.isEmpty()) return
+        b.settle(settled.mapValues { it.value.seq }, settleChanges(settled, readyValues, b.project))
+        settledDone(settled)
     }
 
     /**
@@ -162,7 +246,7 @@ class ContinuousPreview internal constructor(
     private fun leaveLocked() {
         token?.let { MixPreview.leave(it) }
         token = null; bus = null; ready = null; readyKey = null; askedKey = null; failedKey = null; asked++
-        readyStruct = null; readyValues = emptyMap(); overriding.clear(); savings.clear(); levelClip = null
+        readyStruct = null; readyValues = emptyMap(); overriding.clear(); savings.clear(); lastChange.clear(); levelClip = null; readyState = "continuous"
     }
 
     private fun prepare(n: Long, key: String, struct: String, s: Snapshot, uriOf: (Long) -> Uri?, token: String, master: Float, bus: LiveBus) {
@@ -204,34 +288,34 @@ class ContinuousPreview internal constructor(
                     version++
                     val plan = MixPlan(o.plan.format, o.plan.totalFrames, o.plan.tracks, o.plan.monoFold, version)
                     val values = valuesOf(s)
-                    // the drags this plan saved: each saving whose value the plan holds – its very change (a saving the
-                    // engine hasn't written into the snapshot yet waits for the next plan)
-                    val saved = HashMap<Any, Long>()
-                    for ((t, sv) in savings.entries.toList()) {
-                        val v = values[t] ?: continue
-                        if (same(v, sv.value)) { saved[t] = sv.seq; savings.remove(t) }
-                    }
+                    // the saves this plan settles: those written at or before its snapshot (by the save's own write –
+                    // the plan holds the save, or an undo or edit after it; a plan from before the write doesn't)
+                    val settled = settledAt(s.editSerial)
+                    val saved = settled.mapValues { it.value.seq }
                     val old = ready
                     if (old != null && !old.isClosed && readyStruct == struct && old.plan.totalFrames == plan.totalFrames && old.plan.format == plan.format) {
-                        // only values changed: the order takes the plan in place (no new address, no rebuild). A value
-                        // changed with no live control dragging it (undo, a toggle, another device) is posted to the
-                        // playing session and committed with the plan – as the old path's chains get the engine's values
+                        // only values changed: the order takes the plan in place (no new address, no rebuild); the
+                        // session playing on gets the new plan's values as its base – a parameter no drag holds takes it
+                        // at once (an undo, a toggle, another device: as the old path's chains get the engine's values),
+                        // a dragged one goes back to it when reverted – and the settled drags end
+                        val running = ArrayList<LiveChange>()
                         for ((t, v) in values) {
-                            if (t in saved || overriding[t] != null || t !is List<*>) continue
+                            if (t !is List<*> || t in settled) continue
                             val was = readyValues[t]
                             if (was != null && same(was, v)) continue
-                            val c = LiveChange.Param(bus.project, t[1] as Long, t[2] as Int, t[3] as String, v.toFloat(), t[0] as Boolean)
-                            saved[t] = bus.post(c)
+                            running += LiveChange.Base(bus.project, t[1] as Long, t[2] as Int, t[3] as String, v.toFloat(), t[0] as Boolean)
                         }
-                        old.swap(plan) { bus.commit(version, saved) }
+                        running += settleChanges(settled, values, bus.project)
+                        old.swap(plan) { bus.commit(version, saved, running) }
                     } else {
+                        // (a new structure: a new order – the sessions of the old one are replaced, not changed)
                         bus.commit(version, saved)
                         ready = MixPreview.prepared(token, ++gen, plan, bus)
                     }
-                    // (a saved change no longer overrides; a newer drag of the same target does)
-                    for ((t, upTo) in saved) overriding[t]?.let { if (it <= upTo) overriding.remove(t) }
+                    settledDone(settled)
                     readyKey = key; readyStruct = struct; readyValues = values; failedKey = null
-                    state = if (plan.tracks.isEmpty()) "continuous (no sound)" else "continuous"
+                    readyState = if (plan.tracks.isEmpty()) "continuous (no sound)" else "continuous"
+                    state = readyState
                 }
             }
         }

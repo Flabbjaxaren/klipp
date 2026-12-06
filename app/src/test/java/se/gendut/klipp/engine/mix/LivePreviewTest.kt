@@ -35,6 +35,8 @@ class LivePreviewTest {
     private val uriOf: (Long) -> Uri? = { Uri.parse("file:///m/$it.mp4") }
     private val fmt = TrackFormat(1000, 2)
     private val plans = AtomicInteger()
+    /** A planning the test holds back until it lets it go (the order plannings finish in, set by the test). */
+    @Volatile private var gateOf: (Snapshot) -> java.util.concurrent.CountDownLatch? = { null }
 
     private class Gain(var g: Float, val name: String) : Dsp {
         override fun process(samples: FloatArray, frames: Int) { for (i in 0 until frames * 2) samples[i] *= g }
@@ -48,7 +50,8 @@ class LivePreviewTest {
         override fun read(at: Long, frames: Int, dest: FloatArray) { java.util.Arrays.fill(dest, 0, frames * 2, 0.1f) }
     }
 
-    private fun snap(g11: Double = 1.0, t5: Double = 1.0, level11: Double = 0.0): Snapshot {
+    /** The snapshot with these values; [serial]: its edit serial (the engine's, after the edits it has). */
+    private fun snap(g11: Double = 1.0, t5: Double = 1.0, level11: Double = 0.0, serial: Long = 5): Snapshot {
         val q = base.sequence!!
         val a = q.audio[0]
         val t = a.copy(
@@ -58,12 +61,13 @@ class LivePreviewTest {
                 else c.copy(afx = listOf(AfxSnap(0, "cgain", true, mapOf("g" to 1.0))))
             },
         )
-        return base.copy(sequence = q.copy(audio = listOf(t) + q.audio.drop(1)))
+        return base.copy(sequence = q.copy(audio = listOf(t) + q.audio.drop(1)), editSerial = serial)
     }
 
     private fun planner(s: Snapshot, @Suppress("UNUSED_PARAMETER") u: (Long) -> Uri?, @Suppress("UNUSED_PARAMETER") m: Float, @Suppress("UNUSED_PARAMETER") c: android.content.Context): ContinuousOrder {
         plans.incrementAndGet()
         val t = s.sequence!!.audio[0]
+        gateOf(s)?.await()
         val voices = t.clips.map { c ->
             val g = c.afx[0].params["g"]!!.toFloat()
             val level = se.gendut.klipp.engine.CompositionBuilder.dbToGain(c.levelDb)
@@ -178,13 +182,14 @@ class LivePreviewTest {
         val f = e.attach()
         try {
             p.liveParam(11, 0, "g", 0.5)
-            p.saving(11, 0, mapOf("g" to 0.5))
+            val written = p.saving(11, 0, listOf("g"))!!
             p.liveParam(11, 0, "g", 0.3)      // dragged on while the save is written
+            written(10)
             val v = e.version
-            val m = p.update(snap(g11 = 0.5), uriOf, "p#1", 1f)
+            val m = p.update(snap(g11 = 0.5, serial = 10), uriOf, "p#1", 1f)
             assertEquals("the order plays on meanwhile, at its address", uri, m?.uri)
-            waitFor("the plan swapped in place") { p.update(snap(g11 = 0.5), uriOf, "p#1", 1f); e.version > v }
-            assertEquals("no new address", uri, p.update(snap(g11 = 0.5), uriOf, "p#1", 1f)?.uri)
+            waitFor("the plan swapped in place") { p.update(snap(g11 = 0.5, serial = 10), uriOf, "p#1", 1f); e.version > v }
+            assertEquals("no new address", uri, p.update(snap(g11 = 0.5, serial = 10), uriOf, "p#1", 1f)?.uri)
             near(0.03f, heardAfterSeek(f, 1000), "the newer drag stays an override of the new plan")
             p.liveParam(11, 0, "g", null)
             near(0.05f, heardAfterSeek(f, 1000), "called off: the new plan's (saved) value")
@@ -201,12 +206,12 @@ class LivePreviewTest {
         val f = e.attach()
         try {
             p.liveParam(11, 0, "g", 0.5)
-            p.saving(11, 0, mapOf("g" to 0.5))
+            p.saving(11, 0, listOf("g"))!!(10)
             val v = e.version
-            waitFor("the save's plan") { p.update(snap(g11 = 0.5), uriOf, "p#1", 1f); e.version > v }
+            waitFor("the save's plan") { p.update(snap(g11 = 0.5, serial = 10), uriOf, "p#1", 1f); e.version > v }
             near(0.05f, heardAfterSeek(f, 1000), "saved")
             val v2 = e.version
-            waitFor("the undo's plan") { p.update(snap(g11 = 1.0), uriOf, "p#1", 1f); e.version > v2 }
+            waitFor("the undo's plan") { p.update(snap(g11 = 1.0, serial = 10), uriOf, "p#1", 1f); e.version > v2 }
             near(0.1f, heardAfterSeek(f, 1000), "undone: a new session")
         } finally { e.detach(f); p.release() }
     }
@@ -220,16 +225,204 @@ class LivePreviewTest {
         val e = ready(p, snap())
         try {
             p.liveParam(11, 0, "g", 0.5)
-            p.saving(11, 0, mapOf("g" to 0.5))
+            p.saving(11, 0, listOf("g"))!!(10)
             val v = e.version
-            waitFor("the save's plan") { p.update(snap(g11 = 0.5), uriOf, "p#1", 1f); e.version > v }
+            waitFor("the save's plan") { p.update(snap(g11 = 0.5, serial = 10), uriOf, "p#1", 1f); e.version > v }
             // (an undo of a level and the value at once: a new structure)
-            val e2 = ready(p, snap(g11 = 1.0, level11 = -6.0206))
+            val e2 = ready(p, snap(g11 = 1.0, level11 = -6.0206, serial = 10))
             assertTrue("a new order", e2 !== e)
             val f = e2.attach()
             near(0.05f, heardAfterSeek(f, 1000), "the new plan's value (0.1 × level ½ × g 1)")
             e2.detach(f)
         } finally { p.release() }
+    }
+
+    /** Reads on from [from] in blocks of 50 frames until [want] is heard (the playing session: no seek); the frame after. */
+    private fun playUntil(f: MixFeeder, from: Long, want: Float, what: String, within: Int = 1500): Long {
+        var at = from
+        while (at < from + within) {
+            val b = read(f, at, 50); at += 50
+            if (kotlin.math.abs(b[(50 - 1) * 2] - want) < 1e-6f) return at
+        }
+        throw AssertionError("$what: $want not heard within $within frames (last ${read(f, at, 1)[0]})")
+    }
+
+    /**
+     * A1: the playing session's revert base follows a saved plan. A → drag B → save B (its plan swapped in) → drag C →
+     * called off: the same session goes back to B (the saved value), not to A (its own plan's) – no seek, no new session.
+     * (The track's chain: it plays the whole timeline – at the test's 1 kHz a change waits for the core's 1024-frame
+     * block, so three changes take longer than one clip.)
+     */
+    @Test fun aDragAfterASaveCalledOffGoesBackToTheSavedValueInTheSameSession() {
+        val p = preview()
+        val e = ready(p, snap())
+        val f = e.attach()
+        val track = FxRegistry.trackKey(5)
+        try {
+            f.seek(0)
+            var at = playUntil(f, 0, 0.1f, "A")
+            p.liveParam(track, 0, "t", 0.5)
+            at = playUntil(f, at, 0.05f, "dragged to B")
+            p.saving(track, 0, listOf("t"))!!(10)
+            val v = e.version
+            waitFor("B's plan swapped in") { p.update(snap(t5 = 0.5, serial = 10), uriOf, "p#1", 1f); e.version > v }
+            at = playUntil(f, at, 0.05f, "B saved")
+            p.liveParam(track, 0, "t", 0.3)
+            at = playUntil(f, at, 0.03f, "dragged to C")
+            p.liveParam(track, 0, "t", null)
+            at = playUntil(f, at, 0.05f, "called off: back to B")
+            assertTrue("within the timeline: $at", at < 6000)
+            assertEquals("one session all along", 1, f.sessionsOpened)
+        } finally { e.detach(f); p.release() }
+    }
+
+    /**
+     * A2: a save undone before its plan came. The save's planning is held back; the undo's snapshot is the ready order's
+     * audio again: the drag is settled at once – A in the playing session and after a seek – and the save's planning,
+     * let go after, is dropped.
+     */
+    @Test fun aSaveUndoneBeforeItsPlanCameEndsTheDrag() {
+        val p = preview()
+        val e = ready(p, snap())
+        val f = e.attach()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        gateOf = { s -> gate.takeIf { s.sequence!!.audio[0].clips.first { it.id == 11L }.afx[0].params["g"] == 0.5 } }
+        try {
+            f.seek(0)
+            var at = playUntil(f, 0, 0.1f, "A")
+            p.liveParam(11, 0, "g", 0.5)
+            at = playUntil(f, at, 0.05f, "dragged to B")
+            val written = p.saving(11, 0, listOf("g"))!!
+            written(10)
+            val v = e.version
+            p.update(snap(g11 = 0.5, serial = 10), uriOf, "p#1", 1f)       // the save's snapshot: its planning held
+            waitFor("B's planning started") { plans.get() >= 2 }
+            p.update(snap(g11 = 1.0, serial = 10), uriOf, "p#1", 1f)       // undone before B's plan came
+            at = playUntil(f, at, 0.1f, "the playing session: A again")
+            assertEquals("settled", 0, p.savesPending)
+            gate.countDown()
+            Thread.sleep(200)
+            p.update(snap(g11 = 1.0, serial = 10), uriOf, "p#1", 1f)
+            assertEquals("B's planning dropped", v, e.version)
+            playUntil(f, at, 0.1f, "still A")
+            near(0.1f, heardAfterSeek(f, 2000), "a seek: A")
+            assertEquals(1 + 1, f.sessionsOpened)
+        } finally { gate.countDown(); e.detach(f); p.release() }
+    }
+
+    /**
+     * A newer drag called off while a save waits for its plan (the plan held back): the playing session goes back to the
+     * saved drag (B), not to the plan before it (A) – then the save's plan settles it, B as the plan's value.
+     */
+    @Test fun aDragCalledOffWhileASaveWaitsForItsPlanGoesBackToTheSavedDrag() {
+        val p = preview()
+        val e = ready(p, snap())
+        val f = e.attach()
+        val track = FxRegistry.trackKey(5)
+        val gate = java.util.concurrent.CountDownLatch(1)
+        gateOf = { s -> gate.takeIf { s.sequence!!.audio[0].afx[0].params["t"] == 0.5 } }
+        try {
+            f.seek(0)
+            var at = playUntil(f, 0, 0.1f, "A")
+            p.liveParam(track, 0, "t", 0.5)
+            at = playUntil(f, at, 0.05f, "dragged to B")
+            p.saving(track, 0, listOf("t"))!!(10)
+            val v = e.version
+            p.update(snap(t5 = 0.5, serial = 10), uriOf, "p#1", 1f)        // B's planning: held
+            waitFor("B's planning started") { plans.get() >= 2 }
+            p.liveParam(track, 0, "t", 0.3)
+            at = playUntil(f, at, 0.03f, "dragged to C")
+            p.liveParam(track, 0, "t", null)
+            at = playUntil(f, at, 0.05f, "called off: back to the saved B, not A")
+            assertEquals("still waiting", 1, p.savesPending)
+            gate.countDown()
+            waitFor("B's plan swapped in") { p.update(snap(t5 = 0.5, serial = 10), uriOf, "p#1", 1f); e.version > v }
+            assertEquals("settled", 0, p.savesPending)
+            at = playUntil(f, at, 0.05f, "B, the plan's")
+            assertTrue("within the timeline: $at", at < 6000)
+            assertEquals("one session all along", 1, f.sessionsOpened)
+            near(0.05f, heardAfterSeek(f, 500), "a seek: B")
+        } finally { gate.countDown(); e.detach(f); p.release() }
+    }
+
+    /** A save that wrote nothing (the write failed, or changed nothing: −1): the drag ends at the plan's value. */
+    @Test fun aSaveThatWroteNothingEndsTheDrag() {
+        val p = preview()
+        val e = ready(p, snap())
+        val f = e.attach()
+        try {
+            p.liveParam(11, 0, "g", 0.5)
+            near(0.05f, heardAfterSeek(f, 1000), "dragged")
+            p.saving(11, 0, listOf("g"))!!(-1)
+            assertEquals("nothing waits", 0, p.savesPending)
+            near(0.1f, heardAfterSeek(f, 1000), "the plan's value: what the engine has")
+        } finally { e.detach(f); p.release() }
+    }
+
+    /**
+     * A3: a save is settled by its write (the snapshot serial it made), not by a value. A plan from before the write
+     * doesn't settle it even holding the same value; the plan from the write settles it even when the engine kept another
+     * value than the one written (rounded or clamped) – that value is then heard.
+     */
+    @Test fun aSaveIsSettledByItsWriteNotByItsValue() {
+        val p = preview()
+        val e = ready(p, snap())
+        val f = e.attach()
+        try {
+            p.liveParam(11, 0, "g", 0.5)
+            val written = p.saving(11, 0, listOf("g"))!!
+            var v = e.version
+            waitFor("a plan from before the write, with the same value") { p.update(snap(g11 = 0.5, serial = 9), uriOf, "p#1", 1f); e.version > v }
+            assertEquals("not settled by it", 1, p.savesPending)
+            written(10)
+            v = e.version
+            waitFor("the write's plan (the engine kept 0.6)") { p.update(snap(g11 = 0.6, serial = 10), uriOf, "p#1", 1f); e.version > v }
+            assertEquals("settled", 0, p.savesPending)
+            near(0.06f, heardAfterSeek(f, 1000), "the engine's value, not the drag's")
+        } finally { e.detach(f); p.release() }
+    }
+
+    /**
+     * A3: quick saves A → B → A. The first save's plan comes after the second save was made: it doesn't settle the
+     * second (written later) – the drag back to A stays and is heard; the second's plan settles it.
+     */
+    @Test fun quickSavesSettleInTheOrderOfTheirWrites() {
+        val p = preview()
+        val e = ready(p, snap())
+        val f = e.attach()
+        try {
+            p.liveParam(11, 0, "g", 0.5)
+            val w1 = p.saving(11, 0, listOf("g"))!!
+            p.liveParam(11, 0, "g", 1.0)
+            val w2 = p.saving(11, 0, listOf("g"))!!
+            w1(10); w2(11)
+            var v = e.version
+            waitFor("B's plan") { p.update(snap(g11 = 0.5, serial = 10), uriOf, "p#1", 1f); e.version > v }
+            assertEquals("the second save waits", 1, p.savesPending)
+            near(0.1f, heardAfterSeek(f, 1000), "the drag back to A stays over B's plan")
+            v = e.version
+            waitFor("A's plan") { p.update(snap(g11 = 1.0, serial = 11), uriOf, "p#1", 1f); e.version > v }
+            assertEquals("settled", 0, p.savesPending)
+            near(0.1f, heardAfterSeek(f, 1000), "A")
+            p.liveParam(11, 0, "g", null)
+            near(0.1f, heardAfterSeek(f, 1000), "no drag left to call off")
+        } finally { e.detach(f); p.release() }
+    }
+
+    /** A value changed with no drag for a clip not open yet: the playing session opens it later from the new value. */
+    @Test fun aClipOpenedLaterInThePlayingSessionStartsFromTheNewValue() {
+        val p = preview()
+        val e = ready(p, snap())
+        val f = e.attach()
+        try {
+            f.seek(0); read(f, 0, 10)
+            val v = e.version
+            // (clip 14's value changed, 1.0 → 0.4, with no drag – clip 14 isn't open yet)
+            waitFor("the new plan") { p.update(snap(g11 = 1.0, serial = 6).let { s -> s.copy(sequence = s.sequence!!.copy(audio = s.sequence!!.audio.map { t -> t.copy(clips = t.clips.map { c -> if (c.id == 14L) c.copy(afx = listOf(AfxSnap(0, "cgain", true, mapOf("g" to 0.4)))) else c }) })) }, uriOf, "p#1", 1f); e.version > v }
+            val played = read(f, 10, 3500)
+            near(0.04f, played[(3500 - 1) * 2], "clip 14, opened at 3 s in the same session")
+            assertEquals("no session opened for it", 1, f.sessionsOpened)
+        } finally { e.detach(f); p.release() }
     }
 
     /** A value changed with no drag (undo, a toggle): the playing session gets it – as the old path's chains do. */
