@@ -1,0 +1,387 @@
+package se.gendut.klipp.engine.mix
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import se.gendut.klipp.engine.TICKS_PER_SECOND
+import kotlin.math.abs
+import kotlin.math.tanh
+
+/**
+ * F68: the continuous audio graph's core with synthetic PCM. The expected values are worked out by hand (an impulse's
+ * echoes are a·fbᵏ at d·k) or by plain loops in the test – never by the mixer under test.
+ */
+class ContinuousMixTest {
+    private val mono = TrackFormat(1000, 1)
+
+    // ---------------------------------------------------------------- fixtures
+
+    /** A voice's audio from an array (voice frame 0 = index 0). Counts what it was asked for. */
+    private class ArraySource(val data: FloatArray, val channels: Int, override val randomAccess: Boolean = true, val log: Log? = null) : PcmSource {
+        override fun read(at: Long, frames: Int, dest: FloatArray) {
+            log?.reads?.add(at)
+            System.arraycopy(data, (at * channels).toInt(), dest, 0, frames * channels)
+        }
+        override fun close() { log?.let { it.closed++ } }
+    }
+
+    private class Log { var opened = 0; var closed = 0; val reads = ArrayList<Long>() }
+
+    /** Feedback comb, per channel: y[n] = x[n] + fb·y[n−d]. */
+    private class Echo(val channels: Int, val d: Int, var fb: Float, val log: Log? = null) : Dsp {
+        private val line = Array(channels) { FloatArray(d) }
+        private var i = 0
+        var frames = 0L
+        init { log?.let { it.opened++ } }
+        override fun process(samples: FloatArray, frames: Int) {
+            for (f in 0 until frames) {
+                for (c in 0 until channels) {
+                    val y = samples[f * channels + c] + fb * line[c][i]
+                    line[c][i] = y
+                    samples[f * channels + c] = y
+                }
+                i = (i + 1) % d
+            }
+            this.frames += frames
+        }
+        override fun setParam(effect: Int, param: String, value: Float): Boolean {
+            if (effect != 0 || param != "feedback") return false
+            fb = value; return true
+        }
+        override fun close() { log?.let { it.closed++ } }
+    }
+
+    /** A pure delay of [latency] frames that says so (a look-ahead effect with no other change). */
+    private class Lag(val channels: Int, override val latency: Int) : Dsp {
+        private val q = ArrayDeque<Float>().apply { repeat(latency * channels) { add(0f) } }
+        override fun process(samples: FloatArray, frames: Int) {
+            for (i in 0 until frames * channels) { q.addLast(samples[i]); samples[i] = q.removeFirst() }
+        }
+    }
+
+    /** Non-linear with state: an envelope follower driving a saturation. */
+    private class Squash(val channels: Int) : Dsp {
+        private var env = 0f
+        override fun process(samples: FloatArray, frames: Int) {
+            for (f in 0 until frames) {
+                var peak = 0f
+                for (c in 0 until channels) peak = maxOf(peak, abs(samples[f * channels + c]))
+                env = 0.99f * env + 0.01f * peak
+                for (c in 0 until channels) samples[f * channels + c] = tanh(samples[f * channels + c] * (1f + 3f * env))
+            }
+        }
+    }
+
+    /** Non-linear without state; counts the frames it was given. */
+    private class Tanh : Dsp {
+        var frames = 0L
+        override val stateful get() = false
+        override fun process(samples: FloatArray, frames: Int) {
+            for (i in 0 until frames) samples[i] = tanh(samples[i])
+            this.frames += frames
+        }
+    }
+
+    private fun impulse(len: Int, at: Int, a: Float = 1f) = FloatArray(len).also { it[at] = a }
+    private fun const(len: Int, v: Float) = FloatArray(len) { v }
+
+    private fun voice(id: Long, start: Long, data: FloatArray, ch: Int = 1, gain: (Long) -> Float = { 1f }, dsp: (() -> Dsp)? = null, log: Log? = null, random: Boolean = true) =
+        PlannedVoice(id, start, start + data.size / ch, { ArraySource(data, ch, random, log).also { log?.let { l -> l.opened++ } } }, gain, dsp, sourceRandomAccess = random)
+
+    private fun render(plan: MixPlan, block: (Int) -> Int = { 1024 }, at: Long = 0, queue: LiveQueue? = null, project: String = "P", between: (Long) -> Unit = {}): FloatArray {
+        val ch = plan.format.channels
+        val out = FloatArray(((plan.totalFrames - at) * ch).toInt())
+        MixSession.open(plan, at, project, queue, maxBlockFrames = 1024).use { s ->
+            var f = at; var k = 0
+            val buf = FloatArray(1024 * ch)
+            while (f < plan.totalFrames) {
+                between(f)
+                val n = minOf(block(k++).coerceIn(1, 1024).toLong(), plan.totalFrames - f).toInt()
+                s.render(f, n, buf)
+                System.arraycopy(buf, 0, out, ((f - at) * ch).toInt(), n * ch)
+                f += n
+            }
+        }
+        return out
+    }
+
+    private fun near(expected: Float, actual: Float, what: String) = assertEquals(what, expected, actual, 1e-6f)
+
+    // ---------------------------------------------------------------- the two F68 faults
+
+    /** A track insert's echo of a click just before a clip boundary goes on after it (it was cut at the boundary). */
+    @Test fun aTrackEchoCarriesOnAcrossAClipBoundary() {
+        val plan = MixPlan(mono, 300, listOf(TrackPlan(1, listOf(
+            voice(1, 0, impulse(100, 90)),
+            voice(2, 100, FloatArray(200)),
+        ), dsp = { Echo(1, 30, 0.5f) }, postGain = { 1f })))
+        // (also in blocks that end before the next clip starts: the chain mustn't be one made when that clip opens)
+        for (block in listOf(1024, 10, 1)) {
+            val out = render(plan, block = { block })
+            near(1f, out[90], "the click")
+            near(0.5f, out[120], "first echo, after the boundary (blocks of $block)")
+            near(0.25f, out[150], "second echo (blocks of $block)")
+            near(0.125f, out[180], "third echo (blocks of $block)")
+        }
+    }
+
+    /** A clip is one voice: a plan that gives a clip's pieces (a handle, a fade part) voices of their own is refused. */
+    @Test fun aClipsPiecesCantBeVoicesOfTheirOwn() {
+        try {
+            TrackPlan(1, listOf(voice(1, 0, FloatArray(150)), voice(1, 150, FloatArray(50))), null, { 1f })
+            fail("two voices for one clip")
+        } catch (e: IllegalArgumentException) {}
+    }
+
+    /** … and rings on through a gap (silence fed through the chain) into the next clip. */
+    @Test fun aTrackEchoRingsThroughAGap() {
+        val log = Log()
+        val plan = MixPlan(mono, 300, listOf(TrackPlan(1, listOf(
+            voice(1, 0, impulse(100, 90)),
+            voice(2, 200, FloatArray(100)),
+        ), dsp = { Echo(1, 30, 0.5f, log) }, postGain = { 1f })))
+        val out = render(plan)
+        near(0.5f, out[120], "in the gap")
+        near(0.25f, out[150], "in the gap")
+        near(0.0625f, out[210], "in the next clip")
+        assertEquals("one track chain for the whole timeline", 1, log.opened)
+    }
+
+    /**
+     * A clip effect doesn't start over between the clip and its dissolve handle: the handle is the same voice (one
+     * chain), its fade applied before the chain as today – the echo of a click before the handle goes on in it.
+     */
+    @Test fun aClipEffectGoesOnIntoItsTransitionHandle() {
+        val log = Log()
+        // base 0–150, handle 150–200 fading out
+        val gain = { f: Long -> if (f < 150) 1f else (200 - f) / 50f }
+        val plan = MixPlan(mono, 200, listOf(TrackPlan(1, listOf(
+            voice(1, 0, impulse(200, 140), gain = gain, dsp = { Echo(1, 20, 0.5f, log) }),
+        ), dsp = null, postGain = { 1f })))
+        val out = render(plan)
+        near(0.5f, out[160], "echo inside the handle")
+        near(0.25f, out[180], "echo inside the handle")
+        assertEquals("one clip chain for the clip and its handle", 1, log.opened)
+    }
+
+    // ---------------------------------------------------------------- the graph's properties
+
+    /** Two clips at once through a non-linear track effect: it gets their SUM, once – tanh(a + b), not tanh(a) + tanh(b). */
+    @Test fun aTrackEffectProcessesTheSumOfOverlappingClipsOnce() {
+        var made: Tanh? = null
+        val plan = MixPlan(mono, 150, listOf(TrackPlan(1, listOf(
+            voice(1, 0, const(100, 0.6f)),
+            voice(2, 50, const(100, 0.6f)),
+        ), dsp = { Tanh().also { made = it } }, postGain = { 1f }, dspStateful = false)))
+        val out = render(plan)
+        near(tanh(0.6f), out[10], "one clip")
+        near(tanh(1.2f), out[75], "the sum of both")
+        near(tanh(0.6f), out[120], "one clip")
+        assertEquals("every frame once", 150L, made!!.frames)
+    }
+
+    /** With no effects, the graph is a plain mix: the same samples, channels and levels as a sum worked out sample by sample. */
+    @Test fun withoutEffectsItIsThePlainMix() {
+        val st = TrackFormat(1000, 2)
+        val rnd = java.util.Random(68)
+        fun noise(frames: Int) = FloatArray(frames * 2) { rnd.nextFloat() * 2 - 1 }
+        val a = noise(400); val b = noise(250); val c = noise(300)
+        val ga = { f: Long -> 0.5f + f / 2000f }
+        val plan = MixPlan(st, 1000, listOf(
+            TrackPlan(1, listOf(voice(1, 0, a, 2, ga), voice(2, 600, b, 2)), null, postGain = { 0.8f }),
+            TrackPlan(2, listOf(voice(3, 350, c, 2)), null, postGain = { f -> if (f < 500) 1f else 0.25f }),
+        ))
+        val out = render(plan, block = { 300 })
+        val ref = FloatArray(2000)
+        for (f in 0 until 1000) for (ch in 0 until 2) {
+            var t1 = 0f
+            if (f < 400) t1 += a[f * 2 + ch] * ga(f.toLong())
+            if (f in 600 until 850) t1 += b[(f - 600) * 2 + ch]
+            var t2 = 0f
+            if (f in 350 until 650) t2 += c[(f - 350) * 2 + ch]
+            ref[f * 2 + ch] = t1 * 0.8f + t2 * (if (f < 500) 1f else 0.25f)
+        }
+        for (i in ref.indices) assertEquals("sample $i", ref[i], out[i], 1e-6f)
+    }
+
+    private fun statefulPlan(): MixPlan {
+        val st = TrackFormat(1000, 2)
+        val rnd = java.util.Random(7)
+        fun noise(frames: Int) = FloatArray(frames * 2) { (rnd.nextFloat() * 2 - 1) * 0.7f }
+        return MixPlan(st, 3000, listOf(
+            TrackPlan(1, listOf(
+                voice(1, 0, noise(900), 2, dsp = { Echo(2, 37, 0.6f) }),
+                voice(2, 800, noise(1200), 2, gain = { f -> (f % 500) / 500f }),
+                voice(3, 2500, noise(400), 2),
+            ), dsp = { Squash(2) }, postGain = { f -> 0.5f + (f % 1000) / 2000f }),
+            TrackPlan(2, listOf(voice(4, 100, noise(2500), 2, dsp = { Echo(2, 211, 0.3f) })), dsp = { Echo(2, 450, 0.5f) }, postGain = { 1f }),
+        ))
+    }
+
+    /** The result doesn't depend on how the audio is pulled: 1, 127, 1024 frames at a time, or a changing number. */
+    @Test fun theBlockSizeDoesntChangeTheResult() {
+        val whole = render(statefulPlan(), block = { 1024 })
+        for ((name, sizes) in listOf<Pair<String, (Int) -> Int>>("1" to { 1 }, "127" to { 127 }, "varying" to { k -> listOf(5, 1, 333, 64, 1000, 17)[k % 6] })) {
+            assertArrayEquals("blocks of $name", whole, render(statefulPlan(), block = sizes), 0f)
+        }
+    }
+
+    /** After a seek the audio is the same as that part of a render from the start – echoes, envelopes and all. */
+    @Test fun aSeekGivesWhatARenderFromTheStartGives() {
+        val whole = render(statefulPlan())
+        for (at in listOf(1L, 799L, 1234L, 2999L)) {
+            val tail = render(statefulPlan(), at = at, block = { 97 })
+            assertArrayEquals("seek to $at", whole.copyOfRange((at * 2).toInt(), whole.size), tail, 0f)
+        }
+    }
+
+    /** A track that holds no state (no effects, sources readable anywhere) jumps to the target: nothing before it is read. */
+    @Test fun aTrackWithoutStateJumpsStraightToTheSeek() {
+        val log = Log()
+        val data = FloatArray(1000) { it / 1000f }
+        val plan = MixPlan(mono, 2000, listOf(TrackPlan(1, listOf(voice(1, 0, data, log = log), voice(2, 1000, data, log = log)), null, { 1f })))
+        val whole = render(plan)
+        log.reads.clear()
+        val tail = render(plan, at = 1500)
+        assertArrayEquals(whole.copyOfRange(1500, 2000), tail, 0f)
+        assertTrue("read before the seek: ${log.reads}", log.reads.all { it >= 500 })
+    }
+
+    /** A chain's look-ahead is made up for: with pure delays on the clip and the track, the output is what it is without them. */
+    @Test fun latencyIsCompensated() {
+        fun plan(lag: Boolean) = MixPlan(mono, 500, listOf(TrackPlan(1, listOf(
+            voice(1, 20, FloatArray(300) { (it % 17) / 17f }, dsp = if (lag) ({ Lag(1, 11) }) else null),
+            voice(2, 250, FloatArray(200) { -(it % 5) / 5f }),
+        ), dsp = if (lag) ({ Lag(1, 37) }) else null, postGain = { 1f })))
+        assertArrayEquals(render(plan(false)), render(plan(true), block = { 13 }), 0f)
+    }
+
+    /**
+     * 3000 clips of 1001/30000 s each at 44.1 kHz: every clip's first sample lands on the frame its start time maps to –
+     * boundaries from absolute times, so no rounding adds up (one rounding per clip length would drift 3000 · ½ frame).
+     */
+    @Test fun aLongRowOfClipsDoesntDrift() {
+        val rate = 44100
+        val fmt = TrackFormat(rate, 1)
+        val len = TICKS_PER_SECOND / 30000 * 1001
+        val n = 3000
+        val starts = (0..n).map { SampleClock.frameAt(it * len, rate) }
+        val voices = (0 until n).map { k ->
+            val frames = (starts[k + 1] - starts[k]).toInt()
+            voice(k.toLong() + 1, starts[k], impulse(frames, 0))
+        }
+        val plan = MixPlan(fmt, starts[n], listOf(TrackPlan(1, voices, null, { 1f })))
+        val out = render(plan)
+        val hits = out.indices.filter { out[it] != 0f }
+        assertEquals(starts.dropLast(1).map { it.toInt() }, hits)
+        // (the last clip's start, worked out by hand: 2999 · 1001/30000 s · 44100 = 4412938.53 → 4412938)
+        assertEquals(4412938L, starts[n - 1])
+    }
+
+    /** Voices are opened as they start and closed as they end: a long project never holds all its sources open. */
+    @Test fun aLongProjectDoesntOpenEverySourceAtOnce() {
+        val log = Log()
+        val voices = (0 until 500).map { voice(it.toLong() + 1, it * 10L, const(10, 0.1f), log = log) }
+        val plan = MixPlan(mono, 5000, listOf(TrackPlan(1, voices, null, { 1f })))
+        var most = 0
+        MixSession.open(plan, maxBlockFrames = 256).use { s ->
+            val buf = FloatArray(256)
+            var f = 0L
+            while (f < 5000) {
+                val n = minOf(256L, 5000 - f).toInt()
+                s.render(f, n, buf); f += n
+                most = maxOf(most, log.opened - log.closed)
+            }
+        }
+        assertEquals(500, log.opened)
+        assertEquals("all closed", 500, log.closed)
+        assertTrue("open at once: $most", most <= 27) // one block of 256 frames spans at most 27 clips of 10
+    }
+
+    /** A failure (a source that can't open) or a cancellation frees every voice and chain, and the session can't go on. */
+    @Test fun aFailureOrCancellationFreesEverything() {
+        for (cancel in listOf(false, true)) {
+            val log = Log()
+            var checks = 0
+            val voices = (0 until 6).map { k ->
+                if (k == 3 && !cancel) PlannedVoice(9, 300, 400, { throw java.io.IOException("can't open") })
+                else voice(k.toLong() + 1, k * 100L, const(100, 0.1f), log = log, dsp = { Echo(1, 5, 0.5f, log) })
+            }
+            val plan = MixPlan(mono, 600, listOf(TrackPlan(1, voices, dsp = { Echo(1, 7, 0.5f, log) }, postGain = { 1f })))
+            val s = MixSession.open(plan, checkCancelled = { if (cancel && ++checks > 12) throw java.util.concurrent.CancellationException("stop") }, maxBlockFrames = 64)
+            val buf = FloatArray(64)
+            try {
+                var f = 0L
+                while (f < 600) { s.render(f, 64.coerceAtMost((600 - f).toInt()), buf); f += 64 }
+                fail("no failure")
+            } catch (e: Exception) {
+                assertTrue(e is java.io.IOException || e is java.util.concurrent.CancellationException)
+            }
+            try { s.render(0, 1, buf); fail("used after a failure") } catch (e: IllegalStateException) {}
+            s.close()
+            assertEquals("cancel=$cancel: everything opened was closed", log.opened, log.closed)
+        }
+    }
+
+    /** The timeline is exactly its length in frames: never a frame more (F93's guarantee for what follows). */
+    @Test fun theMixIsExactlyTheTimelinesLength() {
+        val plan = MixPlan(mono, 1000, listOf(TrackPlan(1, listOf(voice(1, 900, const(100, 1f))), null, { 1f })))
+        MixSession.open(plan, at = 990).use { s ->
+            val buf = FloatArray(64)
+            s.render(990, 10, buf)
+            try { s.render(1000, 1, buf); fail("rendered past the end") } catch (e: IllegalArgumentException) {}
+        }
+    }
+
+    // ---------------------------------------------------------------- live controls (F32)
+
+    /**
+     * A live change is taken between blocks – never in the middle of one – exactly once, only for its own clip and
+     * only from its own project; a render without a queue (an export's frozen order) never sees it.
+     */
+    @Test fun liveChangesApplyOnceBetweenBlocksToTheirClipOnly() {
+        fun plan() = MixPlan(mono, 400, listOf(
+            TrackPlan(1, listOf(voice(1, 0, const(400, 1f))), null, { 1f }),
+            TrackPlan(2, listOf(voice(2, 0, const(400, 0.001f))), null, { 1f }),
+        ))
+        val q = LiveQueue()
+        val out = render(plan(), block = { 100 }, queue = q, project = "P") { f ->
+            if (f == 100L) { q.post(LiveChange.Level("P", 1, 0.5f)); q.post(LiveChange.Level("Q", 2, 0f)) }
+            if (f == 300L) q.post(LiveChange.Level("P", 1, null))
+        }
+        near(1.001f, out[99], "before the change")
+        near(0.501f, out[100], "from the next block on")
+        near(0.501f, out[299], "until it ends")
+        near(1.001f, out[300], "the drag ended")
+        val frozen = render(plan(), block = { 100 }) { f -> if (f == 100L) q.post(LiveChange.Level("P", 1, 0.5f)) }
+        near(1.001f, frozen[150], "an export's order has no live values")
+    }
+
+    /** A live effect parameter reaches the chain of its own clip, on the render thread, between blocks. */
+    @Test fun aLiveEffectParameterReachesItsOwnClipsChainOnly() {
+        val echoes = HashMap<Long, Echo>()
+        val plan = MixPlan(mono, 200, listOf(TrackPlan(1, listOf(
+            voice(1, 0, impulse(200, 0), dsp = { Echo(1, 50, 0.5f).also { echoes[1] = it } }),
+            voice(2, 0, FloatArray(200), dsp = { Echo(1, 50, 0.5f).also { echoes[2] = it } }),
+        ), null, { 1f })))
+        val q = LiveQueue()
+        val out = render(plan, block = { 75 }, queue = q) { f -> if (f == 75L) q.post(LiveChange.Param("P", 1, 0, "feedback", 0.1f)) }
+        near(0.5f, out[50], "before")
+        near(0.05f, out[100], "after: 0.5 · 0.1")
+        assertEquals(0.5f, echoes[2]!!.fb)
+    }
+
+    // ---------------------------------------------------------------- the clock
+
+    @Test fun ticksMapToFramesExactly() {
+        assertEquals(48000L, SampleClock.frameAt(TICKS_PER_SECOND, 48000))
+        assertEquals(0L, SampleClock.frameAt(TICKS_PER_SECOND / 48000 - 1, 48000))
+        assertEquals(1L, SampleClock.frameAt(TICKS_PER_SECOND / 48000, 48000))
+        assertEquals(44100L * 3600 * 10, SampleClock.frameAt(TICKS_PER_SECOND * 3600 * 10, 44100))
+        // (a rate the tick rate isn't a multiple of: the exact division)
+        assertEquals(7L, SampleClock.frameAt(TICKS_PER_SECOND, 7))
+        assertEquals(6L, SampleClock.frameAt(TICKS_PER_SECOND - 1, 7))
+    }
+}

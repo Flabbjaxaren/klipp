@@ -1,0 +1,475 @@
+package se.gendut.klipp.engine.mix
+
+import se.gendut.klipp.engine.TICKS_PER_SECOND
+import java.math.BigInteger
+import java.util.concurrent.ConcurrentLinkedQueue
+
+/*
+ * F68: the timeline's audio as one graph – one voice per logical clip (its transition handles included) with a private
+ * clip effect chain, summed per track into ONE track effect chain that sees every timeline frame (a gap is silence fed
+ * through it, never a reset), then the track's gain and the master. The old path cut a track into Media3 items, each with
+ * fresh clip and track chains, so an echo or a compressor started over at every clip, fade edge and dissolve handle.
+ *
+ * Order (the app's, unchanged by F68 – see Klipp-builds/reviews/f68-design.md 2.1): source (stream, channels, speed,
+ * resampled to the timeline rate) → clip level × ramps × live level → clip effects → Σ per track → track effects →
+ * track volume/automation × master → mix (→ mono fold). Float throughout; nothing is clamped between the steps.
+ *
+ * Everything here is sequential and owned by one render thread. A seek is a new session that processes from the
+ * timeline's start (without playing it) up to its target: the effects can't copy their state, and an echo's or a
+ * modulation's memory isn't bounded by any pre-roll – only a track that holds no state jumps straight there.
+ */
+
+/** The common audio format of a timeline: interleaved float PCM. */
+internal data class TrackFormat(val sampleRate: Int, val channels: Int) {
+    init {
+        require(sampleRate > 0) { "sample rate" }
+        require(channels in 1..8) { "channels" }
+    }
+}
+
+/** One mapping from timeline ticks to sample frames for every boundary – lengths are never rounded one by one. */
+internal object SampleClock {
+    private val TPS = BigInteger.valueOf(TICKS_PER_SECOND)
+
+    /** The frame a timeline time [ticks] falls in: floor(ticks · rate / TPS), exact. */
+    fun frameAt(ticks: Long, rate: Int): Long {
+        require(ticks >= 0) { "negative time" }
+        require(rate > 0) { "rate" }
+        if (TICKS_PER_SECOND % rate == 0L) return ticks / (TICKS_PER_SECOND / rate)
+        return BigInteger.valueOf(ticks).multiply(BigInteger.valueOf(rate.toLong())).divide(TPS).toLong()
+    }
+}
+
+/**
+ * A synchronous effect chain: as many frames out as in, in the format it was made for, in place. [latency]: frames its
+ * output lags its input (look-ahead, STFT) – the sessions compensate it. [stateful]: its output depends on earlier input
+ * (delay lines, envelopes, filter memory, a modulation's phase); a stateless one can be started anywhere.
+ *
+ * Created, changed and closed on the render thread only.
+ */
+internal interface Dsp : AutoCloseable {
+    val latency: Int get() = 0
+    val stateful: Boolean get() = true
+    fun process(samples: FloatArray, frames: Int)
+    /** A live parameter change ([LiveChange.Param]); false if the chain has no such effect or parameter. */
+    fun setParam(effect: Int, param: String, value: Float): Boolean = false
+    override fun close() {}
+}
+
+/**
+ * A logical clip's own audio, at the timeline rate and format, from the clip's first audible frame (its handles
+ * included): frame 0 is the voice's [ClipVoiceFactory.startFrame]. Reads are sequential (each from where the last one
+ * ended) unless [randomAccess].
+ */
+internal interface PcmSource : AutoCloseable {
+    val randomAccess: Boolean get() = false
+    /** [frames] frames from voice frame [at] into [dest] (interleaved; exactly frames × channels samples). */
+    fun read(at: Long, frames: Int, dest: FloatArray)
+    override fun close() {}
+}
+
+/**
+ * What the render thread knows of the live controls, changed only between blocks ([LiveQueue]): a clip's dragged level,
+ * and the chains live parameter changes go to.
+ */
+internal class LiveState {
+    private val levels = HashMap<Long, Float>()
+    private val chains = HashMap<Long, MutableList<Dsp>>()
+
+    /** The live level factor of clip [clipId] (1 when nothing is dragged). */
+    fun level(clipId: Long): Float = levels[clipId] ?: 1f
+
+    internal fun register(key: Long, dsp: Dsp) { chains.getOrPut(key) { ArrayList(1) } += dsp }
+    internal fun unregister(key: Long, dsp: Dsp) { chains[key]?.let { it.remove(dsp); if (it.isEmpty()) chains.remove(key) } }
+
+    internal fun apply(change: LiveChange) {
+        when (change) {
+            is LiveChange.Level -> if (change.factor == null) levels.remove(change.clipId) else levels[change.clipId] = change.factor
+            is LiveChange.Param -> chains[change.key]?.forEach { it.setParam(change.effect, change.param, change.value) }
+        }
+    }
+}
+
+/** A live control's change (F32): for one clip (or a track's chain: its key), in one project. */
+internal sealed class LiveChange {
+    abstract val project: String
+    /** Clip [clipId]'s dragged level factor; null: the drag ended (the saved level is in the plan). */
+    data class Level(override val project: String, val clipId: Long, val factor: Float?) : LiveChange()
+    /** A parameter of effect [effect] in the chain registered under [key] (a clip id, or a track's key). */
+    data class Param(override val project: String, val key: Long, val effect: Int, val param: String, val value: Float) : LiveChange()
+}
+
+/**
+ * Live changes from the UI to a render session: posted from any thread, taken by the render thread between blocks –
+ * never applied in the middle of one, each exactly once, and only those of the session's own project.
+ */
+internal class LiveQueue {
+    private val q = ConcurrentLinkedQueue<LiveChange>()
+    fun post(change: LiveChange) { q += change }
+    internal fun drain(project: String, into: LiveState) {
+        while (true) {
+            val c = q.poll() ?: return
+            if (c.project == project) into.apply(c)
+        }
+    }
+}
+
+/**
+ * One logical clip as planned: where it sounds on the timeline ([startFrame] until [endFrame], exclusive, its
+ * transition handles included). [needsHistory]: its voice can't be started anywhere but at its start (a clip chain with
+ * state, or a source that is read in order).
+ */
+internal interface ClipVoiceFactory {
+    val clipId: Long
+    val startFrame: Long
+    val endFrame: Long
+    val needsHistory: Boolean
+    fun open(format: TrackFormat, live: LiveState, maxBlockFrames: Int): ClipVoice
+}
+
+/**
+ * A logical clip's voice: [source] × [gain] (the clip's level, ramps and fades at a timeline frame – the live level
+ * factor is applied here too) → its own [dsp]. One chain for the clip's whole audible range: a dissolve's handle is
+ * the same voice, never a chain of its own. Its effects' tails end with the voice, as before (and in the engine).
+ *
+ * The output of frame v is the chain's output once input v + latency went in: the first latency frames are fed at
+ * the start and their output dropped.
+ */
+internal class ClipVoice(
+    val clipId: Long,
+    val startFrame: Long,
+    val endFrame: Long,
+    private val format: TrackFormat,
+    private val source: PcmSource,
+    private val gain: (Long) -> Float,
+    private val dsp: Dsp?,
+    private val live: LiveState,
+    maxBlockFrames: Int,
+) : AutoCloseable {
+    private val length = endFrame - startFrame
+    private val latency = dsp?.latency ?: 0
+    private val buf = FloatArray(Math.multiplyExact(maxOf(maxBlockFrames, 1), format.channels))
+    /** The next output frame (voice-relative); null until the first render. */
+    private var nextOut: Long? = null
+    private var closed = false
+
+    init {
+        require(length > 0) { "empty voice" }
+        require(latency >= 0)
+        dsp?.let { live.register(clipId, it) }
+    }
+
+    /** [frames] frames of the voice from timeline frame [timelineFrame] (within the voice) into [dest]. */
+    fun render(timelineFrame: Long, frames: Int, dest: FloatArray) {
+        check(!closed) { "voice closed" }
+        val v = timelineFrame - startFrame
+        require(v >= 0 && v + frames <= length) { "outside the voice" }
+        val expected = nextOut
+        if (expected == null) {
+            require(v == 0L || (dsp == null && source.randomAccess)) { "a voice with history starts at its start" }
+            if (latency > 0) feed(v, latency, null)
+        } else require(v == expected) { "voices are rendered in order" }
+        feed(v + latency, frames, dest)
+        nextOut = v + frames
+    }
+
+    /** Input frames [from, from + frames) (voice-relative) through the chain; their output into [dest] (null: dropped). */
+    private fun feed(from: Long, frames: Int, dest: FloatArray?) {
+        var done = 0
+        while (done < frames) {
+            val n = minOf(frames - done, buf.size / format.channels)
+            val at = from + done
+            val audible = (length - at).coerceIn(0L, n.toLong()).toInt()
+            val ch = format.channels
+            if (audible > 0) source.read(at, audible, buf)
+            java.util.Arrays.fill(buf, audible * ch, n * ch, 0f)
+            val lv = live.level(clipId)
+            for (f in 0 until audible) {
+                val g = gain(startFrame + at + f) * lv
+                for (c in 0 until ch) buf[f * ch + c] *= g
+            }
+            dsp?.process(buf, n)
+            if (dest != null) System.arraycopy(buf, 0, dest, done * ch, n * ch)
+            done += n
+        }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        var failure: Throwable? = null
+        dsp?.let { d -> live.unregister(clipId, d); runCatching { d.close() }.onFailure { failure = it } }
+        runCatching { source.close() }.onFailure { e -> failure?.addSuppressed(e) ?: run { failure = e } }
+        failure?.let { throw it }
+    }
+}
+
+/** A track as planned: its logical clips, its effect chain (made per session; null: none) and its gain after it. */
+internal class TrackPlan(
+    val key: Long,
+    val voices: List<ClipVoiceFactory>,
+    val dsp: (() -> Dsp)?,
+    /** Track volume / automation × master at a timeline frame (applied after the track's effects). */
+    val postGain: (Long) -> Float,
+    /** Whether the chain made by [dsp] holds state (false only for a chain known to be stateless, latency 0). */
+    val dspStateful: Boolean = true,
+) {
+    init {
+        require(voices.map { it.clipId }.distinct().size == voices.size) { "one voice per logical clip, not per piece" }
+        require(voices.all { it.startFrame >= 0 && it.endFrame > it.startFrame }) { "voice range" }
+    }
+
+    /** Whether the track must be processed from the timeline's start to be right at a later frame. */
+    val needsHistory: Boolean get() = (dsp != null && dspStateful) || voices.any { it.needsHistory }
+}
+
+/**
+ * One track's audio, rendered in order: every frame goes through the SAME track chain – a gap is silence fed through
+ * it, so an echo rings on through gaps and the clips after. Voices are opened when they start and closed when they
+ * end (a long project never holds all its decoders). After a failure the session can't be used again.
+ */
+internal class TrackSession(
+    private val format: TrackFormat,
+    private val plan: TrackPlan,
+    private val live: LiveState,
+    private val checkCancelled: () -> Unit,
+    private val maxBlockFrames: Int,
+    /** The first frame rendered: 0, or later only for a track with no history ([TrackPlan.needsHistory] false). */
+    start: Long = 0,
+) : AutoCloseable {
+    private val pending = plan.voices.sortedBy { it.startFrame }
+    private val active = LinkedHashMap<Long, ClipVoice>()
+    private val dsp: Dsp? = plan.dsp?.invoke()
+    private val latency = dsp?.latency ?: 0
+    private val mix = FloatArray(Math.multiplyExact(maxBlockFrames, format.channels))
+    private val scratch = FloatArray(mix.size)
+    private var nextFactory = 0
+    private var position = start
+    private var primed = false
+    private var closed = false
+    private var failed = false
+
+    /** (tests: how many voices were open at once, at most) */
+    var mostOpen = 0
+        private set
+
+    init {
+        require(maxBlockFrames > 0)
+        require(start == 0L || !plan.needsHistory) { "a track with history starts at the timeline's start" }
+        dsp?.let { live.register(plan.key, it) }
+    }
+
+    /** Exactly [frames] frames from timeline frame [timelineFrame], the next in order, into [dest]. */
+    fun render(timelineFrame: Long, frames: Int, dest: FloatArray) {
+        check(!closed && !failed) { "track session closed or failed" }
+        require(timelineFrame == position) { "not in order: a seek is a new session" }
+        require(frames in 1..maxBlockFrames)
+        require(dest.size >= frames * format.channels)
+        try {
+            if (!primed) {
+                primed = true
+                // (the chain's look-ahead: its first output frames are for input before the start)
+                var done = 0
+                while (done < latency) {
+                    val n = minOf(latency - done, maxBlockFrames)
+                    input(position + done, n)
+                    dsp!!.process(mix, n)
+                    done += n
+                }
+            }
+            input(position + latency, frames)
+            dsp?.process(mix, frames)
+            val ch = format.channels
+            for (f in 0 until frames) {
+                val g = plan.postGain(position + f)
+                check(g.isFinite()) { "track gain" }
+                for (c in 0 until ch) dest[f * ch + c] = mix[f * ch + c] * g
+            }
+            position += frames
+        } catch (e: Throwable) {
+            failed = true
+            throw e
+        }
+    }
+
+    /** The voices' sum for input frames [from, from + frames) into [mix]. */
+    private fun input(from: Long, frames: Int) {
+        checkCancelled()
+        val until = from + frames
+        val ch = format.channels
+        java.util.Arrays.fill(mix, 0, frames * ch, 0f)
+        while (nextFactory < pending.size && pending[nextFactory].startFrame < until) {
+            val factory = pending[nextFactory++]
+            if (factory.endFrame <= from) continue // (wholly before a jumped-to start)
+            val voice = factory.open(format, live, maxBlockFrames)
+            try {
+                check(voice.clipId == factory.clipId && voice.startFrame == factory.startFrame && voice.endFrame == factory.endFrame) { "voice doesn't match its plan" }
+            } catch (e: Throwable) {
+                runCatching { voice.close() }.onFailure { e.addSuppressed(it) }
+                throw e
+            }
+            active[voice.clipId] = voice
+            mostOpen = maxOf(mostOpen, active.size)
+        }
+        for (voice in active.values) {
+            checkCancelled()
+            val a = maxOf(from, voice.startFrame)
+            val b = minOf(until, voice.endFrame)
+            if (b <= a) continue
+            val n = (b - a).toInt()
+            voice.render(a, n, scratch)
+            val off = ((a - from) * ch).toInt()
+            for (i in 0 until n * ch) mix[off + i] += scratch[i]
+        }
+        val it = active.values.iterator()
+        while (it.hasNext()) {
+            val v = it.next()
+            if (v.endFrame <= until) { it.remove(); v.close() }
+        }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        var failure: Throwable? = null
+        fun one(r: AutoCloseable) { try { r.close() } catch (e: Throwable) { failure?.addSuppressed(e) ?: run { failure = e } } }
+        active.values.forEach(::one)
+        active.clear()
+        dsp?.let { live.unregister(plan.key, it); one(it) }
+        failure?.let { throw it }
+    }
+}
+
+/** An immutable render order: the format, the timeline's exact length in frames, its tracks, and a mono project's fold. */
+internal class MixPlan(
+    val format: TrackFormat,
+    val totalFrames: Long,
+    val tracks: List<TrackPlan>,
+    val monoFold: Boolean = false,
+) {
+    init {
+        require(totalFrames >= 0)
+        require(tracks.map { it.key }.distinct().size == tracks.size) { "one plan per track" }
+    }
+}
+
+/**
+ * The whole mix of a [MixPlan], from frame [at] on, in order, exactly [MixPlan.totalFrames] frames in all. Opening at a
+ * later frame processes each track with history from the start up to it without output, so what follows is the same
+ * as a render from the start; a track with no history jumps there. [queue]: the live controls (none for an export,
+ * which renders its frozen order).
+ */
+internal class MixSession private constructor(
+    private val plan: MixPlan,
+    private val project: String,
+    private val queue: LiveQueue?,
+    private val checkCancelled: () -> Unit,
+    private val maxBlockFrames: Int,
+    private val live: LiveState,
+    private val tracks: List<TrackSession>,
+    private var position: Long,
+) : AutoCloseable {
+    private val tmp = FloatArray(Math.multiplyExact(maxBlockFrames, plan.format.channels))
+    private var closed = false
+    private var failed = false
+
+    val frame: Long get() = position
+
+    companion object {
+        fun open(
+            plan: MixPlan, at: Long = 0, project: String = "", queue: LiveQueue? = null,
+            checkCancelled: () -> Unit = {}, maxBlockFrames: Int = 1024,
+        ): MixSession {
+            require(at in 0..plan.totalFrames) { "outside the timeline" }
+            val live = LiveState()
+            queue?.drain(project, live)
+            val opened = ArrayList<TrackSession>()
+            try {
+                val discard = FloatArray(Math.multiplyExact(maxBlockFrames, plan.format.channels))
+                for (t in plan.tracks) {
+                    val start = if (t.needsHistory) 0L else at
+                    val s = TrackSession(plan.format, t, live, checkCancelled, maxBlockFrames, start)
+                    opened += s
+                    var f = start
+                    while (f < at) {
+                        val n = minOf(maxBlockFrames.toLong(), at - f).toInt()
+                        s.render(f, n, discard)
+                        f += n
+                    }
+                }
+            } catch (e: Throwable) {
+                for (s in opened) runCatching { s.close() }.onFailure { e.addSuppressed(it) }
+                throw e
+            }
+            return MixSession(plan, project, queue, checkCancelled, maxBlockFrames, live, opened, at)
+        }
+    }
+
+    /** The next [frames] frames (from [timelineFrame], which must be [frame]) into [dest]. */
+    fun render(timelineFrame: Long, frames: Int, dest: FloatArray) {
+        check(!closed && !failed) { "mix session closed or failed" }
+        require(timelineFrame == position) { "not in order: a seek is a new session" }
+        require(frames in 1..maxBlockFrames)
+        require(position + frames <= plan.totalFrames) { "past the timeline's end" }
+        val ch = plan.format.channels
+        try {
+            checkCancelled()
+            // (live changes only between blocks: never half a block with the old value)
+            queue?.drain(project, live)
+            java.util.Arrays.fill(dest, 0, frames * ch, 0f)
+            for (t in tracks) {
+                t.render(position, frames, tmp)
+                for (i in 0 until frames * ch) dest[i] += tmp[i]
+            }
+            if (plan.monoFold && ch == 2) for (f in 0 until frames) {
+                val m = 0.5f * (dest[2 * f] + dest[2 * f + 1])
+                dest[2 * f] = m; dest[2 * f + 1] = m
+            }
+            position += frames
+        } catch (e: Throwable) {
+            failed = true
+            throw e
+        }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        var failure: Throwable? = null
+        for (t in tracks) try { t.close() } catch (e: Throwable) { failure?.addSuppressed(e) ?: run { failure = e } }
+        failure?.let { throw it }
+    }
+}
+
+/** The new audio path (F68) – off: the integration into export and preview isn't done (see the design). */
+internal object ContinuousAudio {
+    const val ENABLED = false
+}
+
+/** A [ClipVoiceFactory] from its parts: a source opened per voice, the clip's gain, and its chain (null: none). */
+internal class PlannedVoice(
+    override val clipId: Long,
+    override val startFrame: Long,
+    override val endFrame: Long,
+    private val source: () -> PcmSource,
+    private val gain: (Long) -> Float = { 1f },
+    private val dsp: (() -> Dsp)? = null,
+    /** The source can be read from anywhere (decoded already, or seekable to the sample). */
+    private val sourceRandomAccess: Boolean = false,
+    /** Whether the chain made by [dsp] holds state. */
+    private val dspStateful: Boolean = true,
+) : ClipVoiceFactory {
+    override val needsHistory: Boolean get() = (dsp != null && dspStateful) || !sourceRandomAccess
+
+    override fun open(format: TrackFormat, live: LiveState, maxBlockFrames: Int): ClipVoice {
+        val s = source()
+        val d = try { dsp?.invoke() } catch (e: Throwable) { runCatching { s.close() }.onFailure { e.addSuppressed(it) }; throw e }
+        return try {
+            ClipVoice(clipId, startFrame, endFrame, format, s, gain, d, live, maxBlockFrames)
+        } catch (e: Throwable) {
+            runCatching { d?.close() }.onFailure { e.addSuppressed(it) }
+            runCatching { s.close() }.onFailure { e.addSuppressed(it) }
+            throw e
+        }
+    }
+}
