@@ -285,14 +285,24 @@ class ContinuousPreview internal constructor(
     }
 
     /** The mix cache's handle for [plan] of snapshot [s] (7b): its key – the order's audio, the files' identities, the app. */
-    private fun cacheFor(plan: ContinuousOrder.Ready, key: String, s: Snapshot, uriOf: (Long) -> Uri?, master: Float): MixCache.Handle? {
+    private fun cacheFor(plan: ContinuousOrder.Ready, key: String, s: Snapshot, uriOf: (Long) -> Uri?, master: Float, picks: List<String>): MixCache.Handle? {
         val dir = cacheDir ?: return null
         val p = plan.plan
         if (p.tracks.isEmpty() || p.totalFrames == 0L) return null
         val items = s.sequence?.audio.orEmpty().flatMap { t -> t.clips.map { it.item } }.distinct().sorted()
-        val parts = listOf(key, "master=$master", "fmt=${p.format.sampleRate}/${p.format.channels}/${p.totalFrames}/${p.monoFold}",
-            "app=${se.gendut.klipp.BuildConfig.VERSION_CODE}") + items.map { "item $it=" + identity(uriOf(it)) }
-        return MixCache.handle(dir, MixCache.keyOf(parts), p.format, p.totalFrames)
+        return MixCache.handle(dir, MixCache.keyOf(cacheKeyParts(key, master, p, items.map { "item $it=" + identity(uriOf(it)) } + picks)), p.format, p.totalFrames)
+    }
+
+    /**
+     * Everything the cache's file depends on: the order's audio key, the master, the format, this install of the app (its
+     * version and when it was installed – a build with other DSP, even of the same version, is another), the files'
+     * identities and what the planner resolved each clip to play from (a rendered effect's file, a stand-in, a reversal –
+     * ready or not: no process's revision counter is trusted after a restart).
+     */
+    internal fun cacheKeyParts(key: String, master: Float, p: MixPlan, inputs: List<String>): List<String> {
+        val installed = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime }.getOrDefault(0L)
+        return listOf(key, "master=$master", "fmt=${p.format.sampleRate}/${p.format.channels}/${p.totalFrames}/${p.monoFold}",
+            "app=${se.gendut.klipp.BuildConfig.VERSION_CODE}/${se.gendut.klipp.BuildConfig.VERSION_NAME}/$installed") + inputs
     }
 
     /** A file's identity for the cache's key: its size and when it was changed (a file replaced under the same name). */
@@ -328,6 +338,8 @@ class ContinuousPreview internal constructor(
     internal val cacheNow: MixCache.Handle? get() = synchronized(lock) { ready?.currentCache() }
 
     private fun prepare(n: Long, key: String, struct: String, s: Snapshot, uriOf: (Long) -> Uri?, token: String, master: Float, bus: LiveBus) {
+        // (what the planner resolved each clip to play from, with its file's identity: the cache's key has it)
+        val picks = java.util.Collections.synchronizedList(ArrayList<String>())
         val result = runCatching {
             planner?.let { return@runCatching it(s, uriOf, master, context) }
             val sp = FrameSnap.snapshot(s.playable(), uriOf)
@@ -337,7 +349,7 @@ class ContinuousPreview internal constructor(
                 sp, rate, master,
                 md = { MediaProbe.length(uriOf(it), durs[it]) },
                 // (the preview's resolver, as the old preview's: a file still being checked plays as it is)
-                resolve = { CompositionBuilder.playedPick(it, uriOf, strict = false) },
+                resolve = { p -> CompositionBuilder.playedPick(p, uriOf, strict = false).also { r -> picks += "pick $p=${r?.uri}#${r?.picks}=" + identity(r?.uri) } },
                 source = { pick, start, speed, frames, fmt ->
                     val guard = DecodeGuard()
                     ClipAudioSource(MediaPcmDecoder(context, pick.uri, guard), start, speed, pick.picks, fmt, frames, guard)
@@ -346,7 +358,7 @@ class ContinuousPreview internal constructor(
                 version = 0,
             )
         }
-        val handle = (result.getOrNull() as? ContinuousOrder.Ready)?.let { r -> runCatching { cacheFor(r, key, s, uriOf, master) }.getOrNull() }
+        val handle = (result.getOrNull() as? ContinuousOrder.Ready)?.let { r -> runCatching { cacheFor(r, key, s, uriOf, master, picks.sorted()) }.getOrNull() }
         synchronized(lock) {
             if (n != asked || token != this.token) return
             // what the core can't play is a decision made before (Unsupported; a reversed clip whose file is still being
@@ -396,7 +408,10 @@ class ContinuousPreview internal constructor(
                         // the generation checked where the state is set (the order's lock taken inside the preview's, as a
                         // plan's publishing takes them): a failure of a feeder replaced meanwhile says nothing
                         made.onFailure = { g, e -> synchronized(lock) {
-                            if (ready === made && made.currentFeederGen() == g) state = if (e == null) readyState else "failed: ${e.javaClass.simpleName}: ${e.message}"
+                            // (and "fresh" never clears a failure of that very feeder, said before it: the feeder sets its
+                            // failure before it says it)
+                            if (ready === made && made.currentFeederGen() == g && (e != null || made.feederNow?.failed == null))
+                                state = if (e == null) readyState else "failed: ${e.javaClass.simpleName}: ${e.message}"
                         } }
                     }
                     ended.keys.forEach { posted.remove(it) }

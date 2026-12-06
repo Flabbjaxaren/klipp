@@ -93,6 +93,11 @@ internal class MixFeeder(
     private var handoverAt = -1L
     private var handed: MixSession? = null
     private var behindFailure: Throwable? = null
+    /** The cache stopped standing for what is heard (a live change, an override, a new plan or cache, a read failing). */
+    private var cacheStopped = false
+
+    /** (tests) called between a cache block's read and its publishing (a seam to order the handover by). */
+    @Volatile internal var beforeCachePublish: ((Long, Int) -> Unit)? = null
     /** (tests) sessions refused as opened from a plan replaced meanwhile, and opened again from the current one. */
     @Volatile var staleReopened = 0; private set
     @Volatile var droppedBlocks = 0; private set
@@ -242,7 +247,7 @@ internal class MixFeeder(
                         val h = cache()
                         if (h != null && step.t < h.frontier && live?.overriding != true) {
                             openChanges = live?.changes ?: 0L
-                            synchronized(lock) { cacheGen = step.g; cacheHandle = h; handoverAt = -1; handed = null; behindFailure = null }
+                            synchronized(lock) { cacheGen = step.g; cacheHandle = h; handoverAt = -1; handed = null; behindFailure = null; cacheStopped = false }
                             cacheSeeks++
                             if (se.gendut.klipp.BuildConfig.TEST_HOOKS) android.util.Log.i("KlippMix", "feeder plays gen ${step.g} from the cache (filled to ${h.frontier})")
                             behind(step.g, step.t, h)
@@ -266,9 +271,24 @@ internal class MixFeeder(
                             val taken = synchronized(lock) { behindFailure?.let { throw it }; handed?.also { handed = null; cacheGen = -1 } }
                             if (taken != null) { session = taken; continue }
                             val h = synchronized(lock) { cacheHandle }!!
-                            val from = synchronized(lock) { if (handoverAt >= 0 || gen != step.g) -1L else bufEnd }
-                            val n = if (from < 0) 0 else h.read(from, minOf(block.toLong(), plan.totalFrames - from).toInt(), buf)
-                            if (n > 0) publish(step.g, from, n, buf, live?.changes ?: 0L)
+                            // (the cache stands for what is heard only while nothing changed since this play began: a live
+                            // change or override, a new plan and cache – then the session behind, which has the change, takes
+                            // over where the ring ends; until then nothing more, as in a warm-up)
+                            val cur = cache()
+                            val stale = (live?.changes ?: 0L) != openChanges || live?.overriding == true || cur !== h
+                            val from = synchronized(lock) {
+                                if (stale) cacheStopped = true
+                                if (handoverAt >= 0 || gen != step.g || cacheStopped) -1L else bufEnd
+                            }
+                            val n = if (from < 0) 0 else try { h.read(from, minOf(block.toLong(), plan.totalFrames - from).toInt(), buf) } catch (e: java.io.IOException) {
+                                // (the file gone or unreadable – cleared by the system, say: the session behind takes over)
+                                synchronized(lock) { cacheStopped = true }; 0
+                            }
+                            if (n > 0) {
+                                beforeCachePublish?.invoke(from, n)
+                                // (never past a handover the session behind has frozen: published under the same lock it froze it)
+                                synchronized(lock) { if (handoverAt < 0 && !cacheStopped) publish(step.g, from, n, buf, live?.changes ?: 0L) }
+                            }
                             // (the session about to take over, or the cache not filled further yet: a moment)
                             else synchronized(lock) { if (gen == step.g && handed == null && behindFailure == null && !closed) lock.wait(5) }
                             continue
@@ -307,7 +327,8 @@ internal class MixFeeder(
     private fun behind(g: Long, t: Long, h: MixCache.Handle) {
         Thread({
             var s: MixSession? = null
-            val cancel = { if (synchronized(lock) { closed || gen != g }) throw CancellationException("replaced by a newer seek") }
+            // (a newer seek, the feeder closed – or failed: then nobody would take or close what it hands over)
+            val cancel = { if (synchronized(lock) { closed || failure != null || gen != g }) throw CancellationException("replaced by a newer seek") }
             try {
                 val ss = openCurrent(t, cancel)
                 s = ss

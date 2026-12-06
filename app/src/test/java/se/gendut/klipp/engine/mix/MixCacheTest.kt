@@ -35,14 +35,15 @@ class MixCacheTest {
             for (k in 0 until frames) { val x = ((at + k) * 2654435761L + seed * 40503L).toInt(); val v = ((x ushr 8) and 0xffff) / 65536f - 0.5f; dest[k * 2] = v; dest[k * 2 + 1] = -v }
         }
     }
-    private class Echo(val d: Int, var fb: Float) : Dsp {
+    private class Echo(val d: Int, var fb: Float, val closes: java.util.concurrent.atomic.AtomicInteger? = null) : Dsp {
+        override fun close() { closes?.incrementAndGet() }
         private val line = FloatArray(d * 2); private var i = 0
         override fun process(samples: FloatArray, frames: Int) { for (k in 0 until frames * 2) { val y = samples[k] + fb * line[i]; line[i] = y; samples[k] = y; i = (i + 1) % line.size } }
         override fun setParam(effect: Int, param: String, value: Float): Float? { if (param != "fb") return null; val w = fb; fb = value; return w }
     }
 
-    private fun plan(frames: Long = 20_000, slowNs: Long = 0, version: Long = 0, gate: java.util.concurrent.CountDownLatch? = null) = MixPlan(fmt, frames, (0 until 2).map { t ->
-        TrackPlan(t + 1L, listOf(PlannedVoice(t + 11L, 0, frames, { Noise(t, slowNs, gate) }, { 0.7f }, { Echo(113 + t, 0.4f) })), { Echo(301, 0.5f) }, { 1f })
+    private fun plan(frames: Long = 20_000, slowNs: Long = 0, version: Long = 0, gate: java.util.concurrent.CountDownLatch? = null, closes: java.util.concurrent.atomic.AtomicInteger? = null) = MixPlan(fmt, frames, (0 until 2).map { t ->
+        TrackPlan(t + 1L, listOf(PlannedVoice(t + 11L, 0, frames, { Noise(t, slowNs, gate) }, { 0.7f }, { Echo(113 + t, 0.4f, closes) })), { Echo(301, 0.5f, closes) }, { 1f })
     }, version = version)
 
     /** Waits (not reading: as playback at its pace leaves the session time) until the session behind took over. */
@@ -185,7 +186,18 @@ class MixCacheTest {
         }
     }
 
-    @Test fun aNewerSeekStopsTheSessionBehindAndALiveChangeIsHeardOnceTheSessionPlays() {
+    /** Frames readable from [from] within [ms] (polling), at most [cap]. */
+    private fun readable(f: MixFeeder, from: Long, cap: Int, ms: Long = 300): Int {
+        val b = FloatArray(512); var got = 0; val end = System.currentTimeMillis() + ms
+        while (got < cap && System.currentTimeMillis() < end) { val n = f.read(from + got, minOf(256, cap - got), b); if (n > 0) got += n else Thread.sleep(2) }
+        return got
+    }
+
+    /**
+     * A newer seek stops the session behind; a live change while the cache plays stops the cache – the ring plays out what
+     * it holds, then nothing until the session behind (which has the change) takes over: the change is heard from there.
+     */
+    @Test fun aNewerSeekStopsTheSessionBehindAndALiveChangeStopsTheCache() {
         val p = plan(); val ref = reference(p)
         val h = filled(p, "f5")
         val bus = LiveBus("d")
@@ -196,16 +208,88 @@ class MixCacheTest {
             val got = play(f, 5_000, 600)
             assertArrayEquals(ref.copyOfRange(10_000, 11_200), got, 0f)
             assertEquals(2, f.cacheSeeks)
-            assertEquals("the first session behind never warmed (held), the newer seek's neither", -1L, f.handedOverAt)
-            // a drag while the cache plays: the session behind takes it; heard once it took over
+            assertEquals(-1L, f.handedOverAt)
             bus.post(LiveChange.Param("d", 1, 0, "fb", 0.0f, track = true))
+            val more = readable(f, 5_600, 2000)
+            assertTrue("after the change only what the ring held: $more", more <= 300 + 100)
             gate.countDown()
             untilTakenOver(f)
-            play(f, 5_600, 2000)
-            val later = play(f, 7_600, 500)
-            val old = ref.copyOfRange(15_200, 16_200)
-            assertTrue("the change is heard after the handover", later.indices.any { later[it] != old[it] })
+            val later = play(f, 5_600L + more, 1000)
+            val old = ref.copyOfRange(((5_600 + more) * 2).toInt(), ((5_600 + more) * 2 + 2000).toInt())
+            assertTrue("the change heard from the session", later.indices.any { later[it] != old[it] })
         }
+    }
+
+    /** The order's plan and cache replaced while the cache plays (a saved value, an undo): the old cache stops. */
+    @Test fun aNewCacheWhileTheOldPlaysStopsTheOld() {
+        val p = plan(); val ref = reference(p)
+        val h = filled(p, "f6"); val h2 = filled(p, "f6b")
+        var cur = h
+        val gate = java.util.concurrent.CountDownLatch(1)
+        MixFeeder(plan(gate = gate), aheadFrames = 300, block = 100, settleMs = 0, cache = { cur }).use { f ->
+            f.seek(5_000)
+            play(f, 5_000, 400)
+            cur = h2
+            val more = readable(f, 5_400, 2000)
+            assertTrue("only what the ring held: $more", more <= 400)
+            gate.countDown()
+            untilTakenOver(f)
+            assertArrayEquals(ref.copyOfRange(((5_400 + more) * 2).toInt(), ((5_400 + more) * 2 + 1000).toInt()), play(f, 5_400L + more, 500), 0f)
+        }
+    }
+
+    /**
+     * The handover's race: a cache block read before the session behind froze its handover and published after must not
+     * go in – the session takes over exactly where it froze it (with a block cut short at the end of what is filled).
+     */
+    @Test fun aCacheBlockAfterTheHandoverIsFrozenDoesntGoIn() {
+        val p = plan(); val ref = reference(p)
+        val part = MixCache.handle(dir, "f7", fmt, p.totalFrames).also { h -> MixCache.fill(h, p, { h.frontier >= 16_050 }, block = 50) }
+        assertEquals(16_050, part.frontier)
+        MixFeeder(plan(), aheadFrames = 300, block = 100, settleMs = 0, cache = { part }).use { f ->
+            f.beforeCachePublish = { from, n -> if (n < 100) { val end = System.currentTimeMillis() + 5000; while (f.handedOverAt < 0 && System.currentTimeMillis() < end) Thread.sleep(1) } }
+            f.seek(15_500)
+            val got = play(f, 15_500, 2500)
+            assertArrayEquals(ref.copyOfRange(31_000, 36_000), got, 0f)
+        }
+    }
+
+    /** The feeder failing while the cache plays: the session behind stops and closes – nothing handed over to nobody. */
+    @Test fun theFeederFailingWhileTheCachePlaysLeavesNothingOpen() {
+        val p = plan()
+        val h = filled(p, "f8")
+        val closes = java.util.concurrent.atomic.AtomicInteger()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        var calls = 0
+        MixFeeder(plan(gate = gate, closes = closes), aheadFrames = 300, block = 100, settleMs = 0, cache = { if (++calls > 6) error("the order's cache broke") else h }).use { f ->
+            f.seek(5_000)
+            val end = System.currentTimeMillis() + 5000
+            var at = 5_000L
+            while (f.failed == null && System.currentTimeMillis() < end) { at += readable(f, at, 100, 20) }
+            assertTrue("failed", f.failed != null)
+            gate.countDown()
+            val until = System.currentTimeMillis() + 5000
+            while (closes.get() < 3 && System.currentTimeMillis() < until) Thread.sleep(5)
+            Thread.sleep(200)
+            assertEquals("the session behind closed its 3 chains", 3, closes.get())
+            assertEquals("never handed over", -1L, f.handedOverAt)
+        }
+    }
+
+    /** A cache file removed by the system: the feeder doesn't fail – the session behind takes over; the file is filled anew right. */
+    @Test fun aCacheFileRemovedIsntAFailure() {
+        val p = plan(); val ref = reference(p)
+        val h = filled(p, "f9")
+        h.file.delete()
+        MixFeeder(plan(), aheadFrames = 300, block = 100, settleMs = 0, cache = { h }).use { f ->
+            f.seek(5_000)
+            assertArrayEquals(ref.copyOfRange(10_000, 12_000), play(f, 5_000, 1000), 0f)
+            assertEquals(null, f.failed)
+        }
+        val again = MixCache.handle(dir, "f9", fmt, p.totalFrames)
+        assertEquals("what this process knew checked against the file", 0L, again.frontier)
+        MixCache.fill(again, p, { false })
+        assertArrayEquals(ref, fileData(again, p.totalFrames.toInt()), 0f)
     }
 
     // ---- through the preview: filled in the background, a key per value, an undo finds its file again

@@ -166,6 +166,38 @@ class ContinuousPreviewTest {
         } finally { MixPreview.deliver = { it() }; p.release() }
     }
 
+    /** C1: a feeder's "fresh" said after its own failure (delivery reordered) doesn't clear the failure. */
+    @Test fun aFeedersFreshSaidAfterItsOwnFailureDoesntClearIt() {
+        val fails = java.util.concurrent.atomic.AtomicInteger(1)
+        val plan = MixPlan(TrackFormat(1000, 2), 3000, listOf(TrackPlan(5, listOf(PlannedVoice(11, 0, 3000, { failingOnce(fails) })), null, { 1f })))
+        val p = preview { _, _, _, _ -> ContinuousOrder.Ready(plan) }
+        val held = java.util.Collections.synchronizedList(ArrayList<() -> Unit>())
+        try {
+            val e = MixPreview.entryOf(settled(p)!!.uri!!)!!
+            MixPreview.deliver = { held += it }
+            val f = e.attach(Any())
+            failFeeder(f)
+            val end = System.currentTimeMillis() + 2000
+            while (held.size < 2 && System.currentTimeMillis() < end) Thread.sleep(2)
+            held[1]()                        // its failure first
+            assertTrue(p.state, p.state.startsWith("failed"))
+            held[0]()                        // then its "fresh", late
+            assertTrue("still failed: ${p.state}", p.state.startsWith("failed"))
+        } finally { MixPreview.deliver = { it() }; p.release() }
+    }
+
+    /** The cache's key: this install of the app (another build of the same version is another) and what the planner resolved. */
+    @Test fun theCachesKeyHasTheInstallAndTheResolvedInputs() {
+        val p = preview { _, _, _, _ -> ContinuousOrder.Unsupported("-") }
+        try {
+            val plan = MixPlan(TrackFormat(1000, 2), 3000, emptyList())
+            val a = p.cacheKeyParts("k", 1f, plan, listOf("pick 11=file:///r/11.wav#[]=x:1:2"))
+            assertTrue(a.any { it.startsWith("app=") && it.count { c -> c == '/' } == 2 })
+            assertTrue(a.contains("pick 11=file:///r/11.wav#[]=x:1:2"))
+            assertTrue("another resolution is another key", MixCache.keyOf(a) != MixCache.keyOf(p.cacheKeyParts("k", 1f, plan, listOf("pick 11=file:///r/11b.wav#[]=x:1:2"))))
+        } finally { p.release() }
+    }
+
     /**
      * Play just before a clip's edge starts up to 0.6 s early (the composition player won't start a few frames before
      * a piece ends) – in the old path at a sound clip's edge too. With the continuous mix the sound has no such edge: a

@@ -43,7 +43,12 @@ internal object MixCache {
 
     /** A file of [key] for [plan]'s format and length: what is filled of it, or null when there is none. */
     class Handle(val key: String, val file: File, val format: TrackFormat, val totalFrames: Long) {
-        internal val filled: AtomicLong = frontiers.getOrPut(key) { AtomicLong(readFilled(file, format, totalFrames)) }
+        internal val filled: AtomicLong = frontiers.getOrPut(key) { AtomicLong(readFilled(file, format, totalFrames)) }.also { f ->
+            // (what this process knows is checked against the file: one deleted or cut short – the system clears caches –
+            // holds only what its length holds)
+            val holds = if (!file.isFile) 0L else minOf(f.get(), maxOf(0L, (file.length() - HEADER) / (format.channels * 4L)))
+            if (holds < f.get()) f.set(holds)
+        }
         /** Frames filled from the start (all of them: complete). */
         val frontier: Long get() = filled.get()
         val complete: Boolean get() = frontier >= totalFrames
@@ -51,9 +56,15 @@ internal object MixCache {
         private var bb: ByteBuffer? = null
 
         /** Up to [frames] frames from [frame] into [dest] – only what is filled; the frames read (0: none there yet). */
+        /** As [read]; a file gone or cut short throws [java.io.IOException] (the frontier then held back to what it holds). */
         @Synchronized fun read(frame: Long, frames: Int, dest: FloatArray): Int {
             val n = minOf(frames.toLong(), frontier - frame).toInt()
             if (n <= 0) return 0
+            if (!file.isFile || file.length() < HEADER + (frame + n) * format.channels * 4L) {
+                runCatching { raf?.close() }; raf = null
+                filled.set(if (file.isFile) maxOf(0L, (file.length() - HEADER) / (format.channels * 4L)) else 0L)
+                throw java.io.IOException("the mix cache's file $key is gone or shorter than said")
+            }
             val ch = format.channels
             val r = raf ?: RandomAccessFile(file, "r").also { raf = it }
             val buf = bb?.takeIf { it.capacity() >= n * ch * 4 } ?: ByteBuffer.allocate(n * ch * 4).order(ByteOrder.LITTLE_ENDIAN).also { bb = it }
@@ -98,6 +109,9 @@ internal object MixCache {
         val ch = plan.format.channels
         val size = HEADER + plan.totalFrames * ch * 4
         if (!makeRoom(handle.file.parentFile!!, size, keep = handle.file)) return handle.frontier
+        // (the file as it is now: one deleted or cut short since is filled from where it really ends)
+        val onDisk = if (handle.file.isFile) readFilled(handle.file, plan.format, plan.totalFrames) else 0L
+        if (onDisk < handle.frontier) handle.filled.set(onDisk)
         RandomAccessFile(handle.file, "rw").use { r ->
             if (handle.frontier == 0L) { r.setLength(0); header(r, plan, 0) }
             val buf = FloatArray(block * ch)
