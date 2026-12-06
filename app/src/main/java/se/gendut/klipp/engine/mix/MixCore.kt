@@ -144,7 +144,7 @@ internal data class ChainKey(val track: Boolean, val id: Long)
  *
  * A value overrides what the plan says until it is reverted (null: open chains get back what they had, chains opened
  * later have the plan's own value) or the plan it overrides is replaced: an edit that is kept is saved, and the audio
- * gets it as a new plan – a new session, opened after [LiveBus.forget] – not as a live value.
+ * gets it as a new plan – sessions opened from the new plan, with [LiveBus.forget] for that edit – not as a live value.
  */
 internal sealed class LiveChange {
     abstract val project: String
@@ -184,10 +184,17 @@ internal class LiveBus(val project: String) {
     }
 
     /**
-     * The overrides are in the saved project now: sessions opened from here on start without them (from a plan that
-     * has them). Sessions already running keep the values they have.
+     * The edits [saved] picks are in the saved project now: sessions opened from here on start without their overrides
+     * (their plan has the values). Every other override – a drag still going on elsewhere – stays. Sessions already
+     * running keep the values they have.
+     *
+     * Call it only once the saved plan is the one new sessions are opened from (the switch and this call in one step,
+     * by whoever owns both): a session of the old plan opened in between would have neither the override nor the saved
+     * value.
      */
-    fun forget() { synchronized(lock) { current.clear() } }
+    fun forget(saved: (LiveChange) -> Boolean) {
+        synchronized(lock) { current.values.removeAll { saved(it) } }
+    }
 
     internal fun subscribe(): LiveQueue = synchronized(lock) {
         LiveQueue().also { q -> current.values.forEach(q::offer); queues += q }

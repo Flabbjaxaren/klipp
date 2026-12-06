@@ -529,7 +529,7 @@ class ContinuousMixTest {
         val running = MixSession.open(plan, live = bus)
         bus.post(LiveChange.Param("P", 1, 0, "feedback", 0.1f))
         running.render(0, 10, FloatArray(10))
-        bus.forget()
+        bus.forget { it is LiveChange.Param && it.key == 1L }
         near(0.5f, render(plan, live = bus)[50], "a session opened after the save")
         val rest = FloatArray(1024); running.render(10, 90, rest); running.close()
         near(0.1f, rest[40], "the session still running")
@@ -630,6 +630,18 @@ class ContinuousMixTest {
         } finally { stop.set(true); poster.join() }
         assertTrue("changes were heard: $changes", changes > 10)
         assertEquals("only the render thread set parameters", setOf(Thread.currentThread()), threads.toSet())
+    }
+
+    /** Saving one edit forgets that edit's override only: another clip still being dragged keeps its value in a new session. */
+    @Test fun savingOneEditKeepsAnotherDrag() {
+        val plan = MixPlan(mono, 200, listOf(TrackPlan(1, listOf(voice(1, 0, const(200, 1f)), echoClip(2, 0, 200)), null, { 1f })))
+        val bus = LiveBus("P")
+        bus.post(LiveChange.Level("P", 1, 0.5f))                     // clip 1: a drag going on
+        bus.post(LiveChange.Param("P", 2, 0, "feedback", 0.1f))      // clip 2: an edit, now saved
+        bus.forget { it is LiveChange.Param && it.key == 2L }
+        val out = render(plan, live = bus)
+        near(0.5f + 1f, out[0], "clip 1 still at its dragged level (+ clip 2's impulse)")
+        near(0.5f + 0.5f, out[50], "clip 2 from its plan again: 0.5")
     }
 
     /** An export (no live controls) never has a live value, whatever is being dragged in the preview. */
