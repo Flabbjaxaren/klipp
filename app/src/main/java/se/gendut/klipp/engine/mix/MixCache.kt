@@ -34,6 +34,8 @@ internal object MixCache {
     /** (tests) the disk's free space. */
     @Volatile internal var usable: (File) -> Long = { it.usableSpace }
     @Volatile private var root: File? = null
+    /** (tests) how a file made room for is removed. */
+    @Volatile internal var unlink: (File) -> Unit = { it.delete() }
 
     /**
      * When a writer may go on (checked between its blocks): the app in front, no export running, no seek warming up –
@@ -60,8 +62,8 @@ internal object MixCache {
     private val handles = HashMap<String, Handle>()
 
     /** A key's file in use: what is filled of it; read it while the use isn't released. */
-    class Handle internal constructor(val key: String, val file: File, val format: TrackFormat, val totalFrames: Long) {
-        internal val filled = AtomicLong(readFilled(file, format, totalFrames))
+    class Handle internal constructor(val key: String, val file: File, val format: TrackFormat, val totalFrames: Long, filledFrom: Long) {
+        internal val filled = AtomicLong(filledFrom)
         /** Frames filled from the start (all of them: complete). */
         val frontier: Long get() = filled.get()
         val complete: Boolean get() = frontier >= totalFrames
@@ -109,7 +111,7 @@ internal object MixCache {
         @Synchronized internal fun closeForGood() { released = true; closeLocked() }
         private fun closeLocked() { runCatching { raf?.close() }; raf = null }
 
-        /** (MixCache's lock) what this process knows checked against the file: one deleted or cut short holds what it holds. */
+        /** What this process knows checked against the file: one deleted or cut short holds what it holds. */
         internal fun recheck() {
             val holds = if (!file.isFile) 0L else minOf(filled.get(), maxOf(0L, (file.length() - HEADER) / (format.channels * 4L)))
             if (holds < filled.get()) filled.set(holds)
@@ -117,13 +119,17 @@ internal object MixCache {
     }
 
     /** A use of [key]'s file for an order of [format] and [totalFrames] – the one handle there is for it, or a new one. */
-    fun open(dir: File, key: String, format: TrackFormat, totalFrames: Long): Handle = synchronized(lock) {
-        val h = handles[key]?.takeIf { it.format == format && it.totalFrames == totalFrames }
-            ?: Handle(key, File(dir, "$key.f32"), format, totalFrames).also { handles[key] = it }
+    fun open(dir: File, key: String, format: TrackFormat, totalFrames: Long): Handle {
+        val file = File(dir, "$key.f32")
+        // (the file read outside the registry's lock: used only if there is no handle for it yet)
+        val onDisk = readFilled(file, format, totalFrames)
+        val h = synchronized(lock) {
+            (handles[key]?.takeIf { it.format == format && it.totalFrames == totalFrames }
+                ?: Handle(key, file, format, totalFrames, onDisk).also { handles[key] = it }).also { it.users++ }
+        }
         h.recheck()
-        h.users++
         if (h.file.exists()) h.file.setLastModified(System.currentTimeMillis())
-        h
+        return h
     }
 
     /** [open] (the name the callers had). */
@@ -169,7 +175,12 @@ internal object MixCache {
         try {
             if (!own(handle, me, stopped)) return handle.frontier
             try {
-                if (!reserve(handle)) return handle.frontier
+                // (room: waited for while other fills still hold theirs – on this thread, as long as it isn't stopped)
+                while (true) when (reserve(handle)) {
+                    Room.Yes -> break
+                    Room.No -> return handle.frontier
+                    Room.Wait -> synchronized(lock) { if (stopped()) return handle.frontier; lock.wait(50) }
+                }
                 write(handle, plan, stopped, block, said)
             } finally {
                 synchronized(lock) { handle.writer = null; handle.reserved = 0; lock.notifyAll() }
@@ -185,37 +196,51 @@ internal object MixCache {
         true
     }
 
+    internal enum class Room { Yes, No, Wait }
+
     /**
      * Room for [h]'s whole file under the cap, counting what every fill going on has reserved, and on the disk: the least
-     * recently used files no one uses are deleted first. False: there is none (nothing deleted for it then).
+     * recently used files no one uses are deleted first. [Room.No]: there is none (nothing deleted for it then);
+     * [Room.Wait]: there will be when other fills let their reservations go (one stopped, finishing its block).
+     * The directory's listing, the disk's free space and the deleting are done outside the registry's lock – an order
+     * opening or letting go of its file never waits for them; under it only the reckoning, and the files to delete
+     * renamed out of the cache's names (no order can open one after that).
      */
-    internal fun reserve(h: Handle): Boolean = synchronized(lock) {
+    internal fun reserve(h: Handle): Room {
         val dir = h.file.parentFile!!.apply { mkdirs() }
-        val inUse = handles.values.associateBy { it.file }
-        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".f32") }.orEmpty().toList()
-        // (every file in use counted from the registry – what it holds or has reserved, whether the listing caught it being
-        // made or not – and the other files as they lie)
-        var used = handles.values.filter { it !== h }.sumOf { maxOf(if (it.file.exists()) it.file.length() else 0L, it.reserved) } +
-            files.filter { it != h.file && inUse[it] == null }.sumOf { it.length() }
-        val mine = if (h.file.exists()) h.file.length() else 0L
-        val need = h.size
-        if (need > capBytes) return false
-        // (the disk: what this file still grows by, and a reserve left free)
-        if (usable(dir) - (need - mine) < freeReserve) return false
-        val free = files.filter { it != h.file && inUse[it] == null }.sortedBy { it.lastModified() }
-        val gone = ArrayList<File>()
-        for (f in free) {
-            if (used + need <= capBytes) break
-            used -= f.length(); gone += f
+        val listed = dir.listFiles { f -> f.isFile && (f.name.endsWith(".f32") || f.name.endsWith(".gone")) }.orEmpty()
+        // (a deleting that didn't finish – the process killed in it – finished now)
+        listed.filter { it.name.endsWith(".gone") }.forEach { unlink(it) }
+        val files = listed.filter { it.name.endsWith(".f32") }.map { Triple(it, it.length(), it.lastModified()) }
+        val disk = usable(dir)
+        val gone: List<File> = synchronized(lock) {
+            val need = h.size
+            if (need > capBytes) return Room.No
+            // (the disk: what this file still grows by, and a reserve left free)
+            val mine = if (h.file.exists()) h.file.length() else 0L
+            if (disk - (need - mine) < freeReserve) return Room.No
+            // (every file in use counted from the registry – what it holds or has reserved, whether the listing caught it
+            // being made or not – and the other files as they were listed)
+            val inUse = handles.values.mapTo(HashSet()) { it.file }
+            var used = handles.values.filter { it !== h }.sumOf { maxOf(if (it.file.exists()) it.file.length() else 0L, it.reserved) } +
+                files.filter { it.first != h.file && it.first !in inUse }.sumOf { it.second }
+            val free = files.filter { it.first != h.file && it.first !in inUse }.sortedBy { it.third }
+            val pick = ArrayList<File>()
+            for ((f, len, _) in free) {
+                if (used + need <= capBytes) break
+                used -= len; pick += f
+            }
+            if (used + need > capBytes) return if (handles.values.any { it !== h && it.reserved > 0 }) Room.Wait else Room.No
+            h.reserved = need
+            pick.mapNotNull { f -> File(dir, "${f.name}.${System.nanoTime()}.gone").takeIf { f.renameTo(it) } }
         }
-        if (used + need > capBytes) return false
-        for (f in gone) f.delete()
-        h.reserved = need
-        true
+        gone.forEach { unlink(it) }
+        return Room.Yes
     }
 
     private fun write(handle: Handle, plan: MixPlan, stopped: () -> Boolean, block: Int, said: (Long) -> Unit) {
         val ch = plan.format.channels
+        val dir = handle.file.parentFile!!
         // (the file as it is now: one deleted or cut short since is filled from where it really ends)
         val onDisk = if (handle.file.isFile) readFilled(handle.file, plan.format, plan.totalFrames) else 0L
         if (onDisk < handle.frontier) handle.filled.set(onDisk)
@@ -231,6 +256,8 @@ internal object MixCache {
                     // (playback, seeks and the export go first: wait, between blocks)
                     while (!mayFill() && !stopped()) Thread.sleep(100)
                     if (stopped()) break
+                    // (the disk again – it may have filled while this waited: what the file still grows by, and the reserve)
+                    if (usable(dir) - (handle.size - r.length()) < freeReserve) break
                     val n = minOf(block.toLong(), plan.totalFrames - at).toInt()
                     s.render(at, n, buf)
                     if (at + n > handle.frontier) {
@@ -240,6 +267,9 @@ internal object MixCache {
                         bb.clear(); bb.asFloatBuffer().put(buf, skip * ch, (n - skip) * ch)
                         bb.limit((n - skip) * ch * 4)
                         r.channel.write(bb, HEADER + from * ch * 4)
+                        // (the file removed meanwhile – the system cleared the cache: written to nothing; nothing is said
+                        // filled, and this writer stops)
+                        if (!handle.file.isFile) { handle.filled.set(0); break }
                         handle.filled.set(at + n)
                         // (the header says it now and then – a restart finds what is filled – and at the end)
                         if (at + n - lastSaid >= plan.format.sampleRate || at + n == plan.totalFrames) { header(r, plan, at + n); lastSaid = at + n; said(at + n) }

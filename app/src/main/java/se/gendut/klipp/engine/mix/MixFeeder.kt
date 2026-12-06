@@ -111,7 +111,11 @@ internal class MixFeeder(
     val totalFrames: Long get() = plan.totalFrames
 
     /** A session is being made (processing from the start up to its target): no sound yet. */
-    val warming: Boolean get() = warmingNow
+    val warming: Boolean get() = warmingNow || synchronized(lock) {
+        // (a cache's play that stopped – its file gone, a live change – gives nothing more until the session behind takes
+        // over: as a warm-up)
+        cacheGen == gen && cacheStopped && handed == null && behindFailure == null && !closed
+    }
 
     /** How far the warm-up has come (0–1; 1 when not warming). */
     val progress: Float get() = if (!warmingNow || warmTarget <= 0) 1f else (warmFrame.toFloat() / warmTarget).coerceIn(0f, 1f)

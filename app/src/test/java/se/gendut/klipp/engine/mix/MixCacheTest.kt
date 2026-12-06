@@ -123,6 +123,99 @@ class MixCacheTest {
         assertTrue("one of them filled", a.complete || b.complete)
     }
 
+    /**
+     * R1: the writer before, stopped but still in its last block, holds its reservation a moment more – the next order's
+     * writer waits for it (on its own thread) and fills; it doesn't give up for good.
+     */
+    @Test fun aStoppedWritersReservationIsWaitedFor() {
+        val size = MixCache.HEADER + 5000L * 2 * 4
+        MixCache.capBytes = size + size / 2
+        val gate = java.util.concurrent.CountDownLatch(1)
+        var stopA = false
+        val a = MixCache.handle(dir, "wa", fmt, 5000)
+        val ta = Thread { MixCache.fill(a, plan(frames = 5000, gate = gate, gateFrom = 1000), { stopA }, block = 500) }.apply { start() }
+        val end = System.currentTimeMillis() + 10_000
+        while (a.frontier < 1000) { check(System.currentTimeMillis() < end); Thread.sleep(2) }
+        a.release(); stopA = true                       // its order went: stopped, but in a block held by the gate
+        var got = -1L
+        val tb = Thread { got = MixCache.fill(MixCache.handle(dir, "wb", fmt, 5000), plan(frames = 5000), { false }) }.apply { start() }
+        Thread.sleep(300)
+        gate.countDown(); ta.join(10_000); tb.join(10_000)
+        assertEquals("the next order's cache filled", 5000L, got)
+    }
+
+    /** R2: a fill paused (the app in the background, an export) checks the disk again when it goes on. */
+    @Test fun aPausedFillChecksTheDiskAgain() {
+        val p = plan(frames = 20_000)
+        val size = MixCache.HEADER + 20_000L * 2 * 4
+        var may = false
+        MixCache.mayFill = { may }
+        MixCache.usable = { size + MixCache.freeReserve }
+        try {
+            val h = MixCache.handle(dir, "dk", fmt, p.totalFrames)
+            val t = Thread { MixCache.fill(h, p, { false }, block = 1000) }.apply { start() }
+            Thread.sleep(300)
+            MixCache.usable = { MixCache.freeReserve / 2 }   // the disk filled meanwhile
+            may = true
+            t.join(10_000)
+            assertTrue("stopped short of the reserve: ${h.frontier}", h.frontier < p.totalFrames)
+        } finally {
+            MixCache.usable = { it.usableSpace }
+            MixCache.mayFill = { MixCache.foreground && !MixCache.exporting && !MixPreview.anyWarming }
+        }
+    }
+
+    /** R3: room made by deleting files doesn't hold the registry meanwhile – an order opening or letting go isn't kept waiting. */
+    @Test fun deletingForRoomDoesntHoldTheRegistry() {
+        val p = plan(frames = 5000)
+        val size = MixCache.HEADER + 5000L * 2 * 4
+        MixCache.capBytes = size + size / 2
+        val old = filled(p, "del-old"); old.release()
+        val entered = java.util.concurrent.CountDownLatch(1); val go = java.util.concurrent.CountDownLatch(1)
+        MixCache.unlink = { entered.countDown(); go.await(); it.delete() }
+        try {
+            val t = Thread { MixCache.fill(MixCache.handle(dir, "del-new", fmt, 5000), p, { false }) }.apply { start() }
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val other = Thread { MixCache.handle(dir, "del-other", fmt, 5000).release() }.apply { start() }
+            other.join(1000)
+            val waited = other.isAlive
+            go.countDown(); t.join(10_000); other.join(5000)
+            assertFalse("an order opening waited for the deleting", waited)
+        } finally { MixCache.unlink = { it.delete() }; go.countDown() }
+    }
+
+    /** R4: the file removed while it is filled: the writer stops – nothing said filled that isn't there. */
+    @Test fun aFileRemovedWhileFilledStopsItsWriter() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val h = MixCache.handle(dir, "gone", fmt, 5000)
+        val t = Thread { MixCache.fill(h, plan(frames = 5000, gate = gate, gateFrom = 1000), { false }, block = 500) }.apply { start() }
+        val end = System.currentTimeMillis() + 10_000
+        while (h.frontier < 1000) { check(System.currentTimeMillis() < end); Thread.sleep(2) }
+        h.file.delete()
+        gate.countDown(); t.join(10_000)
+        assertFalse("complete over a file that isn't there", h.complete)
+        assertEquals(0L, h.frontier)
+    }
+
+    /** R4: a cache play that finds its file gone gives nothing until the session behind takes over – that is warming up. */
+    @Test fun aCachePlayThatMissesIsWarmingUp() {
+        val p = plan()
+        val h = filled(p, "miss")
+        val gate = java.util.concurrent.CountDownLatch(1)
+        MixFeeder(plan(gate = gate), aheadFrames = 300, block = 100, settleMs = 0, cache = { h }).use { f ->
+            h.file.delete()
+            f.seek(5_000)
+            val buf = FloatArray(200)
+            val end = System.currentTimeMillis() + 5000
+            // (the first read finds the file gone)
+            while (System.currentTimeMillis() < end && f.read(5_000, 100, buf) == 0 && !f.warming) Thread.sleep(5)
+            assertTrue("warming while the session behind warms up", f.warming)
+            gate.countDown()
+            untilTakenOver(f)
+            assertFalse(f.warming)
+        }
+    }
+
     /** Room is never made by deleting a file someone reads. */
     @Test fun aFileInUseIsntDeletedForRoom() {
         val p = plan(frames = 5000)
