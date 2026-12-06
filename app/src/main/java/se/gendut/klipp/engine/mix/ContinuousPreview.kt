@@ -330,7 +330,13 @@ class ContinuousPreview internal constructor(
                     } else {
                         // (a new structure: a new order – the sessions of the old one are replaced, not changed)
                         bus.commit(version, saved)
-                        ready = MixPreview.prepared(token, ++gen, plan, bus)
+                        val made = MixPreview.prepared(token, ++gen, plan, bus)
+                        ready = made
+                        // (C1: the sound failing while it plays is said – a decoder or an effect in the feeder; a fresh
+                        // feeder after it says continuous again. Only while this order is the ready one)
+                        made.onFailure = { e -> synchronized(lock) {
+                            if (ready === made) state = if (e == null) readyState else "failed: ${e.javaClass.simpleName}: ${e.message}"
+                        } }
                     }
                     ended.keys.forEach { posted.remove(it) }
                     readyKey = key; readyStruct = struct; readyValues = values; failedKey = null

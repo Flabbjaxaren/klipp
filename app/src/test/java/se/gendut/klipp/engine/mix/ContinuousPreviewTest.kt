@@ -58,6 +58,54 @@ class ContinuousPreviewTest {
     }
 
     /**
+     * C1: the sound failing while it plays (a decoder or an effect throwing in the feeder) is said – "failed" with its
+     * reason – not "continuous"; a fresh feeder that plays (a rebuilt composition) says continuous again; another project
+     * load starts without the failure.
+     */
+    @Test fun aFailureWhilePlayingIsSaidAndDoesntOutliveItsMix() {
+        val fails = java.util.concurrent.atomic.AtomicInteger(1)
+        val src = object : PcmSource {
+            override fun read(at: Long, frames: Int, dest: FloatArray) {
+                if (at >= 300 && fails.getAndDecrement() > 0) error("decoder died")
+                java.util.Arrays.fill(dest, 0, frames * 2, 0.1f)
+            }
+        }
+        val plan = MixPlan(TrackFormat(1000, 2), 3000, listOf(TrackPlan(5, listOf(PlannedVoice(11, 0, 3000, { src })), null, { 1f })))
+        val p = preview { _, _, _, _ -> ContinuousOrder.Ready(plan) }
+        try {
+            val m = settled(p)!!
+            assertEquals("continuous", p.state)
+            val e = MixPreview.entryOf(m.uri!!)!!
+            val me = Any()
+            val f = e.attach(me)
+            f.seek(0)
+            val buf = FloatArray(512)
+            var at = 0L
+            val end = System.currentTimeMillis() + 5000
+            while (f.failed == null && System.currentTimeMillis() < end) { val n = f.read(at, 256, buf); if (n > 0) at += n else Thread.sleep(2) }
+            val endS = System.currentTimeMillis() + 2000
+            while (!p.state.startsWith("failed") && System.currentTimeMillis() < endS) Thread.sleep(2)
+            assertTrue("said: ${p.state}", p.state.startsWith("failed: IllegalStateException: decoder died"))
+            // a rebuilt composition: a fresh feeder that plays – continuous again
+            val me2 = Any()
+            val f2 = e.attach(me2)
+            f2.seek(0)
+            val endR = System.currentTimeMillis() + 5000
+            while (f2.read(0, 256, buf) <= 0 && System.currentTimeMillis() < endR) Thread.sleep(2)
+            val endC = System.currentTimeMillis() + 2000
+            while (p.state != "continuous" && System.currentTimeMillis() < endC) Thread.sleep(2)
+            assertEquals("the retry plays", "continuous", p.state)
+            e.detach(me2); e.detach(me)
+            // and another project load starts afresh
+            fails.set(1)
+            p.update(s, uriOf, "p#2", 1f)
+            val endP = System.currentTimeMillis() + 5000
+            while (p.state != "continuous" && System.currentTimeMillis() < endP) { Thread.sleep(5); p.update(s, uriOf, "p#2", 1f) }
+            assertEquals("continuous", p.state)
+        } finally { p.release() }
+    }
+
+    /**
      * Play just before a clip's edge starts up to 0.6 s early (the composition player won't start a few frames before
      * a piece ends) – in the old path at a sound clip's edge too. With the continuous mix the sound has no such edge: a
      * sound clip's edge no longer moves the start; a picture's still does.

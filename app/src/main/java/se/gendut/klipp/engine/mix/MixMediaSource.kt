@@ -69,8 +69,9 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
     private inner class Period : MediaPeriod {
         private val streams = ArrayList<Stream>()
         // (the period that attached last owns the order's feeder – a composition rebuilt for its picture takes it over,
-        // its session and what it rendered with it; a period no longer owning it reads and seeks nothing)
-        private val feeder = entry.attach(this)
+        // its session and what it rendered with it; a period no longer owning it reads and seeks nothing. The feeder is
+        // always the order's current one: one that failed is replaced, and a period owning the order again plays that)
+        init { entry.attach(this) }
         private var released = false
 
         override fun prepare(callback: MediaPeriod.Callback, positionUs: Long) { callback.onPrepared(this) }
@@ -100,8 +101,8 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
         /** As far as the feeder has rendered past the read point (the end: everything). */
         override fun getBufferedPositionUs(): Long {
             val s = streams.firstOrNull() ?: return C.TIME_END_OF_SOURCE
-            if (entry.owner(this) == null) return usOf(s.frame)
-            val end = s.frame + feeder.buffered
+            val f = entry.ownedBy(this)?.second ?: return usOf(s.frame)
+            val end = s.frame + f.buffered
             return if (end >= entry.plan.totalFrames) C.TIME_END_OF_SOURCE else usOf(end)
         }
         override fun getNextLoadPositionUs(): Long = bufferedPositionUs
@@ -126,24 +127,27 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
 
             fun seekTo(us: Long) {
                 frame = frameOf(us); held = 0; readSince = false
-                val own = entry.owner(this@Period)
+                val own = entry.ownedBy(this@Period)
                 if (own == null) { holdUntil = -1; trace("seek $us µs → frame $frame (not owning the feeder)"); return }
-                synced = own
+                synced = own.first
                 // (the seek of a start before the playhead takes its hold; any other seek has none)
                 holdUntil = entry.takeHold(us, frame)
-                feeder.seek(frame)
+                own.second.seek(frame)
                 trace("seek $us µs → frame $frame" + if (holdUntil >= 0) ", silent until frame $holdUntil" else "")
             }
 
-            /** Owning the feeder (synced to it: sought to this stream's frame if it came back to this period); false: not. */
-            private fun owns(): Boolean {
-                val own = entry.owner(this@Period) ?: return false
-                if (own != synced) { synced = own; held = 0; feeder.seek(frame) }
-                return true
+            /** The order's feeder if this period owns it (synced: sought to this stream's frame when it came back); null: not. */
+            private fun owned(): MixFeeder? {
+                val (own, f) = entry.ownedBy(this@Period) ?: return null
+                if (own != synced) { synced = own; held = 0; f.seek(frame) }
+                return f
             }
 
-            override fun isReady(): Boolean = owns() && !feeder.isClosed && (held > 0 || feeder.buffered > 0 || frame >= entry.plan.totalFrames || feeder.failed != null)
-            override fun maybeThrowError() { if (entry.owner(this@Period) != null) feeder.failed?.let { throw java.io.IOException("the continuous mix failed", it) } }
+            override fun isReady(): Boolean {
+                val f = owned() ?: return false
+                return !f.isClosed && (held > 0 || f.buffered > 0 || frame >= entry.plan.totalFrames || f.failed != null)
+            }
+            override fun maybeThrowError() { entry.ownedBy(this@Period)?.second?.failed?.let { throw java.io.IOException("the continuous mix failed", it) } }
 
             override fun readData(formatHolder: FormatHolder, buffer: DecoderInputBuffer, readFlags: Int): Int {
                 if (!sentFormat || readFlags and SampleStream.FLAG_REQUIRE_FORMAT != 0) {
@@ -153,7 +157,8 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
                 if (frame >= entry.plan.totalFrames) { buffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM); return C.RESULT_BUFFER_READ }
                 // (a block kept by a peek is given only while its mix still plays: after the project is left or the
                 // order replaced, nothing of it is heard)
-                if (feeder.isClosed || !owns()) { held = 0; return C.RESULT_NOTHING_READ }
+                val feeder = owned()
+                if (feeder == null || feeder.isClosed) { held = 0; return C.RESULT_NOTHING_READ }
                 // (the start's seek wasn't made – the player stood there already: its silence holds from here all the same)
                 entry.holdHere(frame)?.let { holdUntil = it }
                 if (held == 0) {
@@ -257,17 +262,31 @@ internal object MixPreview {
         @Synchronized fun attach(by: Any): MixFeeder {
             check(!closed) { "the continuous mix $token/$gen was replaced" }
             parked?.cancel(false); parked = null
-            // (a feeder that failed is never handed on: a rebuilt composition tries afresh)
-            feeder?.takeIf { it.failed != null }?.let { it.close(); feeder = null }
+            // (a feeder that failed is never handed on: a rebuilt composition tries afresh – and says so)
+            feeder?.takeIf { it.failed != null }?.let { it.close(); feeder = null; onFailure?.invoke(null) }
             holders.remove(by); holders += by; ownership++
             return feeder ?: MixFeeder(
                 plan, bus, aheadFrames = plan.format.sampleRate / AHEAD_PER_SECOND, block = blockFrames, current = ::currentPlan,
-                trailFrames = plan.format.sampleRate * TRAIL_SECONDS,
+                trailFrames = plan.format.sampleRate * TRAIL_SECONDS, onFailed = ::failedFeeder,
             ).also { feeder = it }
         }
 
-        /** [by] owns the feeder: its ownership (to sync to), or null (another period does, or the order was replaced). */
-        @Synchronized fun owner(by: Any): Long? = if (!closed && holders.lastOrNull() === by) ownership else null
+        /** [by] owns the order: its ownership and the order's current feeder; null: it doesn't. */
+        @Synchronized fun ownedBy(by: Any): Pair<Long, MixFeeder>? {
+            if (closed || holders.lastOrNull() !== by) return null
+            return ownership to (feeder ?: return null)
+        }
+
+        /**
+         * What the order's sound is doing, for the screen (C1): a failure of its feeder while it plays (a decoder or an
+         * effect throwing), or null – a fresh feeder after one (a rebuilt composition) clears it. Only the order's current
+         * feeder says it.
+         */
+        @Volatile var onFailure: ((Throwable?) -> Unit)? = null
+        private fun failedFeeder(f: MixFeeder, e: Throwable) {
+            val said = synchronized(this) { !closed && feeder === f }
+            if (said) onFailure?.invoke(e)
+        }
 
         /**
          * Period [by] is released. If it owned the feeder the period before it owns it again; the last one gone, the

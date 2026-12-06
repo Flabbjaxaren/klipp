@@ -38,6 +38,8 @@ internal class MixFeeder(
     private val current: () -> MixPlan = { plan },
     /** How much of what was read is kept behind the read point for a seek back (frames; 0: none). */
     private val trailFrames: Int = 0,
+    /** Told once when the feeder fails (its thread, after [failed] is set; not when closed meanwhile). */
+    private val onFailed: (MixFeeder, Throwable) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private val ch = plan.format.channels
     private val lock = Object()
@@ -242,7 +244,8 @@ internal class MixFeeder(
                 }
             }
         } catch (e: Throwable) {
-            synchronized(lock) { if (!closed) failure = e; lock.notifyAll() }
+            val said = synchronized(lock) { val open = !closed; if (open) failure = e; lock.notifyAll(); open }
+            if (said) runCatching { onFailed(this, e) }
         } finally {
             session?.let { runCatching { it.close() } }
         }

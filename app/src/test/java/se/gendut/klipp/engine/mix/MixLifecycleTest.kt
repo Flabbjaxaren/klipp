@@ -283,6 +283,36 @@ class MixLifecycleTest {
         p2.release()
     }
 
+    /**
+     * B1: a feeder fails while its period stays; a rebuilt composition's period attaches (the failed feeder replaced by a
+     * fresh one) and is released again: the period before it owns the order again – and plays from the fresh feeder, not
+     * the closed one it was made with.
+     */
+    @Test fun aPeriodOwningAgainAfterAFailedFeederWasReplacedPlaysTheNewOne() {
+        val fails = java.util.concurrent.atomic.AtomicInteger(1)
+        class FailsOnce : PcmSource {
+            override fun read(at: Long, frames: Int, dest: FloatArray) {
+                if (at >= 300 && fails.getAndDecrement() > 0) error("decoder died")
+                for (k in 0 until frames) { val v = ((at + k) % 1000) / 1000f; dest[k * 2] = v; dest[k * 2 + 1] = -v }
+            }
+        }
+        val pl = MixPlan(fmt, 6000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, 6000, { FailsOnce() })), null, { 1f })))
+        val ref = reference(MixPlan(fmt, 6000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, 6000, { Ramp() })), null, { 1f }))))
+        val e = MixPreview.prepared("lc#12", 1, pl, null)
+        val p1 = period(e)
+        val f = e.feederNow!!
+        val end = System.currentTimeMillis() + 5000
+        while (f.failed == null && System.currentTimeMillis() < end) { runCatching { play(p1.stream, 100, 100) }; Thread.sleep(2) }
+        assertTrue("failed", f.failed != null)
+        val p2 = period(e, at = 2000)              // P1 still there
+        assertNotSame(f, e.feederNow)
+        p2.release()                                // the order back to P1
+        p1.period.seekToUs(1_000_000)
+        val got = play(p1.stream, 500, 5000)
+        sameAs(ref, 1000, got, "P1 again, from the fresh feeder")
+        p1.release()
+    }
+
     /** A live change since: what was rendered isn't what a new session would play – the rebuild's seek opens one. */
     @Test fun aLiveChangeMakesWhatWasRenderedUnusableForASeek() {
         val bus = LiveBus("lc#9")
