@@ -115,6 +115,20 @@ class MixFeederTest {
         }
     }
 
+    /** A seek to the very target a warm-up is going to (a composition rebuilt meanwhile) lets it go on: no new warm-up. */
+    @Test fun aSeekToTheTargetBeingWarmedUpToLetsItGoOn() {
+        val ref = reference(plan(Log()))
+        MixFeeder(plan(Log(), slowNs = 30_000_000), aheadFrames = 300, settleMs = 0).use { f ->
+            f.seek(8999)
+            val t0 = System.currentTimeMillis()
+            while (!f.warming) { check(System.currentTimeMillis() - t0 < 5000); Thread.sleep(1) }
+            f.seek(8999)
+            val got = play(f, 8999, 1000)
+            assertArrayEquals(ref.copyOfRange(8999, 9999), got, 0f)
+            assertEquals("one warm-up", 1, f.sessionsOpened)
+        }
+    }
+
     /** Reading never waits: during a warm-up it gives nothing at once, and says how far the warm-up has come. */
     @Test fun aReadNeverWaits() {
         val log = Log()

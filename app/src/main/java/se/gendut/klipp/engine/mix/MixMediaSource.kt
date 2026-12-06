@@ -257,6 +257,8 @@ internal object MixPreview {
         @Synchronized fun attach(by: Any): MixFeeder {
             check(!closed) { "the continuous mix $token/$gen was replaced" }
             parked?.cancel(false); parked = null
+            // (a feeder that failed is never handed on: a rebuilt composition tries afresh)
+            feeder?.takeIf { it.failed != null }?.let { it.close(); feeder = null }
             holders.remove(by); holders += by; ownership++
             return feeder ?: MixFeeder(
                 plan, bus, aheadFrames = plan.format.sampleRate / AHEAD_PER_SECOND, block = blockFrames, current = ::currentPlan,
@@ -276,6 +278,7 @@ internal object MixPreview {
             holders.remove(by)
             if (holders.isNotEmpty() || closed) return
             val f = feeder ?: return
+            if (f.failed != null) { f.close(); feeder = null; return }
             parked = parker.schedule({ closeParked(f) }, parkMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         }
 

@@ -224,6 +224,65 @@ class MixLifecycleTest {
         assertNull(e.feederNow)
     }
 
+    /** A pure delay of [latency] frames (stereo): what it gives lags what it takes. */
+    private class Delay(override val latency: Int) : Dsp {
+        private val line = FloatArray(latency * 2); private var at = 0
+        override fun process(samples: FloatArray, frames: Int) {
+            for (k in 0 until frames * 2) { val v = line[at]; line[at] = samples[k]; samples[k] = v; at = (at + 1) % line.size }
+        }
+    }
+
+    /**
+     * A live change taken by the session is heard only after its chains' latency: the blocks rendered just after it still
+     * carry the old value. Once a session took a change, nothing it rendered is a seek's target – the seek opens a session.
+     */
+    @Test fun aLiveChangeBehindAChainsLatencyIsntReplayedByASeek() {
+        val bus = LiveBus("lc#10")
+        val pl = MixPlan(fmt, 8000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, 8000, { Ramp() }, { 1f })), { Delay(500) }, { 1f })))
+        val f = MixFeeder(pl, bus, aheadFrames = 300, block = 100, trailFrames = 3000, settleMs = 0)
+        try {
+            f.seek(2000)
+            val buf = FloatArray(200)
+            fun readAt(from: Long, n: Int): FloatArray {
+                val out = FloatArray(n * 2); var got = 0; val end = System.currentTimeMillis() + 5000
+                while (got < n) { val k = f.read(from + got, minOf(100, n - got), buf); check(k >= 0); if (k == 0) { check(System.currentTimeMillis() < end); Thread.sleep(1); continue }; System.arraycopy(buf, 0, out, got * 2, k * 2); got += k }
+                return out
+            }
+            readAt(2000, 1000)
+            bus.post(LiveChange.Level("lc#10", 1, 0.5f))
+            val after = readAt(3000, 2000)
+            // (the core compensates the chain's latency: what is heard at v is the input at v)
+            val firstHalf = (0 until 2000).first { k -> val r = ((3000 + k) % 1000) / 1000f; r > 0.01f && kotlin.math.abs(after[k * 2] - r * 0.5f) < 1e-6f }
+            assertTrue("heard later than the change was taken", firstHalf > 0)
+            val opened = f.sessionsOpened
+            val target = 3000L + firstHalf - 1          // just before the change is heard: rendered after it was taken
+            f.seek(target)
+            val got = readAt(target, 1)[0]
+            val r = (target % 1000) / 1000f
+            assertEquals("a new session plays the change from the target", r * 0.5f, got, 1e-6f)
+            assertEquals(opened + 1, f.sessionsOpened)
+        } finally { f.close() }
+    }
+
+    /**
+     * A feeder that failed is never handed on: a composition rebuilt after the failure gets a fresh one (its retry doesn't
+     * depend on how long a feeder is kept), and the failed one is closed when its period goes.
+     */
+    @Test fun aFailedFeederIsNeverHandedOn() {
+        class Failing : PcmSource { override fun read(at: Long, frames: Int, dest: FloatArray) { if (at >= 300) error("decoder died"); java.util.Arrays.fill(dest, 0, frames * 2, 0.1f) } }
+        val e = MixPreview.prepared("lc#11", 1, MixPlan(fmt, 3000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, 3000, { Failing() })), null, { 1f }))), null)
+        val p1 = period(e)
+        val f = e.feederNow!!
+        val end = System.currentTimeMillis() + 5000
+        while (f.failed == null && System.currentTimeMillis() < end) { runCatching { play(p1.stream, 100, 100) }; Thread.sleep(2) }
+        assertTrue("failed", f.failed != null)
+        p1.release()
+        assertTrue("closed with its period, not parked", f.awaitEnded(2000) && f.isClosed)
+        val p2 = period(e)
+        assertNotSame("a fresh feeder", f, e.feederNow)
+        p2.release()
+    }
+
     /** A live change since: what was rendered isn't what a new session would play – the rebuild's seek opens one. */
     @Test fun aLiveChangeMakesWhatWasRenderedUnusableForASeek() {
         val bus = LiveBus("lc#9")

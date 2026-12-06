@@ -59,6 +59,8 @@ internal class MixFeeder(
     /** Frames before this were rendered before a live change reached the session: no seek lands on them. */
     private var validFrom = 0L
     private var stamp = -1L
+    /** The live changes there were when the session now rendering was opened (its warm-up took no other). */
+    @Volatile private var openChanges = 0L
     private val bufEnd: Long get() = bufStart + bufFrames
     private val ahead: Int get() = (bufEnd - readAt).toInt()
     private var closed = false
@@ -101,10 +103,13 @@ internal class MixFeeder(
                 lock.notifyAll()
                 return
             }
+            // (the very target the session being made now warms up to – a composition rebuilt meanwhile seeks to where it
+            // stands: it goes on, unless a live change came since it was opened – its history would differ from a new one's)
+            if (gen > 0 && bufFrames == 0 && f == target && (live?.changes ?: 0L) == openChanges) { lock.notifyAll(); return }
             gen++
             target = f
             seekAt = clock()
-            bufStart = f; bufFrames = 0; readAt = f; head = 0; validFrom = f
+            bufStart = f; bufFrames = 0; readAt = f; head = 0; validFrom = f; stamp = -1
             lock.notifyAll()
         }
     }
@@ -211,6 +216,7 @@ internal class MixFeeder(
                         warmTarget = step.t; warmFrame = 0; warmingNow = true
                         val g = step.g
                         val cancel = { if (synchronized(lock) { closed || gen != g }) throw CancellationException("replaced by a newer seek") }
+                        openChanges = live?.changes ?: 0L
                         try {
                             session = openCurrent(step.t, cancel)
                         } catch (e: CancellationException) {
@@ -264,8 +270,13 @@ internal class MixFeeder(
     /** A rendered block into the ring – only if it is still the latest seek's and follows on from what is there. */
     private fun publish(g: Long, at: Long, n: Int, buf: FloatArray, changes: Long) = synchronized(lock) {
         if (closed || gen != g || at != bufEnd) { droppedBlocks++; return@synchronized }
-        // (a live change reached the session since the blocks before: they aren't what a seek now would hear)
-        if (changes != stamp) { stamp = changes; validFrom = maxOf(validFrom, at) }
+        // (a live change reached the session after it was opened – during its warm-up or after its first block: it is heard
+        // only after the chains' latency, and its history stays in them – nothing this session renders is what a seek would
+        // hear any more: a seek opens a session)
+        if (changes != stamp) {
+            validFrom = if (stamp < 0 && changes == openChanges) maxOf(validFrom, at) else Long.MAX_VALUE
+            stamp = changes
+        }
         // (room: the oldest of the trail goes – never what is ahead)
         val over = bufFrames + n - capacity
         if (over > 0) {
