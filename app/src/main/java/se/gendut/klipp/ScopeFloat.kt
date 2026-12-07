@@ -53,47 +53,57 @@ internal object ScopePlace {
     const val MIN_W = 120f
     const val MIN_H = 80f
 
+    /** A scope's own shape (width / height): the vectorscope square, the waveform and the parade wide. */
+    fun aspectOf(kind: Int): Float = if (kind == 3) 1f else 1.6f
+
     /**
-     * [pl] kept on an area of [areaW]×[areaH] dp: at least [MIN_W]×[MIN_H], at most the area, and wholly inside it
-     * (a phone turned, or a smaller window, never leaves the scope out of reach).
+     * [pl] kept on an area of [areaW]×[areaH] dp in the scope's own shape [aspect] (its height follows its width – a
+     * scope is never stretched): at least [MIN_W] wide and [MIN_H] high, at most the area, and wholly inside it (a phone
+     * turned, or a smaller window, never leaves the scope out of reach).
      */
-    fun fit(pl: Place, areaW: Float, areaH: Float): Place {
-        val w = pl.wDp.coerceIn(minOf(MIN_W, areaW), areaW.coerceAtLeast(1f))
-        val h = pl.hDp.coerceIn(minOf(MIN_H, areaH), areaH.coerceAtLeast(1f))
+    fun fit(pl: Place, areaW: Float, areaH: Float, aspect: Float): Place {
+        val maxW = minOf(areaW, areaH * aspect).coerceAtLeast(1f)
+        val minW = maxOf(MIN_W, MIN_H * aspect).coerceAtMost(maxW)
+        val w = pl.wDp.coerceIn(minW, maxW)
+        val h = w / aspect
         val x = (pl.x * areaW).coerceIn(0f, (areaW - w).coerceAtLeast(0f)) / areaW.coerceAtLeast(1f)
         val y = (pl.y * areaH).coerceIn(0f, (areaH - h).coerceAtLeast(0f)) / areaH.coerceAtLeast(1f)
         return Place(x, y, w, h)
     }
+
+    /** The width after the corner is dragged by ([dx], [dy]) dp: both directions count, the shape stays [aspect]. */
+    fun resized(wDp: Float, dx: Float, dy: Float, aspect: Float): Float = wDp + (dx + dy * aspect) / 2f
 }
 
 /**
  * The color page's scope as a window of its own over the whole screen: drag it anywhere, drag its corner to make it
- * larger or smaller, double tap it to put it back over the picture's top left. [home] is the picture's place on the
- * screen (where it starts); [content] draws the scope.
+ * larger or smaller in its own shape [aspect] (ScopePlace.aspectOf), double tap it to put it back over the picture's top
+ * left. [home] is the picture's place on the screen (where it starts); [content] draws the scope.
  */
 @Composable
-internal fun FloatingScope(home: Rect?, content: @Composable (Modifier) -> Unit) {
+internal fun FloatingScope(home: Rect?, aspect: Float, content: @Composable (Modifier) -> Unit) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
     var saved by remember { mutableStateOf(ScopePlace.load(ctx)) }
     var origin by remember { mutableStateOf(Offset.Zero) }
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { origin = it.boundsInRoot().topLeft }) {
         val areaW = maxWidth.value; val areaH = maxHeight.value
-        // (as before: over the picture's top left, 48 % of its width and 62 % of its height)
+        // (as before: over the picture's top left, 48 % of its width – its height from the scope's shape)
         val start = home?.let { r ->
             with(density) {
-                ScopePlace.Place(((r.left - origin.x).toDp().value + 8f) / areaW, ((r.top - origin.y).toDp().value + 8f) / areaH,
-                    0.48f * r.width.toDp().value, 0.62f * r.height.toDp().value)
+                val w = 0.48f * r.width.toDp().value
+                ScopePlace.Place(((r.left - origin.x).toDp().value + 8f) / areaW, ((r.top - origin.y).toDp().value + 8f) / areaH, w, w / aspect)
             }
-        } ?: ScopePlace.Place(0.02f, 0.08f, 0.48f * areaW, 0.3f * areaH)
+        } ?: ScopePlace.Place(0.02f, 0.08f, 0.48f * areaW, 0.48f * areaW / aspect)
         var live by remember { mutableStateOf<ScopePlace.Place?>(null) }
-        val pl = ScopePlace.fit(live ?: saved ?: start, areaW, areaH)
-        fun commit(p: ScopePlace.Place) { val f = ScopePlace.fit(p, areaW, areaH); saved = f; live = null; ScopePlace.save(ctx, f) }
+        fun fit(p: ScopePlace.Place) = ScopePlace.fit(p, areaW, areaH, aspect)
+        val pl = fit(live ?: saved ?: start)
+        fun commit(p: ScopePlace.Place) { val f = fit(p); saved = f; live = null; ScopePlace.save(ctx, f) }
         Box(
             Modifier.offset { IntOffset((pl.x * areaW).dp.roundToPx(), (pl.y * areaH).dp.roundToPx()) }
                 .size(pl.wDp.dp, pl.hDp.dp).testTag("scopeFloat")
                 // move: one finger anywhere on it; double tap: back over the picture
-                .pointerInput(areaW, areaH) {
+                .pointerInput(areaW, areaH, aspect) {
                     // (the last tap's lift, in the events' own time; none yet)
                     var lastUp: Long? = null
                     awaitEachGesture {
@@ -103,7 +113,7 @@ internal fun FloatingScope(home: Rect?, content: @Composable (Modifier) -> Unit)
                             saved = null; live = null; ScopePlace.save(ctx, null)
                             return@awaitEachGesture
                         }
-                        val from = ScopePlace.fit(live ?: saved ?: start, areaW, areaH)
+                        val from = fit(live ?: saved ?: start)
                         var moved = false
                         var cur = from
                         // (the finger's path summed from each event's change: the window moves under it, so its own
@@ -118,7 +128,7 @@ internal fun FloatingScope(home: Rect?, content: @Composable (Modifier) -> Unit)
                             d += c.position - c.previousPosition
                             if (!moved && d.getDistance() > viewConfiguration.touchSlop) moved = true
                             if (moved) {
-                                cur = ScopePlace.fit(from.copy(x = from.x + d.x.toDp().value / areaW, y = from.y + d.y.toDp().value / areaH), areaW, areaH)
+                                cur = fit(from.copy(x = from.x + d.x.toDp().value / areaW, y = from.y + d.y.toDp().value / areaH))
                                 live = cur
                                 c.consume()
                             }
@@ -131,11 +141,11 @@ internal fun FloatingScope(home: Rect?, content: @Composable (Modifier) -> Unit)
             // resize: the corner grip
             Box(
                 Modifier.align(Alignment.BottomEnd).size(36.dp).testTag("scopeResize")
-                    .pointerInput(areaW, areaH) {
+                    .pointerInput(areaW, areaH, aspect) {
                         awaitEachGesture {
                             val down = awaitFirstDown()
                             down.consume()
-                            val from = ScopePlace.fit(live ?: saved ?: start, areaW, areaH)
+                            val from = fit(live ?: saved ?: start)
                             var cur = from
                             var d = Offset.Zero
                             while (true) {
@@ -143,7 +153,7 @@ internal fun FloatingScope(home: Rect?, content: @Composable (Modifier) -> Unit)
                                 val c = ev.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!c.pressed) { if (ev.isSystemCancel()) { live = null; return@awaitEachGesture }; break }
                                 d += c.position - c.previousPosition
-                                cur = ScopePlace.fit(from.copy(wDp = from.wDp + d.x.toDp().value, hDp = from.hDp + d.y.toDp().value), areaW, areaH)
+                                cur = fit(from.copy(wDp = ScopePlace.resized(from.wDp, d.x.toDp().value, d.y.toDp().value, aspect)))
                                 live = cur
                                 c.consume()
                             }

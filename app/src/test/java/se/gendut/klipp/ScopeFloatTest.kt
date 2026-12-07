@@ -31,17 +31,21 @@ class ScopeFloatTest {
     @get:Rule val rule = createComposeRule()
     private val ctx get() = RuntimeEnvironment.getApplication()
 
-    @Test fun aPlaceIsKeptOnTheScreenAndReadable() {
-        val p = ScopePlace.fit(ScopePlace.Place(0.9f, 0.95f, 50f, 30f), 400f, 800f)
-        assertEquals(ScopePlace.MIN_W, p.wDp, 0.01f); assertEquals(ScopePlace.MIN_H, p.hDp, 0.01f)
+    /** A scope keeps its own shape whatever it is sized to: readable, on the screen, never stretched. */
+    @Test fun aPlaceKeepsTheScopesShapeOnTheScreen() {
+        val p = ScopePlace.fit(ScopePlace.Place(0.9f, 0.95f, 50f, 300f), 400f, 800f, 1.6f)
+        assertEquals(128f, p.wDp, 0.01f); assertEquals(80f, p.hDp, 0.01f)
         assertTrue("inside", p.x * 400f + p.wDp <= 400.01f && p.y * 800f + p.hDp <= 800.01f)
-        val big = ScopePlace.fit(ScopePlace.Place(0f, 0f, 900f, 2000f), 400f, 800f)
-        assertEquals(400f, big.wDp, 0.01f); assertEquals(800f, big.hDp, 0.01f)
+        val big = ScopePlace.fit(ScopePlace.Place(0f, 0f, 900f, 10f), 400f, 800f, 1.6f)
+        assertEquals(400f, big.wDp, 0.01f); assertEquals(250f, big.hDp, 0.01f)
+        // the vectorscope square; in landscape the height limits it
+        val sq = ScopePlace.fit(ScopePlace.Place(0f, 0f, 700f, 1f), 800f, 360f, 1f)
+        assertEquals(360f, sq.wDp, 0.01f); assertEquals(360f, sq.hDp, 0.01f)
     }
 
     @Test fun movedSizedKeptAndPutBack() {
         ScopePlace.save(ctx, null)
-        rule.setContent { FloatingScope(Rect(0f, 100f, 400f, 325f)) { m -> Box(m.background(Color.Gray)) } }
+        rule.setContent { FloatingScope(Rect(0f, 100f, 400f, 325f), 1.6f) { m -> Box(m.background(Color.Gray)) } }
         rule.waitForIdle()
         val b0 = rule.onNodeWithTag("scopeFloat").getBoundsInRoot()
         assertEquals("starts over the picture's top left", 8f, b0.left.value, 1f)
@@ -55,7 +59,9 @@ class ScopeFloatTest {
         rule.onNodeWithTag("scopeResize").performTouchInput { down(center); for (i in 1..10) moveBy(Offset(5f, 5f)); up() }
         rule.waitForIdle()
         val b2 = rule.onNodeWithTag("scopeFloat").getBoundsInRoot()
-        assertEquals((b1.right - b1.left).value + 50f, (b2.right - b2.left).value, 2f)
+        // 50 dp right and 50 down: wider by (50 + 50 · 1.6) / 2, and its height follows (1.6 : 1)
+        assertEquals((b1.right - b1.left).value + 65f, (b2.right - b2.left).value, 2f)
+        assertEquals((b2.right - b2.left).value / 1.6f, (b2.bottom - b2.top).value, 1f)
         // kept for the user
         val kept = ScopePlace.load(ctx)
         assertNotNull(kept); assertEquals((b2.right - b2.left).value, kept!!.wDp, 2f)
