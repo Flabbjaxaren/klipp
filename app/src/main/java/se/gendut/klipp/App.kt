@@ -1364,6 +1364,12 @@ private fun KlippAppContent(
                 .padding(start = 8.dp, bottom = 12.dp),
         ) { SelectionChip(state, { page.value }) }
 
+        // the color page's scope, floating over the whole screen (move it, size it by its corner; advanced mode)
+        if (!fullscreen && gs.active && controller != null && playback != null && !state.simple && gs.scopeKind > 0) {
+            val sc = colorClips().let { currentColorClip(it, state) }
+            if (sc != null) FloatingScope(gs.pictureBounds) { m -> Scopes(sc, state, gs, gs.scopeKind, lookOf(grade), m) }
+        }
+
         // Finger indicator for multi-finger gestures
         AnimatedVisibility(
             visible = fingers >= 2,

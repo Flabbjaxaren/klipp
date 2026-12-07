@@ -85,6 +85,8 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -229,6 +231,8 @@ class GradeState {
     var compareImage by mutableStateOf<ImageBitmap?>(null)
     /** The scope over the picture: 0 off, 1 waveform, 2 parade, 3 vectorscope. */
     var scopeKind by mutableStateOf(0)
+    /** The picture's place on the screen while the color page shows it: where the floating scope starts (FloatingScope). */
+    var pictureBounds by mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
     /** The clips the copied grade has been pasted to (the wheels' button offers pasting once per clip). */
     val pasted = androidx.compose.runtime.mutableStateListOf<Long>()
 
@@ -1125,12 +1129,9 @@ fun ColorViewerTools(
     var boxW by remember { mutableStateOf(0) }
     var pillsW by remember { mutableStateOf(0) }
     val density = LocalDensity.current
-    Box(modifier.fillMaxSize().onSizeChanged { boxW = it.width }) {
-        if (gs.scopeKind > 0 && clip != null && !simple) {
-            val room = with(density) { boxW - (if (gs.pick == null) pillsW else 0) - 24.dp.toPx() }
-            val wide = if (boxW <= 0) Modifier.fillMaxWidth(0.48f) else Modifier.width(with(density) { minOf(0.48f * boxW, room).coerceAtLeast(0.3f * boxW).toDp() })
-            Scopes(clip, state, gs, gs.scopeKind, look, Modifier.align(Alignment.TopStart).padding(8.dp).then(wide).fillMaxHeight(0.62f))
-        }
+    // (the scope itself floats over the whole screen – FloatingScope in App: it can be moved and sized anywhere)
+    Box(modifier.fillMaxSize().onSizeChanged { boxW = it.width }
+        .onGloballyPositioned { gs.pictureBounds = it.boundsInRoot() }) {
         // hold to compare: says what is shown while the finger is held
         if (gs.holding != null) Text(stringResource(R.string.colortools_original), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xAA000000))
@@ -1843,7 +1844,7 @@ private fun CustomCurves(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (G
  * grade, PixelCopy) four times per second – falls back to stills if that fails.
  */
 @Composable
-private fun Scopes(c: ColorClip, state: EditorState, gs: GradeState, kind: Int, look: se.gendut.klipp.engine.Look, modifier: Modifier = Modifier) {
+internal fun Scopes(c: ColorClip, state: EditorState, gs: GradeState, kind: Int, look: se.gendut.klipp.engine.Look, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     val grade = gs.shown(c.id)
     // fifths of a second in the source – changes rarely, so the scope doesn't recompose every frame
