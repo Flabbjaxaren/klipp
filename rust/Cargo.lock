@@ -1316,6 +1316,7 @@ version = "0.1.0"
 dependencies = [
  "deep_filter",
  "filmcraft-audio-dsp",
+ "filmcraft-edit",
  "filmcraft-engine",
  "filmcraft-media",
  "jni",

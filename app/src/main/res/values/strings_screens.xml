@@ -121,6 +121,7 @@
     <string name="exportui_sample_rate">Sample rate</string>
     <string name="exportui_stereo">Stereo</string>
     <string name="exportui_mono">Mono</string>
+    <string name="exportui_project_mono">The project is mono: the file gets one channel.</string>
     <string name="exportui_title">Export</string>
     <string name="exportui_file_name">File name</string>
     <string name="exportui_place">Save to</string>
@@ -173,12 +174,17 @@
     <string name="projectsscreen_backup_never">Never backed up</string>
     <string name="projectsscreen_backup_at">Backed up %1$s</string>
     <string name="projectsscreen_backup_changed">Changed since the backup %1$s</string>
-    <string name="projectsscreen_backup_incomplete">Backed up %1$s – some media were missing</string>
+    <string name="projectsscreen_backup_incomplete">Backed up %1$s – some files were missing</string>
     <string name="projectsscreen_backup_with_media">Save a project package with media…</string>
     <string name="projectsscreen_export_file_only">Save the project file only…</string>
     <string name="projectsscreen_safety_note">Projects and their earlier versions are kept inside Klipp: uninstalling the app or clearing its data removes them. A backup with media is a file of its own that you keep.</string>
     <string name="projectsscreen_versions_not_backup">Earlier versions are kept inside Klipp and are no backup: they go with the app if it is uninstalled.</string>
     <string name="projectsscreen_copying">Copying… %1$d %%</string>
+    <string name="projectsscreen_kept_title">Kept from a failed export: %1$s</string>
+    <string name="projectsscreen_kept_hint">The file you chose to replace couldn\'t be put back. Save it somewhere to keep it.</string>
+    <string name="projectsscreen_kept_remove">Remove</string>
+    <string name="projectsscreen_kept_remove_title">Remove %1$s?</string>
+    <string name="projectsscreen_kept_remove_text">Klipp\'s copy of the file is removed. If it is your only copy, it is gone.</string>
     <string name="projectsscreen_versions">Earlier versions…</string>
     <string name="projectsscreen_versions_title">Earlier versions of “%1$s”</string>
     <string name="projectsscreen_versions_hint">Kept every 10 minutes while you edit. The one you pick is restored as a new project beside this one; this one stays as it is.</string>
@@ -282,7 +288,13 @@
     <string name="realmode_mark_out">Mark out</string>
     <string name="realmode_insert">Insert</string>
     <string name="realmode_overwrite">Overwrite</string>
+    <string name="realmode_edit_target">To %1$s · tap a track\'s name on the timeline to choose another</string>
     <string name="realmode_exporting">Exporting</string>
+    <string name="realmode_export_mixing">Mixing the sound · %1$d %%</string>
+    <string name="realmode_mix_preparing">sound: preparing</string>
+    <string name="realmode_mix_continuous">sound: continuous</string>
+    <string name="realmode_mix_old_path">sound: old path</string>
+    <string name="realmode_mix_failed">sound: failed</string>
     <plurals name="projectsscreen_proxy_progress">
         <item quantity="one">In progress: %1$d file.</item>
         <item quantity="other">In progress: %1$d files.</item>
@@ -333,6 +345,14 @@
     </plurals>
     <string name="medialibrary_allow_videos">Allow videos</string>
     <string name="medialibrary_find_in_folder">Find in folder</string>
+    <string name="medialibrary_relink_doubt_title">Not the same file</string>
+    <plurals name="medialibrary_relink_doubt_text">
+        <item quantity="one">“%2$s” in the folder is another file than the one the project was made with. Link it only if it is the same take – a converted copy, for example.</item>
+        <item quantity="other">The folder has %1$d files named “%2$s”, none of them the one the project was made with. Link one only if it is the same take – a converted copy, for example.</item>
+    </plurals>
+    <string name="medialibrary_relink_doubt_project">In the project: %1$s</string>
+    <string name="medialibrary_relink_doubt_link">Link %1$s</string>
+    <string name="medialibrary_relink_doubt_leave">Leave it missing</string>
     <string name="medialibrary_missing_badge">Missing</string>
     <string name="settings_render_auto">Render automatically (all projects)</string>
     <string name="settings_delete_renders_all">Delete renders (all projects)</string>
@@ -427,4 +447,9 @@
     <string name="projectsscreen_clips_fit">Fit inside (bars)</string>
     <string name="projectsscreen_clips_title">Clips in the frame</string>
     <string name="projectsscreen_clips_hint">For every clip, also the ones you add later. A clip you scale by hand keeps its own size.</string>
+    <string name="exportui_hdr_format">HDR format</string>
+    <string name="exportui_hdr_format_hevc">HEVC</string>
+    <string name="exportui_hdr_format_dv">Dolby Vision 8.4</string>
+    <string name="exportui_note_dv">Dolby Vision profile 8.4: the same HLG picture, encoded by the phone\'s Dolby Vision encoder, which makes the dynamic metadata from the exported frames – so cut and graded clips get metadata that matches what is in the file. Plays as HLG where there is no Dolby Vision.</string>
+    <string name="exportplan_dv_none">This phone has no Dolby Vision encoder – exporting HEVC.</string>
 </resources>

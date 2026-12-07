@@ -228,7 +228,7 @@ private fun KlippAppContent(
         gs.siblings = { id -> state.clips.firstOrNull { it.id == id }?.let { c -> state.groupMembers(c).filter { it.kind == ClipKind.VIDEO }.map { it.id } }.orEmpty() }
         gs.clipInfo = { id ->
             controller?.snapshot?.sequence?.video?.firstNotNullOfOrNull { t -> t.clips.firstOrNull { it.id == id } }
-                ?.let { c -> ColorClip(c.id, c.name, c.start.toFloat(), c.end.toFloat(), controller.uriOf(c.item), c.sourceIn, 0, c.speed, c.hold, c.reverse) }
+                ?.let { c -> ColorClip(c.id, c.name, c.start.toFloat(), c.end.toFloat(), controller.uriOf(c.item), c.sourceIn, 0, c.speed, c.hold, c.reverse, item = c.item) }
         }
         onDispose { gs.history = null; gs.siblings = null; gs.clipInfo = null }
     }
@@ -295,8 +295,9 @@ private fun KlippAppContent(
     // release the source decoder only when the source is actually closed (not when the phone rotates)
     LaunchedEffect(sourceMedia) { if (sourceMedia == null) sourcePlayback?.close() }
     // (with "add imported clips to the timeline" the clips are on the timeline already – the media panel stays shut)
-    // a picked MotionCam .mcraw is developed into a log clip first (importMcraw: a placeholder at once, its develop in its
-    // place when ready); the progress shows in a strip that takes no touches
+    // picked RAW video (.mcraw, .rraw, .CRAW, a folder of DNGs) is developed into a log clip first, at the RAW tab's
+    // settings (importMcraw: a placeholder at once, its develop in its place when ready); the progress shows in a strip
+    // that takes no touches
     var mcrawProgress by remember { mutableStateOf<String?>(null) }
     fun importPicked(uris: List<android.net.Uri>, raw: se.gendut.klipp.engine.CrawSettings = se.gendut.klipp.engine.CrawSettings()) {
         val c = controller ?: return
@@ -306,18 +307,23 @@ private fun KlippAppContent(
         }
         if (!AppPrefs.addOnImport(context)) mediaOpen = true
     }
-    var pendingCrawImport by remember(controller, controller?.currentId) { mutableStateOf<List<android.net.Uri>?>(null) }
-    /** Picked files (the system picker or Klipp's own): .CRAW asks its develop settings first, the rest goes in. */
+    /**
+     * Picked files (the system picker or Klipp's own) go in; with RAW video among them – any format – its develop is
+     * asked first (log, EI, quality, quick import: RawImportDialog), the same for all (an RGB-cell .CRAW, developed on the
+     * CPU, gets the same EI and quality and the nearest log it can make).
+     */
+    var pendingRawImport by remember(controller, controller?.currentId) { mutableStateOf<List<android.net.Uri>?>(null) }
     fun pick(uris: List<android.net.Uri>) {
-        if (controller != null && uris.isNotEmpty()) scope.launch {
-            if (controller.hasCraw(uris)) pendingCrawImport = uris else importPicked(uris)
+        if (controller == null || uris.isEmpty()) return
+        scope.launch {
+            val raw = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { uris.count { se.gendut.klipp.engine.RawKind.of(context, it) != null } }
+            if (raw > 0) pendingRawImport = uris else importPicked(uris)
         }
     }
     val picker = rememberVideoPicker { uris -> pick(uris) }
-    pendingCrawImport?.let { files ->
-        CrawDevelopDialog(se.gendut.klipp.engine.CrawSettings(), importing = true, onClose = { pendingCrawImport = null }) {
-            importPicked(files, it)
-        }
+    pendingRawImport?.let { files ->
+        val count = remember(files) { files.size }
+        RawImportDialog(count, onClose = { pendingRawImport = null }) { importPicked(files, McrawFolder.crawSettings(context)) }
     }
     // Klipp's own video picker (previews of log video, newest first); its "Files app" opens the system one
     var videoPicker by remember { mutableStateOf(false) }
@@ -346,6 +352,8 @@ private fun KlippAppContent(
     }
     // (the agent bridge's render diagnostics read the grades as the pre-render does)
     LaunchedEffect(gs) { McpBridge.gradesOf = { HashMap(gs.grades) }; McpBridge.gradeState = gs }
+    // (the test build's bridge sets the timeline look's LUT as the Look panel does)
+    if (BuildConfig.TEST_HOOKS) LaunchedEffect(grade) { McpBridge.timelineLook = grade }
     LaunchedEffect(controller) { controller?.captionPicker = { captionPicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/*", "application/octet-stream", "*/*")) } }
     // nothing selected: properties close; a clip is selected: the caption is deselected (one selection at a time)
     LaunchedEffect(state.selected) { if (state.selected == null) state.inspecting = false else state.selectedCaption = null }
@@ -382,7 +390,7 @@ private fun KlippAppContent(
             AppPrefs.setNotifyAsked(context)
             notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (c.snapshot.sequence?.video?.any { it.clips.isNotEmpty() } != true) { toaster.show(Str.t(R.string.app_timeline_empty)); return }
+        if (!se.gendut.klipp.engine.CompositionBuilder.exportHasContent(c.snapshot)) { toaster.show(Str.t(R.string.app_timeline_empty)); return }
         // MotionCam clips still in their placeholder or quick (half size) develop: the export waits for the full ones
         val drafts = c.snapshot.media.count { m -> c.uriOf(m.id).let { se.gendut.klipp.engine.McrawStore.isDraft(context, it) || se.gendut.klipp.engine.Placeholder.isPlaceholder(it) } }
         if (drafts > 0) { toaster.show(Str.p(R.plurals.mcraw_export_wait, drafts, drafts)); return }
@@ -395,6 +403,8 @@ private fun KlippAppContent(
     var shareNext by remember { mutableStateOf(false) }
     fun runExport(settings: se.gendut.klipp.engine.ExportSettings, name: String) {
         val c = controller ?: return
+        // (also asked here: "Try again" after a refused start comes straight here, with the timeline as it is now)
+        if (!se.gendut.klipp.engine.CompositionBuilder.exportHasContent(c.snapshot)) { toaster.show(Str.t(R.string.app_timeline_empty)); return }
         se.gendut.klipp.engine.ExportSettings.save(context, c.currentId, settings)
         lastExportAsk = settings to name
         // color-graded clips always become SDR (grading is done in SDR) – except HLG made from the grades' OpenDRT
@@ -411,12 +421,15 @@ private fun KlippAppContent(
         val look = lookOf(grade)
         val master = mixMaster(mix)
         val grades = HashMap(gs.grades)
+        // the matte, the transitions' blur and what titles follow, as they are now: the export is built later and reads
+        // them for every frame, perhaps with another project open (see CompositionBuilder.buildFull)
+        val side = se.gendut.klipp.engine.ProjectSide.frozen()
         state.playing = false
         // run by the export service once it is in the foreground (refused: the dialog below, nothing made)
         se.gendut.klipp.engine.ExportJobs.start(context, name) { ctx, onProgress ->
             if (proRes.isNotEmpty()) try { se.gendut.klipp.engine.ProRes.await(ctx, proRes) }
                 catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e } catch (e: Exception) { return@start Result.failure(e) }
-            se.gendut.klipp.engine.Exporter.export(ctx, snap, uris, name, look, master, grades, st, onProgress)
+            se.gendut.klipp.engine.Exporter.export(ctx, snap, uris, name, look, master, grades, st, side, onProgress)
         }
     }
     // while an export runs the preview lets go of its decoders (a screen that comes back during one too); after it,
@@ -504,6 +517,8 @@ private fun KlippAppContent(
             hlgReady = hlgReadyOf(inUse, lookOf(grade)),
             hlgWhyNot = hlgWhyNot(inUse, lookOf(grade)),
             hlgSdrNote = hlgSdrNote(inUse),
+            // (a Mono project exports one channel – said in the options, see CompositionBuilder)
+            projectMono = q?.mono == true,
             onDismiss = { exportAsk = false },
             onShare = { st, name -> exportAsk = false; shareNext = true; runExport(st, name) },
         ) { st, name -> exportAsk = false; shareNext = false; runExport(st, name) }
@@ -565,6 +580,9 @@ private fun KlippAppContent(
     LaunchedEffect(state.playing) { if (!state.playing && voice.phase == -1) stopVoice() }
     val audioTools = remember(controller) {
         controller?.let { c ->
+            // (F68: a track's dragged effect values being saved – named as the live controls name them)
+            fun trackSaving(i: Int, slot: Int, m: Map<String, Double>): ((Long) -> Unit)? =
+                c.snapshot.sequence?.audio?.getOrNull(i)?.let { t -> state.onFxSaving?.invoke(se.gendut.klipp.engine.FxRegistry.trackKey(t.id), slot, m) }
             AudioTools(
                 tracks = { c.snapshot.sequence?.audio?.take(MAX_AUDIO_TRACKS).orEmpty() },
                 toggleKf = { i, at, db -> c.toggleTrackKeyframe(i, at, db) },
@@ -579,10 +597,11 @@ private fun KlippAppContent(
                         add = { c.addTrackFx(i, it) },
                         toggle = { c.toggleTrackFx(i, it) },
                         remove = { c.removeTrackFx(i, it) },
-                        setParam = { s, k, v -> c.setTrackFxParams(i, s, mapOf(k to v)) },
-                        setParams = { s, m -> c.setTrackFxParams(i, s, m) },
+                        setParam = { s, k, v -> c.setTrackFxParams(i, s, mapOf(k to v), trackSaving(i, s, mapOf(k to v))) },
+                        setParams = { s, m -> c.setTrackFxParams(i, s, m, trackSaving(i, s, m)) },
                         // heard directly in the playing chains, as a clip's
                         live = { s, k, v -> c.snapshot.sequence?.audio?.getOrNull(i)?.let { t -> state.onFxLive?.invoke(se.gendut.klipp.engine.FxRegistry.trackKey(t.id), s, k, v) } },
+                        cancel = { s, k, v -> c.snapshot.sequence?.audio?.getOrNull(i)?.let { t -> state.onFxCancel?.invoke(se.gendut.klipp.engine.FxRegistry.trackKey(t.id), s, k, v) } },
                         max = 5,
                         // a rendered effect on the track is worked out into each of its clips: the card shows how far
                         status = { e -> if (e.on && e.id in se.gendut.klipp.engine.AudioRenders.RENDERED) c.snapshot.sequence?.audio?.getOrNull(i)?.let { se.gendut.klipp.engine.AudioRenders.statusOfTrack(it) } else null },
@@ -629,7 +648,9 @@ private fun KlippAppContent(
     }
     if (playback != null) LaunchedEffect(playback) {
         // freeze frames and reversed files: the picture is wrong until they exist (a gap, forwards) – swapped in at once
-        androidx.compose.runtime.snapshotFlow { listOf(se.gendut.klipp.engine.FrameHolds.revision, se.gendut.klipp.engine.Reversals.revision, se.gendut.klipp.engine.FrameSnap.revision, se.gendut.klipp.engine.HoldVideos.revision, se.gendut.klipp.engine.AudioStreams.revision) }.collect {
+        // (F68, test builds: the preview's continuous mix, once its order is ready or refused)
+        playback.mixToken = { controller?.let { c -> c.snapshotProject?.let { "$it#${c.projectEpoch}" } } }
+        androidx.compose.runtime.snapshotFlow { listOf(se.gendut.klipp.engine.FrameHolds.revision, se.gendut.klipp.engine.Reversals.revision, se.gendut.klipp.engine.FrameSnap.revision, se.gendut.klipp.engine.HoldVideos.revision, se.gendut.klipp.engine.AudioStreams.revision, se.gendut.klipp.engine.mix.ContinuousPreview.revision) }.collect {
             playback.refresh(state.playhead.toDouble())
         }
     }
@@ -654,7 +675,9 @@ private fun KlippAppContent(
             // (not the render's own revision: a finished chunk would then cancel rendering of the next)
             listOf(controller.revision, gs.revision, se.gendut.klipp.engine.TransitionLooks.blur.toMap(), se.gendut.klipp.engine.RenderCache.renderAll, se.gendut.klipp.engine.RenderCache.renderRange, se.gendut.klipp.engine.RenderCache.slowRevision,
                 se.gendut.klipp.engine.RenderCache.cleared, se.gendut.klipp.engine.RenderCache.halted, se.gendut.klipp.engine.RenderCache.auto,
-                se.gendut.klipp.engine.VideoPipeline.previewShort, se.gendut.klipp.engine.VideoPipeline.renderFull, se.gendut.klipp.engine.FrameSnap.revision, se.gendut.klipp.engine.RenderCache.hold)
+                se.gendut.klipp.engine.VideoPipeline.previewShort, se.gendut.klipp.engine.VideoPipeline.renderFull, se.gendut.klipp.engine.FrameSnap.revision, se.gendut.klipp.engine.RenderCache.hold,
+                // a proxy finished (or was made again in another format): the chunks from it have other keys and are rendered again
+                se.gendut.klipp.engine.Proxies.revision)
         }.debounce(1200).collectLatest {
             val snap = controller.snapshot
             val grades = HashMap(gs.grades)
@@ -740,12 +763,35 @@ private fun KlippAppContent(
             .put("safeZone", org.json.JSONObject().put("platform", state.safeZone ?: "").put("alpha", state.safeZoneAlpha.toDouble()))
             .put("matte", se.gendut.klipp.engine.ProjectMatte.toJson())
             .put("fit", se.gendut.klipp.engine.ProjectFit.toJson())
-            .put("magnetic", state.magSide.toJson()) }
+            .put("magnetic", state.magSide.toJson())
+            .put("duckMarks", DuckMark.toJson(state.duckMarks)) }
         // the pieces get the clip's grade as part of the split (undone with it) – no separate color step
         controller.onSplit = { old, fresh ->
             gs.grades[old]?.let { g -> gs.setAll(fresh.associateWith { g }, record = false) }
+            gs.handOn(old, fresh)
+            se.gendut.klipp.engine.TransitionLooks.handOn(old, fresh)
             // the pieces of a disconnected clip stay disconnected (part of the cut, no step of its own)
             if (old in state.magSide.disconnected) state.magSide = state.magSide.copy(disconnected = state.magSide.disconnected + fresh)
+        }
+        // copy and paste: a copy gets the grade its original had when it was copied (with the key, mask, blend and crop –
+        // they are the grade's); Paste attributes puts the parts asked for on the receiving clips, undone with the
+        // engine's step of the same paste (or as a step of its own when the engine had nothing to change)
+        var copiedGrades = emptyMap<Long, se.gendut.klipp.engine.ClipGrade>()
+        controller.onCopied = { ids -> copiedGrades = ids.mapNotNull { id -> gs.grades[id]?.let { id to it } }.toMap() }
+        controller.onPasted = { made ->
+            val grades = made.mapNotNull { (new, old) -> copiedGrades[old]?.let { new to it } }.toMap()
+            if (grades.isNotEmpty()) gs.setAll(grades, record = false)
+        }
+        controller.onAttributes = { source, targets, what, step ->
+            val src = source?.let { copiedGrades[it] } ?: se.gendut.klipp.engine.ClipGrade()
+            val before = targets.associateWith { gs.grades[it] ?: se.gendut.klipp.engine.ClipGrade() }
+            val after = before.mapValues { (_, g) -> se.gendut.klipp.engine.ClipCopy.grade(src, g, what) }
+            if (after != before) {
+                gs.setAll(after, record = false)
+                val undo = { gs.setAll(before, record = false) }
+                val redo = { gs.setAll(after, record = false) }
+                if (step != null) state.linkToStep(step, undo, redo) else state.recordSide(Str.t(R.string.projectcontroller_undo_paste_attributes), undo, redo)
+            }
         }
         controller.onNewClips = { ids ->
             val added = ids.toSet()
@@ -773,9 +819,12 @@ private fun KlippAppContent(
                 if (free.isNotEmpty()) state.magSide = state.magSide.copy(disconnected = state.magSide.disconnected + free)
             }
         }
+        // (another project is about to be opened: the analyses running for this one stop – see leaveProjectAnalyses)
+        controller.onProjectLeaving = { leaveProjectAnalyses(); playback?.mixPreview?.leave() }
         controller.onExtraRestore = { o ->
             gs.load(o.optJSONObject("grades"))
             state.magSide = MagSide.fromJson(o.optJSONObject("magnetic"))
+            state.duckMarks = DuckMark.fromJson(o.optJSONObject("duckMarks"))
             se.gendut.klipp.engine.RenderCache.renderAll = false
             se.gendut.klipp.engine.RenderCache.halted = false
             se.gendut.klipp.engine.TransitionLooks.load(o.optJSONObject("transitionBlur"))
@@ -804,6 +853,10 @@ private fun KlippAppContent(
         state.onRemoveMarker = { controller.removeMarker(it); toaster.show(Str.t(R.string.app_marker_removed)) }
         state.onClearMarkers = { controller.clearMarkers(); toaster.show(Str.t(R.string.app_markers_removed)) }
         state.onSpeed = { id, p -> CrashReport.note("speed $p % on clip $id"); controller.setSpeed(id, p) }
+        state.onFitLength = { id, s -> CrashReport.note("length $s s by speed on clip $id"); controller.fitLength(id, s) }
+        state.onCopyClips = { ids -> CrashReport.note("copy ${ids.size} clips"); controller.copyClips(ids) }
+        state.onPasteClips = { at, insert -> CrashReport.note("paste at $at insert=$insert"); controller.pasteClips(at.toDouble(), insert) }
+        state.onPasteAttributes = { ids, what -> CrashReport.note("paste attributes on ${ids.size} clips: $what"); controller.pasteAttributes(ids, what) }
         state.onBeatMarkers = { controller.addBeatMarkers(it) }
         state.onReframe = { id -> AutoReframe.start(context, controller, id) { m -> toaster.show(m) } }
         state.onFollowPerson = { id -> state.inspecting = false; addSheet = null; followPersonFor = id }
@@ -812,7 +865,12 @@ private fun KlippAppContent(
         state.onCaptionsVisible = { controller.setCaptionsVisible(it) }
         state.uriOfItem = controller::uriOf
         // audio effect controls are heard directly (playback chains), without a rebuild
-        state.onFxLive = { clip, i, param, v -> playback?.fx?.live(clip, i, param, v) }
+        state.onFxLive = { clip, i, param, v -> playback?.fx?.live(clip, i, param, v); playback?.mixPreview?.liveParam(clip, i, param, v) }
+        // (a drag called off: the old path's chains get the saved value back, the continuous mix's override is reverted)
+        state.onFxCancel = { clip, i, param, v -> playback?.fx?.live(clip, i, param, v); playback?.mixPreview?.liveParam(clip, i, param, null) }
+        // (F68: a save names the dragged changes it saves – the continuous mix commits them with the plan holding them)
+        state.onFxSaving = { clip, i, values -> playback?.mixPreview?.saving(clip, i, values) }
+        state.onLevelSaving = { clip, db -> playback?.mixPreview?.levelSaving(clip, db) }
         // the master (fader and normalization) lives in the app, not the engine: to playback and saved – and an undo step
         // of its own, in the same history as the timeline (it used to be left out: undo took the latest cut instead)
         fun applyMaster() { playback?.master = mixMaster(mix); playback?.refresh(state.playhead.toDouble()); controller.requestSave() }
@@ -1324,9 +1382,12 @@ private fun KlippAppContent(
             AddAction.SOUND -> audioTools?.addSound?.let { add ->
                 // simple mode: Sounds, with the mockup's two switches under the list (ducking, a fade at the film's end)
                 val footer: (@Composable () -> Unit)? = if (state.simple) ({
-                    SimpleSoundSwitches(state, audioTools.duck, audioTools.unduck) { ids, end, on -> controller?.fadeSoundsAtEnd(ids, end, on) ?: Result.success(0) }
+                    // (simple mode's switch: only the ducking's own curves – one drawn by hand stays)
+                    SimpleSoundSwitches(state, { ts, on, done -> controller?.simpleDucking(ts, on, done) ?: done() },
+                        { ids, end, on -> controller?.fadeSoundsAtEnd(ids, end, on) ?: Result.success(0) })
                 }) else null
-                SoundFxSheet(onDismiss = { addSheet = null }, speech = true, title = if (state.simple) stringResource(R.string.simple_sounds) else null, footer = footer) { file, name, secs -> add(file, name, secs); addSheet = null }
+                SoundFxSheet(onDismiss = { addSheet = null }, speech = true, title = if (state.simple) stringResource(R.string.simple_sounds) else null, footer = footer,
+                    inUse = { controller?.mediaInUse() ?: se.gendut.klipp.engine.MediaRefs.Inventory.UNKNOWN }) { file, name, secs -> add(file, name, secs); addSheet = null }
             }
             AddAction.VOICE -> VoiceSheet(voice) { addSheet = null }
             AddAction.TITLE -> TitleSheet(state) { addSheet = null }
@@ -1344,7 +1405,7 @@ private fun KlippAppContent(
         if (controller != null && sourcePlayback != null) {
             MediaSheet(mediaOpen, remember(controller) { controllerLibrary(controller) }, ::openImport, onOpen = { if (openableSource(it)) { state.playing = false; playback?.player?.pause(); sourceMedia = it; mediaOpen = false; goTo(0) } }, onClose = { mediaOpen = false },
                 onOpenText = { if (openableSource(it)) { state.sourceInText = true; state.playing = false; playback?.player?.pause(); sourceMedia = it; mediaOpen = false; goTo(0) } })
-            ExportOverlay(exportJob?.takeIf { it.active }?.percent) { se.gendut.klipp.engine.ExportJobs.cancel(se.gendut.klipp.engine.ExportJobs.Reason.USER) }
+            ExportOverlay(exportJob?.takeIf { it.active }?.percent, mixing = exportJob?.takeIf { it.active }?.mixing) { se.gendut.klipp.engine.ExportJobs.cancel(se.gendut.klipp.engine.ExportJobs.Reason.USER) }
         }
 
         } // end of the editor (not full screen)
@@ -1396,14 +1457,24 @@ private fun KlippAppContent(
                     },
                 ) { n, w, h, f, sr, fill ->
                     showSettings = false
-                    if (matte != se.gendut.klipp.engine.ProjectMatte.value) { se.gendut.klipp.engine.ProjectMatte.value = matte; controller.requestSave() }
+                    // (the matte is a step to undo, like the look it is part of: it was set and saved with none)
+                    val matteWas = se.gendut.klipp.engine.ProjectMatte.value
+                    if (matte != matteWas) {
+                        val matteNow = matte
+                        se.gendut.klipp.engine.ProjectMatte.value = matteNow; controller.requestSave()
+                        state.recordSide(Str.t(R.string.matte_title), { se.gendut.klipp.engine.ProjectMatte.value = matteWas; controller.requestSave() },
+                            { se.gendut.klipp.engine.ProjectMatte.value = matteNow; controller.requestSave() })
+                    }
                     if (n != controller.currentName) controller.renameProject(controller.currentId, n)
                     // the clips follow the project's Fill / Fit: on a new frame, or when the setting changes (a setting kept for clips added
                     // later too)
-                    val fitChanged = fill != se.gendut.klipp.engine.ProjectFit.fill
+                    // (the setting itself is undone and redone with the step that changes the clips' scales, see fitStep)
+                    val fitWas = se.gendut.klipp.engine.ProjectFit.fill
+                    val fitChanged = fill != fitWas
                     if (fitChanged) { se.gendut.klipp.engine.ProjectFit.fill = fill; controller.requestSave() }
-                    if (q == null || w != q.width || h != q.height || kotlin.math.abs(f - controller.snapshot.fps) > 0.001 || sr != q.sampleRate) controller.setSequenceSettings(w, h, f, sr, fill = fill)
-                    else if (fitChanged) controller.refitToFrame(fill)
+                    if (q == null || w != q.width || h != q.height || kotlin.math.abs(f - controller.snapshot.fps) > 0.001 || sr != q.sampleRate)
+                        controller.setSequenceSettings(w, h, f, sr, fill = fill, fitWas = fitWas.takeIf { fitChanged })
+                    else if (fitChanged) controller.refitToFrame(fill, fitWas)
                 }
             }
         }
@@ -1530,7 +1601,7 @@ internal fun TimecodeDialog(now: Float, onDismiss: () -> Unit, onGo: (Float) -> 
 /**
  * Pre-render chip at the timeline: "Render" when there are heavy parts that aren't rendered (then everything plays from
  * finished files, without lag); during rendering, the progress – tap to cancel. It also says what is being prepared in
- * the background – proxies, node caches, freeze frames as video – and that a render waits for a proxy: after an import
+ * the background – proxies, node caches, freeze frames as video, sound put in time – and that a render waits for a proxy: after an import
  * of camera files that takes minutes, and the picture plays heavier until it is done.
  */
 @Composable
@@ -1543,24 +1614,25 @@ internal fun RenderChip(modifier: Modifier, selection: ClosedFloatingPointRange<
     val selTodo = selection != null && rc.states.any { it.heavy && !it.ready && it.a < selection.endInclusive - 1e-6 && it.b > selection.start + 1e-6 }
     // background preparation: each file's progress (−1 = queued) averaged
     val prep = se.gendut.klipp.engine.Proxies.progress.values.toList() + se.gendut.klipp.engine.NodeCache.progress.values.toList() +
-        se.gendut.klipp.engine.ProRes.progress.values.toList() +
+        se.gendut.klipp.engine.ProRes.progress.values.toList() + se.gendut.klipp.engine.AudioStreams.progress.values.toList() +
         List(se.gendut.klipp.engine.HoldVideos.busy) { -1 }
     val prepPct = if (prep.isEmpty()) 0 else prep.sumOf { it.coerceAtLeast(0) } / prep.size
     val preparing = prep.isNotEmpty()
     AnimatedVisibility(p != null || todo || preparing, modifier = modifier, enter = fadeIn() + scaleIn(initialScale = 0.8f), exit = fadeOut() + scaleOut(targetScale = 0.8f)) {
         val actionable = p != null || todo || rc.renderAll
         Row(
-            Modifier.height(30.dp).clip(RoundedCornerShape(15.dp)).background(K.SurfaceHighest)
+            // (as high as the ruler's row lets it be: it lies in that row, see Shell)
+            Modifier.height(24.dp).clip(RoundedCornerShape(12.dp)).background(K.SurfaceHighest)
                 .then(if (!actionable) Modifier else Modifier.clickable {
                     haptics.confirm()
                     if (p != null || rc.renderAll) { rc.renderAll = false; rc.renderRange = null; rc.halted = true }
                     else { rc.halted = false; rc.renderRange = if (selTodo) selection else null; rc.renderAll = true }
                 })
-                .padding(horizontal = 10.dp).testTag("renderChip"),
+                .padding(horizontal = 9.dp).testTag("renderChip"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Ic.Bolt, null, tint = if (p != null) K.Primary else K.OnSurface, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
+            Icon(Ic.Bolt, null, tint = if (p != null) K.Primary else K.OnSurface, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(3.dp))
             Text(
                 when {
                     rc.waitingForDevelop -> stringResource(R.string.mcraw_waiting_develops)
@@ -1571,7 +1643,7 @@ internal fun RenderChip(modifier: Modifier, selection: ClosedFloatingPointRange<
                     todo -> stringResource(R.string.app_render)
                     else -> pluralStringResource(R.plurals.app_preparing, prep.size, prep.size, prepPct)
                 },
-                color = K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                color = K.OnSurface, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
             )
         }
     }
@@ -1711,7 +1783,9 @@ fun hlgSdrNote(grades: Collection<se.gendut.klipp.engine.ClipGrade>): String? {
 
 fun lookOf(g: ColorGrade) = se.gendut.klipp.engine.Look(
     g.exposure.value, g.contrast.value, g.temp.value, g.tint.value, g.sat.value,
-    lut = g.lutName?.let { se.gendut.klipp.engine.LutStore.get(it) }, lutMix = g.lutMix.value, tetra = g.tetra,
+    // (the store's revision read too: a file imported under the look's name changes no value here, and the player's look,
+    // the monitor and the screen's LUT cache – which compare the table they hold – went on with the old one)
+    lut = g.lutName?.let { se.gendut.klipp.engine.LutStore.revision; se.gendut.klipp.engine.LutStore.get(it) }, lutMix = g.lutMix.value, tetra = g.tetra,
 )
 
 fun gradeToJson(g: ColorGrade, m: AudioMix): org.json.JSONObject = org.json.JSONObject()
@@ -1724,7 +1798,9 @@ suspend fun gradeFromJson(o: org.json.JSONObject, g: ColorGrade, m: AudioMix) {
     g.exposure.snapTo(o.optDouble("exposure", 0.0).toFloat()); g.contrast.snapTo(o.optDouble("contrast", 0.0).toFloat())
     g.temp.snapTo(o.optDouble("temp", 0.0).toFloat()); g.tint.snapTo(o.optDouble("tint", 0.0).toFloat())
     g.sat.snapTo(o.optDouble("sat", 0.0).toFloat())
-    g.lutName = if (o.isNull("lut")) null else o.optString("lut").takeIf { se.gendut.klipp.engine.LutStore.get(it) != null }
+    // a LUT that isn't here (deleted, or a project from another phone) keeps its name: it renders without it, and the
+    // next save doesn't erase it from the project – it is there again once the LUT is
+    g.lutName = if (o.isNull("lut")) null else o.optString("lut").ifBlank { null }
     g.lutMix.snapTo(o.optDouble("lutMix", 1.0).toFloat()); g.tetra = o.optBoolean("tetra", true)
     m.gains[AudioMix.MASTER].snapTo(o.optDouble("master", 0.75).toFloat())
     m.normDb = o.optDouble("norm", 0.0).toFloat().let { if (it.isNaN()) 0f else it }
@@ -1879,4 +1955,7 @@ private fun controllerProjects(c: se.gendut.klipp.engine.ProjectController) = ob
         val (last, status) = c.backupStatus(id)
         return BackupInfo(last?.time, status == se.gendut.klipp.engine.Backups.Status.CHANGED, last?.complete ?: true)
     }
+    override fun keptFiles() = c.keptPackages()
+    override fun saveKept(key: String, to: android.net.Uri) { c.saveKept(key, to) }
+    override fun dropKept(key: String) { c.dropKept(key) }
 }

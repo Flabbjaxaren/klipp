@@ -29,4 +29,28 @@ class SpeechDuckTest {
         val w = SpeechDuck.speechOnly(listOf(1.0 to 1.5, 8.0 to 8.5), listOf(0.0 to 5.0))
         assertEquals(listOf(1.0 to 1.5), w)
     }
+
+    /** A narration made in the app has no transcript: its clip counts as spoken, start to end – a sound effect doesn't. */
+    @Test fun aVoiceMadeInTheAppCountsAsSpokenWithoutATranscript() {
+        // (item, start, end) beside the music: the camera's sound (transcribed), a text read aloud, a whoosh
+        val clips = listOf(Triple(1L, 0.0, 8.0), Triple(7L, 8.2, 10.2), Triple(9L, 5.0, 5.6))
+        val voices = SpeechDuck.voices(clips, transcribed = setOf(1L)) { it == 7L }
+        assertEquals(listOf(8.2 to 10.2), voices)
+        // with the words it gives one more stretch for the music to go down under
+        val r = SpeechDuck.regions(listOf(1.0 to 1.3, 1.5 to 1.9) + voices)
+        assertEquals(2, r.size)
+        assertEquals(8.2 - SpeechDuck.PRE, r[1].first, 1e-9)
+        assertEquals(10.2 + SpeechDuck.POST, r[1].second, 1e-9)
+        // a voice-over that was transcribed goes by its words, like everything else
+        assertEquals(emptyList<Pair<Double, Double>>(), SpeechDuck.voices(clips, transcribed = setOf(1L, 7L)) { it == 7L })
+    }
+
+    /** Ducking again starts from the level between the words, not from where the last run left the music. */
+    @Test fun duckingAgainDoesNotLowerTheMusicFurther() {
+        val first = SpeechDuck.keys(listOf(2.0 to 4.0), 0.0, 10.0, SpeechDuck.baseLevel(-20.0, emptyList()), -12.0)
+        assertEquals(-32.0, first.minOf { it.second }, 1e-9)
+        // the clip now reports the level it is at (down), and has the first run's keys
+        val again = SpeechDuck.keys(listOf(2.0 to 4.0), 0.0, 10.0, SpeechDuck.baseLevel(-32.0, first.map { it.second }), -12.0)
+        assertEquals(first, again)
+    }
 }

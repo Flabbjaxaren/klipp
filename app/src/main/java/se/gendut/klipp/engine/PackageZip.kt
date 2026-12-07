@@ -1,6 +1,5 @@
 package se.gendut.klipp.engine
 
-import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
@@ -12,7 +11,8 @@ import java.util.zip.ZipInputStream
  * What a project package may hold, counted in the bytes the zip actually gives (never its headers' claimed sizes).
  * The project, side file, manifest and thumbnail are read into memory, so they are bounded each and together; media
  * are streamed to disk (bounded by the free space, see [ProjectPackage.read]) and only by [maxTotalBytes].
- * [ProjectPackage.write] keeps to the same limits, so a package Klipp writes is always one it reads back.
+ * [ProjectPackage.write] keeps to the same limits, so a package Klipp writes is always one it reads back – on a phone
+ * with the memory for it: these are the format's limits, and a phone reads within what its own heap holds ([forHeap]).
  */
 internal data class PackageLimits(
     val maxEntries: Int = 50_000,
@@ -26,7 +26,25 @@ internal data class PackageLimits(
     /** Everything but media, together. */
     val maxMetadataBytes: Long = 128L shl 20,
     val maxTotalBytes: Long = 1L shl 40,
-)
+) {
+    companion object {
+        /**
+         * The limits for reading a package into an app heap of [heap] bytes. Under the format's limits is not the same
+         * as fitting in this phone's memory: a side file is held as its bytes, then as text, then as parsed JSON –
+         * together about seven times its size – so what is read into memory is bounded by a sixteenth of the heap each
+         * (the manifest, parsed too, by half of that), never by more than the format allows. Media and entries that
+         * are passed over are streamed, and keep the format's limits.
+         */
+        fun forHeap(heap: Long = Runtime.getRuntime().maxMemory()): PackageLimits {
+            val f = PackageLimits()
+            val one = (heap / 16).coerceAtLeast(1L shl 20)
+            return f.copy(
+                maxProjectBytes = minOf(f.maxProjectBytes, one), maxSideBytes = minOf(f.maxSideBytes, one),
+                maxManifestBytes = minOf(f.maxManifestBytes, one / 2), maxThumbBytes = minOf(f.maxThumbBytes, one / 2),
+            )
+        }
+    }
+}
 
 /** The package is larger than [PackageLimits] allow. */
 internal class PackageTooLarge(msg: String) : IOException(msg)
@@ -87,12 +105,33 @@ internal class PackageZip(
 
     fun read(b: ByteArray): Int = read(b, 0, b.size)
 
-    /** The rest of the current entry (bounded by its limit). */
+    /**
+     * The rest of the current entry (bounded by its limit). Gathered in pieces and joined once: twice the entry's size
+     * at the most, where a growing buffer holds its old and new halves and then the copy (three times and more).
+     */
     fun readBytes(): ByteArray {
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(1 shl 16)
-        while (true) { val n = read(buf, 0, buf.size); if (n < 0) break; out.write(buf, 0, n) }
-        return out.toByteArray()
+        val parts = ArrayList<ByteArray>()
+        var size = 0
+        var buf = ByteArray(1 shl 16)
+        var at = 0
+        while (true) {
+            val n = read(buf, at, buf.size - at)
+            if (n < 0) break
+            at += n; size += n
+            if (at == buf.size) { parts += buf; buf = ByteArray(1 shl 16); at = 0 }
+        }
+        val out = ByteArray(size)
+        var o = 0
+        for (p in parts) { p.copyInto(out, o); o += p.size }
+        buf.copyInto(out, o, 0, at)
+        return out
+    }
+
+    /** The current entry as a stream (every byte through the counted [read]). */
+    fun stream(): InputStream = object : InputStream() {
+        private val one = ByteArray(1)
+        override fun read(): Int { while (true) { val n = this@PackageZip.read(one, 0, 1); if (n < 0) return -1; if (n > 0) return one[0].toInt() and 0xFF } }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = if (len == 0) 0 else this@PackageZip.read(b, off, len)
     }
 
     private fun stop() {

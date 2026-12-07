@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import se.gendut.klipp.engine.LayerMask
 import se.gendut.klipp.engine.MaskKey
@@ -61,6 +62,9 @@ object MaskTrackService {
             val cur = gs.shown(c.id)?.layer?.mask ?: return null
             return cur.replaceKeys(lo, hi, MaskKey.fromTrack(track.withSmooth(SMOOTH), base, lo, hi))
         }
+        // (the project's grades the mask is in: the track – and its preview, and the playhead following it – only there,
+        // on this clip; see GradeState.stillSame)
+        val session = gs.session
         job = scope.launch {
             // progress in the image: the mask follows the track so far, a few times per second
             val ticker = launch {
@@ -71,7 +75,8 @@ object MaskTrackService {
                     val sorted = samples.toList().sortedBy { it.t }
                     if (sorted.isEmpty()) continue
                     val part = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { WindowTracker.merge(sorted) }.getOrNull() }
-                    part?.let { withTrack(it) }?.let { m -> gs.of(c.id).let { g -> gs.setLive(c.id, g.copy(layer = (g.layer ?: return@let).copy(mask = m))) } }
+                    if (!gs.stillSame(session, c)) continue
+                    part?.let { withTrack(it) }?.let { m -> gs.publishLive(session, c) { g -> g.layer?.let { l -> g.copy(layer = l.copy(mask = m)) } } }
                     // forward first, then backward (forward counts as done once it has stalled a couple of times)
                     val f = fwd.get(); val b = bwd.get()
                     stall = if (f == lastF) stall + 1 else 0
@@ -87,9 +92,11 @@ object MaskTrackService {
                         if (smp.t >= ref) fwd.set(smp.t) else bwd.set(smp.t)
                     })
                 ticker.cancel()
+                // (another project's clip with the same number, or another clip under it after an Undo: not this one's track)
+                if (!gs.stillSame(session, c)) { message = Str.t(R.string.analysis_not_kept); return@launch }
                 val m = withTrack(track) ?: return@launch
                 // one undo step for the whole track
-                gs.of(c.id).let { g -> g.layer?.let { l -> gs.set(c.id, g.copy(layer = l.copy(mask = m))) } }
+                gs.publish(session, c) { g -> g.layer?.let { l -> g.copy(layer = l.copy(mask = m)) } }
                 scope.launch { gs.endLive() }
                 follow?.invoke(playhead)
                 val secs = (System.nanoTime() - t0) / 1e9
@@ -98,7 +105,7 @@ object MaskTrackService {
                 message = Str.p(R.plurals.masktrack_done, n, track.end - track.t0, secs, n) +
                     (if (track.weak > 0) " · " + Str.p(R.plurals.masktrack_weak_frames, track.weak, track.weak) else "")
             } catch (e: kotlinx.coroutines.CancellationException) {
-                message = Str.t(R.string.masktrack_canceled)
+                message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.masktrack_canceled)
                 scope.launch { gs.endLive() }
                 throw e
             } catch (e: Throwable) {
@@ -113,6 +120,17 @@ object MaskTrackService {
     }
 
     fun cancel() { job?.cancel(); job = null }
+
+    /** The tracking stopped by [leave] (its message says why). */
+    private var left: kotlinx.coroutines.Job? = null
+
+    /** The project is being left: a tracking running for it stops, and the last one's message (of a clip number) goes. */
+    fun leave() {
+        message = null
+        done = false
+        lastClip = null
+        if (job?.isActive == true) { left = job; cancel() }
+    }
 
     /** Tracking smoothing (same as the windows' default). */
     private const val SMOOTH = 0.3f

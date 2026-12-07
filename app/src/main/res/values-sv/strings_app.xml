@@ -116,6 +116,12 @@
     <string name="app_volume_lines">Volymlinjer</string>
     <string name="app_back">Tillbaka</string>
     <string name="app_ramp">Ramp</string>
+    <string name="speed_custom">Egen…</string>
+    <string name="speed_percent">Hastighet (%)</string>
+    <string name="speed_length">Eller klippets nya längd</string>
+    <string name="speed_result">%1$s %% · %2$s långt</string>
+    <string name="speed_range">Hastigheten kan vara %1$d–%2$d %%</string>
+    <string name="speed_hint">Skriv en hastighet, eller en längd som tidkod (412 = 4 s 12 rutor, +12 = 12 rutor längre)</string>
     <string name="app_conform">Slow-mo %1$s→%2$s</string>
     <string name="app_split_handle">Avdelare mellan bilden och tidslinjen</string>
     <string name="app_freeze">Frys</string>
@@ -132,6 +138,20 @@
     <string name="app_seconds">%1$d s</string>
     <string name="app_half_second">0,5 s</string>
     <string name="app_copy">Visa i källan</string>
+    <string name="clipboard_copy">Kopiera</string>
+    <string name="clipboard_copy_desc">Kopiera och klistra in</string>
+    <string name="clipboard_paste">Klistra in</string>
+    <string name="clipboard_paste_over">Klistra in här, över det som ligger där</string>
+    <string name="clipboard_paste_insert">Klistra in här och skjut resten framåt</string>
+    <string name="clipboard_attributes">Klistra in egenskaper…</string>
+    <string name="clipboard_attr_title">Klistra in egenskaper</string>
+    <string name="clipboard_attr_hint">Från det kopierade klippet till det som är markerat.</string>
+    <string name="clipboard_attr_motion">Position, storlek och rotation</string>
+    <string name="clipboard_attr_opacity">Opacitet</string>
+    <string name="clipboard_attr_color">Färg</string>
+    <string name="clipboard_attr_picture">Blandning, nyckling, mask och beskärning</string>
+    <string name="clipboard_attr_volume">Volym</string>
+    <string name="clipboard_attr_soundfx">Ljudeffekter</string>
     <string name="app_split">Dela</string>
     <string name="app_speed">Hastighet</string>
     <string name="app_forward">Framlänges</string>

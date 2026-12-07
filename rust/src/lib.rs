@@ -240,6 +240,12 @@ impl Bridge {
                 // away from the cut, a fade; across the cut, a crossfade). Same parameters as
                 // sequence.applyVideoTransition / applyAudioTransition: clip, edge ("in"/"out"), frames, effect,
                 // plus "audio": bool. One undo step.
+                // With "cross": true it is the engine's own plan instead – a crossfade centred on the cut when a clip
+                // touches that edge, else a fade to or from nothing – put in place of whatever is on that side of the
+                // clip, still as one edit: the app used to remove the old transition and apply the new one as two
+                // engine edits, so one gesture took two Undos (the first leaving no transition at all) and a refused
+                // apply had already removed the old one. A transition already on that edge lends its look (effect,
+                // its settings, reverse) to the new one: changing a length never turns a dip into a plain dissolve.
                 use filmcraft_engine::project::{TrackKind, TransitionAlign, TransitionId};
                 let Some(clip) = params["clip"].as_u64() else {
                     return json!({"ok": false, "error": "needs clip"}).to_string();
@@ -247,6 +253,7 @@ impl Bridge {
                 let edge_in = params["edge"].as_str() == Some("in");
                 let kind = if params["audio"].as_bool().unwrap_or(false) { TrackKind::Audio } else { TrackKind::Video };
                 let frames = params["frames"].as_i64().unwrap_or(1).max(1);
+                let cross = params["cross"].as_bool().unwrap_or(false);
                 let (track, mut tr) = match filmcraft_engine::commands::preview_transition(&self.session, &params, kind) {
                     Ok(x) => x,
                     Err(e) => return json!({"ok": false, "error": e.to_string()}).to_string(),
@@ -258,7 +265,9 @@ impl Bridge {
                     return json!({"ok": false, "error": "no such clip"}).to_string();
                 };
                 let want = rate.tick_of(frames);
-                if edge_in {
+                if cross {
+                    // the engine's plan as it is (placed and clamped as applyVideo/AudioTransition would)
+                } else if edge_in {
                     let dur = want.min(ce - cs);
                     tr.from = None;
                     tr.start = cs;
@@ -282,7 +291,18 @@ impl Bridge {
                     tr.id = TransitionId(ctx.alloc());
                     // the transition on that side of the clip is replaced (a crossfade into the neighbour, an earlier fade)
                     let c = filmcraft_engine::project::ClipId(clip);
-                    t.transitions.retain(|x| if edge_in { x.to != Some(c) } else { x.from != Some(c) });
+                    let on_edge = |x: &filmcraft_engine::project::Transition| if edge_in { x.to == Some(c) } else { x.from == Some(c) };
+                    if cross && let Some(old) = t.transitions.iter().find(|x| on_edge(x)) {
+                        tr.effect = old.effect.clone();
+                        tr.reverse = old.reverse;
+                    }
+                    t.transitions.retain(|x| !on_edge(x));
+                    if cross {
+                        // and, as the engine's add_transition does, one at the same place: the neighbour's fade that
+                        // ends (or starts) at the shared cut would otherwise lie under the crossfade
+                        let r = tr.range();
+                        t.transitions.retain(|x| !(x.range().overlaps(&r) && (x.from == tr.from || x.to == tr.to)));
+                    }
                     let id = tr.id;
                     t.transitions.push(tr);
                     t.sort();
@@ -290,6 +310,46 @@ impl Bridge {
                 });
                 return match r {
                     Ok(id) => json!({"ok": true, "result": {"transition": id.0}}).to_string(),
+                    Err(e) => json!({"ok": false, "error": e.to_string()}).to_string(),
+                };
+            }
+            "klipp.removePauses" => {
+                // The pauses within a take: between two words heard through the same clip, or through pieces of the
+                // same file that lie end to end on a track (a take already cut by text). The engine's own command takes
+                // every stretch without words for a pause – the pictures between two interviews, the montage before the
+                // first line – and removed them with the silence.
+                use filmcraft_edit::transcript as tx;
+                let min = filmcraft_engine::time::Tick::from_seconds_f64(params["minSeconds"].as_f64().unwrap_or(1.0));
+                let keep = filmcraft_engine::time::Tick::from_seconds_f64(params["keepSeconds"].as_f64().unwrap_or(0.15));
+                let words = filmcraft_engine::transcript::sequence_words(&self.session);
+                let rate = self.session.sequence_rate();
+                let frame = rate.frame_duration();
+                let mut ranges = Vec::new();
+                if let Some(q) = self.session.active_sequence() {
+                    let span = |w: &tx::SeqWord| q.audio_tracks.get(w.track).and_then(|t| t.items.iter().find(|it| it.id == w.clip)).map(|it| (it.start, it.end()));
+                    let mut run: Vec<tx::SeqWord> = Vec::new();
+                    for w in &words {
+                        let same_take = run.last().is_some_and(|a| {
+                            a.track == w.track && a.item == w.item && (a.clip == w.clip || match (span(a), span(w)) {
+                                (Some((_, end)), Some((start, _))) => start >= end && start - end < frame,
+                                _ => false,
+                            })
+                        });
+                        if !same_take {
+                            ranges.extend(tx::find_pauses(&run, min, keep, rate));
+                            run.clear();
+                        }
+                        run.push(w.clone());
+                    }
+                    ranges.extend(tx::find_pauses(&run, min, keep, rate));
+                }
+                let n = ranges.len();
+                if n == 0 {
+                    return json!({"ok": true, "result": {"removed": 0, "seconds": 0.0}}).to_string();
+                }
+                let r = self.session.edit_sequence("Remove Pauses", |q, ctx, _| Ok(tx::ripple_delete_ranges(q, ranges, ctx)));
+                return match r {
+                    Ok(total) => json!({"ok": true, "result": {"removed": n, "seconds": total.0 as f64 / filmcraft_engine::time::TICKS_PER_SECOND as f64}}).to_string(),
                     Err(e) => json!({"ok": false, "error": e.to_string()}).to_string(),
                 };
             }
@@ -549,6 +609,17 @@ fn afx_json(effects: &[filmcraft_engine::project::EffectInstance]) -> Vec<Value>
         .collect()
 }
 
+/// The sequence's channel layout by the names `file.newSequence` takes as its `mix`.
+fn mix_name(c: filmcraft_engine::project::AudioChannels) -> &'static str {
+    use filmcraft_engine::project::AudioChannels;
+    match c {
+        AudioChannels::Mono => "Mono",
+        AudioChannels::Stereo => "Stereo",
+        AudioChannels::Surround51 => "5.1",
+        AudioChannels::Adaptive => "Adaptive",
+    }
+}
+
 fn seq_json(q: &Sequence) -> Value {
     let tracks = |ts: &Vec<filmcraft_engine::project::Track>| -> Value {
         ts.iter()
@@ -575,6 +646,9 @@ fn seq_json(q: &Sequence) -> Value {
         "width": q.settings.width,
         "height": q.settings.height,
         "sampleRate": q.settings.sample_rate,
+        // the project's channel layout (the new-project dialog's Stereo/Mono, kept with the project): the app plays and
+        // exports a Mono project as mono – the engine's own player plays every layout as stereo
+        "mix": mix_name(q.settings.audio_master),
         "duration": secs(q.duration()),
         "markIn": q.mark_in.map(secs),
         "markOut": q.mark_out.map(secs),
@@ -820,6 +894,40 @@ mod jni_audio {
         .ok()
         .flatten()
         .unwrap_or(0) as jlong
+    }
+
+    /// A continuous chain (F68): like nativeFxNew, but an effect that learns warms up on a fixed hold of first frames,
+    /// so the output doesn't depend on the calls' block sizes. Never reset between pieces by its user.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_se_gendut_klipp_engine_Engine_nativeFxNewContinuous<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, json: JString<'a>) -> jlong {
+        super::jni_api::install_panic_hook();
+        let s = string(&mut env, &json);
+        // strict: every effect asked for, or no chain (0) – never a chain with some of them left out
+        std::panic::catch_unwind(|| {
+            let v: serde_json::Value = serde_json::from_str(&s).ok()?;
+            audio::FxChain::from_json_strict(&v).ok().map(|c| audio::chain_new(c.continuous()))
+        })
+        .ok()
+        .flatten()
+        .unwrap_or(0) as jlong
+    }
+
+    /// How many of the chain's effects couldn't be built at `rate` (configures it); -1 for an unknown chain.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_se_gendut_klipp_engine_Engine_nativeFxMissing(_env: JNIEnv, _c: JClass, fx: jlong, rate: jint) -> jint {
+        let Some(c) = audio::chain_get(fx as u64) else { return -1 };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| c.lock().unwrap_or_else(|e| e.into_inner()).missing_at(rate.max(1) as u32) as jint)).unwrap_or(-1)
+    }
+
+    /// A parameter's value in the chain (rack index `index`); NaN if there is no such effect or parameter.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_se_gendut_klipp_engine_Engine_nativeFxGet<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, fx: jlong, index: jint, param: JString<'a>) -> jdouble {
+        let p = string(&mut env, &param);
+        let Some(c) = audio::chain_get(fx as u64) else { return f64::NAN };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            c.lock().unwrap_or_else(|e| e.into_inner()).get_param(index.max(0) as usize, &p).unwrap_or(f64::NAN)
+        }))
+        .unwrap_or(f64::NAN)
     }
 
     #[unsafe(no_mangle)]

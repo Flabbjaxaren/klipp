@@ -84,6 +84,7 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -272,10 +273,92 @@ class GradeState {
     fun commitNode(clip: Long, n: GradeNode) {
         set(clip, of(clip).let { cg -> cg.copy(nodes = cg.nodes.map { if (it.id == n.id) n else it }) })
     }
+
+    /**
+     * A held film card: the picture shows [held] in the node's place, and null – the finger let go – brings the clip's
+     * own node back. Its own node is read from the clip's grade ([of]), not from what the page shows: while a card is
+     * held, the page's current node is the held one ([shown]), and letting go with that put the tried film back as
+     * the picture – the player kept it, and a change made just after started from the tried film and made it the
+     * clip's. Returns the node now shown (the player's preview gets it too), null if the node is gone.
+     */
+    fun holdNode(clip: Long, nodeId: Int, held: GradeNode?): GradeNode? {
+        val n = held ?: of(clip).nodes.firstOrNull { it.id == nodeId } ?: return null
+        liveNode(clip, n)
+        return n
+    }
+    /** Which project's grades these are: another number each time a project's grades are loaded ([load]). */
+    var session = 0
+        private set
+
+    /**
+     * A film change lands, perhaps a moment after it was made (its table is worked out in the background, and that goes
+     * on when the tool, the clip or the project is left): only in the project it was made in ([session]), on a clip
+     * and a node that are still there, and only the film – what else was changed on the node meanwhile stays (the whole
+     * node as it was when the change began was written back). False = nothing was changed.
+     */
+    fun commitFilm(session: Int, clip: Long, nodeId: Int, n: GradeNode): Boolean {
+        if (session != this.session) return false
+        // (clipInfo knows the timeline's clips while the editor is open; without it – tests – the grade decides)
+        if (clipInfo?.let { it(clip) == null } == true) return false
+        val g = of(clip)
+        if (g.nodes.none { it.id == nodeId }) return false
+        set(clip, g.copy(nodes = g.nodes.map { if (it.id == nodeId) it.copy(film = n.film, filmOff = n.filmOff) else it }))
+        return true
+    }
+
+    /**
+     * A background analysis's clip ([clip], as it was when the work began in [session]) is still there and still the
+     * same: the same project's grades, the same media item and file ([AnalysisGuard.sameSource]). Its results, its live
+     * previews and its playhead moves go through this (see [publish]).
+     */
+    fun stillSame(session: Int, clip: ColorClip): Boolean =
+        // (clipInfo knows the timeline's clips while the editor is open; without it – tests – the session decides)
+        session == this.session && (clipInfo?.let { AnalysisGuard.sameSource(clip, it(clip.id)) } ?: true)
+
+    /**
+     * An analysis's result (stabilization, motion blur, a window's or the mask's track) lands – one undo step – only if
+     * the clip is [stillSame]: it finished perhaps after another project was opened, whose clips have the same numbers.
+     * [change] makes the new grade from the clip's grade now (null = nothing to change). False = nothing was changed.
+     */
+    fun publish(session: Int, clip: ColorClip, change: (ClipGrade) -> ClipGrade?): Boolean {
+        if (!stillSame(session, clip)) return false
+        val g = change(of(clip.id)) ?: return false
+        set(clip.id, g)
+        return true
+    }
+
+    /** As [publish], for a running analysis's preview ([setLive], no undo step). */
+    fun publishLive(session: Int, clip: ColorClip, change: (ClipGrade) -> ClipGrade?): Boolean {
+        if (!stillSame(session, clip)) return false
+        setLive(clip.id, change(of(clip.id)) ?: return false)
+        return true
+    }
+
+    /**
+     * A tracked corner pin lands on [title] only in the project it was made in, while the clip under it ([under]) is
+     * [stillSame] and the title still has its pin (it was let go meanwhile: none is made again).
+     */
+    fun publishPin(session: Int, title: Long, under: ColorClip, p: se.gendut.klipp.engine.CornerPin): Boolean {
+        if (!stillSame(session, under) || pins[title] == null) return false
+        setPin(title, p)
+        return true
+    }
+
     suspend fun endLive() {
         val t = liveToken
         delay(900)
         if (t == liveToken) live = null
+    }
+
+    /**
+     * The pieces cut off a title keep what it follows and its pin, as a clip's pieces keep its grade (part of the cut:
+     * no step of their own).
+     */
+    fun handOn(old: Long, fresh: List<Long>) {
+        val f = follows[old]; val p = pins[old]
+        if (f == null && p == null) return
+        for (id in fresh) { f?.let { follows[id] = it }; p?.let { pins[id] = it } }
+        revision++
     }
 
     fun setFollow(title: Long, f: se.gendut.klipp.engine.Follow?) {
@@ -316,6 +399,10 @@ class GradeState {
         if (pins.isNotEmpty()) o.put("_pin", JSONObject().also { f -> pins.forEach { (t, v) -> f.put(t.toString(), v.toJson()) } })
     }
     fun load(o: JSONObject?) {
+        // (another project: a film change still being worked out for the last one must not land here, and no held or
+        // dragged state of its clip stays on the same clip number)
+        session++
+        live = null
         grades.clear()
         follows.clear()
         pins.clear()
@@ -747,14 +834,21 @@ private fun NodeTools(
                     })
                     3 -> NodeLutEditor(node, onLive = ::live, onCommit = ::commit, onImport = onImportLut, preview = lutPreview, logHint = logHint,
                         drtIgnored = ClipGrade.drtIgnored(gs.of(current.id), node.id))
-                    6 -> FilmEditor(node, onCommit = ::commit, onLive = { gs.previewNode(current.id, it) }, logHint = logHint,
-                        preview = filmPreview, detail = filmDetail,
-                        // a held card: as a dragged control – the still on the picture is the grade with that film (the
-                        // project's matte stays over it: LivePreview draws it too)
-                        onHold = { held ->
-                            if (held != null) { gs.liveNode(current.id, held); gs.previewNode(current.id, held) }
-                            else { gs.liveNode(current.id, node); gs.previewNode(current.id, node); scope.launch { gs.endLive() } }
-                        })
+                    6 -> {
+                        // the film's own target, fixed here: its changes land later (see GradeState.commitFilm)
+                        val session = gs.session
+                        val clipId = current.id
+                        val nodeId = node.id
+                        FilmEditor(node, onCommit = { nn -> if (gs.commitFilm(session, clipId, nodeId, nn)) scope.launch { gs.endLive() } },
+                            onLive = { gs.previewNode(clipId, it) }, logHint = logHint,
+                            preview = filmPreview, detail = filmDetail,
+                            // a held card: as a dragged control – the still on the picture is the grade with that film (the
+                            // project's matte stays over it: LivePreview draws it too); let go: the clip's own grade back
+                            onHold = { held ->
+                                gs.holdNode(clipId, nodeId, held)?.let { gs.previewNode(clipId, it) }
+                                if (held == null) scope.launch { gs.endLive() }
+                            })
+                    }
                     4 -> QualifierEditor(current.id, node, gs, onLive = ::live, onCommit = ::commit, onPick = {
                         if (gs.pick != null) { gs.pick = null; return@QualifierEditor }
                         val clip = current
@@ -806,14 +900,16 @@ internal fun rememberLutPreview(state: EditorState, gs: GradeState, current: Col
     val lutFrame by produceState<Bitmap?>(null, current.uri, lutTick, active, state.playing) {
         if (!active || state.playing) return@produceState
         val uri = current.uri ?: return@produceState
-        val f = Frames.load(ctx, uri, current.srcAt(state.playhead), exact = false) ?: return@produceState
+        val f = Frames.gradeFrame(ctx, uri, current.srcAt(state.playhead), exact = false) ?: return@produceState
         value = withContext(Dispatchers.Default) {
             val b = f.asAndroidBitmap()
             Bitmap.createScaledBitmap(b, 192, (192f * b.height / b.width).roundToInt().coerceAtLeast(1), true)
         }
     }
     val lutBase = gs.of(current.id).let { g -> g.copy(nodes = g.nodes.map { if (it.id == nodeId) it.copy(lut = null, lutMix = 1f) else it }) }
-    return remember(lutFrame, lutBase, nodeId) {
+    // (a film elsewhere in the chain: its sizes are the clip's own, not the small frame's – see ClipGrade.applyTo)
+    val filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(current.uri)
+    return remember(lutFrame, lutBase, nodeId, filmRef) {
         val frame = lutFrame ?: return@remember null
         val sec = current.srcAt(state.playhead)
         val gate = kotlinx.coroutines.sync.Semaphore(2)
@@ -821,7 +917,7 @@ internal fun rememberLutPreview(state: EditorState, gs: GradeState, current: Col
             gate.withPermit {
                 withContext(Dispatchers.Default) {
                     val g = lutBase.copy(nodes = lutBase.nodes.map { if (it.id == nodeId) it.copy(lut = lut, lutMix = 1f) else it })
-                    runCatching { g.at(sec).applyTo(frame).asImageBitmap() }.getOrNull()
+                    runCatching { g.at(sec).applyTo(frame, filmRef = filmRef).asImageBitmap() }.getOrNull()
                 }
             }
         }
@@ -834,6 +930,10 @@ internal fun rememberLutPreview(state: EditorState, gs: GradeState, current: Col
  * [nodeId]; [detail] the brightest third of a bigger frame (640 px), where the format's halation and the diffusion
  * filters show. A film is baked first (about 36,000 points through spektrafilm's chain), two at a time, kept in
  * [FilmPreviewCache] while the frame and the rest of the grade stay the same.
+ *
+ * The cards are small pictures of the clip, so the film's sizes are the clip's own (its original's short side, as
+ * the preview and the export have them): in the cards' own pixels the sharpening's halo was ten to twenty times too
+ * wide and the grain a good third too weak – a format, filter or grain card did not show what choosing it gives.
  */
 @Composable
 internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: ColorClip, nodeId: Int, active: Boolean): Pair<FilmPreview?, FilmPreview?> {
@@ -842,7 +942,7 @@ internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: C
     val frames by produceState<Pair<Bitmap, Pair<Bitmap, android.graphics.Rect>>?>(null, current.uri, tick, active, state.playing) {
         if (!active || state.playing) return@produceState
         val uri = current.uri ?: return@produceState
-        val f = Frames.load(ctx, uri, current.srcAt(state.playhead), exact = false) ?: return@produceState
+        val f = Frames.gradeFrame(ctx, uri, current.srcAt(state.playhead), exact = false) ?: return@produceState
         value = withContext(Dispatchers.Default) {
             val b = f.asAndroidBitmap()
             val small = Bitmap.createScaledBitmap(b, 192, (192f * b.height / b.width).roundToInt().coerceAtLeast(1), true)
@@ -865,11 +965,12 @@ internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: C
         }
     }
     val base = gs.of(current.id).let { g -> g.copy(nodes = g.nodes.map { if (it.id == nodeId) it.copy(film = null) else it }) }
-    return remember(frames, base, nodeId) {
+    val filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(current.uri)
+    return remember(frames, base, nodeId, filmRef) {
         val (small, bigRect) = frames ?: return@remember null to null
         val (big, rect) = bigRect
         val sec = current.srcAt(state.playhead)
-        val where = "${current.uri}|$tick"
+        val where = "${current.uri}|$tick|$filmRef"
         val gate = kotlinx.coroutines.sync.Semaphore(2)
         fun make(frame: Bitmap, crop: android.graphics.Rect?): FilmPreview = { film ->
             val key = FilmPreviewCache.Key(where, base, nodeId, film, crop != null)
@@ -878,7 +979,7 @@ internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: C
                     val g = base.copy(nodes = base.nodes.map { if (it.id == nodeId) it.copy(film = film) else it })
                     // (the browser goes through every film: its setups aren't kept, see FilmFx.noCache)
                     se.gendut.klipp.engine.FilmFx.noCache.set(true)
-                    val out = try { runCatching { g.at(sec).applyTo(frame) }.getOrNull() } finally { se.gendut.klipp.engine.FilmFx.noCache.set(false) }
+                    val out = try { runCatching { g.at(sec).applyTo(frame, filmRef = filmRef) }.getOrNull() } finally { se.gendut.klipp.engine.FilmFx.noCache.set(false) }
                     out?.let { o ->
                         if (crop == null) o.asImageBitmap() else {
                             val r = android.graphics.Rect(crop.left * o.width / frame.width, crop.top * o.height / frame.height, crop.right * o.width / frame.width, crop.bottom * o.height / frame.height)
@@ -970,9 +1071,12 @@ private fun ColorMore(
 private val SCOPES = listOf(R.string.colorpage_scope_none to Ic.EyeOff, R.string.colorpage_scope_waveform to Ic.Waveform, R.string.colorpage_scope_parade to Ic.Parade, R.string.colorpage_scope_vectorscope to Ic.Vectorscope)
 
 /**
- * What the color page lays over the picture: Compare and Scope at the bottom left, full screen at the bottom right,
- * and the chosen scope over the picture's top left. Compare splits the picture against the clip without its grade
- * (drag the line); a still from the gallery is compared the same way from there.
+ * What the color page lays over the picture: Compare and Scope at the top right, full screen at the bottom right, and
+ * the chosen scope over the picture's top left (beside the two pills, never under them). Compare splits the picture
+ * against the clip without its grade (drag the line); a still from the gallery is compared the same way from there.
+ *
+ * The pills were at the bottom left: over the captions and the lower thirds – the very text whose colour and
+ * legibility against the graded picture is judged here.
  */
 @Composable
 fun ColorViewerTools(
@@ -999,11 +1103,19 @@ fun ColorViewerTools(
     }
     // (simple mode: compare and full screen – the scopes are advanced mode's)
     val simple = state.simple
-    Box(modifier.fillMaxSize()) {
-        if (gs.scopeKind > 0 && clip != null && !simple) Scopes(clip, state, gs, gs.scopeKind, look, Modifier.align(Alignment.TopStart).padding(8.dp).fillMaxWidth(0.48f).fillMaxHeight(0.62f))
+    // the picture's and the pills' widths: the scope takes what is left beside the pills, at most 48 %
+    var boxW by remember { mutableStateOf(0) }
+    var pillsW by remember { mutableStateOf(0) }
+    val density = LocalDensity.current
+    Box(modifier.fillMaxSize().onSizeChanged { boxW = it.width }) {
+        if (gs.scopeKind > 0 && clip != null && !simple) {
+            val room = with(density) { boxW - (if (gs.pick == null) pillsW else 0) - 24.dp.toPx() }
+            val wide = if (boxW <= 0) Modifier.fillMaxWidth(0.48f) else Modifier.width(with(density) { minOf(0.48f * boxW, room).coerceAtLeast(0.3f * boxW).toDp() })
+            Scopes(clip, state, gs, gs.scopeKind, look, Modifier.align(Alignment.TopStart).padding(8.dp).then(wide).fillMaxHeight(0.62f))
+        }
         // (the dropper has the whole picture while it picks)
         if (gs.pick == null) {
-            Row(Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.align(Alignment.TopEnd).padding(end = 8.dp).onSizeChanged { pillsW = it.width }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ViewerChip(stringResource(R.string.design_color_compare), Ic.Compare, comparing, "colorCompare") {
                     haptics.tick()
                     if (comparing) { gs.compare = null; gs.compareImage = null }
@@ -1720,10 +1832,10 @@ private fun Scopes(c: ColorClip, state: EditorState, gs: GradeState, kind: Int, 
         val uri = c.uri ?: return@produceState
         delay(60)
         val sec = c.srcAt(state.playhead)
-        val frame = Frames.load(ctx, uri, sec, exact = false) ?: return@produceState
+        val frame = Frames.gradeFrame(ctx, uri, sec, exact = false) ?: return@produceState
         value = withContext(Dispatchers.Default) {
             val small = Bitmap.createScaledBitmap(frame.asAndroidBitmap(), 256, (256f * frame.height / frame.width).roundToInt().coerceAtLeast(1), true)
-            val graded = grade?.at(sec)?.applyTo(small) ?: small
+            val graded = grade?.at(sec)?.applyTo(small, filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(uri)) ?: small
             ScopeMath.render(look.applyTo(graded), kind).asImageBitmap()
         }
         live = false
@@ -1743,7 +1855,7 @@ private fun Scopes(c: ColorClip, state: EditorState, gs: GradeState, kind: Int, 
                 val frame = uri?.let { Frames.load(ctx, it, s2, exact = false) }
                 if (frame != null) playingImg = withContext(Dispatchers.Default) {
                     val small = Bitmap.createScaledBitmap(frame.asAndroidBitmap(), 256, (256f * frame.height / frame.width).roundToInt().coerceAtLeast(1), true)
-                    ScopeMath.render(look.applyTo(grade?.at(s2)?.applyTo(small) ?: small), kind).asImageBitmap()
+                    ScopeMath.render(look.applyTo(grade?.at(s2)?.applyTo(small, filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(uri)) ?: small), kind).asImageBitmap()
                 }
                 live = false
             }
@@ -1808,7 +1920,7 @@ suspend fun pickWhite(ctx: android.content.Context, c: ColorClip, playhead: Floa
 suspend fun pickInput(ctx: android.content.Context, c: ColorClip, playhead: Float, g: ClipGrade, nodeId: Int, x: Float, y: Float): FloatArray? {
     val uri = c.uri ?: return null
     val sec = c.srcAt(playhead)
-    val frame = Frames.load(ctx, uri, sec, exact = true) ?: return null
+    val frame = Frames.gradeFrame(ctx, uri, sec) ?: return null
     return withContext(Dispatchers.Default) {
         val b = frame.asAndroidBitmap()
         val before = g.at(sec).chain.takeWhile { it.id != nodeId }.filter { !it.isNeutral }.map { it.params() }
@@ -1841,12 +1953,12 @@ suspend fun pickInput(ctx: android.content.Context, c: ColorClip, playhead: Floa
 suspend fun grabStill(ctx: android.content.Context, c: ColorClip, playhead: Float, g: ClipGrade, look: se.gendut.klipp.engine.Look): Bitmap? {
     val uri = c.uri ?: return null
     val sec = c.srcAt(playhead)
-    val frame = Frames.load(ctx, uri, sec, exact = true) ?: return null
+    val frame = Frames.gradeFrame(ctx, uri, sec) ?: return null
     return withContext(Dispatchers.Default) {
         val b = frame.asAndroidBitmap()
         val w = min(960, b.width)
         val small = Bitmap.createScaledBitmap(b, w, (w.toFloat() * b.height / b.width).roundToInt().coerceAtLeast(1), true)
-        look.applyTo(g.at(sec).applyTo(small))
+        look.applyTo(g.at(sec).applyTo(small, filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(uri)))
     }
 }
 

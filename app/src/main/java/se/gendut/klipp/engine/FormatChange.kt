@@ -8,6 +8,51 @@ package se.gendut.klipp.engine
  * center); scale is left alone, since 100 % already means "fitted to the frame" whatever its shape.
  */
 object FormatChange {
+    /**
+     * The scale a clip counts as resting at when the frame changes, if it follows the frame at all: 100 % (fitted) or
+     * 100 % × [fillRatio] (filling) – of its first scale keyframe, or of its smallest one. null = a size set by hand,
+     * left alone. The smallest too, since a zoom out begins large and comes to rest fitted (115 → 100 %): judged by its
+     * first keyframe alone it was a size set by hand, and unlike a zoom in it kept its bars in a wider format.
+     * [keys]: the clip's scale keyframes in time order (empty: [scale] is its one value).
+     */
+    fun refitBase(keys: List<Double>, scale: Double, fillRatio: Double): Double? {
+        fun follows(v: Double) = kotlin.math.abs(v - 100.0) < 0.5 || kotlin.math.abs(v - 100.0 * fillRatio) < 0.5
+        return listOfNotNull(keys.firstOrNull() ?: scale, keys.minOrNull()).firstOrNull { follows(it) }
+    }
+
+    /** A clip's new scale: [static] when it has no scale keyframes, else its [keys] (by media time) rewritten. */
+    data class ScaleWrite(val clip: Long, val static: Double, val keys: List<Pair<Long, Double>> = emptyList())
+
+    /**
+     * The scales a refit writes ([ProjectController]'s refitClips): for a new frame [w1]×[h1] (from [w0]×[h0]) each
+     * clip that was fitted or filling ([refitBase]) fills ([fill]) or fits the new frame, every scale keyframe by the
+     * same factor. [sizes]: the clips' pictures by item, read beforehand (off the main thread); a title or a clip
+     * whose size is unknown is left alone, as is one already at its new scale.
+     */
+    fun refitWrites(clips: List<ClipSnap>, sizes: Map<Long, Pair<Int, Int>?>, w0: Int, h0: Int, w1: Int, h1: Int, fill: Boolean): List<ScaleWrite> {
+        fun fillRatio(item: Long, w: Int, h: Int): Double? {
+            val sz = sizes[item] ?: return null
+            val fx = w.toDouble() / sz.first; val fy = h.toDouble() / sz.second
+            return maxOf(fx, fy) / minOf(fx, fy)
+        }
+        val out = mutableListOf<ScaleWrite>()
+        for (c in clips) {
+            if (c.text != null) continue
+            // a scale that moves (a zoom preset, keyframes): its first keyframe says whether the clip was fitted or filling,
+            // and every keyframe is scaled by the same factor – the movement stays, the picture fills (or fits) the new
+            // frame (they were left as they were, so a zoomed clip showed bars at the sides of a wider format)
+            val keys = c.kf[KfKeys.SCALE].orEmpty()
+            val r0 = fillRatio(c.item, w0, h0) ?: continue
+            // (the keyframe the clip rests at: its first, or for a zoom out its smallest – see refitBase)
+            val base = refitBase(keys.mapNotNull { it.v.firstOrNull() }, c.scale, r0) ?: continue
+            val r1 = fillRatio(c.item, w1, h1) ?: continue
+            val ns = if (fill) 100.0 * r1 else 100.0
+            if (kotlin.math.abs(ns - base) <= 0.01) continue
+            out += ScaleWrite(c.id, ns, keys.map { k -> k.mt to (k.v.firstOrNull() ?: base) * ns / base })
+        }
+        return out
+    }
+
     /** A static position to write, or the keyframes ([KfKeys.POSITION], by media time) to rewrite. */
     data class Move(val clip: Long, val x: Double, val y: Double, val keys: List<Pair<Long, List<Double>>> = emptyList())
 

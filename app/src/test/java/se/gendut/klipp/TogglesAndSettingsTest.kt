@@ -41,6 +41,11 @@ import se.gendut.klipp.engine.playable
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "sv-w411dp-h891dp-xxhdpi")
 class TogglesAndSettingsTest {
+    // (export compositions built here without the export's wait for each file's audio check: their files count as
+    // checked and in time – AudioStreams.await is AudioTimingPlaybackTest's)
+    @org.junit.Before fun checkedInTime() { se.gendut.klipp.engine.AudioStreams.timingForTest = { se.gendut.klipp.engine.AudioStreams.Timing.REGULAR } }
+    @org.junit.After fun noTimingHook() { se.gendut.klipp.engine.AudioStreams.timingForTest = null }
+
     @get:Rule val rule = createComposeRule()
 
     private fun snapJson() = JSONObject(javaClass.classLoader!!.getResource("snapshot.json")!!.readText())
@@ -123,6 +128,37 @@ class TogglesAndSettingsTest {
         // the engine's names: only the app's own map to a label (new clips get Iris, Violet …: no label)
         assertEquals(ClipLabel.RED, ClipLabel.of("Magenta"))
         for (n in listOf("Iris", "Violet", "Caribbean", "Lavender", "Forest", "Rose", "Mango", null)) assertEquals(n, null, ClipLabel.of(n))
+    }
+
+    /** On/off sends exactly the clips to flip: the linked partners along – but not one on a locked track. */
+    @Test fun onOffTakesTheLinkedSoundButNotALockedOne() {
+        val sent = mutableListOf<List<Long>>()
+        val st = EditorState(listOf(
+            Clip(1, "shot", ClipKind.VIDEO, 2, 0f, 4f, 0f, 10f, 0, link = 50),
+            Clip(2, "shot", ClipKind.AUDIO, 3, 0f, 4f, 0f, 10f, 0, link = 50),
+        )).apply {
+            backend = object : EditBackend {
+                override fun move(clip: Clip, start: Float, track: Int, insert: Boolean) {}
+                override fun trim(old: Clip, updated: Clip, ripple: Boolean) {}
+                override fun split(id: Long, at: Float) {}
+                override fun remove(id: Long, ripple: Boolean) {}
+                override fun undo() {}
+                override fun redo() {}
+                override fun toggleEnabled(ids: List<Long>) { sent += ids.sorted() }
+            }
+        }
+        val v = st.clips.first { it.id == 1L }
+        val a = st.clips.first { it.id == 2L }
+        st.toggleEnabled(listOf(v.id))
+        assertEquals(listOf(v.id, a.id).sorted(), sent.last())
+        // the sound's track locked: the picture alone, with a word
+        var notice: String? = null
+        st.onNotice = { notice = it }
+        // (as the engine reports a lock: the track's state)
+        st.trackStates = st.trackStates.mapIndexed { i, t -> if (i == a.track) t.copy(locked = true) else t }
+        st.toggleEnabled(listOf(v.id))
+        assertEquals(listOf(v.id), sent.last())
+        assertTrue(notice != null)
     }
 
     @Test fun lockedClipsStayOn() {

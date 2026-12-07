@@ -53,6 +53,9 @@ class FakeProjects : ProjectsBackend {
     override fun backupFolder() = folder
     override fun backup(id: String, name: String) { log += "backup $id" }
     override fun backupInfo(id: String) = info
+    var kept = emptyList<Pair<String, String>>()
+    override fun keptFiles() = kept
+    override fun dropKept(key: String) { log += "dropKept $key" }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -61,6 +64,24 @@ class FakeProjects : ProjectsBackend {
 @Config(sdk = [35])
 class ProjectsTest {
     @get:Rule val rule = createComposeRule()
+
+    /** A file a failed export couldn't put back shows on the page; removing it asks first. */
+    @Test fun keptFileShownAndRemovedOnlyWhenConfirmed() {
+        val fake = FakeProjects().apply { kept = listOf("17_Sommar.klipp" to "Sommar.klipp") }
+        rule.setContent { KlippTheme { ProjectsScreen(fake) {} } }
+        rule.waitForIdle()
+        rule.onNodeWithText(Str.t(R.string.projectsscreen_kept_title, "Sommar.klipp")).assertIsDisplayed()
+        rule.onNodeWithTag("keptRemove").performClick()
+        rule.waitForIdle()
+        assertTrue("nothing removed before it is confirmed", fake.log.none { it.startsWith("dropKept") })
+        rule.onNodeWithText(Str.t(R.string.projectsscreen_cancel)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("keptRemove").performClick()
+        rule.waitForIdle()
+        // (the row's button, then the dialog's)
+        rule.onAllNodesWithText(Str.t(R.string.projectsscreen_kept_remove))[1].performClick()
+        assertEquals("dropKept 17_Sommar.klipp", fake.log.last())
+    }
 
     @Test fun listOpenCreateAndMenu() {
         val fake = FakeProjects()

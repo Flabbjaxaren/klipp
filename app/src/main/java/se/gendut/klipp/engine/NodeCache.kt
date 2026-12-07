@@ -50,7 +50,8 @@ object NodeCache {
     /** What a cache file should contain. */
     class Req(val clip: Long, val uri: Uri, val start: Double, val end: Double, val point: Int, val nodes: List<GradeNode>, val key: String, val headroom: Boolean = false)
 
-    private const val VERSION = 9
+    // 10: files written while a node kept the values of a LUT imported again under its name hold the old table under the new key
+    private const val VERSION = 10
     private const val HANDLE = 2.0
 
     private val ready = java.util.concurrent.ConcurrentHashMap<String, Entry>()
@@ -106,8 +107,10 @@ object NodeCache {
      * [mediaDur] = the original file's duration (s).
      */
     fun request(clip: ClipSnap, uri: Uri, mediaDur: Double?, g: ClipGrade): Req? {
-        // same grade object and same part of the file: same answer (the key hashes all node values)
-        val memoKey = "${clip.id}|$uri|${clip.sourceIn}|${clip.duration}|${clip.speed}|$mediaDur"
+        // same grade object, same part of the file and the same surroundings: same answer (the key hashes all node values).
+        // The surroundings are what compute() reads beside the grade – the LUTs' contents, the headroom, the decoding, the
+        // 10-bit profile: without them a LUT imported again under its name, or the decoding changed, kept the old file
+        val memoKey = "${clip.id}|$uri|${clip.sourceIn}|${clip.duration}|${clip.speed}|$mediaDur|${environment()}"
         synchronized(memo) { memo[g]?.let { (k, r) -> if (k == memoKey) return r } }
         val r = compute(clip, uri, mediaDur, g)
         synchronized(memo) { if (memo.size > 128) memo.clear(); memo[g] = memoKey to r }
@@ -115,6 +118,10 @@ object NodeCache {
     }
 
     private val memo = java.util.IdentityHashMap<ClipGrade, Pair<String, Req?>>()
+
+    /** What [compute] reads beside the grade, as a stamp for the memo. */
+    internal fun environment(): String =
+        "${LutStore.generation}|${Headroom.active}|${androidx.media3.effect.KlippPrecision.sdrYuv}|${VideoPipeline.tenBitProfile(MimeTypes.VIDEO_H265) != null}"
 
     private fun compute(clip: ClipSnap, uri: Uri, mediaDur: Double?, g: ClipGrade): Req? {
         val point = g.cachePoint
@@ -135,8 +142,8 @@ object NodeCache {
         sb.append(androidx.media3.effect.KlippPrecision.sdrYuv).append('|')
         for (n in nodes) {
             sb.append(n.copy(cache = false, label = "").toJson().toString()).append('|')
-            // the LUT's contents (a new LUT with the same name must produce a new cache)
-            n.lut?.let { name -> runCatching { LutStore.get(name) }.getOrNull()?.data?.contentHashCode()?.let { sb.append("lut").append(it).append('|') } }
+            // the LUT's contents, table and domain (a new LUT with the same name must produce a new cache)
+            n.lut?.let { name -> LutStore.cacheId(name)?.let { sb.append("lut").append(it).append('|') } }
         }
         val key = MessageDigest.getInstance("SHA-1").digest(sb.toString().toByteArray()).joinToString("") { "%02x".format(it) }
         return Req(clip.id, uri, a, b, point, nodes, key, headroom)
@@ -195,9 +202,12 @@ object NodeCache {
         // stale: a render or a queued job that is no longer requested
         running?.let { (r, t) -> if (wanted[r.clip]?.key != r.key) { t.cancel(); running = null; progress.remove(r.clip) } }
         queue.removeAll { r -> (wanted[r.clip]?.key != r.key).also { if (it) progress.remove(r.clip) } }
+        // (one being prepared – out of the queue, not yet running – is pending too: dropped when no longer wanted, and
+        // never queued a second time; it was queued again during the first colour check and rendered twice)
+        preparing?.let { r -> if (wanted[r.clip]?.key != r.key) { preparing = null; progress.remove(r.clip) } }
         for ((id, r) in wanted) {
             if (ready.containsKey(r.key) || r.key in failed) continue
-            if (running?.first?.key == r.key || queue.any { it.key == r.key }) continue
+            if (running?.first?.key == r.key || preparing?.key == r.key || queue.any { it.key == r.key }) continue
             progress[id] = -1
             queue.addLast(r)
         }
@@ -242,21 +252,35 @@ object NodeCache {
         se.gendut.klipp.CrashReport.note("node cache stopped for the export: clip ${r.clip}")
     }
 
+    /** The job taken from the queue and being prepared (its file probed, a colour check) – not yet [running]. */
+    private var preparing: Req? = null
+    /** Rises with [clear]: a job prepared before it never starts. */
+    private var gen = 0
+
     private fun next() {
         val c = app ?: return
-        if (running != null || calibrating || BackgroundWork.exporting) return
+        if (running != null || preparing != null || calibrating || BackgroundWork.exporting) return
         val r = queue.removeFirstOrNull() ?: return
         val out = fileOf(c, r)
         val tmp = File(out.path + ".tmp")
         tmp.delete()
+        preparing = r
+        val g = gen
         Thread({
             // the file's size, frame rate and HDR (not on the main thread)
             val codec = Perf.codec(c, r.uri)
             val hdr = Perf.isHdr(c, r.uri) == true
             val fps = MediaProbe.probe(c, r.uri)?.fps ?: 30.0
-            main.post { start(c, r, out, tmp, codec, hdr, fps) }
+            main.post { if (g == gen && preparing === r) start(c, r, out, tmp, codec, hdr, fps) }
         }, "nodecache-probe").apply { isDaemon = true }.start()
     }
+
+    /**
+     * Whether job [r] is still to be made: the clip still wants that very file and it isn't there yet. A job prepared
+     * while the cache point was removed, the grade changed or everything cleared started all the same, and on finishing
+     * deleted the file the clip did want.
+     */
+    private fun stillWanted(r: Req) = lastWanted[r.clip]?.key == r.key && !ready.containsKey(r.key)
 
     /** The cache format: 10-bit HEVC when the phone can, otherwise 8-bit H.264. */
     private fun cacheMime(): Pair<String, Pair<Int, Int>?> = DecodeCalibration.formatFor(true)
@@ -275,7 +299,12 @@ object NodeCache {
     fun correction(e: Entry): FloatArray? = DecodeCalibration.correction(if (e.tenBit) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264, e.tenBit)
 
     private fun start(c: Context, r: Req, out: File, tmp: File, codec: Perf.Codec?, hdr: Boolean, fps: Double) {
-        if (running != null || calibrating || BackgroundWork.exporting) { queue.addFirst(r); return }
+        if (!stillWanted(r)) {
+            if (preparing === r) preparing = null
+            if (lastWanted[r.clip]?.key != r.key) progress.remove(r.clip)
+            next(); return
+        }
+        if (running != null || calibrating || BackgroundWork.exporting) { if (preparing === r) preparing = null; queue.addFirst(r); return }
         val (mime, ten) = cacheMime()
         // first (once per phone and format): check that encode → decode gives the same colors
         if (!DecodeCalibration.isChecked(c, mime, ten != null)) {
@@ -283,9 +312,9 @@ object NodeCache {
             calibrating = true
             DecodeCalibration.check(c, mime, ten != null, encoderFactory(c, ten, 20_000_000)) {
                 calibrating = false
-                // still wanted: render now (otherwise the next in the queue)
-                if (running == null && lastWanted[r.clip]?.key == r.key && !ready.containsKey(r.key)) start(c, r, out, tmp, codec, hdr, fps)
-                else { if (lastWanted[r.clip]?.key != r.key) progress.remove(r.clip); next() }
+                // still wanted (and nothing cleared meanwhile): render now (otherwise the next in the queue)
+                if (running == null && preparing === r && stillWanted(r)) start(c, r, out, tmp, codec, hdr, fps)
+                else { if (preparing === r) preparing = null; if (lastWanted[r.clip]?.key != r.key) progress.remove(r.clip); next() }
             }
             return
         }
@@ -317,6 +346,9 @@ object NodeCache {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     running = null
                     progress.remove(r.clip)
+                    // (no longer the clip's – the cache point moved, the grade changed: its file is not put in place of the
+                    // one the clip wants, which was deleted as the "old" one)
+                    if (lastWanted[r.clip]?.key != r.key) { tmp.delete(); next(); return }
                     if (tmp.renameTo(out)) {
                         ready[r.key] = Entry(out, r.start, r.end, ten != null)
                         val old = byClip.put(r.clip, r.key)
@@ -344,6 +376,7 @@ object NodeCache {
             })
             .build()
         running = r to t
+        if (preparing === r) preparing = null
         runCatching { t.start(comp, tmp.absolutePath) }.onFailure {
             running = null; progress.remove(r.clip); failed += r.key
             se.gendut.klipp.CrashReport.note("node cache could not start: ${it.message}")
@@ -364,6 +397,8 @@ object NodeCache {
 
     /** Delete all cache files (they are re-rendered when needed). */
     fun clear(context: Context) {
+        gen++
+        preparing = null
         running?.second?.cancel(); running = null
         queue.clear(); progress.clear(); failed.clear()
         ready.clear(); byClip.clear()

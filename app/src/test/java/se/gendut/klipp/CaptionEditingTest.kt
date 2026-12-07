@@ -7,6 +7,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -133,6 +136,50 @@ class CaptionEditingTest {
         rule.waitForIdle()
         assertEquals(2, fake.log.count { it.startsWith("trimcaption") })
         assertTrue(rule.onAllNodesWithTag("captionEdgeWhy").fetchSemanticsNodes().size == 2)
+    }
+
+    /** A caption just added holds a placeholder: its editor takes the keyboard with the text selected, so typing replaces it. */
+    @Test fun aNewCaptionTakesTheKeyboardWithItsPlaceholderSelected() {
+        val fake = FakeProps()
+        val st = EditorState().apply {
+            props = fake; captions = listOf(UiCaption(1, 0.5f, 2f, "Ny undertext")); selectedCaption = 1L; freshCaption = 1L; editingCaption = true
+        }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { CaptionInspector(st) } } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("captionText").assertIsFocused()
+        assertEquals("the flag is used once", null, st.freshCaption)
+        rule.onNodeWithTag("captionText").performTextInput("Hamnen")
+        rule.waitForIdle()
+        rule.onNodeWithTag("captionText").assertTextEquals("Hamnen")
+        // a caption opened for editing keeps its text and gets no keyboard by itself
+        val st2 = EditorState().apply { props = fake; captions = listOf(UiCaption(1, 0.5f, 2f, "Första raden")); selectedCaption = 1L; editingCaption = true }
+        assertEquals(null, st2.freshCaption)
+    }
+
+    /**
+     * Opening a caption puts the playhead on its start: that is what is said under the buttons – it read "the playhead is
+     * before the caption's start". The same on its end. (The tests run in Swedish.)
+     */
+    @Test fun thePlayheadOnTheCaptionsOwnEdgeIsSaidAsThat() {
+        val fake = FakeProps()
+        val st = inspector(fake)
+        fun note() = rule.onAllNodesWithTag("captionEdgeWhy").fetchSemanticsNodes().map { n -> n.config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString("") { it.text } }
+        // (the playhead is a Float: 0.5 s here, a hair under the start with other values)
+        rule.runOnUiThread { st.playhead = 0.5f }
+        rule.waitForIdle()
+        assertEquals(listOf(Str.t(R.string.captionui_edge_at_start)), note())
+        rule.runOnUiThread { st.playhead = 2.0f }
+        rule.waitForIdle()
+        assertEquals(listOf(Str.t(R.string.captionui_edge_at_end)), note())
+        // neither button does anything there
+        rule.onNodeWithTag("captionSetStart").performClick()
+        rule.onNodeWithTag("captionSetEnd").performClick()
+        rule.waitForIdle()
+        assertEquals(0, fake.log.count { it.startsWith("trimcaption") })
+        // inside the caption nothing needs saying
+        rule.runOnUiThread { st.playhead = 1.0f }
+        rule.waitForIdle()
+        assertEquals(emptyList<String>(), note())
     }
 
     /**

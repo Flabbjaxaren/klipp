@@ -18,6 +18,8 @@ val releaseKey: Properties? = run {
  * (GPL-3.0 §6). From git, or from SOURCE_COMMIT in a source package (no .git there). "-dirty" when the working tree has
  * changes the commit doesn't have (such a build's source is not exactly the linked one).
  */
+// the instrumented audio tests against the test package (see testBuildType)
+val instrumentDesignTest = providers.gradleProperty("klipp.instrument").orNull == "designTest"
 val gitCommit: String = run {
     fun git(vararg a: String) = runCatching {
         val p = ProcessBuilder("git", *a).directory(rootDir).redirectErrorStream(true).start()
@@ -45,8 +47,8 @@ android {
         applicationId = "se.gendut.klipp"
         minSdk = 29
         targetSdk = 36
-        versionCode = 116
-        versionName = "0.23.0-alpha.7"
+        versionCode = 122
+        versionName = "0.23.0-alpha.13"
         ndk { abiFilters += "arm64-v8a" }
         // speech recognition is always built optimized (the debug build's -O0 would be tens of times slower)
         externalNativeBuild { cmake { arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_shared") } }
@@ -57,8 +59,11 @@ android {
         buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
     }
     // the GPU tests on a phone (src/androidTest): their own app id beside the installed Klipp, so running them never
-    // replaces it or touches its projects (`./gradlew connectedGpuTestAndroidTest`)
-    testBuildType = "gpuTest"
+    // replaces it or touches its projects (`./gradlew connectedGpuTestAndroidTest`).
+    // The audio tests (F68, engine/mix) run against the test package instead – release-signed, its own projects kept:
+    // `./gradlew -Pklipp.instrument=designTest assembleDesignTest assembleDesignTestAndroidTest`, then `adb install -r`
+    // both and `am instrument` – never connected*AndroidTest, which uninstalls the app (and its projects) afterwards.
+    testBuildType = if (instrumentDesignTest) "designTest" else "gpuTest"
     ndkVersion = "29.0.14206865"
     // per-app language in the system settings (Android 13+): English (default) and Swedish
     androidResources { generateLocaleConfig = true }
@@ -103,11 +108,17 @@ android {
         create("designTest") {
             initWith(getByName("release"))
             applicationIdSuffix = ".designtest"
-            versionNameSuffix = "-designtest.355"
+            versionNameSuffix = "-designtest.407"
             // the export's test points (the copy's latch, a refused foreground start, the time limit): this build only
             buildConfigField("boolean", "TEST_HOOKS", "true")
             manifestPlaceholders["appLabel"] = "Klipp test"
             matchingFallbacks += "release"
+            // (instrumented: the tests reach classes nothing in the app uses yet – not shrunk away)
+            if (instrumentDesignTest) {
+                isMinifyEnabled = false
+                isShrinkResources = false
+                versionNameSuffix = "-designtest.407-instrumented"
+            }
         }
     }
     packaging {
@@ -203,20 +214,39 @@ val licenseAssets = tasks.register<LicenseAssets>("licenseAssets") { licenses.se
  * ndk in rust/) and the ProRes import (tools/ffmpeg/build.sh). A release without one of them still builds, installs and
  * runs, and fails only when the feature is used – 0.22.1 and 0.23.0-alpha.4/alpha.5 went out without the ProRes import.
  * So a release build stops here instead.
+ *
+ * A library that is there says nothing of what it was built from: Gradle never runs cargo or the script, so after a
+ * change in rust/ or tools/ffmpeg the release would go out with the Kotlin side of the change and the old native half.
+ * The build stops for a library older than any of its sources too (a checkout or an edit gives a source a new date; a
+ * build after it gives the library a newer one).
  */
 abstract class CheckNativeLibs : DefaultTask() {
     @get:Input abstract val names: ListProperty<String>
     @get:Internal abstract val dir: DirectoryProperty
+    /** Per library (the same order as [names]): what it is built from. */
+    @get:Internal abstract val bridgeSources: ConfigurableFileCollection
+    @get:Internal abstract val proresSources: ConfigurableFileCollection
     @TaskAction fun check() {
         val missing = names.get().filter { !dir.file(it).get().asFile.isFile }
         if (missing.isNotEmpty()) throw GradleException(
             "Missing from app/src/main/jniLibs/arm64-v8a: ${missing.joinToString()} – build them first " +
+                "(libklipp_bridge.so: cargo ndk in rust/, see README; libklipp_prores.so: tools/ffmpeg/build.sh)")
+        val old = listOf("libklipp_bridge.so" to bridgeSources, "libklipp_prores.so" to proresSources).mapNotNull { (name, sources) ->
+            val lib = dir.file(name).get().asFile
+            val newer = sources.asFileTree.files.filter { it.isFile && it.lastModified() > lib.lastModified() }.sortedByDescending { it.lastModified() }
+            if (newer.isEmpty()) null else "$name is older than ${newer.first().name}" + (if (newer.size > 1) " and ${newer.size - 1} more of its sources" else "")
+        }
+        if (old.isNotEmpty()) throw GradleException(
+            "Built from older sources: ${old.joinToString("; ")} – build again before a release " +
                 "(libklipp_bridge.so: cargo ndk in rust/, see README; libklipp_prores.so: tools/ffmpeg/build.sh)")
     }
 }
 val checkNativeLibs = tasks.register<CheckNativeLibs>("checkNativeLibs") {
     names.set(listOf("libklipp_bridge.so", "libklipp_prores.so"))
     dir.set(layout.projectDirectory.dir("src/main/jniLibs/arm64-v8a"))
+    val root = rootProject.layout.projectDirectory
+    bridgeSources.from(root.dir("rust/src"), root.dir("rust/models"), root.file("rust/Cargo.toml"), root.file("rust/Cargo.lock"))
+    proresSources.from(listOf("klipp_prores.c", "prores_core.h", "exports.map", "build.sh").map { root.file("tools/ffmpeg/$it") })
 }
 tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkNativeLibs) }
 

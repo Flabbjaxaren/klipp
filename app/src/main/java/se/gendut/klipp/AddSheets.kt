@@ -62,6 +62,8 @@ private fun AddSheet(
     canClose: () -> Boolean = { true },
     /** Tall sheets scroll; a short one (the voice-over) keeps the picture in view above it. */
     tall: Boolean = true,
+    /** The part shown changes what is in the picture: the sheet takes its smaller state (see [DockSheet]). */
+    low: Boolean = false,
     /** Above the content, not scrolled with it (the sheet's tabs). */
     top: (@Composable ColumnScope.() -> Unit)? = null,
     /** Below the content, always in view (the sheet's main action). */
@@ -70,7 +72,7 @@ private fun AddSheet(
     scroll: androidx.compose.foundation.ScrollState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    DockSheet(tag, onDismiss, canClose, tall) { close ->
+    DockSheet(tag, onDismiss, canClose, tall, low) { close ->
         // a low screen (landscape): everything scrolls as one – the tabs and the button kept in view would leave the
         // content a sliver, and with the keyboard up the field being typed in no room at all
         val compact = tall && LocalConfiguration.current.screenHeightDp < COMPACT_SHEET_HEIGHT
@@ -158,6 +160,8 @@ internal fun CaptionsSheet(state: EditorState, onDismiss: () -> Unit) {
     var part by remember { mutableStateOf(firstCaptionsPart(state)) }
     AddSheet(
         stringResource(R.string.design_add_captions), "captionsSheet", onDismiss,
+        // the style shows in the picture's captions: the sheet leaves the picture in view while it is chosen
+        low = part == CaptionsPart.STYLE,
         top = { CaptionTabs(state, part) { part = it } },
         bottom = if (part == CaptionsPart.WRITE) ({ CaptionWriteButton(state, backend) }) else null,
     ) {

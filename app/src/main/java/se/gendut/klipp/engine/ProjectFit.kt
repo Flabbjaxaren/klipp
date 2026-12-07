@@ -16,3 +16,13 @@ object ProjectFit {
     fun toJson(): Any = if (fill) "fill" else "fit"
     fun load(o: JSONObject?) { fill = o?.optString("fit") == "fill" }
 }
+
+/** Which undo step an automatic fill belongs to (see ProjectController.fillClips). Pure – tested. */
+object FillStep {
+    /**
+     * The fill joins the step that added the clips ([adding]) when that step is still the latest one ([latest]); with
+     * another step on top of it – an edit that got in between – it is a step of its own (joined to "the latest" it
+     * became a part of that other edit).
+     */
+    fun joins(adding: Long?, latest: Long?): Boolean = adding != null && adding == latest
+}

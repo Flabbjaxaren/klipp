@@ -23,10 +23,77 @@ object FrameTime {
         return if (kotlin.math.abs(f - Math.round(f)) < 1e-3) Math.round(f) to 1L else Math.round(f * 1000) to 1000L
     }
 
+    /**
+     * A source mark (In/Out in a clip's file) at [sec], in ticks: on the file's own frames ([mediaFps]; a sound file,
+     * with none, on the project's). They went on the project's frames – a 60 fps clip in a 25 fps project lost its
+     * marks by up to half a project frame (1/60 s became 0, 2/60 and 3/60 both 0.04 s).
+     */
+    fun markTicks(sec: Double, mediaFps: Double?, projectFps: Double): Long = ticks(sec, mediaFps?.takeIf { it.isFinite() && it >= 1.0 } ?: projectFps)
+
+    /**
+     * A source's In and Out as the source monitor shows them ([inSec], and [outSec] the start of the last frame) → the
+     * ticks the engine stores. The monitor steps, shows and marks on [sourceFps], the rate measured from the file's
+     * frames when it has been probed (MediaProbe.markRate); the engine reads the file at its own [engineFps] and counts Out
+     * as including one of ITS frames. Both marks go on the monitor's frames, and Out is stored that one engine frame
+     * before the end of the monitor's frame, so the clip the engine places ends where the frame marked ends. The marks
+     * went on the engine's frames: a phone's 100 fps file the engine reads as 120 (or 85.7) stored another frame than
+     * the one the monitor showed, and its Out a frame of the wrong length. When the two rates agree (a probe not yet
+     * made, an ordinary file) this is [markTicks] on both; without a picture ([sourceFps] null), the project's frames.
+     * [shownMarkOut] gives the stored Out back as the monitor's.
+     */
+    fun sourceMarkTicks(inSec: Double?, outSec: Double?, sourceFps: Double?, engineFps: Double?, projectFps: Double): Pair<Long?, Long?> {
+        val s = sourceFps?.takeIf { it.isFinite() && it >= 1.0 }
+        val e = engineFps?.takeIf { it.isFinite() && it >= 1.0 }
+        val inT = inSec?.let { markTicks(it, s, projectFps) }
+        val outT = outSec?.let { o ->
+            if (s == null || e == null || rate(s) == rate(e)) markTicks(o, s, projectFps)
+            else {
+                val (n, d) = rate(s)
+                (frameStart(Math.round(o * n / d) + 1, n, d) - frameTicks(e)).coerceAtLeast(0L)
+            }
+        }
+        return inT to outT
+    }
+
+    /**
+     * A stored Out (the engine's: one engine frame short of the clip's end, see [sourceMarkTicks]) as the source monitor
+     * shows it: the start of the monitor's frame that ends there. As stored when the rates agree. Shown as stored, the
+     * Out read a frame off – and went back through [sourceMarkTicks] on the next mark, moving again each time.
+     */
+    fun shownMarkOut(stored: Double, sourceFps: Double?, engineFps: Double?): Double {
+        val s = sourceFps?.takeIf { it.isFinite() && it >= 1.0 } ?: return stored
+        val e = engineFps?.takeIf { it.isFinite() && it >= 1.0 } ?: return stored
+        if (rate(s) == rate(e)) return stored
+        val (n, d) = rate(s)
+        val end = stored + frameTicks(e).toDouble() / TICKS_PER_SECOND
+        return (Math.round(end * n / d) - 1).coerceAtLeast(0L) * d.toDouble() / n
+    }
+
+    /** One frame at [fps] in ticks, as the engine counts it (`FrameRate::frame_duration`, rounded down). */
+    fun frameTicks(fps: Double): Long {
+        val (n, d) = rate(fps)
+        return TICKS_PER_SECOND * d / n
+    }
+
+    /**
+     * The source marks that give a timeline clip back in the source monitor ("Open in Source"): In its source in, Out
+     * the start of its last frame, one of the file's frames ([mediaFps]: the monitor's, see [sourceMarkTicks], which
+     * stores them) long. It was counted a project frame long, so a 60 fps clip in a 25 fps project came back a project
+     * frame short.
+     */
+    fun copyMarks(sourceIn: Double, duration: Double, speed: Double, mediaFps: Double?, projectFps: Double): Pair<Double, Double> {
+        val frame = 1.0 / (mediaFps?.takeIf { it.isFinite() && it >= 1.0 } ?: projectFps.coerceAtLeast(1.0))
+        return sourceIn to (sourceIn + duration * kotlin.math.abs(speed) - frame).coerceAtLeast(sourceIn)
+    }
+
     /** Nearest whole frame to [sec] at [fps], in ticks (exactly the engine's frame boundary). */
     fun ticks(sec: Double, fps: Double): Long {
         val (n, d) = rate(fps)
-        val f = Math.round(sec * n / d)
+        return frameStart(Math.round(sec * n / d), n, d)
+    }
+
+    /** Frame [f]'s start at the rate n/d, in ticks. */
+    private fun frameStart(f: Long, n: Long, d: Long): Long {
         val per = TICKS_PER_SECOND * d
         return if (per % n == 0L) f * (per / n) else Math.round(f.toDouble() * per / n)
     }
@@ -114,6 +181,16 @@ class Engine {
         // audio effect chains (no session needed – see rust/src/audio.rs); requires the library to be loaded
         @JvmStatic external fun nativeFxNew(json: String): Long
         @JvmStatic external fun nativeFxFree(fx: Long)
+        /** A continuous chain (F68, engine/mix): an effect that learns warms up on a fixed hold, not on the first block. */
+        @JvmStatic external fun nativeFxNewContinuous(json: String): Long
+        /** A parameter's value in a chain (rack index); NaN if there is none. */
+        @JvmStatic external fun nativeFxGet(fx: Long, index: Int, param: String): Double
+        /** How many of a chain's effects couldn't be built at [rate] (configures it); -1 for an unknown chain. */
+        @JvmStatic external fun nativeFxMissing(fx: Long, rate: Int): Int
+        /** Whether the native library is loaded (the F68 adapter refuses to run without it instead of passing audio through). */
+        @JvmStatic fun nativeLoaded(): Boolean = loadError == null
+        /** (tests: native effect chains open) */
+        @JvmStatic external fun nativeFxCount(): Int
         @JvmStatic external fun nativeFxSet(fx: Long, index: Int, param: String, value: Double): Boolean
         @JvmStatic external fun nativeFxLatency(fx: Long, rate: Int): Int
         @JvmStatic external fun nativeFxReset(fx: Long)
@@ -231,7 +308,8 @@ data class ClipSnap(
     val sourceChannels: List<Int> = emptyList(),
     /**
      * Set when the clip plays from a file made from its item's ([Reversals], [AudioRenders]): the item whose file's
-     * streams [audioStream] counts (the made file keeps that file's first audio track).
+     * streams [audioStream] counts (the made file holds the clip's stream of that file – a ProRes intermediate's file
+     * all of its one track).
      */
     val layoutItem: Long? = null,
     /**
@@ -239,7 +317,18 @@ data class ClipSnap(
      * track's rendered effects too plays only the track's effects after them ([AudioRenders.rewrite]).
      */
     val trackAfx: List<AfxSnap>? = null,
+    /**
+     * Set when a reversed clip plays its reversed file forwards ([Reversals.rewrite]): [reverse] is then false (the
+     * file runs forwards), but the keyframes still run backwards in media time ([keysReversed]).
+     */
+    val reversedFile: Boolean = false,
 ) {
+    /**
+     * The keyframes' time direction: backwards on a reversed clip, also once it plays its reversed file forwards
+     * ([reversedFile]) – the engine keeps the keys in the original media's time, so holds and eases stay put.
+     */
+    val keysReversed: Boolean get() = reverse || reversedFile
+
     /**
      * The source time (s in the file) shown at timeline time [t] – freeze frame, reverse and speed included
      * (the engine's source_time_at, without frame rounding).
@@ -248,6 +337,17 @@ data class ClipSnap(
         hold?.let { return it }
         val rel = (t.coerceIn(start, start + duration) - start) * kotlin.math.abs(speed)
         return if (reverse) sourceIn + duration * kotlin.math.abs(speed) - rel else sourceIn + rel
+    }
+
+    /**
+     * The timeline time at which a keyframe lands on source time [src] (s in the file): the inverse of the engine's
+     * moving source time, which turns a key's timeline time into the media time it is kept at. A reversed clip counts
+     * down from its source out point; a freeze frame is passed through, as effects animate through a frame hold
+     * (the bridge reads keys back the same way).
+     */
+    fun keyTimeAt(src: Double): Double {
+        val rel = (src - sourceIn) / kotlin.math.abs(speed).coerceAtLeast(1e-6)
+        return (if (reverse) start + duration - rel else start + rel).coerceIn(start, start + duration)
     }
 
     val animatedMotion get() = kf.containsKey(KfKeys.POSITION) || kf.containsKey(KfKeys.SCALE) || kf.containsKey(KfKeys.ROTATION)
@@ -318,7 +418,12 @@ data class TrackSnap(
         if (k.isEmpty() || autoMode == "Off") return volumeDb
         if (t <= k.first().first) return k.first().second
         if (t >= k.last().first) return k.last().second
-        val i = k.indexOfLast { it.first <= t }
+        // the last point at or before t, by binary search over the points (sorted by time, NaN-free, as parsed)
+        var i = 0; var hi = k.size - 1
+        while (i < hi) {
+            val mid = (i + hi + 1) ushr 1
+            if (k[mid].first <= t) i = mid else hi = mid - 1
+        }
         val a = k[i]; val b = k[i + 1]
         val f = (t - a.first) / (b.first - a.first).coerceAtLeast(1e-9)
         return a.second + (b.second - a.second) * f
@@ -344,7 +449,15 @@ data class SequenceSnap(
     val hiddenCaptions: List<CaptionSnap> = emptyList(),
     /** The transcript's words in timeline seconds (only sent when a caption track marks the spoken word). */
     val words: List<SpeechLine> = emptyList(),
-)
+    /**
+     * The project's channel layout as the engine keeps it (the new-project dialog's Stereo/Mono): "Stereo", "Mono", "5.1"
+     * or "Adaptive". A bridge or snapshot without it is Stereo.
+     */
+    val mix: String = "Stereo",
+) {
+    /** A Mono project: the program plays both sides the same and the export makes one channel (see CompositionBuilder). */
+    val mono get() = mix == "Mono"
+}
 
 data class CaptionTrackSnap(val id: Long, val name: String, val enabled: Boolean, val count: Int, val captionIds: List<Long> = emptyList(), val style: CaptionStyle = CaptionStyle())
 
@@ -566,6 +679,7 @@ data class Snapshot(
                     audioTarget = if (q.isNull("audioTarget") || !q.has("audioTarget")) null else q.optLong("audioTarget"),
                     captions = q.optJSONArray("captions").list { c -> CaptionSnap(c.optLong("id"), c.optDouble("start"), c.optDouble("duration"), c.optString("text"), c.optLong("track")) },
                     sampleRate = q.optInt("sampleRate", 48000),
+                    mix = q.optString("mix", "Stereo").ifEmpty { "Stereo" },
                     hiddenCaptions = q.optJSONArray("hiddenCaptions").list { c -> CaptionSnap(c.optLong("id"), c.optDouble("start"), c.optDouble("duration"), c.optString("text"), c.optLong("track")) },
                     captionTracks = q.optJSONArray("captionTracks").list { c ->
                         CaptionTrackSnap(c.optLong("id"), c.optString("name"), c.optBoolean("enabled", true), c.optInt("count"),
@@ -590,4 +704,96 @@ data class Snapshot(
             )
         }
     }
+}
+
+/** A typing session's saves (a caption's text, a title's): one undo step together. */
+object TypingSteps {
+    /**
+     * Whether a save from [session] for [id] replaces the step its previous save made ([last]: session, id, that step) –
+     * only while that step is still the latest one ([latest]): something done in between keeps both.
+     */
+    fun replaces(last: Triple<Any, Long, Long>?, session: Any?, id: Long, latest: Long?): Boolean =
+        session != null && last != null && last.first === session && last.second == id && latest == last.third
+}
+
+/** One parameter write of a property change ([PropWrites]). */
+data class PropWrite(val effect: String, val param: String, val value: Any)
+
+/**
+ * The writes a property change makes on clip [c] (as it is at the playhead) in a frame [w]×[h]: only the values that
+ * change. A move in the viewer sent the unchanged scale and rotation as well – each a step of its own, and on an
+ * animated one a keyframe at the playhead – so one gesture took three Undos.
+ */
+object PropWrites {
+    fun of(c: ClipSnap, w: Int, h: Int, x: Float?, y: Float?, scale: Float?, rotation: Float?, opacity: Float?, levelDb: Float?): List<PropWrite> {
+        val out = ArrayList<PropWrite>()
+        fun differs(a: Double, b: Double, eps: Double) = kotlin.math.abs(a - b) > eps
+        if (x != null || y != null) {
+            val cx = c.x ?: (w / 2.0)
+            val cy = c.y ?: (h / 2.0)
+            val px = x?.toDouble() ?: cx
+            val py = y?.toDouble() ?: cy
+            if (differs(px, cx, 0.01) || differs(py, cy, 0.01)) out += PropWrite("motion", "position", org.json.JSONArray().put(px).put(py))
+        }
+        scale?.toDouble()?.takeIf { differs(it, c.scale, 1e-3) }?.let { out += PropWrite("motion", "scale", it) }
+        rotation?.toDouble()?.takeIf { differs(it, c.rotation, 1e-3) }?.let { out += PropWrite("motion", "rotation", it) }
+        opacity?.toDouble()?.coerceIn(0.0, 100.0)?.takeIf { differs(it, c.opacity, 1e-3) }?.let { out += PropWrite("opacity", "opacity", it) }
+        levelDb?.toDouble()?.coerceIn(-60.0, 15.0)?.takeIf { differs(it, c.levelDb, 1e-3) }?.let { out += PropWrite("volume", "level", it) }
+        return out
+    }
+}
+
+/** Zoom in / Zoom out ([ProjectController.applyZoomPreset]): a scale curve from the clip's own scale to 115 % of it. */
+object ZoomPreset {
+    const val FACTOR = 1.15
+
+    /**
+     * The clip's own scale under a scale curve of [keys] (values in time order), or its fixed [static] one. A zoom's
+     * curve (two keys a [FACTOR] apart, either way round) stands on its smaller value; any other curve on its first key.
+     * It took the first key, and Zoom out's first key is the larger one: choosing Zoom out again grew the picture each
+     * time (115 → 132 → 152 %).
+     */
+    fun base(keys: List<Double>, static: Double): Double {
+        if (keys.size == 2) {
+            val (lo, hi) = minOf(keys[0], keys[1]) to maxOf(keys[0], keys[1])
+            if (lo > 0 && kotlin.math.abs(hi / lo - FACTOR) < 1e-6) return lo
+        }
+        return keys.firstOrNull() ?: static
+    }
+
+    /** The curve's two keys (start, end) for [base]. */
+    fun keys(base: Double, zoomIn: Boolean): Pair<Double, Double> = if (zoomIn) base to base * FACTOR else base * FACTOR to base
+}
+
+/**
+ * Pictures' sizes, read once per file: keyed by the file's address. They were keyed by the project's media item id, and
+ * a new project starts its ids at 1 again (an Undo can reuse one too) – a portrait clip took a landscape clip's size from
+ * the project before and was filled to over 300 %; a relinked or newly developed file kept its old size.
+ */
+class PictureSizes(private val load: (android.net.Uri) -> Pair<Int, Int>?) {
+    private val sizes = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Int>>()
+    fun of(uri: android.net.Uri?): Pair<Int, Int>? {
+        uri ?: return null
+        val k = uri.toString()
+        return sizes[k] ?: load(uri)?.also { sizes[k] = it }
+    }
+
+    /**
+     * The sizes of [uris] by address, each file read at most once in this call. A refit looked each clip up on its own,
+     * so a file that can't be read (offline, revoked, broken – never kept, see [of]) was read again for every clip
+     * that uses it. Blocking: call off the main thread ([byItem]).
+     */
+    fun ofAll(uris: Collection<android.net.Uri?>): Map<String, Pair<Int, Int>?> =
+        uris.filterNotNull().distinctBy { it.toString() }.associate { it.toString() to of(it) }
+
+    /**
+     * The sizes of items' files ([addr]: item → its file's address), read on [io]. A Fill / Fit or format change
+     * read them on the main thread – the edit runs in the UI's scope – and a file not yet read was opened there with a
+     * metadata reader, then decoded for its bounds; now the main thread only waits for the table.
+     */
+    suspend fun byItem(addr: Map<Long, android.net.Uri?>, io: kotlinx.coroutines.CoroutineDispatcher): Map<Long, Pair<Int, Int>?> =
+        withContext(io) {
+            val s = ofAll(addr.values)
+            addr.mapValues { (_, u) -> u?.let { s[it.toString()] } }
+        }
 }

@@ -103,9 +103,12 @@ object RenderCache {
         val a: Double, val b: Double, val hash: String, val heavy: Boolean,
         /** A plain part of a clip can play from a longer file of the same clip, if one was rendered: their keys and where in them this part starts (s). */
         val longer: List<Pair<String, Double>> = emptyList(),
+        /** The files its clips are rendered from, as its key holds them: each original → the proxy or the original itself (see [sourceOf]). */
+        val sources: Map<Uri, Uri> = emptyMap(),
     )
 
-    private const val VERSION = 23
+    // 25: files written while a node kept the values of a LUT imported again under its name hold the old table under the new key
+    private const val VERSION = 25
     /** Chunks shorter than this merge with the neighbor (a frame on its own would just mean more clip switches). */
     private const val MIN_CHUNK = 0.25
     /** The longest piece a stretch of the timeline is rendered in (s), see [chunks]. */
@@ -203,7 +206,24 @@ object RenderCache {
      * The chunks in [plan] (playback's plan, before substitution). [gradeOf] = the clips' grade, [uriOf] = the files,
      * [fps] = the project frame rate, [short] = the preview's short side (the files' size).
      */
-    fun chunks(plan: LayerPlan, gradeOf: (Long) -> ClipGrade?, uriOf: (Long) -> Uri?, fps: Double, short: Int): List<Chunk> {
+    fun chunks(plan: LayerPlan, gradeOf: (Long) -> ClipGrade?, uriOf: (Long) -> Uri?, fps: Double, short: Int): List<Chunk> =
+        chunks(plan, gradeOf, uriOf, fps, short, ::gradeKey)
+
+    /**
+     * [chunks] with the grades' keys made by [keyOf] (the tests count them). Each grade is keyed once per call: the key is
+     * the whole grade as JSON (a stabilization's or tracked window's path is five numbers a frame) and was made again for
+     * every chunk the clip is in and for each of its longer files, on the main thread, at every edit. A grade is never
+     * changed in place (an edit puts a new one), so the same object gives the same text all through the call; nothing is
+     * kept between calls, so a new LUT under the same name is read at the next one as before.
+     */
+    internal fun chunks(plan: LayerPlan, gradeOf: (Long) -> ClipGrade?, uriOf: (Long) -> Uri?, fps: Double, short: Int, keyOf: (ClipGrade) -> String): List<Chunk> {
+        val keys = java.util.IdentityHashMap<ClipGrade, String>()
+        val gradeKeyOf: (ClipGrade) -> String = { g -> keys.getOrPut(g) { keyOf(g) } }
+        // each clip's file looked up once: the chunks and their longer files are keyed by the same proxy (one finishing
+        // in between must not give one key the old and the next the new)
+        val seqShort = minOf(plan.width, plan.height)
+        val srcs = HashMap<Uri, Uri>()
+        val srcOf: (Uri) -> Uri = { u -> srcs.getOrPut(u) { sourceOf(u, short, seqShort) } }
         val edges = sortedSetOf(plan.origin, plan.total)
         for (l in plan.layers) for (sg in l.segs) { edges += sg.start; edges += sg.end }
         // a transition window is a chunk of its own, also where it lies inside one piece (the transitions that show one
@@ -255,6 +275,7 @@ object RenderCache {
             sb.append("v").append(VERSION).append(if (androidx.media3.effect.KlippPrecision.sdrYuv) "y" else "").append('|').append(plan.width).append('x').append(plan.height).append('@').append(fps).append('/').append(short)
                 .append('|').append(r(a)).append('-').append(r(b))
             var heavy = plan.layers.count { l -> l.segs.any { it.end > a + 1e-6 && it.start < b - 1e-6 } } > 1
+            val sources = HashMap<Uri, Uri>()
             for ((li, l) in plan.layers.withIndex()) {
                 val segs = l.segs.filter { it.end > a + 1e-6 && it.start < b - 1e-6 }
                 if (segs.isEmpty()) continue
@@ -264,7 +285,11 @@ object RenderCache {
                 for (sg in segs) {
                     sb.append('[').append(r(sg.start)).append(',').append(r(sg.end)).append(',')
                     when (val s = sg.src) {
-                        is SegSrc.Media -> sb.append("M").append(uriOf(s.item)).append(proxyKey(uriOf(s.item), short, minOf(plan.width, plan.height))).append(refKey(uriOf(s.item))).append(',').append(r(s.srcIn)).append(',').append(s.speed)
+                        is SegSrc.Media -> {
+                            val u = uriOf(s.item)
+                            u?.let { sources[it] = srcOf(it) }
+                            sb.append("M").append(u).append(proxyKey(u, srcOf)).append(refKey(u)).append(',').append(r(s.srcIn)).append(',').append(s.speed)
+                        }
                         is SegSrc.Still -> { sb.append("S").append(uriOf(s.item)).append(refKey(uriOf(s.item))).append(',').append(r(s.sec)); heavy = true }
                     }
                     // ramps and transition windows only where they apply in the chunk (a transition further on does not change this one)
@@ -276,7 +301,7 @@ object RenderCache {
                         sb.append(",C").append(videoKey(c))
                         if (c.hasMotion(plan.width, plan.height) || c.hasOpacity || kotlin.math.abs(c.speed - 1.0) > 1e-3 || c.reverse) heavy = true
                         gradeOf(c.id)?.let { g ->
-                            sb.append(gradeKey(g))
+                            sb.append(gradeKeyOf(g))
                             if (!g.isNeutral || g.layer != null) heavy = true
                         }
                     }
@@ -284,8 +309,8 @@ object RenderCache {
                 }
             }
             val longer = plan.layers.flatMap { l -> l.segs.filter { it.end > a + 1e-6 && it.start < b - 1e-6 } }.singleOrNull()
-                ?.let { longerFiles(it, a, b, plan, gradeOf, uriOf, fps, short) }.orEmpty()
-            out += Chunk(a, b, sha1(sb.toString()), heavy, longer)
+                ?.let { longerFiles(it, a, b, plan, gradeOf, gradeKeyOf, uriOf, srcOf, fps, short) }.orEmpty()
+            out += Chunk(a, b, sha1(sb.toString()), heavy, longer, sources)
         }
         return out
     }
@@ -295,7 +320,7 @@ object RenderCache {
      * edges, but the part outside it looks the same as before. The keys [chunks] gave the clip without that transition (at
      * the start, at the end or both), each with where the part starts in that file.
      */
-    private fun longerFiles(sg: Seg, a: Double, b: Double, plan: LayerPlan, gradeOf: (Long) -> ClipGrade?, uriOf: (Long) -> Uri?, fps: Double, short: Int): List<Pair<String, Double>> {
+    private fun longerFiles(sg: Seg, a: Double, b: Double, plan: LayerPlan, gradeOf: (Long) -> ClipGrade?, gradeKeyOf: (ClipGrade) -> String, uriOf: (Long) -> Uri?, srcOf: (Uri) -> Uri, fps: Double, short: Int): List<Pair<String, Double>> {
         val c = sg.clip ?: return emptyList()
         val s = sg.src as? SegSrc.Media ?: return emptyList()
         if (kotlin.math.abs(s.speed - 1.0) > 1e-3 || c.reverse || c.hold != null || sg.fx != null) return emptyList()
@@ -305,8 +330,8 @@ object RenderCache {
             val sb = StringBuilder()
             sb.append("v").append(VERSION).append(if (androidx.media3.effect.KlippPrecision.sdrYuv) "y" else "").append('|').append(plan.width).append('x').append(plan.height).append('@').append(fps).append('/').append(short)
                 .append('|').append(r(from)).append('-').append(r(to)).append("|L0[").append(r(c.start)).append(',').append(r(c.end)).append(',')
-                .append("M").append(uriOf(s.item)).append(proxyKey(uriOf(s.item), short, minOf(plan.width, plan.height))).append(refKey(uriOf(s.item))).append(',').append(r(c.sourceIn)).append(',').append(s.speed).append(",C").append(videoKey(c))
-            gradeOf(c.id)?.let { g -> sb.append(gradeKey(g)) }
+                .append("M").append(uriOf(s.item)).append(proxyKey(uriOf(s.item), srcOf)).append(refKey(uriOf(s.item))).append(',').append(r(c.sourceIn)).append(',').append(s.speed).append(",C").append(videoKey(c))
+            gradeOf(c.id)?.let { g -> sb.append(gradeKeyOf(g)) }
             sb.append(']')
             return sha1(sb.toString())
         }
@@ -317,22 +342,32 @@ object RenderCache {
 
     /**
      * A clip's grade in the key: without the nodes' names (renaming a node doesn't change the image), with each LUT's
-     * contents (a new LUT under the same name must make the chunk again, as in the node cache).
+     * contents, table and domain (a new LUT under the same name must make the chunk again, as in the node cache).
      */
     private fun gradeKey(g: ClipGrade): String {
         // (the chain as it is computed: an OpenDRT a film makes idle is not in the picture, see ClipGrade.afterFilm)
         val sb = StringBuilder(",G").append(g.copy(nodes = g.chain.map { it.copy(label = "") }).toJson())
-        for (n in g.nodes) n.lut?.let { name -> runCatching { LutStore.get(name) }.getOrNull()?.data?.contentHashCode()?.let { sb.append(",lut").append(it) } }
+        for (n in g.nodes) n.lut?.let { name -> LutStore.cacheId(name)?.let { sb.append(",lut").append(it) } }
         return sb.toString()
     }
 
-    /** Chunks are made from the proxy when there is one: a chunk made from the original is made again once the proxy exists (and back). */
-    // (a proxy with headroom keeps the super-whites a grade can pull down: another picture)
-    private fun proxyKey(u: Uri?, short: Int, seqShort: Int): String {
+    /**
+     * Chunks are made from the proxy when there is one: a chunk made from the original is made again once the proxy exists
+     * (and back) – and so is one made from a proxy in another format. The proxy's file name holds its format (size,
+     * quality, bit depth, and headroom: the super-whites a grade can pull down, see Proxies.fileName); a flag alone kept a
+     * transition rendered from a 720p Low proxy after the proxies were made again at 1080p High.
+     */
+    private fun proxyKey(u: Uri?, srcOf: (Uri) -> Uri): String {
         if (u == null) return ""
-        val src = sourceOf(u, short, seqShort)
-        return if (src != u) "~p" + (if (Headroom.isHeadroom(src)) "h" else "") else ""
+        val src = srcOf(u)
+        return if (src != u) "~p" + src.lastPathSegment else ""
     }
+
+    /**
+     * Whether a clip of [c] would now be rendered from another file than its key holds (a proxy finished, or was made
+     * again in another format, after the chunks were worked out): rendered now, the new picture went under the old key.
+     */
+    internal fun sourcesMoved(c: Chunk, short: Int, seqShort: Int): Boolean = c.sources.any { (u, src) -> sourceOf(u, short, seqShort) != src }
 
     /**
      * The file a part is rendered from: the proxy when there is one – but for files at the timeline's full size
@@ -356,7 +391,7 @@ object RenderCache {
     private fun videoKey(c: ClipSnap): String = listOf(
         c.item, r(c.start), r(c.duration), r(c.sourceIn), c.speed, c.x, c.y, c.scale, c.rotation, c.opacity,
         c.kf.filterKeys { it != KfKeys.LEVEL }, c.reverse, c.hold, c.enabled,
-    ).joinToString(";")
+    ).joinToString(";") + if (c.reversedFile) ";rk" else "" // keys backwards on a reversed file (pieces before were forwards)
 
     private fun r(v: Double) = Math.round(v * 1e5) / 1e5
 
@@ -390,8 +425,8 @@ object RenderCache {
      * whole – all chunks over its window ready – otherwise it stays a cut (half of one rendered and the other half a cut
      * would jump). The main player and the upper layers both play this, so they always agree.
      */
-    fun playPlan(cuts: LayerPlan, chunks: List<Chunk>, windows: List<ClosedFloatingPointRange<Double>>, fps: Double = 0.0): LayerPlan =
-        liveLanes(substituteReady(cuts, playable(chunks, windows), fps))
+    fun playPlan(cuts: LayerPlan, chunks: List<Chunk>, windows: List<ClosedFloatingPointRange<Double>>, fps: Double = 0.0, ready: (Chunk) -> Boolean = ::isReady): LayerPlan =
+        liveLanes(substituteReady(cuts, playable(chunks, windows, ready), fps))
 
     /**
      * How many upper video layers (all but the bottom one) live playback carries at once. Each is its own player and
@@ -856,7 +891,7 @@ object RenderCache {
     }
 
     /** The files the substitution currently uses (playback's key: if they change the player is rebuilt). */
-    fun usedFiles(chunks: List<Chunk>): String = renderedSegs(chunks.filter { isReady(it) }).joinToString(",") { it.src.item.toString() }
+    fun usedFiles(chunks: List<Chunk>, ready: (Chunk) -> Boolean = ::isReady): String = renderedSegs(chunks.filter { ready(it) }).joinToString(",") { it.src.item.toString() }
 
     /**
      * Render the chunks [todo] (those not already ready), one at a time. [canWork] = whether rendering may run now (not
@@ -962,6 +997,9 @@ object RenderCache {
                     kotlinx.coroutines.delay(500)
                 }
                 waitingForProxy = false
+                // (a proxy that finished meanwhile – waited for here or not – gives the chunk another key: worked out again
+                // with the next list, which the proxy's revision brings)
+                if (sourcesMoved(c, short, s.sequence?.let { minOf(it.width, it.height) } ?: 0)) { done += c.b - c.a; continue }
                 current = c.a to c.b
                 currentDone = 0f
                 val built = CompositionBuilder.buildFull(

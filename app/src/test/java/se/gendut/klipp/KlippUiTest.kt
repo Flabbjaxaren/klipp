@@ -215,6 +215,33 @@ class KlippUiTest {
         rule.onNodeWithText("Infoga").assertExists()
     }
 
+    /** The source monitor says which tracks Insert and Overwrite go to, before the edit. */
+    @Test
+    fun theSourceSaysWhereItsEditsGo() {
+        val state = EditorState()
+        fun media(video: Boolean, audio: Boolean) = se.gendut.klipp.engine.MediaInfo(
+            id = 1, name = "x", path = null, duration = 42.0, hasVideo = video, hasAudio = audio, width = if (video) 1920 else 0, height = if (video) 1080 else 0, fps = 25.0, markIn = null, markOut = null)
+        val v1 = state.tracks[state.targetVideo].name; val a1 = state.tracks[state.targetAudio].name
+        assertEquals("$v1 + $a1", sourceTargets(media(true, true), state))
+        // a sound file goes to the target audio track only – the one whose sound an Overwrite replaces
+        assertEquals(a1, sourceTargets(media(false, true), state))
+        assertEquals(v1, sourceTargets(media(true, false), state))
+        // another audio track targeted (a tap on its name): said at once
+        val other = state.tracks.indexOfLast { it.kind == TrackKind.AUDIO }
+        state.targetAudio = other
+        assertEquals(state.tracks[other].name, sourceTargets(media(false, true), state))
+        rule.setContent {
+            KlippTheme {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val src = androidx.compose.runtime.remember { se.gendut.klipp.engine.SourcePlayback(ctx) }
+                SourcePanel(media(false, true), android.net.Uri.parse("file:///none.m4a"), src, state, setMarks = { _, _ -> }, edit = { _, done -> done() }, onClose = {})
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("source:target").assertExists()
+        rule.onNodeWithText("Till ${state.tracks[other].name} · tryck på ett spårnamn i tidslinjen för att välja ett annat").assertExists()
+    }
+
     @Test
     fun sourceTextPicksSentencesAsMarks() {
         val state = EditorState()

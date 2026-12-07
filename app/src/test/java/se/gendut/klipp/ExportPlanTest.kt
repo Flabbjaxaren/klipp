@@ -42,6 +42,7 @@ class ExportPlanTest {
         override val hdr: Support = Support.NO,
         val unknown: Set<String> = emptySet(),
         val maxFps: Double = 240.0,
+        override val dolbyVision: Support = Support.NO,
     ) : EncoderInfo {
         override val codecs: List<String> get() = maxShort.keys.toList()
         override fun size(mime: String, w: Int, h: Int): Support = when {
@@ -136,6 +137,35 @@ class ExportPlanTest {
         assertFalse(no.effective.hlg)
         assertEquals(Kind.HLG_NOT_READY, no.warnings.first().kind)
         assertFalse(ExportPlan.resolve(s, 3840, 2160, 30.0, false, false, true, Fake(mapOf(H264 to 2160)), hlgReady = true).hlg)
+    }
+
+    @Test fun dolbyVisionIsEitherHdrFileOnAPhoneWithTheEncoder() {
+        val DV = MimeTypes.VIDEO_DOLBY_VISION
+        val caps = Fake(mapOf(H264 to 2160, HEVC to 2160, DV to 2160), hdr = Support.YES, dolbyVision = Support.YES)
+        // HLG from the grade, as Dolby Vision 8.4: the same 10-bit HLG, the Dolby Vision encoder
+        val hlg = ExportPlan.resolve(ExportSettings(hlg = true, dolby = true, height = 1080), 3840, 2160, 30.0, false, false, graded = true, caps = caps, hlgReady = true)
+        assertTrue(hlg.hlg)
+        assertTrue(hlg.tenBit)
+        assertTrue(hlg.effective.dolby)
+        assertEquals(DV, hlg.effective.codec)
+        assertTrue(hlg.warnings.isEmpty())
+        // the clips' own HDR, as Dolby Vision
+        val keep = plan(ExportSettings(hdr = true, dolby = true, height = 1080), caps, anyHdr = true)
+        assertTrue(keep.hdr)
+        assertEquals(DV, keep.effective.codec)
+        // no Dolby Vision encoder: the same HDR file in HEVC, and it is said
+        val none = plan(ExportSettings(hdr = true, dolby = true, height = 1080), Fake(mapOf(H264 to 2160, HEVC to 2160), hdr = Support.YES), anyHdr = true)
+        assertTrue(none.hdr)
+        assertFalse(none.effective.dolby)
+        assertEquals(HEVC, none.effective.codec)
+        assertEquals(Kind.DV_NONE, none.warnings.single().kind)
+        // an SDR file is never Dolby Vision, whatever was saved
+        val sdr = plan(ExportSettings(dolby = true, height = 1080, codec = H264), caps)
+        assertFalse(sdr.effective.dolby)
+        assertEquals(H264, sdr.effective.codec)
+        assertTrue(sdr.warnings.isEmpty())
+        // the setting is kept with the project's export settings
+        assertTrue(ExportSettings.fromJson(ExportSettings(dolby = true).toJson()).dolby)
     }
 
     @Test fun aRateTheEncoderDoesNotListIsAWarning() {

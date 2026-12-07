@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -44,14 +45,26 @@ object Whisper {
     @JvmStatic external fun nativeInit(modelPath: String, dtwHeads: String?): Long
     @JvmStatic external fun nativeFree(handle: Long)
     @JvmStatic external fun nativeAbort(handle: Long)
-    @JvmStatic external fun nativeTranscribe(handle: Long, pcm: FloatArray, language: String, threads: Int, maxLen: Int, prompt: String?, vadModel: String?, dtwStartMs: Int, dtwEndMs: Int, listener: Listener?): ByteArray?
+    @JvmStatic external fun nativeTranscribe(
+        handle: Long, pcm: FloatArray, language: String, threads: Int, maxLen: Int, prompt: String?, vadModel: String?,
+        dtwStartMs: Int, dtwEndMs: Int, dtwStartCharMs: Int, dtwEndCharMs: Int, dtwRaw: Boolean, listener: Listener?,
+    ): ByteArray?
+
+    /**
+     * Measuring a model's word-edge offsets (the developer bridge's speech_raw): word transcripts come out with each
+     * word's raw DTW times and token lengths instead of its edges (see words_by_dtw in whisper_jni.cpp) – never a
+     * transcript to use. Off unless turned on for a measurement; not kept between runs of the app.
+     */
+    @Volatile @JvmStatic var rawDtw = false
 }
 
 /**
  * Word times by DTW for a model: its alignment heads ("base", "small", "medium") and how far a word starts before
- * the DTW time of its first token / ends after that of its last (ms) – see words_by_dtw in whisper_jni.cpp.
+ * the DTW time of its first token / ends after that of its last: [startMs] and [endMs], and [startCharMs] and
+ * [endCharMs] more for each character of that token (a token's DTW time lies inside its own sound: further from its
+ * start the longer it is) – see words_by_dtw in whisper_jni.cpp.
  */
-data class SpeechDtw(val heads: String, val startMs: Int, val endMs: Int)
+data class SpeechDtw(val heads: String, val startMs: Int, val endMs: Int, val startCharMs: Int = 0, val endCharMs: Int = 0)
 
 /**
  * The speech models: KBLab's KB-Whisper (National Library of Sweden, trained on Swedish – clearly best for Swedish) and
@@ -60,19 +73,25 @@ data class SpeechDtw(val heads: String, val startMs: Int, val endMs: Int)
  * [url] is pinned to a repository revision (Hugging Face /resolve/<commit>/), [sha256] is the file's hash there: a
  * download is kept only if it matches (models already on a phone are kept as they are – they were checked by size).
  * Licenses: KB-Whisper Apache-2.0, Whisper (OpenAI, ggml conversion) MIT – THIRD_PARTY.md.
- * [dtw]: word times for transcripts by DTW. Measured for KB-Whisper on Swedish speech with known word edges (word
- * edges a median ~40 ms off instead of ~180 ms; checked on a second, separate recording); the other models keep
- * whisper's own times until measured.
+ * [dtw]: word times for transcripts by DTW, with each model's offsets measured on speech with known word edges and
+ * checked on separate recordings: KB-Whisper on Swedish (word edges a median ~40 ms off instead of ~180 ms); the
+ * English-only models on English in several voices (whisper's own times were 150–700 ms off in the median and put the
+ * last word before a pause a second or more late, so a text edit cut beside the word); the multilingual ones on
+ * English, German and Spanish together. An offset has a part per character of the token at the word's edge: with one
+ * offset whatever the token, a word's start came out about 300 ms before its first token's time in English (mostly one
+ * token a word) and 200 ms in German and Spanish (words split into shorter tokens) – the mean of the three left each
+ * 50–100 ms off; by the token's length the three share one line, and a word's start is a median 20–55 ms off in all of
+ * them (was 55–110).
  */
 enum class SpeechModel(val title: String, val url: String, val sha256: String, val bytes: Long, val language: String, val tier: Int, val dtw: SpeechDtw? = null) {
-    SV_FAST("KB-Whisper base", "https://huggingface.co/KBLab/kb-whisper-base/resolve/1499d2d2f0c7ed545bd6f2eec85287cf8d8c8b38/ggml-model-q5_0.bin", "aead29b356bca8840e72a8dc2286e2d69e6702639751a1e60cb3c8eacefec546", 55_295_450, "sv", 0, SpeechDtw("base", 250, 115)),
-    SV_BEST("KB-Whisper small", "https://huggingface.co/KBLab/kb-whisper-small/resolve/3564d61a42fc210ceaa55a22a96dd64478959c78/ggml-model-q5_0.bin", "6768836a51abc902e420c613153e6d418c90ea2774e913274d02ab23170225b7", 175_209_680, "sv", 1, SpeechDtw("small", 255, 105)),
-    SV_LARGE("KB-Whisper medium", "https://huggingface.co/KBLab/kb-whisper-medium/resolve/0abe10b9d7f75d0902656e5c06c5c4d549604dc5/ggml-model-q5_0.bin", "7f8762e0ade9e0073674c0d5acae942a0b1ea98add9baa008ee89c94eaba43d0", 539_212_484, "sv", 2, SpeechDtw("medium", 355, -55)),
-    MULTI_BASE("Whisper base", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin", "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", 59_707_625, "", 0),
-    MULTI("Whisper small", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin", "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", 190_085_487, "", 1),
-    MULTI_TURBO("Whisper large-v3-turbo", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin", "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2", 574_041_195, "", 2),
-    EN_BASE("Whisper base.en", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en-q5_1.bin", "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f", 59_721_011, "en", 0),
-    EN_SMALL("Whisper small.en", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.en-q5_1.bin", "bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30", 190_098_681, "en", 1);
+    SV_FAST("KB-Whisper base", "https://huggingface.co/KBLab/kb-whisper-base/resolve/1499d2d2f0c7ed545bd6f2eec85287cf8d8c8b38/ggml-model-q5_0.bin", "aead29b356bca8840e72a8dc2286e2d69e6702639751a1e60cb3c8eacefec546", 55_295_450, "sv", 0, SpeechDtw("base", 105, -10, 53, 41)),
+    SV_BEST("KB-Whisper small", "https://huggingface.co/KBLab/kb-whisper-small/resolve/3564d61a42fc210ceaa55a22a96dd64478959c78/ggml-model-q5_0.bin", "6768836a51abc902e420c613153e6d418c90ea2774e913274d02ab23170225b7", 175_209_680, "sv", 1, SpeechDtw("small", 165, 5, 31, 40)),
+    SV_LARGE("KB-Whisper medium", "https://huggingface.co/KBLab/kb-whisper-medium/resolve/0abe10b9d7f75d0902656e5c06c5c4d549604dc5/ggml-model-q5_0.bin", "7f8762e0ade9e0073674c0d5acae942a0b1ea98add9baa008ee89c94eaba43d0", 539_212_484, "sv", 2, SpeechDtw("medium", 175, -55, 70, 0)),
+    MULTI_BASE("Whisper base", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin", "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", 59_707_625, "", 0, SpeechDtw("base", 70, 105, 51, 0)),
+    MULTI("Whisper small", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin", "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", 190_085_487, "", 1, SpeechDtw("small", 105, 40, 33, 25)),
+    MULTI_TURBO("Whisper large-v3-turbo", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin", "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2", 574_041_195, "", 2, SpeechDtw("large-v3-turbo", 105, 50, 36, 20)),
+    EN_BASE("Whisper base.en", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en-q5_1.bin", "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f", 59_721_011, "en", 0, SpeechDtw("base.en", 60, 150, 26, 22)),
+    EN_SMALL("Whisper small.en", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.en-q5_1.bin", "bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30", 190_098_681, "en", 1, SpeechDtw("small.en", 130, 30, 41, 15));
 
     /** "KB-Whisper small · 175 MB". */
     val detail: String get() = "$title · ${bytes / 1_000_000} MB"
@@ -197,7 +216,7 @@ object SpeechModels {
     fun delete(c: Context, m: SpeechModel) { file(c, m).delete(); File(file(c, m).path + ".part").delete() }
 }
 
-/** Audio from a file as 16 kHz mono (what whisper wants). Same extractors and time base as playback. */
+/** Audio from a file as 16 kHz mono (what whisper wants). Same extractors and time base as playback; placed by time ([TimePlacer]). */
 object SpeechAudio {
     const val RATE = 16_000
 
@@ -206,8 +225,11 @@ object SpeechAudio {
         val ex = MediaExtractorCompat(androidx.media3.extractor.DefaultExtractorsFactory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
         try {
             ex.setDataSource(uri, 0)
+            // (no sound: no speech – nothing to wait for)
             val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
                 ?: return@withContext FloatArray(0)
+            // the file's timing verdict (cancellable): it decides the time base; one that can't be had stops here
+            val byTime = byTime(context, uri)
             ex.selectTrack(track)
             val fmt = ex.getTrackFormat(track)
             val codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
@@ -220,6 +242,10 @@ object SpeechAudio {
                 var channels = runCatching { fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(2)
                 var float = false
                 val rs = Resampler(target)
+                // by its times where the player plays it by them (a file whose timing is off plays from its stand-in); a
+                // file in time – or whose timing is uncertain, as the preview plays it – by its sample count, and is
+                // read so. The verdict is waited for (never guessed from a missing one): [byTime]
+                val placer = TimePlacer(from, to, byTime = byTime)
                 val info = MediaCodec.BufferInfo()
                 var inputDone = false
                 while (true) {
@@ -251,14 +277,13 @@ object SpeechAudio {
                             val b = codec.getOutputBuffer(o)!!.order(java.nio.ByteOrder.nativeOrder())
                             b.position(info.offset); b.limit(info.offset + info.size)
                             val frames = info.size / (channels * (if (float) 4 else 2))
-                            val t0 = info.presentationTimeUs / 1e6
+                            val mono = FloatArray(frames)
                             for (k in 0 until frames) {
                                 var s = 0f
                                 for (ch in 0 until channels) s += if (float) b.float else b.short / 32768f
-                                val t = t0 + k.toDouble() / rate
-                                if (t < from || t >= to) continue
-                                rs.push(s / channels, rate, out)
+                                mono[k] = s / channels
                             }
+                            placer.block(info.presentationTimeUs / 1e6, rate, mono) { v -> rs.push(v, rate, out) }
                         }
                         codec.releaseOutputBuffer(o, false)
                         if (eos) break
@@ -272,6 +297,50 @@ object SpeechAudio {
         } finally {
             ex.release()
         }
+    }
+
+    /**
+     * Puts the decoded blocks of [from]–[to] where their times say (F92; [byTime], for a file the player plays from its
+     * time-placed stand-in – one in time plays by its sample count, and is read one block after another), as the
+     * stand-in does (PcmBlocks): a
+     * block that starts later than what was pushed so far is preceded by silence – the stream's late start, a gap in it –
+     * and one that starts earlier has its frames already covered dropped (an overlap). Within [PcmBlocks.SLACK_US] after
+     * the first block it follows straight on (times rounded to the ms). The samples used to be pushed one after another,
+     * so every word after a gap – or in a stream that starts late – was placed that much too early (captions, text-based
+     * cuts and beat markers on such a file missed the sound the player now plays in time).
+     */
+    internal class TimePlacer(private val from: Double, private val to: Double, private val byTime: Boolean = true) {
+        /** Samples pushed so far, at the blocks' rate: the time reached is [from] + pushed / rate. */
+        private var pushed = 0L
+        private var following = false
+
+        /** Block [mono] (one value per frame) whose first frame is at [t0] seconds, [rate] frames a second. */
+        fun block(t0: Double, rate: Int, mono: FloatArray, push: (Float) -> Unit) {
+            // the first frame not before [from]
+            val k0 = maxOf(0, Math.ceil((from - t0) * rate - 1e-9).toInt())
+            if (k0 >= mono.size || t0 + k0.toDouble() / rate >= to) return
+            val dev = if (byTime) Math.round((t0 + k0.toDouble() / rate - from) * rate) - pushed else 0L
+            val slack = if (following) maxOf(1L, rate * PcmBlocks.SLACK_US / 1_000_000L) else 1L
+            var skip = 0L
+            if (dev > slack) { repeat(dev.toInt()) { push(0f) }; pushed += dev } else if (dev < -slack) skip = -dev
+            for (k in (k0 + skip).toInt() until mono.size) {
+                if (t0 + k.toDouble() / rate >= to) break
+                push(mono[k]); pushed++
+            }
+            following = true
+        }
+    }
+
+    /**
+     * Whether [uri]'s sound is read by its times (the player plays it from its time-placed stand-in) or block after
+     * block (as the player plays a file in time, or one whose timing is uncertain): the verdict is waited for,
+     * cancellably – a verdict not there yet used to mean "by count", the wrong time base for a file found off its time
+     * a moment later. A file that can't be checked throws (its sound can't be read either).
+     */
+    internal suspend fun byTime(context: Context, uri: Uri): Boolean = when (AudioStreams.awaitTiming(context, uri)) {
+        AudioStreams.Timing.IRREGULAR -> true
+        AudioStreams.Timing.FAILED -> throw java.io.IOException(Str.t(R.string.audio_timing_unreadable))
+        else -> false
     }
 
     /** Resampling (to 16 kHz for speech): the mean over each output sample's interval (low-pass and decimation in one). */
@@ -343,17 +412,29 @@ object SpeechText {
         return out
     }
 
+    /** The shortest time a caption line is shown. */
+    private const val MIN_SHOWN = 0.7
+
     /**
-     * Sorted, without overlap (a line ends where the next begins), at least 0.7 s on screen when there is room. A gap
-     * shorter than [closeGap] is closed by holding the line: a caption blinking off and on reads as flicker.
+     * Sorted, without overlap (a line ends where the next begins), at least 0.7 s on screen: a line the next one would
+     * cut shorter keeps the screen until it has been read and the next one comes in that much later (a word said just
+     * before the next sentence flashed by in a frame or two) – unless that would leave the next one less than its own
+     * 0.7 s. A gap shorter than [closeGap] is closed by holding the line: a caption blinking off and on reads as flicker.
      */
     fun tidy(lines: List<SpeechLine>, closeGap: Double = 0.4): List<SpeechLine> {
-        val s = lines.sortedBy { it.start }
-        return s.mapIndexed { i, l ->
-            val next = s.getOrNull(i + 1)?.start ?: Double.MAX_VALUE
-            val end = maxOf(l.end, minOf(l.start + 0.7, next)).coerceAtMost(next)
-            l.copy(end = if (next - end < closeGap) next else end)
-        }.filter { it.end - it.start >= 0.05 }
+        val s = lines.sortedBy { it.start }.toMutableList()
+        for (i in s.indices) {
+            val l = s[i]
+            val after = s.getOrNull(i + 1)
+            var next = after?.start ?: Double.MAX_VALUE
+            if (after != null && next - l.start < MIN_SHOWN) {
+                val later = minOf(l.start + MIN_SHOWN, after.end - MIN_SHOWN)
+                if (later > next) { next = later; s[i + 1] = after.copy(start = later) }
+            }
+            val end = maxOf(l.end, minOf(l.start + MIN_SHOWN, next)).coerceAtMost(next)
+            s[i] = l.copy(end = if (next - end < closeGap) next else end)
+        }
+        return s.filter { it.end - it.start >= 0.05 }
     }
 
     private val fillers = setOf("eh", "ehm", "öh", "öhm", "äh", "ähm", "hm", "hmm", "mm", "mmm", "uh", "um", "uhm")
@@ -362,16 +443,21 @@ object SpeechText {
 
     /**
      * Words for captions: sounds like "eh" and a word said twice in a row are left out (only from the captions – the
-     * transcript and the audio keep them). A filler that ended a sentence hands its full stop to the word before it.
+     * transcript and the audio keep them). A filler that ended a sentence hands its full stop to the word before it, and
+     * one that began a sentence hands its capital to the word after it ("Um, today we …" → "Today we …").
      */
     fun clean(words: List<SpeechLine>): List<SpeechLine> {
         val out = ArrayList<SpeechLine>()
-        for (w in words.sortedBy { it.start }) {
+        var capital = false
+        for (word in words.sortedBy { it.start }) {
             val prev = out.lastOrNull()
-            if (bare(w.text) in fillers) {
-                if (prev != null && endsSentence(w.text) && !endsSentence(prev.text)) out[out.lastIndex] = prev.copy(text = prev.text.trimEnd(',') + w.text.last())
+            if (bare(word.text) in fillers) {
+                if (prev != null && endsSentence(word.text) && !endsSentence(prev.text)) out[out.lastIndex] = prev.copy(text = prev.text.trimEnd(',') + word.text.last())
+                else if (!endsSentence(word.text) && (prev == null || endsSentence(prev.text)) && word.text.first().isUpperCase()) capital = true
                 continue
             }
+            val w = if (capital) word.copy(text = word.text.replaceFirstChar { it.uppercase() }) else word
+            capital = false
             // "Jag jag gick" → "Jag gick": the first one's capital and start, the later one's punctuation
             if (prev != null && prev.text.none { it in ".?!…" } && bare(prev.text) == bare(w.text) && bare(w.text).none { it.isDigit() } && w.start - prev.end < 0.7) {
                 out[out.lastIndex] = w.copy(start = prev.start, text = prev.text.first() + w.text.drop(1))
@@ -612,35 +698,87 @@ object AutoCaptions {
         val q = controller.snapshot.sequence ?: run { message = Str.t(R.string.transcribe_no_sequence); return }
         val clips = q.audio.getOrNull(track)?.clips.orEmpty().filter { it.duration > 0.2 && it.item > 0 }.sortedBy { it.start }
         if (clips.isEmpty()) { message = Str.t(R.string.transcribe_no_audio, track + 1); return }
+        // (the project load the clips are of: the captions and transcripts are stored only in it)
+        val epoch = controller.projectEpoch
+        captions(context, clips, object : CaptionProject {
+            override fun sameLoad() = controller.projectEpoch == epoch
+            override suspend fun words(item: Long) = controller.mediaWords(item)
+            override suspend fun import(srt: File) = controller.importCaptionFile(srt, Str.t(R.string.transcribe_track_name), epoch)
+            override suspend fun transcribe(run: Run, items: List<Long>, then: suspend () -> String): String {
+                if (!Whisper.available) return Str.t(R.string.transcribe_unavailable)
+                val sources = sourcesOf(controller, items)
+                return run.speech(context, model, language, words = true) { recognize ->
+                    transcribeWords(context, controller, model, language, sources, epoch, recognize)
+                    then()
+                }
+            }
+        })
+    }
+
+    /** What a captions run asks of the project its clips are in (a seam: the tests give their own). */
+    internal interface CaptionProject {
+        /** Still the project load the clips are of (another project opened: nothing read or made is kept). */
+        fun sameLoad(): Boolean
+        /** A media item's stored word transcript (empty: none yet). */
+        suspend fun words(item: Long): List<SpeechLine>
+        /** The captions file imported as the auto captions track; false = not kept (another project load). */
+        suspend fun import(srt: File): Boolean
+        /** Transcribes [items] (stored in the project), then [then] (the captions) – inside the caller's job; its message. */
+        suspend fun transcribe(run: Run, items: List<Long>, then: suspend () -> String): String
+    }
+
+    /**
+     * The captions run for [clips]: ONE job, registered as [job] (Cancel and leaving the project reach it) and [running]
+     * from the tap to its very end – the lookup of the transcripts already there, any recognition of the missing ones,
+     * the captions file and its import. (The lookup ran as a job of its own nobody could cancel, and with every transcript
+     * already there the captions were imported after Cancel; [running] went false before the import, so a second tap
+     * started a second run.)
+     */
+    internal fun captions(context: Context, clips: List<ClipSnap>, project: CaptionProject) {
+        if (running) return
         message = null
-        // held while reading which files already have a transcript (so a second tap doesn't start a second job)
-        running = true
-        scope.launch {
-            val known = try {
-                clips.map { it.item }.distinct().associateWith { controller.mediaWords(it) }
-            } finally { running = false }
+        launchRun {
+            val known = clips.map { it.item }.distinct().associateWith { project.words(it) }
+            // (another project was opened while they were read: what was read is that project's)
+            if (!project.sameLoad()) throw NotKept()
             val missing = known.filterValues { it.isEmpty() }.keys.toList()
-            if (missing.isEmpty()) {
-                message = runCatching { captionsFrom(context, controller, clips, known, Run()) }
-                    .getOrElse { e -> Str.t(R.string.transcribe_failed, e.message ?: e.javaClass.simpleName) }
-                return@launch
-            }
-            launchJob(context, model, language, words = true) { recognize ->
-                transcribeWords(context, controller, model, language, missing, recognize)
-                captionsFrom(context, controller, clips, known + missing.associateWith { controller.mediaWords(it) }, this)
-            }
+            if (missing.isEmpty()) captionsFrom(context, clips, known, this, project::import)
+            else project.transcribe(this, missing) { captionsFrom(context, clips, known + missing.associateWith { project.words(it) }, this, project::import) }
         }
     }
 
+    /** A media item to transcribe as it was when the job was asked for: its file and length. */
+    private class Source(val item: Long, val uri: android.net.Uri?, val duration: Double)
+
+    /**
+     * The items' files and lengths, read when the job is asked for (not as each is reached: by then another project
+     * could be open, whose items have the same numbers).
+     */
+    private fun sourcesOf(controller: ProjectController, items: List<Long>): List<Source> =
+        items.map { id -> Source(id, controller.uriOf(id), controller.snapshot.media.firstOrNull { it.id == id }?.duration ?: 0.0) }
+
+    /** A result could not be stored: the project or the item changed while the job ran (see [se.gendut.klipp.AnalysisGuard]). */
+    private class NotKept : Exception()
+
     /** The clips' words on the timeline, grouped into lines, imported as the auto captions track (replacing the last one). */
-    private suspend fun captionsFrom(context: Context, controller: ProjectController, clips: List<ClipSnap>, words: Map<Long, List<SpeechLine>>, run: Run): String {
+    private suspend fun captionsFrom(context: Context, clips: List<ClipSnap>, words: Map<Long, List<SpeechLine>>, run: Run, import: suspend (File) -> Boolean): String {
         val onTimeline = clips.flatMap { c -> SpeechText.onTimeline(words[c.item].orEmpty(), c.start, c.sourceIn, c.duration, c.speed, c.reverse) }
         val lines = SpeechText.tidy(SpeechText.group(SpeechText.clean(onTimeline)))
         if (lines.isEmpty()) return Str.t(R.string.transcribe_no_speech)
         val f = File(File(context.cacheDir, "captions").apply { mkdirs() }, "auto_${System.currentTimeMillis()}.srt")
         withContext(Dispatchers.IO) { f.writeText(SpeechText.srt(lines)) }
-        controller.importCaptionFile(f, Str.t(R.string.transcribe_track_name))
-        return Str.p(R.plurals.transcribe_done, lines.size, lines.size, run.seconds())
+        // (called off meanwhile: no captions track)
+        currentCoroutineContext().ensureActive()
+        // Once begun, the import runs whole: it is several engine steps (the last run's captions deleted, the new ones
+        // imported, the snapshot read again), and a Cancel between them left the old captions deleted, no new track and
+        // a stale snapshot. A project switch is still turned away by the import's own epoch check.
+        val done = Str.p(R.plurals.transcribe_done, lines.size, lines.size, run.seconds())
+        withContext(NonCancellable) {
+            if (!import(f)) throw NotKept()
+            // (made: a Cancel that came during the import doesn't say "Canceled")
+            run.kept = done
+        }
+        return done
     }
 
     /**
@@ -662,17 +800,22 @@ object AutoCaptions {
     fun transcriptOf(context: Context, controller: ProjectController, model: SpeechModel, language: String, items: List<Long>) {
         if (running || items.isEmpty()) return
         item = items.singleOrNull()
+        val epoch = controller.projectEpoch
+        val sources = sourcesOf(controller, items)
         launchJob(context, model, language, words = true) { recognize ->
-            val count = transcribeWords(context, controller, model, language, items, recognize)
+            val count = transcribeWords(context, controller, model, language, sources, epoch, recognize)
             if (count == 0) Str.t(R.string.transcribe_no_speech) else Str.p(R.plurals.transcribe_words_done, count, count, seconds())
         }
     }
 
-    /** Word transcripts of [items], each stored in the project (no speech: an earlier one is removed). Returns the word count. */
-    private suspend fun transcribeWords(context: Context, controller: ProjectController, model: SpeechModel, language: String, items: List<Long>,
+    /**
+     * Word transcripts of [items], each stored in the project (no speech: an earlier one is removed). Returns the word
+     * count. Stored only in the project load [epoch], for an item still playing the same file – otherwise the job ends
+     * there ([NotKept]).
+     */
+    private suspend fun transcribeWords(context: Context, controller: ProjectController, model: SpeechModel, language: String, items: List<Source>, epoch: Long,
                                         recognize: suspend (FloatArray, Int, (Int) -> Unit) -> String): Int {
-        val durations = items.associateWith { id -> controller.snapshot.media.firstOrNull { it.id == id }?.duration ?: 0.0 }
-        val total = durations.values.sum().coerceAtLeast(1e-3)
+        val total = items.sumOf { it.duration }.coerceAtLeast(1e-3)
         var done = 0.0
         var count = 0
         // exact word edges (Swedish): the CTC model is loaded once for the job, on first use
@@ -680,9 +823,10 @@ object AutoCaptions {
         val align = lang == WordAligner.LANGUAGE && WordAligner.enabled(context) && WordAligner.ready(context)
         var aligner: WordAligner.Session? = null
         try {
-        for ((i, item) in items.withIndex()) {
-            val uri = controller.uriOf(item) ?: continue
-            val len = durations[item] ?: 0.0
+        for ((i, src) in items.withIndex()) {
+            val item = src.item
+            val uri = src.uri ?: continue
+            val len = src.duration
             val words = ArrayList<SpeechLine>()
             var a = 0.0
             while (a < len - 0.2) {
@@ -712,8 +856,9 @@ object AutoCaptions {
                 a = b
             }
             // no speech found: an earlier transcript of the item (another language, model) must not stay behind
-            if (words.isNotEmpty()) controller.setTranscript(item, SpeechChoice.whisperLanguage(model, language).takeIf { it != "auto" } ?: "", words)
-            else controller.deleteTranscript(item)
+            val stored = if (words.isNotEmpty()) controller.setTranscript(item, SpeechChoice.whisperLanguage(model, language).takeIf { it != "auto" } ?: "", words, epoch, uri)
+                else controller.deleteTranscript(item, epoch, uri)
+            if (!stored) throw NotKept()
             count += words.size
         }
         } finally {
@@ -723,7 +868,11 @@ object AutoCaptions {
     }
 
     /** The job's start time (for "… in 12 s"). */
-    private class Run(val t0: Long = System.nanoTime()) { fun seconds() = (System.nanoTime() - t0) / 1e9 }
+    internal class Run(val t0: Long = System.nanoTime()) {
+        fun seconds() = (System.nanoTime() - t0) / 1e9
+        /** The result's message once it is stored for good (shown even when a call-off came while it was stored). */
+        @Volatile var kept: String? = null
+    }
 
     /**
      * One speech job: the model is loaded (on the CPU) and freed afterwards. [work] gets a recognizer (pcm, max segment
@@ -733,37 +882,24 @@ object AutoCaptions {
         if (!Whisper.available) { message = Str.t(R.string.transcribe_unavailable); item = null; return }
         message = null
         progress = 0f
+        launchRun { speech(context, model, language, words, work) }
+    }
+
+    /**
+     * The one job of a transcript or captions run: [running] and [job] from here until its finally; [work] returns the
+     * message to show (a call-off, a result not kept or an error give theirs).
+     */
+    private fun launchRun(work: suspend Run.() -> String) {
         running = true
         job = scope.launch {
             val run = Run()
             try {
-                if (!SpeechModels.ready(context, model)) error("the model is not downloaded")
-                phase = Str.t(R.string.transcribe_starting)
-                val path = SpeechModels.file(context, model).absolutePath
-                val lang = SpeechChoice.whisperLanguage(model, language)
-                val vad = withContext(Dispatchers.IO) { SpeechModels.vad(context) }
-                // DTW word times only for word transcripts (captions don't need them, and DTW turns flash attention off)
-                val dtw = model.dtw.takeIf { words }
-                se.gendut.klipp.CrashReport.note("speech: start ${model.name}, language=$lang, vad=${vad != null}, dtw=${dtw != null}")
-                val h = withContext(Dispatchers.IO) { Whisper.nativeInit(path, dtw?.heads) }
-                if (h == 0L) error("the model could not be loaded")
-                synchronized(handleLock) { handle = h }
-                val threads = (Runtime.getRuntime().availableProcessors() / 2 + 1).coerceIn(2, 6)
-                try {
-                    message = run.work { pcm, maxLen, onPct ->
-                        val out = withContext(Dispatchers.Default) {
-                            Whisper.nativeTranscribe(h, pcm, lang, threads, maxLen, null, vad, dtw?.startMs ?: 0, dtw?.endMs ?: 0) { pct -> scope.launch { onPct(pct) } }
-                        }
-                        out?.toString(Charsets.UTF_8) ?: run { currentCoroutineContext().ensureActive(); error("speech recognition failed") }
-                    }
-                } finally {
-                    // first remove it from [handle] (under the lock) – then no abort can reach the memory being freed
-                    synchronized(handleLock) { handle = 0L }
-                    withContext(NonCancellable + Dispatchers.IO) { Whisper.nativeFree(h) }
-                }
+                message = run.work()
             } catch (e: CancellationException) {
-                message = Str.t(R.string.transcribe_canceled)
+                message = run.kept ?: Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.transcribe_canceled)
                 throw e
+            } catch (e: NotKept) {
+                message = Str.t(R.string.analysis_not_kept)
             } catch (e: Throwable) {
                 message = Str.t(R.string.transcribe_failed, e.message ?: e.javaClass.simpleName)
             } finally {
@@ -776,11 +912,77 @@ object AutoCaptions {
         }
     }
 
+    /** The model loaded (on the CPU) for [work] and freed afterwards – inside the calling job. */
+    private suspend fun Run.speech(context: Context, model: SpeechModel, language: String, words: Boolean,
+                                   work: suspend Run.(recognize: suspend (FloatArray, Int, (Int) -> Unit) -> String) -> String): String {
+        if (!SpeechModels.ready(context, model)) error("the model is not downloaded")
+        progress = 0f
+        phase = Str.t(R.string.transcribe_starting)
+        val path = SpeechModels.file(context, model).absolutePath
+        val lang = SpeechChoice.whisperLanguage(model, language)
+        val vad = withContext(Dispatchers.IO) { SpeechModels.vad(context) }
+        // DTW word times only for word transcripts (captions don't need them, and DTW turns flash attention off)
+        val dtw = model.dtw.takeIf { words }
+        se.gendut.klipp.CrashReport.note("speech: start ${model.name}, language=$lang, vad=${vad != null}, dtw=${dtw != null}")
+        val threads = (Runtime.getRuntime().availableProcessors() / 2 + 1).coerceIn(2, 6)
+        // (the model is freed also when the job is called off while it loads – see NativeHandle)
+        return NativeHandle.use(
+            init = { Whisper.nativeInit(path, dtw?.heads) },
+            free = { h ->
+                // first remove it from [handle] (under the lock) – then no abort can reach the memory being freed
+                synchronized(handleLock) { if (handle == h) handle = 0L }
+                Whisper.nativeFree(h)
+            },
+        ) { h ->
+            if (h == 0L) error("the model could not be loaded")
+            synchronized(handleLock) { handle = h }
+            work { pcm, maxLen, onPct ->
+                val out = withContext(Dispatchers.Default) {
+                    Whisper.nativeTranscribe(h, pcm, lang, threads, maxLen, null, vad, dtw?.startMs ?: 0, dtw?.endMs ?: 0, dtw?.startCharMs ?: 0, dtw?.endCharMs ?: 0,
+                        dtw != null && Whisper.rawDtw) { pct -> scope.launch { onPct(pct) } }
+                }
+                out?.toString(Charsets.UTF_8) ?: run { currentCoroutineContext().ensureActive(); error("speech recognition failed") }
+            }
+        }
+    }
+
     /** Guards [handle]: abort and free must never interleave (otherwise writes into freed memory). */
     private val handleLock = Any()
 
     fun cancel() {
         synchronized(handleLock) { handle.takeIf { it != 0L }?.let { Whisper.nativeAbort(it) } }
         job?.cancel()
+    }
+
+    /** The speech job stopped by [leave] (its message says why). */
+    private var left: Job? = null
+
+    /**
+     * The project is being left: a transcript or captions being made for it stop (they would not be stored – see
+     * [ProjectController.projectEpoch]). A model download goes on: it belongs to no project.
+     */
+    fun leave() {
+        if (downloading) return
+        message = null
+        if (running) { left = job; cancel() }
+    }
+}
+
+/**
+ * A native handle (a loaded speech model) that is freed exactly once – also when the job is called off while it is
+ * being made. The handle came back from the background thread after the call-off, the job dropped the result, and the
+ * model (55–575 MB) stayed in memory for as long as the app ran.
+ */
+internal object NativeHandle {
+    suspend fun <T> use(init: () -> Long, free: (Long) -> Unit, block: suspend (Long) -> T): T {
+        val slot = java.util.concurrent.atomic.AtomicLong(0L)
+        try {
+            // (set inside the background call: kept even when the job's resumption is dropped)
+            withContext(Dispatchers.IO) { slot.set(init()) }
+            return block(slot.get())
+        } finally {
+            val h = slot.getAndSet(0L)
+            if (h != 0L) withContext(NonCancellable + Dispatchers.IO) { free(h) }
+        }
     }
 }

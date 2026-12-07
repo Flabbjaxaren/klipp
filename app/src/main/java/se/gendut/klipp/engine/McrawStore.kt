@@ -39,12 +39,31 @@ object McrawStore {
      * The develop of [src] (named [name]) at [ei] into [out] (an [OpenDrt.Input] key): the same source at the same
      * settings is the same file.
      */
-    fun fileFor(c: Context, src: Uri, name: String, ei: Int, out: String = DEFAULT_OUT, draft: Boolean = false): File {
+    fun fileFor(c: Context, src: Uri, name: String, ei: Int, out: String = DEFAULT_OUT, draft: Boolean = false, high: Boolean = false): File =
+        nameFor(c, src, name, ei, out, draft, high) { CacheNames.id(it).take(16) }
+
+    /**
+     * The name [fileFor] gave before: the settings key's String.hashCode, which two sources can share – the second
+     * source was handed the first one's develop. Such a develop is still used for its own source ([develop] checks the
+     * source in the index), so the develops projects already have aren't made again.
+     */
+    private fun legacyFileFor(c: Context, src: Uri, name: String, ei: Int, out: String, draft: Boolean, high: Boolean): File =
+        nameFor(c, src, name, ei, out, draft, high) { it.hashCode().toUInt().toString(16) }
+
+    private fun nameFor(c: Context, src: Uri, name: String, ei: Int, out: String, draft: Boolean, high: Boolean, hash: (String) -> String): File {
         val base = name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9_.-]"), "_").take(60)
-        val key = src.toString() + "|ei" + ei + (if (out != DEFAULT_OUT) "|$out" else "") + (if (draft) "|draft" else "")
-        val h = key.hashCode().toUInt().toString(16)
-        return File(dir(c), "${base}_ei${ei}${if (out != DEFAULT_OUT) "_$out" else ""}${if (draft) DRAFT else ""}_$h.mp4")
+        // (a quick develop is the same whatever the quality: only the full one is made at High)
+        val hq = high && !draft
+        val key = src.toString() + "|ei" + ei + (if (out != DEFAULT_OUT) "|$out" else "") + (if (draft) "|draft" else "") + (if (hq) "|high" else "")
+        val h = hash(key)
+        return File(dir(c), "${base}_ei${ei}${if (out != DEFAULT_OUT) "_$out" else ""}${if (hq) "_hq" else ""}${if (draft) DRAFT else ""}_$h.mp4")
     }
+
+    /**
+     * Whether the develop [f] may be used for [src]: the index says it was made from [src], or says nothing (a develop
+     * whose note was lost; its name is [src]'s own).
+     */
+    internal fun reusable(c: Context, f: File, src: Uri): Boolean = infoOfFile(c, f)?.let { it.source == src } ?: true
 
     /** Whether [uri] is one of MotionCam's develops or placeholders (a path check only – safe on the main thread). */
     fun isMine(c: Context, uri: Uri?): Boolean =
@@ -68,26 +87,35 @@ object McrawStore {
      * Blocking: call off the main thread.
      */
     fun develop(c: Context, src: Uri, name: String, ei0: Int, out: String = DEFAULT_OUT, draft: Boolean = false,
-                auto: Boolean = ei0 <= 0, progress: (Float) -> Unit): McrawConvert.Result {
+                auto: Boolean = ei0 <= 0, high: Boolean = false, progress: (Float) -> Unit): McrawConvert.Result {
         val ei = if (ei0 <= 0) McrawConvert.autoEi(c, src) ?: 800 else ei0
-        val f = fileFor(c, src, name, ei, out, draft)
+        val f = fileFor(c, src, name, ei, out, draft, high)
         if (f.exists() && f.length() > 0) {
-            if (infoOfFile(c, f) == null) record(c, f, src, name, ei, out, auto)
+            // another source's develop under this name is never handed out, nor written over (its clips use it)
+            if (!reusable(c, f, src)) return McrawConvert.Result(null, se.gendut.klipp.Str.t(se.gendut.klipp.R.string.mcraw_name_taken, f.name), "")
+            if (infoOfFile(c, f) == null) record(c, f, src, name, ei, out, auto, high)
             CameraLog.remember(Uri.fromFile(f), OpenDrt.Input.of(out))
             return McrawConvert.Result(Uri.fromFile(f), "Reused ${f.name}", "")
         }
-        val r = McrawConvert.convert(c, src, f, ei, out, draft, progress)
+        // a develop made under the old name is used only when the index says it is this source's (one without a note
+        // is developed again: it may be another source's)
+        val old = legacyFileFor(c, src, name, ei, out, draft, high)
+        if (old.exists() && old.length() > 0 && infoOfFile(c, old)?.source == src) {
+            CameraLog.remember(Uri.fromFile(old), OpenDrt.Input.of(out))
+            return McrawConvert.Result(Uri.fromFile(old), "Reused ${old.name}", "")
+        }
+        val r = McrawConvert.convert(c, src, f, ei, out, draft, high && !draft, progress)
         if (r.uri != null) {
-            record(c, f, src, name, ei, out, auto); revision++
+            record(c, f, src, name, ei, out, auto, high); revision++
             CameraLog.remember(r.uri, OpenDrt.Input.of(out))
         }
         return r
     }
 
-    @Synchronized private fun record(c: Context, f: File, src: Uri, name: String, ei: Int, out: String, auto: Boolean) {
+    @Synchronized private fun record(c: Context, f: File, src: Uri, name: String, ei: Int, out: String, auto: Boolean, high: Boolean = false) {
         val o = runCatching { JSONObject(index(c).readText()) }.getOrDefault(JSONObject())
         o.put(f.name, JSONObject().put("source", src.toString()).put("name", name).put("ei", ei).put("auto", auto).put("out", out)
-            .put("made", System.currentTimeMillis()))
+            .put("high", high).put("made", System.currentTimeMillis()))
         runCatching { index(c).writeText(o.toString()) }
     }
 
@@ -96,15 +124,16 @@ object McrawStore {
      * A placeholder ([Placeholder]) for [src]'s develop at [ei] (≤ 0: Auto) into [out]: noted like a develop, so a
      * placeholder left behind (the app closed while it was developing) is developed when its project is opened again.
      */
-    fun notePlaceholder(c: Context, placeholder: Uri, src: Uri, name: String, ei: Int, out: String) {
+    fun notePlaceholder(c: Context, placeholder: Uri, src: Uri, name: String, ei: Int, out: String, high: Boolean = false) {
         val f = File(placeholder.path ?: return)
         if (f.parentFile?.absolutePath != dir(c).absolutePath) return
-        record(c, f, src, name, ei, out, ei <= 0)
+        record(c, f, src, name, ei, out, ei <= 0, high)
         // the clip's OpenDRT node is made when the placeholder goes in – it needs the develop's log already
         CameraLog.remember(placeholder, OpenDrt.Input.of(out))
     }
 
-    data class Info(val source: Uri, val name: String, val ei: Int, val out: String, val auto: Boolean = false)
+    /** [high]: the full develop at High quality (see [McrawConvert.convert]). */
+    data class Info(val source: Uri, val name: String, val ei: Int, val out: String, val auto: Boolean = false, val high: Boolean = false)
 
     /** The develop behind [uri] (a clip's file), or null when it is not one. Reads a small file: off the main thread. */
     fun infoOf(c: Context, uri: Uri?): Info? {
@@ -117,7 +146,7 @@ object McrawStore {
     private fun infoOfFile(c: Context, f: File): Info? {
         val o = runCatching { JSONObject(index(c).readText()).optJSONObject(f.name) }.getOrNull() ?: return null
         val src = o.optString("source").takeIf { it.isNotEmpty() } ?: return null
-        return Info(Uri.parse(src), o.optString("name", f.name), o.optInt("ei", 800), o.optString("out", DEFAULT_OUT), o.optBoolean("auto", false))
+        return Info(Uri.parse(src), o.optString("name", f.name), o.optInt("ei", 800), o.optString("out", DEFAULT_OUT), o.optBoolean("auto", false), o.optBoolean("high", false))
     }
 
     /**
@@ -153,12 +182,12 @@ object McrawStore {
      * Develops [info]'s source again at [ei] into [out] in the background and, when done, puts it in the place of
      * [old] in the project; [done] (on the main thread) gets the new file, or null and the reason.
      */
-    fun redevelop(c: Context, old: Uri, info: Info, ei: Int, out: String, done: (Uri?, String) -> Unit) {
+    fun redevelop(c: Context, old: Uri, info: Info, ei: Int, out: String, high: Boolean = info.high, done: (Uri?, String) -> Unit) {
         if (working != null) return
         val app = c.applicationContext
         working = workingText(info.name, 0f)
         bg.launch {
-            val r = runCatching { develop(app, info.source, info.name, ei, out) { p -> working = workingText(info.name, p) } }
+            val r = runCatching { develop(app, info.source, info.name, ei, out, high = high) { p -> working = workingText(info.name, p) } }
                 .getOrElse { McrawConvert.Result(null, it.message ?: it.toString(), "") }
             withContext(Dispatchers.Main) {
                 working = null
@@ -206,7 +235,7 @@ object McrawStore {
                         while (importing || working != null) delay(500)
                         working = workingText(info.name, 0f, full = true)
                         runCatching {
-                            develop(app, info.source, info.name, info.ei, info.out, auto = info.auto) { p ->
+                            develop(app, info.source, info.name, info.ei, info.out, auto = info.auto, high = info.high) { p ->
                                 working = workingText(info.name, p, full = true)
                             }
                         }.getOrNull()
@@ -231,25 +260,46 @@ object McrawStore {
 
     /**
      * Removes the develops that no project (nor a project's saved versions) mentions any more, and leftovers of
-     * develops that were stopped. [projects]: the projects' folder.
+     * develops that were stopped. [projects]: the projects' folder. A project file that couldn't be read, or a folder
+     * that couldn't be listed, was skipped as if it mentioned nothing; now no develop is removed as unused then (the
+     * stopped ones' leftovers still go).
+     *
+     * The project files are read only for the develops that could go (older than the while a new one is left), one at
+     * a time, and no further than until each of those is found named. Every project, side, backup and version file was
+     * read into memory first, on every project open, even when no develop was old enough to go.
      */
-    @Synchronized fun clean(c: Context, projects: File) {
+    fun clean(c: Context, projects: File) = clean(c, projects, DiskPairIo)
+
+    @Synchronized internal fun clean(c: Context, projects: File, io: PairIo) {
         val files = dir(c).listFiles()?.filter { it.isFile } ?: return
         if (files.isEmpty()) return
-        val texts = projects.walkTopDown().filter { it.isFile && (it.name.endsWith(".json") || it.name.endsWith(".fcproj") || it.name.endsWith(".bak")) }
-            .mapNotNull { runCatching { it.readText() }.getOrNull() }.toList()
         val o = runCatching { JSONObject(index(c).readText()) }.getOrDefault(JSONObject())
         var changed = false
+        fun drop(f: File) {
+            f.delete()
+            if (o.has(f.name)) { o.remove(f.name); changed = true }
+        }
+        // the develops that go unless a project names them
+        val left = HashMap<String, File>()
         for (f in files) {
             if (f.name == "index.json") continue
             val stale = f.name.endsWith(".part") && System.currentTimeMillis() - f.lastModified() > 60 * 60 * 1000L
             // (a placeholder or develop just made may not be in a saved project yet: it is left a while)
             val young = System.currentTimeMillis() - f.lastModified() < 30 * 60 * 1000L
-            val unused = f.name.endsWith(".mp4") && !young && texts.none { it.contains(f.name) }
-            if (stale || unused) {
-                f.delete()
-                if (o.has(f.name)) { o.remove(f.name); changed = true }
+            if (stale) drop(f) else if (f.name.endsWith(".mp4") && !young) left[f.name] = f
+        }
+        if (left.isNotEmpty()) {
+            var checked = true
+            // (side files kept under rescue names too, while their project is there – for recovery by hand)
+            MediaRefs.eachText(projects, Int.MAX_VALUE, {
+                it.name.endsWith(".json") || it.name.endsWith(".fcproj") || it.name.endsWith(".bak") ||
+                    (it.name.contains(".rescued-") && MediaRefs.isLiveRescue(it))
+            }, io) { _, text ->
+                if (text == null) { checked = false; false }
+                else { left.keys.removeAll { text.contains(it) }; left.isNotEmpty() }
             }
+            if (checked) left.values.forEach(::drop)
+            else se.gendut.klipp.CrashReport.note("mcraw: develops kept – a project file couldn't be read")
         }
         if (changed) { runCatching { index(c).writeText(o.toString()) }; revision++ }
     }

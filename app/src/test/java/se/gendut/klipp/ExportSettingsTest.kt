@@ -19,6 +19,11 @@ import se.gendut.klipp.engine.Snapshot
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ExportSettingsTest {
+    // (export compositions built here without the export's wait for each file's audio check: their files count as
+    // checked and in time – AudioStreams.await is AudioTimingPlaybackTest's)
+    @org.junit.Before fun checkedInTime() { se.gendut.klipp.engine.AudioStreams.timingForTest = { se.gendut.klipp.engine.AudioStreams.Timing.REGULAR } }
+    @org.junit.After fun noTimingHook() { se.gendut.klipp.engine.AudioStreams.timingForTest = null }
+
     @Test fun outputSizeKeepsAspectAndEvenSides() {
         assertEquals(1920 to 1080, ExportSettings().outputSize(1920, 1080))
         assertEquals(1280 to 720, ExportSettings(height = 720).outputSize(1920, 1080))

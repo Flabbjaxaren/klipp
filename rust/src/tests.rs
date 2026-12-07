@@ -352,6 +352,77 @@ fn fade_at_a_cut_is_one_sided_and_replaces_the_crossfade() {
 }
 
 #[test]
+fn edge_crossfade_replaces_in_one_step_and_atomically() {
+    // Changing the transition at a clip's edge into a crossfade – the fade dot dragged across the cut, a fade length
+    // chosen in Properties – is one bridge edit: one undo step back to exactly what was there, and a refused change
+    // leaves the old transition in place (the app used to remove it and apply the new one as two engine edits).
+    let mut b = Bridge::new();
+    ok(&mut b, "file.import", json!({"paths": [media("klipp_a.mp4")]}));
+    ok(&mut b, "file.newSequence", json!({"width": 1280, "height": 720, "fps": 25.0}));
+    let tps = filmcraft_engine::time::TICKS_PER_SECOND;
+    for (inn, at) in [(1, 0.0), (5, 3.0)] {
+        ok(&mut b, "project.setMarks", json!({"item": 1, "in": inn * tps, "out": (inn + 3) * tps - tps / 25}));
+        ok(&mut b, "source.open", json!({"item": 1}));
+        ok(&mut b, "playhead.set", json!({"seconds": at}));
+        ok(&mut b, "source.insert", json!({}));
+    }
+    fn state(b: &Bridge, kind: &str) -> (Vec<Value>, usize, u64) {
+        let s: Value = serde_json::from_str(&b.snapshot()).unwrap();
+        let tr = s["sequence"][kind][0]["transitions"].as_array().unwrap().clone();
+        (tr, s["undoIds"].as_array().unwrap().len(), s["redoCount"].as_u64().unwrap())
+    }
+    let s: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    let v = s["sequence"]["video"][0]["clips"].as_array().unwrap().clone();
+    let (v0, v1) = (v[0]["id"].as_u64().unwrap(), v[1]["id"].as_u64().unwrap());
+    let a = s["sequence"]["audio"][0]["clips"].as_array().unwrap().clone();
+    let (a0, a1) = (a[0]["id"].as_u64().unwrap(), a[1]["id"].as_u64().unwrap());
+    let near = |x: &Value, k: &str, v: f64| (x[k].as_f64().unwrap() - v).abs() < 1e-6;
+
+    for (kind, c0, c1, effect, audio) in [("video", v0, v1, "cross_dissolve", false), ("audio", a0, a1, "constant_power", true)] {
+        // a fade in on the second clip, at the cut
+        ok(&mut b, "klipp.fadeAtCut", json!({"clip": c1, "effect": effect, "frames": 10, "edge": "in", "audio": audio}));
+        let (t0, n0, _) = state(&b, kind);
+        assert!(t0.len() == 1 && t0[0]["from"].is_null() && near(&t0[0], "start", 3.0) && near(&t0[0], "duration", 0.4), "{kind}: {t0:?}");
+        // dragged across the cut: a crossfade centred on it, in one step, nothing left to redo
+        ok(&mut b, "klipp.fadeAtCut", json!({"clip": c1, "effect": effect, "frames": 20, "edge": "in", "audio": audio, "cross": true}));
+        let (t1, n1, redo) = state(&b, kind);
+        assert_eq!(t1.len(), 1, "{kind}: the fade is replaced: {t1:?}");
+        assert!(t1[0]["from"] == c0 && t1[0]["to"] == c1, "{kind}: a crossfade into the neighbour: {t1:?}");
+        assert!(near(&t1[0], "start", 2.6) && near(&t1[0], "duration", 0.8), "{kind}: centred on the cut: {t1:?}");
+        assert_eq!((n1, redo), (n0 + 1, 0), "{kind}: one undo step");
+        // one Undo: exactly the fade again; Redo: the crossfade
+        ok(&mut b, "edit.undo", json!({}));
+        assert_eq!(state(&b, kind).0, t0, "{kind}: one undo brings the fade back");
+        ok(&mut b, "edit.redo", json!({}));
+        assert_eq!(state(&b, kind).0, t1, "{kind}: redo gives the crossfade");
+        // a refused change leaves everything as it was
+        let r: Value = serde_json::from_str(&b.execute("klipp.fadeAtCut", &json!({"clip": c1, "effect": "nope", "frames": 30, "edge": "in", "audio": audio, "cross": true}).to_string())).unwrap();
+        assert_eq!(r["ok"], false, "{r}");
+        assert_eq!(state(&b, kind), (t1.clone(), n1, 0), "{kind}: nothing changed on failure");
+        // back to a fade (dragged into the clip): one step as well
+        ok(&mut b, "klipp.fadeAtCut", json!({"clip": c1, "effect": effect, "frames": 10, "edge": "in", "audio": audio}));
+        let (t2, n2, _) = state(&b, kind);
+        assert!(t2.len() == 1 && t2[0]["from"].is_null() && n2 == n1 + 1, "{kind}: {t2:?}");
+    }
+
+    // the neighbour's fade out that ends at the shared cut goes too (the engine's own replace rule): no stacked transitions
+    ok(&mut b, "klipp.fadeAtCut", json!({"clip": v0, "effect": "cross_dissolve", "frames": 25, "edge": "out"}));
+    assert_eq!(state(&b, "video").0.len(), 2);
+    ok(&mut b, "klipp.fadeAtCut", json!({"clip": v1, "effect": "cross_dissolve", "frames": 20, "edge": "in", "cross": true}));
+    let (t, _, _) = state(&b, "video");
+    assert!(t.len() == 1 && t[0]["from"] == v0 && t[0]["to"] == v1, "{t:?}");
+
+    // a crossfade with its own look keeps it when only its length changes
+    ok(&mut b, "sequence.applyVideoTransition", json!({"clip": v1, "effect": "dip_to_black", "frames": 20, "edge": "in", "reverse": true}));
+    let (t, n, _) = state(&b, "video");
+    assert!(t.len() == 1 && t[0]["effect"] == "dip_to_black" && t[0]["reverse"] == true, "{t:?}");
+    ok(&mut b, "klipp.fadeAtCut", json!({"clip": v1, "effect": "cross_dissolve", "frames": 30, "edge": "in", "cross": true}));
+    let (t, n2, _) = state(&b, "video");
+    assert!(t.len() == 1 && t[0]["effect"] == "dip_to_black" && t[0]["reverse"] == true, "the look stays: {t:?}");
+    assert!(near(&t[0], "start", 2.4) && near(&t[0], "duration", 1.2) && n2 == n + 1, "{t:?}");
+}
+
+#[test]
 fn caption_delete() {
     let mut b = Bridge::new();
     ok(&mut b, "file.import", json!({"paths": [media("klipp_a.mp4")]}));
@@ -420,7 +491,71 @@ fn keyframes_add_move_delete() {
     }
 }
 
+/// F42: animation off keeps the value at the app's playhead in one step – the app sets the engine's playhead first
+/// (toggleAnimation keeps the value at the engine's own playhead, which is usually somewhere else), then toggles.
+#[test]
+fn animation_off_keeps_the_value_at_the_playhead_in_one_step() {
+    let mut b = Bridge::new();
+    ok(&mut b, "file.import", json!({"paths": [media("klipp_a.mp4")]}));
+    ok(&mut b, "file.newSequence", json!({"width": 1280, "height": 720, "fps": 25.0}));
+    let tps = filmcraft_engine::time::TICKS_PER_SECOND;
+    ok(&mut b, "project.setMarks", json!({"item": 1, "in": 0, "out": 6 * tps - tps / 25}));
+    ok(&mut b, "source.open", json!({"item": 1}));
+    ok(&mut b, "playhead.set", json!({"seconds": 0.0}));
+    ok(&mut b, "source.insert", json!({}));
+    let snap: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    let c = snap["sequence"]["video"][0]["clips"][0]["id"].as_u64().unwrap();
+    // scale 100 at 1 s, 150 at 3 s: 125 at 2 s
+    ok(&mut b, "effects.setParam", json!({"clip": c, "effect": "motion", "param": "scale", "value": 100.0, "keyframe": true, "time": tps}));
+    ok(&mut b, "effects.setParam", json!({"clip": c, "effect": "motion", "param": "scale", "value": 150.0, "time": 3 * tps}));
+    // the engine's playhead is left at the first key (as an earlier edit leaves it); the app's stands at 2 s
+    ok(&mut b, "playhead.set", json!({"time": tps}));
+    let steps0 = serde_json::from_str::<Value>(&b.snapshot()).unwrap()["undoIds"].as_array().map(|a| a.len()).unwrap_or(0);
+    // the app's plan (ProjectController.toggleAnimationLocked)
+    ok(&mut b, "playhead.set", json!({"time": 2 * tps}));
+    ok(&mut b, "effects.toggleAnimation", json!({"clip": c, "effect": "motion", "param": "scale"}));
+    let snap: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    let cl = &snap["sequence"]["video"][0]["clips"][0];
+    assert!(cl["kf"]["scale"].is_null(), "{}", cl["kf"]);
+    assert!((cl["scale"].as_f64().unwrap() - 125.0).abs() < 1e-6, "kept {}", cl["scale"]);
+    assert_eq!(snap["undoIds"].as_array().map(|a| a.len()).unwrap_or(0), steps0 + 1, "one undo step");
+    // and one Undo brings the curve back whole
+    ok(&mut b, "edit.undo", json!({}));
+    let snap: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    assert_eq!(snap["sequence"]["video"][0]["clips"][0]["kf"]["scale"].as_array().map(|a| a.len()), Some(2));
+    // without the playhead set first (the old plan): the value at the engine's own playhead, 100 – not 125
+    ok(&mut b, "playhead.set", json!({"time": tps}));
+    ok(&mut b, "effects.toggleAnimation", json!({"clip": c, "effect": "motion", "param": "scale"}));
+    let snap: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    assert!((snap["sequence"]["video"][0]["clips"][0]["scale"].as_f64().unwrap() - 100.0).abs() < 1e-6);
+}
+
 /// Project settings: resolution and frame rate can be changed afterwards.
+/// The project's Mono/Stereo choice reaches the snapshot (the app plays and exports by it), also after save and open.
+#[test]
+fn project_mix_reaches_snapshot() {
+    let dir = std::env::temp_dir().join(format!("klipp-mix-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let proj = dir.join("mono.fcproj");
+    let mut b = Bridge::new();
+    ok(&mut b, "file.newSequence", json!({"width": 16, "height": 16, "fps": 25.0, "mix": "Mono"}));
+    let s: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    assert_eq!(s["sequence"]["mix"], "Mono");
+    ok(&mut b, "file.save", json!({"path": proj.to_string_lossy()}));
+    let mut b2 = Bridge::new();
+    ok(&mut b2, "file.open", json!({"path": proj.to_string_lossy()}));
+    let s: Value = serde_json::from_str(&b2.snapshot()).unwrap();
+    assert_eq!(s["sequence"]["mix"], "Mono");
+    // a Stereo project, and one made without a mix, are Stereo
+    for p in [json!({"width": 16, "height": 16, "fps": 25.0, "mix": "Stereo"}), json!({"width": 16, "height": 16, "fps": 25.0})] {
+        let mut b = Bridge::new();
+        ok(&mut b, "file.newSequence", p);
+        let s: Value = serde_json::from_str(&b.snapshot()).unwrap();
+        assert_eq!(s["sequence"]["mix"], "Stereo");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn sequence_settings_change() {
     let mut b = Bridge::new();
@@ -1330,6 +1465,52 @@ fn transcript_of_a_media_item() {
     assert!(ok(&mut b, "klipp.transcriptOf", json!({"item": 1}))["words"].as_array().unwrap().is_empty());
 }
 
+/// "Remove pauses" stays within a take: the silence between two words of one clip goes, the pictures between two
+/// clips' words stay (the engine's own command counts every stretch without words as a pause).
+#[test]
+fn pauses_are_removed_within_a_take_only() {
+    let mut b = Bridge::new();
+    ok(&mut b, "file.import", json!({"paths": [media("klipp_a.mp4"), media("klipp_b.mp4")]}));
+    let snap: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    let (ia, ib) = (snap["media"][0]["id"].as_u64().unwrap(), snap["media"][1]["id"].as_u64().unwrap());
+    let m0 = snap["media"][0].clone();
+    ok(&mut b, "file.newSequence", json!({"width": m0["width"], "height": m0["height"], "fps": m0["fps"]}));
+    for (item, at) in [(ia, 0.0), (ib, 10.0)] {
+        ok(&mut b, "source.open", json!({"item": item}));
+        ok(&mut b, "playhead.set", json!({"seconds": at}));
+        ok(&mut b, "source.insert", json!({}));
+    }
+    let tps = filmcraft_engine::time::TICKS_PER_SECOND as i64;
+    let word = |t: &str, a: f64, e: f64| json!({"text": t, "start": (a * tps as f64) as i64, "end": (e * tps as f64) as i64});
+    // the first clip: a line, four seconds of silence, a line; the second clip speaks five seconds in
+    ok(&mut b, "transcript.set", json!({"item": ia, "transcript": {"language": "en", "source": "whisper", "speakers": [], "words": [word("One", 1.0, 2.0), word("two.", 6.0, 7.0)]}}));
+    ok(&mut b, "transcript.set", json!({"item": ib, "transcript": {"language": "en", "source": "whisper", "speakers": [], "words": [word("Three.", 5.0, 6.0)]}}));
+    let length = |b: &Bridge| -> f64 {
+        let s: Value = serde_json::from_str(&b.snapshot()).unwrap();
+        s["sequence"]["duration"].as_f64().unwrap()
+    };
+    let before = length(&b);
+    assert!((before - 20.0).abs() < 0.1, "{before}");
+    let r = ok(&mut b, "klipp.removePauses", json!({"minSeconds": 0.8, "keepSeconds": 0.15}));
+    // one pause: 2.0–6.0 s less 0.15 s kept on each side
+    assert_eq!(r["removed"], 1, "{r}");
+    assert!((r["seconds"].as_f64().unwrap() - 3.7).abs() < 0.05, "{r}");
+    assert!((length(&b) - (before - 3.7)).abs() < 0.05);
+    // the eight seconds between "two." and "Three." – the end of one clip, the start of the next – are still there
+    let words = ok(&mut b, "transcript.inspect", json!({}))["words"].as_array().unwrap().clone();
+    let at = |k: usize| words[k]["start"].as_i64().unwrap() as f64 / tps as f64;
+    assert!((at(2) - at(1) - (4.0 + 5.0)).abs() < 0.05, "two. at {}, Three. at {}", at(1), at(2));
+    // nothing more to take; one undo step brings the pause back
+    assert_eq!(ok(&mut b, "klipp.removePauses", json!({"minSeconds": 0.8, "keepSeconds": 0.15}))["removed"], 0);
+    ok(&mut b, "edit.undo", json!({}));
+    assert!((length(&b) - before).abs() < 0.05);
+    // a take cut in two by a text edit is still one take: its pieces lie end to end
+    ok(&mut b, "transcript.set", json!({"item": ia, "transcript": {"language": "en", "source": "whisper", "speakers": [], "words": [word("One", 1.0, 2.0), word("um", 2.1, 2.5), word("two.", 6.0, 7.0)]}}));
+    ok(&mut b, "transcript.extract", json!({"from": 1, "to": 1}));
+    let r = ok(&mut b, "klipp.removePauses", json!({"minSeconds": 0.8, "keepSeconds": 0.15}));
+    assert_eq!(r["removed"], 1, "{r}");
+}
+
 /// Color labels: set on clips (one undo step), shown in the snapshot, kept by a split; null = the media item's label.
 #[test]
 fn clip_labels() {
@@ -1589,4 +1770,247 @@ fn deleting_second_stream_sounds_needs_plain_delete() {
     assert_eq!(count(&b), vec![1, 1, 1, 1], "a refused ripple changes nothing");
     ok(&mut b, "edit.clear", json!({"clips": ids}));
     assert_eq!(count(&b), vec![1, 1, 0, 0], "the plain delete takes just the two sounds");
+}
+
+// ---------------------------------------------------------------- F68: continuous chains (engine/mix's native adapter)
+
+/// Klipp's catalog effects with audible settings (AudioFxCatalog.kt), each alone, and all of them in one chain.
+fn f68_chains() -> Vec<(&'static str, serde_json::Value)> {
+    let one = |id: &str, p: serde_json::Value| json!([{"i": 0, "id": id, "on": true, "p": p}]);
+    let effects = vec![
+        ("denoise", json!({"amount": 60.0})),
+        ("speech_enhance", json!({"mix": 100.0})),
+        ("parametric_eq", json!({"master_gain": 3.0})),
+        ("dynamics_rack", json!({"comp_threshold": -30.0, "comp_ratio": 4.0, "lim_on": 1.0, "lim_threshold": -3.0})),
+        ("hard_limiter", json!({"max": -3.0, "boost": 6.0})),
+        ("pitch_shifter", json!({"semitones": 3.0})),
+        ("delay", json!({"delay": 0.25, "feedback": 50.0, "mix": 50.0})),
+        ("chorus_flanger", json!({"speed": 1.5, "intensity": 60.0, "mix": 50.0})),
+    ];
+    let mut out: Vec<(&'static str, serde_json::Value)> = effects.iter().map(|(id, p)| (*id, one(id, p.clone()))).collect();
+    let all: Vec<serde_json::Value> = effects.iter().enumerate().map(|(i, (id, p))| json!({"i": i, "id": id, "on": true, "p": p})).collect();
+    out.push(("all", serde_json::Value::Array(all)));
+    out
+}
+
+/// Stereo test audio: noise, a tone that comes and goes, clicks – deterministic.
+fn f68_signal(frames: usize, rate: u32) -> Vec<f32> {
+    let mut x = 0x2545F491u32;
+    let mut s = vec![0f32; frames * 2];
+    for f in 0..frames {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        let n = (x as f32 / u32::MAX as f32 - 0.5) * 0.08;
+        let t = f as f32 / rate as f32;
+        let tone = if (t * 2.0) as u32 % 2 == 0 { (t * 2.0 * std::f32::consts::PI * 330.0).sin() * 0.4 } else { 0.0 };
+        let click = if f % (rate as usize / 3) == 100 { 0.9 } else { 0.0 };
+        s[f * 2] = n + tone + click;
+        s[f * 2 + 1] = n * 0.7 + tone * 0.5 - click;
+    }
+    s
+}
+
+/// A chain as the adapter runs it: made, configured for the rate, reset once (so its values don't glide in from the DSP's
+/// defaults), then fed in calls of `blocks(k)` frames.
+fn f68_run(json: &serde_json::Value, continuous: bool, sig: &[f32], rate: u32, blocks: &dyn Fn(usize) -> usize) -> Vec<f32> {
+    let mut c = audio::FxChain::from_json(json).unwrap();
+    if continuous {
+        c = c.continuous();
+    }
+    c.latency_at(rate);
+    c.reset();
+    let mut out = sig.to_vec();
+    let (mut at, mut k) = (0usize, 0usize);
+    let frames = sig.len() / 2;
+    while at < frames {
+        let n = blocks(k).clamp(1, frames - at);
+        c.process(&mut out[at * 2..(at + n) * 2], 2, rate);
+        at += n;
+        k += 1;
+    }
+    out
+}
+
+/// The adapter's chains give the same audio however it is cut into calls – 1, 127, 1024 frames or a changing number –
+/// at 44.1 and 48 kHz, for every catalog effect and all of them together (the learning one included).
+#[test]
+fn f68_a_continuous_chain_doesnt_depend_on_block_sizes() {
+    for rate in [44_100u32, 48_000] {
+        let sig = f68_signal(rate as usize * 3 / 2, rate);
+        for (name, json) in f68_chains() {
+            let whole = f68_run(&json, true, &sig, rate, &|_| usize::MAX);
+            let splits: [(&str, &dyn Fn(usize) -> usize); 4] = [
+                ("1", &|_| 1),
+                ("127", &|_| 127),
+                ("1024", &|_| 1024),
+                ("varying", &|k| [5, 1, 333, 64, 1000, 17, 4096][k % 7]),
+            ];
+            for (split, b) in splits {
+                if split == "1" && name == "all" && rate == 44_100 {
+                    continue; // (the slowest case once is enough)
+                }
+                let got = f68_run(&json, true, &sig, rate, b);
+                let diff = whole.iter().zip(&got).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+                assert!(diff == 0.0, "{name} @ {rate}: blocks of {split} differ by {diff}");
+            }
+        }
+    }
+}
+
+/// Why the continuous chain exists: the old chain's denoise warms up on its first call's block, so its output depends
+/// on the block size (harmless there: every piece starts it afresh; wrong for one chain over a clip).
+#[test]
+fn f68_the_old_chains_warm_up_depends_on_the_first_block() {
+    let rate = 48_000;
+    let sig = f68_signal(rate as usize, rate);
+    let json = &f68_chains()[0].1;
+    let a = f68_run(json, false, &sig, rate, &|_| 1024);
+    let b = f68_run(json, false, &sig, rate, &|_| 4096);
+    let diff = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
+    assert!(diff > 1e-4, "the old warm-up didn't depend on the block: {diff}");
+}
+
+/// Latencies the adapter reports, per effect, at 44.1 and 48 kHz – and an impulse comes out exactly that late.
+#[test]
+fn f68_latencies_are_where_the_audio_comes_out() {
+    let expect = |id: &str, rate: u32| -> usize {
+        match id {
+            "denoise" => 2048 + audio::LEARN_FRAMES,
+            "pitch_shifter" => 2048,
+            "hard_limiter" => if rate == 48_000 { 248 } else { 229 },
+            _ => 0,
+        }
+    };
+    for rate in [44_100u32, 48_000] {
+        for (name, json) in f68_chains() {
+            let mut c = audio::FxChain::from_json(&json).unwrap().continuous();
+            let lat = c.latency_at(rate);
+            if name == "all" {
+                let sum: usize = f68_chains().iter().filter(|(n, _)| *n != "all").map(|(n, _)| expect(n, rate)).sum();
+                assert_eq!(lat, sum, "all @ {rate}");
+            } else {
+                assert_eq!(lat, expect(name, rate), "{name} @ {rate}");
+            }
+        }
+        // an impulse through effects that pass it: it comes out `latency` frames later
+        for (id, p) in [("hard_limiter", json!({"max": 0.0, "boost": 0.0})), ("pitch_shifter", json!({"semitones": 0.0})), ("parametric_eq", json!({"master_gain": 0.0}))] {
+            let json = json!([{"i": 0, "id": id, "on": true, "p": p}]);
+            let mut c = audio::FxChain::from_json(&json).unwrap().continuous();
+            let lat = c.latency_at(rate);
+            let frames = 3 * 4096;
+            let mut s = vec![0f32; frames * 2];
+            s[1000 * 2] = 0.5;
+            s[1000 * 2 + 1] = 0.5;
+            for blk in s.chunks_mut(2 * 300) {
+                c.process(blk, 2, rate);
+            }
+            let peak = (0..frames).max_by(|&a, &b| s[a * 2].abs().partial_cmp(&s[b * 2].abs()).unwrap()).unwrap();
+            assert_eq!(peak, 1000 + lat, "{id} @ {rate}: peak at {peak}, latency {lat}");
+        }
+    }
+}
+
+/// A chain from the start gives the same audio every time (a seek's new session processes from the start), and one that
+/// was used and reset the same as one reset before its first audio.
+#[test]
+fn f68_a_chain_from_the_start_is_the_same_every_time() {
+    let rate = 48_000;
+    let sig = f68_signal(rate as usize, rate);
+    for (name, json) in f68_chains() {
+        let a = f68_run(&json, true, &sig, rate, &|_| 512);
+        let b = f68_run(&json, true, &sig, rate, &|_| 512);
+        assert!(a == b, "{name}: not the same twice");
+        let mut c = audio::FxChain::from_json(&json).unwrap().continuous();
+        c.latency_at(rate);
+        c.reset();
+        let mut x = sig.clone();
+        c.process(&mut x, 2, rate);
+        c.reset();
+        let mut y = sig.clone();
+        c.process(&mut y, 2, rate);
+        assert!(y == f68_run(&json, true, &sig, rate, &|_| usize::MAX), "{name}: a reset chain isn't a new one");
+    }
+}
+
+/// Why the adapter resets a chain before its first audio: a chain that isn't reset glides from the DSP's defaults to its
+/// configured values over its first 20–100 ms (the old path's processor was reset by Media3's flush before it played).
+#[test]
+fn f68_a_chain_not_reset_glides_in_from_the_defaults() {
+    let rate = 48_000;
+    let sig = f68_signal(rate as usize / 2, rate);
+    let json = &f68_chains().into_iter().find(|(n, _)| *n == "parametric_eq").unwrap().1;
+    let mut fresh = audio::FxChain::from_json(json).unwrap().continuous();
+    let mut a = sig.clone();
+    fresh.process(&mut a, 2, rate);
+    let b = f68_run(json, true, &sig, rate, &|_| usize::MAX);
+    let early = a[..2 * 2400].iter().zip(&b[..2 * 2400]).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
+    let late = a[2 * 12000..].iter().zip(&b[2 * 12000..]).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
+    assert!(early > 1e-3, "no glide at the start: {early}");
+    assert!(late < 1e-4, "still apart after 250 ms: {late}");
+}
+
+/// Mono through a chain is the chain's stereo L=R output, averaged (as before; the continuous core feeds the timeline's
+/// stereo instead – a deliberate change, see the design).
+#[test]
+fn f68_mono_is_left_equals_right_averaged() {
+    let rate = 48_000;
+    let st = f68_signal(rate as usize / 2, rate);
+    let mono: Vec<f32> = st.chunks(2).map(|f| f[0]).collect();
+    let both: Vec<f32> = mono.iter().flat_map(|&v| [v, v]).collect();
+    for (name, json) in f68_chains() {
+        let mut m = mono.clone();
+        let mut c = audio::FxChain::from_json(&json).unwrap().continuous();
+        c.latency_at(rate);
+        c.reset();
+        c.process(&mut m, 1, rate);
+        let s = f68_run(&json, true, &both, rate, &|_| usize::MAX);
+        for (i, v) in m.iter().enumerate() {
+            let avg = (s[i * 2] + s[i * 2 + 1]) * 0.5;
+            assert!((v - avg).abs() <= 1e-6, "{name}: frame {i} {v} vs {avg}");
+        }
+    }
+}
+
+/// The adapter's parameter getter: the snapshot's value, then a live one, and none for what doesn't exist.
+#[test]
+fn f68_a_parameter_can_be_read_back() {
+    let json = json!([{"i": 3, "id": "delay", "on": true, "p": {"delay": 0.25, "feedback": 50.0, "mix": 50.0}}]);
+    let mut c = audio::FxChain::from_json(&json).unwrap().continuous();
+    assert_eq!(c.get_param(3, "feedback"), Some(50.0));
+    c.latency_at(48_000);
+    assert!(c.set_param(3, "feedback", 20.0));
+    assert_eq!(c.get_param(3, "feedback"), Some(20.0));
+    assert!(c.set_param(3, "feedback", 50.0));
+    assert_eq!(c.get_param(3, "feedback"), Some(50.0));
+    assert_eq!(c.get_param(3, "nothing"), None);
+    assert_eq!(c.get_param(4, "feedback"), None);
+}
+
+/// A continuous chain is made strictly: every effect asked for is in it, or there is none – an unknown or unsupported
+/// effect, a slot twice, an unknown or non-numeric parameter, an effect that is off are errors (the old chains skip them).
+#[test]
+fn f68_a_continuous_chain_has_every_effect_or_none() {
+    for (name, json) in f68_chains() {
+        let mut c = audio::FxChain::from_json_strict(&json).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for rate in [44_100, 48_000] {
+            assert_eq!(c.missing_at(rate), 0, "{name} @ {rate}");
+        }
+    }
+    let bad = [
+        ("unknown effect", json!([{"i": 0, "id": "no_such_effect", "on": true, "p": {}}])),
+        ("unsupported", json!([{"i": 0, "id": "volume", "on": true, "p": {}}])),
+        ("slot twice", json!([{"i": 0, "id": "delay", "on": true, "p": {}}, {"i": 0, "id": "chorus_flanger", "on": true, "p": {}}])),
+        ("unknown parameter", json!([{"i": 0, "id": "delay", "on": true, "p": {"no_such": 1.0}}])),
+        ("not a number", json!([{"i": 0, "id": "delay", "on": true, "p": {"feedback": "x"}}])),
+        ("off", json!([{"i": 0, "id": "delay", "on": false, "p": {}}])),
+        ("no slot", json!([{"id": "delay", "on": true, "p": {}}])),
+        ("one good, one unknown", json!([{"i": 0, "id": "delay", "on": true, "p": {}}, {"i": 1, "id": "no_such_effect", "on": true, "p": {}}])),
+        ("empty", json!([])),
+    ];
+    for (what, json) in bad {
+        assert!(audio::FxChain::from_json_strict(&json).is_err(), "{what} made a chain");
+    }
+    // (the old chains still skip what they can't play)
+    assert!(audio::FxChain::from_json(&json!([{"i": 0, "id": "delay", "on": true, "p": {}}, {"i": 1, "id": "no_such_effect", "on": true, "p": {}}])).is_some());
 }

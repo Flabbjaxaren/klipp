@@ -60,12 +60,35 @@ object ScrubFrames {
     private val prefetcher = Executors.newSingleThreadExecutor { r -> Thread(r, "scrub-prefetch").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob())
 
-    private fun dirOf(key: String) = File(root, Integer.toHexString(key.hashCode()) + "_" + key.length)
+    /**
+     * The folder name of [key]'s frames. It was the key's String.hashCode and length, which two addresses can share:
+     * the second file was shown the first one's frames (or its build filled the first one's folder with its own).
+     */
+    internal fun dirName(key: String) = "s_" + CacheNames.id(key)
+    private fun dirOf(key: String) = File(root, dirName(key))
+
+    /** The file in a folder that names whose frames they are (written before the first frame). */
+    private const val KEY_FILE = "key"
 
     fun init(context: Context) {
         if (root != null) return
         root = File(context.cacheDir, "scrub").apply { mkdirs() }
-        scope.launch(builder) { trim() }
+        // (on the builder thread: every build and index read waits behind it)
+        scope.launch(builder) { sweep(); trim() }
+    }
+
+    /** Uses [dir] as the cache (tests: each has its own cache folder) and forgets what was read from the one before. */
+    internal fun useRoot(dir: File) { root = dir; index.clear(); done.clear() }
+
+    /** Whether [key]'s frames are all built (read from the folder by [indexOf]). */
+    internal fun isDone(key: String) = key in done
+
+    /**
+     * Removes the folders named the old way (by the hash code): they can't be told apart from another file's, so their
+     * frames are built again instead of read.
+     */
+    internal fun sweep() {
+        root?.listFiles()?.forEach { if (it.isDirectory && !it.name.startsWith("s_")) it.deleteRecursively() }
     }
 
     /** Delete old files' frames when the cache gets too big (least recently used first). */
@@ -79,9 +102,12 @@ object ScrubFrames {
         }
     }
 
-    private fun indexOf(key: String): ConcurrentSkipListMap<Long, Boolean> = index.getOrPut(key) {
+    internal fun indexOf(key: String): ConcurrentSkipListMap<Long, Boolean> = index.getOrPut(key) {
         ConcurrentSkipListMap<Long, Boolean>().also { m ->
             val d = dirOf(key)
+            if (!d.exists()) return@also
+            // a folder that doesn't say it is this key's (another key's, or not readable) is emptied and built again
+            if (runCatching { File(d, KEY_FILE).readText() }.getOrNull() != key) { d.deleteRecursively(); return@also }
             d.listFiles()?.forEach { f -> f.nameWithoutExtension.toLongOrNull()?.let { m[it] = true } }
             if (File(d, "klar").exists()) done += key
         }
@@ -123,8 +149,12 @@ object ScrubFrames {
             val durUs = if (v.format.containsKey(android.media.MediaFormat.KEY_DURATION)) v.format.getLong(android.media.MediaFormat.KEY_DURATION) else -1L
             val dur = if (durUs > 0) durUs / 1e6 else return false
             if (dur > MAX_SEC) return false
-            val d = dirOf(key).apply { mkdirs(); setLastModified(System.currentTimeMillis()) }
+            // (read first: a folder that isn't this key's is emptied before this build writes into it)
             val m = indexOf(key)
+            val d = dirOf(key).apply { mkdirs(); setLastModified(System.currentTimeMillis()) }
+            // whose frames these are, before the first one: a build stopped halfway is still recognised as this key's
+            val kf = File(d, KEY_FILE)
+            if (!kf.exists()) kf.writeText(key)
             val step = 1.0 / PER_SEC
             val yuv = Yuv.of(v.format)
             var next = 0.0

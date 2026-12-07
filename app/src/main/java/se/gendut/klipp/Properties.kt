@@ -107,6 +107,8 @@ fun PropSlider(
     enabled: Boolean = true,
     /** The track's shape: 1 = even; 2 = the lower part of the range gets more of the track (a wide range like text size). */
     curve: Float = 1f,
+    /** A drag called off before it was let go (the slider left the screen mid-drag): its live value must not stay. */
+    onCancel: () -> Unit = {},
     onCommit: (Float) -> Unit,
 ) {
     val haptics = rememberHaptics()
@@ -120,6 +122,7 @@ fun PropSlider(
     // the gesture isn't restarted when the value changes – read the current value from here
     val current by rememberUpdatedState(value)
     val live by rememberUpdatedState(onLive)
+    val cancelLive by rememberUpdatedState(onCancel)
     val grow by animateFloatAsState(if (dragging) 1f else 0f, spring(0.4f, 600f), label = "grow")
     Column(if (enabled) Modifier else Modifier.graphicsLayer { alpha = 0.45f }.semantics { disabled() }) {
     Column(Modifier.fillMaxWidth().padding(horizontal = LocalSliderInset.current)) {
@@ -156,7 +159,7 @@ fun PropSlider(
                             return nv
                         }
                         var last = v.value
-                        while (true) {
+                        try { while (true) {
                             val ev = awaitPointerEvent()
                             val c = ev.changes.firstOrNull { it.id == down.id } ?: break
                             if (!c.pressed) break
@@ -173,6 +176,11 @@ fun PropSlider(
                                 scope.launch { v.animateTo(last, Springs.follow()) }
                                 c.consume()
                             }
+                        } } catch (e: kotlinx.coroutines.CancellationException) {
+                            // (the slider left mid-drag: nothing is saved, and the live value goes with it)
+                            dragging = false
+                            if (moved) cancelLive()
+                            throw e
                         }
                         dragging = false
                         if (cancelled) return@awaitEachGesture
@@ -190,7 +198,8 @@ fun PropSlider(
                                 return@awaitEachGesture
                             }
                         }
-                        if (abs(last - start) > 1e-4f || abs(last - current) > 1e-4f) commit(last)
+                        // (nothing to save – let go where it began: the live value goes, nothing stays dragged)
+                        if (abs(last - start) > 1e-4f || abs(last - current) > 1e-4f) commit(last) else cancelLive()
                     }
                 },
             contentAlignment = Alignment.CenterStart,
@@ -232,11 +241,26 @@ private fun fmtNum(v: Float, unit: String) = (if (v < -0.05f) "−" else "") + "
 /** Live values while a slider or gesture is dragged (shown directly in the image, the engine gets them on release). */
 fun EditorState.setLive(p: ClipProps) { live = p; liveToken++ }
 
+/** A drag on clip [id] called off before it was let go: its live values go (nothing was saved). */
+fun EditorState.dropLive(id: Long) { if (live?.id == id) { live = null; liveToken++ } }
+
 /** Keep the live image a moment after release, until playback has had time to reload. */
 suspend fun EditorState.endLive() {
     val tok = liveToken
+    endLiveSoon()
     delay(900)
     if (liveToken == tok) live = null
+}
+
+/**
+ * [endLive] without a coroutine of the caller's: on the main thread's queue, so it also runs when the panel that let go
+ * is gone a moment later (Done right after a drag, or the panel closing under a finger – Compose lets that go as a
+ * release). Launched from the panel's scope it never ran then: the dragged values stayed live for good, and a clip's
+ * level after an Undo was heard off by the old drag.
+ */
+fun EditorState.endLiveSoon() {
+    val tok = liveToken
+    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (liveToken == tok) live = null }, 900)
 }
 
 /** Effect Controls for the selected clip: motion, opacity, fades, title or audio volume. */
@@ -265,7 +289,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         // the current value during a drag (otherwise the engine's)
         fun cur(): ClipProps = state.live?.takeIf { it.id == p.id } ?: p
         fun live(f: (ClipProps) -> ClipProps) = state.setLive(f(cur()))
-        fun done() { scope.launch { state.endLive() } }
+        fun done() = state.endLiveSoon()
         // keyframes: stopwatch, lane and ◀ ◆ ▶ per property; one zoom for all the clip's lanes, its bar under the lowest
         val kfView = remember(p.id) { KfView() }
         val lowest = (if (p.isAudio) listOf("level") else listOf("position", "scale", "rotation")).lastOrNull { p.kf[it].orEmpty().isNotEmpty() }
@@ -284,6 +308,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             onInfluence = { k, i, o, interp -> backend.setInfluence(p.id, key, k.mt, i, o, interp) },
             onValue = { k, v -> backend.setKeyframeValue(p.id, key, k.mt, v) },
             onDelete = { k -> backend.deleteKeyframe(p.id, key, k.mt) },
+            reversed = p.reverse,
             format = when (key) {
                 "level" -> { v -> "%+.1f dB".format(v).replace('-', '−') }
                 "scale", "opacity" -> { v -> fmtNum(v, " %") }
@@ -366,24 +391,14 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             // auto reframe: fill the frame and keep the face in the middle (a clip of another shape than the sequence)
             val controller = state.props as? se.gendut.klipp.engine.ProjectController
             val ctx = androidx.compose.ui.platform.LocalContext.current
-            if (controller != null && !p.isTitle && !p.isAudio) {
-                val busy = AutoReframe.target == p.id
-                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (busy) PillButton(stringResource(R.string.colortools_cancel), { AutoReframe.cancel() }, Modifier.testTag("reframe:cancel"), icon = Ic.Close, filled = false)
-                    else PillButton(stringResource(R.string.reframe_btn), { haptics.confirm(); state.playing = false; AutoReframe.start(ctx, controller, p.id) },
-                        Modifier.testTag("reframe:start"), icon = Ic.Face, filled = false)
-                    // a person without a face in view (walking away): chosen in the picture, in a sheet of its own
-                    if (!busy) state.onFollowPerson?.let { fp ->
-                        PillButton(stringResource(R.string.followperson_short), { haptics.press(); fp(p.id) }, Modifier.testTag("followPerson:open"), icon = Ic.Person, filled = false)
-                    }
-                }
-                AutoReframe.progress?.takeIf { busy }?.let { pr ->
-                    androidx.compose.material3.LinearProgressIndicator(progress = { pr }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), color = K.Primary)
-                }
-                (AutoReframe.message?.takeIf { !busy } ?: if (!busy) stringResource(R.string.reframe_hint) else null)?.let {
-                    Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("reframe:msg"))
-                }
-            }
+            // (a freeze frame: one picture – the reason instead of the buttons; the jobs refuse it too)
+            val frozen = state.clips.firstOrNull { it.id == p.id }?.hold == true
+            if (controller != null && !p.isTitle && !p.isAudio) ReframeRow(
+                frozen = frozen, busy = AutoReframe.target == p.id, progress = AutoReframe.progress, message = AutoReframe.message,
+                ownMessage = AutoReframe.messageFor == p.id,
+                onStart = { haptics.confirm(); state.playing = false; AutoReframe.start(ctx, controller, p.id) }, onCancel = { AutoReframe.cancel() },
+                onFollowPerson = state.onFollowPerson?.let { fp -> { haptics.press(); fp(p.id) } },
+            )
         }
         // ready-made movement: Scale keyframes over the whole clip (they can still be changed)
         @Composable fun presets() = PanelCard(Modifier.padding(top = 10.dp), title = stringResource(R.string.properties_presets)) {
@@ -411,7 +426,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
                 0 -> PanelCard(Modifier.padding(top = 10.dp), title = stringResource(R.string.properties_volume)) {
                     val curve = simple && keyed("level")
                     PropSlider(stringResource(R.string.properties_volume), p.levelDb, -40f, 15f, 0f, { "%+.1f dB".format(it).replace('-', '−') }, "volume", anim = anim("level"),
-                        onLive = { v -> live { it.copy(levelDb = v) } }, enabled = !curve) { backend.setProps(p.id, levelDb = it); done() }
+                        onLive = { v -> live { it.copy(levelDb = v) } }, enabled = !curve, onCancel = { state.dropLive(p.id) }) { backend.setLevel(p.id, it, state.onLevelSaving?.invoke(p.id, it - p.levelDb)); done() }
                     if (curve) DisabledReason(stringResource(R.string.simple_reason_volume_curve), "reason:volume")
                 }
                 // (simple mode: clean speech and remove noise as two switches – the same effects in the same rack)
@@ -1054,6 +1069,11 @@ fun MotionOverlay(state: EditorState, modifier: Modifier = Modifier) {
                     var rawX = x; var rawY = y; var rawK = k; var rawR = r
                     var edgeHeld = false
                     val slack = 40.dp.toPx() / s
+                    // (a picture already out past the frame's edge follows the finger at once, see EdgeStop.start)
+                    pictureNow?.let { (pw, ph) ->
+                        val (sx0, sy0) = EdgeStop.start(x, y, r, w, h, EdgeStop.limits(pw, ph, k, r, w, h), slack)
+                        rawX = sx0; rawY = sy0
+                    }
                     var snapX = rawX > w / 2; var snapY = rawY > h / 2; var snapK = rawK > 100f; var snapR = kotlin.math.floor(rawR / 90f).roundToInt()
                     // a title: where its text's middle lies from its position (the text box's center, as drawn now)
                     val textMid = if (!pNow.isTitle) null else (titleNow?.let { c ->
@@ -1112,7 +1132,7 @@ fun MotionOverlay(state: EditorState, modifier: Modifier = Modifier) {
                     } } catch (e: kotlinx.coroutines.CancellationException) {
                         active = false; midX = false; midY = false
                         scope.launch { glow.animateTo(0f, Springs.settle()) }
-                        scope.launch { state.endLive() }
+                        state.endLiveSoon()
                         throw e
                     }
                     active = false; midX = false; midY = false
@@ -1123,7 +1143,7 @@ fun MotionOverlay(state: EditorState, modifier: Modifier = Modifier) {
                         haptics.confirm()
                         backend.setProps(q.id, x = x, y = y, scale = k, rotation = r)
                     }
-                    scope.launch { state.endLive() }
+                    state.endLiveSoon()
                 }
             }
         ) {
@@ -1226,5 +1246,38 @@ fun BoxPickOverlay(state: EditorState, modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(start = 6.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xAA000000))
                     .clickable { state.boxPick = null }.padding(horizontal = 8.dp, vertical = 4.dp).testTag("boxPick:cancel"))
         }
+    }
+}
+
+/**
+ * Auto reframe and Follow person on a clip's card: the buttons, the running reframe's progress and how the last one
+ * went ([message]; [ownMessage]: it was this clip's). A freeze frame gets the reason instead of the buttons – but a
+ * reframe still running on a clip made a freeze frame meanwhile keeps its Cancel and progress (they were hidden), and
+ * its message shows there when it ends. Another clip's message never shows on a card, freeze frame or not: a moving
+ * clip's card shows the hint instead.
+ */
+@Composable
+internal fun ReframeRow(
+    frozen: Boolean, busy: Boolean, progress: Float?, message: String?, ownMessage: Boolean,
+    onStart: () -> Unit, onCancel: () -> Unit, onFollowPerson: (() -> Unit)?,
+) {
+    if (frozen) DisabledReason(stringResource(R.string.analysis_freeze_frame), "reason:reframeFreeze")
+    if (frozen && !busy) {
+        message?.takeIf { ownMessage }?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("reframe:msg")) }
+        return
+    }
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (busy) PillButton(stringResource(R.string.colortools_cancel), onCancel, Modifier.testTag("reframe:cancel"), icon = Ic.Close, filled = false)
+        else PillButton(stringResource(R.string.reframe_btn), onStart, Modifier.testTag("reframe:start"), icon = Ic.Face, filled = false)
+        // a person without a face in view (walking away): chosen in the picture, in a sheet of its own
+        if (!busy) onFollowPerson?.let { fp ->
+            PillButton(stringResource(R.string.followperson_short), fp, Modifier.testTag("followPerson:open"), icon = Ic.Person, filled = false)
+        }
+    }
+    progress?.takeIf { busy }?.let { pr ->
+        androidx.compose.material3.LinearProgressIndicator(progress = { pr }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), color = K.Primary)
+    }
+    (message?.takeIf { !busy && ownMessage } ?: if (!busy) stringResource(R.string.reframe_hint) else null)?.let {
+        Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("reframe:msg"))
     }
 }

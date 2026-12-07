@@ -22,6 +22,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -108,13 +109,17 @@ fun CaptionTrackPicker(state: EditorState, backend: PropsBackend, tracks: List<C
 
 @Composable
 private fun RenameTrackDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    var text by remember { mutableStateOf(current) }
+    // (takes the keyboard at once with the name selected, so typing replaces it – as the other rename dialogs)
+    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(current, androidx.compose.ui.text.TextRange(0, current.length))) }
+    val text = field.text
+    val requester = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { requester.requestFocus() } }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.captiontracks_rename_title)) },
         text = {
-            BasicTextField(text, { text = it }, singleLine = true, textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain), cursorBrush = SolidColor(K.Primary),
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(K.SurfaceHighest).padding(14.dp).testTag("capTrackName"))
+            BasicTextField(field, { field = it }, singleLine = true, textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain), cursorBrush = SolidColor(K.Primary),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(K.SurfaceHighest).padding(14.dp).focusRequester(requester).testTag("capTrackName"))
         },
         confirmButton = { FlatTextButton({ if (text.isNotBlank()) onSave(text.trim()) }, Modifier.testTag("capTrackNameSave")) { Text(stringResource(R.string.captiontracks_save)) } },
         dismissButton = { FlatTextButton(onDismiss) { Text(stringResource(R.string.titleui_cancel)) } },

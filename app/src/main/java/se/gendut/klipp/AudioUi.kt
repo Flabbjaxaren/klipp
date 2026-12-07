@@ -57,6 +57,8 @@ class AfxRackOps(
     val setParam: (Int, String, Double) -> Unit,
     val setParams: (Int, Map<String, Double>) -> Unit,
     val live: (Int, String, Double) -> Unit,
+    /** A drag called off: (effect, parameter, its saved value) – the dragged value must not stay. */
+    val cancel: (Int, String, Double) -> Unit = { _, _, _ -> },
     /** How many effects the rack holds at most (a track has five slots); null = no limit. */
     val max: Int? = null,
     /**
@@ -74,9 +76,10 @@ fun AudioFxSection(state: EditorState, p: ClipProps, backend: PropsBackend) {
             add = { backend.addAudioFx(p.id, it) },
             toggle = { backend.toggleAudioFx(p.id, it) },
             remove = { backend.removeAudioFx(p.id, it) },
-            setParam = { i, k, v -> backend.setAudioFxParam(p.id, i, k, v) },
-            setParams = { i, m -> backend.setAudioFxParams(p.id, i, m) },
+            setParam = { i, k, v -> backend.setAudioFxParams(p.id, i, mapOf(k to v), state.onFxSaving?.invoke(p.id, i, mapOf(k to v))) },
+            setParams = { i, m -> backend.setAudioFxParams(p.id, i, m, state.onFxSaving?.invoke(p.id, i, m)) },
             live = { i, k, v -> state.onFxLive?.invoke(p.id, i, k, v) },
+            cancel = { i, k, v -> state.onFxCancel?.invoke(p.id, i, k, v) },
             status = { e -> if (e.on && e.id in se.gendut.klipp.engine.AudioRenders.RENDERED) se.gendut.klipp.engine.AudioRenders.statusOf(p.id) else null },
         )
     }
@@ -202,8 +205,8 @@ private fun FxCard(e: AfxSnap, place: Int, open: Boolean, ops: AfxRackOps, onOpe
                     val live: (String, Double) -> Unit = { k, nv -> ops.live(e.index, k, nv) }
                     val commit: (Map<String, Double>) -> Unit = { m -> ops.setParams(e.index, m) }
                     when (def.graph) {
-                        "eq" -> EqGraph(e.id, e.params, live, commit)
-                        "comp" -> CompGraph(e.id, e.params, live, commit)
+                        "eq" -> EqGraph(e.id, e.params, live, commit) { k, v -> ops.cancel(e.index, k, v) }
+                        "comp" -> CompGraph(e.id, e.params, live, commit) { k, v -> ops.cancel(e.index, k, v) }
                     }
                     for (prm in def.params) {
                         val v = (e.params[prm.id] ?: prm.default.toDouble()).toFloat()
@@ -221,6 +224,7 @@ private fun FxCard(e: AfxSnap, place: Int, open: Boolean, ops: AfxRackOps, onOpe
                             PropSlider(prm.label, v, prm.min, prm.max, prm.default, prm.format, "fx_${e.id}_${prm.id}",
                                 onLive = { nv -> ops.live(e.index, prm.id, nv.toDouble()) },
                                 lane = false,
+                                onCancel = { ops.cancel(e.index, prm.id, v.toDouble()) },
                             ) { nv -> ops.setParam(e.index, prm.id, nv.toDouble()) }
                         }
                     }

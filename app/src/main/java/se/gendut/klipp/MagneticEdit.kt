@@ -170,9 +170,16 @@ fun EditorState.carried(dragged: Set<Long>, all: Boolean = false): List<CarriedT
     }
 }
 
-/** Delete clips: storyline clips close up and take their connected clips; [ripple] false = they become gap clips. */
-fun EditorState.magDelete(ids: Set<Long>, ripple: Boolean): Boolean =
-    magEdit(Str.t(R.string.magnetic_undo_delete)) { if (ripple) it.delete(ids) else it.replaceWithGap(ids) }
+/**
+ * Delete clips: storyline clips close up and take their connected clips; [ripple] false = they become gap clips. The
+ * selected [captions] go in the same step.
+ */
+fun EditorState.magDelete(ids: Set<Long>, ripple: Boolean, captions: Collection<Long> = emptyList()): Boolean =
+    magEdit(Str.t(R.string.magnetic_undo_delete)) { m ->
+        (if (ripple) m.delete(ids) else m.replaceWithGap(ids))?.let { p ->
+            if (captions.isEmpty()) p else p.copy(captionsRemoved = p.captionsRemoved + captions, captionShift = p.captionShift - captions.toSet())
+        }
+    }
 
 /** Trim clip [id]'s edge by [delta] (see [MagTimeline.trim]): storyline clips ripple. */
 fun EditorState.magTrim(id: Long, inEdge: Boolean, delta: Float): Boolean {

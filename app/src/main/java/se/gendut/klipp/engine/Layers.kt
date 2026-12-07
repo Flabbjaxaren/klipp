@@ -148,6 +148,8 @@ data class Seg(
 data class OverlayItem(
     val start: Double, val end: Double, val overlay: Overlay, val clip: ClipSnap? = null, val fadeIn: Ramp? = null, val fadeOut: Ramp? = null,
     val shownFrom: Double = start, val shownTo: Double = end,
+    /** What the title follows, when it is not the open project's (an export's own, see ProjectSide). */
+    val follow: TitleFollow.Data? = null,
 ) {
     /** Drawn at [t]? [margin]: the preview's Float playhead can land a hair before a frame's time. */
     fun shows(t: Double, margin: Double = 0.0) = t >= shownFrom - margin && t < shownTo - margin
@@ -162,13 +164,21 @@ data class OverlayItem(
 object LayerPlanner {
     private const val EPS = 1e-6
 
+    /** How many plans have been made (tests: playback's update plans each thing once, see PlaybackPlans). */
+    @androidx.annotation.VisibleForTesting
+    internal val planCalls = java.util.concurrent.atomic.AtomicInteger()
+
     /**
      * @param transitions draw the transitions between two clips (export, pre-render). Playback passes false: there a
      * transition is a plain cut until its pre-rendered file is ready ([RenderCache.playPlan]) – the preview never composes a
      * transition live from several players (they drifted apart with heavy files: the transition showed twice, and a
      * freeze frame's mirrored continuation was seen). Fades to and from black stay: one player draws them alone.
      */
-    fun plan(s: Snapshot, transitions: Boolean = true, mediaDur: (Long) -> Double?): LayerPlan? {
+    fun plan(s: Snapshot, transitions: Boolean = true,
+             /** The transitions' motion blur (from, to → amount): the open project's unless given (see ProjectSide). */
+             blur: (Long?, Long?) -> Float = TransitionLooks::blurOf,
+             mediaDur: (Long) -> Double?): LayerPlan? {
+        planCalls.incrementAndGet()
         val q = s.playable().sequence ?: return null
         val layers = ArrayList<Layer>()
         val overlays = ArrayList<OverlayItem>()
@@ -228,7 +238,7 @@ object LayerPlanner {
                 val cut = to.start
                 if (x.duration <= EPS) continue
                 val type = TransitionType.of(x.effect)
-                fun fx(incoming: Boolean, isOver: Boolean) = if (type == TransitionType.CROSS) null else SegFx(type, incoming, isOver, x.start, x.end, cut, x.reverse, TransitionLooks.blurOf(x.from, x.to))
+                fun fx(incoming: Boolean, isOver: Boolean) = if (type == TransitionType.CROSS) null else SegFx(type, incoming, isOver, x.start, x.end, cut, x.reverse, blur(x.from, x.to))
                 val showOver = fx(true, true)?.visible ?: true
                 fun ramp(incoming: Boolean) = if (type != TransitionType.CROSS) null else if (incoming) Ramp(x.start, x.end, 0f, 1f) else Ramp(x.start, x.end, 1f, 0f)
                 // a freeze frame lies in the track for the whole transition and the moving clip above: Media3's compositor
@@ -476,9 +486,11 @@ fun placementOf(item: OverlayItem, t: Double, w: Int, h: Int): Placement {
     // outside the clip (a dissolve's overhang): the pose of its first/last moment
     val dur = item.end - item.start
     val tl = (t - item.start).coerceIn(0.0, (dur - 1e-4).coerceAtLeast(0.0))
-    val pose = TitleMotion.pose(title.t.look, tl, dur, w, h, TitleArt.rollHeight(title.t, w, h))
+    // (a roll scrolls by its text's height, not its picture's: a few lines' picture is a whole frame high, and scrolling
+    // that out left the last quarter of the clip empty)
+    val pose = TitleMotion.pose(title.t.look, tl, dur, w, h, TitleArt.rollTextHeight(title.t, w, h))
     // follows a tracked object: the displacement since the title's start (fraction of the image, y down → NDC)
-    val f = item.clip?.let { TitleFollow.offset(it.id, item.start, t, w, h) }
+    val f = item.clip?.let { TitleFollow.offset(it.id, item.start, t, w, h, item.follow ?: TitleFollow.now) }
     val fx = (f?.get(0) ?: 0f) * 2f
     val fy = -(f?.get(1) ?: 0f) * 2f
     val base = Placement(pose.anchorX, pose.anchorY, pose.anchorX + pose.dx + mx + fx, pose.anchorY + pose.dy + my + fy, pose.scale * k, -rot, a * pose.alpha)
@@ -497,7 +509,7 @@ fun pinArtOf(item: OverlayItem, t: Double, w: Int, h: Int): Pair<Bitmap, android
     val title = item.overlay as? Overlay.Title ?: return null
     val id = item.clip?.id ?: return null
     // the quad in the sequence's own pixels (the clip's motion is in them), as fractions – the same whatever size it is drawn at
-    val q = TitleFollow.pinQuad(id, t) ?: return null
+    val q = TitleFollow.pinQuad(id, t, item.follow ?: TitleFollow.now) ?: return null
     val art = PinArt.of(title.t, w, h, q)
     return art.bitmap to CornerPins.matrix(art.box, q, w, h)
 }
@@ -574,46 +586,51 @@ data class Follow(val clip: Long, val node: Int, val scale: Boolean = false, val
  * LiveGrades). Published by the app when grades, the timeline or the links change.
  */
 object TitleFollow {
-    @Volatile private var follows: Map<Long, Follow> = emptyMap()
-    @Volatile private var grades: Map<Long, ClipGrade> = emptyMap()
-    @Volatile private var clips: Map<Long, ClipSnap> = emptyMap()
-    @Volatile private var seqW = 1920
-    @Volatile private var seqH = 1080
+    /**
+     * What the follows are read from, as one unchanging set – a publish makes a new one. Playback and the preview read
+     * the latest ([now]); an export keeps the set of the moment it was ordered: it reads it for every frame, and with
+     * another project opened meanwhile the latest set is that project's clips and windows.
+     */
+    class Data(
+        internal val follows: Map<Long, Follow> = emptyMap(), internal val grades: Map<Long, ClipGrade> = emptyMap(),
+        internal val clips: Map<Long, ClipSnap> = emptyMap(), val width: Int = 1920, val height: Int = 1080,
+        internal val pins: Map<Long, CornerPin> = emptyMap(),
+    )
+
+    @Volatile var now = Data()
+        private set
     /** The sequence's size (pixels) as last published. */
-    val width get() = seqW
-    val height get() = seqH
+    val width get() = now.width
+    val height get() = now.height
     /** Increments on every publish (the title layer is redrawn). */
     var revision by androidx.compose.runtime.mutableIntStateOf(0)
         private set
 
-    @Volatile private var pins: Map<Long, CornerPin> = emptyMap()
-
     fun publish(follows: Map<Long, Follow>, grades: Map<Long, ClipGrade>, snapshot: Snapshot?, pins: Map<Long, CornerPin> = emptyMap()) {
-        this.follows = HashMap(follows)
-        this.pins = HashMap(pins)
-        this.grades = HashMap(grades)
-        this.clips = snapshot?.playable()?.sequence?.video.orEmpty().flatMap { it.clips }.associateBy { it.id }
-        snapshot?.sequence?.let { q -> if (q.width > 0 && q.height > 0) { seqW = q.width; seqH = q.height } }
+        val q = snapshot?.sequence?.takeIf { it.width > 0 && it.height > 0 }
+        now = Data(HashMap(follows), HashMap(grades), snapshot?.playable()?.sequence?.video.orEmpty().flatMap { it.clips }.associateBy { it.id },
+            q?.width ?: now.width, q?.height ?: now.height, HashMap(pins))
         revision++
     }
 
     /** Title [title]'s corner pin at timeline [t]: its quad (fractions of the frame), or null when it has none. */
-    fun pinQuad(title: Long, t: Double, w: Int, h: Int): FloatArray? {
-        val p = pins[title] ?: return null
-        return CornerPins.quadAt(p, t, w, h, ::pieceAt, { grades[it] })
+    fun pinQuad(title: Long, t: Double, w: Int, h: Int, d: Data = now): FloatArray? {
+        val p = d.pins[title] ?: return null
+        return CornerPins.quadAt(p, t, w, h, { id, x -> pieceAt(id, x, d) }, { d.grades[it] })
     }
 
-    fun hasPin(title: Long) = pins.containsKey(title)
+    fun hasPin(title: Long, d: Data = now) = d.pins.containsKey(title)
 
     /** [pinQuad] in the sequence's own size. */
-    fun pinQuad(title: Long, t: Double): FloatArray? = pinQuad(title, t, seqW, seqH)
+    fun pinQuad(title: Long, t: Double, d: Data = now): FloatArray? = pinQuad(title, t, d.width, d.height, d)
 
     /** A point drawn on the finished picture at [t] → the clip's own picture (before its motion and stabilization). */
     fun pointToClip(clip: Long, t: Double, fx: Float, fy: Float): FloatArray? {
-        val c0 = clips[clip] ?: return null
-        val p = c0.at(t).fromFrame(fx, fy, seqW, seqH)
-        val st = grades[clip]?.stab?.transform(c0.sourceAt(t), seqW.toFloat(), seqH.toFloat())
-        return st?.let { unstab(it, p[0], p[1], seqW, seqH) } ?: p
+        val d = now
+        val c0 = d.clips[clip] ?: return null
+        val p = c0.at(t).fromFrame(fx, fy, d.width, d.height)
+        val st = d.grades[clip]?.stab?.transform(c0.sourceAt(t), d.width.toFloat(), d.height.toFloat())
+        return st?.let { unstab(it, p[0], p[1], d.width, d.height) } ?: p
     }
 
     /**
@@ -621,12 +638,13 @@ object TitleFollow {
      * box in clip [clip]'s own picture, before its position/scale/rotation (what the tracker sees). Null = unknown clip.
      */
     fun toClip(clip: Long, t: Double, cx: Float, cy: Float, rx: Float, ry: Float): FloatArray? {
-        val c0 = clips[clip] ?: return null
+        val d = now
+        val c0 = d.clips[clip] ?: return null
         val c = c0.at(t)
-        val p = c.fromFrame(cx, cy, seqW, seqH)
+        val p = c.fromFrame(cx, cy, d.width, d.height)
         // a stabilized clip: back through the stabilization too (the tracker sees the shaky original)
-        val st = grades[clip]?.stab?.transform(c0.sourceAt(t), seqW.toFloat(), seqH.toFloat())
-        val q = st?.let { unstab(it, p[0], p[1], seqW, seqH) } ?: p
+        val st = d.grades[clip]?.stab?.transform(c0.sourceAt(t), d.width.toFloat(), d.height.toFloat())
+        val q = st?.let { unstab(it, p[0], p[1], d.width, d.height) } ?: p
         val k = (c.scale / 100.0).toFloat().coerceAtLeast(1e-3f) * (st?.let { scaleOf(it) } ?: 1f)
         return floatArrayOf(q[0], q[1], rx / k, ry / k)
     }
@@ -635,18 +653,18 @@ object TitleFollow {
      * The displacement (dx, dy, fraction of the image) for title [title] at timeline [t] since the title's start
      * [start], then the scale factor and the turn (radians, clockwise) since then (1 and 0 unless the title follows those).
      */
-    fun offset(title: Long, start: Double, t: Double, w: Int, h: Int): FloatArray? {
-        val f = follows[title] ?: return null
-        return offsetOf(f, clips[f.clip] ?: return null, grades[f.clip] ?: return null, start, t, w, h) { x -> pieceAt(f.clip, x) }
+    fun offset(title: Long, start: Double, t: Double, w: Int, h: Int, d: Data = now): FloatArray? {
+        val f = d.follows[title] ?: return null
+        return offsetOf(f, d.clips[f.clip] ?: return null, d.grades[f.clip] ?: return null, start, t, w, h) { x -> pieceAt(f.clip, x, d) }
     }
 
     /**
      * Clip [id] at timeline [t], or – when [t] lies outside it – the piece of the same stretch of the file there: after a
      * split the tracking (made on the whole clip) carries on into the new pieces. Null = unknown clip.
      */
-    fun pieceAt(id: Long, t: Double): ClipSnap? {
-        val c = clips[id] ?: return null
-        return continuation(c, t, clips.values)
+    fun pieceAt(id: Long, t: Double, d: Data = now): ClipSnap? {
+        val c = d.clips[id] ?: return null
+        return continuation(c, t, d.clips.values)
     }
 
     /** Pure (testable): [c], or the clip in [all] that continues it uninterrupted in the file and covers [t]. */
@@ -861,7 +879,7 @@ class TimedOverlay(
         val item = at(t) ?: return hidden
         val pl = placementOf(item, t, w, h)
         // pinned: the image is already in place – only the opacity (fades, the entrance's fade)
-        if (item.clip?.id?.let { TitleFollow.hasPin(it) } == true) return StaticOverlaySettings.Builder().setAlphaScale(pl.alpha.coerceIn(0f, 1f)).build()
+        if (item.clip?.id?.let { TitleFollow.hasPin(it, item.follow ?: TitleFollow.now) } == true) return StaticOverlaySettings.Builder().setAlphaScale(pl.alpha.coerceIn(0f, 1f)).build()
         val title = item.overlay as? Overlay.Title
         return (if (title != null) pl.inArt(TitleArt.region(title.t, w, h)) else pl).toSettings()
     }
@@ -1152,6 +1170,8 @@ object Fonts {
             }
         }.getOrDefault(emptyMap())
         dir = java.io.File(context.filesDir, "fonts").apply { mkdirs() }
+        // an import the process died in the middle of (see [install]): its file never became a font
+        dir?.listFiles { f -> f.name.startsWith(IMPORT_PREFIX) && f.name.endsWith(".tmp") }?.forEach { it.delete() }
         custom.clear()
         dir?.listFiles { f -> f.extension.lowercase() in setOf("ttf", "otf") }?.sortedBy { it.name.lowercase() }?.forEach { custom += it.nameWithoutExtension }
     }
@@ -1163,13 +1183,92 @@ object Fonts {
         val style = styleOf(bold, italic)
         builtIn[name]?.let { fam ->
             return@getOrPut if (fam == "sans-serif-black") Typeface.create("sans-serif", styleOf(true, italic))
-                else Typeface.create(fam, style)
+                else phoneFace(fam, bold, italic) ?: Typeface.create(fam, style)
         }
         bundled[name]?.let { b -> bundledFace(b, bold, italic)?.let { return@getOrPut it } }
         val f = dir?.let { d -> listOf("ttf", "otf").map { java.io.File(d, "$name.$it") }.firstOrNull { it.isFile } }
         val base = f?.let { runCatching { Typeface.createFromFile(it) }.getOrNull() } ?: Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         if (style == Typeface.NORMAL) base else Typeface.create(base, style)
     }
+
+    /**
+     * The files of the phone's families that aren't its sans, by the names Android ships them under: [file] matches the
+     * file's name, and [axis] is the axis value that tells the family apart where it shares its file with another one
+     * (the condensed family is the sans file at width 75).
+     */
+    internal class PhoneFiles(val file: Regex, val axis: Pair<String, Float>? = null)
+
+    internal val phoneFiles: Map<String, List<PhoneFiles>> = mapOf(
+        "serif" to listOf(PhoneFiles(Regex("NotoSerif-(Regular|Bold|Italic|BoldItalic)\\.[ot]tf"))),
+        "monospace" to listOf(PhoneFiles(Regex("DroidSansMono\\.[ot]tf"))),
+        "cursive" to listOf(PhoneFiles(Regex("DancingScript-(Regular|Bold)\\.[ot]tf"))),
+        "casual" to listOf(PhoneFiles(Regex("ComingSoon(-Regular)?\\.[ot]tf"))),
+        "sans-serif-condensed" to listOf(
+            PhoneFiles(Regex("RobotoCondensed-(Regular|Bold|Italic|BoldItalic)\\.[ot]tf")),
+            PhoneFiles(Regex("Roboto(Static)?-Regular\\.[ot]tf"), "wdth" to 75f),
+        ),
+    )
+
+    /** One of the phone's font files as the system lists it. */
+    internal class PhoneFont(val name: String, val weight: Int, val italic: Boolean, val axes: Map<String, Float>)
+
+    /** The fonts in [all] that belong to the family [fam] (the first way of naming them that the phone has). */
+    internal fun <T> familyFonts(fam: String, all: List<T>, of: (T) -> PhoneFont): List<T> {
+        for (way in phoneFiles[fam].orEmpty()) {
+            val hit = all.filter { f -> of(f).let { p -> way.file.matches(p.name) && (way.axis == null || p.axes[way.axis.first] == way.axis.second) } }
+            if (hit.isNotEmpty()) return hit
+        }
+        return emptyList()
+    }
+
+    /** The font closest to the style asked for: the right slant before the right weight. */
+    internal fun <T> closest(fonts: List<T>, bold: Boolean, italic: Boolean, of: (T) -> PhoneFont): T? =
+        fonts.minByOrNull { f -> of(f).let { p -> (if (p.italic != italic) 10_000 else 0) + kotlin.math.abs(p.weight - if (bold) 700 else 400) } }
+
+    /** Whether the phone gives its sans for the family name [fam] (measured: the same widths for a line of text). */
+    private val replaced = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private fun replacedBySans(fam: String): Boolean = replaced.getOrPut(fam) {
+        val a = Typeface.create(fam, Typeface.NORMAL)
+        val b = Typeface.create("sans-serif", Typeface.NORMAL)
+        if (a == b) return@getOrPut true
+        val p = android.graphics.Paint().apply { textSize = 200f }
+        val line = "Handgloves 0123 ilmw"
+        p.typeface = a
+        val wa = p.measureText(line)
+        p.typeface = b
+        wa == p.measureText(line)
+    }
+
+    private val systemFonts by lazy { runCatching { android.graphics.fonts.SystemFonts.getAvailableFonts().toList() }.getOrDefault(emptyList()) }
+
+    /**
+     * The phone's family [fam] from its own font files, where the phone's lookup by name doesn't give it: some phones
+     * answer every family name with their system typeface, so Serif, Mono, Handwriting, Casual and Condensed all came out
+     * as the same sans – in the font list, the monitor and the export. Null where the lookup works (it is then used as
+     * before) or the files aren't there.
+     */
+    private fun phoneFace(fam: String, bold: Boolean, italic: Boolean): Typeface? = runCatching {
+        if (fam !in phoneFiles || !replacedBySans(fam)) return null
+        fun of(f: android.graphics.fonts.Font) = PhoneFont(
+            f.file?.name.orEmpty(), f.style.weight, f.style.slant == android.graphics.fonts.FontStyle.FONT_SLANT_ITALIC,
+            f.axes.orEmpty().associate { it.tag to it.styleValue },
+        )
+        var font = closest(familyFonts(fam, systemFonts, ::of), bold, italic, ::of) ?: return null
+        // a shared variable file listed at one weight only: its bold comes from the weight axis rather than thickening
+        val p = of(font)
+        val file = font.file
+        if (bold && p.weight < 600 && "wdth" in p.axes && file != null) runCatching {
+            val axes = (p.axes + ("wght" to 700f)).entries.joinToString(", ") { "'${it.key}' ${it.value}" }
+            font = android.graphics.fonts.Font.Builder(file).setTtcIndex(font.ttcIndex).setFontVariationSettings(axes)
+                .setWeight(700).setSlant(font.style.slant).build()
+        }
+        // the styles the family lacks are synthesized by Android (slanted / thickened), as with a lookup by name
+        Typeface.CustomFallbackBuilder(android.graphics.fonts.FontFamily.Builder(font).build())
+            .setStyle(android.graphics.fonts.FontStyle(if (bold) 700 else 400,
+                if (italic) android.graphics.fonts.FontStyle.FONT_SLANT_ITALIC else android.graphics.fonts.FontStyle.FONT_SLANT_UPRIGHT))
+            .setSystemFallback("sans-serif")
+            .build()
+    }.getOrNull()
 
     private fun styleOf(bold: Boolean, italic: Boolean) = when {
         bold && italic -> Typeface.BOLD_ITALIC
@@ -1205,18 +1304,74 @@ object Fonts {
         }
     }.getOrNull()
 
+    /**
+     * After a project's import put font files in place ([ProjectResources.install]): those names are read anew and
+     * listed with the imported fonts (the list is UI state: changed on the main thread).
+     */
+    fun installed(names: Collection<String>) {
+        if (names.isEmpty()) return
+        for (n in names) cache.keys.removeAll { it.startsWith("$n|") }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            for (n in names) if (n !in custom) custom += n
+        }
+    }
+
     /** Import a font; returns the name (throws if the file cannot be read as a font). */
-    fun import(context: android.content.Context, uri: android.net.Uri): String {
+    fun import(context: android.content.Context, uri: android.net.Uri, displayName: String? = null): String {
         init(context)
-        val raw = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "Typsnitt.ttf"
+        // ([displayName]: the test bridge's import of a file by path, which has no display name of its own)
+        val raw = displayName ?: context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "Typsnitt.ttf"
         val ext = raw.substringAfterLast('.', "ttf").lowercase().takeIf { it == "ttf" || it == "otf" } ?: "ttf"
-        val name = raw.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").take(40)
-        val f = java.io.File(dir, "$name.$ext")
-        context.contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
-        runCatching { Typeface.createFromFile(f) }.getOrElse { f.delete(); error("the file is not a font") }
+        // (cleaned as the LUT import and a package's import clean a name: a name this import kept with a space or a
+        // dot at its ends was cleaned to another name when the project's package came back, and the font went in again)
+        val name = LutStore.importName(raw, "Typsnitt")
+        val input = context.contentResolver.openInputStream(uri) ?: error("the file cannot be read")
+        input.use { install(dir!!, name, ext, it) }
         cache.keys.removeAll { it.startsWith("$name|") }
         if (name !in custom) custom += name
         return name
     }
+
+    private const val IMPORT_PREFIX = ".import-"
+
+    /**
+     * Put the font read from [input] in [dir] as `name.ext`. The bytes go to a file of their own beside it first and
+     * become the font only once they have all arrived and read as a font ([isFont]): a font of the same name that is
+     * already installed (and used in projects, by name) stays as it was when the file is not a font or the read fails
+     * midway – it was written over before the check, and the check (Typeface.createFromFile) gives the default typeface
+     * for any file that exists rather than failing, so a broken file of the same name replaced the font for good. The
+     * rename within the folder replaces the old file in one step. The same name with the other extension goes after
+     * it: the lookup ([typeface]) takes the .ttf first and would keep the old font.
+     */
+    internal fun install(dir: java.io.File, name: String, ext: String, input: java.io.InputStream,
+                         isFont: (java.io.File) -> Boolean = ::readableFont): java.io.File {
+        val tmp = java.io.File.createTempFile(IMPORT_PREFIX, ".tmp", dir)
+        val to = java.io.File(dir, "$name.$ext")
+        try {
+            java.io.FileOutputStream(tmp).use { o -> input.copyTo(o, 1 shl 16); o.fd.sync() }
+            if (!isFont(tmp)) error("the file is not a font")
+            java.nio.file.Files.move(tmp.toPath(), to.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } catch (t: Throwable) {
+            tmp.delete()
+            throw t
+        }
+        // the font is in place: a stale twin that can't go is no reason to report the import as failed
+        runCatching { java.io.File(dir, "$name.${if (ext == "otf") "ttf" else "otf"}").delete() }
+        return to
+    }
+
+    /**
+     * Whether [f] begins as a font file does (TrueType, OpenType, PostScript in sfnt, a collection, WOFF/WOFF2) – the
+     * cheap part of [readableFont], also what the JVM tests check.
+     */
+    internal fun fontHeader(f: java.io.File): Boolean = runCatching {
+        val b = ByteArray(4)
+        val n = f.inputStream().use { i -> var r = 0; while (r < 4) { val k = i.read(b, r, 4 - r); if (k < 0) break; r += k }; r }
+        n == 4 && (b.contentEquals(byteArrayOf(0, 1, 0, 0)) || String(b, Charsets.ISO_8859_1) in setOf("OTTO", "true", "typ1", "ttcf", "wOFF", "wOF2"))
+    }.getOrDefault(false)
+
+    /** Whether [f] reads as a font: unlike Typeface.createFromFile, Font.Builder throws for data that isn't one. */
+    internal fun readableFont(f: java.io.File): Boolean =
+        fontHeader(f) && runCatching { android.graphics.fonts.Font.Builder(f).build() }.isSuccess
 }
 

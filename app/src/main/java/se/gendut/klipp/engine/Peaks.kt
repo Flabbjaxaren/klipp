@@ -19,8 +19,11 @@ object Peaks {
     const val RATE = 100
     /** The values stored and drawn when zoomed in (per second): one per millisecond – a bar per pixel at the deepest zoom. */
     const val FINE_RATE = 1000
-    /** The stored format: a new one makes every file be decoded again (the older files are removed when seen). */
-    private const val VERSION = 2
+    /**
+     * The stored format: a new one makes every file be decoded again (the older files are removed). 3: named by a
+     * SHA-256 of the key ([CacheNames]) and starting with the key itself, checked when read.
+     */
+    private const val VERSION = 3
     /** The waveforms kept in memory (bytes, all levels; ~4.8 MB per hour of audio); the newest one is always kept. */
     private const val MEM_BYTES = 48L shl 20
 
@@ -52,8 +55,43 @@ object Peaks {
     fun cached(uri: Uri): FloatArray? = cachedLevels(uri)?.coarse()
 
     private fun dir(context: Context) = File(context.cacheDir, "peaks").apply { mkdirs() }
-    private fun name(key: String) = key.hashCode().toUInt().toString(16) + "_" + key.length
-    private fun file(context: Context, key: String) = File(dir(context), name(key) + "_v$VERSION.pk")
+
+    /**
+     * The file name of [key]'s waveform. It was the key's String.hashCode and length, which two addresses can share:
+     * the second file was shown the first one's waveform (or wrote its own over it).
+     */
+    internal fun fileName(key: String) = "p_" + CacheNames.id(key) + "_v$VERSION.pk"
+    private fun file(context: Context, key: String) = File(dir(context), fileName(key))
+
+    @Volatile private var swept = false
+
+    /**
+     * Removes the files of earlier versions, once a run. Those named by the hash code can't be told apart from another
+     * file's (they hold no key), so none of them is read – each waveform is decoded once more instead.
+     */
+    private fun sweep(context: Context) {
+        if (swept) return
+        synchronized(this) {
+            if (swept) return
+            dir(context).listFiles()?.forEach { if (!it.name.startsWith("p_")) runCatching { it.delete() } }
+            swept = true
+        }
+    }
+
+    /** A stored waveform: the key (its length, then its UTF-8 bytes) and the peak bytes. */
+    internal fun pack(key: String, peaks: ByteArray): ByteArray {
+        val k = key.toByteArray()
+        return java.nio.ByteBuffer.allocate(4 + k.size + peaks.size).putInt(k.size).put(k).put(peaks).array()
+    }
+
+    /** The peak bytes of a stored waveform if it is [key]'s, else null (another key's, or cut short). */
+    internal fun unpack(key: String, data: ByteArray): ByteArray? {
+        if (data.size < 4) return null
+        val n = java.nio.ByteBuffer.wrap(data).int
+        if (n < 0 || n > data.size - 4) return null
+        if (String(data, 4, n) != key) return null
+        return data.copyOfRange(4 + n, data.size)
+    }
 
     /** Peak values for a file (0..1, [RATE] per second), or null if it has no audio. Blocks – run on a background thread. */
     fun load(context: Context, uri: Uri): FloatArray? = loadLevels(context, uri)?.coarse()
@@ -70,11 +108,11 @@ object Peaks {
             synchronized(mem) { mem[key]?.let { return it } }
         }
         try {
+            sweep(context)
             val f = file(context, key)
-            // the older format (100 values per second) is not read: the file is decoded again
-            runCatching { File(dir(context), name(key) + ".pk").delete() }
-            val b = (if (f.exists()) runCatching { f.readBytes() }.getOrNull() else null)
-                ?: decode(context, uri, channels)?.let { quantize(it) }?.also { runCatching { write(f, it) } }
+            // a file that isn't this key's (or can't be read) is decoded again and written over
+            val b = (if (f.exists()) runCatching { unpack(key, f.readBytes()) }.getOrNull() else null)
+                ?: decode(context, uri, channels)?.let { quantize(it) }?.also { runCatching { write(f, pack(key, it)) } }
             val p = b?.let { PeakLevels(it) }
             if (p != null) keep(key, p)
             return p

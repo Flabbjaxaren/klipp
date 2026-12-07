@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import se.gendut.klipp.engine.FacePicture
@@ -69,8 +70,14 @@ import kotlin.math.roundToInt
  * step). The frames are a guide in the app only; nothing of them is in the film.
  */
 object FollowPerson {
-    /** The picture the person is chosen in: the clip's frame at source time [at] and the persons found in it. */
-    class Choice(val clip: Long, val at: Double, val picture: ImageBitmap, val boxes: List<PersonBox>)
+    /**
+     * The picture the person is chosen in: the clip's frame at source time [at] and the persons found in it. [epoch],
+     * [item] and [file]: the project load, the clip's media item and the item's file it was taken from (a choice made in
+     * one project is not followed on the next one's clip with the same number, nor one made before a relink on the new
+     * file; null = no file check).
+     */
+    class Choice(val clip: Long, val at: Double, val picture: ImageBitmap, val boxes: List<PersonBox>, val epoch: Long = -1L,
+                 val item: Long = -1L, val file: android.net.Uri? = null)
 
     var choice by mutableStateOf<Choice?>(null)
         private set
@@ -84,6 +91,9 @@ object FollowPerson {
         private set
     var message by mutableStateOf<String?>(null)
         private set
+    /** Why the clip can't be followed at all (a freeze frame; it is also the [message]); null when it can. */
+    var blocked by mutableStateOf<String?>(null)
+        private set
     /** The followed person per clip, from the last time it was followed here: (source time, box) – for the moving frame. */
     val tracks = mutableStateMapOf<Long, List<Pair<Double, PersonBox>>>()
 
@@ -95,7 +105,7 @@ object FollowPerson {
     /** The clip's source time shown at the playhead [t] (inside the clip: the nearest of its frames). */
     private fun sourceAt(controller: ProjectController, clipId: Long, t: Float): Double? {
         val c = controller.find(clipId)?.first ?: return null
-        return c.sourceAt(t.toDouble().coerceIn(c.start, c.start + (c.duration - 0.04).coerceAtLeast(0.0)))
+        return c.sourceAt(t.toDouble().coerceIn(c.start, c.start + (c.duration - FRAME).coerceAtLeast(0.0)))
     }
 
     /** The picture at the playhead and the persons in it (run when the sheet opens, and again from "Look again"). */
@@ -103,17 +113,24 @@ object FollowPerson {
         job?.cancel()
         message = null
         progress = null
+        // (a freeze frame: one picture – nothing to follow; see AnalysisGuard.reframeBlocked)
+        blocked = null
+        controller.find(clipId)?.first?.let { c -> AnalysisGuard.reframeBlocked(c.hold) }?.let { why -> choice = null; looking = false; message = why; blocked = why; return }
         looking = true
         job = scope.launch {
             try {
+                val epoch = controller.projectEpoch
                 val c = controller.find(clipId)?.first ?: error(Str.t(R.string.masktrack_file_missing))
                 val uri = controller.uriOf(c.item) ?: error(Str.t(R.string.masktrack_file_missing))
+                val file = controller.sourceFileOf(c.item)
                 val at = sourceAt(controller, clipId, playhead) ?: c.sourceIn
                 val pic = Frames.load(ctx, Proxies.videoUri(uri), at, exact = true) ?: error(Str.t(R.string.reframe_no_picture))
                 val boxes = withContext(Dispatchers.Default) {
                     PersonDetector(ctx).use { d -> PersonFollow.shown(d.detect(pic.asAndroidBitmap())) }
                 }
-                choice = Choice(clipId, at, pic, boxes)
+                // (another project was opened while they were looked for: its clip with this number is another)
+                if (controller.projectEpoch != epoch) { choice = null; return@launch }
+                choice = Choice(clipId, at, pic, boxes, epoch, c.item, file)
                 // the one nearest the middle to begin with
                 chosen = boxes.indices.minByOrNull { abs(boxes[it].cx - 0.5f) } ?: 0
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -132,8 +149,17 @@ object FollowPerson {
     fun follow(ctx: Context, controller: ProjectController) {
         val ch = choice ?: return
         val start = ch.boxes.getOrNull(chosen) ?: return
+        // (chosen in another project load, or on a clip that now plays another file: not this clip's person)
+        if (ch.epoch != controller.projectEpoch) return
         val c = controller.find(ch.clip)?.first ?: return
+        if (c.item != ch.item) return
+        // (made a freeze frame since the person was chosen)
+        AnalysisGuard.reframeBlocked(c.hold)?.let { why -> message = why; blocked = why; return }
+        // (relinked since the person was chosen: the picture and the boxes were another file's)
+        val file = controller.sourceFileOf(c.item)
+        if (ch.file != null && !AnalysisGuard.sameFile(ch.file, file)) { message = Str.t(R.string.analysis_not_kept); return }
         val uri = controller.uriOf(c.item) ?: return
+        val epoch = ch.epoch
         job?.cancel()
         message = null
         progress = 0f
@@ -148,16 +174,20 @@ object FollowPerson {
                 val at = all.indexOfFirst { it.t == ch.at && it.boxes.size == 1 && it.boxes[0] === start }
                 val track = PersonFollow.follow(all, at, start)
                 val q = controller.snapshot.sequence ?: return@launch
-                val plan = Reframe.plan(PersonFollow.centers(track), aspect, q.width, q.height, { t -> c.start + (t - c.sourceIn) / speed })
+                val plan = Reframe.plan(PersonFollow.centers(track), aspect, q.width, q.height, c::keyTimeAt)
                     ?: error(Str.t(R.string.followperson_none))
-                controller.applyReframe(ch.clip, plan)
+                // (another project was opened, or the clip was moved, retimed or relinked meanwhile: the keyframes would not fit it)
+                if (!controller.applyReframe(ch.clip, plan, Str.t(R.string.followperson_title), epoch, expect = c, file = file)) {
+                    message = Str.t(R.string.analysis_not_kept)
+                    return@launch
+                }
                 tracks[ch.clip] = track
                 // (followed through all of the clip, or lost on the way: said, so the rest can be done by hand)
                 val covered = if (hi - lo > 0.1) ((track.last().first - track.first().first) / (hi - lo)).coerceIn(0.0, 1.0) else 1.0
                 message = if (covered > 0.9) Str.t(R.string.followperson_done, plan.keys.size)
                     else Str.t(R.string.followperson_done_part, (covered * 100).roundToInt())
             } catch (e: kotlinx.coroutines.CancellationException) {
-                message = Str.t(R.string.masktrack_canceled)
+                message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.masktrack_canceled)
                 throw e
             } catch (e: Throwable) {
                 android.util.Log.w("FollowPerson", "following failed", e)
@@ -195,10 +225,24 @@ object FollowPerson {
     fun cancel() { job?.cancel(); job = null; looking = false; progress = null }
 
     /** The sheet closed: what was being chosen is let go (the clip's track stays, for the next time). */
-    fun close() { cancel(); choice = null; message = null }
+    fun close() { cancel(); choice = null; message = null; blocked = null }
+
+    /** The following stopped by [leave] (its message says why). */
+    private var left: kotlinx.coroutines.Job? = null
+
+    /**
+     * The project is being left: what is being looked for or followed stops, and the choice and the followed persons
+     * go – they are of this project's clip numbers, and a Follow pressed in the next project used this one's choice.
+     */
+    fun leave() {
+        val running = job?.isActive == true && progress != null
+        if (running) left = job
+        close()
+        tracks.clear()
+    }
 
     /** For tests and previews: a choice as if it had been looked for. */
-    internal fun show(c: Choice?, pick: Int = 0) { choice = c; chosen = pick; looking = false; progress = null; message = null }
+    internal fun show(c: Choice?, pick: Int = 0) { choice = c; chosen = pick; looking = false; progress = null; message = null; blocked = null }
 }
 
 /** The sheet: the picture with the persons framed, which one is followed, and the button that follows them. */
@@ -234,6 +278,8 @@ internal fun FollowPersonSheet(state: EditorState, controller: ProjectController
             onFollow = { state.playing = false; FollowPerson.follow(ctx, controller) },
             onCancel = { FollowPerson.cancel() },
             onLookAgain = { state.playing = false; FollowPerson.tracks.remove(clipId); FollowPerson.look(ctx, controller, clipId, state.playhead) },
+            // (also when the clip is made a freeze frame with the sheet open)
+            blocked = FollowPerson.blocked ?: controller.find(clipId)?.first?.let { AnalysisGuard.reframeBlocked(it.hold) }?.takeIf { FollowPerson.progress == null },
         )
     }
 }
@@ -241,16 +287,23 @@ internal fun FollowPersonSheet(state: EditorState, controller: ProjectController
 /**
  * The picture with a frame around each person: the followed one in the accent with "Followed", the others dashed
  * with "Tap to follow" – a tap on a frame chooses that person. [followed]: the clip has been followed (the one frame
- * shown is where the person is at the playhead). Under it what is going on, and the button.
+ * shown is where the person is at the playhead). Under it what is going on, and the button. [blocked]: why the clip
+ * can't be followed (a freeze frame) – shown alone: "No person found … move the playhead" stood above it.
  */
 @Composable
 internal fun PersonPicker(
     picture: ImageBitmap?, boxes: List<PersonBox>, chosen: Int, followed: Boolean, looking: Boolean, progress: Float?, message: String?,
     onPick: (Int) -> Unit, onFollow: () -> Unit, onCancel: () -> Unit, onLookAgain: () -> Unit,
+    blocked: String? = null,
 ) {
     val haptics = rememberHaptics()
     val busy = progress != null
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // (refused – a freeze frame: the reason alone, with nothing to look for or follow)
+        if (blocked != null) {
+            Text(blocked, color = K.OnSurface, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.testTag("followPerson:hint"))
+            return@Column
+        }
         // what to do, in a line above the picture
         Text(
             when {

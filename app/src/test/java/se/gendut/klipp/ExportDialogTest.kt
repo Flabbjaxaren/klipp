@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.foundation.verticalScroll
 import androidx.media3.common.MimeTypes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -113,5 +114,24 @@ class ExportDialogTest {
         rule.onNodeWithTag("exp:summary").assertTextContains("H.264", substring = true)
         val text = rule.onNodeWithTag("exp:summary").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString()
         org.junit.Assert.assertFalse(text, "HLG" in text)
+    }
+
+    /** A Mono project exports one channel: Mono shows as chosen, Stereo can't be picked, and the options say why. */
+    @Test fun aMonoProjectShowsMonoLocked() {
+        var s by mutableStateOf(ExportSettings())
+        rule.setContent {
+            KlippTheme {
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    ExportOptions(s, 1920, 1080, 30.0, hdrPossible = false, hdrBlocked = null, projectMono = true) { s = it }
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("expTab:3").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("exp:mono").performScrollTo().assertIsSelected()
+        rule.onNodeWithTag("exp:stereo").assertIsNotSelected().assertIsNotEnabled()
+        rule.onNodeWithTag("exp:projectMono").assertTextContains(Str.t(R.string.exportui_project_mono))
+        // (the settings are left as they are: their Mono still means "also downmix a Stereo project")
+        assertEquals(false, s.mono)
     }
 }

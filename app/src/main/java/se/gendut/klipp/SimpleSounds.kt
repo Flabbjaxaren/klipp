@@ -28,6 +28,18 @@ import kotlinx.coroutines.launch
  *   ([se.gendut.klipp.engine.ProjectController.fadeSoundsAtEnd]).
  */
 object SimpleSounds {
+    /**
+     * The ducking switch's message: [lowered] sounds lowered under the speech, [kept] left as they were (their volume
+     * curve drawn by hand). The kept ones were told by a message of their own that the switch's came right after – it
+     * was never seen.
+     */
+    fun duckMessage(on: Boolean, lowered: Int, kept: Int): String {
+        if (!on) return Str.t(R.string.simple_duck_off)
+        if (kept <= 0) return Str.t(R.string.simple_duck_done)
+        val keptText = Str.p(R.plurals.projectcontroller_duck_kept_own, kept, kept)
+        return if (lowered <= 0) keptText else Str.t(R.string.simple_duck_done) + " · " + keptText
+    }
+
     /** The video clips' own sound (linked to a video clip): not one of the film's added sounds. */
     private fun ownSound(state: EditorState): Set<Long> = state.clips.filter { it.kind.track == TrackKind.VIDEO }.mapNotNull { it.link }.toSet()
 
@@ -42,10 +54,15 @@ object SimpleSounds {
         }
     }
 
-    /** Whether the sounds are lowered under speech now: a clip on [soundTracks] has a volume curve. */
+    /**
+     * Whether the sounds are lowered under speech now: a clip on [soundTracks] has the volume curve the ducking drew
+     * ([DuckMark]) – a curve drawn by hand is not ducking.
+     */
     fun ducked(state: EditorState): Boolean {
         val rows = soundTracks(state).map { state.tracks.audioRow(it) }.toSet()
-        return state.clips.any { it.track in rows && state.clipLevels[it.id]?.animated == true }
+        return state.clips.any { c ->
+            c.track in rows && state.duckMarks[c.id]?.matches(DuckMark.keysOf(state.clipLevels[c.id]?.kf)) == true && state.clipLevels[c.id]?.animated == true
+        }
     }
 
     /** Where the film's picture ends (the last video clip's end; without video, the last clip's). */
@@ -70,8 +87,11 @@ object SimpleSounds {
 @Composable
 internal fun SimpleSoundSwitches(
     state: EditorState,
-    duck: suspend (Int, Double) -> Result<Int>,
-    unduck: suspend (Int) -> Result<Int>,
+    /**
+     * The ducking (on) or its removal on every sound track given, as one undo step; it says how it went itself and then
+     * calls the last argument. It runs on when the sheet closes (a sound tapped in its list).
+     */
+    duckAll: (List<Int>, Boolean, () -> Unit) -> Unit,
     fadeAtEnd: suspend (List<Long>, Double, Boolean) -> Result<Int>,
 ) {
     val scope = rememberCoroutineScope()
@@ -87,13 +107,7 @@ internal fun SimpleSoundSwitches(
             if (tracks.isEmpty()) { toaster?.show(Str.t(R.string.simple_duck_no_sound)); return@SwitchRow }
             busy = true
             haptics.confirm()
-            scope.launch {
-                var n = 0
-                var err: String? = null
-                for (t in tracks) (if (on) duck(t, -12.0) else unduck(t)).onSuccess { n += it }.onFailure { err = it.message }
-                busy = false
-                toaster?.show(err ?: Str.t(if (on) R.string.simple_duck_done else R.string.simple_duck_off))
-            }
+            duckAll(tracks, on) { busy = false }
         }
         SwitchRow(stringResource(R.string.simple_fade_end), stringResource(R.string.simple_fade_end_hint), faded, "simple:fadeEnd") { on ->
             if (busy) return@SwitchRow

@@ -28,4 +28,16 @@ class StartEdgeTest {
         assertEquals(true, t.none { it - p > 1e-6 && it - p <= CutSeek.STALL_WINDOW })
         assertEquals(2.04, p, 1e-9)
     }
+
+    /** F23: a loop doesn't seek back into the window the start's pre-roll keeps out of. */
+    @Test fun aLoopLetsTheStartsPreRollRunToItsStart() {
+        val cs = se.gendut.klipp.engine.CutSeek
+        // loop 9.8–12 s, an edge at 10.0: playback began at 9.4 (pre-roll) for 9.8
+        org.junit.Assert.assertFalse(cs.loopJumpsBack(pos = 9.4, loopStart = 9.8, halfFrame = 0.02, preRollTo = 9.8))
+        org.junit.Assert.assertFalse(cs.loopJumpsBack(pos = 9.7, loopStart = 9.8, halfFrame = 0.02, preRollTo = 9.8))
+        // without a pre-roll (the playhead moved before the loop otherwise): back to the start, as before
+        org.junit.Assert.assertTrue(cs.loopJumpsBack(pos = 9.4, loopStart = 9.8, halfFrame = 0.02, preRollTo = null))
+        // inside the loop: never
+        org.junit.Assert.assertFalse(cs.loopJumpsBack(pos = 9.81, loopStart = 9.8, halfFrame = 0.02, preRollTo = null))
+    }
 }

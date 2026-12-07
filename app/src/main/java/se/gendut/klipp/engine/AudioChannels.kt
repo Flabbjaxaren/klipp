@@ -64,8 +64,8 @@ object AudioChannels {
     /**
      * What a piece of stream [stream], channels [sourceChannels] plays: [play] is the file the piece's item decodes
      * (uriOf), [layout] the file whose streams the clip counts (the same, or – for a reversed clip or one with rendered
-     * effects – the file those were made from: they keep its first audio track's channels). null = nothing to play yet
-     * (a stand-in being made) or at all (a stream the intermediate didn't keep).
+     * effects – the file those were made from: they hold the clip's stream of it, all its channels). null = nothing to
+     * play yet (a stand-in being made) or at all (a stream the intermediate didn't keep).
      */
     fun resolve(play: Uri, layout: Uri, stream: Int, sourceChannels: List<Int>): Pick? {
         // a ProRes intermediate: every stream in one track
@@ -76,8 +76,9 @@ object AudioChannels {
         }
         val counts = AudioStreams.cached(layout)
         if (stream == 0 || play != layout) {
-            // the first stream (also what a reversed or rendered file holds – see the limits in AudioStreams)
-            val n = counts?.firstOrNull()
+            // the first stream, or a reversed or rendered file made of the clip's stream (Reversals reverses the clip's
+            // own stream; AudioRenders renders from what that resolves to): its channels are that stream's
+            val n = counts?.getOrNull(stream)
             if (isDefault(0, sourceChannels, n)) return Pick(play, emptyList())
             return Pick(play, picks(0, n ?: (sourceChannels.maxOrNull()?.plus(1) ?: 2), sourceChannels))
         }
@@ -85,5 +86,26 @@ object AudioChannels {
         val n = counts?.getOrNull(stream) ?: return null
         val file = AudioStreams.standIn(layout, stream) ?: return null
         return Pick(file, if (n <= 2 && (sourceChannels.isEmpty() || sourceChannels == (0 until n).toList())) emptyList() else picks(0, n, sourceChannels))
+    }
+
+    /**
+     * What a piece plays in the player (preview and export): as [resolve], except that a file's first stream whose timing
+     * is off ([AudioStreams.timing]: it starts late or has a gap – Media3 would play it by its sample count, early)
+     * plays from its stand-in, which has every block at its own time; while that is being made, or when the file
+     * couldn't be checked, nothing (null) – never the file's sound known to be off. A file still being checked plays
+     * as it is (the export always waits for the check, [AudioStreams.await]). Only the file itself is put in time:
+     * a reversed or rendered file ([play] ≠ [layout]), a stand-in and a ProRes intermediate are already made by the
+     * stream's times and play as they are – nothing is shifted twice.
+     */
+    fun played(play: Uri, layout: Uri, stream: Int, sourceChannels: List<Int>): Pick? {
+        val pick = resolve(play, layout, stream, sourceChannels) ?: return null
+        if (stream != 0 || play != layout || pick.uri != play || ProRes.audioSlots(layout) != null) return pick
+        return when (AudioStreams.timing(layout)) {
+            // (uncertain: the file as it is – the preview warns, the export stops; [AudioStreams.Timing.UNCERTAIN])
+            null, AudioStreams.Timing.REGULAR, AudioStreams.Timing.UNCERTAIN -> pick
+            // (the stand-in holds the first stream with all its channels: the same picks)
+            AudioStreams.Timing.IRREGULAR -> AudioStreams.standIn(layout, 0)?.let { Pick(it, pick.picks) }
+            AudioStreams.Timing.FAILED -> null
+        }
     }
 }

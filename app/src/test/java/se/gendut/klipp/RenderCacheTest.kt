@@ -69,6 +69,143 @@ class RenderCacheTest {
         // where B (with the LUT) is seen, the keys change; the part with only A stays
         assertEquals(before[0].hash, after[0].hash)
         assertNotEquals(before[2].hash, after[2].hash)
+        // and the chunk made under the new key is rendered with the new table (the same node object as before)
+        assertEquals(0.8f, g.nodes[0].params().lut!!.data[0], 1e-6f)
+    }
+
+    /**
+     * OPT05: a grade's key (its whole JSON, with every frame of a stabilization's or tracked window's path) is made once
+     * per planning, not again for every chunk the clip is in and each of its longer files – and the chunks' keys are the
+     * same as when every clip has a grade object of its own.
+     */
+    @Test fun eachGradeIsKeyedOncePerPlanning() {
+        // A (10) and B (13) on the main track, the upper clip (17) over both; B's last chunk has longer files
+        val plan = LayerPlanner.plan(snap("wipe")) { 30.0 }!!
+        val shared = ClipGrade(listOf(GradeNode(1, "Primär", contrast = 1.2f)))
+        val other = ClipGrade(listOf(GradeNode(1, "Primär", sat = 0.5f)))
+        val grades = mapOf(10L to other, 13L to shared, 17L to shared)
+        val made = ArrayList<ClipGrade>()
+        val c = RenderCache.chunks(plan, { grades[it] }, uriOf, 30.0, 1080) { g -> made += g; ",G" + g.toJson() }
+        assertTrue(c.any { it.longer.isNotEmpty() })
+        assertEquals(2, made.size)
+        assertTrue(made.any { it === shared } && made.any { it === other })
+        // the next planning keys them again (nothing is kept between calls: a new LUT under the same name is read)
+        RenderCache.chunks(plan, { grades[it] }, uriOf, 30.0, 1080) { g -> made += g; ",G" + g.toJson() }
+        assertEquals(4, made.size)
+        // the real keys: one object shared by three clips gives the same chunks as three equal objects
+        val copies = mapOf(10L to shared.copy(), 13L to shared.copy(), 17L to shared.copy())
+        assertEquals(
+            RenderCache.chunks(plan, { copies[it] }, uriOf, 30.0, 1080).map { it.hash to it.longer },
+            RenderCache.chunks(plan, { if (it in grades) shared else null }, uriOf, 30.0, 1080).map { it.hash to it.longer },
+        )
+    }
+
+    /** F58: the same table under another DOMAIN is another picture – the chunks are made again; the identical file keeps them. */
+    @Test fun aLutWithAnotherDomainMakesTheChunksAgain() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        se.gendut.klipp.engine.LutStore.init(ctx)
+        // an identity table (red fastest), so the domain really changes the picture
+        val table = (0 until 8).joinToString("\n") { i -> "${i and 1} ${(i shr 1) and 1} ${(i shr 2) and 1}" }
+        fun import(domain: String): String {
+            val f = File(ctx.cacheDir, "LUT.cube").apply { writeText("LUT_3D_SIZE 2\n" + domain + table) }
+            return se.gendut.klipp.engine.LutStore.import(ctx, Uri.fromFile(f))
+        }
+        val name = import("")
+        val plan = LayerPlanner.plan(snap("wipe")) { 30.0 }!!
+        val g = ClipGrade(listOf(GradeNode(1, "Primär", lut = name)))
+        val before = RenderCache.chunks(plan, { id -> if (id == 13L) g else null }, uriOf, 30.0, 1080)
+        val mid = se.gendut.klipp.engine.LutStore.get(name)!!.applyTetrahedral(0.5f, 0.5f, 0.5f)[0]
+        assertEquals(name, import("DOMAIN_MAX 2 2 2\n"))
+        // the picture differs (0.5 is now a quarter of the way)
+        assertNotEquals(mid, se.gendut.klipp.engine.LutStore.get(name)!!.applyTetrahedral(0.5f, 0.5f, 0.5f)[0], 1e-4f)
+        val after = RenderCache.chunks(plan, { id -> if (id == 13L) g else null }, uriOf, 30.0, 1080)
+        assertEquals(before[0].hash, after[0].hash)
+        assertNotEquals(before[2].hash, after[2].hash)
+        // the identical file again: the same key, nothing is made again
+        import("DOMAIN_MAX 2 2 2\n")
+        assertEquals(after.map { it.hash }, RenderCache.chunks(plan, { id -> if (id == 13L) g else null }, uriOf, 30.0, 1080).map { it.hash })
+    }
+
+    /**
+     * F59: a proxy made again in another format (size, quality, bit depth, headroom) is another picture – the chunks
+     * rendered from it are made again; the same proxy keeps them, and so does no proxy at all.
+     */
+    @Test fun aNewProxyFormatMakesTheChunksAgain() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val u = Uri.parse("file:///media/1.mp4")
+        val dir = File(ctx.cacheDir, "proxies-f59").apply { mkdirs() }
+        fun proxy(sig: String?) {
+            val f = File(dir, se.gendut.klipp.engine.Proxies.fileName(u.toString(), sig ?: "x")).apply { writeBytes(ByteArray(10)) }
+            se.gendut.klipp.engine.Proxies.putReadyForTest(u, f, sig)
+        }
+        val plan = LayerPlanner.plan(snap("wipe")) { 30.0 }!!
+        fun keys(short: Int = 1080) = RenderCache.chunks(plan, { null }, uriOf, 30.0, short)
+        try {
+            proxy(null)
+            val none = keys()
+            proxy("720-0-8")
+            val low = keys()
+            proxy("1080-3-8")
+            val high = keys()
+            proxy("1080-3-10")
+            val ten = keys()
+            proxy("1080-3-10h")
+            val headroom = keys()
+            proxy("1080-3-10")
+            val same = keys()
+            // every chunk shows the clip with the proxy (both clips are item 1): each format gives other files
+            for (i in none.indices) {
+                val all = listOf(none, low, high, ten, headroom).map { it[i].hash }
+                assertEquals("chunk $i: $all", all.size, all.toSet().size)
+            }
+            // and the longer files a plain part could borrow are other files too
+            for (i in low.indices) for (j in low[i].longer.indices) assertNotEquals(low[i].longer[j].first, high[i].longer[j].first)
+            // an unchanged proxy: the same keys, the files stay valid
+            assertEquals(ten.map { it.hash }, same.map { it.hash })
+            assertEquals(ten.map { it.longer }, same.map { it.longer })
+            // the timeline's full size (renderFull: short 0) from a proxy as large as the timeline: quality counts there too
+            proxy("1080-1-8")
+            val fullNormal = keys(0)
+            proxy("1080-3-8")
+            assertNotEquals(fullNormal.map { it.hash }, keys(0).map { it.hash })
+            // no proxy again: the keys without one
+            proxy(null)
+            assertEquals(none.map { it.hash }, keys().map { it.hash })
+        } finally {
+            se.gendut.klipp.engine.Proxies.putReadyForTest(u, File(dir, "x"), null)
+            dir.deleteRecursively()
+        }
+    }
+
+    /**
+     * F59: a chunk whose clip got a proxy (or one in another format) after its key was worked out is not rendered under
+     * that key – the render would decode the new file and keep the new picture under the old key.
+     */
+    @Test fun aChunkWhoseProxyChangedIsNotRenderedUnderItsOldKey() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val u = Uri.parse("file:///media/1.mp4")
+        val dir = File(ctx.cacheDir, "proxies-f59b").apply { mkdirs() }
+        fun proxy(sig: String?) {
+            val f = File(dir, se.gendut.klipp.engine.Proxies.fileName(u.toString(), sig ?: "x")).apply { writeBytes(ByteArray(10)) }
+            se.gendut.klipp.engine.Proxies.putReadyForTest(u, f, sig)
+        }
+        val plan = LayerPlanner.plan(snap("wipe")) { 30.0 }!!
+        try {
+            proxy(null)
+            val none = RenderCache.chunks(plan, { null }, uriOf, 30.0, 1080)[1]
+            assertFalse(RenderCache.sourcesMoved(none, 1080, 720))
+            proxy("720-0-8")
+            assertTrue("a proxy appeared", RenderCache.sourcesMoved(none, 1080, 720))
+            val low = RenderCache.chunks(plan, { null }, uriOf, 30.0, 1080)[1]
+            assertFalse("the same proxy", RenderCache.sourcesMoved(low, 1080, 720))
+            proxy("1080-3-8")
+            assertTrue("made again in another format", RenderCache.sourcesMoved(low, 1080, 720))
+            proxy(null)
+            assertTrue("proxy gone", RenderCache.sourcesMoved(low, 1080, 720))
+        } finally {
+            se.gendut.klipp.engine.Proxies.putReadyForTest(u, File(dir, "x"), null)
+            dir.deleteRecursively()
+        }
     }
 
     @Test fun readyChunksReplaceAllLayersThere() {

@@ -35,7 +35,7 @@ class SlowMoTest {
         MediaProbe.put(uri, MediaProbe.Info(10.0, 0.0, clipFps))
         val asked = mutableListOf<Int>()
         state.uriOfItem = { if (it == 7L) uri else null }
-        state.onSpeed = { _, p -> asked += p }
+        state.onSpeed = { _, p -> asked += Math.round(p).toInt() }
         rule.setContent { KlippTheme { KlippApp(state, AppUi()) } }
         rule.waitForIdle()
         rule.runOnUiThread { state.selected = 2L }

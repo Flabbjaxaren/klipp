@@ -67,8 +67,12 @@ private data class GradeReq(
     val near: Boolean = true,
 )
 
-/** A graded still: the image, what it was graded from (the request's tag), its source time, and when it was asked for. */
-private class GradedStill(val tag: Any, val img: ImageBitmap, val at: Double, val near: Boolean, val askedMs: Long)
+/**
+ * A graded still: the image, its source time, and when it was asked for. (Not what it was graded from: that held the
+ * source still – up to a 16 MB deep one, outside [Frames]' budget – for as long as the graded one was kept, and nothing
+ * read it.)
+ */
+private class GradedStill(val img: ImageBitmap, val at: Double, val near: Boolean, val askedMs: Long)
 
 object Frames {
     // kept by size, not count: a 1920 px frame is 8 MB (16 MB in floating point), a scrub frame a fraction of that
@@ -116,7 +120,17 @@ object Frames {
         }
     }
 
-    fun key(uri: Uri, sec: Double, exact: Boolean) = "$uri@${(sec * 25).roundToInt()}${if (exact) "e" else "s"}"
+    /**
+     * The cache's name for a frame. An exact frame goes by its time to the millisecond: the name counted 25ths of a second,
+     * so in a 50 or 60 fps clip two frames next to each other had one name – a step of one frame showed the same
+     * picture again, and a grade or a tracked window was judged on the frame beside the one asked for. (A frame only
+     * roughly placed – not [exact] – may share one within a 25th.)
+     */
+    fun key(uri: Uri, sec: Double, exact: Boolean) = if (exact) "$uri@${Math.round(sec * 1000.0)}e" else "$uri@${(sec * 25).roundToInt()}s"
+
+    /** What the preview's still for a clip is fetched by: the clip, its file, the source time to the millisecond, the kind. */
+    data class StillAsk(val clip: Long, val uri: String, val ms: Long, val deep: Boolean)
+    fun stillAsk(clip: Long, uri: Uri, sec: Double, deep: Boolean) = StillAsk(clip, uri.toString(), Math.round(sec * 1000.0), deep)
     fun cached(uri: Uri, sec: Double): ImageBitmap? = synchronized(cache) { cache[key(uri, sec, true)] }
     /** The still through the video chain ([loadDeep]), if it is in the cache. */
     fun cachedDeep(uri: Uri, sec: Double): ImageBitmap? = synchronized(cache) { cache[key(uri, sec, true) + "d"] }
@@ -138,6 +152,16 @@ object Frames {
             sec to img
         }
     }
+
+    /**
+     * A frame to grade on the CPU – the LUT and film cards, the scopes at rest, the colour pickers, gallery stills: the
+     * still through the video chain playback uses ([loadDeep]), so it has the numbers the monitor grades; the frame
+     * grabber's still only where that chain can't make one. Android's frame grabber decodes some files with another
+     * YUV matrix than their own: a RAW develop (BT.2020) came out with too little blue, and the LUT cards' OpenDRT made
+     * it orange and saturated next to the monitor.
+     */
+    suspend fun gradeFrame(context: Context, uri: Uri, sec: Double, exact: Boolean = true): ImageBitmap? =
+        loadDeep(context, uri, sec)?.second ?: load(context, uri, sec, exact)
 
     /**
      * Nearest keyframe to [sec] within the clip's part of the source ([lo], [hi]) – so a fast scrub frame never
@@ -239,6 +263,30 @@ fun LivePreview(
     look: se.gendut.klipp.engine.Look = se.gendut.klipp.engine.Look.NONE,
     /** Show even without dragging – e.g. until the player has shown its first frame, or while a new look is being built in. */
     force: Boolean = false,
+    /** The player has a frame on screen (a forced preview that isn't ready leaves it in sight rather than cover it with black). */
+    playerShowing: Boolean = false,
+) {
+    // everything the preview keeps (the graded stills, the last picture, the stills and titles) is the project's whose
+    // timeline is shown: the projects page opens another project with the preview in place, and the kept pictures were
+    // found by clip id alone – ids start at 1 in every project, so a clip of the new one was shown the old one's graded
+    // picture (a copied project: the same clips and times, only the grade differs). Keyed by the project the snapshot was
+    // read in, not the one chosen: that changes before the new timeline is there
+    ForProject(controller.snapshotProject) { LivePreviewOf(controller, state, modifier, gs, look, force, playerShowing) }
+}
+
+/**
+ * [content] with everything it remembers belonging to [project]: another project starts it afresh, its kept state
+ * forgotten and its effects (a grading still running) cancelled. The same project keeps it as before.
+ */
+@Composable
+internal fun ForProject(project: String, content: @Composable () -> Unit) {
+    key(project) { content() }
+}
+
+@Composable
+private fun LivePreviewOf(
+    controller: ProjectController, state: EditorState, modifier: Modifier, gs: GradeState?,
+    look: se.gendut.klipp.engine.Look, force: Boolean, playerShowing: Boolean,
 ) {
     // the graded stills, kept while the preview is away (remembered before the returns below): when the player is
     // rebuilt after a change (no frame for a moment, see [force]) the last graded still is shown at once instead of the
@@ -286,7 +334,9 @@ fun LivePreview(
     // pictures (a photo, a logo): one image for every time – without it a picture had no still, and while one was in
     // sight the preview never had a whole picture: it stood still on the last one (or an ungraded one) until the finger rested
     val pictures = HashSet<Long>()
-    fun srcSec(c: ClipSnap) = c.sourceAt(c.start + (t - c.start).coerceIn(0.0, (c.duration - 0.04).coerceAtLeast(0.0)))
+    // (at most the clip's last frame – a project frame before its end: 40 ms was a frame at 25 fps only, and at 50 or 60
+    // fps the clip's last frames showed one from two frames before)
+    fun srcSec(c: ClipSnap) = c.sourceAt(c.start + (t - c.start).coerceIn(0.0, (c.duration - FRAME).coerceAtLeast(0.0)))
     // a clip's still must belong near the place shown: one from far away (a clip covered by a full-frame layer gets no
     // new stills – coming out from under it, its last one was from before the layer, 1.5 s off) was a flash of another
     // moment of the clip under; then the last whole picture stays (stale) until the place's own still is there
@@ -316,7 +366,9 @@ fun LivePreview(
             ?.let { hits[c.id] = it }
         // while the finger drags: the scrub frame (low-res, immediate) or the nearest keyframe; the exact frame at full
         // resolution once the playhead has rested for a moment or the finger is lifted
-        LaunchedEffect(c.id, (sec * 25).roundToInt(), deep) {
+        // (asked again for every frame and every file: by 25ths of a second, two frames of a 50 or 60 fps clip shared one
+        // ask and the second kept the first's picture; a proxy that became ready, or a relink, asked nothing new)
+        LaunchedEffect(Frames.stillAsk(c.id, uri, sec, deep)) {
             if (state.scrubbing) {
                 val quick = se.gendut.klipp.engine.ScrubFrames.load(media, sec, lo, hi)
                 if (quick != null) { frames[c.id] = quick; se.gendut.klipp.engine.ScrubFrames.prefetch(media, sec, lo, hi) }
@@ -381,11 +433,11 @@ fun LivePreview(
                         val b = r.src.asAndroidBitmap().let { if (r.scrub) scrubSized(it) else it }
                         se.gendut.klipp.engine.GpuGrade.apply(b, r.g, r.look, r.keyNode, filmColorOnly = true, filmRef = filmRef)?.asImageBitmap() ?: run {
                             var small = android.graphics.Bitmap.createScaledBitmap(b, 480, (480f * b.height / b.width).roundToInt().coerceAtLeast(1), true)
-                            if (r.g != null) small = r.g.applyTo(small, r.keyNode)
+                            if (r.g != null) small = r.g.applyTo(small, r.keyNode, filmRef)
                             r.look.applyTo(small).asImageBitmap()
                         }
                     } }
-                    graded[c.id] = GradedStill(r.tag, out, r.at, r.near, asked)
+                    graded[c.id] = GradedStill(out, r.at, r.near, asked)
                 }
             }
         }
@@ -432,15 +484,18 @@ fun LivePreview(
         if (gs != null && gs.stillTimes != shownTimes) gs.stillTimes = HashMap(shownTimes)
         ungraded.forEach { graded.remove(it) }
         for (m in listOf(frames, graded, titles)) (m.keys - ids).forEach { m.remove(it) }
+        (titleFailed.keys - ids).forEach { titleFailed.remove(it) }
     }
     // until every clip's first graded still is ready, nothing is drawn: the player's frame underneath (already graded)
-    // shows through. Otherwise every drag began with a flash of the ungraded (log) still, or black. Not when forced –
-    // then the player has no frame to show.
+    // shows through. Otherwise every drag began with a flash of the ungraded (log) still, or black. Forced (a rebuild, a
+    // new look): the same while the player has a frame to show – it was covered with black and then the raw still; only
+    // with no frame of the player's and no last picture of its own is what there is drawn (never a graded clip's raw still)
     // (and every title's picture: without it the preview stood without its title for the moment it took to draw)
-    val ready = force || layers.all { c ->
+    val allReady = layers.all { c ->
         if (c.text != null) titleFailed[c.id] == true || (halves[c.id]?.let { TitleBitmaps.cached(it, w / 2, h / 2) } ?: titles[c.id]) != null
         else if (c.id in ungraded) stillFor(c) != null else stillFor(c) != null && gradedFor(c) != null
     }
+    val ready = PreviewPaint.draws(allReady, force, playerShowing, hasScene[0])
     // the picture behind the playhead (a clip just scrubbed into, its still not there yet): the last one stays, and the
     // titles over it are drawn for its time – not the player's older frame under the new place's titles
     val behind = !ready || (bottom != null && bottomImg == null)
@@ -453,7 +508,8 @@ fun LivePreview(
     }
     if (!ready) {
         val img = lastBottom[0]
-        if (stale != null && hasScene[0]) Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
+        // (forced with no frame of the player's: the last whole picture stands until the new one is graded)
+        if ((stale != null || (force && !playerShowing)) && hasScene[0]) Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
             drawRect(Color.Black)
             drawLayer(lastScene)
         } else if (stale != null && img != null) Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
@@ -507,8 +563,9 @@ fun LivePreview(
             // stabilized clip: the same correction as playback, for the still's source time
             val stab = gs?.grades?.get(c.id)?.stab?.transform(shown.first, raw.width.toFloat(), raw.height.toFloat())
             // the graded image; if it belongs to an older still (the next one is being graded right now) it is shown
-            // anyway – better one frame late than an ungraded flash
-            val img = gradedFor(c) ?: raw
+            // anyway – better one frame late than an ungraded flash. A clip with a grade or a look is never drawn raw
+            // (a forced preview drew its log still until the grade was there)
+            val img = gradedFor(c) ?: raw.takeIf { c.id in ungraded } ?: continue
             val f = min(w.toFloat() / img.width, h.toFloat() / img.height)
             val iw = img.width * f * s
             val ih = img.height * f * s
@@ -569,8 +626,9 @@ private fun DeepPrefetch(controller: ProjectController, state: EditorState) {
         val c = tr.clips.firstOrNull { it.text == null && t >= it.start - 5e-4 && t < it.end - 5e-4 } ?: continue
         val media = controller.uriOf(c.item) ?: continue
         val uri = se.gendut.klipp.engine.Proxies.videoUri(media)
-        val sec = se.gendut.klipp.engine.FrameSnap.clip(c, uri).let { sc -> sc.sourceAt(sc.start + (t - sc.start).coerceIn(0.0, (sc.duration - 0.04).coerceAtLeast(0.0))) }
-        LaunchedEffect(c.id, uri, (sec * 25).roundToInt()) {
+        val sec = se.gendut.klipp.engine.FrameSnap.clip(c, uri).let { sc -> sc.sourceAt(sc.start + (t - sc.start).coerceIn(0.0, (sc.duration - FRAME).coerceAtLeast(0.0))) }
+        // (asked again for every frame: by 25ths of a second, two frames of a 50 or 60 fps clip shared one ask)
+        LaunchedEffect(c.id, uri, Math.round(sec * 1000.0)) {
             // only once the playhead has rested a moment (not for every frame stepped past)
             kotlinx.coroutines.delay(400)
             Frames.loadDeep(ctx, uri, sec)
@@ -612,11 +670,14 @@ private fun trimImage(controller: ProjectController, v: TrimView): ImageBitmap? 
     val ctx = LocalContext.current
     val uri = controller.uriOf(v.item)?.let { se.gendut.klipp.engine.Proxies.videoUri(it) } ?: return null
     var img by remember(v.item) { androidx.compose.runtime.mutableStateOf<ImageBitmap?>(null) }
-    Frames.cached(uri, v.sec)?.let { if (img !== it) img = it }
-    LaunchedEffect(uri, (v.sec * 25).roundToInt()) {
-        Frames.load(ctx, uri, v.sec, exact = false)?.let { img = it }
+    // the time of the frame meant (the lookup takes the nearest frame); asked again for every frame – it went by 25ths of
+    // a second, so at 50 or 60 fps a step of one frame often kept the frame before
+    val at = se.gendut.klipp.sourceFrameTime(v.sec, v.ending, controller.snapshot.media.firstOrNull { it.id == v.item }?.fps)
+    Frames.cached(uri, at)?.let { if (img !== it) img = it }
+    LaunchedEffect(uri, Math.round(at * 1000.0)) {
+        Frames.load(ctx, uri, at, exact = false)?.let { img = it }
         kotlinx.coroutines.delay(90)
-        Frames.load(ctx, uri, v.sec, exact = true)?.let { img = it }
+        Frames.load(ctx, uri, at, exact = true)?.let { img = it }
     }
     return img
 }
@@ -716,4 +777,15 @@ internal fun scrubSized(b: android.graphics.Bitmap): android.graphics.Bitmap {
     val src = if (b.config == android.graphics.Bitmap.Config.HARDWARE) b.copy(android.graphics.Bitmap.Config.ARGB_8888, false) else b
     val k = SCRUB_GRADE_PX.toFloat() / long
     return android.graphics.Bitmap.createScaledBitmap(src, (src.width * k).roundToInt().coerceAtLeast(1), (src.height * k).roundToInt().coerceAtLeast(1), true)
+}
+
+/** When the preview draws its own picture over the player's (see LivePreview). */
+internal object PreviewPaint {
+    /**
+     * Whether the preview draws its stills: when every clip's (graded) still is ready – or, forced (a rebuild, a new
+     * look), when there is nothing else to show: no frame of the player's and no last whole picture of its own. A forced
+     * preview drew regardless, black and then the raw still over the player's valid frame.
+     */
+    fun draws(allReady: Boolean, force: Boolean, playerShowing: Boolean, hasLastPicture: Boolean): Boolean =
+        allReady || (force && !playerShowing && !hasLastPicture)
 }

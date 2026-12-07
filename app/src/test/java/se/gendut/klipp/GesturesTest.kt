@@ -141,6 +141,21 @@ class GesturesTest {
         assertEquals(3f, st.clips.first { it.id == 2L }.length, 0.05f)
     }
 
+    /** An edge goes as far as a single frame – it stopped half a second short, however far in the clip was zoomed. */
+    @Test fun anEdgeTrimsDownToAFrame() {
+        val st = EditorState()
+        timeline(st)
+        // B-roll (8–13 s): its right edge pulled 6 s left, past its start
+        rule.onNodeWithTag("timeline").performTouchInput {
+            val from = pt(12.75f, v1)
+            down(from)
+            for (i in 1..24) moveTo(Offset(from.x - 6f * 16f * density * i / 24, from.y))
+            up()
+        }
+        rule.waitForIdle()
+        assertEquals(FRAME, st.clips.first { it.id == 2L }.length, 0.005f)
+    }
+
     @Test fun tapOnAnEdgeSelectsTheClip() {
         val st = EditorState()
         timeline(st)

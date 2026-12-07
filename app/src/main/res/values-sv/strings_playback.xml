@@ -16,6 +16,30 @@
     <string name="reversals_preparing">Baklänges förbereds …</string>
     <string name="reversals_failed">Baklänges gick inte: %1$s</string>
 
+    <!-- AudioStreams.kt -->
+    <string name="audio_streams_missing">Exporten behöver ljud som inte gick att förbereda – %1$s. Frigör utrymme eller kontrollera filen och exportera igen.</string>
+    <string name="audio_stream_missing_item">ljudström %1$d i %2$s (%3$s)</string>
+    <string name="audio_timing_preparing">Ljudet i ”%1$s” börjar sent eller har luckor – det förbereds så att det hamnar rätt i tid. Till dess är klippet tyst.</string>
+    <string name="audio_timing_failed">Tiderna i ljudet i ”%1$s” kunde inte kontrolleras (%2$s) – klippet spelas utan ljud.</string>
+    <string name="audio_timing_item">ljudet i %1$s, lagt rätt i tid (%2$s)</string>
+    <string name="audio_timing_unreadable">filens ljud går inte att läsa</string>
+    <string name="audio_standin_too_long">ljudet är för långt för att läggas rätt i tid (högst %1$s timmar)</string>
+    <string name="audio_standin_no_space">för lite ledigt utrymme: %1$d MB behövs, %2$d MB ledigt</string>
+    <string name="audio_timing_unchecked_item">ljudet i %1$s, vars tider inte gick att kontrollera (%2$s)</string>
+    <string name="audio_timing_prep_failed">Ljudet i ”%1$s” kunde inte läggas rätt i tid (%2$s) – klippet spelas utan ljud.</string>
+    <string name="audio_standin_full">lagringen blev full</string>
+    <string name="audio_standin_gone">det förberedda ljudet togs bort under exporten</string>
+    <string name="audio_timing_uncertain">Tiderna i ljudet i ”%1$s” går inte att säkerställa (%2$s). Förhandsvisningen spelar det som det är; en export med klippets ljud stoppas tills det stängs av.</string>
+    <string name="audio_timing_uncertain_export">Exporten stoppades: tiderna i det här ljudet går inte att säkerställa – %1$s. Stäng av klippets ljud eller exportera utan ljud.</string>
+    <string name="audio_timing_uncertain_item">ljudet i %1$s (%2$s)</string>
+    <string name="audio_timing_uncertain_derived">Det baklänges- eller effektrenderade ljudet i ”%1$s” går inte att säkerställa (%2$s): det placeras efter enhetens läsning av filen, som spelarens läsning inte bekräftar. En export med ett sådant klipp stoppas.</string>
+    <string name="audio_timing_why_player_unreadable">spelaren kan inte läsa ljudet</string>
+    <string name="audio_timing_why_player_only">bara spelaren kan läsa ljudet, och dess tider avviker; det går inte att förbereda på den här enheten</string>
+    <string name="audio_timing_why_disagree">enhetens och spelarens läsning av tiderna skiljer sig åt</string>
+    <string name="audio_timing_why_derived">dess baklänges- eller effektrenderade ljud placeras efter enhetens läsning av filen, som spelarens läsning inte bekräftar</string>
+    <string name="audio_timing_why_device_estimates">enhetens läsning av den här Ogg-filen uppskattar tiderna, så bara spelarens räknas</string>
+    <string name="audio_timing_why_unverified">tiderna ser rätt ut men kan inte verifieras för den här codecen</string>
+
     <!-- Playback.kt -->
     <string name="playback_error">Uppspelning: %1$s</string>
     <string name="playback_no_message">inget meddelande</string>

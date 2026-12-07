@@ -60,6 +60,13 @@ class CaptionEditsTest {
         assertEquals(null, captionWriteSlot(all, 7, 2.5f, 2f, 0.3f).problem)
     }
 
+    /** F39: a hidden track's lines still take their time – writing on it can't go over them. */
+    @Test fun aHiddenTracksLinesStillTakeTheirTime() {
+        val hid = listOf(UiCaption(1, 2f, 5f, "h", track = 9, hidden = true))
+        assertEquals(CaptionSlotProblem.INSIDE_CAPTION, captionWriteSlot(hid, 9, 3f, 3f, 0.3f).problem)
+        assertEquals(CaptionSlot(1f, 1f, null), captionWriteSlot(hid, 9, 1f, 3f, 0.3f))
+    }
+
     @Test fun aLineAtACaptionsEndStartsOnThatFrame() {
         // the engine floors a time to its frame: a Float playhead at 5.2 s (5.1999998) went in a frame early – inside
         // the caption ending at 5.2 – and the line was refused. Sent as the nearest frame's tick, it starts there.

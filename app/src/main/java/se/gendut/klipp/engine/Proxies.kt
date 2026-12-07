@@ -80,7 +80,36 @@ object Proxies {
     /** Sources already probed (main thread): need no proxy, or probing is in progress – not again. */
     private val checked = HashSet<String>()
 
-    private class Job(val uri: Uri, val hdr: Boolean, val depth: Int, val short: Int, val sig: String)
+    /** A proxy to make: its format ([short], [quality], [depth], headroom) fixed when queued, as its [sig] says. */
+    private class Job(val uri: Uri, val hdr: Boolean, val depth: Int, val short: Int, val sig: String, val quality: Int)
+
+    /** The queued jobs' signatures (tests). */
+    internal fun queuedSigs(): List<String> = queue.map { it.sig }
+
+    /** Rises with every format change: a probe begun for the format before posts nothing. */
+    private var formatGen = 0
+
+    /**
+     * The jobs not yet done are made again in the current format: the running one is stopped (its half file goes), the
+     * queued ones are probed and signed anew. They kept the format they were queued in – their file was named for it,
+     * the encoder was given the new quality – and the new format came only after another make, or not at all.
+     */
+    private fun restartPending(context: Context) {
+        formatGen++
+        val pending = (listOfNotNull(runningJob) + queue).map { it.uri }
+        if (pending.isNotEmpty()) se.gendut.klipp.CrashReport.note("proxy format changed: ${pending.size} remade (${runningJob?.uri?.lastPathSegment ?: "none"} stopped)")
+        running?.let { t -> runCatching { t.cancel() } }
+        runningJob?.let { j -> File(fileFor(context, j.uri, j.sig).path + ".tmp").delete() }
+        running = null; runningJob = null
+        runningBoost?.close(); runningBoost = null
+        queue.clear()
+        pending.forEach { progress.remove(key(it)) }
+        checked.clear()
+        ensure(context, lastMedia)
+        // (one asked for directly – a MotionCam develop – isn't in the media list: asked for again)
+        val listed = lastMedia.mapTo(HashSet()) { key(it.first) }
+        pending.filter { key(it) !in listed }.forEach { request(context, it) }
+    }
 
     private val queue = ArrayDeque<Job>()
     private var running: Transformer? = null
@@ -95,9 +124,25 @@ object Proxies {
     private fun dir(c: Context) = File(c.filesDir, "proxies").apply { mkdirs() }
     private fun index(c: Context) = File(dir(c), "index.json")
     private fun key(u: Uri) = u.toString()
-    private fun fileFor(c: Context, u: Uri, sig: String) =
-        File(dir(c), "p_" + key(u).hashCode().toUInt().toString(16) + "_" + key(u).length + (if (sig == LEGACY_SIG) "" else "_$sig") +
-            (if (sig.endsWith("h")) Headroom.SUFFIX else ".mp4"))
+    private fun fileFor(c: Context, u: Uri, sig: String) = File(dir(c), fileName(key(u), sig))
+
+    /**
+     * A proxy's file name for source [key] at [sig]: named by a SHA-256 of the source's address. It was the address's
+     * String.hashCode and length, and two addresses of the same length can share those (as "Aa" and "BB" do): the
+     * second proxy was written over the first and both sources played one video. Files named the old way are still
+     * found through the index, which keeps each file's path.
+     */
+    internal fun fileName(key: String, sig: String): String {
+        val h = java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }.take(32)
+        return "p_" + h + "_" + sig + (if (sig.endsWith("h")) Headroom.SUFFIX else ".mp4")
+    }
+
+    /**
+     * The index's entries with no file of their own: two sources the old names gave one file. Neither can be trusted –
+     * the file holds one of them – so both are made again.
+     */
+    internal fun shared(entries: Map<String, File>): Set<String> =
+        entries.entries.groupBy { it.value.absolutePath }.values.filter { it.size > 1 }.flatten().mapTo(HashSet()) { it.key }
 
     /** The signature of proxy files from older versions (1080p, 12 Mbit/s H.264, 8-bit). */
     private const val LEGACY_SIG = "1080-1-8"
@@ -127,6 +172,8 @@ object Proxies {
                 val sg = e?.optString("s")?.ifBlank { null } ?: LEGACY_SIG
                 if (f.exists() && f.length() > 0) ready[k] = Entry(f, sg)
             }
+            // a file two sources shared (old names): dropped, both made again
+            for (k in shared(ready.mapValues { it.value.file })) ready.remove(k)?.file?.delete()
         }
     }
 
@@ -145,15 +192,13 @@ object Proxies {
         this.quality = quality.coerceIn(0, 3)
         bitDepth = if (bits == 8 || bits == 10) bits else 0
         prefs(context).edit().putInt("proxyShort", shortSide).putInt("proxyQuality", this.quality).putInt("proxyBits", bitDepth).apply()
-        checked.clear()
         failed.clear()
-        ensure(context, lastMedia)
+        restartPending(context)
     }
 
     /** The decoding changed ([SdrYuvCheck]): proxies with/without headroom are redone in the background. */
     fun decodingChanged(context: Context) {
-        checked.clear()
-        ensure(context, lastMedia)
+        restartPending(context)
     }
 
     fun hasProxy(uri: Uri): Boolean = ready.containsKey(key(uri))
@@ -198,6 +243,7 @@ object Proxies {
         // marked right away: every edit calls ensure – otherwise the same files were probed over and over
         todo.forEach { (u, _) -> checked += key(u) }
         val short = shortSide; val q = quality
+        val gen = formatGen
         Thread({
             val picked = todo.mapNotNull { (u, m) ->
                 val hdr = Perf.isHdr(context, u) == true
@@ -207,9 +253,11 @@ object Proxies {
                 val depth = depthFor(context, u, hdr)
                 val target = minOf(short, minOf(m.width, m.height).takeIf { it > 0 } ?: short)
                 val sg = sig(short, q, depth)
-                if (ready[key(u)]?.sig == sg) null else Job(u, hdr, depth, target, sg)
+                if (ready[key(u)]?.sig == sg) null else Job(u, hdr, depth, target, sg, q)
             }
             main.post {
+                // (probed for a format that has changed since: the new format's probe queues them)
+                if (gen != formatGen) return@post
                 for (j in picked) {
                     val k = key(j.uri)
                     if (ready[k]?.sig == j.sig || progress.containsKey(k) || k in failed) continue
@@ -231,13 +279,14 @@ object Proxies {
         val k = key(u)
         Thread({
             val depth = depthFor(context, u, false)
-            val sg = sig(shortSide, quality, depth)
             main.post {
+                // (signed on the main thread: the format then, not the one when the thread began)
+                val sg = sig(shortSide, quality, depth)
                 checked += k
                 failed.remove(k)
                 if (ready[k]?.sig == sg || progress.containsKey(k)) return@post
                 progress[k] = -1
-                queue.addLast(Job(u, false, depth, shortSide, sg))
+                queue.addLast(Job(u, false, depth, shortSide, sg, quality))
                 next()
             }
         }, "proxy-request").apply { isDaemon = true }.start()
@@ -291,7 +340,7 @@ object Proxies {
         val ten = if (job.depth == 10) VideoPipeline.tenBitProfile(MimeTypes.VIDEO_H265) else null
         val mime = if (ten != null) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264
         val vs = VideoEncoderSettings.Builder()
-            .setBitrate(bitrate(job.short, quality, ten != null))
+            .setBitrate(bitrate(job.short, job.quality, ten != null))
             // dense keyframes: every seek (scrub) decodes at most half a second
             .setiFrameIntervalSeconds(0.5f)
         if (ten != null) vs.setEncodingProfileLevel(ten.first, ten.second)
@@ -308,7 +357,7 @@ object Proxies {
             .setHdrMode(VideoPipeline.toneMapMode(job.hdr, k in glTried))
             .build()
         progress[k] = 0
-        se.gendut.klipp.CrashReport.note("proxy starting: ${u.lastPathSegment} hdr=${job.hdr} ${job.short}p ${job.depth}-bit ${mime.substringAfter('/')}")
+        se.gendut.klipp.CrashReport.note("proxy starting: ${u.lastPathSegment} hdr=${job.hdr} ${job.short}p ${job.depth}-bit ${mime.substringAfter('/')} quality ${job.quality} (${job.sig})")
         // Snapdragon: the encoding threads on the big cores (see Perf.Boost)
         val boost = Perf.Boost(c)
         val t = Transformer.Builder(c)
@@ -322,9 +371,11 @@ object Proxies {
                     boost.close()
                     running = null; runningJob = null; runningBoost = null
                     if (tmp.renameTo(out)) {
+                        se.gendut.klipp.CrashReport.note("proxy done: ${u.lastPathSegment} (${job.sig}) ${out.length() shr 20} MB")
                         val old = ready[k]
                         ready[k] = Entry(out, job.sig)
-                        if (old != null && old.file != out) old.file.delete()
+                        // (the old file only if no other source's entry points at it)
+                        if (old != null && old.file != out && ready.values.none { it.file == old.file }) old.file.delete()
                         save(c)
                         revision++
                     } else failed += k
@@ -347,7 +398,7 @@ object Proxies {
                     }
                     if (job.depth == 10) {
                         // 10-bit didn't work on the phone: 8-bit (H.264)
-                        val j8 = Job(u, job.hdr, 8, job.short, sig(job.sig.substringBefore('-').toInt(), quality, 8, job.sig.endsWith("h")))
+                        val j8 = Job(u, job.hdr, 8, job.short, sig(job.sig.substringBefore('-').toInt(), job.quality, 8, job.sig.endsWith("h")), job.quality)
                         queue.addFirst(j8)
                         progress[k] = -1
                         next()
@@ -389,6 +440,11 @@ object Proxies {
         ready.clear()
         dir(context).listFiles()?.forEach { it.delete() }
         revision++
+    }
+
+    /** Tests: [uri]'s finished proxy is [file] at [sig] (null: it has none). */
+    internal fun putReadyForTest(uri: Uri, file: File, sig: String?) {
+        if (sig == null) ready.remove(key(uri)) else ready[key(uri)] = Entry(file, sig)
     }
 
     /** Proxy status for a file, for diagnostics. */

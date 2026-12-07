@@ -8,6 +8,7 @@ import se.gendut.klipp.engine.ProjectController
 import se.gendut.klipp.engine.Reframe
 import se.gendut.klipp.engine.Window
 import se.gendut.klipp.engine.WindowTracker
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 /**
@@ -20,15 +21,25 @@ object AutoReframe {
     var progress by mutableStateOf<Float?>(null)
         private set
     var message by mutableStateOf<String?>(null)
+    /** The clip [message] is about: the last reframe's, or the last refused one's. */
+    var messageFor by mutableStateOf<Long?>(null)
+        private set
     private val scope = kotlinx.coroutines.MainScope()
-    private var job: kotlinx.coroutines.Job? = null
+    /** (internal: tests) */
+    internal var job: kotlinx.coroutines.Job? = null
 
     /** [notify]: the result also as a toast (started from the clip's menu, where the card isn't open). */
     fun start(ctx: Context, controller: ProjectController, clipId: Long, notify: ((String) -> Unit)? = null) {
         val (c, _, _) = controller.find(clipId) ?: return
-        val uri = controller.uriOf(c.item) ?: run { message = Str.t(R.string.masktrack_file_missing); return }
+        // (a freeze frame: one picture – nothing to follow; see AnalysisGuard.reframeBlocked)
+        AnalysisGuard.reframeBlocked(c.hold)?.let { why -> refuse(why, notify, clipId); return }
+        val uri = controller.uriOf(c.item) ?: run { fileMissing(clipId); return }
+        // (the project load and the clip as they are now: the keyframes land only there – see applyReframe)
+        val epoch = controller.projectEpoch
+        val file = controller.sourceFileOf(c.item)
         cancel()
         target = clipId
+        messageFor = clipId
         progress = 0f
         message = null
         notify?.invoke(Str.t(R.string.reframe_working))
@@ -50,13 +61,18 @@ object AutoReframe {
                         }
                     }, forwardOnly = true, face = true)
                 val q = controller.snapshot.sequence ?: return@launch
-                val plan = Reframe.plan(centers.toList(), aspect, q.width, q.height, { t -> c.start + (t - c.sourceIn) / speed })
+                val plan = Reframe.plan(centers.toList(), aspect, q.width, q.height, c::keyTimeAt)
                     ?: error(Str.t(R.string.reframe_no_face))
-                controller.applyReframe(clipId, plan)
+                // (another project was opened, or the clip was moved, retimed or relinked meanwhile: the keyframes would not fit it)
+                if (!controller.applyReframe(clipId, plan, epoch = epoch, expect = c, file = file)) {
+                    message = Str.t(R.string.analysis_not_kept)
+                    notify?.invoke(message!!)
+                    return@launch
+                }
                 message = Str.t(R.string.reframe_done, plan.keys.size)
                 notify?.invoke(message!!)
             } catch (e: kotlinx.coroutines.CancellationException) {
-                message = Str.t(R.string.masktrack_canceled)
+                message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.masktrack_canceled)
                 throw e
             } catch (e: Throwable) {
                 message = Str.t(R.string.reframe_failed, e.message ?: e.javaClass.simpleName)
@@ -69,4 +85,29 @@ object AutoReframe {
     }
 
     fun cancel() { job?.cancel(); job = null }
+
+    /**
+     * A start refused for [why] (a freeze frame). A reframe running on another clip is left to finish: it was stopped
+     * here, and its "Stopped" then took the reason's place. While it runs, the reason is only told ([notify]); its card
+     * keeps its progress, and its own message comes when it ends.
+     */
+    internal fun refuse(why: String, notify: ((String) -> Unit)?, clipId: Long) {
+        if (job?.isActive != true) { message = why; messageFor = clipId }
+        notify?.invoke(why)
+    }
+
+    /**
+     * A start on [clipId], whose file isn't there: refused as a freeze frame is ([refuse]) – while another clip's
+     * reframe runs, its card keeps its own result coming, and this clip's doesn't show that result as its own.
+     */
+    internal fun fileMissing(clipId: Long) = refuse(Str.t(R.string.masktrack_file_missing), null, clipId)
+
+    /** The reframe stopped by [leave] (its message says why). */
+    private var left: kotlinx.coroutines.Job? = null
+
+    /** The project is being left: a reframe running for it stops, and the last one's message goes. */
+    fun leave() {
+        message = null
+        if (job?.isActive == true) { left = job; cancel() }
+    }
 }

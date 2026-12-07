@@ -122,6 +122,51 @@ class FilmResolutionTest {
     }
 
     /**
+     * The film browser's cards are rendered small (192 px, and 640 px for the detail cards) – a quarter of this test's
+     * export and less. With the film's sizes in the card's own pixels the scanner's sharpening drew its halo four times
+     * as wide as the picture has it, and the grain came out several times as strong: a card must look like the export
+     * brought down to its size, as every other small render does.
+     */
+    @Test fun aFilmCardLooksLikeTheExportBroughtDown() {
+        val full = card(W, H); val qw = W / 4; val qh = H / 4
+        fun quarter(img: FloatArray) = half(half(img, W, H), W / 2, H / 2)
+        val cardIn = quarter(full)
+        val f = Film(grain = false, glare = false)
+        val ref = quarter(render(f, full, W, H, 0))
+        val (own, exports) = listOf(0, H).map { r -> render(f, cardIn, qw, qh, r).let { a -> mae(a, ref, qw, qh, 3).first to abs(undershoot(a, qw, qh) - undershoot(ref, qw, qh)) } }
+        println("card vs full↓4: MAE %.3f → %.3f   |undershoot − full↓| %.2f → %.2f".format(own.first, exports.first, own.second, exports.second))
+        assertTrue("a card in the export's sizes vs the export brought down: MAE ${exports.first}", exports.first <= 0.5)
+        assertTrue("and clearly closer than in its own pixels (${own.first} → ${exports.first})", exports.first < own.first * 0.6)
+        assertTrue("the sharpening halo: ${exports.second} code values off", exports.second <= 1.0)
+
+        val grey = FloatArray(W * H * 3) { 0.45f }; val greyCard = quarter(grey)
+        val g = Film(glare = false)
+        var rf = 0.0
+        for (seed in 1L..4L) rf += rms(quarter(render(g, grey, W, H, 0, seed)), qw, qh)
+        val ratio = listOf(0, H).map { r -> var rc = 0.0; for (seed in 1L..4L) rc += rms(render(g, greyCard, qw, qh, r, seed), qw, qh); rc / rf }
+        println("card grain RMS / full↓4: %.3f → %.3f   (full↓4 RMS %.3f code values)".format(ratio[0], ratio[1], rf / 4))
+        assertTrue("grain on a card vs the export brought down: RMS ratio ${ratio[1]}", ratio[1] in 0.85..1.15)
+    }
+
+    /** The grade's CPU path (the cards, the scopes, the stills) hands the clip's size on to the film. */
+    @Test fun theGradesCpuPathTakesTheClipsSize() {
+        val qw = W / 4; val qh = H / 4
+        val cardIn = half(half(card(W, H), W, H), W / 2, H / 2)
+        fun q(v: Float) = (v.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+        val bmp = android.graphics.Bitmap.createBitmap(qw, qh, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.setPixels(IntArray(qw * qh) { i -> (0xFF shl 24) or (q(cardIn[i * 3]) shl 16) or (q(cardIn[i * 3 + 1]) shl 8) or q(cardIn[i * 3 + 2]) }, 0, qw, 0, 0, qw, qh)
+        val f = Film(grain = false, glare = false)
+        val g = se.gendut.klipp.engine.ClipGrade(listOf(se.gendut.klipp.engine.GradeNode(1, film = f)))
+        // (the same 8-bit picture straight through the film, in the export's sizes and in the card's own)
+        val in8 = FloatArray(qw * qh * 3) { q(cardIn[it]) / 255f }
+        fun green(b: android.graphics.Bitmap) = IntArray(qw * qh).also { b.getPixels(it, 0, qw, 0, 0, qw, qh) }.map { (it shr 8) and 255 }
+        fun green(a: FloatArray) = List(qw * qh) { q(a[it * 3 + 1]) }
+        assertTrue("with the clip's size: the film in the export's sizes", green(g.applyTo(bmp, filmRef = H)) == green(render(f, in8, qw, qh, H, seed = 0)))
+        assertTrue("without: the picture's own", green(g.applyTo(bmp)) == green(render(f, in8, qw, qh, 0, seed = 0)))
+        assertTrue("and the two differ", green(g.applyTo(bmp, filmRef = H)) != green(g.applyTo(bmp)))
+    }
+
+    /**
      * The grain blur blurs the whole grainy density – the image too, not only the noise (spektrafilm). Averaged over
      * seeds the noise goes and the image's edge stays. The variance-matched grain blur (N1) is chosen for the noise; on
      * the image it blurs about half as much as the export brought down (grain's share of the edge −3.5/+7.1 against

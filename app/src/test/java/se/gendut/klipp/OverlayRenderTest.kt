@@ -81,4 +81,22 @@ class OverlayRenderTest {
         assertEquals("and ends above the frame", 1f + 2f * 1440 / 720, r1.anchorY + r1.dy, 1e-3f)
         assertEquals("old titles without a template are free text", se.gendut.klipp.engine.TitleTemplate.FREE, se.gendut.klipp.engine.TitleLook.parse("").template)
     }
+
+    @Test
+    fun aShortRollLeavesAsItsClipEnds() {
+        // six lines at 54 px in a 1080p frame: about half a frame of text in a picture a whole frame high
+        val t = TextSnap("Starring:\nThe Sea\nThe Mountains\nMusic:\nDemo Track\nEdited on a phone", 54.0, null, null, listOf(1f, 1f, 1f, 1f), "klipp:mall=rulltext;in=ingen")
+        val text = se.gendut.klipp.engine.TitleArt.rollTextHeight(t, 1920, 1080)
+        assertTrue("the text is shorter than the frame", text in 400..700)
+        assertEquals("the picture is still a whole frame", 1080, se.gendut.klipp.engine.TitleArt.rollHeight(t, 1920, 1080))
+        val item = se.gendut.klipp.engine.OverlayItem(10.0, 20.0, Overlay.Title(t))
+        // where the text's last pixel row is at a time (NDC, y up): the picture's top edge minus the text's height
+        fun bottom(at: Double) = se.gendut.klipp.engine.placementOf(item, at, 1920, 1080).bgY - 2f * text / 1080
+        assertEquals("the first line comes in as the clip starts", -1f, se.gendut.klipp.engine.placementOf(item, 10.0, 1920, 1080).bgY, 1e-3f)
+        assertTrue("the text is still in the frame late in the clip (it was gone after three quarters)", bottom(19.0) < 1f)
+        assertEquals("and its last row leaves as the clip ends", 1f, bottom(20.0), 0.01f)
+        // a roll longer than the frame scrolls as before: its picture is its text
+        val long = TextSnap((1..30).joinToString("\n") { "Line $it" }, 54.0, null, null, listOf(1f, 1f, 1f, 1f), "klipp:mall=rulltext;in=ingen")
+        assertEquals(se.gendut.klipp.engine.TitleArt.rollHeight(long, 1920, 1080), se.gendut.klipp.engine.TitleArt.rollTextHeight(long, 1920, 1080))
+    }
 }

@@ -7,6 +7,11 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
 
 ## Changes
 
+- `ExoPlayerAssetLoader.getProgress`: an item shorter than a millisecond reports progress 0. Media3 computed the
+  percentage over the duration in whole milliseconds and divided by zero – the export failed with "Unexpected runtime
+  error". A render's pre-roll can begin in a clip's last fraction of a frame where its file ends (a transition whose
+  outgoing clip runs to the end of its file: the rest of the transition is its last frame held), and that item, clipped
+  to the file, was 0.5 ms long.
 - `SequenceRenderersFactory.java`, `SequenceVideoRenderer`: each stream's effects and composition time offset are kept
   by the stream's renderer offset (`klippStreams`) and looked up for the stream whose frames come out of the codec. In
   Media3 they are single fields set when a stream is read and used when its frames come out – a renderer that reads more

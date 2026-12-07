@@ -3,8 +3,12 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <climits>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <string>
+#include <vector>
 #include <csetjmp>
 #include <csignal>
 #include <cstring>
@@ -223,7 +227,7 @@ private:
 };
 
 // How the phone was held, from the accelerometer (IMU_ chunks, type 2, Android device axes) over the take's first
-// second: RawLens writes no orientation, so a take filmed upright came in lying on its side. The angle is Android's
+// second: RawLens wrote no orientation, so a take filmed upright came in lying on its side. The angle is Android's
 // OrientationEventListener's (0 = upright portrait), and the picture's clockwise turn the camera's usual one:
 // sensor orientation plus it for the back camera, minus it for the front. Empty when the phone lay flat or the take
 // has no accelerometer.
@@ -262,6 +266,15 @@ std::optional<int> heldRotation(const Clip& c, const craw::json::Value& meta) {
     const int sensor = ((int(meta["sensorOrientation"].num(90)) % 360) + 360) % 360;
     const bool front = meta["lensFacing"].str("back") == "front";
     return front ? (sensor - device + 360) % 360 : (sensor + device) % 360;
+}
+
+// The picture's clockwise turn: how the phone was held (the accelerometer) when the take has it – the physical fact –
+// else an orientation the file states (the format's specification doesn't define that key: a stated 0 on an upright
+// take left it lying on its side), else none.
+int clipRotation(const Clip& c) {
+    const auto meta = craw::json::parseOrEmpty(c.reader().metaJson());
+    if (const auto held = heldRotation(c, meta)) return *held;
+    return ((c.info().orientationDeg % 360) + 360) % 360;
 }
 
 // The file is read through a memory map: if it gets shorter while it is open (cut short, replaced, still being
@@ -349,10 +362,7 @@ Java_se_gendut_klipp_engine_CrawImport_metadata(JNIEnv* env, jobject, jlong hand
     const auto& info = c.info();
     const auto& audio = c.audio();
     const double fps = info.fpsNum / info.fpsDen;
-    // an orientation the file states wins; otherwise how the phone was held
-    const auto meta = craw::json::parseOrEmpty(c.reader().metaJson());
-    const bool stated = meta["orientation"].isNumber() || meta["video"]["orientation"].isNumber();
-    const int rotation = stated ? info.orientationDeg : heldRotation(c, meta).value_or(info.orientationDeg);
+    const int rotation = clipRotation(c);
     const jlong fields[] = {w, h, jlong(c.frameCount()), rotation,
         std::isfinite(fps) && fps >= 1 && fps <= 1000 ? jlong(std::round(fps * 1000)) : 30000,
         audio.channels, audio.sampleRate, jlong(audio.frames), c.reader().frame(0).timestampNs};
@@ -529,4 +539,153 @@ Java_se_gendut_klipp_engine_CrawImport_pcm16(JNIEnv* env, jobject, jlong handle,
     } catch (const std::exception& e) {
         fail(env, e);
     }
+}
+
+// ---- The GPU develop's reader (engine/Craw.kt, McrawConvert): each frame's CFA samples and its metadata as JSON with
+// MotionCam's keys (blackLevel, asShotNeutral, lensShadingMap…), so .CRAW is developed as MotionCam RAW is – the same
+// settings, quick import and speed. RGB-cell takes are not CFA: CrawImport develops those. After utalpt's Klipp Lab.
+
+namespace {
+std::string num(double v) {
+    if (!std::isfinite(v)) return "0";
+    char b[40];
+    std::snprintf(b, sizeof b, "%.9g", v);
+    return b;
+}
+
+template <class T>
+std::string array(const T& v) {
+    std::string s = "[";
+    bool first = true;
+    for (double x : v) { if (!first) s += ","; s += num(x); first = false; }
+    return s + "]";
+}
+
+const char* cfaName(int cfa) {
+    switch (cfa) { case 1: return "grbg"; case 2: return "gbrg"; case 3: return "bggr"; default: return "rggb"; }
+}
+
+std::vector<double> neutralOf(const std::string& metaJson) {
+    const auto fm = craw::json::parseOrEmpty(metaJson);
+    const auto& n = fm["asShotNeutral"];
+    if (n.isArray() && n.size() == 3) {
+        std::vector<double> v{n[0].num(1), n[1].num(1), n[2].num(1)};
+        if (v[0] > 0 && v[1] > 0 && v[2] > 0) return v;
+    }
+    return {1, 1, 1};
+}
+}  // namespace
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_se_gendut_klipp_engine_Craw_nativeOpen(JNIEnv* env, jclass, jint fd) {
+    CRAW_READS(0)
+    try {
+        auto input = std::make_unique<Source>(fd);
+        if (!input->clip.frameCount()) throw std::runtime_error("CRAW has no video frames");
+        return reinterpret_cast<jlong>(input.release());
+    } catch (const std::exception& e) { fail(env, e); return 0; }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_se_gendut_klipp_engine_Craw_nativeClose(JNIEnv*, jclass, jlong handle) {
+    delete &source(handle);
+}
+
+// {"container":{…, "sensorOrientation": the turn}, "frames":[ns…], "firstFrame":{width,height,asShotNeutral,
+// "orientation":0}, "audioRate", "audioChannels", "rgb"} – the turn as Mcraw.rotationOf reads it (sensor − 0)
+extern "C" JNIEXPORT jstring JNICALL
+Java_se_gendut_klipp_engine_Craw_nativeInfo(JNIEnv* env, jclass, jlong handle) {
+    CRAW_READS(nullptr)
+    try {
+        const Clip& c = source(handle).clip;
+        const auto& info = c.info();
+        const auto [w, hh] = c.frameSize();
+        std::string s = "{\"container\":{";
+        s += "\"blackLevel\":" + array(info.black);
+        s += ",\"whiteLevel\":" + num(info.white);
+        s += std::string(",\"sensorArrangment\":\"") + cfaName(info.cfa) + "\"";
+        if (info.colorMatrix1.size() == 9) s += ",\"colorMatrix1\":" + array(info.colorMatrix1);
+        if (info.colorMatrix2.size() == 9) s += ",\"colorMatrix2\":" + array(info.colorMatrix2);
+        if (info.forwardMatrix1.size() == 9) s += ",\"forwardMatrix1\":" + array(info.forwardMatrix1);
+        if (info.forwardMatrix2.size() == 9) s += ",\"forwardMatrix2\":" + array(info.forwardMatrix2);
+        if (info.calibration1.size() == 9) s += ",\"calibrationMatrix1\":" + array(info.calibration1);
+        if (info.calibration2.size() == 9) s += ",\"calibrationMatrix2\":" + array(info.calibration2);
+        s += ",\"sensorOrientation\":" + std::to_string(clipRotation(c));
+        s += "},\"frames\":[";
+        // the times from the chunk table (Reader::frame would read and check every frame's payload)
+        bool firstTs = true;
+        for (const auto& ch : c.reader().chunks()) {
+            if (std::memcmp(ch.fourcc.data(), "FRAM", 4) != 0) continue;
+            if (!firstTs) s += ",";
+            s += std::to_string(ch.timestampNs);
+            firstTs = false;
+        }
+        s += "],\"firstFrame\":{\"width\":" + std::to_string(w) + ",\"height\":" + std::to_string(hh);
+        s += ",\"asShotNeutral\":" + array(neutralOf(c.reader().frame(0).metaJson)) + ",\"orientation\":0}";
+        const auto& a = c.audio();
+        s += ",\"audioRate\":" + std::to_string(a.format ? a.sampleRate : 0);
+        s += ",\"audioChannels\":" + std::to_string(a.format ? a.channels : 0);
+        s += std::string(",\"rgb\":") + (c.isRgb() ? "true" : "false") + "}";
+        return env->NewStringUTF(s.c_str());
+    } catch (const std::exception& e) { fail(env, e); return nullptr; }
+}
+
+// Frame [index]'s CFA samples (16-bit, width × height) into [out]; its metadata as JSON, or null when it failed.
+extern "C" JNIEXPORT jstring JNICALL
+Java_se_gendut_klipp_engine_Craw_nativeDecodeTo(JNIEnv* env, jclass, jlong handle, jint index, jobject out) {
+    CRAW_READS(nullptr)
+    try {
+        const Clip& c = source(handle).clip;
+        if (c.isRgb()) throw std::runtime_error("RGB-cell CRAW: not a CFA frame");
+        if (index < 0 || size_t(index) >= c.frameCount()) throw std::runtime_error("CRAW: no such frame");
+        const RawFrame raw = c.frameRaw(size_t(index), 2);
+        auto* dst = static_cast<uint8_t*>(env->GetDirectBufferAddress(out));
+        const size_t bytes = raw.pixels.size() * 2;
+        if (!dst || env->GetDirectBufferCapacity(out) < jlong(bytes)) throw std::runtime_error("CRAW frame buffer too small");
+        std::memcpy(dst, raw.pixels.data(), bytes);
+        std::string s = "{\"asShotNeutral\":" + array(raw.neutral);
+        s += ",\"dynamicBlackLevel\":" + array(raw.black);
+        s += ",\"dynamicWhiteLevel\":" + num(raw.white);
+        const size_t pts = size_t(raw.shadingColumns) * raw.shadingRows;
+        if (pts > 0 && raw.shadingGains.size() == pts * 4) {
+            s += ",\"lensShadingMapWidth\":" + std::to_string(raw.shadingColumns);
+            s += ",\"lensShadingMapHeight\":" + std::to_string(raw.shadingRows);
+            s += ",\"lensShadingMap\":[";
+            for (int ch = 0; ch < 4; ++ch) {
+                if (ch) s += ",";
+                s += "[";
+                for (size_t k = 0; k < pts; ++k) { if (k) s += ","; s += num(raw.shadingGains[k * 4 + ch]); }
+                s += "]";
+            }
+            s += "]";
+        }
+        return env->NewStringUTF((s + "}").c_str());
+    } catch (const std::exception&) { return nullptr; }
+}
+
+// All the sound, interleaved 16-bit (24-bit takes keep their top 16 bits); it starts with the first frame.
+extern "C" JNIEXPORT jshortArray JNICALL
+Java_se_gendut_klipp_engine_Craw_nativeAudio(JNIEnv* env, jclass, jlong handle) {
+    CRAW_READS(nullptr)
+    try {
+        const Clip& c = source(handle).clip;
+        const auto& audio = c.audio();
+        if (audio.format == 0 || audio.channels <= 0 || audio.frames == 0) return nullptr;
+        const uint64_t samples = audio.frames * uint64_t(audio.channels);
+        if (samples > uint64_t(INT32_MAX)) throw std::runtime_error("CRAW sound too long");
+        const size_t stride = audio.format == 1 ? 2 : 3;
+        const uint64_t bytes = samples * stride;
+        const uint64_t payload = c.wavSize() - bytes - (bytes & 1);
+        std::vector<int16_t> pcm(samples);
+        if (stride == 2) {
+            if (c.readWav(payload, reinterpret_cast<uint8_t*>(pcm.data()), samples * 2) != samples * 2) throw std::runtime_error("Short CRAW audio");
+        } else {
+            std::vector<uint8_t> raw(samples * 3);
+            if (c.readWav(payload, raw.data(), raw.size()) != raw.size()) throw std::runtime_error("Short CRAW audio");
+            for (size_t i = 0; i < samples; ++i) pcm[i] = int16_t(uint16_t(raw[3 * i + 1]) | uint16_t(raw[3 * i + 2]) << 8);
+        }
+        jshortArray arr = env->NewShortArray(jsize(samples));
+        if (arr) env->SetShortArrayRegion(arr, 0, jsize(samples), pcm.data());
+        return arr;
+    } catch (const std::exception& e) { fail(env, e); return nullptr; }
 }

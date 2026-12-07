@@ -76,6 +76,20 @@ class ExportJobsTest {
         assertNull(ExportJobs.status)
     }
 
+    /** F68: the sound mixed first is said as such, with its own progress, until the export's own progress comes. */
+    @Test fun theSoundMixedFirstIsSaidUntilTheExportsProgress() {
+        val gate = CompletableDeferred<Unit>()
+        val step = CompletableDeferred<Unit>()
+        val id = startAndRun("Mix", { _, p -> ExportJobs.mixing(40); step.await(); p(10); gate.await(); Result.success(file) })
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(40, ExportJobs.status?.mixing)
+        step.complete(Unit)
+        assertEquals(null, ExportJobs.status?.mixing)
+        assertEquals(10, ExportJobs.status?.percent)
+        gate.complete(Unit)
+        ExportJobs.ack(id)
+    }
+
     /** The prefs mark as the next start would read it – without clearing it for the job (read, then put back). */
     private fun peekMark(): ExportGuard.Notice? {
         val p = c.getSharedPreferences("export_guard", 0)
@@ -167,6 +181,19 @@ class ExportJobsTest {
         ExportJobs.watching = false
         startAndRun("Fel", { _, _ -> Result.failure(IllegalStateException("kodaren sa nej")) })
         assertEquals(ExportGuard.Notice("Fel", saved = false, failure = "kodaren sa nej"), ExportGuard.notice)
+    }
+
+    /** Work that throws instead of returning its failure: a failed export with the error, not a stopped one, no crash. */
+    @Test fun aThrownErrorIsAFailureNotACancel() {
+        var ended = false
+        val id = startAndRun("Kastar", { _, _ -> throw IllegalStateException("muxern sa nej") }) { ended = true }
+        val s = ExportJobs.status!!
+        assertEquals(id, s.id)
+        assertEquals(Phase.FAILED, s.phase)
+        assertEquals("muxern sa nej", s.message)
+        assertTrue(ended)
+        assertFalse(BackgroundWork.exporting)
+        assertNull("the mark gone", peekMark())
     }
 
     @Test fun theServiceOwnsTheJobAndItsTimeLimitStopsIt() {

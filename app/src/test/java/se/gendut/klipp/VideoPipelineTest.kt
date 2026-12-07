@@ -74,6 +74,61 @@ class VideoPipelineTest {
 
     private fun snap(): Snapshot = Snapshot.parse(JSONObject(javaClass.classLoader!!.getResource("snapshot.json")!!.readText()))
 
+    /** F07: the same grade object asked again after the decoding (or a LUT) changed gets a new key, not the memo's. */
+    @Test fun nodeCacheMemoFollowsTheSurroundings() {
+        val clip = snap().sequence!!.video[0].clips.first()
+        val uri = Uri.parse("file:///media/a.mp4")
+        val g = ClipGrade(listOf(GradeNode(1, gain = Wheel(0.2f, 0f, 0.1f), cache = true)))
+        val before = NodeCache.request(clip, uri, 60.0, g)!!.key
+        val was = androidx.media3.effect.KlippPrecision.sdrYuv
+        try {
+            androidx.media3.effect.KlippPrecision.sdrYuv = !was
+            assertNotEquals(before, NodeCache.request(clip, uri, 60.0, g)!!.key)
+        } finally {
+            androidx.media3.effect.KlippPrecision.sdrYuv = was
+        }
+        assertEquals(before, NodeCache.request(clip, uri, 60.0, g)!!.key)
+    }
+
+    /** F58: a LUT imported again with the same table but another DOMAIN gets a new node-cache key; the identical file keeps it. */
+    @Test fun nodeCacheKeyFollowsTheLutDomain() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        se.gendut.klipp.engine.LutStore.init(ctx)
+        val table = (0 until 8).joinToString("\n") { i -> "${i and 1} ${(i shr 1) and 1} ${(i shr 2) and 1}" }
+        fun import(domain: String): String {
+            val f = java.io.File(ctx.cacheDir, "LUT.cube").apply { writeText("LUT_3D_SIZE 2\n" + domain + table) }
+            return se.gendut.klipp.engine.LutStore.import(ctx, Uri.fromFile(f))
+        }
+        val clip = snap().sequence!!.video[0].clips.first()
+        val uri = Uri.parse("file:///media/a.mp4")
+        // the same node object throughout: the key must not depend on anything it remembers
+        val g = ClipGrade(listOf(GradeNode(1, lut = import(""), cache = true)))
+        val before = NodeCache.request(clip, uri, 60.0, g)!!.key
+        import("DOMAIN_MAX 2 2 2\n")
+        val after = NodeCache.request(clip, uri, 60.0, g)!!.key
+        assertNotEquals(before, after)
+        import("DOMAIN_MAX 2 2 2\n")
+        assertEquals(after, NodeCache.request(clip, uri, 60.0, g)!!.key)
+    }
+
+    /** F15: a render being prepared when the cache is cleared never starts. */
+    @Test fun aJobPreparedBeforeAClearNeverStarts() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val s = snap()
+        val clip = s.sequence!!.video[0].clips.first()
+        val g = ClipGrade(listOf(GradeNode(1, gain = Wheel(0.2f, 0f, 0.1f), cache = true)))
+        NodeCache.clear(ctx)
+        NodeCache.sync(ctx, s, mapOf(clip.id to g)) { Uri.parse("file:///media/a.mp4") }
+        // the probe runs on its own thread and posts the start: wait until it has
+        val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        val until = System.currentTimeMillis() + 5000
+        while (looper.isIdle && System.currentTimeMillis() < until) Thread.sleep(5)
+        // cleared before the posted start runs
+        NodeCache.clear(ctx)
+        looper.idle()
+        assertTrue("nothing rendering: ${NodeCache.progress}", NodeCache.progress.isEmpty())
+    }
+
     @Test fun nodeCacheKeyFollowsTheNodesUpToTheCachePoint() {
         val clip = snap().sequence!!.video[0].clips.first()
         val uri = Uri.parse("file:///media/a.mp4")

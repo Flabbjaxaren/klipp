@@ -59,8 +59,8 @@ import kotlinx.coroutines.withContext
  * The phone's videos with previews, for the import. The system's own pickers show no thumbnail for 10-bit
  * log video (they can't make one) and, in the files app, list leftover ".pending" files first; this one draws the
  * previews with Klipp's own thumbnail decoder (as the media panel does), newest first, by folder, with the file names. Picked
- * clips come back in the order they were picked. "Files app" opens the system picker for anything else. The MotionCam
- * RAW chip lists the .mcraw files of MotionCam's folder ([McrawPanel]), developed into log clips on import.
+ * clips come back in the order they were picked. "Files app" opens the system picker for anything else. The
+ * RAW tab lists the RAW video of folders of its own ([RawPanel]), developed into log clips on import.
  */
 object VideoLibrary {
     /** What the picker lists: the phone's videos, pictures or sound files (each with its own read permission). */
@@ -167,9 +167,6 @@ private fun PickSortButton(sort: PickSort, onChange: (PickSort) -> Unit) {
     }
 }
 
-/** The picker's "folder" key of the MotionCam RAW list (no real folder is named so). */
-private const val MCRAW_FOLDER = "\u0000mcraw"
-
 @Composable
 fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onClose: () -> Unit) {
     val ctx = LocalContext.current
@@ -213,47 +210,53 @@ fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onC
     var folder by remember { mutableStateOf<String?>(null) }
     // picked, in the order they were picked
     var picked by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    // the RAW tab (RAW video from folders of its own, no media access needed) and the clips it shows
+    var raw by remember { mutableStateOf(false) }
+    var rawShown by remember { mutableStateOf<List<Uri>>(emptyList()) }
 
     // (the empty pointer input keeps touches on the page's bare parts from reaching the editor under it)
     Column(Modifier.fillMaxSize().background(K.Bg).pointerInput(Unit) {}.safeArea().testTag("videoPicker")) {
         Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundIcon(Ic.Close, stringResource(R.string.videopicker_close)) { onClose() }
             Text(stringResource(R.string.videopicker_title), color = K.OnSurface, fontSize = 28.sp, lineHeight = 36.sp, fontFamily = Type.Heavy, maxLines = 1, modifier = Modifier.weight(1f))
-            if (folder != MCRAW_FOLDER) PickSortButton(sort) { sort = it; PickSort.save(ctx, it) }
+            PickSortButton(sort) { sort = it; PickSort.save(ctx, it) }
             // the files app as a folder icon (with the sort pill, the title and close a pill with a name made the row tight;
             // a long press says what it opens)
             RoundIcon(Ic.Folder, stringResource(R.string.videopicker_files_app), modifier = Modifier.testTag("videoPicker:files"), helpTag = "videoPicker:files") { onFilesApp() }
         }
-        // what to list: videos, pictures or sound (picked files of every kind stay picked across the tabs)
+        // what to list: videos, RAW video, pictures or sound (picked files of every kind stay picked across the tabs)
+        val tabKinds = listOf(VideoLibrary.Kind.VIDEO, null, VideoLibrary.Kind.IMAGES, VideoLibrary.Kind.AUDIO)
         ToolTabs(listOf(
             ToolTab(stringResource(R.string.videopicker_kind_video), Ic.Film, "videoPicker:kind:0"),
+            ToolTab(stringResource(R.string.videopicker_kind_raw), Ic.Grid, "videoPicker:raw"),
             ToolTab(stringResource(R.string.videopicker_kind_images), Ic.Still, "videoPicker:kind:1"),
             ToolTab(stringResource(R.string.videopicker_kind_audio), Ic.Note, "videoPicker:kind:2"),
-        ), kind.ordinal, { if (it != kind.ordinal) { haptics.tick(); kind = VideoLibrary.Kind.entries[it]; folder = null } }, Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp))
+        ), if (raw) 1 else tabKinds.indexOf(kind), { i ->
+            val k = tabKinds[i]
+            if ((k == null) != raw || (k != null && k != kind)) { haptics.tick(); raw = k == null; if (k != null) kind = k; folder = null }
+        }, Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp))
         // with "select some" (Android 14+) only the chosen videos are listed; asking again opens the system's
         // selection, where more can be chosen
-        if (access && partial) Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!raw && access && partial) Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(if (kind == VideoLibrary.Kind.IMAGES) R.string.videopicker_partial_images else R.string.videopicker_partial), color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.weight(1f))
             PillButton(stringResource(if (kind == VideoLibrary.Kind.IMAGES) R.string.videopicker_choose_images else R.string.videopicker_choose), { ask.launch(VideoLibrary.permissions(kind)) }, filled = false,
                 modifier = Modifier.padding(start = 8.dp).testTag("videoPicker:choose"))
         }
         val list = videos
-        // folders, the most used first (Camera usually); "All" = every video, newest first; MotionCam RAW = the .mcraw
-        // files of MotionCam's folder (no video access needed: the folder's own grant reads them)
+        // folders, the most used first (Camera usually); "All" = every video, newest first
         val folders = list.orEmpty().groupingBy { it.folder }.eachCount().entries.sortedByDescending { it.value }.map { it.key }.filter { it.isNotEmpty() }
-        if (list != null || !access) {
+        if (!raw && (list != null || !access)) {
             LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { ToggleChip(all, folder == null, { folder = null }) }
-                if (kind == VideoLibrary.Kind.VIDEO) item { ToggleChip(stringResource(R.string.mcraw_chip), folder == MCRAW_FOLDER, { folder = MCRAW_FOLDER }, Modifier.testTag("videoPicker:mcraw")) }
                 items(folders) { f -> ToggleChip(f, folder == f, { folder = f }) }
             }
             Spacer(Modifier.height(8.dp))
         }
         // the cards shown (in the chosen order), which Select all takes
         val shown = list?.let { l -> sort.apply(if (folder == null) l else l.filter { it.folder == folder }) }.orEmpty()
-        val selectable = if (folder == MCRAW_FOLDER || !access) emptyList() else shown.map { it.uri }
+        val selectable = if (raw) rawShown else if (!access) emptyList() else shown.map { it.uri }
         when {
-            folder == MCRAW_FOLDER -> McrawPanel(picked) { u -> haptics.tick(); picked = if (u in picked) picked - u else picked + u }
+            raw -> RawPanel(picked, sort, reload, { rawShown = it }) { u -> haptics.tick(); picked = if (u in picked) picked - u else picked + u }
             !access -> Column(Modifier.fillMaxWidth().weight(1f).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(stringResource(when (kind) {
                     VideoLibrary.Kind.VIDEO -> R.string.videopicker_access

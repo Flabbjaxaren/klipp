@@ -16,7 +16,7 @@ class VoiceOverRecorder(private val context: Context) {
     fun start(): File {
         stopQuietly()
         val dir = File(context.filesDir, "voiceover").apply { mkdirs() }
-        val f = File(dir, "voiceover_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date()) + ".m4a")
+        val f = claim(dir, java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date()))
         val r = if (android.os.Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
         try {
             r.setAudioSource(MediaRecorder.AudioSource.MIC)
@@ -29,7 +29,7 @@ class VoiceOverRecorder(private val context: Context) {
             r.prepare()
             r.start()
         } catch (e: Exception) {
-            // microphone busy, no permission …: leave nothing behind after the attempt
+            // microphone busy, no permission …: leave nothing behind after the attempt (the file is this take's own)
             r.release()
             f.delete()
             throw e
@@ -50,4 +50,21 @@ class VoiceOverRecorder(private val context: Context) {
     }
 
     fun stopQuietly() { runCatching { rec?.stop() }; rec?.release(); rec = null }
+
+    companion object {
+        /**
+         * A new file of its own for a take in [dir]: named by the local time [stamp], with _2, _3 … when that name is
+         * taken. A name was the time to the second alone, and the clock can show a time again – the hour that repeats
+         * when summer time ends, another time zone, a clock set back – so a new take was written over an older one
+         * that may lie in a project, or a failed start deleted it. The file is made here (atomically), so it is this
+         * take's: deleting it after a failed start removes nothing else.
+         */
+        internal fun claim(dir: File, stamp: String): File {
+            for (n in 1..10_000) {
+                val f = File(dir, "voiceover_$stamp" + (if (n == 1) "" else "_$n") + ".m4a")
+                if (f.createNewFile()) return f
+            }
+            throw java.io.IOException("no free name for a voice-over in $dir")
+        }
+    }
 }

@@ -121,6 +121,12 @@ class ColorPageLookTest {
         rule.waitForIdle()
         assertEquals(1, gs.scopeKind)
         rule.onNodeWithTag("scope").assertExists()
+        // Compare and Scope lie at the picture's top (its bottom is the captions' and the lower thirds'), and the scope
+        // beside them, not under
+        fun box(tag: String) = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        assertTrue("the pills above the full screen button", box("colorCompare").bottom <= box("colorFullscreen").top)
+        assertTrue("the pills at the right", box("scopes").right > box("colorFullscreen").left)
+        assertTrue("the scope beside the pills: ${box("scope").right} ≤ ${box("colorCompare").left}", box("scope").right <= box("colorCompare").left)
         rule.onNodeWithTag("editor:Justera").performClick()
         rule.waitForIdle()
         rule.mainClock.advanceTimeBy(1000)

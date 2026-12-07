@@ -64,7 +64,7 @@ fun UpperLayers(
     /** Titles and captions too (false: drawn by [ProgramTitles], outside the look drawn over the whole picture). */
     titles: Boolean = true,
 ) {
-    val plan = rememberPreviewPlan(controller, gradeOf, gradesKey) ?: return
+    val plan = rememberPreviewPlan(controller, state, gradeOf, gradesKey) ?: return
     // diagnostics (CutTrace): the main player's reported position at every display frame while playing
     if (TRACE.on && main != null) LaunchedEffect(main) {
         while (true) {
@@ -119,9 +119,16 @@ fun UpperLayers(
  * swapped in as in the main player (there the layers draw nothing – the file already has it all).
  */
 @Composable
-fun rememberPreviewPlan(controller: ProjectController, gradeOf: (Long) -> se.gendut.klipp.engine.ClipGrade?, gradesKey: Any?): LayerPlan? {
+fun rememberPreviewPlan(controller: ProjectController, state: EditorState, gradeOf: (Long) -> se.gendut.klipp.engine.ClipGrade?, gradesKey: Any?): LayerPlan? {
     val snap = controller.snapshot
-    return remember(controller.revision, snap, se.gendut.klipp.engine.Reversals.revision, se.gendut.klipp.engine.RenderCache.revision, se.gendut.klipp.engine.FrameSnap.revision, gradesKey) {
+    // a finished proxy gives the chunks rendered from it other keys: taken in once playback has stopped, when the main
+    // player takes it in too (RealMode refreshes on the proxies only while paused) – during playback the two would
+    // disagree on which chunks play from their files, and the layers would reload mid-play
+    var proxyRev by remember { mutableIntStateOf(se.gendut.klipp.engine.Proxies.revision) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { se.gendut.klipp.engine.Proxies.revision to state.playing }.collect { (r, playing) -> if (!playing) proxyRev = r }
+    }
+    return remember(controller.revision, snap, se.gendut.klipp.engine.Reversals.revision, se.gendut.klipp.engine.RenderCache.revision, se.gendut.klipp.engine.FrameSnap.revision, proxyRev, gradesKey) {
         runCatching {
             se.gendut.klipp.engine.CompositionBuilder.previewPlan(snap, controller::uriOf)?.let { p ->
                 val chunks = se.gendut.klipp.engine.RenderCache.chunks(p, gradeOf, controller::uriOf, snap.fps, se.gendut.klipp.engine.VideoPipeline.renderShortFor(p.width, p.height))
@@ -134,7 +141,7 @@ fun rememberPreviewPlan(controller: ProjectController, gradeOf: (Long) -> se.gen
 /** Titles and captions alone, over the picture (when the look is drawn over the picture: they are not in it, as in the export). */
 @Composable
 fun ProgramTitles(controller: ProjectController, state: EditorState, gradeOf: (Long) -> se.gendut.klipp.engine.ClipGrade?, gradesKey: Any?) {
-    val plan = rememberPreviewPlan(controller, gradeOf, gradesKey) ?: return
+    val plan = rememberPreviewPlan(controller, state, gradeOf, gradesKey) ?: return
     if (plan.overlays.isNotEmpty() || PictureOverlays.any(controller, plan)) Box(Modifier.fillMaxSize().testTag("programTitles")) { OverlayText(plan, state, controller) }
 }
 
@@ -739,7 +746,9 @@ private fun LayerVideo(
         runCatching { player.setVideoEffects(listOfNotNull(grid?.select, down) + fx + listOfNotNull(grid?.present)) }
         repaintLayer()
     }
-    LaunchedEffect(grade) {
+    // (and when a LUT's file changes – imported under a name in use: the layer's passes take its values again, and a
+    // paused layer is drawn again as the main player's frame is)
+    LaunchedEffect(grade, se.gendut.klipp.engine.LutStore.revision) {
         if (gc == null || grade == null) return@LaunchedEffect
         se.gendut.klipp.engine.LiveGrades.publish(mapOf(gc.id to grade))
         repaintLayer()

@@ -80,6 +80,8 @@ data class Clip(
     val hold: Boolean = false,
     /** Plays in reverse. */
     val reverse: Boolean = false,
+    /** A freeze frame's source time (s): the one frame it shows (null = not a freeze frame, or not known). */
+    val holdAt: Float? = null,
     /** Compound clip: clips with the same group are selected, moved and graded together. */
     val group: Long? = null,
     /** Color label (a frame in the timeline); null = none. */
@@ -108,6 +110,19 @@ fun formatTc(sec: Float): String {
     val m = (totalFrames / FPS / 60) % 60
     val h = totalFrames / FPS / 3600
     return "%02d:%02d:%02d:%02d".format(h, m, s, f)
+}
+
+/**
+ * Timecode at a clip's own frame rate [fps] (the source monitor: a 30 fps clip in a 25 fps project counts 30 frames a
+ * second there, so a frame step always moves the frame number). [nearest]: a length – the nearest whole frame instead
+ * of the frame begun (an out point one frame on, in seconds, falls a hair short of the frame).
+ */
+fun formatTcAt(sec: Double, fps: Double, nearest: Boolean = false): String {
+    val rate = if (fps > 1.0) fps else projectFps
+    val n = kotlin.math.round(rate).toInt().coerceAtLeast(1)
+    val s0 = sec.coerceAtLeast(0.0)
+    val totalFrames = if (nearest) Math.round(s0 * rate).toInt() else (s0 * rate + 1e-4).toInt()
+    return "%02d:%02d:%02d:%02d".format(totalFrames / n / 3600, (totalFrames / n / 60) % 60, (totalFrames / n) % 60, totalFrames % n)
 }
 
 /**
@@ -169,6 +184,7 @@ interface EditBackend {
     /** Delete the (empty) track at row [row]. One undo step. */
     fun deleteTrack(row: Int) {}
     /** Disable/enable the clips (each one toggled separately, linked audio follows), one undo. */
+    /** Switch these clips on/off – exactly these (their linked partners are already among them), each flipped, one undo. */
     fun toggleEnabled(ids: List<Long>) {}
     /** Color label on the clips (null = none), one undo. */
     fun setLabel(ids: List<Long>, label: ClipLabel?) {}
@@ -176,6 +192,8 @@ interface EditBackend {
     fun moveGroup(moves: List<Triple<Clip, Float, Int>>, insert: Boolean, captions: List<Long>, dt: Float) { moveMany(moves, insert) }
     /** Delete captions (one undo step). */
     fun deleteCaptions(ids: List<Long>) {}
+    /** Delete clips and captions together (a selection of both), one undo step – all of it or nothing. */
+    fun removeWithCaptions(ids: List<Long>, captions: List<Long>, ripple: Boolean) { deleteCaptions(captions); removeMany(ids, ripple) }
     /**
      * A magnetic edit (see Magnetic.kt) as one undo step: [plan] is made from the timeline as the engine has it and
      * carried out with the engine's edits.
@@ -228,6 +246,8 @@ data class ClipProps(
     val clipEnd: Float = 0f,
     /** Audio effects (the engine's rack). */
     val afx: List<se.gendut.klipp.engine.AfxSnap> = emptyList(),
+    /** The clip plays its media backwards: the keyframe lanes and graphs turn the keyframes' holds and eases round. */
+    val reverse: Boolean = false,
 ) {
     val isTitle get() = title != null
 }
@@ -237,11 +257,49 @@ data class ClipProps(
  * graph also its value(s) [v] and the ease handles' influence ([inInf], [outInf], 0..1).
  */
 /** An audio clip's level (dB) and its keyframes ("level"), for the volume line in the timeline. */
-data class ClipLevel(val db: Float, val kf: List<UiKf> = emptyList()) {
+/**
+ * The volume curve the automatic ducking drew on a clip: [base], the clip's level before it, and [keys], its level
+ * keyframes as the engine keeps them (media time, dB). A clip counts as ducked only while its curve is still exactly
+ * that – a curve drawn by hand is not ducking, and simple mode's switch that takes ducking away leaves it alone (it read
+ * every volume curve as ducking and flattened it).
+ */
+data class DuckMark(val base: Double, val keys: List<Pair<Long, Double>>) {
+    fun matches(cur: List<Pair<Long, Double>>): Boolean =
+        cur.size == keys.size && cur.sortedBy { it.first }.zip(keys.sortedBy { it.first }).all { (a, b) -> a.first == b.first && abs(a.second - b.second) < 1e-6 }
+
+    companion object {
+        /** A clip's level keyframes as (media time, dB). */
+        fun keysOf(kf: List<UiKf>?): List<Pair<Long, Double>> = kf.orEmpty().map { it.mt to (it.v.firstOrNull() ?: 0.0) }
+
+        fun toJson(marks: Map<Long, DuckMark>): org.json.JSONObject = org.json.JSONObject().apply {
+            for ((id, m) in marks) put(id.toString(), org.json.JSONObject().put("base", m.base)
+                .put("keys", org.json.JSONArray().apply { m.keys.forEach { (t, v) -> put(org.json.JSONArray().put(t).put(v)) } }))
+        }
+
+        fun fromJson(o: org.json.JSONObject?): Map<Long, DuckMark> {
+            o ?: return emptyMap()
+            val out = HashMap<Long, DuckMark>()
+            for (k in o.keys()) {
+                val id = k.toLongOrNull() ?: continue
+                val m = o.optJSONObject(k) ?: continue
+                val a = m.optJSONArray("keys") ?: continue
+                val keys = (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { p -> p.optLong(0) to p.optDouble(1) } }
+                out[id] = DuckMark(m.optDouble("base", 0.0), keys)
+            }
+            return out
+        }
+    }
+}
+
+data class ClipLevel(
+    val db: Float, val kf: List<UiKf> = emptyList(),
+    /** The clip plays its media backwards: its keyframes' holds and eases turn round on the timeline (see segmentValue). */
+    val reversed: Boolean = false,
+) {
     private val keys = kf.sortedBy { it.t }.map { se.gendut.klipp.engine.Kf(it.mt, it.t.toDouble(), it.v, it.interp, it.inInf, it.outInf) }
     val animated get() = keys.isNotEmpty()
     /** The level at timeline time [t], evaluated as the engine does. */
-    fun at(t: Float): Float = keys.valueAt(t.toDouble())?.toFloat() ?: db
+    fun at(t: Float): Float = keys.valueAt(t.toDouble(), reversed = reversed)?.toFloat() ?: db
 
     companion object {
         /** The level range the line edits (as the clip's volume slider). */
@@ -331,7 +389,11 @@ interface PropsBackend {
     /** A title at [at]; [onAdded] with its clip once it is on the timeline (not called when it can't be placed – the reason is shown). */
     /** A title at [at] for [seconds] (null: the default length from settings). */
     fun addTitle(text: String, at: Float, look: String = "", seconds: Double? = null, onAdded: (Long) -> Unit = {})
-    fun setTitle(id: Long, text: String? = null, size: Float? = null, color: Int? = null, look: String? = null)
+    /**
+     * A title's text, size, colour or look. [session] = the panel that typed the text (one typing session): a later save
+     * from the same session replaces the step its earlier one made, so typing is one undo step, as a caption's.
+     */
+    fun setTitle(id: Long, text: String? = null, size: Float? = null, color: Int? = null, look: String? = null, session: Any? = null)
     fun importCaptions()
     /**
      * A caption's text. [session] = the editor that typed it (one editing session): a later save from the same session
@@ -340,6 +402,8 @@ interface PropsBackend {
     fun setCaptionText(id: Long, text: String, session: Any? = null) {}
     /** The stopwatch: turn animation on (keyframe at the playhead) or off (all keyframes removed, the value at the playhead stays). */
     fun toggleAnimation(id: Long, key: String, at: Float) {}
+    /** Several of a clip's animations toggled at [at], as one undo step. */
+    fun toggleAnimations(id: Long, keys: List<String>, at: Float) { for (k in keys) toggleAnimation(id, k, at) }
     /** Add a keyframe at [at] with the current value, or remove the keyframe already there. */
     fun toggleKeyframe(id: Long, key: String, at: Float) {}
     /** A ready-made movement on clip [id] as Scale keyframes: [zoomIn] true = a slow push in over the whole clip, false = out. */
@@ -394,8 +458,14 @@ interface PropsBackend {
     fun removeAudioFx(id: Long, index: Int) {}
     fun toggleAudioFx(id: Long, index: Int) {}
     fun setAudioFxParam(id: Long, index: Int, param: String, value: Double) {}
-    /** Several parameters at once (one undo step) – e.g. an EQ handle that changes frequency and level. */
-    fun setAudioFxParams(id: Long, index: Int, values: Map<String, Double>) { values.forEach { (k, v) -> setAudioFxParam(id, index, k, v) } }
+    /**
+     * Several parameters at once (one undo step) – e.g. an EQ handle that changes frequency and level. [written]: called
+     * once the engine has them, with the edit serial of the snapshot the write made (F68: a save's identity), or −1 when
+     * the write made no newer snapshot (it failed, or changed nothing).
+     */
+    fun setAudioFxParams(id: Long, index: Int, values: Map<String, Double>, written: ((Long) -> Unit)? = null) { values.forEach { (k, v) -> setAudioFxParam(id, index, k, v) } }
+    /** A clip's volume set (as [setProps]); [written] as [setAudioFxParams]'s. */
+    fun setLevel(id: Long, levelDb: Float, written: ((Long) -> Unit)? = null) = setProps(id, levelDb = levelDb)
     fun setCaptionsVisible(visible: Boolean)
     val captionsVisible: Boolean
     val hasCaptionTrack: Boolean
@@ -407,7 +477,81 @@ interface PropsBackend {
  * The frame at a clip edge being trimmed: media item and source time (s). [pair] = the frame on the other side of the
  * edit point (the neighboring clip's), shown beside it – on the left when [pairLeft].
  */
-data class TrimView(val item: Long, val sec: Double, val pair: TrimView? = null, val pairLeft: Boolean = false)
+/**
+ * A frame for the trim monitor: media [item]'s frame at source time [sec] – or, [ending], the frame that ends there (a
+ * reversed clip reads its source just below a time); [pair] the clip on the other side of the edit point.
+ */
+data class TrimView(val item: Long, val sec: Double, val pair: TrimView? = null, val pairLeft: Boolean = false, val ending: Boolean = false)
+
+/**
+ * The frame clip [c] shows at timeline time [t] (s), as the engine reads its source (a clip's source time at a timeline
+ * time): forward from its source in, reversed back from its source out – the frame ending there –, at its speed; a
+ * freeze frame its one frame. Trims keep the material where it lies, so the same mapping tells what a trimmed edge will
+ * show. The trim monitor, the roll and the slip all ask it: their frames were worked out forward only, and the outgoing
+ * frame 40 ms before the edge – a frame at 25 fps and normal speed only.
+ */
+/**
+ * Where a cut at [at] lands in clip [c] – on the nearest whole frame, as the engine cuts – or null when it would leave
+ * less than a frame on a side (the playhead on the clip's edge, or not over it). A frame, not 40 ms: that was a frame
+ * at 25 fps only, refused a cut one frame from an edge even there, and at 50 or 60 fps one or two frames from it.
+ */
+fun cutPoint(c: Clip, at: Float): Float? {
+    val f = snapFrame(at)
+    return f.takeIf { it - c.start > FRAME / 2 && c.end - it > FRAME / 2 }
+}
+
+/**
+ * How far (timeline s) the clip's start may be pulled out to the left – the material its source has beyond that edge,
+ * as the engine's trim allows: a forward clip's start reads back into what is before its source in, a reversed clip's
+ * into what is after its source out; a freeze frame needs no material there.
+ */
+fun Clip.roomBefore(): Float {
+    if (hold) return Float.MAX_VALUE
+    val sp = abs(speed).coerceAtLeast(1e-6f)
+    return ((if (reverse) srcLen - (srcIn + length * sp) else srcIn) / sp).coerceAtLeast(0f)
+}
+
+/**
+ * How far (timeline s) the clip's end may be pulled out to the right (see [roomBefore]; a reversed clip's end reads into
+ * what is before its source in). A freeze frame needs no material there either – its held time plus its length at the
+ * clip's speed may pass the file's end, and the engine sets it no file limit; reversed, the engine still moves its source
+ * in back as the end goes out (and a roll takes no more than that), so it keeps that limit.
+ */
+fun Clip.roomAfter(): Float {
+    if (hold && !reverse) return Float.MAX_VALUE
+    val sp = abs(speed).coerceAtLeast(1e-6f)
+    return ((if (reverse) srcIn else srcLen - (srcIn + length * sp)) / sp).coerceAtLeast(0f)
+}
+
+/** The longest the ripple cascade lets its last clip wait (ms). */
+const val RIPPLE_CAP_MS = 320
+
+/**
+ * The ripple cascade's delay (ms) for the [i]th of [n] clips that move on a track: [step] ms apart – closer when there
+ * are many, so that the last waits at most [RIPPLE_CAP_MS]. Without the cap the hundredth clip waited four seconds (the
+ * two hundredth eight), shown – and hit by taps – at its old place meanwhile.
+ */
+fun rippleStagger(i: Int, n: Int, step: Int = 40): Int =
+    if (n <= 1) 0 else Math.round(i * minOf(step.toFloat(), RIPPLE_CAP_MS.toFloat() / (n - 1)))
+
+fun Clip.frameAt(t: Float): TrimView {
+    if (hold) return TrimView(item, (holdAt ?: srcIn).toDouble())
+    val sp = abs(speed).toDouble()
+    val rel = (t - start).toDouble() * sp
+    return if (!reverse) TrimView(item, srcIn + rel) else TrimView(item, srcIn + length.toDouble() * sp - rel, ending = true)
+}
+
+/**
+ * The time to ask a nearest-frame lookup for so that it returns the frame that holds [sec] in a file of [fps] – that
+ * frame's own time (its start: a file's frames, a preview copy's above all, may lie a little off their nominal times,
+ * and the start stays nearest its frame either way – the middle was as near the next one); [ending]: the frame that
+ * ends at [sec]. Unknown rate: [sec] (a hair before it when ending).
+ */
+fun sourceFrameTime(sec: Double, ending: Boolean, fps: Double?): Double {
+    val f = fps?.takeIf { it in 1.0..1000.0 } ?: return if (ending) (sec - 0.001).coerceAtLeast(0.0) else sec
+    val i = if (ending) kotlin.math.ceil(sec * f - 1e-3) - 1 else kotlin.math.floor(sec * f + 1e-3)
+    return i.coerceAtLeast(0.0) / f
+}
 
 class EditorState(initial: List<Clip> = initialClips()) {
     var clips by mutableStateOf(initial)
@@ -422,7 +566,15 @@ class EditorState(initial: List<Clip> = initialClips()) {
     /** Remove the marker at this time, and all of them (set when the engine is attached). */
     var onRemoveMarker: ((Float) -> Unit)? by mutableStateOf(null)
     var onClearMarkers: (() -> Unit)? by mutableStateOf(null)
-    var onSpeed: ((Long, Int) -> Unit)? by mutableStateOf(null)
+    var onSpeed: ((Long, Double) -> Unit)? by mutableStateOf(null)
+    /** The clip to a given length (seconds) by its speed – see [fitLength]. */
+    var onFitLength: ((Long, Double) -> Unit)? by mutableStateOf(null)
+    /** What has been copied (null = nothing): Paste and Paste attributes are offered while there is something. */
+    var clipboard by mutableStateOf<se.gendut.klipp.engine.ClipboardInfo?>(null)
+    /** Copy clips, paste at a time (insert = push what follows later), paste attributes onto clips (set when the engine is attached). */
+    var onCopyClips: ((Collection<Long>) -> Unit)? by mutableStateOf(null)
+    var onPasteClips: ((Float, Boolean) -> Unit)? by mutableStateOf(null)
+    var onPasteAttributes: ((Collection<Long>, se.gendut.klipp.engine.PasteWhat) -> Unit)? by mutableStateOf(null)
     /** Speed ramp on a clip (set when the engine is attached). */
     var onSpeedRamp: ((Long, se.gendut.klipp.engine.SpeedRamp) -> Unit)? by mutableStateOf(null)
     var onBeatMarkers: ((Long) -> Unit)? by mutableStateOf(null)
@@ -495,6 +647,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var trimView by mutableStateOf<TrimView?>(null)
     /** Each audio clip's level and its keyframes (the volume line on the clips). */
     var clipLevels by mutableStateOf<Map<Long, ClipLevel>>(emptyMap())
+    /** The volume curves the automatic ducking drew (clip → [DuckMark]), saved with the project. */
+    var duckMarks by mutableStateOf<Map<Long, DuckMark>>(emptyMap())
     /** The volume lines on the audio clips can be edited (taller audio tracks, the line takes touches). */
     var volLines by mutableStateOf(false)
     /**
@@ -515,10 +669,24 @@ class EditorState(initial: List<Clip> = initialClips()) {
     }
     /** While a volume line is dragged: how much (dB) the level at the playhead changes – heard right away. */
     var liveLevelDelta by mutableStateOf<Float?>(null)
+    /** The clip whose volume line [liveLevelDelta] belongs to. */
+    var liveLevelClip by mutableStateOf<Long?>(null)
     /** Track volume automation per audio track (A1, A2 …): (time, dB). Drawn as a line in the timeline. */
     var trackVolKf by mutableStateOf<List<List<Pair<Float, Float>>>>(emptyList())
     /** An audio effect slider is being dragged: (clip, effect index, parameter, value) to the playback chains. */
     var onFxLive: ((Long, Int, String, Double) -> Unit)? = null
+    /** An audio effect slider's drag called off: (clip, effect index, parameter, its saved value) – the drag must not stay. */
+    var onFxCancel: ((Long, Int, String, Double) -> Unit)? = null
+    /**
+     * Audio effect values are written: (clip, effect index, parameter → value) – the live controls' saving (F68); what it
+     * returns is the write's callback ([PropsBackend.setAudioFxParams]'s `written`).
+     */
+    var onFxSaving: ((Long, Int, Map<String, Double>) -> ((Long) -> Unit)?)? = null
+    /**
+     * A clip's volume is written: (clip, the change in dB from its saved level at the playhead – the slider's space, a
+     * keyframe's there): as [onFxSaving].
+     */
+    var onLevelSaving: ((Long, Float) -> ((Long) -> Unit)?)? = null
     var transitions by mutableStateOf(listOf<UiTransition>())
     /** Selected transition (tap it in the timeline). */
     var selectedTransition by mutableStateOf<Long?>(null)
@@ -556,6 +724,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
     /** Selected caption in the timeline, and whether its editor is open. */
     var selectedCaption by mutableStateOf<Long?>(null)
     var editingCaption by mutableStateOf(false)
+    /** A caption just added with the placeholder text: its editor takes the keyboard with the text selected (typing replaces it). */
+    var freshCaption by mutableStateOf<Long?>(null)
     /** The caption track the overview's style applies to, when there are several (see captionStyleTrack). */
     var captionTrack by mutableStateOf<Long?>(null)
     /** Add › Title being made: the text typed first, then its look (kept if the sheet closes; cleared when added). */
@@ -676,8 +846,9 @@ class EditorState(initial: List<Clip> = initialClips()) {
     /** The edit point can move as far as there is media: the left clip's source to the right, the right clip's to the left; at least one frame remains. */
     fun rollLimit(l: Clip, r: Clip, dt: Float): Float {
         val frame = FRAME
-        val maxRight = minOf((l.srcLen - l.srcIn - l.length * l.speed) / l.speed, r.length - frame)
-        val maxLeft = minOf(r.srcIn / r.speed, l.length - frame)
+        // (each clip's material beyond its edge, reversed ones reading theirs from the other end)
+        val maxRight = minOf(l.roomAfter(), r.length - frame)
+        val maxLeft = minOf(r.roomBefore(), l.length - frame)
         return dt.coerceIn(-maxLeft.coerceAtLeast(0f), maxRight.coerceAtLeast(0f))
     }
 
@@ -922,28 +1093,35 @@ class EditorState(initial: List<Clip> = initialClips()) {
     }
 
     /** Pending group deletions (clips, ripple) – several can be in progress at once (a new one doesn't overwrite the previous). */
-    private val batches = ArrayList<Pair<Set<Long>, Boolean>>()
+    /** Clips being animated away together ([ids]), and the [captions] that go in the same step once they are. */
+    private class Batch(val ids: Set<Long>, val ripple: Boolean, val captions: List<Long>)
+    private val batches = ArrayList<Batch>()
 
     /** Delete the group: selected captions and clips. */
+    /**
+     * Delete the selection – clips and captions – as one undo step: the captions go with the clips once their animation
+     * is done (they were deleted at once, as a step of their own, and the clips after it: one Undo brought back half).
+     */
     fun removeGroup(ripple: Boolean) {
         val caps = multiCaptions.filter { id -> captions.any { it.id == id } }
         multiCaptions = emptySet()
+        if (multi.isNotEmpty() && removeMarked(ripple, caps)) return
         if (caps.isNotEmpty()) {
             backend?.deleteCaptions(caps) ?: run { captions = captions.filter { it.id !in caps } }
         }
-        if (multi.isNotEmpty()) removeMarked(ripple)
     }
 
-    /** Delete all multi-selected clips (one undo). */
-    fun removeMarked(ripple: Boolean) {
+    /** Delete all multi-selected clips – and [withCaptions] – as one undo step. False when no clip could go (locked). */
+    fun removeMarked(ripple: Boolean, withCaptions: List<Long> = emptyList()): Boolean {
         val all = multi.filter { id -> clips.any { it.id == id } }.toSet()
         val ids = all.filter { id -> clips.first { it.id == id }.let { !locked(it.track) } }.toSet()
         if (ids.size < all.size) onNotice?.invoke(Str.t(R.string.model_locked_left))
-        if (ids.isEmpty()) return
+        if (ids.isEmpty()) return false
         multi = emptySet()
         selected = null
-        batches += ids to ripple
+        batches += Batch(ids, ripple, withCaptions)
         for (id in ids) if (id !in removing) removing += id
+        return true
     }
 
     /** The razor is dragged across tracks [tracks] at [at]: all clips crossing that time are split (one undo). */
@@ -1019,7 +1197,20 @@ class EditorState(initial: List<Clip> = initialClips()) {
     /** New project opened: the color steps belong to the previous one. */
     fun clearSideHistory() {
         side.clear(); sideRedo.clear()
+        stepSides.clear()
         syncCounts()
+    }
+
+    /**
+     * What belongs to one of the engine's steps but lives outside the engine – the project's Fill / Fit setting, set
+     * together with the clips' new scales: taken back and made again with that step, as one. (On its own the setting
+     * stayed when the scales were undone: the clips were fitted again, the project still said Fill, and the next clip
+     * put in was filled.)
+     */
+    private val stepSides = HashMap<Long, Pair<() -> Unit, () -> Unit>>()
+    fun linkToStep(step: Long, undo: () -> Unit, redo: () -> Unit) {
+        stepSides[step] = undo to redo
+        if (stepSides.size > 200) stepSides.keys.minOrNull()?.let { stepSides.remove(it) }
     }
 
     private var nextId = 1000L
@@ -1053,9 +1244,11 @@ class EditorState(initial: List<Clip> = initialClips()) {
             if (engineIds.isEmpty()) return false
             // right here (the snapshot arrives shortly): a quick second tap must see the step as undone.
             // Before the call – if the engine answers immediately, its list is what counts.
-            engineRedoIds = engineRedoIds + engineIds.last()
+            val step = engineIds.last()
+            engineRedoIds = engineRedoIds + step
             engineIds = engineIds.dropLast(1)
             syncCounts()
+            stepSides[step]?.first?.invoke()
             it.undo()
             return true
         }
@@ -1082,9 +1275,11 @@ class EditorState(initial: List<Clip> = initialClips()) {
         }
         backend?.let {
             if (engineRedoIds.isEmpty()) return false
-            engineIds = engineIds + engineRedoIds.last()
+            val step = engineRedoIds.last()
+            engineIds = engineIds + step
             engineRedoIds = engineRedoIds.dropLast(1)
             syncCounts()
+            stepSides[step]?.second?.invoke()
             it.redo()
             return true
         }
@@ -1114,11 +1309,11 @@ class EditorState(initial: List<Clip> = initialClips()) {
         }
         val result = others.filter { it.track != m.track }.toMutableList()
         var cursor = m.end
-        var stagger = 0
+        val pushed = ArrayList<Long>()
         for (c in same) {
             if (c.start >= m.start - 0.001f && c.start < cursor - 0.001f) {
                 val shifted = c.copy(start = cursor)
-                rippleDelay[c.id] = 40 * stagger++
+                pushed += c.id
                 result += shifted
                 cursor = shifted.end
             } else {
@@ -1126,6 +1321,7 @@ class EditorState(initial: List<Clip> = initialClips()) {
                 if (c.start >= m.start) cursor = maxOf(cursor, c.end)
             }
         }
+        pushed.forEachIndexed { i, id -> rippleDelay[id] = rippleStagger(i, pushed.size) }
         result += m
         return result
     }
@@ -1168,7 +1364,7 @@ class EditorState(initial: List<Clip> = initialClips()) {
         // cascade: changed clips per track in time order
         next.filter { o -> old[o.id]?.let { it.start != o.start || it.track != o.track } == true }
             .groupBy { it.track }
-            .forEach { (_, list) -> list.sortedBy { it.start }.forEachIndexed { i, c -> rippleDelay[c.id] = 40 * i } }
+            .forEach { (_, list) -> list.sortedBy { it.start }.forEachIndexed { i, c -> rippleDelay[c.id] = rippleStagger(i, list.size) } }
         // new clips: a split pops in sideways, everything else drops in from above
         for (c in next) if (c.id !in old) {
             val wasSplit = clips.any { it.track == c.track && it.start < c.start && it.end >= c.start - 0.001f && it.kind == c.kind && it.name == c.name }
@@ -1190,7 +1386,7 @@ class EditorState(initial: List<Clip> = initialClips()) {
         val c = clips.firstOrNull { it.id == id } ?: return
         if (locked(c.track)) { onNotice?.invoke(Str.t(R.string.model_track_locked)); return }
         if (c.kind != ClipKind.VIDEO) { onNotice?.invoke(Str.t(R.string.model_freeze_video_only)); return }
-        backend?.freezeFrame(id, at.coerceIn(c.start, (c.end - 0.04f).coerceAtLeast(c.start)), seconds)
+        backend?.freezeFrame(id, at.coerceIn(c.start, (c.end - FRAME).coerceAtLeast(c.start)), seconds)
     }
 
     /** Play the clip in reverse (or forward again); linked audio follows. */
@@ -1202,9 +1398,14 @@ class EditorState(initial: List<Clip> = initialClips()) {
         backend?.setReverse(listOf(id), !c.reverse)
     }
 
+    /** Split clip [id] at [at] (on its nearest whole frame); a cut that would leave no frame on a side says why. */
     fun split(id: Long, at: Float) {
         val c = clips.firstOrNull { it.id == id } ?: return
-        if (at <= c.start + 0.04f || at >= c.end - 0.04f) return
+        if (cutPoint(c, at) == null) {
+            val over = snapFrame(at) >= c.start - FRAME / 2 && snapFrame(at) <= c.end + FRAME / 2
+            onNotice?.invoke(Str.t(if (over) R.string.model_split_at_edge else R.string.model_split_not_over))
+            return
+        }
         if (locked(c.track)) { onNotice?.invoke(Str.t(R.string.model_track_locked)); return }
         backend?.let { it.split(id, at); return }
         val leftLen = at - c.start
@@ -1235,7 +1436,10 @@ class EditorState(initial: List<Clip> = initialClips()) {
     }
 
     fun toggleEnabled(ids: Collection<Long>) {
-        val cs = clips.filter { it.id in ids }
+        // the linked partners go along (linked selection on) – but none on a locked track: the engine expanded the targets
+        // to their partners itself and flipped those too, so a locked dialogue track went silent with no word
+        val targets = clips.filter { it.id in ids }
+        val cs = (targets + targets.flatMap { partnersOf(it) }).distinctBy { it.id }
         val ok = cs.filter { !locked(it.track) }
         if (ok.size < cs.size) onNotice?.invoke(Str.t(R.string.model_locked_left))
         if (ok.isEmpty()) return
@@ -1244,14 +1448,43 @@ class EditorState(initial: List<Clip> = initialClips()) {
         commit(clips.map { if (it.id in set) it.copy(enabled = !it.enabled) else it })
     }
 
-    /** Speed in percent. With engine: clip.speedDuration (ripple); otherwise local. */
-    fun setSpeed(id: Long, percent: Int) {
+    /** Copy [ids] (the clip, or the selected group) – see [se.gendut.klipp.engine.ClipCopy]. */
+    fun copyClips(ids: Collection<Long>) { if (ids.isNotEmpty()) onCopyClips?.invoke(ids.toList()) }
+
+    /** Paste what was copied at the playhead; [insert] pushes what follows later instead of going over it. */
+    fun pasteClips(insert: Boolean) { if (clipboard != null) { playing = false; onPasteClips?.invoke(playhead, insert) } }
+
+    /** Paste [what] of the copied clip's settings onto the clips [ids] (not onto clips of locked tracks). */
+    fun pasteAttributes(ids: Collection<Long>, what: se.gendut.klipp.engine.PasteWhat) {
+        val cs = ids.mapNotNull { id -> clips.firstOrNull { it.id == id } }
+        val ok = cs.filter { !locked(it.track) }
+        if (ok.size < cs.size) onNotice?.invoke(Str.t(R.string.model_locked_left))
+        if (ok.isNotEmpty() && what.any) onPasteAttributes?.invoke(ok.map { it.id }, what)
+    }
+
+    fun setSpeed(id: Long, percent: Int) = setSpeed(id, percent.toDouble())
+
+    /** Speed in percent (a step of the dock's, or any typed value). With engine: clip.speedDuration (ripple); otherwise local. */
+    fun setSpeed(id: Long, percent: Double) {
         onSpeed?.let { it(id, percent); return }
         val c = clips.firstOrNull { it.id == id } ?: return
-        val f = percent / 100f
+        val f = (percent / 100.0).toFloat()
         val newLen = c.length * c.speed / f
         val delta = newLen - c.length
         trimCommit(c.copy(length = newLen, speed = f), delta)
+    }
+
+    /**
+     * Fit to a length: the speed that makes the clip [seconds] long (whole frames) – what follows it moves with its
+     * end, as with any speed. Refused (a notice) when that speed is outside what the app sets ([SpeedFit]).
+     */
+    fun fitLength(id: Long, seconds: Double) {
+        onFitLength?.let { it(id, seconds); return }
+        val c = clips.firstOrNull { it.id == id } ?: return
+        val want = (Math.round(seconds * projectFps) / projectFps).coerceAtLeast(1.0 / projectFps)
+        val p = SpeedFit.percentFor(c.length.toDouble(), c.speed.toDouble(), want)
+        if (p == null || !SpeedFit.allowed(p)) { onNotice?.invoke(Str.t(R.string.speed_range, SpeedFit.MIN.toInt(), SpeedFit.MAX.toInt())); return }
+        setSpeed(id, p)
     }
 
     fun requestRemove(id: Long, ripple: Boolean) {
@@ -1264,15 +1497,17 @@ class EditorState(initial: List<Clip> = initialClips()) {
 
     /** Called when the removal animation is done. */
     fun finishRemove(id: Long) {
-        batches.firstOrNull { id in it.first }?.let { b ->
-            val (ids, ripple) = b
+        batches.firstOrNull { id in it.ids }?.let { b ->
+            val ids = b.ids
+            val ripple = b.ripple
             run {
                 removing.remove(id)
                 if (ids.any { it in removing }) return
                 batches.remove(b)
                 // magnetic: storyline clips close up (or become gap clips) and take their connected clips
-                if (magnetic) { magDelete(ids, ripple); return }
-                backend?.let { it.removeMany(ids.toList(), ripple); return }
+                if (magnetic) { magDelete(ids, ripple, b.captions); return }
+                backend?.let { if (b.captions.isEmpty()) it.removeMany(ids.toList(), ripple) else it.removeWithCaptions(ids.toList(), b.captions, ripple); return }
+                if (b.captions.isNotEmpty()) captions = captions.filter { it.id !in b.captions }
                 // local: from the back so the ripple shifts don't affect each other
                 var next = clips
                 for (c in clips.filter { it.id in ids }.sortedByDescending { it.start }) {
@@ -1289,12 +1524,10 @@ class EditorState(initial: List<Clip> = initialClips()) {
         val c = clips.firstOrNull { it.id == id } ?: return
         if (magnetic) { magDelete(withPartners(listOf(id)), ripple); return }
         backend?.let { it.remove(id, ripple); return }
-        var stagger = 0
+        val moving = clips.filter { ripple && it.id != id && it.track == c.track && it.start >= c.end - 0.001f }.sortedBy { it.start }
+        moving.forEachIndexed { i, m -> rippleDelay[m.id] = rippleStagger(i, moving.size, step = 45) }
         val next = clips.filter { it.id != id }.map {
-            if (ripple && it.track == c.track && it.start >= c.end - 0.001f) {
-                rippleDelay[it.id] = 45 * stagger++
-                it.copy(start = it.start - c.length)
-            } else it
+            if (ripple && it.track == c.track && it.start >= c.end - 0.001f) it.copy(start = it.start - c.length) else it
         }
         commit(next)
     }
@@ -1303,12 +1536,12 @@ class EditorState(initial: List<Clip> = initialClips()) {
         val old = clips.firstOrNull { it.id == updated.id } ?: return
         if (locked(old.track)) { onNotice?.invoke(Str.t(R.string.model_track_locked)); return }
         backend?.let { it.trim(old, updated, rippleDelta != 0f); return }
-        var stagger = 0
+        val moving = clips.filter { rippleDelta != 0f && it.id != updated.id && it.track == updated.track && it.start >= old.end - 0.001f }
+        moving.forEachIndexed { i, m -> rippleDelay[m.id] = rippleStagger(i, moving.size) }
         val next = clips.map {
             when {
                 it.id == updated.id -> updated
                 rippleDelta != 0f && it.track == updated.track && it.start >= old.end - 0.001f -> {
-                    rippleDelay[it.id] = 40 * stagger++
                     it.copy(start = (it.start + rippleDelta).coerceAtLeast(0f))
                 }
                 else -> it

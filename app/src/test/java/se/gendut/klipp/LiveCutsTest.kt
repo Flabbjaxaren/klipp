@@ -22,6 +22,11 @@ import se.gendut.klipp.engine.Snapshot
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class LiveCutsTest {
+    // (export compositions built here without the export's wait for each file's audio check: their files count as
+    // checked and in time – AudioStreams.await is AudioTimingPlaybackTest's)
+    @org.junit.Before fun checkedInTime() { se.gendut.klipp.engine.AudioStreams.timingForTest = { se.gendut.klipp.engine.AudioStreams.Timing.REGULAR } }
+    @org.junit.After fun noTimingHook() { se.gendut.klipp.engine.AudioStreams.timingForTest = null }
+
     private fun snap() = Snapshot.parse(JSONObject(javaClass.classLoader!!.getResource("snapshot.json")!!.readText()))
     private val uriOf: (Long) -> Uri? = { Uri.parse("file:///m/$it.mp4") }
 

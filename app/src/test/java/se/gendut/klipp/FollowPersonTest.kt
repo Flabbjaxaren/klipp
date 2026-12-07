@@ -15,6 +15,8 @@ import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
 import androidx.compose.ui.test.onRoot
 import org.junit.Assert.assertEquals
+import androidx.compose.ui.test.onAllNodesWithTag
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -104,5 +106,24 @@ class FollowPersonTest {
         val sha = MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
         assertEquals("0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb", sha)
         assertEquals(4602795L, f.length())
+    }
+
+    /**
+     * M8: the sheet open when the clip was made a freeze frame: "No person found … move the playhead" stood above the
+     * reason, though there is nothing to look for in a freeze frame.
+     */
+    @Test fun aFreezeFrameGetsItsReasonAlone() {
+        val why = Str.t(R.string.analysis_freeze_frame)
+        rule.setContent {
+            KlippTheme {
+                Box(Modifier.fillMaxSize().background(K.Bg)) {
+                    Column { PersonPicker(null, emptyList(), 0, false, looking = false, progress = null, message = why, onPick = {}, onFollow = {}, onCancel = {}, onLookAgain = {}, blocked = why) }
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("followPerson:hint").assertTextEquals(why)
+        for (tag in listOf("followPerson:msg", "followPerson:again", "followPerson:go"))
+            assertTrue("$tag shown", rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty())
     }
 }

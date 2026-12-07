@@ -1003,7 +1003,11 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     state.selectedCaption = if (state.selectedCaption == cap.id) null else cap.id
                                     state.selected = null; state.multi = emptySet(); state.multiCaptions = emptySet(); state.multiTransitions = emptySet(); state.selectedTransition = null; state.selectedCut = null
                                     if (state.selectedCaption != null && !state.centerPlayhead) state.playhead = cap.start
-                                } else state.selectedCaption = null
+                                }
+                                // an empty stretch of the lane: nothing selected any more, as on an empty stretch of a track –
+                                // it cleared a selected caption only, and a clip stayed selected under the tap (the lane is the
+                                // first empty space under the ruler: the place a tap to let go of a clip lands)
+                                else state.clearSelection()
                                 return@awaitEachGesture
                             }
                             val d = capDrag
@@ -1043,12 +1047,12 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                             var lastDb = db0
                             var lastT = key?.t ?: t0
                             var lastStep = Math.round(db0)
-                            while (true) {
+                            try { while (true) {
                                 val ev = awaitPointerEvent()
                                 val p = ev.changes.filter { it.pressed }
                                 if (p.isEmpty()) break
                                 if (p.size >= 2 || ev.changes.any { it.isConsumed }) {
-                                    volEdit = null; volTip = null; state.liveLevelDelta = null
+                                    volEdit = null; volTip = null; state.liveLevelDelta = null; state.liveLevelClip = null
                                     while (awaitPointerEvent().changes.any { it.pressed }) { }
                                     return@awaitEachGesture
                                 }
@@ -1076,6 +1080,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                 // heard while dragging: the change of the level where the playhead is (if it is in the clip)
                                 val ph = state.playhead
                                 state.liveLevelDelta = if (ph >= c.start && ph < c.end) shown.at(ph) - lv.at(ph) else null
+                                state.liveLevelClip = c.id
                                 // the level over the point being dragged (the line moves slower than the finger)
                                 val tipAt = va?.let { an ->
                                     val (bt, bb) = volBand(an)
@@ -1083,9 +1088,13 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     Offset(x, bb - ClipLevel.pos(db) * (bb - bt) + rulerPx - scrollY)
                                 } ?: ch.position
                                 volTip = tipAt to db
+                            } } catch (e: kotlinx.coroutines.CancellationException) {
+                                // (the timeline left mid-drag: nothing is saved, and the dragged level isn't heard any more)
+                                volEdit = null; volTip = null; state.liveLevelDelta = null; state.liveLevelClip = null
+                                throw e
                             }
                             volTip = null
-                            state.liveLevelDelta = null
+                            state.liveLevelDelta = null; state.liveLevelClip = null
                             val b = state.props
                             if (!moved) {
                                 if (key != null) {
@@ -1481,7 +1490,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     val want = -dt * orig.speed
                                     slipD = state.slipLimit(orig, want)
                                     if (DEBUG_GESTURES) println("slip move want=$want d=$slipD")
-                                    if (orig.kind == ClipKind.VIDEO) state.trimView = TrimView(orig.item, (orig.srcIn + slipD).toDouble())
+                                    if (orig.kind == ClipKind.VIDEO) state.trimView = orig.copy(srcIn = orig.srcIn + slipD).frameAt(orig.start)
                                 }
                                 rollPair != null && !lockedHit -> {
                                     val (l, r) = rollPair
@@ -1495,8 +1504,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     la?.let { x -> scope.launch { x.len.animateTo(l.length + d, spec) } }
                                     ra?.let { x -> scope.launch { x.start.animateTo(r.start + d, spec) }; scope.launch { x.len.animateTo(r.length - d, spec) } }
                                     loupe = ch.position
-                                    if (r.kind == ClipKind.VIDEO) state.trimView = TrimView(r.item, (r.srcIn + d * r.speed).toDouble(),
-                                        pair = l.takeIf { it.kind == ClipKind.VIDEO }?.let { TrimView(it.item, (it.srcIn + (it.length + d) * it.speed - FRAME).coerceAtLeast(it.srcIn).toDouble()) },
+                                    if (r.kind == ClipKind.VIDEO) state.trimView = r.frameAt(snapFrame(r.start + d)).copy(
+                                        pair = l.takeIf { it.kind == ClipKind.VIDEO }?.let { it.frameAt(snapFrame(it.end + d) - FRAME) },
                                         pairLeft = true)
                                 }
                                 razorDrag -> {
@@ -1566,14 +1575,15 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     }
                                 }
                                 hit is Hit.TrimL && dragId == orig?.id && orig != null && a != null -> {
-                                    var lo = max(0f, orig.start - orig.srcIn / orig.speed)
+                                    // (as far as the source has material beyond the edge – a reversed clip's from its other end)
+                                    var lo = max(0f, orig.start - orig.roomBefore())
                                     if (!rippleTrim && !positionTrim) {
                                         val prevEnd = state.clips.filter { it.track == orig.track && it.id != orig.id && it.end <= orig.start + 0.001f }.maxOfOrNull { it.end }
                                         if (prevEnd != null) lo = max(lo, prevEnd)
                                     }
-                                    var s = (orig.start + dt).coerceInSafe(lo, orig.end - minOf(MIN_TRIM, orig.length))
+                                    var s = (orig.start + dt).coerceInSafe(lo, orig.end - minOf(FRAME, orig.length))
                                     val snap = if (state.magnet) state.nearestSnap(listOf(s), candidates, thr) else null
-                                    if (snap != null) s = (s + snap.first).coerceInSafe(lo, orig.end - minOf(MIN_TRIM, orig.length))
+                                    if (snap != null) s = (s + snap.first).coerceInSafe(lo, orig.end - minOf(FRAME, orig.length))
                                     applySnap(snap)
                                     lastTarget = s
                                     lastLen = orig.end - s
@@ -1587,9 +1597,10 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                         else null,
                                     )
                                     // the incoming frame, beside the outgoing clip's last frame when a clip ends right here
-                                    if (orig.kind == ClipKind.VIDEO) state.trimView = TrimView(orig.item, (orig.srcIn + (s - orig.start) * orig.speed).coerceAtLeast(0f).toDouble(),
+                                    // (the edge lands on a whole frame: the frame there, as the edit will start with it)
+                                    if (orig.kind == ClipKind.VIDEO) state.trimView = orig.frameAt(snapFrame(s)).copy(
                                         pair = state.clips.firstOrNull { it.track == orig.track && it.id != orig.id && it.kind == ClipKind.VIDEO && abs(it.end - orig.start) < 0.02f }
-                                            ?.let { l -> TrimView(l.item, (l.srcIn + l.length * l.speed - FRAME).coerceAtLeast(l.srcIn).toDouble()) },
+                                            ?.let { l -> l.frameAt(l.end - FRAME) },
                                         pairLeft = true)
                                     val spec = if (snap != null) Springs.snap() else Springs.follow()
                                     a.leftEdge = true
@@ -1613,14 +1624,14 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     }
                                 }
                                 hit is Hit.TrimR && dragId == orig?.id && orig != null && a != null -> {
-                                    var hi = orig.start + (orig.srcLen - orig.srcIn) / orig.speed
+                                    var hi = orig.end + orig.roomAfter()
                                     if (!rippleTrim && !positionTrim) {
                                         val nextStart = state.clips.filter { it.track == orig.track && it.id != orig.id && it.start >= orig.end - 0.001f }.minOfOrNull { it.start }
                                         if (nextStart != null) hi = min(hi, nextStart)
                                     }
-                                    var e = (orig.end + dt).coerceInSafe(orig.start + minOf(MIN_TRIM, orig.length), hi)
+                                    var e = (orig.end + dt).coerceInSafe(orig.start + minOf(FRAME, orig.length), hi)
                                     val snap = if (state.magnet) state.nearestSnap(listOf(e), candidates, thr) else null
-                                    if (snap != null) e = (e + snap.first).coerceInSafe(orig.start + minOf(MIN_TRIM, orig.length), hi)
+                                    if (snap != null) e = (e + snap.first).coerceInSafe(orig.start + minOf(FRAME, orig.length), hi)
                                     applySnap(snap)
                                     lastLen = e - orig.start
                                     loupe = ch.position
@@ -1631,9 +1642,10 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                         else null,
                                     )
                                     // the outgoing frame, beside the next clip's first frame when one starts right here
-                                    if (orig.kind == ClipKind.VIDEO) state.trimView = TrimView(orig.item, (orig.srcIn + (e - orig.start) * orig.speed - 0.04f).coerceAtLeast(orig.srcIn).toDouble(),
+                                    // (the last frame before the edge, which lands on a whole frame)
+                                    if (orig.kind == ClipKind.VIDEO) state.trimView = orig.frameAt(snapFrame(e) - FRAME).copy(
                                         pair = state.clips.firstOrNull { it.track == orig.track && it.id != orig.id && it.kind == ClipKind.VIDEO && abs(it.start - orig.end) < 0.02f }
-                                            ?.let { r -> TrimView(r.item, r.srcIn.toDouble()) },
+                                            ?.let { r -> r.frameAt(r.start) },
                                         pairLeft = false)
                                     val spec = if (snap != null) Springs.snap() else Springs.follow()
                                     a.leftEdge = false
@@ -1775,7 +1787,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                             if (line != null && !(knife && !knifeBack.on)) {
                                 if (knife && line.second == line.third && orig != null) {
                                     // one track: the same as the razor's tap (linked sound follows the engine's rules)
-                                    if (line.first > orig.start + 0.04f && line.first < orig.end - 0.04f) { haptics.confirm(); state.split(orig.id, line.first) }
+                                    // (the same rule as every cut: at least a frame on each side; refused, it says why)
+                                    if (cutPoint(orig, line.first) != null) haptics.confirm()
+                                    state.split(orig.id, line.first)
                                 } else {
                                     val n = state.razorAcross(line.first, min(line.second, line.third)..max(line.second, line.third))
                                     if (n > 0) haptics.confirm()
@@ -3001,9 +3015,6 @@ private fun TrackMenu(
         )
     }
 }
-
-/** The shortest a trim makes a clip (a clip that is already shorter keeps its length as the limit). */
-private const val MIN_TRIM = 0.5f
 
 /**
  * [coerceIn] that never throws: when the range is empty (a clip or caption shorter than the minimum, next to its

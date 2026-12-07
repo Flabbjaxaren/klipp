@@ -30,6 +30,17 @@ object KfEase {
         "Bezier", "AutoBezier", "ContinuousBezier" -> EASY
         else -> LINEAR
     }
+
+    /**
+     * The menu entry [ease] as the timeline shows it on a [reversed] clip, and back (the swap is its own inverse). The
+     * engine's ease in and out are in media time, which a reversed clip plays backwards: a keyframe that eases in (in
+     * media time) leaves eased along the timeline, so the menu offers it as ease out and stores ease out as ease in.
+     */
+    fun timeline(ease: String, reversed: Boolean): String = if (!reversed) ease else when (ease) {
+        IN -> OUT
+        OUT -> IN
+        else -> ease
+    }
 }
 
 object KfKeys {
@@ -110,34 +121,107 @@ fun cubicBezierYForX(x1: Double, y1: Double, x2: Double, y2: Double, x: Double):
     return by(s)
 }
 
-/** The value (component [i]) at timeline time [t]; before the first / after the last keyframe: its value. */
-fun List<Kf>.valueAt(t: Double, i: Int = 0): Double? {
+/**
+ * The value (component [i]) at timeline time [t] over keyframes sorted by timeline time; before the first / after the
+ * last keyframe: its value. [reversed] = the clip plays its media backwards ([ClipSnap.reverse]).
+ */
+fun List<Kf>.valueAt(t: Double, i: Int = 0, reversed: Boolean = false): Double? {
     if (isEmpty()) return null
     if (t <= first().t) return first().v.getOrNull(i)
     if (t >= last().t) return last().v.getOrNull(i)
-    for (k in 0 until size - 1) {
-        val a = this[k]; val b = this[k + 1]
-        if (t >= a.t && t < b.t) {
-            val va = a.v.getOrNull(i) ?: return null
-            val vb = b.v.getOrNull(i) ?: return va
-            val p = if (b.t > a.t) (t - a.t) / (b.t - a.t) else 1.0
-            return va + (vb - va) * ease(a, b, p)
-        }
-    }
-    return last().v.getOrNull(i)
+    val k = segmentAt(t)
+    if (k < 0) return last().v.getOrNull(i)
+    val a = this[k]; val b = this[k + 1]
+    val va = a.v.getOrNull(i) ?: return null
+    val vb = b.v.getOrNull(i) ?: return va
+    val p = if (b.t > a.t) (t - a.t) / (b.t - a.t) else 1.0
+    return segmentValue(va, vb, p, reversed, a.interp, a.inInf, a.outInf, b.interp, b.inInf, b.outInf)
 }
 
-/** The clip's properties at timeline time [t] (keyframes evaluated). Without keyframes: unchanged. */
+/**
+ * Both components (x, y) of a two-value key such as position at timeline time [t], each exactly as [valueAt] gives
+ * it (null where [valueAt] gives null), with one segment search and one ease for both. Null without keys.
+ */
+fun List<Kf>.xyAt(t: Double, reversed: Boolean = false): Pair<Double?, Double?>? {
+    if (isEmpty()) return null
+    if (t <= first().t) return first().v.let { it.getOrNull(0) to it.getOrNull(1) }
+    if (t >= last().t) return last().v.let { it.getOrNull(0) to it.getOrNull(1) }
+    val k = segmentAt(t)
+    if (k < 0) return last().v.let { it.getOrNull(0) to it.getOrNull(1) }
+    val a = this[k]; val b = this[k + 1]
+    val p = if (b.t > a.t) (t - a.t) / (b.t - a.t) else 1.0
+    // the curve depends only on the two keys and p, so x and y share it; solved only if a component is interpolated
+    val e = if (a.v.isNotEmpty() && b.v.isNotEmpty()) segmentEase(p, reversed, a.interp, a.inInf, a.outInf, b.interp, b.inInf, b.outInf) else 0.0
+    fun component(i: Int): Double? {
+        val va = a.v.getOrNull(i) ?: return null
+        val vb = b.v.getOrNull(i) ?: return va
+        return segmentMix(va, vb, p, reversed, e)
+    }
+    return component(0) to component(1)
+}
+
+/**
+ * The index k of the segment from key k to key k + 1 that holds [t] (`this[k].t <= t < this[k + 1].t`), for a [t]
+ * strictly inside the keys' times; -1 if none does. Binary search over the keys, sorted by time as every source hands
+ * them over (a NaN time sorts last): the keys at or before [t] are then a prefix, and the segment is the prefix's last
+ * key – the same one the first-match scan found. Should the found segment not hold [t] (keys out of order), the scan
+ * decides, so a list in any order still gets an answer.
+ */
+internal fun List<Kf>.segmentAt(t: Double): Int {
+    var lo = 0; var hi = size - 2
+    while (lo < hi) {
+        val mid = (lo + hi + 1) ushr 1
+        if (this[mid].t <= t) lo = mid else hi = mid - 1
+    }
+    if (lo >= 0 && t >= this[lo].t && t < this[lo + 1].t) return lo
+    for (k in 0 until size - 1) if (t >= this[k].t && t < this[k + 1].t) return k
+    return -1
+}
+
+/**
+ * The value at [p] (0..1 along the timeline) of the segment from the timeline-left keyframe (value [va], interpolation
+ * [aInterp], influences [aIn]/[aOut]) to the timeline-right one ([vb], [bInterp], [bIn]/[bOut]), as the engine
+ * evaluates it. The engine keeps keyframes in media time and a segment starts at its media-earlier keyframe: that one's
+ * hold and outgoing ease, the other's incoming ease (keyframe.rs `value_at`). On a [reversed] clip the media runs
+ * backwards along the timeline, so the media-earlier keyframe is the RIGHT one: a hold there keeps the right value over
+ * the segment, and the curve runs from it at 1 − p (speed is constant within a clip). The bridge only mirrors the
+ * keyframes' times; their interpolations and influences stay on the same keyframes, so the roles turn here.
+ */
+fun segmentValue(
+    va: Double, vb: Double, p: Double, reversed: Boolean,
+    aInterp: String, aIn: Double, aOut: Double, bInterp: String, bIn: Double, bOut: Double,
+): Double {
+    if (reversed && p <= 0.0) return va
+    return segmentMix(va, vb, p, reversed, segmentEase(p, reversed, aInterp, aIn, aOut, bInterp, bIn, bOut))
+}
+
+/** The curve of [segmentValue] at [p] (0..1 along the timeline): it depends on the keys alone, not on their values. */
+private fun segmentEase(
+    p: Double, reversed: Boolean, aInterp: String, aIn: Double, aOut: Double, bInterp: String, bIn: Double, bOut: Double,
+): Double = if (!reversed) ease(aInterp, aOut, bInterp, bIn, p) else ease(bInterp, bOut, aInterp, aIn, 1 - p)
+
+/** [segmentValue] from its curve [e] ([segmentEase]). */
+private fun segmentMix(va: Double, vb: Double, p: Double, reversed: Boolean, e: Double): Double {
+    if (!reversed) return va + (vb - va) * e
+    // exactly on the left keyframe: its value (the engine's exact match), not the right one's hold
+    if (p <= 0.0) return va
+    return vb + (va - vb) * e
+}
+
+/**
+ * The clip's properties at timeline time [t] (keyframes evaluated, a reversed clip's backwards – also while it plays its
+ * reversed file, [ClipSnap.keysReversed]). Without keyframes: unchanged.
+ */
 fun ClipSnap.at(t: Double): ClipSnap {
     if (kf.isEmpty()) return this
-    val p = kf[KfKeys.POSITION]
+    val p = kf[KfKeys.POSITION]?.xyAt(t, keysReversed)
     return copy(
-        x = p?.valueAt(t, 0) ?: x,
-        y = p?.valueAt(t, 1) ?: y,
-        scale = kf[KfKeys.SCALE]?.valueAt(t) ?: scale,
-        rotation = kf[KfKeys.ROTATION]?.valueAt(t) ?: rotation,
-        opacity = kf[KfKeys.OPACITY]?.valueAt(t) ?: opacity,
-        levelDb = kf[KfKeys.LEVEL]?.valueAt(t) ?: levelDb,
+        x = p?.first ?: x,
+        y = p?.second ?: y,
+        scale = kf[KfKeys.SCALE]?.valueAt(t, reversed = keysReversed) ?: scale,
+        rotation = kf[KfKeys.ROTATION]?.valueAt(t, reversed = keysReversed) ?: rotation,
+        opacity = kf[KfKeys.OPACITY]?.valueAt(t, reversed = keysReversed) ?: opacity,
+        levelDb = kf[KfKeys.LEVEL]?.valueAt(t, reversed = keysReversed) ?: levelDb,
     )
 }
 

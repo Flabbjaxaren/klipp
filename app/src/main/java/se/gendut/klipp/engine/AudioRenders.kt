@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -16,7 +17,8 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Rendered sound effects: noise reduction and speech enhance are worked out ahead, over the clip's whole range, and the
@@ -28,7 +30,8 @@ import java.util.concurrent.CountDownLatch
  * them run there in the engine's DSP, in order); the effects after it play live on the file. A rendered effect on the
  * track (its inserts) is rendered the same way, into each of the track's clips: the file then holds the clip's effects
  * and the track's up to its last rendered one, and the clip plays only the track's effects after that – the track's
- * effects run per clip anyway (a chain per piece, see Playback), so the sound is the one the live chain would make. A clip's range is
+ * effects run per clip anyway (a chain per piece – a clip with its fades is one piece, see AudioPlanner and Playback), so the
+ * sound is the one the live chain would make (but for a dissolve's cut, where the live chains start over). A clip's range is
  * rendered with a margin (transitions' pre-roll, small trims) once its effects are in place – started when the
  * timeline changes ([ensure]), shown in the effect's card ([statusOf]). Until a file is ready the clip plays the effects
  * live; the export waits for the files ([await]). The files have their own ids ([ID_BASE] and down).
@@ -86,7 +89,9 @@ object AudioRenders {
 
     private fun dir(c: Context): File = dir ?: run {
         val v = runCatching { Engine.nativeAfxVersion() }.getOrDefault(0)
-        val name = "afx-v$v"
+        // the app's part of the version: the decoded range keeps the source's time ([Reversals.RangePlacer], since 2),
+        // and blocks whose times are a few ms off follow straight on (since 3), but not the first one (since 4)
+        val name = "afx-v$v-d4"
         // files from an earlier version come out differently: away with them
         c.filesDir.listFiles()?.filter { it.isDirectory && it.name.startsWith("afx-v") && it.name != name }?.forEach { it.deleteRecursively() }
         File(c.filesDir, name).apply { mkdirs() }.also { dir = it; load(it) }
@@ -222,23 +227,32 @@ object AudioRenders {
     /** A clip whose file is there (any key that no job has). */
     private const val READY = "ready"
 
-    /** The export: missing files are made now. One that can't be made plays its effects live (as before). */
+    /**
+     * The export: missing files are made now. One that can't be made plays its effects live (as before). Cancelling
+     * lets go at once: the job already running goes on in the background (its file is kept), the ones this call would
+     * have run after it are left.
+     */
     suspend fun await(context: Context, s: Snapshot, uriOf: (Long) -> Uri?) = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         if (s.sequence?.audio?.any { t -> t.clips.any { it.enabled && hasRendered(it, t) } } != true) return@withContext
-        val done = CountDownLatch(1)
+        val done = CompletableDeferred<Unit>()
+        val stop = AtomicBoolean()
         worker.execute {
             try {
-                dir(app)
-                for (j in jobsOf(app, s, uriOf).mapNotNull { it.second }.distinctBy { it.key }) {
-                    if (failed.containsKey(j.key)) continue
-                    queued[j.key] = Unit
-                    run(app, j, force = true)
+                if (!stop.get()) {
+                    dir(app)
+                    for (j in jobsOf(app, s, uriOf).mapNotNull { it.second }.distinctBy { it.key }) {
+                        if (stop.get()) break
+                        if (failed.containsKey(j.key)) continue
+                        queued[j.key] = Unit
+                        run(app, j, force = true)
+                    }
                 }
             } catch (_: Throwable) {
-            } finally { done.countDown() }
+            } finally { done.complete(Unit) }
         }
-        done.await()
+        // waited for without holding a thread, so the export's cancel ends the wait (a blocking wait outlived it)
+        try { done.await() } catch (e: CancellationException) { stop.set(true); throw e }
     }
 
     /** One job (on the worker). */
@@ -363,4 +377,7 @@ object AudioRenders {
     }
 
     internal fun clearForTest() { synchronized(ready) { ready.clear() }; itemUris.clear(); clipSources.clear() }
+
+    /** For tests: [r] on the jobs' thread (to hold it busy). */
+    internal fun runOnWorkerForTest(r: Runnable) = worker.execute(r)
 }

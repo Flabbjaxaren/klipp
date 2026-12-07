@@ -469,6 +469,18 @@ class EditToolsTest {
         assertEquals(3f, st.rollLimit(l, r, 10f), 1e-4f)
     }
 
+    /** A freeze frame left of a cut: the cut rolls to the right as far as the right clip allows, not to its file's end. */
+    @Test fun rollingAFreezeFramesEndIsNotHeldByTheFile() {
+        val st = EditorState()
+        // a 2 s freeze 1 s before the end of a 10 s file, then a 5 s clip
+        val l = Clip(1, "c", ClipKind.VIDEO, 2, 0f, 2f, 9f, 10f, 0, hold = true, holdAt = 9f)
+        val r = Clip(2, "d", ClipKind.VIDEO, 2, 2f, 5f, 1f, 20f, 0)
+        assertEquals(3f, st.rollLimit(l, r, 3f), 1e-4f)
+        assertEquals(5f - FRAME, st.rollLimit(l, r, 10f), 1e-4f)
+        // reversed, as far as its source in reaches back (the engine's own limit for a reversed freeze frame)
+        assertEquals(0.5f, st.rollLimit(l.copy(reverse = true, srcIn = 0.5f), r, 3f), 1e-4f)
+    }
+
     @Test fun lockedTrackBlocksEditsAndHiddenTrackIsNotPlayed() {
         val notes = mutableListOf<String>()
         val st = EditorState().apply { onNotice = { notes += it } }
@@ -544,5 +556,21 @@ class EditToolsTest {
         assertEquals(13f, a.start, 1e-3f)
         assertEquals(2f + 2f, a.srcIn, 0.1f)
         assertEquals(c, st.clips.first { it.id == 4L })
+    }
+
+    /** The ripple cascade: 40 ms apart for a few clips, all of a long sequence's within a third of a second. */
+    @Test fun aLongRippleCascadeIsCapped() {
+        val clips = (0 until 200).map { Clip(1000L + it, "c$it", ClipKind.VIDEO, 2, it * 2f, 2f, 0f, 10f, 0) }
+        val st = EditorState(clips)
+        st.applyEngine(clips.map { it.copy(start = it.start + 1f) }, canUndo = true, canRedo = false)
+        val delays = clips.map { st.rippleDelay[it.id] ?: 0 }
+        assertTrue("last waits ${delays.max()} ms", delays.max() <= RIPPLE_CAP_MS)
+        assertEquals(delays.sorted(), delays)
+        // a short ripple keeps its 40 ms steps
+        val few = clips.take(3)
+        val st2 = EditorState(few)
+        st2.applyEngine(few.map { it.copy(start = it.start + 1f) }, canUndo = true, canRedo = false)
+        assertEquals(listOf(0, 40, 80), few.map { st2.rippleDelay[it.id] })
+        assertEquals(0, rippleStagger(0, 1))
     }
 }

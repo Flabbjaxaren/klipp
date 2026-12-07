@@ -8,6 +8,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import se.gendut.klipp.engine.MediaRefs
 import se.gendut.klipp.engine.SoundFx
 import java.io.File
 
@@ -39,5 +40,26 @@ class SoundPacksTest {
             assertEquals(pack, a.getString("file"), h.file); assertEquals(pack, a.getString("sha256"), h.sha256); assertEquals(pack, a.getLong("bytes"), h.bytes)
             assertTrue("$pack: ${h.asset} matches its pin", SoundFx.verified(File(dir, h.asset), h))
         }
+    }
+
+    /** Removing a pack keeps the sounds a project uses – projects link the pack's own files. */
+    @Test fun removingAPackKeepsTheSoundsProjectsUse() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val pack = SoundFx.PACKS.first()
+        val dir = File(SoundFx.dir(ctx), pack.id).apply { deleteRecursively(); mkdirs() }
+        val used = File(dir, "door.wav").apply { writeText("riff") }
+        val usedSide = File(dir, "door.json").apply { writeText("{}") }
+        val unused = File(dir, "bell.wav").apply { writeText("riff") }
+        File(dir, ".done").writeText("x")
+        assertTrue(SoundFx.installed(ctx, pack))
+        val kept = SoundFx.remove(ctx, pack, MediaRefs.Inventory.of(setOf(android.net.Uri.fromFile(used).toString(), "content://other/x.wav"))).kept
+        assertTrue("a sound a project uses stays", used.exists())
+        assertTrue("with its name", usedSide.exists())
+        assertEquals(1, kept)
+        assertFalse("an unused one goes", unused.exists())
+        assertFalse("the pack counts as removed", SoundFx.installed(ctx, pack))
+        // nothing used: all of it goes
+        assertEquals(0, SoundFx.remove(ctx, pack, MediaRefs.Inventory.of(emptySet())).kept)
+        assertFalse(dir.exists())
     }
 }

@@ -40,12 +40,14 @@ data class AudioPiece(
     val layoutItem: Long = item,
     /** The track's effects this piece plays after its own; null = the track's ([ClipSnap.trackAfx]). */
     val trackAfx: List<AfxSnap>? = null,
+    /** The clip's keyframes run backwards ([ClipSnap.keysReversed], also from its reversed file): [levelKf] evaluate backwards too. */
+    val reversed: Boolean = false,
 ) {
     val end get() = start + dur
     fun gain(t: Double): Float = ramps.fold(1f) { g, r -> g * r.gain(t) }
     /** Does the volume need to follow time (fade or keyframes)? */
     val varying get() = ramps.isNotEmpty() || levelKf.isNotEmpty()
-    fun levelAt(t: Double): Double = levelKf.valueAt(t) ?: levelDb
+    fun levelAt(t: Double): Double = levelKf.valueAt(t, reversed = reversed) ?: levelDb
 }
 
 /** An audio track becomes a base sequence plus (for crossfades) a sequence of overlapping pieces. */
@@ -54,8 +56,8 @@ data class AudioTrackPlan(val base: List<AudioPiece>, val over: List<AudioPiece>
 object AudioPlanner {
     private const val EPS = 1e-6
 
-    /** The clip's stream and channels on its piece (a crossfade's extra pieces too). */
-    private fun AudioPiece.sound(c: ClipSnap) = copy(stream = c.audioStream, channels = c.sourceChannels, layoutItem = c.layoutItem ?: c.item, trackAfx = c.trackAfx)
+    /** The clip's stream and channels on its piece (a crossfade's extra pieces too), and its direction for the level keys. */
+    private fun AudioPiece.sound(c: ClipSnap) = copy(stream = c.audioStream, channels = c.sourceChannels, layoutItem = c.layoutItem ?: c.item, trackAfx = c.trackAfx, reversed = c.keysReversed)
 
     fun plan(t: TrackSnap, mediaDur: (Long) -> Double?): AudioTrackPlan {
         val clips = t.clips.sortedBy { it.start }
@@ -78,7 +80,19 @@ object AudioPlanner {
             val outs = t.transitions.filter { it.from == c.id }.map { outRamp(it, c) }
             val ramps = ins + outs
             val lk = c.kf[KfKeys.LEVEL].orEmpty()
-            if (ramps.isEmpty()) { base += AudioPiece(c.start, c.duration, c.item, c.sourceIn, c.speed, c.levelDb, levelKf = lk, clip = c.id, afx = c.afx).sound(c); continue }
+            // a ramp of no length has nothing to play (and a fade-out of none would read as silence all the way)
+            val real = ramps.filter { it.t1 - it.t0 > EPS }
+            // one piece for the whole clip with all its ramps: every piece is an item of its own with its own effect
+            // chains (Playback's audioSequence), so a piece per fade edge started the clip's and the track's effects
+            // over inside the clip – an echo's repeats stopped dead where a fade-out began. The ramps give the same
+            // volume folded together as split, as long as each one sits on its clip's edge: a fade-in from the clip's
+            // start (or before it), a fade-out to its end (or after it) – 1 outside their own span, as the pieces had.
+            // The engine keeps fades on the edges; one that doesn't reach its edge (a project made elsewhere) is split
+            // as before, so the clip plays at full volume after a fade-out that ends inside it instead of silent.
+            if (real.all { if (it.fadeIn) it.t0 <= c.start + EPS else it.t1 >= c.end - EPS }) {
+                base += AudioPiece(c.start, c.duration, c.item, c.sourceIn, c.speed, c.levelDb, real, lk, c.id, c.afx).sound(c)
+                continue
+            }
             // split at the ramp edges so each piece only has the ramps that apply there
             val cuts = sortedSetOf(c.start, c.end)
             for (r in ramps) { cuts += r.t0.coerceIn(c.start, c.end); cuts += r.t1.coerceIn(c.start, c.end) }
@@ -112,10 +126,40 @@ object AudioPlanner {
 }
 
 /**
+ * A clip's volume while it is being dragged (its slider, or its volume line in the timeline): heard on that clip alone.
+ * It was the whole mix's volume – every track went down with it, and raising it couldn't be heard (a player's volume
+ * stops at 1) – while the change, once let go, was the clip's alone. Heard as an effect slider's change is: after the
+ * sound already read ahead.
+ *
+ * Only the interactive preview reads it – through [provider], handed to its composition (CompositionBuilder's
+ * `liveLevel`). An export or any other render is built without one and never reads this. The drag belongs to a
+ * project: clip ids are a project's own, so another project's clip with the same id is never changed by it.
+ */
+object LiveLevel {
+    private class Live(val project: String?, val clip: Long, val gain: Float)
+    @Volatile private var live: Live? = null
+
+    /** Clip [clip] of project [project] [db] louder (or quieter) than its own level for now; a null clip or dB: none. */
+    fun set(project: String?, clip: Long?, db: Float?) {
+        live = if (clip == null || db == null) null else Live(project, clip, Math.pow(10.0, db / 20.0).toFloat())
+    }
+
+    /** No clip is dragged (a gesture ended or was called off, the preview closed, another project opened). */
+    fun clear() { live = null }
+
+    /** The gain for clip [clip] of project [project]: 1 unless that very clip of that very project is dragged. */
+    fun gainFor(project: String?, clip: Long): Float = live?.takeIf { it.clip == clip && it.project == project }?.gain ?: 1f
+
+    /** What the preview's sounds read: the drag on [project]'s clips, [project] asked at every read (the open one). */
+    fun provider(project: () -> String?): (Long) -> Float = { clip -> gainFor(project(), clip) }
+}
+
+/**
  * Time-varying volume: the clip's level and fade ramps ([clip]) and/or the track's volume with
  * automation × master ([track]). Time is counted in output samples from the start of the piece; after a
  * seek the stream's position offset is used if it lies within the piece. With [meter] ≥ 0 the level
- * is measured after the volume (the mixer's meters).
+ * is measured after the volume (the mixer's meters). [live]: the interactive preview's dragged level per clip
+ * ([LiveLevel.provider]); null – an export, a render – reads none.
  */
 @OptIn(UnstableApi::class)
 class GainRampProcessor(
@@ -125,9 +169,14 @@ class GainRampProcessor(
     private val track: TrackSnap? = null,
     private val master: Float = 1f,
     private val meter: Int = -1,
+    private val live: ((Long) -> Float)? = null,
 ) : BaseAudioProcessor() {
     private var framesOut = 0L
     private var offsetUs = 0L
+
+    /** The clip the piece is of, and whether its level is applied here (tests). */
+    internal val clipId: Long get() = piece.clip
+    internal val appliesClipLevel: Boolean get() = clip
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) {
@@ -139,7 +188,7 @@ class GainRampProcessor(
     /** The volume at a time (seconds from the start of the piece). */
     fun gainAt(local: Double): Float {
         val t = piece.start + local
-        val c = if (clip) CompositionBuilder.dbToGain(piece.levelAt(t)) * piece.gain(t) else 1f
+        val c = if (clip) CompositionBuilder.dbToGain(piece.levelAt(t)) * piece.gain(t) * (live?.invoke(piece.clip) ?: 1f) else 1f
         val tr = if (track != null) CompositionBuilder.dbToGain(track.volumeAt(t)) * master else trackGain
         return c * tr
     }
@@ -209,6 +258,58 @@ class GainRampProcessor(
 }
 
 /**
+ * Ends a piece's sound at its length ([durUs], timeline time: after its speed): Media3 ends a clipped item at the first
+ * block that starts past its end, but keeps that block whole, and nothing after cuts it – the next piece then starts
+ * that much later (F93). A WAV (a stand-in, a reversed or rendered file, an imported recording) is read in blocks of
+ * 100 ms: it ran up to 100 ms past its clip, and every piece after it on the track was late by as much (measured on the
+ * phone: 60 ms after a clip ending 40 ms into a block); other codecs by up to a frame (AAC: 21 ms). After a seek the
+ * stream's position offset within the piece is counted in.
+ */
+@OptIn(UnstableApi::class)
+class LengthCap(private val durUs: Long) : BaseAudioProcessor() {
+    private var framesOut = 0L
+    private var offsetUs = 0L
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) {
+            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        }
+        return inputAudioFormat
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val fmt = inputAudioFormat
+        val frameBytes = fmt.channelCount * (if (fmt.encoding == C.ENCODING_PCM_FLOAT) 4 else 2)
+        val frames = inputBuffer.remaining() / frameBytes
+        // the frames the piece still has: up to its length from where this stream started in it
+        val total = Math.floorDiv((durUs - offsetUs) * fmt.sampleRate + 999_999L, 1_000_000L)
+        val keep = (total - framesOut).coerceIn(0L, frames.toLong()).toInt()
+        val out = replaceOutputBuffer(keep * frameBytes)
+        val lim = inputBuffer.limit()
+        // (nothing to keep: an empty output – Media3's one empty buffer may also be the input, so nothing is copied)
+        if (keep > 0) {
+            inputBuffer.limit(inputBuffer.position() + keep * frameBytes)
+            out.put(inputBuffer)
+            inputBuffer.limit(lim)
+        }
+        inputBuffer.position(lim)
+        framesOut += frames
+        out.flip()
+    }
+
+    override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
+        framesOut = 0
+        val off = streamMetadata.positionOffsetUs
+        offsetUs = if (off > 0 && off < durUs) off else 0L
+    }
+
+    override fun onReset() {
+        framesOut = 0
+        offsetUs = 0
+    }
+}
+
+/**
  * The level meters: peak per track (A1–A10) and the program's left/right, kept as short blocks stamped with their
  * timeline time and read at the time that is being HEARD right now ([MeterSink]'s output position). The audio is
  * processed well ahead of the loudspeaker (the sink's buffer), so a meter fed straight from the processing runs
@@ -247,12 +348,35 @@ object Meters {
     fun reportMaster(timeUs: Long, left: Float, right: Float) {
         put(LEFT, timeUs, left)
         put(RIGHT, timeUs, right)
+        trace?.let { t -> synchronized(t) { if (t.size < TRACE_MAX) t += timeUs to maxOf(left, right) } }
+        note(TRACE_BLOCK, timeUs)
     }
+
+    /**
+     * Test builds (meter_trace): while set, what reaches the sink in arrival order – [System.nanoTime], kind, value: a
+     * block's timeline time, the output position the sink reports, play, pause, flush. Tells blocks the sink was given
+     * ahead and then dropped (a flush) from what was heard (the position while it plays).
+     */
+    @Volatile var traceLog: ArrayList<LongArray>? = null
+    const val TRACE_BLOCK = 0
+    const val TRACE_POSITION = 1
+    const val TRACE_PLAY = 2
+    const val TRACE_PAUSE = 3
+    const val TRACE_FLUSH = 4
+
+    fun note(kind: Int, value: Long) {
+        traceLog?.let { t -> synchronized(t) { if (t.size < TRACE_MAX) t += longArrayOf(System.nanoTime(), kind.toLong(), value) } }
+    }
+
+    /** Test builds (the bridge's meter_trace): the program's blocks as they reach the sink – time and peak – while set. */
+    @Volatile var trace: ArrayList<Pair<Long, Float>>? = null
+    private const val TRACE_MAX = 200_000
 
     /** The sink's output position (called on the playback thread). */
     fun position(us: Long) {
         posUs = us
         posAt = System.nanoTime()
+        note(TRACE_POSITION, us)
     }
 
     fun playing(on: Boolean) {
@@ -386,15 +510,18 @@ class MeterSink(sink: androidx.media3.exoplayer.audio.AudioSink) : androidx.medi
         playAtNs = System.nanoTime(); firstRaw = Long.MIN_VALUE; startNoted = false
         super.play()
         Meters.playing(true)
+        Meters.note(Meters.TRACE_PLAY, 0)
     }
 
     override fun pause() {
+        Meters.note(Meters.TRACE_PAUSE, 0)
         Meters.playing(false)
         clock.reset()
         super.pause()
     }
 
     override fun flush() {
+        Meters.note(Meters.TRACE_FLUSH, 0)
         Meters.playing(false)
         Meters.clear()
         clock.reset()

@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -489,10 +490,12 @@ fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: I
     val scope = rememberCoroutineScope()
     val look = TitleLook.parse(p.titleLook)
     fun live(l: TitleLook) = state.setLive((state.live?.takeIf { it.id == p.id } ?: p).copy(titleLook = l.encode()))
-    fun commit(l: TitleLook) { backend.setTitle(p.id, look = l.encode()); scope.launch { state.endLive() } }
+    fun commit(l: TitleLook) { backend.setTitle(p.id, look = l.encode()); state.endLiveSoon() }
     var lines by remember(p.id) { mutableStateOf((p.title ?: "").split('\n')) }
     // text that has been typed but not yet sent to the engine
     val pending = remember(p.id) { mutableStateOf<String?>(null) }
+    // (the typing on this title in this panel: its saves make one undo step together)
+    val typing = remember(p.id) { Any() }
     // undo etc. from outside: follow the engine's text when nothing of our own is pending
     LaunchedEffect(p.id, p.title) {
         if (pending.value == null && lines.joinToString("\n") != (p.title ?: "")) lines = (p.title ?: "").split('\n')
@@ -501,15 +504,15 @@ fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: I
     LaunchedEffect(pending.value) {
         val text = pending.value ?: return@LaunchedEffect
         delay(600)
-        backend.setTitle(p.id, text = text)
+        backend.setTitle(p.id, text = text, session = typing)
         pending.value = null // restarts this effect – endLive gets its own coroutine
-        scope.launch { state.endLive() }
+        state.endLiveSoon()
     }
     // switching clips or closing the panel before then: send what is pending instead of losing it
     DisposableEffect(p.id) {
         val id = p.id
         onDispose {
-            pending.value?.let { text -> pending.value = null; backend.setTitle(id, text = text) }
+            pending.value?.let { text -> pending.value = null; backend.setTitle(id, text = text, session = typing) }
             // endLive has no time to run when the panel closes – drop the live picture here
             if (state.live?.id == id) state.live = null
         }
@@ -522,7 +525,7 @@ fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: I
                 val text = it.joinToString("\n")
                 pending.value = if (text == p.title) null else text
                 state.setLive((state.live?.takeIf { l -> l.id == p.id } ?: p).copy(title = text))
-                if (pending.value == null) scope.launch { state.endLive() }
+                if (pending.value == null) state.endLiveSoon()
             }
             }
         }
@@ -538,11 +541,11 @@ fun TitleSection(state: EditorState, p: ClipProps, backend: PropsBackend, tab: I
             PropSlider(
                 stringResource(R.string.titleui_size), p.textSize, 8f, titleSizeMax(p.seqH), sizeFor(look.template, p.seqH).roundToInt().toFloat(), { "%.0f px".format(it) }, "size", curve = 2f,
                 onLive = { v -> state.setLive((state.live?.takeIf { it.id == p.id } ?: p).copy(textSize = v)) },
-            ) { backend.setTitle(p.id, size = it); scope.launch { state.endLive() } }
+            ) { backend.setTitle(p.id, size = it); state.endLiveSoon() }
             SectionLabel(stringResource(R.string.titleui_text_color))
             ColorPicker(p.textColor and 0xFFFFFF, "titleColor",
                 onLive = { c -> state.setLive((state.live?.takeIf { it.id == p.id } ?: p).copy(textColor = c)) },
-            ) { c -> backend.setTitle(p.id, color = c); scope.launch { state.endLive() } }
+            ) { c -> backend.setTitle(p.id, color = c); state.endLiveSoon() }
             // (simple mode: the template, size, color and font – the rest of the look stays as the template or advanced mode made it)
             if (state.simple) { TitleFontRow(look.font) { commit(look.copy(font = it)) }; return@PanelCard }
             PropSlider(stringResource(R.string.titleui_text_opacity), look.opacity * 100f, 0f, 100f, 100f, { "%.0f %%".format(it) }, "titleOpacity", lane = false,
@@ -627,7 +630,7 @@ private fun TitleShadowSection(state: EditorState, p: ClipProps, look: TitleLook
     val scope = rememberCoroutineScope()
     val sh = look.shadowOrDefault
     fun live(n: TitleShadow) = state.setLive((state.live?.takeIf { it.id == p.id } ?: p).copy(titleLook = look.copy(shadow = n).encode()))
-    fun commit(n: TitleShadow) { backend.setTitle(p.id, look = look.copy(shadow = n).encode()); scope.launch { state.endLive() } }
+    fun commit(n: TitleShadow) { backend.setTitle(p.id, look = look.copy(shadow = n).encode()); state.endLiveSoon() }
     Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { SectionLabel(stringResource(R.string.titleui_shadow)) }
         SpringChip(stringResource(if (sh.on) R.string.titleui_on else R.string.titleui_off), sh.on,
@@ -697,10 +700,19 @@ private fun AutoCaptionsCard(controller: se.gendut.klipp.engine.ProjectControlle
             }
         }
         val p = ac.progress
+        // the progress and the result are the last things in the sheet, and can lie below its edge (a model's note or a
+        // third track row pushes the button to the bottom): they are scrolled into view – a run that had finished looked
+        // as if nothing had happened
+        val runShown = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+        val resultShown = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+        androidx.compose.runtime.LaunchedEffect(p != null, ac.message) {
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { if (p != null) runShown.bringIntoView() else if (ac.message != null) resultShown.bringIntoView() }
+        }
         if (p != null) {
             Text(ac.phase, color = K.OnSurface, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
             androidx.compose.material3.LinearProgressIndicator(progress = { p }, Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp), color = K.Primary)
-            PillButton(stringResource(R.string.titleui_cancel), { haptics.tick(); ac.cancel() }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:cancel"), icon = Ic.Close, filled = false)
+            PillButton(stringResource(R.string.titleui_cancel), { haptics.tick(); ac.cancel() }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:cancel").bringIntoViewRequester(runShown), icon = Ic.Close, filled = false)
         } else if (!ready) {
             PillButton(stringResource(R.string.titleui_download_model, model.bytes / 1_000_000), { haptics.confirm(); ac.download(ctx, model) },
                 Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:download"), icon = Ic.Download, filled = false)
@@ -723,7 +735,7 @@ private fun AutoCaptionsCard(controller: se.gendut.klipp.engine.ProjectControlle
                 containerColor = K.SurfaceHigh,
             )
         }
-        ac.message?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp).testTag("asr:msg")) }
+        ac.message?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp).testTag("asr:msg").bringIntoViewRequester(resultShown)) }
     }
 }
 

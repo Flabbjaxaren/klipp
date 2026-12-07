@@ -53,6 +53,8 @@ object McpBridge {
     @Volatile var gradesOf: (() -> Map<Long, se.gendut.klipp.engine.ClipGrade>)? = null
     /** The grades themselves (test runs set a clip's grade and stabilization through the tool "grade"). */
     @Volatile var gradeState: GradeState? = null
+    /** Test builds: the timeline look (Look panel), for the lut_import tool's look option. */
+    @Volatile var timelineLook: ColorGrade? = null
     @Volatile private var server: LocalServerSocket? = null
     private val conns = java.util.Collections.synchronizedSet(HashSet<LocalSocket>())
 
@@ -200,14 +202,17 @@ object McpBridge {
     private val MODE_NAMES = listOf("edit", "color", "audio")
 
     private val TOOLS: List<Tool> by lazy { listOf(
-        Tool("app_state", "Version, mode (edit/color/audio/text), playhead and playing, the selection, whether Properties is open.") {
+        Tool("app_state", "Version, mode (edit/color/audio/text), playhead and playing, the selection, whether Properties is open; " +
+            "while an edge is dragged, the trim monitor's frame (trim: item, sec, ending, pair).") {
             val s = st()
             val o = onMain {
+                fun tv(v: TrimView) = JSONObject().put("item", v.item).put("sec", v.sec).put("ending", v.ending)
                 JSONObject().put("version", BuildConfigShim.version)
                     .put("mode", MODE_NAMES.getOrNull(ui?.page?.value?.let { kotlin.math.round(it).toInt() } ?: 0))
                     .put("playhead", s.playhead.toDouble()).put("playing", s.playing)
                     .put("selected", s.selected).put("multi", JSONArray(s.multi.toList())).put("inspecting", s.inspecting)
                     .put("projectEnd", s.projectEnd.toDouble())
+                    .put("trim", s.trimView?.let { v -> tv(v).put("pair", v.pair?.let(::tv) ?: JSONObject.NULL) } ?: JSONObject.NULL)
             }
             texts(o.toString(2))
         },
@@ -300,8 +305,17 @@ object McpBridge {
             runBlocking(Dispatchers.Main) { page.snapTo(i.toFloat()) }
             texts("mode ${MODE_NAMES[i]}")
         },
-        Tool("select", "Select a clip by id (null clears the selection); inspect=true opens its Properties.",
-            JSONObject().put("clip", prop("number", "clip id")).put("inspect", prop("boolean", ""))) { a ->
+        Tool("select", "Select a clip by id (null clears the selection); inspect=true opens its Properties. clips and/or captions " +
+                "(id lists) select a group instead, as the selection box does.",
+            JSONObject().put("clip", prop("number", "clip id")).put("inspect", prop("boolean", ""))
+                .put("clips", JSONObject().put("type", "array").put("items", prop("number", "clip id")))
+                .put("captions", JSONObject().put("type", "array").put("items", prop("number", "caption id")))) { a ->
+            if (a.has("clips") || a.has("captions")) {
+                fun ids(k: String) = a.optJSONArray(k)?.let { arr -> (0 until arr.length()).map { arr.getLong(it) }.toSet() }.orEmpty()
+                val clips = ids("clips"); val caps = ids("captions")
+                onMain { st().lassoSelectAll(clips, caps, add = false) }
+                return@Tool texts("selected clips $clips, captions $caps")
+            }
             val id = if (a.isNull("clip")) null else a.optLong("clip")
             onMain { st().selected = id; if (id == null) st().multi = emptySet(); st().inspecting = id != null && a.optBoolean("inspect") }
             texts("selected $id")
@@ -309,7 +323,7 @@ object McpBridge {
         Tool("projects", "Projects: op=list (id, name, modified, current), op=open (id; the current one is saved first), " +
                 "op=new (name, width, height, fps: an empty project with one sequence, opened), op=export_package (id, path, " +
                 "media: as Projects → Export, to a file path), op=import_package (path; cancel_ms: cancel the import that long " +
-                "after it starts), op=files (the app's project files and unpacked media folders, to see what an import left). " +
+                "after it starts), op=files (the app's project files, versions and unpacked media folders with their ages in s, to see what an import left). " +
                 "For test runs that work in a project of their own and reopen the user's afterwards.",
             JSONObject().put("op", prop("string", "list | open | new | export_package | import_package | files")).put("id", prop("string", "project id (open, export_package)"))
                 .put("name", prop("string", "new")).put("width", prop("number", "new")).put("height", prop("number", "new")).put("fps", prop("number", "new"))
@@ -351,7 +365,12 @@ object McpBridge {
                     texts(JSONObject()
                         .put("projekt", JSONArray(java.io.File(fd, "projekt").list().orEmpty().sorted()))
                         .put("media", JSONArray(java.io.File(fd, "media").listFiles().orEmpty().sortedBy { it.name }.map { d ->
-                            JSONObject().put("dir", d.name).put("files", d.list()?.size ?: 0).put("bytes", d.walkTopDown().filter { it.isFile }.sumOf { it.length() }) }))
+                            JSONObject().put("dir", d.name).put("files", d.list()?.size ?: 0).put("bytes", d.walkTopDown().filter { it.isFile }.sumOf { it.length() })
+                                .put("age_s", (System.currentTimeMillis() - d.lastModified()) / 1000) }))
+                        // (how long ago each project file changed: the leftovers sweep takes only what is old enough)
+                        .put("age_s", JSONObject().also { o -> java.io.File(fd, "projekt").listFiles().orEmpty().filter { it.isFile }
+                            .forEach { o.put(it.name, (System.currentTimeMillis() - it.lastModified()) / 1000) } })
+                        .put("versions", JSONArray(java.io.File(fd, "projekt/versions").list().orEmpty().sorted()))
                         .put("free", fd.usableSpace).toString())
                 }
                 else -> error("op is list, open, new, export_package, import_package or files")
@@ -391,6 +410,12 @@ object McpBridge {
             }
         },
         Tool("logs", "The app's recent event trail (the same as in crash reports).") { texts(CrashReport.trail().joinToString("\n")) },
+        Tool("speech_raw", "Measuring a speech model's word-edge offsets: on = word transcripts hold each word's raw DTW times (10 ms) with " +
+                "its first/last token's length in the last digit, not word edges – transcribe test recordings, read them, and turn it off again.",
+            JSONObject().put("on", prop("boolean", "raw DTW times in word transcripts"))) { a ->
+            if (a.has("on")) se.gendut.klipp.engine.Whisper.rawDtw = a.optBoolean("on")
+            texts("raw DTW: ${se.gendut.klipp.engine.Whisper.rawDtw}")
+        },
         Tool("threads", "The app's threads and where each one is (stack traces), for a hang: name = part of the thread's name to show only those.",
             JSONObject().put("name", prop("string", "part of a thread name (optional)"))) { a ->
             val want = a.optString("name")
@@ -519,6 +544,34 @@ object McpBridge {
             texts(l.state)
         },
         // (each test tool behind its own TEST_HOOKS: listOfNotNull's arguments are separate – an if covers only the first)
+        if (!BuildConfig.TEST_HOOKS) null else Tool("continuous_audio", "Test build only (TEST_HOOKS): F68's continuous mix, on by default – op=on/off: the exports' sound " +
+            "mixed by the continuous core (one voice per clip, one effect chain per track) or the old path; op=preview_on/preview_off: the same for the preview; op=status.",
+            JSONObject().put("op", prop("string", "on | off | preview_on | preview_off | status | render")), listOf("op")) { a ->
+            val c = se.gendut.klipp.engine.mix.ContinuousAudio
+            when (a.getString("op")) {
+                "on" -> c.export = true
+                "off" -> c.export = false
+                // (the preview: its player is rebuilt with the continuous mix once its order is ready)
+                "preview_on" -> { c.preview = true; onMain { se.gendut.klipp.engine.mix.ContinuousPreview.revision++ } }
+                "preview_off" -> { c.preview = false; onMain { se.gendut.klipp.engine.mix.ContinuousPreview.revision++ } }
+                "status" -> Unit
+                // (step 7's measurement: the whole mix of the open project rendered as the export renders it – its time and size)
+                "render" -> {
+                    val ctl = ctl(); val ctx = activity ?: error("no activity")
+                    val snap = ctl.snapshot
+                    val t0 = System.nanoTime()
+                    val mix = kotlinx.coroutines.runBlocking {
+                        se.gendut.klipp.engine.mix.ContinuousExport.render(ctx, snap, ctl::uriOf, 1f, snap.sequence?.sampleRate?.takeIf { it > 0 } ?: 48000, note = {})
+                    }
+                    val ms = (System.nanoTime() - t0) / 1_000_000
+                    val bytes = mix?.file?.length() ?: 0L
+                    se.gendut.klipp.engine.mix.ContinuousExport.discard(mix)
+                    return@Tool texts(JSONObject().put("ms", ms).put("bytes", bytes).put("frames", mix?.frames ?: 0).toString())
+                }
+                else -> error("op is on, off, preview_on, preview_off, status or render")
+            }
+            texts(JSONObject().put("export", c.export).put("preview", c.preview).put("previewState", se.gendut.klipp.engine.mix.ContinuousPreview.lastState).toString())
+        },
         if (!BuildConfig.TEST_HOOKS) null else Tool("frame_probe", "Test build only (TEST_HOOKS): the player's output frame before the screen's scaling. op=arm keeps every frame " +
             "drawn from now on (the last one); op=save writes the last one to diag/probe_<tag>.raw and returns its size, time and format, " +
             "the video views' sizes (SurfaceView: its buffer) and each clip's played file (original or proxy).",
@@ -556,6 +609,282 @@ object McpBridge {
             }
         },
         // (each test tool behind its own TEST_HOOKS: listOfNotNull's arguments are separate – an if covers only the first)
+        if (!BuildConfig.TEST_HOOKS) null else Tool("font_import", "Test build only (TEST_HOOKS): imports the font file at path as the caption " +
+            "style's font import does, under name (its file name as the picker would give it, e.g. Acme.ttf); returns the name it got.",
+            JSONObject().put("path", prop("string", "absolute path")).put("name", prop("string", "display name")), listOf("path", "name")) { a ->
+            val ctx = activity ?: error("no activity")
+            val got = se.gendut.klipp.engine.Fonts.import(ctx, android.net.Uri.fromFile(java.io.File(a.getString("path"))), a.getString("name"))
+            texts(JSONObject().put("name", got).toString())
+        },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("save_fault", "Test build only (TEST_HOOKS): storage faults and app deaths at exact points, and the " +
+            "project operations to run against them. op=arm (at: PROJECT_FILE | SIDE_FILE | NEW_PROJECT_FILE | KILL_BETWEEN | PACKAGE_WRITE | PACKAGE_RESTORE | " +
+            "KILL_IN_PACKAGE | KILL_IN_UNPACK | KILL_IN_IMPORT – one hit each), op=clear, op=status; op=save (the open project now: SAVED, SKIPPED or FAILED); op=doc (name, tree: " +
+            "a document of that name in a folder the app was granted – created if missing – returns its content uri and size); op=export " +
+            "(id, uri, media: a package to that document, as Projects → Export); op=kept (the files kept in the app); op=save_kept (key, uri); " +
+            "op=backup (id: to the backup folder); op=race (id, ops: e.g. [\"duplicate\",\"delete\"] or [\"open\",\"delete\"] – started at once, " +
+            "as quick taps would); op=versions (id); op=files (id: its files on disk with sizes); op=messages (the app's messages since the last call).",
+            JSONObject().put("op", prop("string", "arm | clear | status | save | doc | export | kept | save_kept | backup | race | versions | files | messages"))
+                .put("at", prop("string", "arm")).put("id", prop("string", "project id")).put("name", prop("string", "doc")).put("tree", prop("string", "doc: tree uri"))
+                .put("uri", prop("string", "export, save_kept")).put("media", prop("boolean", "export")).put("key", prop("string", "save_kept"))
+                .put("ops", prop("array", "race")).put("stamp", prop("number", "race: restore's version")),
+            listOf("op")) { a ->
+            val f = se.gendut.klipp.engine.SaveFaults
+            val c = ctl()
+            val ctx = activity ?: error("no activity")
+            fun status() = JSONObject().put("armed", JSONArray(f.armed().map { it.name }))
+            when (a.getString("op")) {
+                "arm" -> { f.arm(se.gendut.klipp.engine.SaveFaults.At.valueOf(a.getString("at"))); texts(status().toString()) }
+                "clear" -> { f.clear(); texts(status().toString()) }
+                "status" -> texts(status().toString())
+                "save" -> texts(JSONObject().put("outcome", runBlocking { c.save() }.name).put("current", c.currentId).toString())
+                "doc" -> {
+                    val tree = android.net.Uri.parse(a.getString("tree"))
+                    val name = a.getString("name")
+                    val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree))
+                    val kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree))
+                    var doc: android.net.Uri? = null
+                    ctx.contentResolver.query(kids, arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cur ->
+                        while (cur.moveToNext()) if (cur.getString(1) == name) doc = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, cur.getString(0))
+                    }
+                    val d = doc ?: android.provider.DocumentsContract.createDocument(ctx.contentResolver, parent, "application/octet-stream", name) ?: error("could not create")
+                    val size = ctx.contentResolver.openAssetFileDescriptor(d, "r")?.use { it.length } ?: -1L
+                    texts(JSONObject().put("uri", d.toString()).put("size", size).toString())
+                }
+                "export" -> {
+                    val u = android.net.Uri.parse(a.getString("uri"))
+                    runBlocking { c.exportProject(a.getString("id"), a.optBoolean("media", false), u).join() }
+                    val size = ctx.contentResolver.openAssetFileDescriptor(u, "r")?.use { it.length } ?: -1L
+                    texts(JSONObject().put("size", size).put("kept", JSONArray(c.keptPackages().map { it.first })).toString())
+                }
+                "kept" -> texts(JSONArray(c.keptPackages().map { JSONObject().put("key", it.first).put("name", it.second) }).toString())
+                "save_kept" -> {
+                    val u = android.net.Uri.parse(a.getString("uri"))
+                    runBlocking { c.saveKept(a.getString("key"), u).join() }
+                    val size = ctx.contentResolver.openAssetFileDescriptor(u, "r")?.use { it.length } ?: -1L
+                    texts(JSONObject().put("size", size).put("kept", JSONArray(c.keptPackages().map { it.first })).toString())
+                }
+                "backup" -> {
+                    val id = a.getString("id")
+                    runBlocking { c.backupProject(id, c.listProjects().firstOrNull { it.id == id }?.name ?: id).join() }
+                    texts(JSONObject().put("last", se.gendut.klipp.engine.Backups.last(ctx, id)?.toString()).toString())
+                }
+                "race" -> {
+                    val id = a.getString("id")
+                    val ops = a.getJSONArray("ops")
+                    val before = c.listProjects().map { it.id }.toSet()
+                    // all launched before any runs: the order quick taps on the projects page give
+                    val jobs = onMain {
+                        (0 until ops.length()).map { i ->
+                            when (ops.getString(i)) {
+                                "duplicate" -> c.duplicateProject(id)
+                                "delete" -> c.deleteProject(id)
+                                "open" -> c.openProject(id)
+                                "restore" -> c.restoreVersion(id, a.getLong("stamp"))
+                                "rename" -> c.renameProject(id, "renamed in race")
+                                "new" -> c.newProject("S396 ny")
+                                else -> error("ops: duplicate, delete, open, restore, rename, new")
+                            }
+                        }
+                    }
+                    runBlocking { jobs.forEach { it.join() } }
+                    val added = c.listProjects().filter { it.id !in before }.map { it.id }
+                    texts(JSONObject().put("current", c.currentId).put("added", JSONArray(added)).put("still", c.listProjects().any { it.id == id }).toString())
+                }
+                "versions" -> texts(JSONArray(c.versions(a.getString("id")).map { JSONObject().put("stamp", it.stamp).put("clips", it.clips) }).toString())
+                "files" -> {
+                    val id = a.getString("id")
+                    val dir = java.io.File(ctx.filesDir, "projekt")
+                    val o = JSONObject()
+                    for (x in dir.listFiles { x -> x.name.startsWith("$id.") || x.name.startsWith("$id ") }.orEmpty().sortedBy { it.name }) o.put(x.name, x.length())
+                    val media = java.io.File(ctx.filesDir, "media/$id")
+                    o.put("media/", if (media.isDirectory) media.list()!!.size else -1)
+                    texts(o.toString())
+                }
+                "messages" -> texts(JSONArray(se.gendut.klipp.engine.SaveFaults.messages()).toString())
+                else -> error("op: arm, clear, status, save, doc, export, kept, save_kept, backup, race, versions, files, messages")
+            }
+        },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("auto_captions", "Test build only (TEST_HOOKS): op=status – the speech language, tier, model and " +
+            "whether it is on the phone; op=run (track: audio track index) – the same job as Auto-generate captions for that track, waited for " +
+            "(no download: the model must be there); returns its message and the captions on the timeline (start, end, text).",
+            JSONObject().put("op", prop("string", "status | run")).put("track", prop("number", "run: audio track index")), listOf("op")) { a ->
+            val ctx = activity ?: error("no activity")
+            val e = se.gendut.klipp.engine.SpeechChoice
+            val lang = e.language(ctx); val tier = e.tier(ctx)
+            val m = e.model(lang, tier)
+            val ready = se.gendut.klipp.engine.SpeechModels.ready(ctx, m)
+            when (a.getString("op")) {
+                "status" -> texts(JSONObject().put("language", lang).put("tier", tier).put("model", m.name).put("ready", ready).toString())
+                "run" -> {
+                    check(ready) { "model ${m.name} isn't on the phone" }
+                    val c = ctl()
+                    onMain { se.gendut.klipp.engine.AutoCaptions.start(ctx, c, m, lang, a.getInt("track")) }
+                    val t0 = System.currentTimeMillis()
+                    Thread.sleep(300)
+                    while (se.gendut.klipp.engine.AutoCaptions.running && System.currentTimeMillis() - t0 < 600_000) Thread.sleep(250)
+                    val caps = JSONArray()
+                    c.snapshot.sequence?.captions?.forEach { k -> caps.put(JSONObject().put("track", k.track).put("start", k.start).put("end", k.start + k.duration).put("text", k.text)) }
+                    texts(JSONObject().put("ms", System.currentTimeMillis() - t0).put("message", se.gendut.klipp.engine.AutoCaptions.message ?: JSONObject.NULL).put("captions", caps).toString())
+                }
+                else -> error("op: status, run")
+            }
+        },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("lut_import", "Test build only (TEST_HOOKS): imports the .cube files at paths as the LUT picker " +
+            "does (LutStore.importAll; a file's name comes from its path here, so import under the same name to replace one); returns the names, " +
+            "the LUT generation and each name's cache id (its content).",
+            JSONObject().put("paths", JSONObject().put("type", "array").put("items", prop("string", "absolute path"))).put("look", prop("boolean", "the first into the timeline look")), listOf("paths")) { a ->
+            val ctx = activity ?: error("no activity")
+            val ps = a.getJSONArray("paths")
+            val uris = (0 until ps.length()).map { android.net.Uri.fromFile(java.io.File(ps.getString(it))) }
+            val r = se.gendut.klipp.engine.LutStore.importAll(ctx, uris)
+            // look=true: the first one into the timeline look, as the picker does when opened from the Look panel
+            if (a.optBoolean("look") && r.names.isNotEmpty()) onMain { timelineLook?.lutName = r.names.first() }
+            val ids = JSONObject(); r.names.forEach { ids.put(it, se.gendut.klipp.engine.LutStore.cacheId(it) ?: JSONObject.NULL) }
+            texts(JSONObject().put("names", JSONArray(r.names)).put("failed", r.failed).put("generation", se.gendut.klipp.engine.LutStore.generation).put("cacheIds", ids).toString())
+        },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("analysis", "Test build only (TEST_HOOKS): starts the clip analyses as their buttons do, for tests " +
+            "of what they do when the project changes meanwhile. op=reframe (clip: auto reframe), op=follow_look (clip, at: the persons at that " +
+            "time, as the sheet opens), op=follow (the person chosen first, as Follow), op=window (clip, node: track the node's window – turned on " +
+            "if off), op=mask (clip: track the layer mask – a default mask if none), op=pin (clip: the video under; title: track the title's corner " +
+            "pin – a default pin if none), op=title (at, seconds: a title added, its id), op=status (each analysis: target, progress, message).",
+            JSONObject().put("op", prop("string", "reframe | follow_look | follow | window | mask | pin | title | status")).put("clip", prop("number", "clip id"))
+                .put("title", prop("number", "pin: title clip id")).put("node", prop("number", "window: node id")).put("at", prop("number", "s"))
+                .put("seconds", prop("number", "title length")), listOf("op")) { a ->
+            val ctx = activity ?: error("no activity")
+            val gs = gradeState ?: error("the app isn't showing yet")
+            val c = ctl()
+            val st = state ?: error("no editor state")
+            fun cc(id: Long) = gs.clipInfo?.invoke(id) ?: error("clip $id isn't a video clip from a file")
+            val at = a.optDouble("at", st.playhead.toDouble()).toFloat()
+            when (a.getString("op")) {
+                "reframe" -> onMain { AutoReframe.start(ctx, c, a.getLong("clip")) }
+                "follow_look" -> onMain { FollowPerson.look(ctx, c, a.getLong("clip"), at) }
+                "follow" -> onMain { FollowPerson.follow(ctx, c) }
+                "window" -> onMain {
+                    val id = a.getLong("clip"); val node = a.optInt("node", 1)
+                    val g = gs.of(id)
+                    if (g.nodes.firstOrNull { it.id == node }?.win?.on != true)
+                        gs.set(id, g.copy(nodes = g.nodes.map { n -> if (n.id == node) n.copy(win = n.win.copy(shape = 1)) else n }))
+                    TrackService.start(ctx, gs, cc(id), node, at)
+                }
+                "mask" -> onMain {
+                    val id = a.getLong("clip")
+                    val g = gs.of(id)
+                    if (g.layer?.mask == null) gs.set(id, g.copy(layer = (g.layer ?: se.gendut.klipp.engine.LayerFx()).copy(mask = se.gendut.klipp.engine.LayerMask())))
+                    MaskTrackService.start(ctx, gs, cc(id), at)
+                }
+                "pin" -> onMain {
+                    val tid = a.getLong("title")
+                    val title = st.clips.firstOrNull { it.id == tid } ?: error("no title $tid")
+                    if (gs.pins[tid] == null) gs.setPin(tid, se.gendut.klipp.engine.CornerPin(floatArrayOf(0.3f, 0.3f, 0.7f, 0.3f, 0.7f, 0.7f, 0.3f, 0.7f)))
+                    PinTrackService.start(ctx, gs, title, cc(a.getLong("clip")), at)
+                }
+                "title" -> {
+                    val done = java.util.concurrent.CompletableFuture<Long>()
+                    onMain { c.addTitle("Pin", at, "", a.optDouble("seconds", 3.0)) { done.complete(it) } }
+                    return@Tool texts(JSONObject().put("title", done.get(10, java.util.concurrent.TimeUnit.SECONDS)).toString())
+                }
+                "status" -> Unit
+                else -> error("op: reframe, follow_look, follow, window, mask, pin, title, status")
+            }
+            texts(onMain {
+                fun o(target: Any?, progress: Float?, message: String?) = JSONObject().put("target", target?.toString() ?: JSONObject.NULL)
+                    .put("progress", progress?.toDouble() ?: JSONObject.NULL).put("message", message ?: JSONObject.NULL)
+                JSONObject().put("reframe", o(AutoReframe.target, AutoReframe.progress, AutoReframe.message))
+                    .put("follow", o(FollowPerson.choice?.clip, FollowPerson.progress, FollowPerson.message).put("looking", FollowPerson.looking).put("persons", FollowPerson.choice?.boxes?.size ?: 0))
+                    .put("window", o(TrackService.target, TrackService.progress, TrackService.message))
+                    .put("mask", o(MaskTrackService.target, MaskTrackService.progress, MaskTrackService.message))
+                    .put("pin", o(PinTrackService.target, PinTrackService.progress, PinTrackService.message))
+                    // the open project's corner pins: tracked or not (a result landing in the wrong project shows here)
+                    .put("pins", JSONObject().also { o -> gs.pins.forEach { (t, pin) -> o.put(t.toString(), pin.track != null) } })
+            }.toString())
+        },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("audio_timing", "Test build only (TEST_HOOKS): checks the audio stream's timing at path as the " +
+            "player's check does (AudioTiming.scan: block times against the sample count); returns the report and the time the check took. " +
+            "path=cache lists the stand-ins in the cache folder instead.",
+            JSONObject().put("path", prop("string", "absolute path")).put("stream", prop("number", "audio stream (0 = the first)"))
+                .put("by", prop("string", "android | media3 (the extractor; default android)")), listOf("path")) { a ->
+            val ctx = activity ?: error("no activity")
+            // path "cache": the stand-ins in the cache folder (name and size) – what the timing fix has made
+            if (a.getString("path") == "cache") return@Tool texts(JSONArray().apply {
+                java.io.File(ctx.cacheDir, "streams").listFiles().orEmpty().sortedBy { it.name }.forEach { put(JSONObject().put("name", it.name).put("bytes", it.length()).put("modified", it.lastModified())) }
+            }.toString())
+            val t0 = android.os.SystemClock.elapsedRealtime()
+            // by=both: the app's own verdict from the two readings (AudioStreams.verdict)
+            if (a.optString("by") == "both") {
+                val u = android.net.Uri.fromFile(java.io.File(a.getString("path")))
+                val ra = runCatching { se.gendut.klipp.engine.AudioTiming.scan(ctx, u, 0, se.gendut.klipp.engine.AudioTiming.By.ANDROID) }
+                val rm = runCatching { se.gendut.klipp.engine.AudioTiming.scan(ctx, u, 0, se.gendut.klipp.engine.AudioTiming.By.MEDIA3) }
+                val v = se.gendut.klipp.engine.AudioStreams.verdict(ra, rm, se.gendut.klipp.engine.AudioStreams.isOgg(ctx, u))
+                return@Tool texts(JSONObject().put("verdict", v.timing.name).put("derived_ok", v.derivedOk).put("why", v.why).put("ms", android.os.SystemClock.elapsedRealtime() - t0).toString())
+            }
+            val r = se.gendut.klipp.engine.AudioTiming.scan(ctx, android.net.Uri.fromFile(java.io.File(a.getString("path"))), a.optInt("stream", 0),
+                if (a.optString("by") == "media3") se.gendut.klipp.engine.AudioTiming.By.MEDIA3 else se.gendut.klipp.engine.AudioTiming.By.ANDROID)
+            texts(JSONObject().put("verdict", r.verdict.name).put("first_us", r.firstUs).put("worst_us", r.worstUs).put("worst_at_us", r.worstAtUs)
+                .put("packets", r.packets).put("block_us", r.blockUs).put("how", r.how).put("ms", android.os.SystemClock.elapsedRealtime() - t0)
+                .put("gaps", org.json.JSONArray(r.gaps.map { org.json.JSONArray(listOf(it.first, it.second)) })).toString())
+        },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("speech_audio", "Test build only (TEST_HOOKS): decodes from–to seconds of the file at path as speech " +
+            "recognition and beat detection read it (SpeechAudio.decode: 16 kHz mono, after waiting for the timing verdict) and returns the times " +
+            "(s, from the range's start) where the level rises above threshold (default 0.1) after quiet_ms (default 150) below it, the verdict and the length.",
+            JSONObject().put("path", prop("string", "absolute path")).put("from", prop("number", "s")).put("to", prop("number", "s"))
+                .put("threshold", prop("number", "")).put("quiet_ms", prop("number", "")), listOf("path")) { a ->
+            val ctx = activity ?: error("no activity")
+            val uri = android.net.Uri.fromFile(java.io.File(a.getString("path")))
+            val from = a.optDouble("from", 0.0)
+            val pcm = runBlocking { se.gendut.klipp.engine.SpeechAudio.decode(ctx, uri, from, a.optDouble("to", 3600.0)) }
+            val th = a.optDouble("threshold", 0.1).toFloat()
+            val quiet = (a.optLong("quiet_ms", 150) * se.gendut.klipp.engine.SpeechAudio.RATE / 1000).toInt()
+            val on = org.json.JSONArray()
+            var last = -quiet - 1
+            for (i in pcm.indices) if (kotlin.math.abs(pcm[i]) >= th) { if (i - last > quiet) on.put(i.toDouble() / se.gendut.klipp.engine.SpeechAudio.RATE); last = i }
+            texts(JSONObject().put("timing", se.gendut.klipp.engine.AudioStreams.timing(uri)?.name ?: JSONObject.NULL).put("seconds", pcm.size.toDouble() / se.gendut.klipp.engine.SpeechAudio.RATE).put("onsets", on).toString())
+        },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("meter_trace", "Test build only (TEST_HOOKS): op=start records the program mix's 10 ms blocks as " +
+            "the audio sink gets them (their timeline time and peak); op=stop ends it and returns the times (µs) where the peak rises above threshold " +
+            "(default 0.1) after at least quiet_ms (default 150) below it, and the number of blocks.",
+            JSONObject().put("op", prop("string", "start | stop")).put("threshold", prop("number", "")).put("quiet_ms", prop("number", "")), listOf("op")) { a ->
+            when (a.getString("op")) {
+                "start" -> { se.gendut.klipp.engine.Meters.trace = ArrayList(); se.gendut.klipp.engine.Meters.traceLog = ArrayList(); texts("tracing") }
+                else -> {
+                    val t = se.gendut.klipp.engine.Meters.trace ?: error("not tracing")
+                    se.gendut.klipp.engine.Meters.trace = null
+                    val log = se.gendut.klipp.engine.Meters.traceLog.orEmpty().let { l -> synchronized(l) { l.toList() } }
+                    se.gendut.klipp.engine.Meters.traceLog = null
+                    // the arrival order, in runs: blocks (first–last timeline ms), positions (min–max ms), play/pause/flush
+                    val runs = org.json.JSONArray()
+                    val t0 = log.firstOrNull()?.get(0) ?: 0L
+                    var i = 0
+                    while (i < log.size && runs.length() < 400) {
+                        val k = log[i][1].toInt()
+                        var j = i
+                        var lo = Long.MAX_VALUE; var hi = Long.MIN_VALUE
+                        while (j < log.size && log[j][1].toInt() == k && (k == 0 || k == 1)) { lo = minOf(lo, log[j][2]); hi = maxOf(hi, log[j][2]); j++ }
+                        if (j == i) j = i + 1
+                        val at = (log[i][0] - t0) / 1_000_000
+                        runs.put(when (k) {
+                            0 -> "$at ms: blocks ${lo / 1000}–${hi / 1000} (${j - i})"
+                            1 -> "$at ms: position ${lo / 1000}–${hi / 1000}"
+                            2 -> "$at ms: play"; 3 -> "$at ms: pause"; else -> "$at ms: flush"
+                        })
+                        i = j
+                    }
+                    val th = a.optDouble("threshold", 0.1).toFloat()
+                    val quiet = a.optLong("quiet_ms", 150) * 1000
+                    val blocks = synchronized(t) { t.sortedBy { it.first } }
+                    val on = org.json.JSONArray()
+                    var lastLoud = Long.MIN_VALUE / 2
+                    for ((time, peak) in blocks) {
+                        if (peak >= th) { if (time - lastLoud > quiet) on.put(time); lastLoud = time }
+                    }
+                    // (peaks=true: every block's [timeline ms, peak] – the level over time, e.g. a dragged effect's)
+                    val peaks = if (!a.optBoolean("peaks", false)) null else org.json.JSONArray().also { arr ->
+                        for ((time, peak) in blocks) arr.put(org.json.JSONArray().put(time / 1000).put(Math.round(peak * 10000) / 10000.0))
+                    }
+                    texts(JSONObject().put("blocks", blocks.size).put("onsets", on).put("peaks", peaks ?: JSONObject.NULL).put("first", blocks.firstOrNull()?.first ?: -1).put("last", blocks.lastOrNull()?.first ?: -1).put("log", runs).toString())
+                }
+            }
+        },
         if (!BuildConfig.TEST_HOOKS) null else Tool("film_test", "Test build only (TEST_HOOKS): op=unscaled with on=true plays the film unscaled (as before N1: reference 0) " +
             "and rebuilds the player; on=false back to normal. op=preview with short sets the preview size for this session only (0 = full). " +
             "op=proxies with on turns proxies on/off for this session only. op=late with clip and delay_ms forgets the clip's source size and gives it back after the delay.",

@@ -93,28 +93,31 @@ fun TranscriptView(controller: ProjectController, state: EditorState, modifier: 
                     }, Modifier.testTag("tx:delete"), icon = Ic.Delete, enabled = cut.tracks.isNotEmpty())
                     ToggleChip(stringResource(R.string.app_deselect), false, { anchor = null; end = null }, Modifier.testTag("tx:deselect"))
                 }
-            } else {
-                // wraps onto a second line on narrow screens (a sideways-scrolling row hid "Transcribe again")
-                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillButton(stringResource(R.string.transcript_remove_pauses), { haptics.confirm(); state.playing = false; controller.removePauses(PAUSE_MIN, PAUSE_KEEP) },
-                        Modifier.testTag("tx:pauses"), filled = false)
-                    PillButton(stringResource(R.string.transcript_remove_fillers), { haptics.confirm(); state.playing = false; controller.removeFillers() },
-                        Modifier.testTag("tx:fillers"), filled = false)
-                    // the captions are made in the captions' own flow (it reuses this transcript)
-                    state.onAddAction?.let { add ->
-                        PillButton(stringResource(R.string.transcript_make_captions), { haptics.tick(); add(AddAction.CAPTIONS) },
-                            Modifier.testTag("tx:captions"), icon = Ic.Subs, filled = false)
-                    }
-                    PillButton(stringResource(R.string.transcript_redo), { haptics.tick(); redo = true },
-                        Modifier.testTag("tx:redo"), icon = Ic.Transcript, filled = false)
-                }
-                Text(stringResource(R.string.transcript_hint), color = K.Outline, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp))
-                Text(stringResource(R.string.transcript_bulk_scope), color = K.Outline, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp))
             }
             val list = rememberLazyListState()
             // the word being spoken at the playhead
             val now = state.playhead.toDouble()
             LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(top = 6.dp), state = list) {
+                // the tools and the tips go with the text (its first rows): fixed above it they took the page, and a phone
+                // held upright showed one line of what was said
+                item(key = "tools") {
+                    // wraps onto a second line on narrow screens (a sideways-scrolling row hid "Transcribe again")
+                    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton(stringResource(R.string.transcript_remove_pauses), { haptics.confirm(); state.playing = false; controller.removePauses(PAUSE_MIN, PAUSE_KEEP) },
+                            Modifier.testTag("tx:pauses"), filled = false)
+                        PillButton(stringResource(R.string.transcript_remove_fillers), { haptics.confirm(); state.playing = false; controller.removeFillers() },
+                            Modifier.testTag("tx:fillers"), filled = false)
+                        // the captions are made in the captions' own flow (it reuses this transcript)
+                        state.onAddAction?.let { add ->
+                            PillButton(stringResource(R.string.transcript_make_captions), { haptics.tick(); add(AddAction.CAPTIONS) },
+                                Modifier.testTag("tx:captions"), icon = Ic.Subs, filled = false)
+                        }
+                        PillButton(stringResource(R.string.transcript_redo), { haptics.tick(); redo = true },
+                            Modifier.testTag("tx:redo"), icon = Ic.Transcript, filled = false)
+                    }
+                    Text(stringResource(R.string.transcript_hint), color = K.Outline, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp))
+                    Text(stringResource(R.string.transcript_bulk_scope), color = K.Outline, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp))
+                }
                 itemsIndexed(t.paragraphs, key = { _, r -> r.first }) { _, r ->
                     FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                         for (k in r) {

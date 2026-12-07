@@ -533,8 +533,10 @@ object OpenDrt {
     // ---------------------------------------------------------------- LUT in the node
 
     private const val SIZE = 33
-    private val cache = object : LinkedHashMap<String, CubeLut>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CubeLut>?) = size > 8
+    /** A bake and the base table object it was baked from (see [composite]). */
+    private class Baked(val base: CubeLut?, val lut: CubeLut)
+    private val cache = object : LinkedHashMap<String, Baked>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Baked>?) = size > 8
     }
 
     /**
@@ -547,7 +549,10 @@ object OpenDrt {
     fun composite(base: CubeLut?, baseMix: Float, drt: Drt, hlg: Boolean = false): CubeLut {
         val mixQ = (baseMix.coerceIn(0f, 1f) * 50f).toInt() / 50f
         val key = "${base?.name}|${if (base != null) mixQ else 0f}|$drt${if (hlg) "|hlg" else ""}"
-        synchronized(cache) { cache[key]?.let { return it } }
+        // the key names the base, but a LUT imported again keeps its name with other contents: a bake counts only for
+        // the same table object. (A bake still running with the old table when the new one came in stores its result
+        // after [clearCache] – without this check the next bake with the new table got the old one back for good.)
+        synchronized(cache) { cache[key]?.let { if (it.base === base) return it.lut } }
         val t = Transform(drt, hlg)
         val d = FloatArray(SIZE * SIZE * SIZE * 3)
         val px = FloatArray(3)
@@ -563,7 +568,7 @@ object OpenDrt {
             for (k in 0..2) d[i++] = if (px[k].isNaN()) 0f else px[k].coerceIn(0f, 1f)
         }
         val lut = CubeLut("OpenDRT $key", SIZE, d, floatArrayOf(0f, 0f, 0f), floatArrayOf(1f, 1f, 1f))
-        synchronized(cache) { cache[key] = lut }
+        synchronized(cache) { cache[key] = Baked(base, lut) }
         return lut
     }
 }

@@ -98,6 +98,12 @@ fun DockSheet(
     canClose: () -> Boolean = { true },
     /** A tall sheet (most): expanded or smaller; a short one keeps its own height (the voice-over). */
     tall: Boolean = true,
+    /**
+     * The content asks for the smaller state: what it changes shows in the picture (a caption style), and the expanded
+     * sheet lies over it. The sheet lowers itself when this turns true and comes back up when it turns false – unless
+     * it has been moved by hand meanwhile: then it stays where it was put.
+     */
+    low: Boolean = false,
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
     val vis = remember { MutableTransitionState(false) }
@@ -115,8 +121,10 @@ fun DockSheet(
     val ime = WindowInsets.isImeVisible
     // the height as a fraction of the screen: the finger's while dragged, then animated from there (see dockRestingPlace)
     // (its "arrived" threshold well under a pixel: the default 0.01 of the screen is ~28 px – the last bit jumped)
-    val pos = remember { androidx.compose.animation.core.Animatable(DOCK_HIGH, visibilityThreshold = 0.0002f) }
-    var rest by remember { mutableStateOf(DOCK_HIGH) }
+    val pos = remember { androidx.compose.animation.core.Animatable(if (low && tall) DOCK_LOW else DOCK_HIGH, visibilityThreshold = 0.0002f) }
+    var rest by remember { mutableStateOf(if (low && tall) DOCK_LOW else DOCK_HIGH) }
+    // lowered for the content (not by hand): raised again when the content no longer asks
+    var loweredForContent by remember { mutableStateOf(low && tall) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val locked = compact || ime
     // the keyboard's height now (it slides): the sheet waits for it to be gone before it moves itself
@@ -130,6 +138,14 @@ fun DockSheet(
         else if (pos.value != rest) {
             androidx.compose.runtime.snapshotFlow { imeNow.value }.first { it == 0 }
             pos.animateTo(rest, spring(1f, 500f))
+        }
+    }
+    LaunchedEffect(low, locked) {
+        if (locked || !tall) return@LaunchedEffect
+        if (low && rest == DOCK_HIGH) { rest = DOCK_LOW; loweredForContent = true; pos.animateTo(DOCK_LOW, spring(1f, 500f)) }
+        else if (!low && loweredForContent) {
+            loweredForContent = false
+            if (rest == DOCK_LOW) { rest = DOCK_HIGH; pos.animateTo(DOCK_HIGH, spring(1f, 500f)) }
         }
     }
     val haptics = rememberHaptics()
@@ -168,6 +184,8 @@ fun DockSheet(
             // pulled down past its smaller state (or flung down from there): it closes – no Done needed
             if (dockCloses(from, v) && canClose()) { pos.snapTo(from); vis.targetState = false; return }
             rest = dockRestingPlace(from, v)
+            // (put there by hand: it is no longer the content's to raise)
+            loweredForContent = false
             pos.snapTo(from)
             // (critically damped: it arrives without overshooting)
             pos.animateTo(rest, spring(1f, 500f), initialVelocity = v)
@@ -251,6 +269,7 @@ fun DockSheet(
                             if (locked) return@clickable
                             haptics.tick()
                             rest = if (rest > (DOCK_LOW + DOCK_HIGH) / 2f) DOCK_LOW else DOCK_HIGH
+                            loweredForContent = false
                             // (moved as a drag is: laid out tall, only shifted)
                             scope.launch { dragging = true; try { pos.animateTo(rest, spring(1f, 500f)) } finally { dragging = false } }
                         }

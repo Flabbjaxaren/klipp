@@ -1,17 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- MotionCam RAW (.mcraw): the video picker's list, the import, the RAW settings on the Color page, Settings → Playback and storage -->
-    <string name="mcraw_chip">MotionCam RAW</string>
+    <!-- RAW video (.mcraw, .rraw, DNG folders): the video picker's RAW tab, the import, the RAW settings on the Color page, Settings → Playback and storage -->
     <string name="mcraw_develop_at_ei">Develop at EI</string>
     <string name="mcraw_auto">Auto</string>
     <string name="mcraw_auto_was">Auto (%1$d)</string>
     <string name="mcraw_quick">Quick import</string>
     <string name="mcraw_develop_into">Develop into</string>
-    <string name="mcraw_folder_hint">Pick MotionCam\'s folder once (usually Documents/MotionCam): its .mcraw files show here and are developed into the log chosen above when imported. A quick half-size develop goes on the timeline first; the full one replaces it by itself.</string>
-    <string name="mcraw_choose_folder">Choose folder</string>
-    <string name="mcraw_other_folder">Other folder</string>
-    <string name="mcraw_none">No .mcraw files in this folder.</string>
-    <string name="mcraw_unavailable">MotionCam RAW can\'t be read on this phone (the decoder library didn\'t load).</string>
     <plurals name="mcraw_preparing">
         <item quantity="one">Preparing %1$d RAW clip…</item>
         <item quantity="other">Preparing %1$d RAW clips…</item>
@@ -20,21 +14,36 @@
     <string name="mcraw_developing_progress">Developing %1$s into %2$s… %3$d %% (%4$d left)</string>
     <string name="mcraw_developing_quick">Developing %1$s into %2$s (quick)… %3$d %% (%4$d left)</string>
     <string name="mcraw_not_developed">%1$s was not developed: %2$s</string>
+    <string name="mcraw_name_taken">its file name %1$s is already another clip\'s develop</string>
     <string name="mcraw_working">%1$s: %2$d %%</string>
     <string name="mcraw_working_full">%1$s (full size): %2$d %%</string>
     <string name="mcraw_status">Developing %1$s</string>
     <plurals name="mcraw_export_wait">
-        <item quantity="one">%1$d MotionCam clip is still developing at full size – export when it is done.</item>
-        <item quantity="other">%1$d MotionCam clips are still developing at full size – export when they are done.</item>
+        <item quantity="one">%1$d RAW clip is still developing at full size – export when it is done.</item>
+        <item quantity="other">%1$d RAW clips are still developing at full size – export when they are done.</item>
     </plurals>
     <string name="mcraw_waiting_develops">Waiting for develops …</string>
-    <string name="mcraw_settings">MotionCam RAW development</string>
-    <string name="mcraw_settings_info">Developed from %1$s at EI %2$s into %3$s. Developing again reads the .mcraw in the background; the clip switches when it is done and keeps its grade.</string>
+    <string name="mcraw_settings">RAW development</string>
+    <string name="mcraw_settings_info">Developed from %1$s at EI %2$s into %3$s. Developing again reads the RAW video in the background; the clip switches when it is done and keeps its grade.</string>
     <string name="mcraw_output">Output (log curve and gamut)</string>
     <string name="mcraw_develop">Develop again</string>
     <string name="mcraw_developed">Developed at EI %1$s into %2$s</string>
-    <string name="mcraw_storage">MotionCam RAW develops</string>
-    <string name="mcraw_storage_hint">%1$.1f GB · made when a .mcraw is imported and removed by themselves when no project uses them. After Clear they are made again only by importing the .mcraw again.</string>
-    <string name="mcraw_clear_title">Clear the MotionCam RAW develops?</string>
-    <string name="mcraw_clear_text">All of them go, also those your projects use: their clips are offline until the .mcraw files are imported again.</string>
+    <string name="mcraw_storage">RAW video develops</string>
+    <string name="mcraw_storage_hint">%1$.1f GB · made when RAW video is imported and removed by themselves when no project uses them. After Clear they are made again only by importing the RAW video again.</string>
+    <string name="mcraw_clear_title">Clear the RAW video develops?</string>
+    <string name="mcraw_clear_text">All of them go, also those your projects use: their clips are offline until the RAW video is imported again.</string>
+    <string name="videopicker_kind_raw">RAW</string>
+    <string name="raw_add_source">Add source</string>
+    <string name="raw_remove_source">Remove source</string>
+    <string name="raw_all_kinds">All kinds</string>
+    <string name="raw_none">No RAW video in these folders.</string>
+    <string name="raw_sources_hint">Add the folders your RAW video is recorded into – MotionCam: Documents/MotionCam, Rawr: Documents/Rawr RAW, a camera app\'s DNG folder, Cinematic RAW Studio: its own folder. Every .mcraw, .rraw and .CRAW file and every folder of DNGs in them shows here, newest first. Add as many as you like; × removes one.</string>
+    <string name="raw_import_title">Develop RAW video</string>
+    <string name="raw_import_quick_on">Quick first</string>
+    <string name="raw_import_quick_on_hint">Half size at once, to edit with – the full size follows in the background</string>
+    <string name="raw_import_quick_off">Full size at once</string>
+    <plurals name="raw_import_what">
+        <item quantity="one">%1$d RAW clip is developed into a log clip as it is imported.</item>
+        <item quantity="other">%1$d RAW clips are developed into log clips as they are imported.</item>
+    </plurals>
 </resources>

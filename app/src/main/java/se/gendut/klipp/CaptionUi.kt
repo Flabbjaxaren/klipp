@@ -12,6 +12,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
@@ -40,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -81,11 +83,12 @@ internal fun CaptionDock(state: EditorState) {
             },
             DockItem(Ic.Split, stringResource(R.string.captionui_split), "cap:Dela") {
                 val cap = c ?: return@DockItem
-                if (state.playhead <= cap.start + 0.04f || state.playhead >= cap.end - 0.04f) { state.onNotice?.invoke(Str.t(R.string.captionui_playhead_inside)); return@DockItem }
+                // (as a clip's cut: at least a frame on each side – 40 ms was a frame at 25 fps only)
+                if (snapFrame(state.playhead).let { it - cap.start <= FRAME / 2 || cap.end - it <= FRAME / 2 }) { state.onNotice?.invoke(Str.t(R.string.captionui_playhead_inside)); return@DockItem }
                 state.props?.splitCaption(cap.id, state.playhead)
             },
             DockItem(Ic.Plus, stringResource(R.string.captionui_new), "cap:Ny") {
-                state.props?.addCaption(state.playhead) { id -> state.selectedCaption = id; state.editingCaption = true }
+                state.props?.addCaption(state.playhead) { id -> state.selectedCaption = id; state.freshCaption = id; state.editingCaption = true }
             },
         ),
         Modifier.testTag("captionBar"),
@@ -110,7 +113,7 @@ fun CaptionInspector(state: EditorState) {
             return@Column
         }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            CaptionTextField(c, backend)
+            CaptionTextField(c, backend, fresh = state.freshCaption == c.id, onFresh = { state.freshCaption = null })
             CaptionTimes(state, c, backend)
             // (the look is the track's: it is set in Add › Captions › Style, not here)
             // (the page ends clear of undo and redo, which lie over its corner)
@@ -134,28 +137,39 @@ private fun CaptionTimes(state: EditorState, c: UiCaption, backend: PropsBackend
     )
     val start = captionEdgeTo(c, state.captions, state.playhead, inEdge = true, minLen = FRAME)
     val end = captionEdgeTo(c, state.captions, state.playhead, inEdge = false, minLen = FRAME)
+    // one row: "Set at the playhead: [Start] [End]" (two buttons with the whole phrase each took a row each, and what is
+    // said under them ran in under undo and redo on a phone's screen)
+    val startSays = stringResource(R.string.captionui_set_start)
+    val endSays = stringResource(R.string.captionui_set_end)
     androidx.compose.foundation.layout.FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        PillButton(stringResource(R.string.captionui_set_start), { haptics.confirm(); backend.trimCaption(c.id, true, start.dt) },
-            Modifier.testTag("captionSetStart"), filled = false, enabled = start.ok)
-        PillButton(stringResource(R.string.captionui_set_end), { haptics.confirm(); backend.trimCaption(c.id, false, end.dt) },
-            Modifier.testTag("captionSetEnd"), filled = false, enabled = end.ok)
+        Text(stringResource(R.string.captionui_set_at_playhead), color = K.OnSurfaceVar, fontSize = 14.sp, modifier = Modifier.align(Alignment.CenterVertically))
+        PillButton(stringResource(R.string.captionui_start_short), { haptics.confirm(); backend.trimCaption(c.id, true, start.dt) },
+            Modifier.testTag("captionSetStart").semantics { contentDescription = startSays }, filled = false, enabled = start.ok)
+        PillButton(stringResource(R.string.captionui_end_short), { haptics.confirm(); backend.trimCaption(c.id, false, end.dt) },
+            Modifier.testTag("captionSetEnd").semantics { contentDescription = endSays }, filled = false, enabled = end.ok)
     }
-    // why a button can't be used (not when the playhead is simply where the edge is)
-    val why = listOfNotNull(start.problem, end.problem).filter { it != CaptionEdgeProblem.ALREADY_THERE }.distinct().map { p ->
-        stringResource(when (p) {
-            CaptionEdgeProblem.AFTER_END -> R.string.captionui_edge_after_end
-            CaptionEdgeProblem.BEFORE_START -> R.string.captionui_edge_before_start
-            CaptionEdgeProblem.TOO_SHORT -> R.string.captionui_edge_too_short
-            CaptionEdgeProblem.INTO_PREVIOUS -> R.string.captionui_edge_into_previous
-            CaptionEdgeProblem.INTO_NEXT -> R.string.captionui_edge_into_next
-            CaptionEdgeProblem.ALREADY_THERE -> R.string.captionui_edge_already
-        })
+    // why a button can't be used. The playhead on one of the caption's own edges – where opening a caption puts it – is
+    // said as that (it read "the playhead is before the caption's start" with the playhead on the start)
+    val why = when {
+        start.problem == CaptionEdgeProblem.ALREADY_THERE -> listOf(stringResource(R.string.captionui_edge_at_start))
+        end.problem == CaptionEdgeProblem.ALREADY_THERE -> listOf(stringResource(R.string.captionui_edge_at_end))
+        else -> listOfNotNull(start.problem, end.problem).distinct().map { p ->
+            stringResource(when (p) {
+                CaptionEdgeProblem.AFTER_END -> R.string.captionui_edge_after_end
+                CaptionEdgeProblem.BEFORE_START -> R.string.captionui_edge_before_start
+                CaptionEdgeProblem.TOO_SHORT -> R.string.captionui_edge_too_short
+                CaptionEdgeProblem.INTO_PREVIOUS -> R.string.captionui_edge_into_previous
+                CaptionEdgeProblem.INTO_NEXT -> R.string.captionui_edge_into_next
+                CaptionEdgeProblem.ALREADY_THERE -> R.string.captionui_edge_already
+            })
+        }
     }
     for (w in why) Text(w, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp).testTag("captionEdgeWhy"))
-    Text(stringResource(R.string.captionui_drag_hint), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+    // the tip about dragging when nothing else is said there (under a note it ran in beneath undo and redo)
+    if (why.isEmpty()) Text(stringResource(R.string.captionui_drag_hint), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
 }
 
 /**
@@ -164,12 +178,18 @@ private fun CaptionTimes(state: EditorState, c: UiCaption, backend: PropsBackend
  * step. An empty text is not saved (a caption is deleted with Delete): it stays in the field with a word why.
  */
 @Composable
-internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), tag: String = "captionText") {
-    var text by remember(c.id) { mutableStateOf(c.text) }
+internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), tag: String = "captionText",
+                              fresh: Boolean = false, onFresh: () -> Unit = {}) {
+    // [fresh]: a caption just added, holding the placeholder – the field takes the keyboard with the text selected, so
+    // typing replaces it (it had to be tapped, and "New caption" deleted by hand)
+    var field by remember(c.id) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(c.text, if (fresh) androidx.compose.ui.text.TextRange(0, c.text.length) else androidx.compose.ui.text.TextRange(c.text.length))) }
+    val text = field.text
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    if (fresh) LaunchedEffect(c.id) { runCatching { focus.requestFocus() }; onFresh() }
     val pending = remember(c.id) { mutableStateOf<String?>(null) }
     // one editing session: the saves it makes become one undo step (see PropsBackend.setCaptionText)
     val session = remember(c.id) { Any() }
-    LaunchedEffect(c.id, c.text) { if (pending.value == null && text != c.text) text = c.text }
+    LaunchedEffect(c.id, c.text) { if (pending.value == null && field.text != c.text) field = androidx.compose.ui.text.input.TextFieldValue(c.text, androidx.compose.ui.text.TextRange(c.text.length)) }
     LaunchedEffect(pending.value) {
         val t = pending.value ?: return@LaunchedEffect
         kotlinx.coroutines.delay(700)
@@ -183,12 +203,12 @@ internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Mod
     val blank = text.isBlank()
     Column(modifier.fillMaxWidth()) {
         BasicTextField(
-            value = text,
+            value = field,
             // what is saved: a text with something in it, different from what the caption has
-            onValueChange = { text = it; pending.value = if (it == c.text || it.isBlank()) null else it },
+            onValueChange = { field = it; pending.value = if (it.text == c.text || it.text.isBlank()) null else it.text },
             textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain), cursorBrush = SolidColor(K.Primary),
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .background(K.SurfaceHigh).padding(14.dp).testTag(tag),
+                .background(K.SurfaceHigh).padding(14.dp).focusRequester(focus).testTag(tag),
         )
         if (blank) Text(
             stringResource(R.string.captionui_blank_not_saved), color = K.OnSurfaceVar, fontSize = 12.sp,

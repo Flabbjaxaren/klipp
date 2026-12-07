@@ -150,12 +150,22 @@ object Perf {
     /** Only what's already probed (null = not yet) – never blocks. */
     fun cachedHdr(uri: Uri): Boolean? = synchronized(hdrCache) { hdrCache[uri.toString()] }
 
-    /** Probe the files on a background thread (never on the main thread – that could freeze the app). */
+    /** Files [prefetchHdr] is reading now. */
+    private val hdrPending: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /**
+     * Probe the files on a background thread (never on the main thread – that could freeze the app). A file another
+     * prefetch is still reading is left to it: each refresh after an import used to open the same new files again.
+     */
     suspend fun prefetchHdr(context: Context, uris: Collection<Uri>) {
-        val todo = uris.filter { cachedHdr(it) == null }
+        val todo = uris.filter { cachedHdr(it) == null && hdrPending.add(it.toString()) }
         if (todo.isEmpty()) return
         var any = false
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { for (u in todo) if (isHdr(context, u) == true) any = true }
+        try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { for (u in todo) if (isHdr(context, u) == true) any = true }
+        } finally {
+            todo.forEach { hdrPending.remove(it.toString()) }
+        }
         if (any) hdrRevision++
     }
 

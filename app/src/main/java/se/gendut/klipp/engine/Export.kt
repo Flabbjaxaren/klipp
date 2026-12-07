@@ -26,6 +26,9 @@ import kotlin.math.roundToInt
  * @param bitDepth bit depth of an SDR file: 0 = same as the sources (10 if any clip is 10-bit), 8 or 10 (HEVC/AV1 Main10)
  * @param hlg HDR made from the grade: every graded clip ends in OpenDRT, rendered as Rec.2100 HLG (10-bit HEVC) –
  *   see [ClipGrade.hlgReady]
+ * @param dolby the HDR file (HLG from the grade, or the clips' own HDR) encoded as Dolby Vision profile 8.4 – an HLG base
+ *   layer with dynamic metadata the phone's Dolby Vision encoder makes from the exported frames; plays as HLG where
+ *   there is no Dolby Vision. Only on phones with a Dolby Vision encoder (see [EncoderCaps.dolbyVisionSupported])
  */
 data class ExportSettings(
     val height: Int = 0,
@@ -52,10 +55,11 @@ data class ExportSettings(
      * that footage; true = the export's own, so it comes first.
      */
     val exportDate: Boolean = false,
+    val dolby: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject().put("h", height).put("fps", fps).put("codec", codec).put("mbps", bitrateMbps.toDouble())
         .put("cbr", cbr).put("key", keyframeSec.toDouble()).put("high", highProfile).put("hdr", hdr)
-        .put("audio", audio).put("akbps", audioKbps).put("sr", sampleRate).put("mono", mono).put("bits", bitDepth).put("hlg", hlg).put("now", exportDate)
+        .put("audio", audio).put("akbps", audioKbps).put("sr", sampleRate).put("mono", mono).put("bits", bitDepth).put("hlg", hlg).put("now", exportDate).put("dv", dolby)
 
     /** Output frame size for a [w]×[h] project (even dimensions, as encoders require). */
     fun outputSize(w: Int, h: Int): Pair<Int, Int> {
@@ -101,6 +105,7 @@ data class ExportSettings(
                 o.optInt("bits", 0).let { if (it == 8 || it == 10) it else 0 },
                 o.optBoolean("hlg", false),
                 exportDate = o.optBoolean("now", false),
+                dolby = o.optBoolean("dv", false),
             )
         }
 
@@ -113,10 +118,14 @@ data class ExportSettings(
             return runCatching { fromJson(s?.let { JSONObject(it) }) }.getOrDefault(ExportSettings())
         }
 
-        fun save(c: Context, projectId: String?, s: ExportSettings) {
+        /** [last]: also the settings projects without their own start from (an imported project's own aren't). */
+        fun save(c: Context, projectId: String?, s: ExportSettings, last: Boolean = true) {
             val j = s.toJson().toString()
-            prefs(c).edit().apply { projectId?.let { putString("p:$it", j) }; putString("last", j) }.apply()
+            prefs(c).edit().apply { projectId?.let { putString("p:$it", j) }; if (last || projectId == null) putString("last", j) }.apply()
         }
+
+        /** Project [projectId]'s own settings go (an import that failed). */
+        fun forget(c: Context, projectId: String) { prefs(c).edit().remove("p:$projectId").apply() }
     }
 }
 
@@ -136,7 +145,7 @@ object ExportPresets {
      */
     fun mbps(level: Int, w: Int, h: Int, fps: Double, codec: String): Double {
         val px = w.toDouble() * h * fps / (1920.0 * 1080 * 30)
-        val codecK = when (codec) { MimeTypes.VIDEO_H265 -> 0.6; MimeTypes.VIDEO_AV1 -> 0.5; else -> 1.0 }
+        val codecK = when (codec) { MimeTypes.VIDEO_H265, MimeTypes.VIDEO_DOLBY_VISION -> 0.6; MimeTypes.VIDEO_AV1 -> 0.5; else -> 1.0 }
         val v = 16.0 * Math.pow(px, 0.85) * FACTOR[level.coerceIn(0, 3)] * codecK
         return (Math.round(v * 2) / 2.0).coerceIn(0.5, 400.0)
     }
@@ -169,6 +178,19 @@ object EncoderCaps {
     fun maxMbps(mime: String): Double? = runCatching {
         EncoderUtil.getSupportedEncoders(mime).firstOrNull()?.let { EncoderUtil.getSupportedBitrateRange(it, mime).upper / 1e6 }
     }.getOrNull()
+
+    /**
+     * Can the phone encode Dolby Vision 8.4 – an encoder for video/dolby-vision that takes an HLG (BT.2020) input?
+     * Phones that record Dolby Vision have one (e.g. c2.qti.dv.encoder).
+     */
+    val dolbyVisionSupported: Boolean by lazy {
+        // Android's muxer writes the Dolby Vision configuration from Android 13
+        if (android.os.Build.VERSION.SDK_INT < 33) return@lazy false
+        runCatching {
+            val ci = ColorInfo.Builder().setColorSpace(C.COLOR_SPACE_BT2020).setColorRange(C.COLOR_RANGE_LIMITED).setColorTransfer(C.COLOR_TRANSFER_HLG).build()
+            EncoderUtil.getSupportedEncodersForHdrEditing(MimeTypes.VIDEO_DOLBY_VISION, ci).isNotEmpty()
+        }.getOrDefault(false)
+    }
 
     /** Can the phone encode HDR (HLG or PQ, 10-bit) with HEVC? */
     val hdrSupported: Boolean by lazy {

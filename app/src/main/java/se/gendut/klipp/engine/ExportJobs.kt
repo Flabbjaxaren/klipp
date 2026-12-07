@@ -41,6 +41,8 @@ object ExportJobs {
         val reason: Reason? = null,
         /** SAVED: the file made (for sharing it), when known. */
         val uri: Uri? = null,
+        /** RUNNING: the sound being mixed first (F68's continuous mix), its percent; null otherwise. */
+        val mixing: Int? = null,
     ) {
         val active get() = phase == Phase.STARTING || phase == Phase.RUNNING
     }
@@ -119,6 +121,11 @@ object ExportJobs {
                 result = p.work(c) { progress(c, id, it) }
             } catch (_: CancellationException) {
                 // (the end below: saved if the file was published before the cancel, otherwise cancelled)
+            } catch (e: Exception) {
+                // the work threw instead of returning its failure: a failed export (it was told as stopped, and the
+                // exception went on out of the job to the app's crash handler)
+                CrashReport.note("export job $id threw: ${e.javaClass.simpleName}: ${e.message}")
+                result = Result.failure(e)
             } finally {
                 finish(c, p, result, onEnd)
             }
@@ -150,12 +157,24 @@ object ExportJobs {
         if (status?.id == id && status?.active == false) status = null
     }
 
+    /**
+     * The running job's sound is being mixed first ([percent] of it; F68's continuous mix, before the video is made):
+     * said in the dialog until the export's own progress comes. Any thread; no job running: nothing.
+     */
+    fun mixing(percent: Int) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            val s = status ?: return@post
+            if (s.phase != Phase.RUNNING || reason != null || s.mixing == percent) return@post
+            status = s.copy(mixing = percent)
+        }
+    }
+
     @MainThread
     private fun progress(c: Context, id: Long, percent: Int) {
         val s = status ?: return
         // (a late report of an ended job – or of one being stopped – changes nothing and posts no notification)
-        if (s.id != id || s.phase != Phase.RUNNING || reason != null || percent == s.percent) return
-        status = s.copy(percent = percent)
+        if (s.id != id || s.phase != Phase.RUNNING || reason != null || (percent == s.percent && s.mixing == null)) return
+        status = s.copy(percent = percent, mixing = null)
         ExportService.progress(c, s.name, percent)
     }
 

@@ -35,9 +35,17 @@
         <item quantity="other">%1$d clips</item>
     </plurals>
     <string name="projectcontroller_save_failed">Couldn\'t save: %1$s</string>
+    <string name="projectcontroller_save_previous_failed">Couldn\'t save: the last saved version couldn\'t be kept first, so nothing was written. The project stays open with all its changes – try again, or free some space on the phone.</string>
+    <string name="projectcontroller_pair_check_failed">its saved files couldn\'t be read to check that they belong together – nothing was changed</string>
+    <string name="projectcontroller_switch_stopped">The project couldn\'t be saved, so it stays open – nothing of it is lost. Free some space on the phone and try again.</string>
+    <plurals name="projectcontroller_duck_kept_own">
+        <item quantity="one">A sound keeps its own volume curve and isn\'t lowered</item>
+        <item quantity="other">%d sounds keep their own volume curves and aren\'t lowered</item>
+    </plurals>
+    <string name="projectcontroller_pair_previous">the last changes before Klipp stopped weren\'t saved completely: it opened as saved before them – the newer file is kept</string>
     <string name="projectcontroller_save_media_failed">Couldn\'t save the media file: %1$s</string>
     <string name="projectcontroller_side_backup_used">the media file was damaged – the backup was used</string>
-    <string name="projectcontroller_side_broken">the media file is damaged – the clips couldn\'t be linked</string>
+    <string name="projectcontroller_side_broken">the media file is damaged – the clips couldn\'t be linked; a copy of it is kept, and earlier versions are in the project\'s menu</string>
     <string name="projectcontroller_default_project_name">Project %1$s</string>
     <string name="projectcontroller_restore_last_failed">Couldn\'t open the last project: %1$s. Nothing is saved until you open or create a project.</string>
     <string name="projectcontroller_my_project">My project</string>
@@ -55,7 +63,7 @@
     <string name="projectcontroller_copy_name">%1$s (copy)</string>
     <string name="projectcontroller_project_fallback_name">Project</string>
     <string name="projectcontroller_package_write_failed">Couldn\'t write the file</string>
-    <string name="projectcontroller_package_no_space">Not enough free space to make the package safely before it replaces the old file</string>
+    <string name="projectcontroller_package_no_space">Not enough free space to make the package and keep a copy of the old file until the new one is in place</string>
     <string name="projectcontroller_package_verify_failed">The package did not check out: %1$s</string>
     <string name="projectcontroller_backup_done">Backed up to %1$s</string>
     <string name="projectcontroller_backup_incomplete">Backed up, but %1$d media files could not be read – the backup is incomplete</string>
@@ -72,8 +80,21 @@
         <item quantity="other">Project exported – %1$d media files couldn\'t be read and are missing</item>
     </plurals>
     <string name="projectcontroller_export_project_failed">Couldn\'t export the project: %1$s</string>
+    <string name="projectcontroller_export_failed_earlier_unchanged">Couldn\'t export the project: %1$s. The file you chose to replace is unchanged.</string>
+    <string name="projectcontroller_export_failed_earlier_kept">Couldn\'t export the project: %1$s. The file you chose to replace couldn\'t be put back – Klipp keeps a copy of it on the projects page, save it from there.</string>
+    <string name="projectcontroller_package_earlier_unreadable">the file you chose to replace can\'t be read, so Klipp can\'t keep a copy of it – it was left as it is</string>
+    <string name="projectcontroller_kept_saved">The kept file is saved</string>
+    <string name="projectcontroller_kept_save_failed">Couldn\'t save the kept file: %1$s – Klipp still keeps it</string>
     <string name="projectcontroller_imported">Imported: %1$s</string>
     <string name="projectcontroller_imported_incomplete">Imported “%1$s” – %2$d media files were missing when it was made and are offline</string>
+    <plurals name="projectcontroller_resources_left_out">
+        <item quantity="one">%1$s – %2$d imported LUT or font the project uses couldn\'t go in, and is missing elsewhere</item>
+        <item quantity="other">%1$s – %2$d imported LUTs or fonts the project uses couldn\'t go in, and are missing elsewhere</item>
+    </plurals>
+    <plurals name="projectcontroller_resources_not_brought">
+        <item quantity="one">%1$s – %2$d LUT or font the project uses wasn\'t in the file</item>
+        <item quantity="other">%1$s – %2$d LUTs or fonts the project uses weren\'t in the file</item>
+    </plurals>
     <string name="projectcontroller_imported_name">%1$s (imported)</string>
     <string name="projectcontroller_version_name">%1$s (%2$s)</string>
     <string name="projectcontroller_version_restored">Restored as a new project: “%1$s” – the project itself is unchanged</string>
@@ -86,8 +107,10 @@
     <string name="projectcontroller_sync_failed">Couldn\'t sync by sound: %1$s</string>
     <string name="projectcontroller_import_project_failed">Couldn\'t import the project: %1$s</string>
     <string name="projectcontroller_not_a_package">the file isn\'t a Klipp project</string>
+    <string name="projectcontroller_package_newer">it was made by a newer version of Klipp – update Klipp to open it</string>
     <string name="projectcontroller_import_no_space">there isn\'t enough free space on the phone to unpack it (it needs about the size of the file, with 100 MB left over)</string>
     <string name="projectcontroller_package_too_large">the project is too large for a Klipp project package</string>
+    <string name="projectcontroller_copy_save_failed">The project couldn\'t be saved, so no copy was made – the newest changes would have been missing from it. Free some space on the phone and try again.</string>
     <string name="projectcontroller_duplicate_failed">Couldn\'t duplicate the project: %1$s</string>
     <string name="projectcontroller_open_another_first">Open another project first</string>
     <string name="projectcontroller_change_failed">Couldn\'t change: %1$s</string>
@@ -112,6 +135,7 @@
     <string name="projectcontroller_title_top_busy">No room for a title at the playhead: the top video track (V%1$d) is in use during the title\'s %2$s s, and a sequence has at most %3$d video tracks. Move the playhead, or make room on V%1$d.</string>
     <string name="projectcontroller_title_top_locked">The top video track (V%1$d) is locked, and a sequence has at most %2$d video tracks. Unlock it to add a title.</string>
     <string name="projectcontroller_undo_title">New title</string>
+    <string name="projectcontroller_undo_title_text">Title text</string>
     <string name="projectcontroller_undo_add_track">Add track</string>
     <string name="projectcontroller_undo_delete_track">Delete track</string>
     <string name="projectcontroller_title_failed">Couldn\'t create the title: %1$s</string>
@@ -129,6 +153,13 @@
     <string name="projectcontroller_undo_import">Import</string>
     <string name="projectcontroller_undo_remove_media">Remove media</string>
     <string name="projectcontroller_undo_overwrite">Overwrite</string>
+    <string name="projectcontroller_undo_paste">Paste</string>
+    <string name="projectcontroller_undo_paste_insert">Paste insert</string>
+    <string name="projectcontroller_undo_paste_attributes">Paste attributes</string>
+    <plurals name="clipboard_copied">
+        <item quantity="one">%1$d clip copied – Paste puts it at the playhead</item>
+        <item quantity="other">%1$d clips copied – Paste puts them at the playhead</item>
+    </plurals>
     <string name="projectcontroller_undo_insert">Insert</string>
     <string name="projectcontroller_undo_sequence_settings">Sequence settings</string>
     <string name="projectcontroller_undo_move">Move</string>
@@ -144,6 +175,9 @@
     <string name="projectcontroller_undo_speed">Speed</string>
     <string name="projectcontroller_undo_duck_music">Duck music</string>
     <string name="projectcontroller_undo_remove_ducking">Remove ducking</string>
+    <string name="projectcontroller_undo_enable">Clip on/off</string>
+    <string name="projectcontroller_sound_all_locked">Every sound track is locked – unlock one to add the sound</string>
+    <string name="projectcontroller_undo_animation_off">Animation off</string>
     <string name="projectcontroller_undo_voiceover">Voice-over</string>
     <string name="projectcontroller_undo_transition">Transition</string>
     <string name="projectcontroller_undo_auto_captions">Auto captions</string>
@@ -211,4 +245,7 @@
     <string name="projectcontroller_undo_caption_style">Caption style</string>
     <string name="projectcontroller_undo_delete_caption_tracks">Delete empty caption tracks</string>
     <string name="projectcontroller_relinked">Found %1$d of %2$d missing files</string>
+    <string name="projectcontroller_relink_failed">%1$s could not be opened</string>
+    <string name="analysis_not_kept">Not used: the project or the clip changed while it ran</string>
+    <string name="analysis_left_project">Stopped: another project was being opened</string>
 </resources>

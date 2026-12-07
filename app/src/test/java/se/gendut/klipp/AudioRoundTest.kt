@@ -178,6 +178,11 @@ class AudioRoundTest {
         assertEquals(3, shorts(p.output).size)
     }
 
+    /**
+     * The old path's chains per piece (the continuous mix switched off – the default – or a project it can't play): a live
+     * value and a sync reach every piece's chain of a clip, and freeing takes them all. (The continuous mix's live
+     * controls: LivePreviewTest.)
+     */
     @Test fun registryLiveSyncAndRelease() {
         val fx = FakeFx()
         val r = FxRegistry(fx)
@@ -222,6 +227,51 @@ class AudioRoundTest {
         // without a registry (export in tests without the engine) it still builds – without effects
         val plain = CompositionBuilder.buildFull(s, { android.net.Uri.parse("file:///m/$it.mp4") })!!.composition
         assertTrue(plain.sequences.flatMap { it.editedMediaItems }.flatMap { it.effects.audioProcessors }.none { it is FxProcessor })
+    }
+
+    private fun fxSnap(clips: String, transitions: String) = Snapshot.parse(JSONObject("""{"playhead":0,"fps":25,"canUndo":true,"canRedo":false,
+          "media":[{"id":1,"name":"a","duration":20,"hasVideo":false,"hasAudio":true}],
+          "sequence":{"width":1920,"height":1080,"duration":6,"video":[],"audio":[
+            {"id":5,"name":"A1","locked":false,"muted":false,"volumeDb":0,
+             "afx":[{"i":1,"id":"chorus_flanger","on":true,"p":{}}],
+             "clips":$clips,"transitions":$transitions}]}}"""))
+
+    /**
+     * F68, the old path (the continuous mix switched off – the default – or a project it can't play, design 2.5): a fade
+     * doesn't start a clip's effects over – the clip was cut into an item per fade edge, each with a new clip chain and a
+     * new track chain, so an echo's repeats stopped dead where the fade-out began. (The continuous mix: one chain per
+     * clip and per track, ContinuousMixTest.aClipEffectGoesOnIntoItsTransitionHandle, aTrackEchoCarriesOnAcrossAClipBoundary.)
+     */
+    @Test fun oneEffectChainPerClipAcrossFades() {
+        val s = fxSnap("""[{"id":12,"item":1,"name":"a","start":0,"duration":6,"sourceIn":0,"speed":1,"link":null,"levelDb":0,
+               "afx":[{"i":2,"id":"delay","on":true,"p":{}}]}]""",
+            """[{"id":20,"effect":"constant_power","start":4,"duration":2,"from":12,"to":null}]""")
+        val fx = FakeFx()
+        val comp = CompositionBuilder.buildFull(s, { android.net.Uri.parse("file:///m/$it.mp4") }, fx = FxRegistry(fx))!!.composition
+        val items = comp.sequences.flatMap { it.editedMediaItems }.filter { e -> e.effects.audioProcessors.any { it is FxProcessor } }
+        assertEquals("one item for the clip, fade and all", 1, items.size)
+        assertEquals("one clip chain and one track chain", 2, fx.log.count { it.startsWith("new") })
+        assertEquals(1, fx.log.count { it.startsWith("new") && it.contains("\"delay\"") })
+    }
+
+    /**
+     * F68, the old path (the continuous mix switched off – the default – or a project it can't play, design 2.5): in a
+     * dissolve each clip has one item of its own on the base sequence; its handle under the dissolve (the incoming clip
+     * before the cut, the outgoing one after it) is still a separate item with chains of its own, so both clips' effects
+     * start over at the cut. (The continuous mix: one voice and one chain per clip, its handle included –
+     * ContinuousPlanTest.oneVoicePerClipFromItsFirstAudibleFrameToItsLast, ContinuousMixTest.aClipEffectGoesOnIntoItsTransitionHandle.)
+     */
+    @Test fun aDissolveKeepsOneBaseChainPerClip() {
+        val s = fxSnap("""[{"id":12,"item":1,"name":"a","start":0,"duration":3,"sourceIn":2,"speed":1,"link":null,"levelDb":0,
+               "afx":[{"i":2,"id":"delay","on":true,"p":{}}]},
+             {"id":13,"item":1,"name":"a","start":3,"duration":3,"sourceIn":10,"speed":1,"link":null,"levelDb":0,
+               "afx":[{"i":3,"id":"delay","on":true,"p":{}}]}]""",
+            """[{"id":20,"effect":"constant_power","start":2.5,"duration":1,"from":12,"to":13}]""")
+        val fx = FakeFx()
+        val comp = CompositionBuilder.buildFull(s, { android.net.Uri.parse("file:///m/$it.mp4") }, fx = FxRegistry(fx))!!.composition
+        val items = comp.sequences.flatMap { it.editedMediaItems }.filter { e -> e.effects.audioProcessors.any { it is FxProcessor } }
+        assertEquals("a base item and a handle per clip", 4, items.size)
+        assertEquals("a clip chain per item", 4, fx.log.count { it.startsWith("new") && it.contains("\"delay\"") })
     }
 
     @Test fun normalizationRespectsTruePeak() {

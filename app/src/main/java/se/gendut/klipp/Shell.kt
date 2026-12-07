@@ -1,5 +1,6 @@
 package se.gendut.klipp
 
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -566,7 +567,10 @@ internal fun EditPage(
                 // (the selected clips' stretch: the chip can render just that)
                 if (!state.simple) {
                     val sel = (state.multi + listOfNotNull(state.selected)).let { ids -> state.clips.filter { it.id in ids } }
-                    RenderChip(Modifier.align(Alignment.TopEnd).padding(top = 34.dp, end = 10.dp),
+                    // (in the ruler's row, at its right end: under the ruler it floated over the top track – a caption's or a
+                    // title's edge there could not be taken hold of without scrolling it out from under the chip; the ruler
+                    // has nothing of its own to take hold of, and the time under the chip is reached by scrolling)
+                    RenderChip(Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 6.dp),
                         selection = if (sel.isEmpty()) null else sel.minOf { it.start }.toDouble()..sel.maxOf { it.end }.toDouble())
                 }
                 // (in simple mode too: the strip's marks on the edit points select a transition or an edit point)
@@ -642,8 +646,14 @@ internal fun UndoRedo(state: EditorState, undo: () -> Unit, redo: () -> Unit) {
  */
 internal class DockItem(
     val icon: ImageVector, val label: String, val tag: String? = null, val primary: Boolean = false,
-    val tint: Color? = null, val marked: Boolean = false, val strong: Boolean = false, val desc: String? = null, val onClick: () -> Unit,
+    val tint: Color? = null, val marked: Boolean = false, val strong: Boolean = false, val desc: String? = null,
+    /** Choices in a menu that a press opens over the item, in place of an action of its own. */
+    val menu: List<DockChoice>? = null,
+    val onClick: () -> Unit = {},
 )
+
+/** A choice in a dock item's menu ([DockItem.menu]); one that can't be made now is shown dimmed. */
+internal class DockChoice(val label: String, val tag: String, val enabled: Boolean = true, val onClick: () -> Unit)
 
 /**
  * The smallest a dock name shrinks to on one line before it breaks onto two. (8, not the 8.5 it was in the phone's own
@@ -657,13 +667,15 @@ internal fun DockAction(item: DockItem, modifier: Modifier = Modifier) {
     val src = remember { MutableInteractionSource() }
     val bg by animateColorAsState(if (item.primary) K.Primary else K.Primary.copy(alpha = 0f), label = "db")
     val fg = item.tint ?: if (item.primary) K.OnPrimary else K.OnSurface
+    var menuOpen by remember(item.tag) { mutableStateOf(false) }
     Column(
         modifier.height(64.dp).pressPop(src, 0.88f)
             .then(if (item.tag != null) Modifier.testTag(item.tag) else Modifier)
             .semantics { selected = item.primary; item.desc?.let { contentDescription = it } }
             // a long press: what it does (its help text, else its description)
             .combinedClickable(interactionSource = src, indication = null, onLongClick = longHelp(item.label, HelpTexts.of(item.tag) ?: item.desc)) {
-                if (item.strong) haptics.heavy() else haptics.press(); item.onClick()
+                if (item.strong) haptics.heavy() else haptics.press()
+                if (item.menu != null) menuOpen = true else item.onClick()
             },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -697,7 +709,78 @@ internal fun DockAction(item: DockItem, modifier: Modifier = Modifier) {
                 autoSize = TextAutoSize.StepBased(minFontSize = if (oneLine) ONE_LINE_MIN else 7.sp, maxFontSize = 11.sp, stepSize = 0.5.sp),
             )
         }
+        item.menu?.let { choices ->
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, shape = RoundedCornerShape(20.dp), containerColor = K.SurfaceHighest) {
+                for (c in choices) DropdownMenuItem(
+                    text = { Text(c.label, color = if (c.enabled) K.OnSurface else K.Outline, fontWeight = FontWeight.Medium) },
+                    enabled = c.enabled, onClick = { menuOpen = false; haptics.confirm(); c.onClick() },
+                    modifier = Modifier.testTag(c.tag),
+                )
+            }
+        }
     }
+}
+
+/**
+ * Copy and paste for the clips [ids] (the selected clip, or the selected group), as one dock item with its choices:
+ * Copy; Paste attributes (the copied clip's settings onto these – [askAttributes] opens the choice of which); Paste and
+ * Paste insert at the playhead; [toSource] = the clip opened in the source monitor with its in and out. The pastes are
+ * dimmed while nothing is copied. Null where the timeline has no copy and paste (no engine; the magnetic timeline,
+ * whose clips are placed by its own rules).
+ */
+@Composable
+internal fun clipboardItem(state: EditorState, ids: () -> Collection<Long>, askAttributes: () -> Unit, toSource: (() -> Unit)? = null): DockItem? {
+    if (state.onCopyClips == null || state.magnetic) return null
+    val has = state.clipboard != null
+    return DockItem(Ic.Copy, stringResource(R.string.clipboard_copy), "ctx:copy", desc = stringResource(R.string.clipboard_copy_desc), menu = listOfNotNull(
+        DockChoice(stringResource(R.string.clipboard_copy), "copy:copy") { state.copyClips(ids()) },
+        DockChoice(stringResource(R.string.clipboard_attributes), "copy:attributes", has) { askAttributes() },
+        DockChoice(stringResource(R.string.clipboard_paste_over), "copy:paste", has) { state.pasteClips(false) },
+        DockChoice(stringResource(R.string.clipboard_paste_insert), "copy:insert", has) { state.pasteClips(true) },
+        toSource?.let { DockChoice(stringResource(R.string.app_copy), "copy:source") { it() } },
+    ))
+}
+
+/**
+ * Paste attributes: which of the copied clip's settings go onto the clips [ids]. What the clipboard can't give (no
+ * picture copied, no sound) isn't shown; everything shown starts ticked.
+ */
+@Composable
+internal fun PasteAttributesDialog(state: EditorState, ids: Collection<Long>, onDismiss: () -> Unit) {
+    val offers = state.clipboard?.offers ?: run { onDismiss(); return }
+    var what by remember { mutableStateOf(offers) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.clipboard_attr_title)) },
+        text = {
+            Column {
+                Text(stringResource(R.string.clipboard_attr_hint), color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
+                @Composable fun row(label: Int, tag: String, on: Boolean, set: (Boolean) -> Unit) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(on, role = Role.Checkbox, onValueChange = set).padding(vertical = 4.dp).testTag(tag),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.Checkbox(on, null, colors = androidx.compose.material3.CheckboxDefaults.colors(checkedColor = K.Primary, checkmarkColor = K.OnPrimary, uncheckedColor = K.Outline))
+                        Spacer(Modifier.width(10.dp))
+                        Text(stringResource(label), color = K.OnSurface, fontSize = 15.sp)
+                    }
+                }
+                if (offers.motion) row(R.string.clipboard_attr_motion, "attr:motion", what.motion) { what = what.copy(motion = it) }
+                if (offers.opacity) row(R.string.clipboard_attr_opacity, "attr:opacity", what.opacity) { what = what.copy(opacity = it) }
+                if (offers.color) row(R.string.clipboard_attr_color, "attr:color", what.color) { what = what.copy(color = it) }
+                if (offers.picture) row(R.string.clipboard_attr_picture, "attr:picture", what.picture) { what = what.copy(picture = it) }
+                if (offers.volume) row(R.string.clipboard_attr_volume, "attr:volume", what.volume) { what = what.copy(volume = it) }
+                if (offers.soundFx) row(R.string.clipboard_attr_soundfx, "attr:soundfx", what.soundFx) { what = what.copy(soundFx = it) }
+                // a message (an action refused, an error) shows in the dialog, not behind it
+                MessageHost(inline = true)
+            }
+        },
+        confirmButton = {
+            FlatTextButton(onClick = { onDismiss(); state.pasteAttributes(ids, what) }, enabled = what.any, modifier = Modifier.testTag("attr:paste")) { Text(stringResource(R.string.clipboard_paste)) }
+        },
+        dismissButton = { FlatTextButton(onClick = onDismiss) { Text(stringResource(R.string.app_cancel)) } },
+        containerColor = K.SurfaceHigh,
+    )
 }
 
 /**
@@ -819,8 +902,14 @@ private fun AddDock(state: EditorState) {
         )
         return
     }
+    // what was copied can be pasted at the playhead: over what lies there, or pushed in (not on the magnetic timeline)
+    val paste = if (state.clipboard != null && state.onPasteClips != null && !state.magnetic) DockItem(Ic.Paste, stringResource(R.string.clipboard_paste), "add:paste", menu = listOf(
+        DockChoice(stringResource(R.string.clipboard_paste_over), "paste:over") { state.pasteClips(false) },
+        DockChoice(stringResource(R.string.clipboard_paste_insert), "paste:insert") { state.pasteClips(true) },
+    )) else null
     DockItems(
-        listOf(
+        listOfNotNull(
+            paste,
             DockItem(Ic.Media, stringResource(R.string.design_add_media), "add:media") { add(AddAction.MEDIA) },
             // (a short name on the button; the sheet and the read-out name say what it is: the sound library)
             DockItem(Ic.Note, stringResource(R.string.design_add_sound), "add:sound", desc = stringResource(R.string.sfx_title)) { add(AddAction.SOUND) },
@@ -844,6 +933,12 @@ private fun ClipDock(state: EditorState) {
     val isSound = sel?.kind == ClipKind.AUDIO || sel?.kind == ClipKind.MUSIC
     val isTitle = sel?.kind == ClipKind.TITLE
     val back = stringResource(R.string.app_back)
+    // copy and paste: one item with its choices (the clip, or its whole compound clip); Open in Source is one of them
+    var askAttributes by remember { mutableStateOf(false) }
+    val copyIds = { state.selected?.let { state.withPartners(listOf(it)) }.orEmpty() }
+    if (askAttributes) PasteAttributesDialog(state, copyIds()) { askAttributes = false }
+    val copyItem = clipboardItem(state, copyIds, { askAttributes = true },
+        toSource = state.onCopyToSource?.takeIf { !isTitle }?.let { copy -> { state.selected?.let { copy(it) }; Unit } })
     // the label and on/off: behind More, or in the row itself where there is room (a title)
     val labelItem = DockItem(Ic.Tag, stringResource(R.string.app_label), "ctx:label", primary = sel?.label != null) { row(DockRow.LABEL) }
     val powerItem = DockItem(Ic.Power, stringResource(if (sel?.enabled == false) R.string.app_enable else R.string.app_disable), "ctx:power") {
@@ -863,7 +958,8 @@ private fun ClipDock(state: EditorState) {
     ) { r ->
         if (r == DockRow.SPEED) DockScroll(onBack = { row(DockRow.NONE) }) {
             val cur = sel?.speed ?: 1f
-            for (p in listOf(25, 50, 100, 150, 200, 400)) {
+            val steps = listOf(25, 50, 100, 150, 200, 400)
+            for (p in steps) {
                 // (the speed the clip has is never out of sight)
                 val on = abs(cur * 100 - p) < 0.5f
                 DockStep("$p%", on, modifier = Modifier.inViewWhen(on)) { state.selected?.let { state.setSpeed(it, p) } }
@@ -874,13 +970,24 @@ private fun ClipDock(state: EditorState) {
             val clipFps = sel?.takeIf { it.kind == ClipKind.VIDEO && it.item > 0 }
                 ?.let { MediaProbe.frameRate(state.uriOfItem?.invoke(it.item), 0.0) }?.takeIf { it > 0.0 }?.let(::standardFps) ?: 0.0
             val proj = projectFps
+            var conformOn = false
             if (clipFps > proj * 1.01 && proj >= 1.0) {
                 val pc = Math.round(100.0 * proj / clipFps).toInt().coerceAtLeast(1)
                 val exact = abs(100.0 * proj / clipFps - pc) < 0.01
                 val on = abs(cur * 100 - pc) < 0.5f
+                conformOn = on
                 fun fps(f: Double) = if (abs(f - Math.round(f)) < 0.01) Math.round(f).toString() else "%.2f".format(f)
                 DockStep(stringResource(R.string.app_conform, fps(clipFps), fps(proj)) + if (exact) "" else " ≈", on, "speed:conform",
                     modifier = Modifier.inViewWhen(on)) { state.selected?.let { state.setSpeed(it, pc) } }
+            }
+            // any speed, or the length the clip is to have (advanced mode): the steps are six speeds – a shot that must fill
+            // four seconds, or play at 80 %, had no way. A speed that is none of the steps shows here, lit
+            if (!simple && sel != null) {
+                var ask by remember { mutableStateOf(false) }
+                val own = !SpeedFit.isStep(cur * 100.0, steps) && !conformOn
+                DockStep(if (own) SpeedFit.text(cur * 100.0) + "%" else stringResource(R.string.speed_custom), own, "speed:custom", modifier = Modifier.inViewWhen(own)) { ask = true }
+                if (ask) SpeedDialog(sel.length, cur, onDismiss = { ask = false },
+                    onSpeed = { p -> ask = false; state.setSpeed(sel.id, p) }, onLength = { s -> ask = false; state.fitLength(sel.id, s) })
             }
             // ramp: the speed changes smoothly along the clip (advanced mode: simple mode has the steps)
             if (!simple) state.onSpeedRamp?.let { ramp ->
@@ -913,8 +1020,8 @@ private fun ClipDock(state: EditorState) {
                     val keyed = p.kf["level"].orEmpty().isNotEmpty()
                     PropSlider(
                         stringResource(if (keyed && simple) R.string.simple_reason_volume_curve else if (keyed) R.string.app_clip_volume_keyframe else R.string.app_volume), p.levelDb, -40f, 15f, 0f, { "%+.1f dB".format(it).replace('-', '−') }, "level",
-                        onLive = { v -> state.setLive(p.copy(levelDb = v)) }, enabled = !(keyed && simple),
-                    ) { v -> targets.forEach { id -> state.props?.setProps(id, levelDb = v) }; scope.launch { state.endLive() } }
+                        onLive = { v -> state.setLive(p.copy(levelDb = v)) }, enabled = !(keyed && simple), onCancel = { state.dropLive(p.id) },
+                    ) { v -> targets.forEach { id -> state.props?.setProps(id, levelDb = v) }; state.endLiveSoon() }
                 }
             }
         } else if (r == DockRow.LABEL) DockScroll(onBack = { row(DockRow.NONE) }) {
@@ -946,8 +1053,8 @@ private fun ClipDock(state: EditorState) {
                     add(DockItem(Ic.Reverse, stringResource(if (c.reverse) R.string.app_forward else R.string.app_reverse)) { state.toggleReverse(c.id) })
                 }
                 if (!isTitle) state.onBeatMarkers?.let { beats -> add(DockItem(Ic.Bolt, stringResource(R.string.beats_btn), "ctx:beats") { state.selected?.let { beats(it) } }) }
-                if (sel?.kind == ClipKind.VIDEO) state.onReframe?.let { rf -> add(DockItem(Ic.Face, stringResource(R.string.reframe_short), "ctx:reframe") { state.selected?.let { rf(it) } }) }
-                if (sel?.kind == ClipKind.VIDEO) state.onFollowPerson?.let { fp -> add(DockItem(Ic.Person, stringResource(R.string.followperson_short), "ctx:followPerson") { state.selected?.let { fp(it) } }) }
+                if (sel?.kind == ClipKind.VIDEO && !sel.hold) state.onReframe?.let { rf -> add(DockItem(Ic.Face, stringResource(R.string.reframe_short), "ctx:reframe") { state.selected?.let { rf(it) } }) }
+                if (sel?.kind == ClipKind.VIDEO && !sel.hold) state.onFollowPerson?.let { fp -> add(DockItem(Ic.Person, stringResource(R.string.followperson_short), "ctx:followPerson") { state.selected?.let { fp(it) } }) }
                 add(powerItem)
             }
             DockItems(items)
@@ -958,8 +1065,9 @@ private fun ClipDock(state: EditorState) {
                 // on tracks: delete and close the gap (the row's Delete leaves it; the magnetic timeline's always closes up)
                 if (!state.magnetic) add(DockItem(Ic.Ripple, stringResource(R.string.design_ripple_short), "ctx:ripple", tint = K.Error,
                     desc = stringResource(R.string.app_ripple_delete)) { state.selected?.let { row(DockRow.NONE); state.requestRemove(it, true) } })
-                // (a video clip has Copy in its row)
-                if (isSound) state.onCopyToSource?.let { copy ->
+                // (a video clip has Copy in its row; on the magnetic timeline, without copy and paste, a sound clip is opened
+                // in the source from here as before)
+                if (isSound) copyItem?.let { add(it) } ?: state.onCopyToSource?.let { copy ->
                     add(DockItem(Ic.Copy, stringResource(R.string.app_copy)) { state.selected?.let { copy(it) } })
                 }
                 if (sel?.kind == ClipKind.VIDEO) add(DockItem(Ic.Freeze, stringResource(R.string.app_freeze)) { row(DockRow.FREEZE) })
@@ -967,8 +1075,8 @@ private fun ClipDock(state: EditorState) {
                     add(DockItem(Ic.Reverse, stringResource(if (c.reverse) R.string.app_forward else R.string.app_reverse)) { state.toggleReverse(c.id) })
                 }
                 if (!isTitle) state.onBeatMarkers?.let { beats -> add(DockItem(Ic.Bolt, stringResource(R.string.beats_btn), "ctx:beats") { state.selected?.let { beats(it) } }) }
-                if (sel?.kind == ClipKind.VIDEO) state.onReframe?.let { rf -> add(DockItem(Ic.Face, stringResource(R.string.reframe_short), "ctx:reframe") { state.selected?.let { rf(it) } }) }
-                if (sel?.kind == ClipKind.VIDEO) state.onFollowPerson?.let { fp -> add(DockItem(Ic.Person, stringResource(R.string.followperson_short), "ctx:followPerson") { state.selected?.let { fp(it) } }) }
+                if (sel?.kind == ClipKind.VIDEO && !sel.hold) state.onReframe?.let { rf -> add(DockItem(Ic.Face, stringResource(R.string.reframe_short), "ctx:reframe") { state.selected?.let { rf(it) } }) }
+                if (sel?.kind == ClipKind.VIDEO && !sel.hold) state.onFollowPerson?.let { fp -> add(DockItem(Ic.Person, stringResource(R.string.followperson_short), "ctx:followPerson") { state.selected?.let { fp(it) } }) }
                 // the magnetic timeline's storyline commands: a row of their own
                 if (sel != null && state.magnetic) add(DockItem(Ic.Storyline, stringResource(R.string.magnetic_storyline_short), "ctx:magnetic") { row(DockRow.MAGNETIC) })
                 add(labelItem)
@@ -1026,6 +1134,8 @@ private fun ClipDock(state: EditorState) {
                     isTitle -> {
                         // a title has few actions: they are all in its row, nothing behind More
                         if (state.props != null) add(DockItem(Ic.Text, stringResource(R.string.design_edit_short), "ctx:editText", desc = stringResource(R.string.app_edit_text)) { open(0) })
+                        // (a title copied and pasted is the same title once more: its text, look and entrance)
+                        copyItem?.let { add(it) }
                         add(split)
                         if (sel != null && state.magnetic) add(DockItem(Ic.Storyline, stringResource(R.string.magnetic_storyline_short), "ctx:magnetic") { row(DockRow.MAGNETIC) })
                         add(labelItem)
@@ -1042,7 +1152,7 @@ private fun ClipDock(state: EditorState) {
                     else -> {
                         // the picture: position, crop, blending, keying, mask, stabilization, motion blur
                         if (state.props != null) add(DockItem(Ic.Crop, stringResource(R.string.design_picture), "ctx:picture") { open(GROUP_PICTURE) })
-                        state.onCopyToSource?.let { copy -> add(DockItem(Ic.Copy, stringResource(R.string.app_copy), "ctx:copy") { state.selected?.let { copy(it) } }) }
+                        copyItem?.let { add(it) } ?: state.onCopyToSource?.let { copy -> add(DockItem(Ic.Copy, stringResource(R.string.app_copy), "ctx:copy") { state.selected?.let { copy(it) } }) }
                         add(split)
                         add(DockItem(Ic.Speed, stringResource(R.string.app_speed), "ctx:speed") { row(DockRow.SPEED) })
                     }
@@ -1102,6 +1212,9 @@ private fun MultiDock(state: EditorState) {
         }
         return
     }
+    var askAttributes by remember { mutableStateOf(false) }
+    if (askAttributes) PasteAttributesDialog(state, state.multi) { askAttributes = false }
+    val copyItem = if (state.simple) null else clipboardItem(state, { state.multi }, { askAttributes = true })
     val items = buildList {
         // (delete first, as in a clip's row; six share the dock, so two have short names – the whole ones are read out)
         add(DockItem(Ic.Delete, stringResource(R.string.app_delete), "multi:delete", tint = K.Error, strong = true, desc = stringResource(R.string.app_delete_leave_gap)) { state.removeGroup(false) })
@@ -1118,10 +1231,19 @@ private fun MultiDock(state: EditorState) {
             if (whole) add(DockItem(Ic.Ungroup, stringResource(R.string.app_ungroup)) { state.setGrouped(state.multi, false) })
             else add(DockItem(Ic.Group, stringResource(R.string.app_group)) { state.setGrouped(state.multi, true) })
         }
+        // copy and paste for the group (a compound clip – a speed ramp – is copied whole)
+        if (nClips > 0) copyItem?.let { add(it) }
         if (nClips > 0) add(DockItem(Ic.Tag, stringResource(R.string.app_label), "multi:label") { state.dockRow = DockRow.LABEL })
-        if (nClips > 0) add(DockItem(Ic.Power, stringResource(R.string.app_toggle_enabled), "multi:power") { state.toggleEnabled(state.multi) })
-        // separate sound (a recorder, another camera): lined up by the audio
-        if (state.props != null && nClips > 1) add(DockItem(Ic.SyncAudio, stringResource(R.string.design_sync_short), "syncAudio", desc = stringResource(R.string.app_sync_audio)) { state.syncByAudio(state.multi) })
+        // on/off, and separate sound (a recorder, another camera) lined up by the audio: in the row – or, where Copy has
+        // taken a place in it (six share the dock: a seventh leaves none wide enough to press), behind More
+        val syncs = state.props != null && nClips > 1
+        if (copyItem != null && nClips > 0) add(DockItem(Ic.More, stringResource(R.string.design_more), "multi:more", menu = listOfNotNull(
+            DockChoice(stringResource(R.string.app_toggle_enabled), "multi:power") { state.toggleEnabled(state.multi) },
+            if (syncs) DockChoice(stringResource(R.string.app_sync_audio), "syncAudio") { state.syncByAudio(state.multi) } else null,
+        ))) else {
+            if (nClips > 0) add(DockItem(Ic.Power, stringResource(R.string.app_toggle_enabled), "multi:power") { state.toggleEnabled(state.multi) })
+            if (syncs) add(DockItem(Ic.SyncAudio, stringResource(R.string.design_sync_short), "syncAudio", desc = stringResource(R.string.app_sync_audio)) { state.syncByAudio(state.multi) })
+        }
     }
     DockItems(items, Modifier.testTag("multiBar"))
 }

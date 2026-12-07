@@ -787,8 +787,10 @@ object Spektra {
     private const val SIZE = 33
     // 32: the film browser bakes every film and paper for its cards, and a card picked or held should not bake again
     // (a 33³ table is about 430 KB: 32 are about 14 MB)
-    private val cache = object : LinkedHashMap<String, CubeLut>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CubeLut>?) = size > 32
+    /** A bake and the base table object it was baked from (see [composite]). */
+    private class Baked(val base: CubeLut?, val lut: CubeLut)
+    private val cache = object : LinkedHashMap<String, Baked>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Baked>?) = size > 32
     }
 
     fun clearCache() = synchronized(cache) { cache.clear() }
@@ -818,7 +820,10 @@ object Spektra {
         // only what the colors depend on ([Model]'s settings): halation, grain, diffusion … don't rebake
         val colors = film.forEffects().colorsOnly()
         val key = "${base?.name}|${if (base != null) mixQ else 0f}|$colors"
-        synchronized(cache) { cache[key]?.let { return it } }
+        // the key names the base, but a LUT imported again keeps its name with other contents: a bake counts only for
+        // the same table object (as in [OpenDrt.composite]; a bake still running with the old table when the new one
+        // came in stores its result after [clearCache])
+        synchronized(cache) { cache[key]?.let { if (it.base === base) return it.lut } }
         val m = Model(colors)
         val d = FloatArray(SIZE * SIZE * SIZE * 3)
         val n1 = (SIZE - 1).toFloat()
@@ -844,7 +849,7 @@ object Spektra {
         }
         work.forEach { it.join() }
         val lut = CubeLut("spektrafilm $key", SIZE, d, floatArrayOf(0f, 0f, 0f), floatArrayOf(1f, 1f, 1f))
-        synchronized(cache) { cache[key] = lut }
+        synchronized(cache) { cache[key] = Baked(base, lut) }
         return lut
     }
 

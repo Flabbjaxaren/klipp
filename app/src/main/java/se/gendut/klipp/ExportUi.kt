@@ -64,6 +64,11 @@ fun ExportOptions(
     hlgWhyNot: String? = null,
     /** What HLG makes of the grades (see hlgSdrNote): some or all clips go in as SDR. */
     hlgSdrNote: String? = null,
+    /**
+     * The project is Mono: the export is mono whatever [s] says ([ExportSettings.mono] means "also downmix a Stereo
+     * project"), so Mono shows as chosen and Stereo can't be picked. The settings themselves are left as they are.
+     */
+    projectMono: Boolean = false,
     onChange: (ExportSettings) -> Unit,
 ) {
     // the same plan the export itself follows: what is made, what is refused, what to know
@@ -240,6 +245,15 @@ fun ExportOptions(
     })
     if (!plan.hlg && hlgWhyNot != null) Note(stringResource(R.string.exportui_hlg_why_not, hlgWhyNot))
     if (plan.hlg && hlgSdrNote != null) Note(hlgSdrNote)
+    // either HDR file as Dolby Vision 8.4, on phones with a Dolby Vision encoder (the same HLG underneath)
+    if ((plan.hdr || plan.hlg) && se.gendut.klipp.engine.EncoderCaps.dolbyVisionSupported) {
+        SectionLabel(stringResource(R.string.exportui_hdr_format))
+        Chips {
+            Choice(stringResource(R.string.exportui_hdr_format_hevc), !plan.effective.dolby, true, "exp:hevcHdr") { onChange(s.copy(dolby = false)) }
+            Choice(stringResource(R.string.exportui_hdr_format_dv), plan.effective.dolby, true, "exp:dv") { onChange(s.copy(dolby = true)) }
+        }
+        if (plan.effective.dolby) Note(stringResource(R.string.exportui_note_dv))
+    }
 
         }
         else -> {
@@ -259,9 +273,11 @@ fun ExportOptions(
             Opt(r, if (r == 0) projects else srLabel(r), key = "sr$r")
         }, s.sampleRate, "exp:sr") { onChange(s.copy(sampleRate = it)) }
         Chips {
-            Choice(stringResource(R.string.exportui_stereo), !s.mono, true, "exp:stereo") { onChange(s.copy(mono = false)) }
-            Choice(stringResource(R.string.exportui_mono), s.mono, true, "exp:mono") { onChange(s.copy(mono = true)) }
+            Choice(stringResource(R.string.exportui_stereo), !s.mono && !projectMono, !projectMono, "exp:stereo") { onChange(s.copy(mono = false)) }
+            Choice(stringResource(R.string.exportui_mono), s.mono || projectMono, !projectMono, "exp:mono") { onChange(s.copy(mono = true)) }
         }
+        if (projectMono) Text(stringResource(R.string.exportui_project_mono), color = K.OnSurfaceVar, fontSize = 12.sp,
+            modifier = Modifier.padding(horizontal = 16.dp).testTag("exp:projectMono"))
     }
         }
     }
@@ -281,6 +297,8 @@ fun ExportDialog(
     hlgWhyNot: String? = null,
     /** What HLG makes of the grades (see hlgSdrNote): some or all clips go in as SDR. */
     hlgSdrNote: String? = null,
+    /** The project is Mono (see [ExportOptions]). */
+    projectMono: Boolean = false,
     onDismiss: () -> Unit,
     /** Simple mode's *Save and share*: the same export, then the phone's share sheet for the file (null: not offered). */
     onShare: ((ExportSettings, String) -> Unit)? = null,
@@ -316,11 +334,11 @@ fun ExportDialog(
                             if (s.exportDate) 1 else 0, { s = s.copy(exportDate = it == 1) },
                             Modifier.weight(1f), height = 40.dp, tag = { if (it == 0) "exp:dateFirst" else "exp:dateNow" })
                     }
-                    ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, hlgSdrNote) { s = it }
+                    ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, hlgSdrNote, projectMono) { s = it }
                 }
                 Text(
                     "${ow}×$oh · ${stringResource(R.string.exportui_fps_value, fpsLabel(plan.fps))} · ${codecName(plan.effective.codec)}" +
-                        (if (plan.hlg) " HLG" else if (plan.hdr) " HDR" else if (plan.tenBit) " 10-bit" else "") + " · " +
+                        (if (plan.effective.dolby) "" else if (plan.hlg) " HLG" else if (plan.hdr) " HDR" else if (plan.tenBit) " 10-bit" else "") + " · " +
                         (if (s.bitrateMbps > 0f) mbpsLabel(s.bitrateMbps.toDouble()) else stringResource(R.string.exportui_auto_lower)) + " · ≈ ${sizeLabel(mb)}",
                     color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).testTag("exp:summary"),
@@ -356,6 +374,7 @@ fun ExportDialog(
 fun codecName(mime: String): String = EncoderCaps.codecs.firstOrNull { it.mime == mime }?.label?.substringBefore(" ·") ?: when (mime) {
     MimeTypes.VIDEO_H265 -> "HEVC"
     MimeTypes.VIDEO_AV1 -> "AV1"
+    MimeTypes.VIDEO_DOLBY_VISION -> "Dolby Vision 8.4"
     else -> "H.264"
 }
 
@@ -374,6 +393,7 @@ fun exportIssueText(i: se.gendut.klipp.engine.ExportPlan.Issue, plan: se.gendut.
         se.gendut.klipp.engine.ExportPlan.Kind.HDR_TO_SDR -> Str.t(R.string.exportplan_hdr_sdr)
         se.gendut.klipp.engine.ExportPlan.Kind.HDR_GRADED -> Str.t(R.string.app_hdr_blocked)
         se.gendut.klipp.engine.ExportPlan.Kind.HLG_NOT_READY -> Str.t(R.string.exportplan_hlg_not_ready)
+        se.gendut.klipp.engine.ExportPlan.Kind.DV_NONE -> Str.t(R.string.exportplan_dv_none)
     }
 }
 

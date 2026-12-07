@@ -427,19 +427,39 @@ data class GradeNode(
         val neighbors get() = blur > 0f || pixel > 0f || denoise > 0f
     }
 
-    /**
-     * The uniform values – computed once per node (curve tables, LUT, OpenDRT baking) and reused: a node never
-     * changes (every edit is a new node). Declared in the body, so it is not part of equals/hashCode/copy.
-     */
-    private val paramsMemo by lazy(LazyThreadSafetyMode.PUBLICATION) { computeParams() }
+    /** Computed values and the [LutStore.generation] they were computed under. */
+    private class Memo(val stamp: Int, val p: Params)
 
-    fun params(): Params = paramsMemo
+    /**
+     * The uniform values – computed once per node (curve tables, LUT, OpenDRT baking) and reused: every edit is a new
+     * node. Declared in the body, so they are not part of equals/hashCode/copy. The node's own fields are not all they
+     * read, though: a LUT is read from [LutStore] by name, and importing another file under that name (or deleting it)
+     * changes what the name holds. So a node with a LUT keeps its values only as long as the store's generation is the
+     * one they were computed under – otherwise a clip nobody touched, or a node brought back by undo, went on showing
+     * and exporting the old table, and the render caches (keyed on the new contents) were filled with it. A node
+     * without a LUT reads nothing there and is never computed again.
+     */
+    @Volatile private var sdrMemo: Memo? = null
 
     /** The same values for an HLG export: OpenDRT baked with its Rec.2100 HLG encoding (see [ClipGrade.hlgReady]). */
-    private val hlgMemo by lazy(LazyThreadSafetyMode.PUBLICATION) { computeParams(hlg = true) }
+    @Volatile private var hlgMemo: Memo? = null
+
+    private fun memo(hlg: Boolean): Params {
+        // the stamp is read before computing: values computed while a LUT was imported keep the older stamp and are
+        // computed again on the next call, never kept as if they had the new table
+        val stamp = if (hasLut) LutStore.generation else 0
+        (if (hlg) hlgMemo else sdrMemo)?.let { if (it.stamp == stamp) return it.p }
+        // two threads at once may both compute (as the lazy values did before): either result is right
+        val p = computeParams(hlg)
+        val m = Memo(stamp, p)
+        if (hlg) hlgMemo = m else sdrMemo = m
+        return p
+    }
+
+    fun params(): Params = memo(false)
 
     /** [params], or with [hlg] (and OpenDRT in the node) the values for an HLG export. */
-    fun params(hlg: Boolean): Params = if (hlg && drt != null) hlgMemo else paramsMemo
+    fun params(hlg: Boolean): Params = memo(hlg && drt != null)
 
     private fun computeParams(hlg: Boolean = false): Params {
         val l = lift.rgb(); val g = gamma.rgb(); val gn = gain.rgb(); val o = offset.rgb()
@@ -816,8 +836,13 @@ data class ClipGrade(
     /**
      * The whole chain on a bitmap (preview and scopes). With [keyOf] = a node id, that node's key is shown
      * in grayscale instead (a highlight view): white = the node applies, black = it doesn't.
+     *
+     * [filmRef]: the short side of the clip's original, when [src] is a smaller picture of it (a card, a scope, a
+     * still) – a film's sizes in pixels are the export's ([FilmFx.Frame]), and taken in a small picture's own pixels
+     * the sharpening's halo came out as many times wider as the picture is smaller, and the grain weaker. 0 = [src] is
+     * the picture itself.
      */
-    fun applyTo(src: android.graphics.Bitmap, keyOf: Int? = null): android.graphics.Bitmap {
+    fun applyTo(src: android.graphics.Bitmap, keyOf: Int? = null, filmRef: Int = 0): android.graphics.Bitmap {
         val w = src.width; val h = src.height
         val px = IntArray(w * h)
         src.getPixels(px, 0, w, 0, 0, w, h)
@@ -858,7 +883,7 @@ data class ClipGrade(
                 // (blended with the node's output by the node's mix × key, as the GPU's last film pass does)
                 p.film?.let { f ->
                     val before = img
-                    val filmed = FilmFx.applyEncoded(FilmFx.setup(f), img, w, h, 0L)
+                    val filmed = FilmFx.applyEncoded(FilmFx.setup(f), img, w, h, 0L, filmRef)
                     img = if (p.mix >= 0.9999f && keys == null) filmed
                         else FloatArray(filmed.size) { i -> before[i] + (filmed[i] - before[i]) * p.mix * (keys?.get(i / 3) ?: 1f) }
                 }
@@ -1016,7 +1041,7 @@ class Stabilization(val path: WindowTrack, val strength: Float = 0.6f, val mode:
         val pl = FloatArray(n) { kotlin.math.ln(path.s[it].coerceAtLeast(1e-3f)) }
         val pr = path.r.copyOf()
         // desired path
-        fun target(v: FloatArray): FloatArray = if (mode == 1) FloatArray(n) { v.average().toFloat() } else WindowTrack.gauss(v, sigma)
+        fun target(v: FloatArray): FloatArray = if (mode == 1) tripodTarget(v) else WindowTrack.gauss(v, sigma)
         var sx = target(px); var sy = target(py); var sl = target(pl); var sr = target(pr)
         fun fits(i: Int, z: Float) = covers(corr(px[i], py[i], pl[i], pr[i], sx[i], sy[i], sl[i], sr[i]), z, hw, hh)
         // smallest zoom that suffices for the desired path
@@ -1101,6 +1126,13 @@ class Stabilization(val path: WindowTrack, val strength: Float = 0.6f, val mode:
     override fun hashCode() = ((path.hashCode() * 31 + strength.hashCode()) * 31 + mode) * 31 + maxZoom.hashCode()
 
     companion object {
+        /**
+         * Tripod: every frame aims at the path's mean. The mean is summed once (in Double, in index order, rounded to
+         * Float once) and copied into every frame – summing it again per frame made a tripod solve quadratic in the
+         * path's length, seconds for a long 60 fps range.
+         */
+        internal fun tripodTarget(v: FloatArray): FloatArray { val m = v.average().toFloat(); return FloatArray(v.size) { m } }
+
         fun fromJson(o: JSONObject?): Stabilization? {
             val p = WindowTrack.fromJson(o?.optJSONObject("path")) ?: return null
             return Stabilization(p, o!!.optDouble("str", 0.6).toFloat(), o.optInt("mode", 0).coerceIn(0, 1), o.optDouble("zmax", 1.3).toFloat().coerceIn(1f, 1.5f))
@@ -1704,6 +1736,10 @@ class GradeNodeEffect(
         private var curvesUp: Array<FloatArray>? = p.curves
         private var lutUp: CubeLut? = p.lut
         private var hslUp: Array<FloatArray>? = p.hsl
+        /** The uniforms that follow from [p] and [lut] alone – made again only when either has changed (see [NodeUniforms]). */
+        private var u = NodeUniforms.of(p, lut)
+        /** The window's uniforms: reused arrays, rewritten every frame (a tracked window moves). */
+        private val winU = WindowUniforms()
 
         init {
             var pg: GlProgram? = null
@@ -1752,9 +1788,12 @@ class GradeNodeEffect(
 
         private var aspect = 16f / 9f
         private var texW = 1920; private var texH = 1080
+        /** One texel as a uniform – changes only with the input size, so it is set here and not every frame. */
+        private val texel = floatArrayOf(1f / texW, 1f / texH)
 
         override fun configure(inputWidth: Int, inputHeight: Int): Size {
             if (inputWidth > 0 && inputHeight > 0) { aspect = inputWidth.toFloat() / inputHeight; texW = inputWidth; texH = inputHeight }
+            texel[0] = 1f / texW; texel[1] = 1f / texH
             PassTimes.noteSize(inputWidth, inputHeight)
             return Size(inputWidth, inputHeight)
         }
@@ -1765,6 +1804,8 @@ class GradeNodeEffect(
             if (main) live?.let { Occlusion.sawMain(it.first) }
             try {
                 live?.let { LiveGrades.get(it) }?.let { cur -> if (cur !== p) adopt(cur) }
+                // after adopt: new values or a new LUT give new uniforms, the same ones keep theirs
+                u = u.forFrame(p, lut)
                 program.use()
                 program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
                 program.setSamplerTexIdUniform("uCurves", curveTex, 1)
@@ -1772,15 +1813,14 @@ class GradeNodeEffect(
                 program.setFloatsUniform("uGammaExp", p.gammaExp)
                 program.setFloatsUniform("uGain", p.gain)
                 program.setFloatsUniform("uOffset", p.offset)
-                program.setFloatsUniform("uYSide", p.ySide ?: floatArrayOf(0f, 1f, 1f))
+                program.setFloatsUniform("uYSide", u.ySide)
                 program.setFloatUniform("uUseY", if (p.ySide != null) 1f else 0f)
                 program.setFloatUniform("uContrast", p.contrast)
                 program.setFloatUniform("uPivot", p.pivot)
                 program.setFloatsUniform("uWb", p.wb)
                 program.setFloatUniform("uSat", p.sat)
                 program.setFloatUniform("uDensity", p.density)
-                // GLSL matrices are column-major
-                program.setFloatsUniform("uHue", transpose3(p.hueMat))
+                program.setFloatsUniform("uHue", u.hue)
                 program.setFloatUniform("uMix", p.mix)
                 program.setFloatUniform("uUseCurves", if (p.curves != null) 1f else 0f)
                 program.setSamplerTexIdUniform("uHsl", hslTex, 3)
@@ -1789,27 +1829,27 @@ class GradeNodeEffect(
                 program.setFloatUniform("uUseLut", if (p.lut != null) 1f else 0f)
                 program.setFloatUniform("uLutSize", lut.size.toFloat())
                 program.setFloatUniform("uLutTiles", lut.tilesPerRow.toFloat())
-                program.setFloatsUniform("uLutTex", floatArrayOf(lut.texWidth.toFloat(), lut.texHeight.toFloat()))
+                program.setFloatsUniform("uLutTex", u.lutTex)
                 program.setFloatsUniform("uLutMin", lut.domainMin)
                 program.setFloatsUniform("uLutMax", lut.domainMax)
                 program.setFloatUniform("uLutMix", p.lutMix)
                 val q = p.qual
                 program.setFloatUniform("uUseQual", if (q != null) 1f else 0f)
-                program.setFloatsUniform("uQualHue", floatArrayOf((q?.hue ?: 0f) / 360f, (q?.hueWidth ?: 360f) / 720f, q?.soft ?: 0.1f))
-                program.setFloatsUniform("uQualSat", floatArrayOf(q?.satLo ?: 0f, q?.satHi ?: 1f, q?.soft ?: 0.1f))
-                program.setFloatsUniform("uQualLum", floatArrayOf(q?.lumLo ?: 0f, q?.lumHi ?: 1f, q?.soft ?: 0.1f))
+                program.setFloatsUniform("uQualHue", u.qualHue)
+                program.setFloatsUniform("uQualSat", u.qualSat)
+                program.setFloatsUniform("uQualLum", u.qualLum)
                 program.setFloatUniform("uQualInv", if (q?.invert == true) 1f else 0f)
                 // tracked window: the position at this frame's source time
                 val w = p.win?.let { win -> if (win.track != null) win.at(clock?.invoke(presentationTimeUs)) else win }
                 program.setFloatUniform("uUseWin", if (w != null) 1f else 0f)
-                program.setFloatsUniform("uWin", floatArrayOf(w?.cx ?: 0.5f, w?.cy ?: 0.5f, w?.rx ?: 0.3f, w?.ry ?: 0.3f))
-                program.setFloatsUniform("uWinOpt", floatArrayOf((w?.shape ?: 1).toFloat(), w?.soft ?: 0.3f, if (w?.invert == true) 1f else 0f))
-                val ang = Math.toRadians((w?.angle ?: 0f).toDouble())
-                program.setFloatsUniform("uWinRot", floatArrayOf(cos(ang).toFloat(), sin(ang).toFloat()))
+                winU.fill(w)
+                program.setFloatsUniform("uWin", winU.win)
+                program.setFloatsUniform("uWinOpt", winU.opt)
+                program.setFloatsUniform("uWinRot", winU.rot)
                 program.setFloatUniform("uAspect", aspect)
                 program.setFloatUniform("uBlur", p.blur)
                 program.setFloatUniform("uDenoise", p.denoise)
-                program.setFloatsUniform("uTexel", floatArrayOf(1f / texW, 1f / texH))
+                program.setFloatsUniform("uTexel", texel)
                 program.setFloatUniform("uPixel", p.pixel)
                 program.setFloatUniform("uKeyOut", 0f)
                 program.bindAttributesAndUniforms()
@@ -1888,5 +1928,54 @@ class GradeNodeEffect(
             b.flip()
             return b
         }
+    }
+}
+
+/**
+ * A node pass's uniform values that follow from its [GradeNode.Params] and the LUT in its texture alone: made once
+ * and kept from frame to frame instead of built again (as new arrays) every frame. Every edit hands the pass new
+ * Params ([LiveGrades]) and a changed LUT is a new [CubeLut], so [forFrame] compares by identity – the same objects
+ * keep these values, anything else gets new ones. The arrays are only read: Media3's GlProgram copies a uniform's
+ * value when it is set, and the pass uses them on its own GL thread only.
+ */
+internal class NodeUniforms private constructor(private val p: GradeNode.Params, private val lut: CubeLut) {
+    /** The hue rotation – GLSL matrices are column-major. */
+    val hue: FloatArray = GradeNodeEffect.transpose3(p.hueMat)
+    val lutTex = floatArrayOf(lut.texWidth.toFloat(), lut.texHeight.toFloat())
+    val qualHue: FloatArray
+    val qualSat: FloatArray
+    val qualLum: FloatArray
+    val ySide: FloatArray = p.ySide ?: floatArrayOf(0f, 1f, 1f)
+
+    init {
+        val q = p.qual
+        qualHue = floatArrayOf((q?.hue ?: 0f) / 360f, (q?.hueWidth ?: 360f) / 720f, q?.soft ?: 0.1f)
+        qualSat = floatArrayOf(q?.satLo ?: 0f, q?.satHi ?: 1f, q?.soft ?: 0.1f)
+        qualLum = floatArrayOf(q?.lumLo ?: 0f, q?.lumHi ?: 1f, q?.soft ?: 0.1f)
+    }
+
+    /** The values for this frame's [p] and [lut]: these while both are the same objects, otherwise new ones. */
+    fun forFrame(p: GradeNode.Params, lut: CubeLut): NodeUniforms = if (p === this.p && lut === this.lut) this else NodeUniforms(p, lut)
+
+    companion object {
+        fun of(p: GradeNode.Params, lut: CubeLut) = NodeUniforms(p, lut)
+    }
+}
+
+/**
+ * A node pass's window uniforms ([Window], or null = no window: the shader's defaults): the same three arrays every
+ * frame, every element written each time so nothing of an earlier frame's (tracked) window is left.
+ */
+internal class WindowUniforms {
+    val win = FloatArray(4)
+    val opt = FloatArray(3)
+    val rot = FloatArray(2)
+
+    fun fill(w: Window?): WindowUniforms {
+        win[0] = w?.cx ?: 0.5f; win[1] = w?.cy ?: 0.5f; win[2] = w?.rx ?: 0.3f; win[3] = w?.ry ?: 0.3f
+        opt[0] = (w?.shape ?: 1).toFloat(); opt[1] = w?.soft ?: 0.3f; opt[2] = if (w?.invert == true) 1f else 0f
+        val ang = Math.toRadians((w?.angle ?: 0f).toDouble())
+        rot[0] = cos(ang).toFloat(); rot[1] = sin(ang).toFloat()
+        return this
     }
 }

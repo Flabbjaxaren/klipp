@@ -3,6 +3,8 @@
     <!-- Model.kt -->
     <string name="model_subtitle_prototype">Prototype · mock clips</string>
     <string name="model_track_locked">Track is locked</string>
+    <string name="model_split_at_edge">Nothing to split here – the playhead is on the clip\'s edge</string>
+    <string name="model_split_not_over">Move the playhead over the clip to split it</string>
     <string name="model_select_two_clips">Select at least two clips</string>
     <string name="model_locked_not_moved">Clips on locked tracks aren\'t moved</string>
     <string name="model_locked_left">Clips on locked tracks are left in place</string>
@@ -142,6 +144,7 @@
     <string name="reframe_hint">Fills the frame and pans with the face.</string>
     <string name="reframe_done">Follows the face (%1$d keyframes) – adjust Position like any keyframes.</string>
     <string name="reframe_failed">Couldn\'t reframe: %1$s</string>
+    <string name="analysis_freeze_frame">A freeze frame shows one still picture – auto reframe and Follow person need moving video. Frame it with Position and Scale instead.</string>
     <string name="reframe_no_face">no face found in the clip</string>
     <string name="reframe_no_picture">the clip\'s picture size is unknown</string>
     <string name="reframe_undo">Follow face</string>

@@ -1,6 +1,8 @@
 package se.gendut.klipp.engine
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.opengl.GLES20
 import androidx.annotation.OptIn
 import androidx.media3.common.VideoFrameProcessingException
@@ -27,8 +29,19 @@ import kotlin.math.sqrt
  */
 class CubeLut(val name: String, val size: Int, val data: FloatArray, val domainMin: FloatArray, val domainMax: FloatArray) {
     init {
-        require(size in 2..129) { Str.t(R.string.lut_error_size_unsupported, size) }
+        require(size in 2..MAX_SIZE) { Str.t(R.string.lut_error_size_unsupported, size) }
         require(data.size == size * size * size * 3) { "LUT data has the wrong length" }
+    }
+
+    /**
+     * What a cache key must hold of this LUT: the table and the domain (the same table over another DOMAIN_MIN/MAX is
+     * another picture). With the usual 0..1 domain it is the table's hash alone, as the keys always were, so the files
+     * already made for such LUTs keep their keys. Computed once: a LUT object never changes, an import replaces it.
+     */
+    val cacheId: String by lazy {
+        val d = data.contentHashCode().toString()
+        if (domainMin.all { it == 0f } && domainMax.all { it == 1f }) d
+        else d + "d" + domainMin.joinToString(",") + ":" + domainMax.joinToString(",")
     }
 
     private fun idx(r: Int, g: Int, b: Int) = ((b * size + g) * size + r) * 3
@@ -108,6 +121,11 @@ class CubeLut(val name: String, val size: Int, val data: FloatArray, val domainM
     }
 
     companion object {
+        /** The largest LUT supported (129³). */
+        const val MAX_SIZE = 129
+        /** The most values a .cube may hold (a 129³ LUT's). */
+        const val MAX_VALUES = MAX_SIZE * MAX_SIZE * MAX_SIZE * 3
+
         fun identity(n: Int, name: String = "Identity"): CubeLut {
             val d = FloatArray(n * n * n * 3)
             var i = 0
@@ -174,12 +192,20 @@ class CubeLut(val name: String, val size: Int, val data: FloatArray, val domainM
             // the value lines (all but a few) are read without a regex or new strings – a 65³ LUT has 275,000 of them,
             // and splitting each with a regex made a .zip of large LUTs take about a minute to import
             val tmp = FloatArray(4)
+            // values are never taken past what the declared size holds (or, before the size line, the largest LUT): a
+            // file claiming a huge LUT_3D_SIZE, or with endless value lines, grew the array to gigabytes before the
+            // size was checked
+            fun limit() = if (size > 0) size * size * size * 3 else MAX_VALUES
+            fun grow() {
+                if (count + 3 > limit()) throw IllegalArgumentException(Str.t(R.string.lut_error_value_count, count / 3 + 1, limit() / 3))
+                if (count + 3 > values.size) values = values.copyOf(minOf(limit(), maxOf(values.size * 2, if (size > 0) size * size * size * 3 else 0)))
+            }
             for (raw in text.lineSequence()) {
                 val c0 = raw.firstOrNull { it != ' ' && it != '\t' } ?: continue
                 if (c0.isDigit() || c0 == '-' || c0 == '+' || c0 == '.') {
                     val n = floats(raw, tmp)
                     if (n != 3) continue
-                    if (count + 3 > values.size) values = values.copyOf(maxOf(values.size * 2, size * size * size * 3))
+                    grow()
                     values[count++] = tmp[0]; values[count++] = tmp[1]; values[count++] = tmp[2]
                     continue
                 }
@@ -188,7 +214,11 @@ class CubeLut(val name: String, val size: Int, val data: FloatArray, val domainM
                 val parts = line.split(WS)
                 when (parts[0].uppercase()) {
                     "TITLE" -> {}
-                    "LUT_3D_SIZE" -> size = parts[1].toInt()
+                    "LUT_3D_SIZE" -> {
+                        size = parts[1].toInt()
+                        // (checked here, before anything is set aside for it)
+                        require(size in 2..MAX_SIZE) { Str.t(R.string.lut_error_size_unsupported, size) }
+                    }
                     "LUT_1D_SIZE" -> throw IllegalArgumentException(Str.t(R.string.lut_error_1d_unsupported))
                     "DOMAIN_MIN" -> dmin = floatArrayOf(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat())
                     "DOMAIN_MAX" -> dmax = floatArrayOf(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat())
@@ -198,7 +228,7 @@ class CubeLut(val name: String, val size: Int, val data: FloatArray, val domainM
                         val r = parts[0].toFloatOrNull() ?: continue
                         val g = parts[1].toFloatOrNull() ?: continue
                         val b = parts[2].toFloatOrNull() ?: continue
-                        if (count + 3 > values.size) values = values.copyOf(maxOf(values.size * 2, size * size * size * 3))
+                        grow()
                         values[count++] = r; values[count++] = g; values[count++] = b
                     }
                 }
@@ -348,11 +378,64 @@ class TetrahedralLutEffect(val lut: CubeLut, val mix: Float) : GlEffect {
     }
 }
 
+/**
+ * A map that keeps its most recently used entries within a byte budget: past [budget] the least recently used go. The
+ * entry just put in always stays, even alone over the budget. Thread-safe (every call holds the map's lock briefly).
+ */
+internal class ByteBudgetLru<K : Any, V : Any>(private val budget: () -> Long, private val cost: (V) -> Long) {
+    private val map = LinkedHashMap<K, V>(16, 0.75f, true)
+    private var total = 0L
+
+    @Synchronized fun get(k: K): V? = map[k]
+
+    /** Puts [v] under [k] unless something is there already; returns what is there afterwards. */
+    @Synchronized fun putIfAbsent(k: K, v: V): V {
+        map[k]?.let { return it }
+        map[k] = v
+        total += cost(v)
+        trim()
+        return v
+    }
+
+    @Synchronized fun remove(k: K) {
+        map.remove(k)?.let { total -= cost(it) }
+    }
+
+    @Synchronized fun bytes(): Long = total
+
+    @Synchronized fun keys(): Set<K> = map.keys.toSet()
+
+    private fun trim() {
+        val it = map.entries.iterator()
+        // (the newest entry is the last in access order: the size check keeps it)
+        while (total > budget() && map.size > 1 && it.hasNext()) {
+            val e = it.next()
+            total -= cost(e.value)
+            it.remove()
+        }
+    }
+}
+
 /** LUT library: built-in + imported (.cube in the app's files). */
 object LutStore {
     val names = androidx.compose.runtime.mutableStateListOf<String>()
-    /** Used from several threads (image, playback, color tools) – hence thread-safe. */
-    private val cache = java.util.concurrent.ConcurrentHashMap<String, CubeLut>()
+    /**
+     * How many bytes of tables the store keeps in memory: about four 129³ LUTs or forty 65³ ones. A LUT that went is read
+     * again from its file when it is used (the same text, so the same table); what renders with it holds its own reference.
+     */
+    @androidx.annotation.VisibleForTesting
+    internal var budgetBytes: Long = minOf(128L shl 20, Runtime.getRuntime().maxMemory() / 4)
+    /**
+     * The tables last used, within [budgetBytes]: a pack imported or browsed in the LUT list is not all kept in memory.
+     * Used from several threads (image, playback, color tools) – hence thread-safe.
+     */
+    private val cache = ByteBudgetLru<String, CubeLut>({ budgetBytes }, { it.data.size * 4L + 64 })
+
+    /** The bytes of the tables kept in memory. */
+    internal fun cachedBytes() = cache.bytes()
+
+    /** The names of the LUTs kept in memory. */
+    internal fun cachedNames() = cache.keys()
     /** LUTs that do not exist (so the disk is not queried on every draw); cleared on import. */
     private val missing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var dir: java.io.File? = null
@@ -396,13 +479,26 @@ object LutStore {
     /** The name shown for [name]: without its group. */
     fun shortName(name: String): String = name.substringAfterLast('/')
 
-    // (no leading dots: "." or ".." from a zip's folder names would point outside the LUT folder)
-    private fun clean(s: String) = s.replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").trim().trimStart('.').trim().take(40)
+    /**
+     * A name part as an import stores it: letters, digits, space, _ . - only, no leading dots or spaces (". ." or ".."
+     * from a zip's folder names would point outside the LUT folder), no trailing spaces, 40 characters at the most. A
+     * cleaned name is cleaned to itself: a project names it, its package carries it, and an import of that package on
+     * this phone ([ProjectResources.install]) finds the file under the same name. (The trim before the cut to 40 left a
+     * space at the end of a long name, and ". .x" came out as ".x" – names the next cleaning changed.)
+     */
+    internal fun clean(s: String) = s.replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").trimStart { it == '.' || it == ' ' }.take(40).trimEnd()
+
+    /**
+     * The name a picked file ([display], as its provider names it) is stored under: [clean] of it without its extension,
+     * [fallback] when nothing is left. The LUT and font imports both name their files so.
+     */
+    internal fun importName(display: String, fallback: String): String = clean(display.substringBeforeLast('.')).ifEmpty { fallback }
 
     /** The largest .cube read (a 129³ LUT is about 60 MB of text): a bigger zip entry is skipped, not read into memory. */
     private const val MAX_CUBE = 96L shl 20
 
-    private fun readCapped(input: java.io.InputStream): String? {
+    /** The text of [input], or null when it is longer than [max] bytes (not read into memory past that). */
+    internal fun readCapped(input: java.io.InputStream, max: Long = MAX_CUBE): String? {
         val out = java.io.ByteArrayOutputStream()
         val buf = ByteArray(64 shl 10)
         var total = 0L
@@ -410,7 +506,7 @@ object LutStore {
             val n = input.read(buf)
             if (n < 0) break
             total += n
-            if (total > MAX_CUBE) return null
+            if (total > max) return null
             out.write(buf, 0, n)
         }
         return out.toString(Charsets.UTF_8.name())
@@ -421,12 +517,40 @@ object LutStore {
         missing.remove(name)
     }
 
+    /**
+     * After a project's import put LUT files in place ([ProjectResources.install]): those names are read anew (one
+     * looked for before, and not there then, is no longer taken for missing), and what was baked with them rebuilt.
+     */
+    fun installed(names: Collection<String>) {
+        if (names.isEmpty()) return
+        for (n in names) forget(n)
+        changed()
+    }
+
     /** After files changed: LUTs baked into OpenDRT or film with an old file are rebuilt, the list is reloaded. */
+    /** Rises whenever a LUT's contents may have changed (imported, replaced, deleted): what caches a LUT's output keys on it. */
+    @Volatile var generation = 0
+        private set
+
+    /**
+     * [generation] as UI state (raised on the main thread, after the names): the preview follows it. A file imported
+     * under a name already in use changes nothing in the project – no grade, no clip – so the preview went on showing
+     * the old table (its passes hold the values they were built with) while an export showed the new one.
+     */
+    var revision by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
+    private fun announce() {
+        android.os.Handler(android.os.Looper.getMainLooper()).post { refreshNames(); revision++ }
+    }
+
     private fun changed() {
+        // the bakes go before the generation rises: what reads the new generation never finds a bake of the old table
         OpenDrt.clearCache()
         Spektra.clearCache()
+        generation++
         // the name list is UI state: changed on the main thread
-        android.os.Handler(android.os.Looper.getMainLooper()).post { refreshNames() }
+        announce()
     }
 
     /**
@@ -459,24 +583,29 @@ object LutStore {
                             val text = readCapped(zip)
                             if (text == null) { failed++; continue }
                             val key = "$group/$name"
-                            val lut = runCatching { CubeLut.parseCube(name, text) }.getOrNull()
+                            // (named by its whole name, as [load] names it: what bakes a LUT into the film or OpenDRT
+                            // keys on the name, and A/Warm and B/Warm are two LUTs)
+                            val lut = runCatching { CubeLut.parseCube(key, text) }.getOrNull()
                             if (lut == null) { failed++; continue }
                             java.io.File(d, group).mkdirs()
                             java.io.File(d, "$key.cube").writeText(text)
                             forget(key)
-                            cache[key] = lut
+                            // only the first is kept (the app applies it at once): the rest of a pack is read from its
+                            // file when used, not held in memory all together
+                            if (done.isEmpty()) cache.putIfAbsent(key, lut)
                             done += key
                         }
                     }
                 }.onFailure { failed++ }
             } else {
                 runCatching {
-                    val name = clean(display.substringBeforeLast('.')).ifEmpty { "LUT" }
-                    val text = context.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+                    val name = importName(display, "LUT")
+                    // (capped, as a zip's entries: a video picked by mistake was read whole into memory)
+                    val text = context.contentResolver.openInputStream(uri)!!.use { readCapped(it) } ?: error("too big for a LUT")
                     val lut = CubeLut.parseCube(name, text) // throws if the file is not a valid 3D LUT
                     java.io.File(d, "$name.cube").writeText(text)
                     forget(name)
-                    cache[name] = lut
+                    if (done.isEmpty()) cache.putIfAbsent(name, lut)
                     done += name
                 }.onFailure { failed++ }
             }
@@ -500,13 +629,17 @@ object LutStore {
         changed()
     }
 
+    /** The LUT's part of a cache key ([CubeLut.cacheId]), or null when there is no such LUT. */
+    fun cacheId(name: String): String? = runCatching { get(name) }.getOrNull()?.cacheId
+
     fun get(name: String): CubeLut? {
-        cache[name]?.let { return it }
+        cache.get(name)?.let { return it }
         if (name in missing) return null
+        // (read outside the cache's lock: a 129³ file takes a while, other LUTs are not held up)
         val l = load(name)
         if (l == null) { missing += name; return null }
         // two threads at once: both get the same object (the GPU uploads it once)
-        return cache.putIfAbsent(name, l) ?: l
+        return cache.putIfAbsent(name, l)
     }
 
     private fun load(name: String): CubeLut? = run {
@@ -536,17 +669,20 @@ object LutStore {
         val raw = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
             if (c.moveToFirst()) c.getString(0) else null
         } ?: "LUT"
-        val name = raw.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").take(40)
-        val text = context.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+        val name = importName(raw, "LUT")
+        val text = context.contentResolver.openInputStream(uri)!!.use { readCapped(it) } ?: throw IllegalArgumentException(Str.t(R.string.lut_error_size_unsupported, 0))
         val lut = CubeLut.parseCube(name, text) // throws if the file is not a valid 3D LUT
         java.io.File(dir, "$name.cube").writeText(text)
-        cache[name] = lut
+        cache.remove(name)
+        cache.putIfAbsent(name, lut)
         missing.remove(name)
         // a LUT with the same name may have been baked together with OpenDRT – those are re-baked with the new one
+        // (emptied before the generation rises, as in [changed])
         OpenDrt.clearCache()
         Spektra.clearCache()
+        generation++
         // the name list is UI state: changed on the main thread
-        android.os.Handler(android.os.Looper.getMainLooper()).post { refreshNames() }
+        announce()
         return name
     }
 
@@ -644,9 +780,14 @@ void main() {
  */
 @OptIn(UnstableApi::class)
 class LookEffect(val look: Look) : GlEffect {
-    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(look, useHdr)
+    /** The look's uniform values – the look is fixed for the effect, so they are computed once, not every frame. */
+    internal val params = LookParams.of(look)
+    /** The LUT's share as a uniform (0..1). */
+    internal val lutMix = look.lutMix.coerceIn(0f, 1f)
 
-    private class Program(private val look: Look, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(look, params, lutMix, useHdr)
+
+    private class Program(look: Look, private val params: LookParams, private val lutMix: Float, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
         private val program: GlProgram
         private val lutTex: Int
         private val lut: CubeLut = look.lut?.takeIf { look.lutMix > 0.005f } ?: CubeLut.identity(2)
@@ -688,17 +829,16 @@ class LookEffect(val look: Look) : GlEffect {
                 program.use()
                 program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
                 program.setSamplerTexIdUniform("uLut", lutTex, 1)
-                val p = LookParams.of(look)
-                program.setFloatsUniform("uScale", p.scale)
-                program.setFloatUniform("uContrastFactor", p.contrastFactor)
-                program.setFloatUniform("uSatShift", p.satShift)
+                program.setFloatsUniform("uScale", params.scale)
+                program.setFloatUniform("uContrastFactor", params.contrastFactor)
+                program.setFloatUniform("uSatShift", params.satShift)
                 program.setFloatUniform("uUseLut", if (useLut) 1f else 0f)
                 program.setFloatUniform("uSize", lut.size.toFloat())
                 program.setFloatUniform("uTilesPerRow", lut.tilesPerRow.toFloat())
                 program.setFloatsUniform("uTexSize", texSize)
                 program.setFloatsUniform("uDomainMin", lut.domainMin)
                 program.setFloatsUniform("uDomainMax", lut.domainMax)
-                program.setFloatUniform("uMix", look.lutMix.coerceIn(0f, 1f))
+                program.setFloatUniform("uMix", lutMix)
                 program.bindAttributesAndUniforms()
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
                 GlUtil.checkGlError()
