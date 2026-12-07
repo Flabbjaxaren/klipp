@@ -62,6 +62,8 @@ class HoldToCompareTest {
         assertEquals(7L, gs.holding)
         assertEquals(1f, gs.live!!.second.nodes.single().sat, 0f)
         assertEquals(graded, gs.of(7))
+        assertEquals("the panels keep the grade", graded, gs.shown(7))
+        assertEquals("the picture shows the original", 1f, gs.pictureGrade(7)!!.nodes.single().sat, 0f)
         gs.releaseOriginal()
         assertNull(gs.holding); assertNull(gs.live)
         assertEquals(graded, gs.of(7))

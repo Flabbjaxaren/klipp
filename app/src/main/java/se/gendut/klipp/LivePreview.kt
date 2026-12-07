@@ -394,7 +394,7 @@ private fun LivePreviewOf(
         val keyNode = gs?.shownKey?.takeIf { it.first == c.id }?.second
         // tracked windows: where they are at the shown still's own source time – not the playhead's (during a
         // scrub the image is a keyframe or the previous frame, and the window then landed beside the object)
-        val g = gs?.shown(c.id)?.takeUnless { it.isNeutral && keyNode == null }?.at(srcTime)
+        val g = gs?.pictureGrade(c.id)?.takeUnless { it.isNeutral && keyNode == null }?.at(srcTime)
         if (g == null && look.isNeutral) { ungraded += c.id; continue }
         val lk = if (keyNode != null) se.gendut.klipp.engine.Look.NONE else look
         val tag = Triple(src, g, if (keyNode != null) keyNode else look)
@@ -572,7 +572,7 @@ private fun LivePreviewOf(
             val k = (c.scale / 100.0).toFloat()
             // the layer's transparency (green screen, mask, crop) as playback makes it – without it a masked clip showed
             // whole while scrubbing or dragging, and the mask came back when the finger was lifted
-            val alpha = gs?.shown(c.id)?.layer?.takeIf { it.hasAlpha }?.let { LayerAlpha.of(it, raw, shown.first) }
+            val alpha = gs?.pictureGrade(c.id)?.layer?.takeIf { it.hasAlpha }?.let { LayerAlpha.of(it, raw, shown.first) }
             val opacity = (c.opacity / 100.0).toFloat().coerceIn(0f, 1f)
             val dstOff = IntOffset((-iw / 2).roundToInt(), (-ih / 2).roundToInt())
             val dstSize = IntSize(iw.roundToInt().coerceAtLeast(1), ih.roundToInt().coerceAtLeast(1))

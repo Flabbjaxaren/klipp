@@ -143,7 +143,10 @@ class GradeState {
 
     fun of(id: Long): ClipGrade = grades[id] ?: ClipGrade()
     /** What should show for a clip right now (live during a drag). */
-    fun shown(id: Long): ClipGrade? = live?.takeIf { it.first == id }?.second ?: grades[id]
+    /** The grade the panels show and edit from: a live drag's, else the saved one (not the held original – [holding]). */
+    fun shown(id: Long): ClipGrade? = live?.takeIf { it.first == id && holding != id }?.second ?: grades[id]
+    /** The grade the picture shows: a live one (a drag, or the held original) else the saved one. */
+    fun pictureGrade(id: Long): ClipGrade? = live?.takeIf { it.first == id }?.second ?: grades[id]
 
     /**
      * The undo history (the app's shared one, [EditorState.recordSide]): every committed change becomes a step that
