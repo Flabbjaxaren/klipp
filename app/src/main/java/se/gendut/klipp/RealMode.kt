@@ -609,13 +609,13 @@ fun PlaybackSync(
                 kotlinx.coroutines.delay(100)
                 val p = playback.player
                 val now = p.currentPosition
-                if (now == last) still++ else still = 0
+                // (F68: the preview's continuous mix with nothing ready yet – a session opening – isn't a stall: a seek on
+                // would start it over. Its time isn't counted: a stall that lasts once the mix is ready is seen 0.3 s after)
+                if (now == last && !se.gendut.klipp.engine.mix.MixPreview.anyWaiting) still++ else still = 0
                 last = now
                 // (real buffering always loads – buffering without loading is the stall: 0.3 s of it is enough to tell,
                 // a second cost a visible hitch every time, seen on the vivo with 4K APV just after a cut)
-                // (F68: the preview's continuous mix with nothing ready yet – a session opening – isn't a stall: a seek on
-                // would start it over)
-                if (still == 3 && p.playbackState == androidx.media3.common.Player.STATE_BUFFERING && p.playWhenReady && !p.isLoading && !se.gendut.klipp.engine.mix.MixPreview.anyWaiting) {
+                if (still == 3 && p.playbackState == androidx.media3.common.Player.STATE_BUFFERING && p.playWhenReady && !p.isLoading) {
                     CrashReport.note("stall: buffering without loading at $now ms (buffered ${p.bufferedPosition}) – a frame on; loads: ${se.gendut.klipp.engine.Perf.asksLine()}")
                     p.seekTo(now + 40)
                     still = 0

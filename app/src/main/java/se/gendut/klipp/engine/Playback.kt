@@ -1429,7 +1429,12 @@ class ProgramPlayback(private val context: Context) {
                 if (java.io.File(context.getExternalFilesDir(null), "diag/mixfirst").exists()) androidx.media3.common.Format.NO_VALUE
                 else s.sequence?.sampleRate?.takeIf { it > 0 } ?: 48_000
             compositionGen++
-            player.setComposition(built.composition, CutSeek.ms(inside(positionSec), cuts, cutFps, wasPlaying))
+            val atMs = CutSeek.ms(inside(positionSec), cuts, cutFps, wasPlaying)
+            // (F68: rebuilt while playing, the new composition's seek to where it plays is the sound going on – the session
+            // the user started goes on with it, a new order's first one is the user's; silent until the playhead still if
+            // its start's pre-roll goes on. Paused, the next start says)
+            if (wasPlaying && mix?.uri != null) mixPreview.start(listOf(atMs), false, preRollTo)
+            player.setComposition(built.composition, atMs)
             // scrubbing mode only applies to the players that existed when it was turned on – the new ones (new build) get it too
             if (player.isScrubbingModeEnabled) { player.isScrubbingModeEnabled = false; player.isScrubbingModeEnabled = true }
             handed = true

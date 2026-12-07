@@ -204,6 +204,60 @@ class MixLifecycleTest {
         p1.release()
     }
 
+    /**
+     * A composition rebuilt while playing registers its seek as the sound going on (Playback.update): a new order's first
+     * session – at where it plays, nothing before it – is the user's, so a pause and play on goes on with it.
+     */
+    @Test fun aNewOrdersFirstSessionWhilePlayingIsGoneOnWith() {
+        val e = MixPreview.prepared("lc#13", 2, plan(), null)
+        e.start(listOf(800_000L), MixPreview.Start(false))
+        val p = period(e, at = 800)
+        play(p.stream, 500)
+        val f = e.feederNow!!
+        val opened = f.sessionsOpened
+        // (paused at 1.0 s, played on there: a start going on)
+        e.start(listOf(1_000_000L), MixPreview.Start(false))
+        p.period.seekToUs(1_000_000)
+        play(p.stream, 200)
+        assertEquals("the same session", opened, f.sessionsOpened)
+        p.release()
+    }
+
+    /**
+     * A composition rebuilt during a start's silence before the playhead (its pre-roll): the new period's stream is silent
+     * until the playhead too, and the session the user started at the playhead goes on – nothing before it heard or
+     * rendered (no echo of the click at 1.2 s; the click at 1.7 s and its echo heard).
+     */
+    @Test fun aRebuildDuringAStartsSilenceKeepsIt() {
+        class Clicks(val from: Long) : PcmSource {
+            override fun read(at: Long, frames: Int, dest: FloatArray) {
+                for (k in 0 until frames) { val v = if ((from + at + k).toInt() in setOf(700, 1200)) 1f else 0f; dest[k * 2] = v; dest[k * 2 + 1] = v }
+            }
+        }
+        class Echo : Dsp {
+            private val line = FloatArray(800); private var i = 0
+            override fun process(samples: FloatArray, frames: Int) { for (k in 0 until frames * 2) { val y = samples[k] + 0.5f * line[i]; line[i] = y; samples[k] = y; i = (i + 1) % line.size } }
+        }
+        val e = MixPreview.prepared("lc#14", 1, MixPlan(fmt, 3000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 500, 2500, { from -> Clicks(from) })), { Echo() }, { 1f }))), null)
+        e.start(listOf(900_000L), MixPreview.Start(true, 1500))
+        val p1 = period(e, at = 900)
+        val f = e.feederNow!!
+        val end = System.currentTimeMillis() + 5000
+        while (f.buffered == 0 && System.currentTimeMillis() < end) Thread.sleep(2)
+        val opened = f.sessionsOpened
+        // (rebuilt at 1.0 s, still in the pre-roll)
+        e.start(listOf(1_000_000L), MixPreview.Start(false, 1500))
+        val p2 = period(e, at = 1000)
+        p1.release()
+        val got = play(p2.stream, 1300)
+        for (k in 0 until 500) assertEquals("silent before the playhead (${1000 + k})", 0f, got[k * 2], 0f)
+        assertTrue("no echo of the click before the playhead", got[(1600 - 1000) * 2] < 0.5f)
+        assertEquals("the click after it", 1f, got[(1700 - 1000) * 2], 1e-6f)
+        assertEquals("and its echo", 0.5f, got[(2100 - 1000) * 2], 1e-6f)
+        assertEquals("the user's session went on", opened, f.sessionsOpened)
+        p2.release()
+    }
+
     /** The player released: every mix stops. */
     @Test fun thePlayerReleasedStopsEveryMix() {
         val a = MixPreview.prepared("lc#7a", 1, plan(), null)
