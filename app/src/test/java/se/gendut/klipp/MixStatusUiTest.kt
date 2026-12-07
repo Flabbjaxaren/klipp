@@ -72,7 +72,7 @@ class MixStatusUiTest {
             // a seek far in: a session starts there – nothing to catch up, still continuous
             val e = MixPreview.entryOf(p.update(s, uriOf, "st#1", 1f)!!.uri!!)!!
             val me = Any()
-            e.attach(me).seek(55_000, fresh = true)
+            e.attach(me).seek(55_000, se.gendut.klipp.engine.mix.MixFeeder.Seek.START)
             Thread.sleep(200)
             says("ljud: kontinuerligt")
             e.detach(me)

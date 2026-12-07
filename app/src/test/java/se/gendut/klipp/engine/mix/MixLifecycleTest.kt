@@ -247,7 +247,7 @@ class MixLifecycleTest {
         val pl = MixPlan(fmt, 8000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, 8000, { from -> Ramp(from = from) }, { 1f })), { Delay(500) }, { 1f })))
         val f = MixFeeder(pl, bus, aheadFrames = 300, block = 100, trailFrames = 3000, settleMs = 0)
         try {
-            f.seek(2000, fresh = true)
+            f.seek(2000, MixFeeder.Seek.START)
             val buf = FloatArray(200)
             fun readAt(from: Long, n: Int): FloatArray {
                 val out = FloatArray(n * 2); var got = 0; val end = System.currentTimeMillis() + 5000
@@ -266,7 +266,7 @@ class MixLifecycleTest {
             f.seek(target)
             assertEquals("the picture's seek: what was rendered", r, readAt(target, 1)[0], 1e-6f)
             assertEquals(opened, f.sessionsOpened)
-            f.seek(target, fresh = true)
+            f.seek(target, MixFeeder.Seek.START)
             assertEquals("a start: a new session plays the change from the target", r * 0.5f, readAt(target, 1)[0], 1e-6f)
             assertEquals(opened + 1, f.sessionsOpened)
         } finally { f.close() }

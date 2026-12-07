@@ -8,12 +8,16 @@ import java.util.concurrent.CancellationException
  * point. A session started at a seek starts there with no history (MixCore): its chains are made there, its sources
  * opened there – nothing before it is computed. So:
  *
- * - A start – the user's: a new place on the timeline, played from – is a new session at its frame ([seek] with fresh):
- *   what was rendered before is never played for it, even where it holds that frame.
- * - Any other seek – the picture's own (a composition rebuilt for its picture seeking back to the playhead, a paused
- *   frame's picks, Klipp's +1 ms/−1 ms pairs, a stall's frame on) – inside what is rendered just moves the read point:
- *   the session goes on, its history with it. What is rendered is kept a while behind the read point for that
- *   ([trailFrames]: the playhead lies behind what the player read ahead). Outside it, a new session at its frame.
+ * - Three kinds of seek ([Seek]). A new start – the user's: a new place, the end reached, a sound changed while paused –
+ *   is a new session at its frame: what was rendered before is never played for it, even where it holds that frame. A
+ *   start going on (a pause and play on) goes on with the session only if the user started that session (a [Seek.START]
+ *   or a [Seek.ON] that began one) and it holds the frame; otherwise it begins one there. The picture's own seeks (a
+ *   composition rebuilt for its picture seeking back to the playhead, a paused frame's picks, Klipp's +1 ms/−1 ms
+ *   pairs, a stall's frame on) inside what is rendered just move the read point – the session goes on, its history with
+ *   it; outside it they open a session at their frame that no start ever goes on with (a paused pick lands before the
+ *   playhead: what it opens holds sound from before it).
+ * - What is rendered is kept a while behind the read point ([trailFrames]: the playhead lies behind what the player
+ *   read ahead).
  * - The latest seek wins: every new session bumps a generation; the one being made or played for an older one stops at
  *   its next block (its checkCancelled), and nothing rendered for it ever reaches the ring. A burst of seeks is let
  *   settle [settleMs] before a session is opened at all.
@@ -51,6 +55,8 @@ internal class MixFeeder(
     private var gen = 0L
     private var target = 0L
     private var seekAt = 0L
+    /** The session now was begun by the user's start (a start going on may go on with it). */
+    private var started = false
     /**
      * The ring: frames [bufStart, bufStart + bufFrames) of generation [gen], from [head] in [ring]; the read point [readAt]
      * lies within – before it the trail (kept up to [trailFrames]), from it what is ahead.
@@ -80,31 +86,52 @@ internal class MixFeeder(
     /** The feeder's failure, if it failed (the player shows it; the feeder gives nothing after). */
     val failed: Throwable? get() = synchronized(lock) { failure }
 
-    /**
-     * Play from timeline frame [frame] (clamped to the timeline): the latest seek wins. [fresh]: a start – a new session
-     * at the frame, with no history, whatever is rendered; otherwise inside what is rendered the session goes on.
-     */
-    fun seek(frame: Long, fresh: Boolean = false) {
+    /** What a seek is (see the class's notes). */
+    enum class Seek {
+        /** The picture's own: inside what is rendered the session goes on; outside it, one no start goes on with. */
+        PICTURE,
+        /** A start going on (a pause and play on): with the session the user started, where it holds the frame. */
+        ON,
+        /** The user's new start: a new session at the frame, with no history, whatever is rendered. */
+        START,
+    }
+
+    /** Play from timeline frame [frame] (clamped to the timeline), a seek of kind [kind]: the latest seek wins. */
+    fun seek(frame: Long, kind: Seek = Seek.PICTURE) {
         val f = frame.coerceIn(0, plan.totalFrames)
         synchronized(lock) {
             if (closed) return
-            // (the picture's seek inside what is rendered – ahead, kept behind, or its very end: the session goes on)
-            if (!fresh && gen > 0 && f >= bufStart && f <= bufEnd) {
+            // (inside what is rendered – ahead, kept behind, or its very end: the session goes on – for the picture's
+            // seek, and for a start going on with a session the user started)
+            val inside = gen > 0 && f >= bufStart && f <= bufEnd
+            if (inside && (kind == Seek.PICTURE || (kind == Seek.ON && started))) {
                 readAt = f
                 trim()
                 lock.notifyAll()
                 return
             }
             // (a session opened at this very frame, nothing of it read yet, is what a new one would be: it goes on – a
-            // start's seeks arriving twice, a composition rebuilt meanwhile seeking where it stands)
-            if (gen > 0 && f == target && readAt == target) { lock.notifyAll(); return }
+            // start's seeks arriving twice, a composition rebuilt meanwhile seeking where it stands – and is the
+            // user's from now if a start says so)
+            if (gen > 0 && f == target && readAt == target) {
+                if (kind != Seek.PICTURE) started = true
+                lock.notifyAll(); return
+            }
             gen++
             target = f
+            started = kind != Seek.PICTURE
             seekAt = clock()
             bufStart = f; bufFrames = 0; readAt = f; head = 0
             lock.notifyAll()
         }
     }
+
+    /**
+     * Nothing is ready to be read where the player reads (a session being opened – its decoders seeking – or one
+     * falling behind): the player buffers for the mix, not for its picture. The stall watch waits then: its seek on
+     * would only start the mix over.
+     */
+    val waiting: Boolean get() = synchronized(lock) { gen > 0 && !closed && failure == null && ahead <= 0 && bufEnd < plan.totalFrames }
 
     /**
      * Up to [frames] frames from timeline frame [frame] into [dest] – only what is rendered for the latest seek, read in

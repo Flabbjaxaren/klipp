@@ -418,25 +418,31 @@ class ContinuousPreview internal constructor(
 }
 
 /**
- * Which of playback's starts are new ones for the continuous mix (design 2.3): a session at the playhead with no
- * history. The user's start is – the playhead moved since playback last started (the first start too), the end reached,
- * or a sound changed (a live change) while paused; a pause and play on is not, nor is the playhead set where playback
- * paused. Main thread.
+ * Which of playback's starts are new ones for the continuous mix (design 2.3): a session at the playhead with no history.
+ * One is new unless it starts where the sound paused with nothing heard changed since – a pause and play on. So a new
+ * place is a new start however the playhead got there (a scrub, a tap, a step, a stretch's start snapped to on play),
+ * and so is the end reached, the first start, or a live change made while paused. The playhead set where playback
+ * paused (the pause's snap to a frame) is where the sound paused. Main thread.
  */
 class MixStarts {
-    private var moved = true
+    private var pausedAt = Double.NaN
     private var pausedChanges = -1L
 
-    /** The user moved the playhead (a scrub, a tap, a step; not the playhead set where playback paused). */
-    fun moved() { moved = true }
+    /** Playback paused with the sound at [at] (s) and [changes] changes of what is heard so far in the project load. */
+    fun paused(at: Double, changes: Long) { pausedAt = at; pausedChanges = changes }
 
-    /** Playback paused, with [changes] live changes made so far in the project load. */
-    fun paused(changes: Long) { pausedChanges = changes }
+    /** The playhead set to [at] where playback paused (the pause's snap): the sound paused there. */
+    fun settled(at: Double) { if (!pausedAt.isNaN()) pausedAt = at }
 
-    /** Playback starts ([active]: a continuous mix plays; [ended]: from the end; [changes]: live changes so far): a new one? */
-    fun starting(active: Boolean, ended: Boolean, changes: Long): Boolean {
-        val fresh = active && (moved || ended || changes != pausedChanges)
-        moved = false
+    /** Playback starts at [at] ([active]: a continuous mix plays; [ended]: from the end; [changes]: as in [paused]): a new one? */
+    fun starting(active: Boolean, at: Double, ended: Boolean, changes: Long): Boolean {
+        val fresh = active && (ended || pausedAt.isNaN() || kotlin.math.abs(at - pausedAt) > SAME_PLACE || changes != pausedChanges)
+        pausedAt = Double.NaN
         return fresh
+    }
+
+    private companion object {
+        /** The same place (s): the playhead is a float of seconds – its rounding, never a frame. */
+        const val SAME_PLACE = 0.001
     }
 }

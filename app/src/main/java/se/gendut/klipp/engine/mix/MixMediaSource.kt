@@ -135,17 +135,25 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
                 val own = entry.ownedBy(this@Period)
                 if (own == null) { silentUntil = -1; trace("seek $us µs → frame $frame (not owning the feeder)"); return }
                 synced = own.first
-                // (a start's seek: a new session – at the playhead, silent until it if the start was moved back before it;
-                // any other seek is the picture's: the session goes on where it holds the frame)
+                // (a start's seek: a new session, or the one the user started going on – at the playhead, silent until it if
+                // the start was moved back before it; any other seek is the picture's)
                 val start = entry.takeStart(us, frame)
                 begin(own.second, start)
-                trace("seek $us µs → frame $frame" + (if (start?.fresh == true) ", a start" else "") + if (silentUntil > frame) ", silent until frame $silentUntil" else "")
+                trace("seek $us µs → frame $frame" + (start?.let { if (it.fresh) ", a new start" else ", a start going on" } ?: "") + if (silentUntil > frame) ", silent until frame $silentUntil" else "")
             }
 
-            /** The feeder sought for this stream's frame: as start [start] says (null: the picture's seek). */
+            /**
+             * The feeder sought for this stream's frame: as start [start] says. Null: the picture's seek – a start's
+             * silence before the playhead holds on through it (the silence is the start's: nothing before the playhead is
+             * heard, whatever the picture seeks).
+             */
             private fun begin(f: MixFeeder, start: MixPreview.Start?) {
-                silentUntil = start?.silentUntil ?: -1
-                f.seek(maxOf(frame, silentUntil), fresh = start?.fresh == true)
+                silentUntil = when {
+                    start != null -> start.silentUntil
+                    frame < silentUntil -> silentUntil
+                    else -> -1
+                }
+                f.seek(maxOf(frame, silentUntil), if (start == null) MixFeeder.Seek.PICTURE else if (start.fresh) MixFeeder.Seek.START else MixFeeder.Seek.ON)
             }
 
             /** The order's feeder if this period owns it (synced: sought to this stream's frame when it came back); null: not. */
@@ -362,6 +370,9 @@ internal object MixPreview {
 
         val isClosed: Boolean @Synchronized get() = closed
 
+        /** Nothing ready where the player reads ([MixFeeder.waiting]). */
+        val waiting: Boolean @Synchronized get() = feeder?.waiting == true
+
         @Synchronized fun close() {
             closed = true; parked?.cancel(false); parked = null; feeder?.close(); feeder = null; holders.clear()
         }
@@ -372,14 +383,14 @@ internal object MixPreview {
 
         /**
          * A start of playback made with the player's seeks to [seeksUs] (in order – the millisecond on, if any, and the
-         * target), as [start] says: [Start.fresh] – the user's start, a new session at the playhead with no history (a
-         * new place, or a change made since it played); otherwise the picture's own seek and the session goes on where
-         * it holds the frame. [Start.silentUntil] (≥ 0): the start was moved back before the playhead ([CutSeek.startSec],
-         * the picture's or a rendered piece's edge) – silence up to that frame, the mix from it. Those very seeks take it,
-         * however late they come – also when only a later one of them arrives (the audio sequence's own player drops a
-         * seek to the millisecond it already stands at, and its position is its own: the millisecond on can be dropped
-         * and the target come alone); the first seek that isn't one of them ends it (another operation never inherits
-         * it), and so does the last of them taken.
+         * target), as [start] says: [Start.fresh] – the user's new start, a new session at the playhead with no history
+         * (a new place, the end, a sound changed while paused); otherwise a start going on – a pause and play on – with
+         * the session the user started, where it holds the frame. [Start.silentUntil] (≥ 0): the start was moved back
+         * before the playhead ([CutSeek.startSec], the picture's or a rendered piece's edge) – silence up to that frame,
+         * the mix from it. Those very seeks take it, however late they come – also when only a later one of them arrives
+         * (the audio sequence's own player drops a seek to the millisecond it already stands at, and its position is its
+         * own: the millisecond on can be dropped and the target come alone). The picture's seeks between them (a paused
+         * pick still on its way) pass by; the next start replaces it, and the last of its seeks taken ends it.
          */
         @Synchronized fun start(seeksUs: List<Long>, start: Start) {
             startSeeks = ArrayDeque(seeksUs.map { clampUs(it) })
@@ -390,7 +401,7 @@ internal object MixPreview {
         @Synchronized internal fun takeStart(us: Long, frame: Long): Start? {
             val s = pending ?: return null
             val at = startSeeks.indexOf(us)
-            if (at < 0) { pending = null; startSeeks.clear(); return null }
+            if (at < 0) return null
             // (earlier ones of them that never came – dropped by the player – are passed over)
             repeat(at + 1) { startSeeks.removeFirst() }
             if (startSeeks.isEmpty()) pending = null
@@ -441,5 +452,8 @@ internal object MixPreview {
 
     /** Every mix stops (the player released). */
     fun leaveAll() { entries.keys.toList().forEach(::leave) }
+
+    /** Some mix has nothing ready where its player reads (the stall watch waits: a seek on would start it over). */
+    val anyWaiting: Boolean get() = entries.values.any { it.waiting }
 
 }

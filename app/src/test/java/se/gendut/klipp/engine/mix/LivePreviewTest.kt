@@ -108,7 +108,7 @@ class LivePreviewTest {
     }
 
     /** The value heard at [frame] by a session opened there (a start from there). */
-    private fun heardAfterSeek(f: MixFeeder, frame: Long): Float { f.seek(frame, fresh = true); return read(f, frame, 1)[0] }
+    private fun heardAfterSeek(f: MixFeeder, frame: Long): Float { f.seek(frame, MixFeeder.Seek.START); return read(f, frame, 1)[0] }
 
     private fun near(want: Float, got: Float, what: String) = assertEquals(what, want, got, 1e-6f)
 
@@ -226,24 +226,27 @@ class LivePreviewTest {
         } finally { p.release() }
     }
 
-    /** Which starts are new ones (design 2.3): moved, from the end, a sound changed while paused – not a pause and play on. */
-    @Test fun aStartIsANewOneOnlyAfterAMoveTheEndOrAChange() {
+    /**
+     * Which starts are new ones (design 2.3): any not where the sound paused – however the playhead got there – the end,
+     * the first, and one after a sound changed while paused; a pause and play on is not, and the pause's snap to a frame
+     * is where the sound paused.
+     */
+    @Test fun aStartIsANewOneUnlessWhereTheSoundPaused() {
         val m = MixStarts()
-        assertTrue("the first start", m.starting(true, false, 0))
-        m.paused(0)
-        assertTrue("a pause and play on: not new", !m.starting(true, false, 0))
-        m.paused(0); m.moved()
-        assertTrue("moved while paused", m.starting(true, false, 0))
-        m.paused(0)
-        assertTrue("a sound changed while paused", m.starting(true, false, 1))
-        m.paused(1)
-        assertTrue("from the end", m.starting(true, true, 1))
-        m.paused(1)
-        assertTrue("the playhead set where it paused isn't a move", !m.starting(true, false, 1))
-        m.moved()
-        assertTrue("no continuous mix: never new", !m.starting(false, false, 1))
-        m.paused(1)
-        assertTrue("and the move was taken by that start", !m.starting(true, false, 1))
+        assertTrue("the first start", m.starting(true, 2.0, false, 0))
+        m.paused(5.013, 0); m.settled(5.0)
+        assertTrue("a pause and play on: not new", !m.starting(true, 5.0, false, 0))
+        m.paused(5.0, 0)
+        assertTrue("from another place (a scrub, a stretch's start snapped to on play)", m.starting(true, 3.0, false, 0))
+        m.paused(3.4, 0)
+        assertTrue("the playhead's float rounding is the same place", !m.starting(true, 3.4f.toDouble(), false, 0))
+        m.paused(3.4, 0)
+        assertTrue("a sound changed while paused", m.starting(true, 3.4, false, 1))
+        m.paused(3.4, 1)
+        assertTrue("from the end", m.starting(true, 3.4, true, 1))
+        assertTrue("two starts with no pause between: the second is new", m.starting(true, 3.4, false, 1))
+        m.paused(3.4, 1)
+        assertTrue("no continuous mix: never new", !m.starting(false, 9.0, false, 1))
     }
 
     /**

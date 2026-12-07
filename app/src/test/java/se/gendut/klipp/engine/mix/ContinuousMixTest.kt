@@ -333,8 +333,17 @@ class ContinuousMixTest {
             val plain = render(plan(false)).copyOfRange(at.toInt(), 500)
             assertArrayEquals("seek to $at", plain, render(plan(true), at = at, block = { 13 }), 0f)
         }
-        // (the click at 197 is before the target 200: nowhere in what is heard)
+        // (the click at 197 is before the target 200: nowhere in what is heard – and nothing before the target is read
+        // to make up for the latencies: the lagged clip's source from the target on, at 200 and 230)
         assertTrue(render(plan(true), at = 200).none { it == 5f })
+        for (at in listOf(200L, 230L)) {
+            val log = Log()
+            val p = MixPlan(mono, 500, listOf(TrackPlan(1, listOf(
+                voice(1, 20, FloatArray(300) { (it % 17) / 17f }, dsp = { Lag(1, 11) }, log = log),
+            ), dsp = { Lag(1, 37) }, postGain = { 1f })))
+            render(p, at = at, block = { 13 })
+            assertEquals("the lagged clip read from the target ($at) on", at - 20, log.reads.min())
+        }
     }
 
     /**

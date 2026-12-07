@@ -17,9 +17,9 @@ import java.util.IdentityHashMap
  * through its own track chain and summed after), the resampling comes before the effects (they ran at the source's
  * rate), and the signal is float throughout (it was 16-bit, clamped, between the steps).
  *
- * Everything here is sequential and owned by one render thread. A seek is a new session that processes from the
- * timeline's start (without playing it) up to its target: the effects can't copy their state, and an echo's or a
- * modulation's memory isn't bounded by any pre-roll – only a track that holds no state jumps straight there.
+ * Everything here is sequential and owned by one render thread. A seek is a new session that starts at its target with
+ * no history (design 2.3, decision 6): its chains are made there and nothing before the target is computed; what is
+ * rendered from there on – while it plays on – goes through the same chains, across clip edges, dissolves and gaps.
  */
 
 /**
@@ -214,9 +214,6 @@ internal class LiveBus(val project: String) {
     private var seq = 0L
     private var version = 0L
 
-    /** Rises whenever the sessions playing get a change (a post, a commit's [commit] `toRunning`): what they rendered before may differ. */
-    @Volatile var changes = 0L; private set
-
     /** The plan version sessions are opened from now. */
     val planVersion: Long get() = synchronized(lock) { version }
 
@@ -232,7 +229,6 @@ internal class LiveBus(val project: String) {
             current.remove(change.target)
             if (!change.reverts) current[change.target] = Posted(change, n)
             for (q in queues) q.offer(change)
-            changes++
             return n
         }
     }
@@ -256,7 +252,6 @@ internal class LiveBus(val project: String) {
 
     private fun settleLocked(saved: Map<Any, Long>, toRunning: List<LiveChange>) {
         for (c in toRunning) if (c.project == project) for (q in queues) q.offer(c)
-        if (toRunning.isNotEmpty()) changes++
         for ((target, upTo) in saved) {
             val p = current[target] ?: continue
             if (p.seq <= upTo) current.remove(target)
