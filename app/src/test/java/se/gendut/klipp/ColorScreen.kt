@@ -40,5 +40,9 @@ internal fun ColorScreen(st: EditorState, gs: GradeState, clips: List<ColorClip>
             CompositionLocalProvider(LocalBarSpace provides 84.dp) { ColorPage(st, gs, clips, timeline = timeline) }
         }
         Box(Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 12.dp)) { UndoRedo(st, {}, {}) }
+        // the scope floats over the whole screen, as App puts it
+        if (gs.scopeKind > 0) currentColorClip(clips, st)?.let { c ->
+            FloatingScope(gs.pictureBounds) { m -> Scopes(c, st, gs, gs.scopeKind, se.gendut.klipp.engine.Look.NONE, m) }
+        }
     }
 }
