@@ -1315,8 +1315,8 @@ class ProgramPlayback(private val context: Context) {
             .setAudioSink(MeterSink(androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context).setAudioTrackProvider(ProgramTracks).build()))
             // the program view: 10-bit surface (RGBA_1010102) when the setting is on; the chain computes in floating point (VideoPipeline)
             .setGlObjectsProvider(TenBitGlObjectsProvider(VideoPipeline.displayTenBit))
-            // (F68, test builds: the continuous mix's `klippmix://` item gets its own source; everything else Media3's own)
-            .apply { if (se.gendut.klipp.BuildConfig.TEST_HOOKS) setMediaSourceFactory(se.gendut.klipp.engine.mix.MixSourceFactory(context)) }
+            // (F68: the continuous mix's `klippmix://` item; Media3's own default for everything else)
+            .setMediaSourceFactory(se.gendut.klipp.engine.mix.MixSourceFactory(context))
             .build().also { it.addListener(listener); it.volume = if (recordingMute) 0f else liveGain; it.setVideoFrameMetadataListener(frameMetadata) }
     }
 

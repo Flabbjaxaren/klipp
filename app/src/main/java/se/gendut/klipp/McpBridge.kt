@@ -544,8 +544,8 @@ object McpBridge {
             texts(l.state)
         },
         // (each test tool behind its own TEST_HOOKS: listOfNotNull's arguments are separate – an if covers only the first)
-        if (!BuildConfig.TEST_HOOKS) null else Tool("continuous_audio", "Test build only (TEST_HOOKS): F68's continuous mix for the export – op=on: the next exports' " +
-            "sound is mixed by the continuous core (one voice per clip, one effect chain per track); op=off: the old path (the default); op=status.",
+        if (!BuildConfig.TEST_HOOKS) null else Tool("continuous_audio", "Test build only (TEST_HOOKS): F68's continuous mix, on by default – op=on/off: the exports' sound " +
+            "mixed by the continuous core (one voice per clip, one effect chain per track) or the old path; op=preview_on/preview_off: the same for the preview; op=status.",
             JSONObject().put("op", prop("string", "on | off | preview_on | preview_off | status | render")), listOf("op")) { a ->
             val c = se.gendut.klipp.engine.mix.ContinuousAudio
             when (a.getString("op")) {
