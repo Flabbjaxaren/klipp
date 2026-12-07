@@ -93,6 +93,9 @@ private const val MONITOR_SCRUB_SECONDS = 6.0
  * With [pictureZoom] (the edit page's picture can be zoomed, see [pictureZoomable]): the picture's own touch has the double
  * tap and the pinch, a zoomed picture is moved with the finger, and the second finger steps a frame when it is lifted
  * again after a tap – a second finger that moves (a pinch) steps nothing.
+ *
+ * With [onHold] (the color page): one finger held still on the picture for a long press shows it without its grade
+ * until it lets go – onHold(true), then onHold(false) whatever ends it (a lift, a second finger, the system).
  */
 fun Modifier.monitorTouch(
     state: EditorState,
@@ -102,7 +105,8 @@ fun Modifier.monitorTouch(
     onDoubleTap: () -> Unit,
     within: (() -> ClosedFloatingPointRange<Float>?)? = null,
     pictureZoom: Boolean = false,
-): Modifier = this.pointerInput(enabled, within != null, pictureZoom) {
+    onHold: ((Boolean) -> Unit)? = null,
+): Modifier = this.pointerInput(enabled, within != null, pictureZoom, onHold != null) {
     if (!enabled) return@pointerInput
     val color = within != null
     // the picture has its own double tap and pinch (and moves a zoomed picture)
@@ -137,8 +141,29 @@ fun Modifier.monitorTouch(
             haptics.tick()
             stepped = true
         }
-        while (true) {
-            val ev = awaitPointerEvent()
+        // (onHold) the finger held still past a long press: the picture without its grade until it ends
+        var holding = false
+        try { while (true) {
+            val waitHold = onHold != null && !holding && !scrubbing && !stepped && !moved && !multi
+            val ev = if (!waitHold) awaitPointerEvent() else {
+                val left = viewConfiguration.longPressTimeoutMillis - (android.os.SystemClock.uptimeMillis() - down.uptimeMillis)
+                var e = if (left > 0) withTimeoutOrNull(left) { awaitPointerEvent() } else null
+                if (e == null) {
+                    holding = true
+                    state.playing = false
+                    haptics.tick()
+                    onHold?.invoke(true)
+                    e = awaitPointerEvent()
+                }
+                e
+            }
+            if (holding) {
+                // held: nothing else until it ends (a second finger ends it – the picture's pinch takes over)
+                val c = ev.changes.firstOrNull { it.id == down.id }
+                if (c == null || !c.pressed || ev.changes.count { it.pressed } > 1) break
+                c.consume()
+                continue
+            }
             if (ev.changes.count { it.pressed } > 1) multi = true
             // two fingers on the color page: the picture's zoom
             if (color && !scrubbing && ev.changes.count { it.pressed } > 1) break
@@ -183,6 +208,8 @@ fun Modifier.monitorTouch(
                 state.playhead = if (lim != null) snapFrame(t.toFloat()).coerceIn(lim.start, lim.endInclusive) else t.toFloat()
                 c.consume()
             }
+        } } finally {
+            if (holding) onHold?.invoke(false)
         }
         if (scrubbing) onTier(0)
     }

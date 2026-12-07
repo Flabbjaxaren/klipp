@@ -182,6 +182,24 @@ class GradeState {
 
     fun setLive(id: Long, g: ClipGrade) { live = id to g; liveToken++ }
 
+    /** Hold to compare: the clip whose picture is shown without its grade while a finger is held on it (null: none). */
+    var holding by mutableStateOf<Long?>(null)
+        private set
+
+    /** A finger held on the picture: [clip] shown without its grade (its own nodes only – live, nothing saved). */
+    fun holdOriginal(clip: Long) {
+        holding = clip
+        setLive(clip, of(clip).copy(nodes = listOf(GradeNode(1))))
+    }
+
+    /** The finger let go: the grade is back at once. */
+    fun releaseOriginal() {
+        if (holding == null) return
+        holding = null
+        live = null
+        liveToken++
+    }
+
     /**
      * The color page is the one shown. It stays composed even beside the others (for swiping between pages), so its
      * tools in the program image – window, dropper, compare, key – apply only while this is true.
@@ -1113,6 +1131,10 @@ fun ColorViewerTools(
             val wide = if (boxW <= 0) Modifier.fillMaxWidth(0.48f) else Modifier.width(with(density) { minOf(0.48f * boxW, room).coerceAtLeast(0.3f * boxW).toDp() })
             Scopes(clip, state, gs, gs.scopeKind, look, Modifier.align(Alignment.TopStart).padding(8.dp).then(wide).fillMaxHeight(0.62f))
         }
+        // hold to compare: says what is shown while the finger is held
+        if (gs.holding != null) Text(stringResource(R.string.colortools_original), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xAA000000))
+                .padding(horizontal = 10.dp, vertical = 4.dp).testTag("holdOriginal"))
         // (the dropper has the whole picture while it picks)
         if (gs.pick == null) {
             Row(Modifier.align(Alignment.TopEnd).padding(end = 8.dp).onSizeChanged { pillsW = it.width }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
