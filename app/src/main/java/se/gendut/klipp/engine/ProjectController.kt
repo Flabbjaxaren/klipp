@@ -2769,6 +2769,9 @@ class ProjectController(
         // (set before the save waits: a second tap meanwhile doesn't start another)
         packProgress = 0f
         var doc: Uri? = null
+        // (the backup is recorded as the project's last: from then on it is a backup, kept whatever comes after – F128:
+        // a cancellation as the work came back from the IO thread deleted the file the record still named)
+        val recorded = java.util.concurrent.atomic.AtomicBoolean(false)
         try {
             val c = pairForCopy(id) ?: return@launch
             val now = System.currentTimeMillis()
@@ -2790,21 +2793,23 @@ class ProjectController(
                 val fp = Backups.fingerprint(c.project, c.side, Backups.resources(c.project, c.side,
                     File(context.filesDir, "luts"), File(context.filesDir, "fonts"), packed = w.resourceSha))
                 Backups.record(context, id, Backups.Last(now, file, fp, complete = w.unreadable.isEmpty() && w.missingResources.isEmpty()))
+                recorded.set(true)
                 w
             }
             projectsRevision++
             onMessage(resourcesLeftOut(if (w.unreadable.isEmpty()) Str.t(R.string.projectcontroller_backup_done, Backups.folderName(context, tree))
                 else Str.t(R.string.projectcontroller_backup_incomplete, w.unreadable.size), w.missingResources.size))
         } catch (e: CancellationException) {
-            doc?.let { d -> runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, d) } }
+            if (!recorded.get()) doc?.let { d -> runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, d) } }
+            else projectsRevision++
             throw e
         } catch (e: FolderLost) {
             Backups.clearFolder(context)
             projectsRevision++
             onMessage(Str.t(R.string.projectcontroller_backup_folder_lost))
         } catch (e: Exception) {
-            // only the new file is removed; earlier backups were never opened
-            doc?.let { d -> runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, d) } }
+            // only the new file is removed (not once it is recorded); earlier backups were never opened
+            if (!recorded.get()) doc?.let { d -> runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, d) } }
             onMessage(Str.t(R.string.projectcontroller_backup_failed, if (e is PackageTooLarge) Str.t(R.string.projectcontroller_package_too_large) else e.message.orEmpty()))
         } finally {
             packProgress = null

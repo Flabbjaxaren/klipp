@@ -145,6 +145,7 @@
     <string name="reframe_done">Follows the face (%1$d keyframes) – adjust Position like any keyframes.</string>
     <string name="reframe_failed">Couldn\'t reframe: %1$s</string>
     <string name="analysis_freeze_frame">A freeze frame shows one still picture – auto reframe and Follow person need moving video. Frame it with Position and Scale instead.</string>
+    <string name="titlepin_freeze_frame">The video under the title is a freeze frame – one still picture, nothing to track. The corners stay where you put them.</string>
     <string name="reframe_no_face">no face found in the clip</string>
     <string name="reframe_no_picture">the clip\'s picture size is unknown</string>
     <string name="reframe_undo">Follow face</string>

@@ -54,4 +54,16 @@ class PinCornerTapTest {
         assertNull("a moved corner is the user's", gs.pins[5]?.track)
         assertNotNull(gs.pins[5])
     }
+
+    /** F112: a title over a freeze frame isn't "tracked" over its one picture: said, the pin left as it is. */
+    @Test fun aTitleOverAFreezeFrameIsNotTracked() {
+        val gs = GradeState()
+        gs.setPin(5, CornerPin(quad))
+        val title = Clip(5, "T", ClipKind.TITLE, 0, 0f, 5f, 0f, 5f, 0)
+        val still = ColorClip(9, "v", 0f, 5f, android.net.Uri.parse("file:///m/v.mp4"), 1.0, 0, hold = 2.0)
+        PinTrackService.start(org.robolectric.RuntimeEnvironment.getApplication(), gs, title, still, 1f)
+        org.junit.Assert.assertNull(PinTrackService.target)
+        org.junit.Assert.assertEquals(Str.t(R.string.titlepin_freeze_frame), PinTrackService.message)
+        assertNull(gs.pins[5]?.track)
+    }
 }

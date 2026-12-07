@@ -347,10 +347,15 @@ object McrawConvert {
             line("per frame (ms): decode ${"%.1f".format(tDecode.get() / per)} (each, on $READERS threads) · wait ${"%.1f".format(tWait / per)} · " +
                 "upload+draw ${"%.1f".format(tDraw / per)} (upload ${"%.1f".format(uploadNs / per)}) · swap ${"%.1f".format(tSwap / per)} · drain ${"%.1f".format(tDrain / per)}")
             line("total with the steps before: ${"%.1f".format((System.nanoTime() - tCall) / 1e9)} s")
+            // frames that couldn't be read are left out (the frame before holds there – the clip's length stays): a few
+            // are said; many, or all, are no develop (F115: any number went in as a good develop). Checked once the
+            // encoder and the muxer are closed – the part file goes with the failure
+            if (failed > 0 && (encoded == 0 || failed * 10 > n)) error("$failed of $n frames couldn't be read")
             if (!part.renameTo(outFile)) error("could not write ${outFile.name}")
             progress(1f)
             line("encoded $encoded frames (failed $failed) in ${"%.1f".format(secs)} s → ${"%.1f".format(encoded / secs)} fps (${"%.2f".format(encoded / secs / fps)}× real time)")
-            val summary = "Converted $encoded frames in ${"%.1f".format(secs)} s (${"%.1f".format(encoded / secs)} fps, ${"%.2f".format(encoded / secs / fps)}× real time)\n" +
+            val summary = "Converted $encoded frames in ${"%.1f".format(secs)} s (${"%.1f".format(encoded / secs)} fps, ${"%.2f".format(encoded / secs / fps)}× real time)" +
+                (if (failed > 0) " – $failed unreadable frame${if (failed == 1) "" else "s"} left out (the frame before holds)" else "") + "\n" +
                 outFile.name + " – " + "${ow}×$oh 10-bit HEVC${if (soundMuxed) " with sound" else ", no sound"}. In Klipp: input ${outIn.label}, developed at EI $ei."
             appendLog(ctx, summary, log)
             return Result(Uri.fromFile(outFile), summary, log.toString())

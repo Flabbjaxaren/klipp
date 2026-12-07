@@ -156,6 +156,9 @@ Java_se_gendut_klipp_engine_Rraw_nativeDecodeTo(JNIEnv* env, jclass, jlong h, ji
         const uint32_t w = le<uint32_t>(p), hh = le<uint32_t>(p + 4), tileRows = le<uint32_t>(p + 12), tiles = le<uint32_t>(p + 16);
         if (!w || !hh || w > 16384 || hh > 16384 || !tileRows || !tiles || tiles > hh || 20 + size_t(tiles) * 4 > r.bytes)
             throw std::runtime_error("RRAW: bad frame head");
+        // the tiles must cover every row: fewer left the rest of the reused buffer – the frame before – as this one's
+        // picture, said decoded (F125)
+        if (uint64_t(tiles) * tileRows < hh) throw std::runtime_error("RRAW: the tiles don't cover the frame");
         auto* dst = static_cast<uint16_t*>(env->GetDirectBufferAddress(out));
         if (!dst || env->GetDirectBufferCapacity(out) < jlong(size_t(w) * hh * 2)) throw std::runtime_error("RRAW frame buffer too small");
         size_t at = 20 + size_t(tiles) * 4;

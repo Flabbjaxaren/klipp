@@ -274,36 +274,48 @@ object Ctc {
     }
 }
 
-/** A resumable download of one pinned file (checked against its SHA-256). */
-class Download(private val url: String, private val sha256: String, private val bytes: Long, private val out: File) {
+/**
+ * A resumable download of one pinned file (checked against its SHA-256). A whole .part (the last attempt stopped
+ * between the download and the check or the rename) is checked and saved without asking the server again – F102: the
+ * next attempt asked for the bytes after the file's end, the server's 416 failed it, and the file stayed stuck forever.
+ * A 416 for a part that isn't whole means the server's file isn't the one asked for: the part is dropped.
+ */
+class Download(private val url: String, private val sha256: String, private val bytes: Long, private val out: File,
+               private val open: (String) -> java.net.HttpURLConnection = { java.net.URL(it).openConnection() as java.net.HttpURLConnection }) {
     suspend fun run(onBytes: (Long) -> Unit) = withContext(Dispatchers.IO) {
         if (out.isFile && out.length() == bytes) { onBytes(bytes); return@withContext }
         val part = File(out.path + ".part")
         var have = if (part.isFile) part.length() else 0L
         if (have > bytes) { part.delete(); have = 0 }
-        val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-            connectTimeout = 15_000; readTimeout = 30_000; instanceFollowRedirects = true
-            if (have > 0) setRequestProperty("Range", "bytes=$have-")
-        }
-        try {
-            val code = conn.responseCode
-            if (code != 200 && code != 206) error("server responded $code")
-            if (code == 200) have = 0
-            conn.inputStream.use { input ->
-                java.io.FileOutputStream(part, have > 0).use { o ->
-                    val buf = ByteArray(1 shl 16)
-                    var n: Int
-                    var last = 0L
-                    while (input.read(buf).also { n = it } >= 0) {
-                        currentCoroutineContext().ensureActive()
-                        o.write(buf, 0, n); have += n
-                        if (have - last > 1 shl 20) { last = have; onBytes(have) }
-                    }
-                    o.fd.sync()
-                }
+        if (have < bytes) {
+            val conn = open(url).apply {
+                connectTimeout = 15_000; readTimeout = 30_000; instanceFollowRedirects = true
+                if (have > 0) setRequestProperty("Range", "bytes=$have-")
             }
-        } finally { conn.disconnect() }
+            try {
+                val code = conn.responseCode
+                if (code == 416) { part.delete(); error("the download couldn't go on from where it stopped – try again") }
+                if (code != 200 && code != 206) error("server responded $code")
+                if (code == 200) have = 0
+                conn.inputStream.use { input ->
+                    java.io.FileOutputStream(part, have > 0).use { o ->
+                        val buf = ByteArray(1 shl 16)
+                        var n: Int
+                        var last = 0L
+                        while (input.read(buf).also { n = it } >= 0) {
+                            currentCoroutineContext().ensureActive()
+                            o.write(buf, 0, n); have += n
+                            if (have - last > 1 shl 20) { last = have; onBytes(have) }
+                        }
+                        // flush to storage now (otherwise the file is written out in the background, and an
+                        // interrupted download can leave one that looks complete but isn't)
+                        o.fd.sync()
+                    }
+                }
+            } finally { conn.disconnect() }
+        }
         if (part.length() != bytes) error("download incomplete (${part.length()} of $bytes bytes)")
+        // the pinned file, nothing else: a different file (a changed or tampered download) is deleted, not used
         if (!SpeechModels.sha256(part).equals(sha256, ignoreCase = true)) { part.delete(); error("the downloaded file is not the expected one – try again") }
         if (!part.renameTo(out)) error("could not save the file")
         onBytes(bytes)

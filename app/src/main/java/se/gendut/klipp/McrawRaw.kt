@@ -78,8 +78,12 @@ internal fun McrawRawButton(gs: GradeState, clips: List<ColorClip>, current: Col
                 val old = current.uri ?: return@PillButton
                 val ids = clips.filter { it.uri == old }.map { it.id }.ifEmpty { listOf(current.id) }
                 val newEi = ei; val newOut = out
-                McrawStore.redevelop(ctx, old, i, newEi, newOut, high) { uri, summary ->
+                // (the project's grades as they are now: the develop lands only in them – another project opened
+                // meanwhile has clips of the same numbers)
+                val session = gs.session
+                McrawStore.redevelop(ctx, old, i, newEi, newOut, high, stillHere = { gs.session == session }) { uri, summary, here ->
                     if (uri == null) { toaster?.show(Str.t(R.string.mcraw_not_developed, i.name, summary.lineSequence().firstOrNull().orEmpty())); return@redevelop }
+                    if (!here) { toaster?.show(Str.t(R.string.mcraw_developed_elsewhere, i.name)); return@redevelop }
                     toaster?.show(Str.t(R.string.mcraw_developed, McrawFolder.eiLabel(newEi), OpenDrt.Input.of(newOut).label))
                     // the clips' OpenDRT and film nodes read the develop's new log (no undo step: the relink has none)
                     if (newOut != i.out) gs.setAll(ids.associateWith { followDevelop(gs.of(it), i.out, newOut) }, record = false)

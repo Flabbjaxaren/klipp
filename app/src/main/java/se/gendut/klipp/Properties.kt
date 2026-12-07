@@ -152,6 +152,7 @@ fun PropSlider(
                         var side = kotlin.math.sign(v.value - default)
                         var moved = false
                         var cancelled = false
+                        var systemCancel = false
                         fun valueAt(x: Float): Float {
                             val nv = min + Math.pow((x / size.width).coerceIn(0f, 1f).toDouble(), curve.toDouble()).toFloat() * (max - min)
                             val s = kotlin.math.sign(nv - default)
@@ -162,7 +163,7 @@ fun PropSlider(
                         try { while (true) {
                             val ev = awaitPointerEvent()
                             val c = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!c.pressed) break
+                            if (!c.pressed) { systemCancel = ev.isSystemCancel(); break }
                             if (!moved) {
                                 if (c.isConsumed) { cancelled = true; break } // the panel is scrolling
                                 val dx = abs(c.position.x - down.position.x)
@@ -184,6 +185,11 @@ fun PropSlider(
                         }
                         dragging = false
                         if (cancelled) return@awaitEachGesture
+                        // (the system took the gesture: the drag is undone – nothing saved, the value back where it began)
+                        if (systemCancel) {
+                            if (moved) { cancelLive(); scope.launch { v.animateTo(start, Springs.pop()) } }
+                            return@awaitEachGesture
+                        }
                         if (!moved) {
                             // double tap = back to the default value
                             val now = System.currentTimeMillis()

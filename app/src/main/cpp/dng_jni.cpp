@@ -172,12 +172,17 @@ struct Dng {
         const auto pat = t.nums(raw, 33422);
         if (rep.size() == 2 && rep[0] == 2 && rep[1] == 2 && pat.size() == 4) {
             std::string s;
+            int counts[3] = {0, 0, 0};
             for (int i = 0; i < 4; ++i) {
                 const int c = int(pat[i]);
                 if (c < 0 || c > 2) throw std::runtime_error("DNG: unsupported colour pattern");
                 colorAt[i] = c;
+                counts[c]++;
                 s += "rgb"[c];
             }
+            // a Bayer pattern only: one red, two greens, one blue. The develop and the lens shading's four maps (R, two
+            // G, B) count on it – a pattern of four greens took a fifth map index out of the four (F126)
+            if (counts[0] != 1 || counts[1] != 2 || counts[2] != 1) throw std::runtime_error("DNG: unsupported colour pattern");
             cfa = s;
         } else throw std::runtime_error("DNG: only 2×2 colour patterns are supported");
     }
@@ -216,6 +221,8 @@ struct Dng {
     void shading(std::string& out) const {
         int chanAt[4]; int greens = 0;
         for (int p = 0; p < 4; ++p) chanAt[p] = colorAt[p] == 0 ? 0 : colorAt[p] == 2 ? 3 : 1 + greens++;
+        // (a Bayer pattern, checked when the file was read: two greens – never a map index past the four)
+        for (int p = 0; p < 4; ++p) if (chanAt[p] < 0 || chanAt[p] > 3) return;
         std::vector<float> maps[4];
         uint32_t gw = 0, gh = 0;
         for (uint16_t tag : {uint16_t(51008), uint16_t(51009), uint16_t(51022)}) {

@@ -28,6 +28,7 @@
     <string name="mcraw_output">Output (log curve and gamut)</string>
     <string name="mcraw_develop">Develop again</string>
     <string name="mcraw_developed">Developed at EI %1$s into %2$s</string>
+    <string name="mcraw_developed_elsewhere">%1$s was developed, but another project is open now – it wasn\'t put in place there</string>
     <string name="mcraw_storage">RAW video develops</string>
     <string name="mcraw_storage_hint">%1$.1f GB · made when RAW video is imported and removed by themselves when no project uses them. After Clear they are made again only by importing the RAW video again.</string>
     <string name="mcraw_clear_title">Clear the RAW video develops?</string>

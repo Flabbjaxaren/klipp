@@ -97,4 +97,24 @@ class PropSliderCommitTest {
         rule.waitForIdle()
         assertEquals(2000f, commits.last(), 0.5f)
     }
+
+    /** The system takes the gesture mid-drag (ACTION_CANCEL): nothing is saved and the live value is called off. */
+    @Test fun aDragTheSystemCancelsIsNotSaved() {
+        var value by mutableStateOf(1f)
+        val commits = mutableListOf<Float>()
+        var cancels = 0
+        rule.setContent {
+            KlippTheme {
+                PropSlider("Mättnad", value, 0f, 2f, 1f, { "%.2f".format(it) }, "sat", onLive = { value = it }, onCancel = { cancels++ }) { commits += it; value = it }
+            }
+        }
+        rule.onNodeWithTag("prop:sat").performTouchInput {
+            down(Offset(width * 0.5f, height / 2f))
+            for (i in 1..10) moveTo(Offset(width * (0.5f - 0.045f * i), height / 2f))
+            cancel()
+        }
+        rule.waitForIdle()
+        assertEquals("saved", 0, commits.size)
+        assertEquals(1, cancels)
+    }
 }

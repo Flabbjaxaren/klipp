@@ -180,9 +180,12 @@ object McrawStore {
 
     /**
      * Develops [info]'s source again at [ei] into [out] in the background and, when done, puts it in the place of
-     * [old] in the project; [done] (on the main thread) gets the new file, or null and the reason.
+     * [old] in the project – while it is still the project it was asked in ([stillHere], asked on the main thread when
+     * done; F120: another project opened meanwhile got the relink and, by its clip numbers, the grade change); [done]
+     * (on the main thread) gets the new file, or null and the reason, and whether it was put in place.
      */
-    fun redevelop(c: Context, old: Uri, info: Info, ei: Int, out: String, high: Boolean = info.high, done: (Uri?, String) -> Unit) {
+    fun redevelop(c: Context, old: Uri, info: Info, ei: Int, out: String, high: Boolean = info.high, stillHere: () -> Boolean = { true },
+                  done: (Uri?, String, Boolean) -> Unit) {
         if (working != null) return
         val app = c.applicationContext
         working = workingText(info.name, 0f)
@@ -191,8 +194,9 @@ object McrawStore {
                 .getOrElse { McrawConvert.Result(null, it.message ?: it.toString(), "") }
             withContext(Dispatchers.Main) {
                 working = null
-                if (r.uri != null && r.uri != old) relink?.invoke(old, r.uri)
-                done(r.uri, r.summary)
+                val here = stillHere()
+                if (here && r.uri != null && r.uri != old) relink?.invoke(old, r.uri)
+                done(r.uri, r.summary, here)
             }
         }
     }

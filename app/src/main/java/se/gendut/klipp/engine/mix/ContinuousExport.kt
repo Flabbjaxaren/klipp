@@ -85,6 +85,7 @@ object ContinuousExport {
                     is ContinuousOrder.Ready -> {
                         val plan = o.plan
                         if (plan.tracks.isEmpty() || plan.totalFrames == 0L) Mix(null, null, 0, rate)
+                        else if (sampleBytes(plan) == null) { note("continuous audio: the mix is too long for one WAV – the old path"); null }
                         else {
                             dir.mkdirs()
                             sweep(dir)
@@ -112,9 +113,17 @@ object ContinuousExport {
         MixFiles.release(f)
     }
 
-    /** The WAV's size in bytes for [plan] (header included), overflow-safe. */
-    internal fun wavBytes(plan: MixPlan): Long =
-        Math.addExact(44L, Math.multiplyExact(Math.multiplyExact(plan.totalFrames, plan.format.channels.toLong()), 4L))
+    /** The WAV's size in bytes for [plan] at [bytesPerSample] (header included), overflow-safe. */
+    internal fun wavBytes(plan: MixPlan, bytesPerSample: Int = sampleBytes(plan) ?: 4): Long =
+        Math.addExact(44L, Math.multiplyExact(Math.multiplyExact(plan.totalFrames, plan.format.channels.toLong()), bytesPerSample.toLong()))
+
+    /**
+     * The mix's sample size in the WAV: 32-bit float, or – a mix too long for that in one WAV (4 GiB: about 3 h 6 min of
+     * 48 kHz stereo, F99) – 16-bit, twice as long; null: too long for that too (the old path exports it).
+     */
+    internal fun sampleBytes(plan: MixPlan): Int? = listOf(4, 2).firstOrNull { b ->
+        runCatching { Math.addExact(44L, Math.multiplyExact(Math.multiplyExact(plan.totalFrames, plan.format.channels.toLong()), b.toLong())) - 8 <= 0xFFFFFFFFL }.getOrDefault(false)
+    }
 
     /** Room in [dir] for [bytes] and the reserve, or [NoRoom]. */
     internal fun checkRoom(dir: File, bytes: Long, usable: Long = dir.usableSpace) {
@@ -131,11 +140,15 @@ object ContinuousExport {
 
     /**
      * [plan] rendered from the start into [out]: written as a part file and renamed when whole (never a half file under
-     * the name). 32-bit float WAV, exactly [MixPlan.totalFrames] frames. [progress]: the share written (0–1).
+     * the name). 32-bit float WAV ([sampleBytes]: 16-bit for a very long one), exactly [MixPlan.totalFrames] frames.
+     * [progress]: the share written (0–1).
      */
-    internal fun writeWav(plan: MixPlan, out: File, checkCancelled: () -> Unit, block: Int = 4096, progress: (Float) -> Unit = {}) {
+    internal fun writeWav(plan: MixPlan, out: File, checkCancelled: () -> Unit, block: Int = 4096, progress: (Float) -> Unit = {},
+                          bytesPerSample: Int = sampleBytes(plan) ?: throw IllegalArgumentException("the mix is too long for one WAV")) {
         val ch = plan.format.channels
-        val total = wavBytes(plan)
+        val bps = bytesPerSample
+        require(bps == 4 || bps == 2)
+        val total = wavBytes(plan, bps)
         require(total - 8 <= 0xFFFFFFFFL) { "the mix is too long for one WAV" }
         val bytes = total - 44
         val part = File(out.path + ".part")
@@ -144,20 +157,22 @@ object ContinuousExport {
                 f.setLength(0)
                 val h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
                 h.put("RIFF".toByteArray()).putInt((36 + bytes).toInt()).put("WAVE".toByteArray())
-                    .put("fmt ".toByteArray()).putInt(16).putShort(3).putShort(ch.toShort()).putInt(plan.format.sampleRate)
-                    .putInt(plan.format.sampleRate * ch * 4).putShort((ch * 4).toShort()).putShort(32)
+                    .put("fmt ".toByteArray()).putInt(16).putShort(if (bps == 4) 3 else 1).putShort(ch.toShort()).putInt(plan.format.sampleRate)
+                    .putInt(plan.format.sampleRate * ch * bps).putShort((ch * bps).toShort()).putShort((bps * 8).toShort())
                     .put("data".toByteArray()).putInt(bytes.toInt())
                 f.write(h.array())
                 val buf = FloatArray(block * ch)
-                val bb = ByteBuffer.allocate(block * ch * 4).order(ByteOrder.LITTLE_ENDIAN)
+                val bb = ByteBuffer.allocate(block * ch * bps).order(ByteOrder.LITTLE_ENDIAN)
                 MixSession.open(plan, checkCancelled = checkCancelled, maxBlockFrames = block).use { s ->
                     var at = 0L
                     var shown = -1
                     while (at < plan.totalFrames) {
                         val n = minOf(block.toLong(), plan.totalFrames - at).toInt()
                         s.render(at, n, buf)
-                        bb.clear(); bb.asFloatBuffer().put(buf, 0, n * ch)
-                        f.write(bb.array(), 0, n * ch * 4)
+                        bb.clear()
+                        if (bps == 4) bb.asFloatBuffer().put(buf, 0, n * ch)
+                        else { val sb = bb.asShortBuffer(); for (i in 0 until n * ch) sb.put(Math.round(buf[i].coerceIn(-1f, 1f) * 32767f).toShort()) }
+                        f.write(bb.array(), 0, n * ch * bps)
                         at += n
                         val pc = (at * 100 / plan.totalFrames).toInt()
                         if (pc != shown) { shown = pc; progress(at.toFloat() / plan.totalFrames) }

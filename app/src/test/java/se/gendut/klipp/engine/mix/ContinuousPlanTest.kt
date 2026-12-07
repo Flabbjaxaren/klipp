@@ -232,6 +232,29 @@ class ContinuousPlanTest {
 
     // ---------------------------------------------------------------- the WAV and the composition
 
+    /**
+     * F99: a mix too long for a 32-bit float WAV (over 4 GiB: ~3 h 6 min at 48 kHz stereo) is written in 16 bits, the
+     * same sound; one too long for that too goes to the old path – the export isn't refused.
+     */
+    @Test fun aVeryLongMixIsWrittenIn16BitsOrLeftToTheOldPath() {
+        val fmt = TrackFormat(48000, 2)
+        fun planOf(frames: Long) = MixPlan(fmt, frames, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, frames, { _ ->
+            object : PcmSource { override fun read(at: Long, frames: Int, dest: FloatArray) { for (k in 0 until frames * 2) dest[k] = 0.5f } } })), null, { 1f })))
+        assertEquals(4, ContinuousExport.sampleBytes(planOf(48000L * 3600 * 3)))
+        assertEquals(2, ContinuousExport.sampleBytes(planOf(48000L * 3600 * 4)))
+        assertEquals(null, ContinuousExport.sampleBytes(planOf(48000L * 3600 * 7)))
+        // the 16-bit file: a PCM header and the same sound
+        val dir = File(System.getProperty("java.io.tmpdir"), "f99-${System.nanoTime()}").apply { mkdirs() }
+        val out = File(dir, "m.wav")
+        ContinuousExport.writeWav(planOf(1000), out, {}, bytesPerSample = 2)
+        val b = ByteBuffer.wrap(out.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(1, b.getShort(20).toInt()); assertEquals(16, b.getShort(34).toInt())
+        assertEquals(44L + 1000 * 2 * 2, out.length())
+        assertEquals(16384.0, b.getShort(44).toDouble(), 1.0)
+        val r = kotlinx.coroutines.runBlocking { ContinuousExport.renderPlanned(dir, 48000, {}, {}) { ContinuousOrder.Ready(planOf(48000L * 3600 * 7)) } }
+        assertEquals("too long for a WAV: the old path", null, r)
+    }
+
     @Test fun theMixIsWrittenWholeOrNotAtAll() {
         val dir = File(System.getProperty("java.io.tmpdir"), "f68wav-${System.nanoTime()}").apply { mkdirs() }
         try {

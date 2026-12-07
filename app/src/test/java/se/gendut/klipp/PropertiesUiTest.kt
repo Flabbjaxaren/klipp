@@ -532,7 +532,8 @@ class PropertiesUiTest {
     /**
      * F45: a volume drag cut short by the panel closing under the finger leaves no live level behind – the panel's own
      * coroutine that was to drop it was gone with it, and the old drag stayed live for good (after an Undo it was heard as
-     * an offset on the clip).
+     * an offset on the clip). Since the open-bug list's group 3 the drag is also undone, not saved: Compose ends it with
+     * the same synthetic release as a system cancel (GestureCancel.kt), which used to be taken as letting go.
      */
     @Test fun aVolumeDragCalledOffLeavesNoLiveLevel() {
         val be = FakeProps().apply { p = p.copy(isAudio = true, name = "A003.wav") }
@@ -547,13 +548,13 @@ class PropertiesUiTest {
         }
         rule.waitForIdle()
         assertTrue("dragged: a live level", st.live?.let { it.levelDb != 0f } == true)
-        // the panel closes under the finger: Compose lets the drag go as a release – the value is saved, and the live
-        // value goes after the usual moment although the panel (and its coroutines) are gone
+        // the panel closes under the finger: Compose ends the drag with a synthetic release – undone: nothing saved, and
+        // the live value goes although the panel (and its coroutines) are gone
         shown = false
         rule.waitForIdle()
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1000))
         rule.waitForIdle()
         assertEquals("no live level left", null, st.live)
-        assertEquals("saved as let go", 1, be.log.count { it.startsWith("set ") })
+        assertEquals("undone, not saved", 0, be.log.count { it.startsWith("set ") })
     }
 }

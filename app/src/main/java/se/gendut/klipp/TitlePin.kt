@@ -60,6 +60,9 @@ object PinTrackService {
 
     fun start(ctx: Context, gs: GradeState, title: Clip, c: ColorClip, playhead: Float) {
         val uri = c.uri ?: run { message = Str.t(R.string.colortools_clip_file_missing); return }
+        // (a freeze frame under the title: one picture all along – srcAt gives the hold at both ends, and the "track"
+        // was one frame long, said as tracked; F112. Its corners stay where they are put)
+        if (c.hold != null) { message = Str.t(R.string.titlepin_freeze_frame); return }
         val pin = gs.pins[title.id] ?: return
         cancel()
         val at = playhead.coerceIn(maxOf(title.start, c.start), minOf(title.end, c.end) - 0.001f)

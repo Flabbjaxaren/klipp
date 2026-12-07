@@ -20,4 +20,5 @@
     <string name="lut_error_no_size">No LUT_3D_SIZE found</string>
     <string name="lut_error_value_count">Wrong number of values: %1$d, expected %2$d</string>
     <string name="lut_error_domain">Invalid DOMAIN_MIN/MAX in the LUT</string>
+    <string name="lut_error_not_finite">Value %1$d in the LUT isn\'t a usable number</string>
 </resources>

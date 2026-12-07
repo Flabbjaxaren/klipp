@@ -28,6 +28,7 @@
     <string name="mcraw_output">Utdata (loggkurva och färgrymd)</string>
     <string name="mcraw_develop">Framkalla igen</string>
     <string name="mcraw_developed">Framkallat vid EI %1$s till %2$s</string>
+    <string name="mcraw_developed_elsewhere">%1$s framkallades, men ett annat projekt är öppet nu – det lades inte in där</string>
     <string name="mcraw_storage">RAW-videoframkallningar</string>
     <string name="mcraw_storage_hint">%1$.1f GB · görs när RAW-video importeras och tas bort av sig själva när inget projekt använder dem. Efter Rensa görs de bara om genom att RAW-videon importeras igen.</string>
     <string name="mcraw_clear_title">Rensa RAW-videoframkallningarna?</string>

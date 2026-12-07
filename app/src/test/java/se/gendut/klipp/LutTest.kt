@@ -185,4 +185,23 @@ class LutTest {
         assertNull(se.gendut.klipp.engine.LutStore.readCapped(big, max = 4_000))
         assertEquals("LUT", se.gendut.klipp.engine.LutStore.readCapped("LUT".byteInputStream(), max = 4_000))
     }
+
+    /** F106: a value that isn't a finite float (NaN, Infinity, an exponent past the float's range) is refused. */
+    @Test fun aLutWithANonFiniteValueIsRefused() {
+        fun cube(v: String) = "LUT_3D_SIZE 2\n" + List(7) { "0.1 0.2 0.3" }.joinToString("\n") + "\n$v 0.5 0.5\n"
+        se.gendut.klipp.engine.CubeLut.parseCube("ok", cube("0.5"))
+        for (bad in listOf("1e39", "NaN", "Infinity", "-1e400")) {
+            try { se.gendut.klipp.engine.CubeLut.parseCube("bad", cube(bad)); org.junit.Assert.fail("took $bad") } catch (e: IllegalArgumentException) {}
+        }
+        try { se.gendut.klipp.engine.CubeLut.parseCube("bad", "DOMAIN_MAX 1e39 1 1\n" + cube("0.5")); org.junit.Assert.fail("took the domain") } catch (e: IllegalArgumentException) {}
+    }
+
+    /** F105: a LUT written under a name already there replaces it whole – no partial file, no temporary left. */
+    @Test fun aLutIsWrittenWholeOverTheOldOne() {
+        val d = java.io.File(System.getProperty("java.io.tmpdir"), "lut-${System.nanoTime()}").apply { mkdirs() }
+        val f = java.io.File(d, "Warm.cube"); f.writeText("old")
+        se.gendut.klipp.engine.LutStore.writeAtomically(f, "new text")
+        org.junit.Assert.assertEquals("new text", f.readText())
+        org.junit.Assert.assertEquals(listOf("Warm.cube"), d.list()!!.toList())
+    }
 }

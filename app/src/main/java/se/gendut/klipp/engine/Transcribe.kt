@@ -159,47 +159,10 @@ object SpeechModels {
     fun file(c: Context, m: SpeechModel) = File(dir(c), m.fileName)
     fun ready(c: Context, m: SpeechModel) = file(c, m).let { it.isFile && it.length() == m.bytes }
 
-    /** Downloads the model (resumes an interrupted download). [onProgress] 0..1. */
-    suspend fun download(c: Context, m: SpeechModel, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
-        val out = file(c, m)
-        if (ready(c, m)) return@withContext
-        val part = File(out.path + ".part")
-        var have = if (part.isFile) part.length() else 0L
-        if (have > m.bytes) { part.delete(); have = 0 }
-        val conn = (URL(m.url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            instanceFollowRedirects = true
-            if (have > 0) setRequestProperty("Range", "bytes=$have-")
-        }
-        try {
-            val code = conn.responseCode
-            if (code != 200 && code != 206) error("server responded $code")
-            if (code == 200) have = 0 // the whole file from the start
-            conn.inputStream.use { input ->
-                java.io.FileOutputStream(part, have > 0).use { o ->
-                    val buf = ByteArray(1 shl 16)
-                    var n: Int
-                    var last = 0L
-                    while (input.read(buf).also { n = it } >= 0) {
-                        currentCoroutineContext().ensureActive()
-                        o.write(buf, 0, n)
-                        have += n
-                        if (have - last > 512 * 1024) { last = have; onProgress((have.toDouble() / m.bytes).toFloat().coerceIn(0f, 1f)) }
-                    }
-                    // flush to storage now (otherwise 50–200 MB is written out in the background while speech recognition
-                    // is computing, and an interrupted download can leave a file that looks complete but isn't)
-                    o.fd.sync()
-                }
-            }
-        } finally {
-            conn.disconnect()
-        }
-        if (part.length() != m.bytes) error("model download incomplete (${part.length()} of ${m.bytes} bytes)")
-        // the pinned file, nothing else: a different file (a changed or tampered download) is deleted, not used
-        if (!sha256(part).equals(m.sha256, ignoreCase = true)) { part.delete(); error("the downloaded model is not the expected file – try again") }
-        if (!part.renameTo(out)) error("could not save the model")
-        onProgress(1f)
+    /** Downloads the model (resumes an interrupted download; a whole one is checked and saved – [Download]). [onProgress] 0..1. */
+    suspend fun download(c: Context, m: SpeechModel, onProgress: (Float) -> Unit) {
+        if (ready(c, m)) return
+        Download(m.url, m.sha256, m.bytes, file(c, m)).run { have -> onProgress((have.toDouble() / m.bytes).toFloat().coerceIn(0f, 1f)) }
     }
 
     /** The file's SHA-256 as lowercase hex. */

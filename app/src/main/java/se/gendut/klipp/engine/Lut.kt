@@ -236,7 +236,10 @@ class CubeLut(val name: String, val size: Int, val data: FloatArray, val domainM
             require(size > 0) { Str.t(R.string.lut_error_no_size) }
             require(count == size * size * size * 3) { Str.t(R.string.lut_error_value_count, count / 3, size * size * size) }
             // an empty or reversed range caused division by zero (black or NaN in the image)
-            for (i in 0..2) require(dmax[i] > dmin[i]) { Str.t(R.string.lut_error_domain) }
+            for (i in 0..2) require(dmin[i].isFinite() && dmax[i].isFinite() && dmax[i] > dmin[i]) { Str.t(R.string.lut_error_domain) }
+            // (F106: NaN, Infinity or a value too large for a float – an exponent past the float's range – was taken,
+            // and drew black or garbage through the GPU)
+            for (i in 0 until count) require(values[i].isFinite()) { Str.t(R.string.lut_error_not_finite, i / 3 + 1) }
             return CubeLut(name, size, if (count == values.size) values else values.copyOf(count), dmin, dmax)
         }
     }
@@ -588,7 +591,7 @@ object LutStore {
                             val lut = runCatching { CubeLut.parseCube(key, text) }.getOrNull()
                             if (lut == null) { failed++; continue }
                             java.io.File(d, group).mkdirs()
-                            java.io.File(d, "$key.cube").writeText(text)
+                            writeAtomically(java.io.File(d, "$key.cube"), text)
                             forget(key)
                             // only the first is kept (the app applies it at once): the rest of a pack is read from its
                             // file when used, not held in memory all together
@@ -603,7 +606,7 @@ object LutStore {
                     // (capped, as a zip's entries: a video picked by mistake was read whole into memory)
                     val text = context.contentResolver.openInputStream(uri)!!.use { readCapped(it) } ?: error("too big for a LUT")
                     val lut = CubeLut.parseCube(name, text) // throws if the file is not a valid 3D LUT
-                    java.io.File(d, "$name.cube").writeText(text)
+                    writeAtomically(java.io.File(d, "$name.cube"), text)
                     forget(name)
                     if (done.isEmpty()) cache.putIfAbsent(name, lut)
                     done += name
@@ -615,6 +618,20 @@ object LutStore {
     }
 
     class ImportResult(val names: List<String>, val failed: Int)
+
+    /**
+     * [text] into [f] whole or not at all: written beside it, flushed, then moved over it (F105: a LUT imported under a
+     * name already there was written straight over the old file – a full disk or a death halfway left neither).
+     */
+    internal fun writeAtomically(f: java.io.File, text: String) {
+        val tmp = java.io.File(f.parentFile, ".${f.name}.${System.nanoTime()}.tmp")
+        try {
+            java.io.FileOutputStream(tmp).use { o -> o.write(text.toByteArray(Charsets.UTF_8)); o.fd.sync() }
+            java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            tmp.delete()
+        }
+    }
 
     /** Deletes imported LUTs (built-in ones are kept); an emptied group folder goes too. */
     fun delete(toDelete: Collection<String>) {
@@ -672,7 +689,7 @@ object LutStore {
         val name = importName(raw, "LUT")
         val text = context.contentResolver.openInputStream(uri)!!.use { readCapped(it) } ?: throw IllegalArgumentException(Str.t(R.string.lut_error_size_unsupported, 0))
         val lut = CubeLut.parseCube(name, text) // throws if the file is not a valid 3D LUT
-        java.io.File(dir, "$name.cube").writeText(text)
+        writeAtomically(java.io.File(dir, "$name.cube"), text)
         cache.remove(name)
         cache.putIfAbsent(name, lut)
         missing.remove(name)
