@@ -508,11 +508,13 @@ fun PlaybackSync(
                 } else stuckFrames = 0
                 lastPos = pos
             }
-            playback.pause()
+            // (F68: the playhead where playback left it – moved by nothing else – is where the sound paused)
+            playback.pause(state.playhead.takeIf { it == loopHead[0] }?.toDouble())
         } else {
             // (the effect that played is cancelled when playing turns off – the pause is handled here)
             val wasPlaying = playback.player.playWhenReady
-            playback.pause()
+            // (F68: the playhead where playback left it – moved by nothing else – is where the sound paused)
+            playback.pause(state.playhead.takeIf { it == loopHead[0] }?.toDouble())
             if (wasPlaying && playback.hasContent && state.playhead == loopHead[0]) {
                 // the picture where the playhead stands: when paused, the player had already released frames up to 1–3 ahead
                 // of the position the loop last read (measured with frame-coded clips: 14 of 15 pauses showed a later frame

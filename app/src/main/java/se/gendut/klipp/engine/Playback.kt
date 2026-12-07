@@ -1082,10 +1082,14 @@ class ProgramPlayback(private val context: Context) {
     private val deferredPlay = Runnable { if (startPending) { startPending = false; player.play() } }
     private val FIRST_FRAME_WAIT_MS = 1500L
 
-    /** Pause, a pending start included. */
-    fun pause() {
+    /**
+     * Pause, a pending start included. [atSec]: the playhead where it pauses as the app has it (F68: a start from there is
+     * a pause and play on; the player's own position otherwise) – the very value the next start is given if nothing
+     * moves it, not the player's position a frame later.
+     */
+    fun pause(atSec: Double? = null) {
         // (F68: where the sound paused – a start from anywhere else, or after a sound changed, is a new one: see [start])
-        mixStarts.paused(positionSec(), mixPreview.liveChanges)
+        mixStarts.paused(atSec ?: positionSec(), mixPreview.liveChanges)
         startPending = false
         main.removeCallbacks(deferredPlay)
         player.pause()
