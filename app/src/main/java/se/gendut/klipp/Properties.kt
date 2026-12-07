@@ -672,15 +672,16 @@ private fun CropSection(gs: GradeState, p: ClipProps, state: EditorState, backen
     val view = remember(clip) { KfView() }
     val anim = info?.let { boxAnim(it, crop, tol, state, view, ::srcOf, ::keySrc) { m -> set(m) } }
     fun pct(v: Float) = "%.0f %%".format(v * 100)
-    val frame = p.seqW.toFloat() / p.seqH.toFloat().coerceAtLeast(1f)
+    // the crop is in the clip's own picture (fractions of it), so a format's shape is the picture's, not the project's
+    // (F122: a 4:3 clip in a 16:9 project got 0.75:1 for 1:1); a clip of another shape is fitted inside the frame
+    val aspect = rememberPictureAspect(info?.uri)
+    val frame = aspect ?: (p.seqW.toFloat() / p.seqH.toFloat().coerceAtLeast(1f))
     PanelCard(Modifier.padding(top = 10.dp), title = stringResource(R.string.properties_crop_format), trailing = {
         SpringChip(stringResource(R.string.properties_reset), false, { haptics.confirm(); set(null) }, Modifier.testTag("crop:reset"))
     }) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((label, a) in listOf("16:9" to 16f / 9f, "9:16" to 9f / 16f, "1:1" to 1f, "4:5" to 4f / 5f)) {
-                val ratio = a / frame
-                val w = if (ratio >= 1f) 1f else ratio
-                val h = if (ratio >= 1f) 1f / ratio else 1f
+                val (w, h) = cropFormat(a, frame)
                 SpringChip(label, abs(cur.w - w) < 0.002f && abs(cur.h - h) < 0.002f && fx.crop != null, {
                     haptics.confirm(); set(crop.withValues(cur.copy(cx = 0.5f, cy = 0.5f, w = w, h = h), keySrc(), tol))
                 }, Modifier.weight(1f).testTag("crop:$label"), tight = true)
@@ -701,9 +702,37 @@ private fun CropSection(gs: GradeState, p: ClipProps, state: EditorState, backen
     }
     if (fx.crop != null) PillButton(stringResource(R.string.properties_crop_fill), {
         haptics.confirm()
-        val k = maxOf(1f / cur.w.coerceAtLeast(0.02f), 1f / cur.h.coerceAtLeast(0.02f))
-        backend.setProps(p.id, x = p.seqW * (0.5f + (0.5f - cur.cx) * k), y = p.seqH * (0.5f + (0.5f - cur.cy) * k), scale = 100f * k)
+        val (x, y, k) = cropFill(cur, p.seqW, p.seqH, aspect)
+        backend.setProps(p.id, x = x, y = y, scale = 100f * k)
     }, Modifier.padding(horizontal = 16.dp, vertical = 10.dp).testTag("crop:fill"), icon = Ic.Center)
+}
+
+/** The clip's picture shape (width / height, as shown) for [uri]; null until known, or for a file without one. */
+@Composable
+internal fun rememberPictureAspect(uri: android.net.Uri?): Float? {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val aspect by androidx.compose.runtime.produceState<Float?>(null, uri) {
+        value = uri?.let { u -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { StabService.aspectOf(ctx, u) } }
+    }
+    return aspect
+}
+
+/** The largest crop of shape [a] (width / height) in a picture of shape [picture], as fractions of the picture. */
+internal fun cropFormat(a: Float, picture: Float): Pair<Float, Float> {
+    val ratio = a / picture
+    return if (ratio >= 1f) 1f to 1f / ratio else ratio to 1f
+}
+
+/**
+ * "Fill": the position (px) and scale factor that make crop [c] fill the [w]×[h] frame, centered. The picture of
+ * [aspect] is fitted inside the frame first (bars beside or above it, as playback draws it – null: it fills the frame),
+ * so the crop's size and offset are in that fitted picture (F123: a portrait clip in a landscape project kept its bars,
+ * and a crop off-center was centered by the frame's size, not the picture's).
+ */
+internal fun cropFill(c: se.gendut.klipp.engine.LayerMask, w: Int, h: Int, aspect: Float?): Triple<Float, Float, Float> {
+    val (fw, fh) = se.gendut.klipp.engine.fitIn(aspect, w, h)
+    val k = maxOf(w / (c.w.coerceAtLeast(0.02f) * fw), h / (c.h.coerceAtLeast(0.02f) * fh))
+    return Triple(w * 0.5f + (0.5f - c.cx) * fw * k, h * 0.5f + (0.5f - c.cy) * fh * k, k)
 }
 
 /** The crop's corners and edges on the picture: drag a handle, or inside the crop to move it. */

@@ -111,13 +111,9 @@ fun ExportOptions(
         return
     }
     // presets in plain words on top of the tabs: each sets codec, bit depth, bitrate and audio; any other choice = custom.
-    // The two 8-bit ones make SDR: HLG is 10-bit HEVC, so a saved HLG choice made "Best compatibility" an HEVC HLG file
-    // (applied with HLG off; HLG on is custom, not a file that plays everywhere)
-    fun eightBit(p: se.gendut.klipp.engine.ExportPreset) =
-        p == se.gendut.klipp.engine.ExportPreset.COMPATIBLE || p == se.gendut.klipp.engine.ExportPreset.SMALLER
-    fun applied(p: se.gendut.klipp.engine.ExportPreset) = p.apply(s, seqW, seqH, projectFps, caps).let { if (eightBit(p)) it.copy(hlg = false) else it }
+    // (the two 8-bit ones turn HLG off themselves – ExportPreset.apply – in both modes)
+    fun applied(p: se.gendut.klipp.engine.ExportPreset) = p.apply(s, seqW, seqH, projectFps, caps)
     val preset = se.gendut.klipp.engine.ExportPreset.of(s, seqW, seqH, projectFps, caps)
-        .let { if (it != se.gendut.klipp.engine.ExportPreset.CUSTOM && eightBit(it) && plan.hlg) se.gendut.klipp.engine.ExportPreset.CUSTOM else it }
     DropField(stringResource(R.string.exportui_preset), se.gendut.klipp.engine.ExportPreset.entries.map { p ->
         val x = applied(p)
         val px = planOf(x)

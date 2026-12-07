@@ -47,6 +47,8 @@ internal class MixFeeder(
     private val trailFrames: Int = 0,
     /** Told once when the feeder fails (its thread, after [failed] is set; not when closed meanwhile). */
     private val onFailed: (MixFeeder, Throwable) -> Unit = { _, _ -> },
+    /** The tracks' level meters, fed as the sessions render (the preview's: [se.gendut.klipp.engine.Meters]). */
+    private val meter: TrackMeter? = null,
 ) : AutoCloseable {
     private val ch = plan.format.channels
     private val lock = Object()
@@ -272,7 +274,7 @@ internal class MixFeeder(
             val p = current()
             try {
                 sessionsOpened++
-                return MixSession.open(p, t, live, checkCancelled = cancel, maxBlockFrames = block)
+                return MixSession.open(p, t, live, checkCancelled = cancel, maxBlockFrames = block, meter = meter)
             } catch (e: StalePlan) {
                 staleReopened++
                 // (the order not moved on yet – it is in the middle of the swap, or replaced and closing: wait for either)

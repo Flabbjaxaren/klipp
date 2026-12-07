@@ -228,8 +228,10 @@ enum class ExportPreset {
         fun mbps(level: Int, codec: String) = ExportPresets.mbps(level, ow, oh, f, codec).toFloat()
         val base = s.copy(hdr = false, cbr = false, keyframeSec = 0f, highProfile = true, audio = true)
         return when (this) {
-            COMPATIBLE -> base.copy(codec = MimeTypes.VIDEO_H264, bitDepth = 8, bitrateMbps = 0f, audioKbps = 192)
-            SMALLER -> base.copy(codec = hevc, bitDepth = 8, bitrateMbps = mbps(ExportPresets.LOW, hevc), audioKbps = 128)
+            // the two 8-bit ones make SDR: HLG is 10-bit HEVC, so a saved HLG choice is turned off (with it on, they
+            // would make an HLG file – not one that plays everywhere); HLG on with them is custom
+            COMPATIBLE -> base.copy(codec = MimeTypes.VIDEO_H264, bitDepth = 8, bitrateMbps = 0f, audioKbps = 192, hlg = false)
+            SMALLER -> base.copy(codec = hevc, bitDepth = 8, bitrateMbps = mbps(ExportPresets.LOW, hevc), audioKbps = 128, hlg = false)
             QUALITY -> base.copy(codec = hevc, bitDepth = 0, bitrateMbps = mbps(ExportPresets.MAX, hevc), audioKbps = 320)
             CUSTOM -> s
         }

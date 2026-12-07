@@ -808,4 +808,35 @@ class ContinuousMixTest {
         assertEquals(7L, SampleClock.frameAt(TICKS_PER_SECOND, 7))
         assertEquals(6L, SampleClock.frameAt(TICKS_PER_SECOND - 1, 7))
     }
+
+    /**
+     * F100: the track meters are fed from the continuous mix – each track's peak per 10 ms block after its volume (and
+     * the master), stamped with the block's timeline time, whatever the render blocks; a track without a meter, or an
+     * export (no meter given), reports nothing.
+     */
+    @Test fun theTrackMetersGetEachTracksPeakPerTenMsAfterItsVolume() {
+        // 1000 Hz: 10 frames a block; track A1 (meter 0) a step 0.2 then 0.8 at frame 25, ×0.5; track 7 has no meter
+        val a = FloatArray(60) { if (it < 25) 0.2f else 0.8f }
+        val plan = MixPlan(mono, 60, listOf(
+            TrackPlan(1, listOf(voice(11, 0, a)), null, { 0.5f }, meter = 0),
+            TrackPlan(7, listOf(voice(12, 0, const(60, 1f))), null, { 1f }),
+        ))
+        val got = ArrayList<Triple<Int, Long, Float>>()
+        MixSession.open(plan, maxBlockFrames = 7, meter = TrackMeter { t, us, p -> got += Triple(t, us, p) }).use { s ->
+            val out = FloatArray(7)
+            var f = 0L
+            while (f < 60) { val n = minOf(7, (60 - f).toInt()); s.render(f, n, out); f += n }
+        }
+        assertEquals(listOf(0, 10_000, 20_000, 30_000, 40_000, 50_000).map { it.toLong() }, got.map { it.second })
+        assertTrue(got.all { it.first == 0 })
+        assertEquals(listOf(0.1f, 0.1f, 0.4f, 0.4f, 0.4f, 0.4f), got.map { it.third })
+        // a session opened mid-block (a seek): its first block is reported when the grid's block ends
+        got.clear()
+        MixSession.open(plan, at = 33, maxBlockFrames = 64, meter = TrackMeter { t, us, p -> got += Triple(t, us, p) }).use { s ->
+            s.render(33, 27, FloatArray(27))
+        }
+        assertEquals(listOf(30_000L, 40_000L, 50_000L), got.map { it.second })
+        // the export: no meter, nothing reported (and nothing fails)
+        MixSession.open(plan).use { s -> s.render(0, 60, FloatArray(60)) }
+    }
 }

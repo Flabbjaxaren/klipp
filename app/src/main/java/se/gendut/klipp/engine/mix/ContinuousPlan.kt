@@ -58,7 +58,7 @@ internal object ContinuousPlanner {
         val total = SampleClock.frameAt(secToTicks(q.duration).coerceAtLeast(0), rate)
         val anySolo = q.audio.any { it.solo }
         val tracks = ArrayList<TrackPlan>()
-        for (t in q.audio) {
+        for ((ti, t) in q.audio.withIndex()) {
             if (!CompositionBuilder.trackPlays(t, anySolo, master)) continue
             // a track insert that is rendered ahead (noise reduction, speech enhancement) is out of the first integration:
             // decided from the track's chain as asked for – not from whether its render is ready, missing or failed
@@ -112,6 +112,7 @@ internal object ContinuousPlanner {
                 t.id, voices,
                 dsp = if (trackFx.isEmpty()) null else ({ chain(trackFx, format) ?: error("track ${t.id}: its effects made no chain") }),
                 postGain = postGain(t, master, rate),
+                meter = ti, // (the track meters' index, as the old path's: the track's place among the audio tracks)
             )
         }
         return ContinuousOrder.Ready(MixPlan(format, total, tracks, monoFold = false, version = version))

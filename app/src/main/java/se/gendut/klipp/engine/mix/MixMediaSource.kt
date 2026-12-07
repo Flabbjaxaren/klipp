@@ -304,6 +304,7 @@ internal object MixPreview {
                 feeder ?: MixFeeder(
                     plan, bus, aheadFrames = plan.format.sampleRate / AHEAD_PER_SECOND, block = blockFrames, current = ::currentPlan,
                     trailFrames = plan.format.sampleRate * TRAIL_SECONDS, onFailed = ::failedFeeder,
+                    meter = TrackMeter(se.gendut.klipp.engine.Meters::report),
                 ).also { feeder = it; feederGen++; renewed = feederGen }
             }
             // (said outside this order's lock: the listener takes the preview's, which publishes plans holding its own

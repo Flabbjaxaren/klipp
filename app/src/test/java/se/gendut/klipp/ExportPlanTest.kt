@@ -139,6 +139,29 @@ class ExportPlanTest {
         assertFalse(ExportPlan.resolve(s, 3840, 2160, 30.0, false, false, true, Fake(mapOf(H264 to 2160)), hlgReady = true).hlg)
     }
 
+    /** F98: simple mode's Good goes straight through the preset – a saved HLG choice made it an HDR file. */
+    @Test fun theEightBitPresetsAndGoodMakeSdrWhateverHlgWasSaved() {
+        val caps = Fake(mapOf(H264 to 2160, HEVC to 2160), hdr = Support.YES)
+        val saved = ExportSettings(hlg = true, dolby = true, codec = HEVC, height = 1080)
+        for (s in listOf(
+            se.gendut.klipp.engine.ExportPreset.COMPATIBLE.apply(saved, 3840, 2160, 30.0, caps),
+            se.gendut.klipp.engine.ExportPreset.SMALLER.apply(saved, 3840, 2160, 30.0, caps),
+            SimpleQuality.GOOD.apply(saved, 3840, 2160, 30.0, caps),
+        )) {
+            assertFalse(s.hlg)
+            val p = ExportPlan.resolve(s, 3840, 2160, 30.0, false, false, graded = true, caps = caps, hlgReady = true)
+            assertFalse(p.hlg)
+            assertFalse(p.hdr)
+            assertFalse(p.tenBit)
+        }
+        // Best keeps it (10-bit HEVC), and HLG turned on over Good is custom, not Good
+        assertTrue(SimpleQuality.BEST.apply(saved, 3840, 2160, 30.0, caps).hlg)
+        val good = SimpleQuality.GOOD.apply(saved, 3840, 2160, 30.0, caps)
+        val on = good.copy(hlg = true, codec = HEVC)
+        assertEquals(null, SimpleQuality.of(on, se.gendut.klipp.engine.ExportPreset.of(on, 3840, 2160, 30.0, caps)))
+        assertEquals(SimpleQuality.GOOD, SimpleQuality.of(good, se.gendut.klipp.engine.ExportPreset.of(good, 3840, 2160, 30.0, caps)))
+    }
+
     @Test fun dolbyVisionIsEitherHdrFileOnAPhoneWithTheEncoder() {
         val DV = MimeTypes.VIDEO_DOLBY_VISION
         val caps = Fake(mapOf(H264 to 2160, HEVC to 2160, DV to 2160), hdr = Support.YES, dolbyVision = Support.YES)

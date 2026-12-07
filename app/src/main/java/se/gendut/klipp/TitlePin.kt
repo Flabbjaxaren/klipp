@@ -221,10 +221,14 @@ fun PinOverlay(state: EditorState, gs: GradeState, modifier: Modifier = Modifier
                 haptics.tick()
                 val grab = Offset(q0[2 * i] * w - down.position.x, q0[2 * i + 1] * h - down.position.y)
                 var q = q0.copyOf()
+                // (a corner is only moved once the finger has: a tap on it saved a new pin without its tracking – F109)
+                var moved = false
                 while (true) {
                     val ev = awaitPointerEvent()
                     val c = ev.changes.firstOrNull { it.id == down.id } ?: break
                     if (!c.pressed) break
+                    if (!moved && (c.position - down.position).getDistance() <= viewConfiguration.touchSlop) { c.consume(); continue }
+                    moved = true
                     q = q.copyOf().also { it[2 * i] = ((c.position.x + grab.x) / w).coerceIn(-0.5f, 1.5f); it[2 * i + 1] = ((c.position.y + grab.y) / h).coerceIn(-0.5f, 1.5f) }
                     gs.livePin(id, CornerPin(q))
                     dragAt = Offset(q[2 * i] * w, q[2 * i + 1] * h)
@@ -233,6 +237,7 @@ fun PinOverlay(state: EditorState, gs: GradeState, modifier: Modifier = Modifier
                 }
                 dragAt = Offset.Unspecified
                 dragIdx = -1
+                if (!moved) return@awaitEachGesture
                 haptics.confirm()
                 gs.commitPin(id, CornerPin(q), start)
             }

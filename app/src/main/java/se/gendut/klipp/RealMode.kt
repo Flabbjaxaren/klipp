@@ -318,8 +318,9 @@ fun ProgramMonitor(
             // long-press "Program" = diagnostics (which path playback takes, the layers, timings). Not on the color page:
             // its own labels lie in that corner (which side is the still when comparing, the scopes)
             var diag by remember { mutableStateOf(false) }
-            // (F68: the continuous mix's state beside it – the reason and the error in the diagnostics)
-            val mixLabel = mixStatusLabel()
+            // (F68, test builds: the continuous mix's state beside it; every build has the reason and the error in the
+            // diagnostics – a release said "sound: old path" to everyone, a word for the tests)
+            val mixLabel = mixStatusLabel().takeIf { BuildConfig.TEST_HOOKS }
             if (gs?.active != true) Column(Modifier.align(Alignment.TopStart).padding(10.dp)) {
                 Text(
                     stringResource(R.string.realmode_program) + (mixLabel?.let { " · $it" } ?: "") +
