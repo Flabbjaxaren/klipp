@@ -60,11 +60,16 @@ internal object ContinuousPlanner {
         val tracks = ArrayList<TrackPlan>()
         for ((ti, t) in q.audio.withIndex()) {
             if (!CompositionBuilder.trackPlays(t, anySolo, master)) continue
-            // a track insert that is rendered ahead (noise reduction, speech enhancement) is out of the first integration:
-            // decided from the track's chain as asked for – not from whether its render is ready, missing or failed
-            t.afx.firstOrNull { it.on && it.id in AudioRenders.RENDERED }?.let {
-                return ContinuousOrder.Unsupported("track ${t.id}: ${it.id} as a track insert (rendered ahead)")
-            }
+            // A track insert rendered ahead (noise reduction, speech enhancement – F97, way 1): it is rendered into each
+            // of the track's clips (AudioRenders.split: the clip's effects, then the track's up to its last rendered one),
+            // and the track's chain on the SUM is only the track's effects after it. A clip whose file isn't ready (being
+            // rendered, failed) plays that same part live in its own chain – as the old path plays it until then. So the
+            // effects up to the rendered one run per clip (an echo before the noise reduction rings within its clip), the
+            // ones after it once on the track's sum.
+            val lastRendered = t.afx.indexOfLast { it.on && it.id in AudioRenders.RENDERED }
+            val trackRest = if (lastRendered >= 0) t.afx.subList(lastRendered + 1, t.afx.size) else t.afx
+            val trackPre = if (lastRendered >= 0) t.afx.subList(0, lastRendered + 1).filter { it.on }
+                .map { it.copy(index = AudioRenders.TRACK_INDEX + it.index) } else emptyList()
             val ap = AudioPlanner.plan(t, md)
             val byClip = (ap.base + ap.over).groupBy { it.clip }
             val voices = ArrayList<ClipVoiceFactory>()
@@ -83,10 +88,11 @@ internal object ContinuousPlanner {
                 // for it, so it stops here instead of planning the forward sound
                 if (c.reverse) throw PreparedSoundMissing("clip $clipId: its reversed sound isn't ready")
                 if (!first.speed.isFinite() || first.speed <= 0) throw IllegalStateException("clip $clipId: speed ${first.speed}")
-                // the track's effects after the clip's: a clip whose file holds some of the track's effects (rendered noise
-                // reduction or speech enhancement as a track insert, baked into each clip) can't be summed before them
-                if ((first.trackAfx ?: t.afx) != t.afx)
-                    return ContinuousOrder.Unsupported("track ${t.id}: a rendered effect (noise reduction or speech enhancement) as a track insert")
+                // the track's part in the clip: in its file (its pieces say the track's rest – the part after the rendered
+                // effect, as the track's chain here) or, not rendered yet, live after the clip's own effects
+                val baked = first.trackAfx != null
+                if (baked && first.trackAfx != trackRest)
+                    return ContinuousOrder.Unsupported("clip $clipId: its file holds another part of track ${t.id}'s effects")
                 val pick = resolve(first) ?: continue // (nothing to play, as the old path: the piece was left out)
                 val startFrame = SampleClock.frameAt(secToTicks(pieces.minOf { it.start }).coerceAtLeast(0), rate)
                 val endFrame = minOf(total, SampleClock.frameAt(secToTicks(pieces.maxOf { it.end }).coerceAtLeast(0), rate))
@@ -96,7 +102,7 @@ internal object ContinuousPlanner {
                 val srcStartUs = { from: Long -> Math.round((c.sourceIn + ((startFrame + from).toDouble() / rate - c.start) * c.speed) * 1e6).coerceAtLeast(0) }
                 val sorted = pieces.sortedBy { it.start }
                 val gain = { f: Long -> gainAt(sorted, f.toDouble() / rate) }
-                val effects = first.afx.filter { it.on }
+                val effects = first.afx.filter { it.on } + if (baked) emptyList() else trackPre
                 val speed = first.speed
                 val frames = endFrame - startFrame
                 voices += PlannedVoice(
@@ -107,7 +113,7 @@ internal object ContinuousPlanner {
                 )
             }
             if (voices.isEmpty()) continue
-            val trackFx = t.afx.filter { it.on }
+            val trackFx = trackRest.filter { it.on }
             tracks += TrackPlan(
                 t.id, voices,
                 dsp = if (trackFx.isEmpty()) null else ({ chain(trackFx, format) ?: error("track ${t.id}: its effects made no chain") }),

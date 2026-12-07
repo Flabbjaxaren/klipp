@@ -157,26 +157,54 @@ class ContinuousPlanTest {
     }
 
     /**
-     * A rendered-ahead effect (noise reduction, speech enhancement) as a track insert is out of the first integration –
-     * decided from the track's chain as asked for, the same whether its render is missing, ready or failed (it used to be
-     * caught only once a ready render had been baked into the clips).
+     * F97, way 1: a rendered-ahead effect (noise reduction, speech enhancement) as a track insert. Its clips' files hold
+     * the track's effects up to it (AudioRenders.split), and the track's chain on the sum is only the effects after it; a
+     * clip whose file isn't ready (being rendered, failed) plays that part live in its own chain, the track's effects
+     * numbered after the clip's. (It used to send the whole project to the old path.)
      */
-    @Test fun aRenderedAheadTrackInsertIsSaidWhateverItsRender() {
+    @Test fun aRenderedAheadTrackInsertIsInTheClipsAndTheTrackPlaysTheRest() {
         val s = snap()
-        fun withTrack(trackAfx: List<AfxSnap>?) = s.copy(sequence = s.sequence!!.copy(audio = s.sequence!!.audio.mapIndexed { i, t ->
-            if (i == 0) t.copy(afx = listOf(AfxSnap(0, "denoise", true, emptyMap()), AfxSnap(1, "delay", true, emptyMap())), clips = t.clips.map { it.copy(trackAfx = trackAfx) }) else t
+        val denoise = AfxSnap(0, "denoise", true, emptyMap())
+        val delay = AfxSnap(1, "delay", true, emptyMap())
+        // trackAfx per clip: what its pieces say of the track (null: its file isn't ready – the track's whole rack)
+        fun withTrack(rest: (Long) -> List<AfxSnap>?) = s.copy(sequence = s.sequence!!.copy(audio = s.sequence!!.audio.mapIndexed { i, t ->
+            if (i == 0) t.copy(afx = listOf(denoise, delay), clips = t.clips.map { it.copy(afx = emptyList(), trackAfx = rest(it.id)) }) else t
         }))
-        val states = mapOf(
-            "no render yet" to withTrack(null),
-            "rendered" to withTrack(listOf(AfxSnap(1, "delay", true, emptyMap()))),
-            "render failed" to withTrack(null),
-        )
-        for ((state, snap) in states) {
-            val o = plan(snap)
-            assertTrue("$state: ${(o as? ContinuousOrder.Ready)?.let { "planned" } ?: (o as ContinuousOrder.Unsupported).reason}",
-                o is ContinuousOrder.Unsupported && o.reason.contains("denoise as a track insert"))
+        fun chains(snap: Snapshot): Pair<List<String>, Map<Long, List<String>>> {
+            val track = ArrayList<String>(); val clips = HashMap<Long, List<String>>()
+            var clip = 0L
+            val o = ContinuousPlanner.plan(
+                snap, rate, 1f, md = { 10.0 }, resolve = { CompositionBuilder.playedPick(it, uriOf, strict = true) },
+                source = { _, _, _, _, fmt -> object : PcmSource { override fun read(at: Long, frames: Int, dest: FloatArray) { java.util.Arrays.fill(dest, 0, frames * fmt.channels, 0f) } } },
+                chain = { effects, _ -> object : Dsp { override fun process(samples: FloatArray, frames: Int) {} }.also { _ ->
+                    val names = effects.map { "${it.id}@${it.index}" }
+                    if (effects.any { it.id == "delay" && it.index == 1 }) track += names else clips[clip] = names
+                } },
+            )
+            val p = ready(o)
+            p.tracks.single().dsp?.invoke()
+            for (v in p.tracks.single().voices) { clip = v.clipId; v.open(TrackFormat(rate, 2), LiveState(), 64, 0).close() }
+            return track to clips
         }
-        // (one that is off doesn't count)
+        // rendered: the clips play their files as they are, the track only the delay after the noise reduction
+        chains(withTrack { listOf(delay) }).let { (track, clips) ->
+            assertEquals(listOf("delay@1"), track)
+            assertTrue("no clip chain: $clips", clips.isEmpty())
+        }
+        // not rendered yet (or failed): each clip runs the noise reduction live, the track still only the delay
+        chains(withTrack { null }).let { (track, clips) ->
+            assertEquals(listOf("delay@1"), track)
+            assertEquals(mapOf(11L to listOf("denoise@1000"), 14L to listOf("denoise@1000")), clips)
+        }
+        // one ready, one not: the same track chain, the one not ready with the noise reduction in its own
+        chains(withTrack { if (it == 11L) listOf(delay) else null }).let { (track, clips) ->
+            assertEquals(listOf("delay@1"), track)
+            assertEquals(mapOf(14L to listOf("denoise@1000")), clips)
+        }
+        // a file that holds another part of the track's rack than the track has now: not mixed on the sum – the old path
+        val o = plan(withTrack { listOf(AfxSnap(2, "eq", true, emptyMap())) })
+        assertTrue(o is ContinuousOrder.Unsupported && o.reason.contains("another part"))
+        // (one that is off doesn't count: the whole rack on the track)
         val off = s.copy(sequence = s.sequence!!.copy(audio = s.sequence!!.audio.mapIndexed { i, t -> if (i == 0) t.copy(afx = listOf(AfxSnap(0, "denoise", false, emptyMap()))) else t }))
         assertTrue(plan(off) is ContinuousOrder.Ready)
     }

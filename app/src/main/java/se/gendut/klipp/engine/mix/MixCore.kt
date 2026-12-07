@@ -686,7 +686,7 @@ internal class MixSession private constructor(
 
 /**
  * The continuous audio path (F68, decision 6), on in the export and the preview of every project it can play; a project
- * it can't (design 2.5: a rendered effect as a track insert, …) is played and exported the old way, the reason said. Off:
+ * it can't (a clip whose file holds another part of its track's effects, …) is played and exported the old way, the reason said. Off:
  * the old path everywhere – the test bridge switches each for comparisons (test builds).
  */
 object ContinuousAudio {

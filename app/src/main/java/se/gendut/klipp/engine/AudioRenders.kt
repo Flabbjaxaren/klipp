@@ -113,7 +113,7 @@ object AudioRenders {
     data class Split(val pre: List<AfxSnap>, val rest: List<AfxSnap>, val trackRest: List<AfxSnap>?)
 
     /** In a rendered chain the track's effects are numbered after the clip's (a number names an effect in a chain). */
-    private const val TRACK_INDEX = 1000
+    internal const val TRACK_INDEX = 1000
 
     /**
      * The rendered part of a clip's sound (the effects that are on, up to and including the last rendered one – the
