@@ -148,6 +148,12 @@
         <item quantity="other">%1$d undertexter inlästa</item>
     </plurals>
     <string name="projectcontroller_captions_read_failed">Kunde inte läsa undertexterna: %1$s</string>
+    <string name="projectcontroller_captions_srt_none">Det finns inga undertexter på det här spåret att spara</string>
+    <string name="projectcontroller_captions_srt_failed">Kunde inte spara SRT-filen: %1$s</string>
+    <plurals name="projectcontroller_captions_srt_saved">
+        <item quantity="one">%1$d undertext sparad som SRT</item>
+        <item quantity="other">%1$d undertexter sparade som SRT</item>
+    </plurals>
 
     <!-- ProjectController: undo steps -->
     <string name="projectcontroller_undo_import">Importera</string>

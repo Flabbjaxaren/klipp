@@ -95,3 +95,28 @@ fun captionWriteSlot(captions: List<UiCaption>, track: Long?, at: Float, length:
     if (room < minLen - 1e-4f) return CaptionSlot(at, 0f, CaptionSlotProblem.NO_ROOM)
     return CaptionSlot(at, minOf(length, room), null)
 }
+
+/**
+ * A caption track as SubRip (.srt): its captions in time order, numbered from 1, each "HH:MM:SS,mmm --> HH:MM:SS,mmm"
+ * and its text. Times are rounded to the millisecond (an end never before its start); a blank line inside a caption
+ * would end its block in SRT, so blank lines in the text are left out. Empty captions are skipped.
+ */
+object CaptionSrt {
+    fun of(captions: List<se.gendut.klipp.engine.CaptionSnap>, track: Long): String = buildString {
+        var n = 0
+        for (c in captions.filter { it.track == track }.sortedWith(compareBy({ it.start }, { it.id }))) {
+            val text = c.text.replace("\r\n", "\n").split('\n').map { it.trimEnd() }.filter { it.isNotBlank() }.joinToString("\n")
+            if (text.isEmpty()) continue
+            val a = ms(c.start)
+            val b = maxOf(a, ms(c.start + c.duration))
+            append(++n).append('\n').append(tc(a)).append(" --> ").append(tc(b)).append('\n').append(text).append("\n\n")
+        }
+    }
+
+    /** How many captions [of] writes for [track]. */
+    fun count(captions: List<se.gendut.klipp.engine.CaptionSnap>, track: Long): Int =
+        captions.count { it.track == track && it.text.isNotBlank() }
+
+    private fun ms(t: Double): Long = Math.round(t.coerceAtLeast(0.0) * 1000)
+    private fun tc(ms: Long): String = "%02d:%02d:%02d,%03d".format(java.util.Locale.ROOT, ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+}

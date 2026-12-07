@@ -395,6 +395,8 @@ interface PropsBackend {
      */
     fun setTitle(id: Long, text: String? = null, size: Float? = null, color: Int? = null, look: String? = null, session: Any? = null)
     fun importCaptions()
+    /** Caption track [track] saved as an .srt file, to a place the user picks. */
+    fun exportCaptionsSrt(track: Long) {}
     /**
      * A caption's text. [session] = the editor that typed it (one editing session): a later save from the same session
      * replaces the step its earlier one made, so a session is one undo step (unless something else was done between).

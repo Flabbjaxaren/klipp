@@ -440,6 +440,13 @@ internal fun CaptionsWrite(state: EditorState, backend: PropsBackend) {
     Text(stringResource(R.string.titleui_caps_import_hint), color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
     PillButton(stringResource(R.string.titleui_import_captions), { haptics.tick(); backend.importCaptions() },
         Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("capsImport"), icon = Ic.Download, filled = false)
+    // the track chosen above, saved as an .srt file
+    val exportTrack = captionEditTrack(state, tracks)
+    val exportCount = tracks.firstOrNull { it.id == exportTrack }?.count ?: 0
+    SectionLabel(stringResource(R.string.titleui_caps_export_title))
+    Text(stringResource(R.string.titleui_caps_export_hint), color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+    PillButton(stringResource(R.string.titleui_export_captions_srt), { haptics.tick(); exportTrack?.let { backend.exportCaptionsSrt(it) } },
+        Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("capsExportSrt"), icon = Ic.Export, filled = false, enabled = exportTrack != null && exportCount > 0)
 }
 
 /** Add the line being written at the playhead – below the sheet's content, always in view. */

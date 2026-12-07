@@ -148,6 +148,12 @@
         <item quantity="other">%1$d captions imported</item>
     </plurals>
     <string name="projectcontroller_captions_read_failed">Couldn\'t read the captions: %1$s</string>
+    <string name="projectcontroller_captions_srt_none">There are no captions on this track to save</string>
+    <string name="projectcontroller_captions_srt_failed">Couldn\'t save the SRT file: %1$s</string>
+    <plurals name="projectcontroller_captions_srt_saved">
+        <item quantity="one">%1$d caption saved as SRT</item>
+        <item quantity="other">%1$d captions saved as SRT</item>
+    </plurals>
 
     <!-- ProjectController: undo steps -->
     <string name="projectcontroller_undo_import">Import</string>

@@ -231,6 +231,9 @@
     <string name="titleui_caps_write_track">Läggs i spåret</string>
     <string name="titleui_caps_import_title">Har du redan en undertextfil?</string>
     <string name="titleui_caps_import_hint">En SRT- eller VTT-fil blir ett eget undertextspår.</string>
+    <string name="titleui_caps_export_title">Behöver du undertexterna som fil?</string>
+    <string name="titleui_caps_export_hint">Spåret som är valt ovan sparas som en SRT-fil, där du väljer.</string>
+    <string name="titleui_export_captions_srt">Exportera SRT</string>
     <string name="titleui_caps_none">Inga undertexter än. Skapa dem från talet, eller skriv dem själv.</string>
     <string name="titleui_caps_list">Undertexter</string>
     <string name="titleui_caps_write_slot">Läggs in %1$s – %2$s</string>

@@ -231,6 +231,9 @@
     <string name="titleui_caps_write_track">Goes to the track</string>
     <string name="titleui_caps_import_title">Already have a captions file?</string>
     <string name="titleui_caps_import_hint">An SRT or VTT file becomes a caption track of its own.</string>
+    <string name="titleui_caps_export_title">Need the captions as a file?</string>
+    <string name="titleui_caps_export_hint">The track chosen above is saved as an SRT file, to a place you pick.</string>
+    <string name="titleui_export_captions_srt">Export SRT</string>
     <string name="titleui_caps_none">No captions yet. Make them from the speech, or write them yourself.</string>
     <string name="titleui_caps_list">Captions</string>
     <string name="titleui_caps_write_slot">Goes in %1$s – %2$s</string>

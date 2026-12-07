@@ -231,6 +231,8 @@ class ProjectController(
 
     /** Set by the UI: opens the file picker for captions. */
     var captionPicker: (() -> Unit)? = null
+    /** Asks where to save a file named as given; the callback gets the place (null: called off). Set by the app. */
+    var captionSaver: ((String, (Uri?) -> Unit) -> Unit)? = null
 
     /**
      * The file to decode for a media item; negative ids = reversed clips' files ([Reversals]). A ProRes source decodes
@@ -4350,6 +4352,31 @@ class ProjectController(
 
     override fun importCaptions() {
         captionPicker?.invoke() ?: onMessage(Str.t(R.string.projectcontroller_picker_not_ready))
+    }
+
+    override fun exportCaptionsSrt(track: Long) {
+        val seq = snapshot.sequence ?: return onMessage(Str.t(R.string.projectcontroller_captions_srt_none))
+        val captions = seq.captions
+        val n = se.gendut.klipp.CaptionSrt.count(captions, track)
+        if (n == 0) return onMessage(Str.t(R.string.projectcontroller_captions_srt_none))
+        val text = se.gendut.klipp.CaptionSrt.of(captions, track)
+        val trackName = seq.captionTracks.firstOrNull { it.id == track }?.let { CaptionStyle.shownName(it.name) }.orEmpty()
+        val base = listOf(currentName.ifBlank { defaultName() }, trackName).filter { it.isNotBlank() }.joinToString(" – ")
+        val name = base.replace(Regex("[\\/:*?\"<>|]"), "_").take(100).ifBlank { "captions" } + ".srt"
+        val saver = captionSaver ?: return onMessage(Str.t(R.string.projectcontroller_picker_not_ready))
+        saver(name) { uri ->
+            if (uri == null) return@saver
+            scope.launch {
+                try {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                    }
+                    onMessage(Str.p(R.plurals.projectcontroller_captions_srt_saved, n, n))
+                } catch (e: Exception) {
+                    onMessage(Str.t(R.string.projectcontroller_captions_srt_failed, e.message.orEmpty()))
+                }
+            }
+        }
     }
 
     /** Reads SRT/VTT: copied to the app's cache (the engine reads the file by path). */

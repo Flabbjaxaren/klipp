@@ -355,6 +355,12 @@ private fun KlippAppContent(
     // (the test build's bridge sets the timeline look's LUT as the Look panel does)
     if (BuildConfig.TEST_HOOKS) LaunchedEffect(grade) { McpBridge.timelineLook = grade }
     LaunchedEffect(controller) { controller?.captionPicker = { captionPicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/*", "application/octet-stream", "*/*")) } }
+    // (a caption track saved as .srt: the place the user picks, handed to the one who asked)
+    val srtDone = remember { arrayOfNulls<(android.net.Uri?) -> Unit>(1) }
+    val srtSaver = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/x-subrip")) { uri ->
+        srtDone[0]?.invoke(uri); srtDone[0] = null
+    }
+    LaunchedEffect(controller) { controller?.captionSaver = { name, done -> srtDone[0] = done; srtSaver.launch(name) } }
     // nothing selected: properties close; a clip is selected: the caption is deselected (one selection at a time)
     LaunchedEffect(state.selected) { if (state.selected == null) state.inspecting = false else state.selectedCaption = null }
     LaunchedEffect(state.selectedCaption) { if (state.selectedCaption == null) state.editingCaption = false }
