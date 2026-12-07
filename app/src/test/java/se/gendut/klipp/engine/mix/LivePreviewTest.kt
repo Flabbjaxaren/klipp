@@ -93,7 +93,7 @@ class LivePreviewTest {
         return e!!
     }
 
-    /** Reads [n] frames from [frame] (waits while the feeder warms up). */
+    /** Reads [n] frames from [frame] (waits while the feeder's session opens). */
     private fun read(f: MixFeeder, frame: Long, n: Int): FloatArray {
         val out = FloatArray(n * 2); val buf = FloatArray(256 * 2)
         var got = 0
@@ -107,8 +107,8 @@ class LivePreviewTest {
         return out
     }
 
-    /** The value heard at [frame] by a session opened there (a seek). */
-    private fun heardAfterSeek(f: MixFeeder, frame: Long): Float { f.seek(frame); return read(f, frame, 1)[0] }
+    /** The value heard at [frame] by a session opened there (a start from there). */
+    private fun heardAfterSeek(f: MixFeeder, frame: Long): Float { f.seek(frame, fresh = true); return read(f, frame, 1)[0] }
 
     private fun near(want: Float, got: Float, what: String) = assertEquals(what, want, got, 1e-6f)
 
@@ -196,6 +196,54 @@ class LivePreviewTest {
             p.liveParam(11, 0, "g", null)
             near(0.05f, heardAfterSeek(f, 1000), "called off: the new plan's (saved) value")
         } finally { e.detach(me); p.release() }
+    }
+
+    /**
+     * Design 2.3: what makes the next start a new one is a change of what is heard – a drag, an undo – never a save of
+     * what is heard already, nor the plan taking it in (a save landing after a pause keeps the session that played).
+     */
+    @Test fun onlyAChangeOfWhatIsHeardCounts() {
+        val p = preview()
+        val e = ready(p, snap())
+        try {
+            val c0 = p.liveChanges
+            p.liveParam(11, 0, "g", 0.5)
+            val c1 = p.liveChanges
+            assertTrue("a drag changes what is heard", c1 > c0)
+            val written = p.saving(11, 0, mapOf("g" to 0.5))
+            assertEquals("the drag written: the same heard", c1, p.liveChanges)
+            written(10)
+            val v = e.version
+            waitFor("the save's plan") { p.update(snap(g11 = 0.5, serial = 10), uriOf, "p#1", 1f); e.version > v }
+            assertEquals("the save seen and its plan in: the same heard", c1, p.liveChanges)
+            p.update(snap(g11 = 1.0, serial = 11), uriOf, "p#1", 1f)
+            assertTrue("an undo changes what is heard", p.liveChanges > c1)
+            val c2 = p.liveChanges
+            p.liveLevel(11, 0f)
+            assertEquals("a level drag of nothing yet: the same", c2, p.liveChanges)
+            p.liveLevel(11, -6f)
+            assertTrue("a level dragged", p.liveChanges > c2)
+        } finally { p.release() }
+    }
+
+    /** Which starts are new ones (design 2.3): moved, from the end, a sound changed while paused – not a pause and play on. */
+    @Test fun aStartIsANewOneOnlyAfterAMoveTheEndOrAChange() {
+        val m = MixStarts()
+        assertTrue("the first start", m.starting(true, false, 0))
+        m.paused(0)
+        assertTrue("a pause and play on: not new", !m.starting(true, false, 0))
+        m.paused(0); m.moved()
+        assertTrue("moved while paused", m.starting(true, false, 0))
+        m.paused(0)
+        assertTrue("a sound changed while paused", m.starting(true, false, 1))
+        m.paused(1)
+        assertTrue("from the end", m.starting(true, true, 1))
+        m.paused(1)
+        assertTrue("the playhead set where it paused isn't a move", !m.starting(true, false, 1))
+        m.moved()
+        assertTrue("no continuous mix: never new", !m.starting(false, false, 1))
+        m.paused(1)
+        assertTrue("and the move was taken by that start", !m.starting(true, false, 1))
     }
 
     /**

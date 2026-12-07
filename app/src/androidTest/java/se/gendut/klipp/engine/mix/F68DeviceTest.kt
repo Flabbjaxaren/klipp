@@ -54,9 +54,9 @@ class F68DeviceTest {
 
     // ---------------------------------------------------------------- fixtures
 
-    private class ArraySource(val data: FloatArray, val channels: Int) : PcmSource {
-        override val randomAccess get() = true
-        override fun read(at: Long, frames: Int, dest: FloatArray) { System.arraycopy(data, (at * channels).toInt(), dest, 0, frames * channels) }
+    /** A voice's audio from an array, opened at voice frame [from]. */
+    private class ArraySource(val data: FloatArray, val channels: Int, val from: Long = 0) : PcmSource {
+        override fun read(at: Long, frames: Int, dest: FloatArray) { System.arraycopy(data, ((from + at) * channels).toInt(), dest, 0, frames * channels) }
     }
 
     /** Deterministic stereo material: noise, a tone that comes and goes, clicks. */
@@ -136,8 +136,8 @@ class F68DeviceTest {
             val total = rate * 3L
             val bStart = rate * 2L  // a 0–1 s, gap 1–2 s, b 2–2.5 s
             fun plan() = MixPlan(fmt, total, listOf(TrackPlan(1, listOf(
-                PlannedVoice(1, 0, rate.toLong(), { ArraySource(a, 2) }, sourceRandomAccess = true),
-                PlannedVoice(2, bStart, bStart + rate / 2, { ArraySource(b, 2) }, sourceRandomAccess = true),
+                PlannedVoice(1, 0, rate.toLong(), { from -> ArraySource(a, 2, from) }),
+                PlannedVoice(2, bStart, bStart + rate / 2, { from -> ArraySource(b, 2, from) }),
             ), { NativeDsp.of(echo, fmt)!! }, { 1f })))
             val sum = FloatArray((total * 2).toInt()).also { s -> a.copyInto(s, 0); for (i in b.indices) s[(bStart * 2).toInt() + i] += b[i] }
             val ref = through(echo, fmt, sum)
@@ -159,7 +159,7 @@ class F68DeviceTest {
         val src = material(rate * 2, rate, 3)
         val gain = { f: Long -> if (f < rate * 1.5) 1f else ((rate * 2 - f).toFloat() / (rate * 0.5f)) }  // the handle fades out
         val plan = MixPlan(fmt, rate * 2L, listOf(TrackPlan(1, listOf(
-            PlannedVoice(1, 0, rate * 2L, { ArraySource(src, 2) }, gain, { NativeDsp.of(echo, fmt)!! }, sourceRandomAccess = true),
+            PlannedVoice(1, 0, rate * 2L, { from -> ArraySource(src, 2, from) }, gain, { NativeDsp.of(echo, fmt)!! }),
         ), null, { 1f })))
         val input = src.copyOf().also { for (f in 0 until rate * 2) { val g = gain(f.toLong()); it[f * 2] *= g; it[f * 2 + 1] *= g } }
         val d = maxDiff(through(echo, fmt, input), render(plan, block = { 300 }))
@@ -168,9 +168,9 @@ class F68DeviceTest {
     }
 
     /**
-     * Every catalog effect at once on the track, an echo on a clip: the result doesn't depend on the block size, and a
-     * seek gives what a render from the start gives – bit for bit, with the real chains (the noise reduction's warm-up
-     * included), at 44.1 and 48 kHz.
+     * Every catalog effect at once on the track, an echo on a clip: the result doesn't depend on the block size – from
+     * the start, and from a seek's target, where every chain starts afresh – bit for bit, with the real chains (the noise
+     * reduction's warm-up included), at 44.1 and 48 kHz.
      */
     @Test fun blockSizesAndSeeksWithTheRealChains() {
         for (rate in listOf(44100, 48000)) {
@@ -178,8 +178,8 @@ class F68DeviceTest {
             val a = material(rate, rate, 4); val b = material(rate, rate, 5)
             fun plan() = MixPlan(fmt, rate * 2L, listOf(
                 TrackPlan(1, listOf(
-                    PlannedVoice(1, 0, rate.toLong(), { ArraySource(a, 2) }, dsp = { NativeDsp.of(echo, fmt)!! }, sourceRandomAccess = true),
-                    PlannedVoice(2, rate / 2L, rate * 3L / 2, { ArraySource(b, 2) }, gain = { f -> 0.5f + (f % 1000) / 2000f }, sourceRandomAccess = true),
+                    PlannedVoice(1, 0, rate.toLong(), { from -> ArraySource(a, 2, from) }, dsp = { NativeDsp.of(echo, fmt)!! }),
+                    PlannedVoice(2, rate / 2L, rate * 3L / 2, { from -> ArraySource(b, 2, from) }, gain = { f -> 0.5f + (f % 1000) / 2000f }),
                 ), { NativeDsp.of(all, fmt)!! }, { f -> if (f < rate) 1f else 0.7f }),
             ))
             val whole = render(plan())
@@ -190,13 +190,13 @@ class F68DeviceTest {
             }
             for (at in listOf(1L, rate / 3L, rate.toLong(), rate * 2L - 5)) {
                 val tail = render(plan(), at = at, block = { 97 })
-                val d = maxDiff(whole.copyOfRange((at * 2).toInt(), whole.size), tail)
-                log("seek to $at @ $rate: max diff $d")
+                val d = maxDiff(render(plan(), at = at, block = { k -> listOf(5, 1, 333, 64, 1000, 17)[k % 6] }), tail)
+                log("seek to $at @ $rate, blocks 97 / varying: max diff $d")
                 assertEquals("seek to $at @ $rate", 0f, d, 0f)
             }
             // (blocks of one frame: a shorter piece, the slowest case)
             if (rate == 48000) {
-                fun short() = MixPlan(fmt, rate / 4L, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, rate / 4L, { ArraySource(a, 2) }, sourceRandomAccess = true)), { NativeDsp.of(all, fmt)!! }, { 1f })))
+                fun short() = MixPlan(fmt, rate / 4L, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, rate / 4L, { from -> ArraySource(a, 2, from) })), { NativeDsp.of(all, fmt)!! }, { 1f })))
                 val d = maxDiff(render(short()), render(short(), block = { 1 }))
                 log("all effects, blocks of 1: max diff $d")
                 assertEquals(0f, d, 0f)
@@ -213,11 +213,19 @@ class F68DeviceTest {
             log("limiter + pitch latency @ $rate: $lat")
             assertEquals("latency @ $rate", (if (rate == 48000) 248 else 229) + 2048, lat)
             val click = FloatArray(rate * 2).also { it[5000 * 2] = 0.5f; it[5000 * 2 + 1] = 0.5f }
-            val plan = MixPlan(fmt, rate.toLong(), listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, rate.toLong(), { ArraySource(click, 2) }, sourceRandomAccess = true)), { NativeDsp.of(passing, fmt)!! }, { 1f })))
+            val plan = MixPlan(fmt, rate.toLong(), listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, rate.toLong(), { from -> ArraySource(click, 2, from) })), { NativeDsp.of(passing, fmt)!! }, { 1f })))
             val out = render(plan, block = { 333 })
             val peak = (0 until rate).maxByOrNull { abs(out[it * 2]) }!!
             log("click at 5000 comes out at $peak @ $rate")
             assertEquals("in time @ $rate", 5000, peak)
+            // a seek before the click (the chains started afresh at 3000): still in time; a click before the target unheard
+            val click2 = click.copyOf().also { it[2000 * 2] = 0.9f; it[2000 * 2 + 1] = 0.9f }
+            val plan2 = MixPlan(fmt, rate.toLong(), listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, rate.toLong(), { from -> ArraySource(click2, 2, from) })), { NativeDsp.of(passing, fmt)!! }, { 1f })))
+            val tail = render(plan2, at = 3000, block = { 333 })
+            val p2 = (0 until rate - 3000).maxByOrNull { abs(tail[it * 2]) }!!
+            log("after a seek to 3000: the click at 5000 comes out at ${3000 + p2}, peak ${tail[p2 * 2]} @ $rate")
+            assertEquals("in time after a seek @ $rate", 5000, 3000 + p2)
+            assertTrue("the click before the target unheard @ $rate", abs(tail[p2 * 2]) < 0.6f)
         }
     }
 
@@ -229,7 +237,7 @@ class F68DeviceTest {
         val rate = 48000; val fmt = TrackFormat(rate, 2)
         val src = material(rate * 2, rate, 6)
         val plan = MixPlan(fmt, rate * 2L, listOf(TrackPlan(1, listOf(
-            PlannedVoice(1, 0, rate * 2L, { ArraySource(src, 2) }, dsp = { NativeDsp.of(echo, fmt)!! }, sourceRandomAccess = true),
+            PlannedVoice(1, 0, rate * 2L, { from -> ArraySource(src, 2, from) }, dsp = { NativeDsp.of(echo, fmt)!! }),
         ), null, { 1f })))
         val bus = LiveBus("P")
         val p = 1024 * 30
@@ -415,12 +423,12 @@ class F68DeviceTest {
         val w1 = File(dir, "c1.wav"); val w2 = File(dir, "c2.wav")
         writeWav(w1, 44100, 2, 44100) { i, c -> (sin(i * 2 * Math.PI * 330 / 44100) * 0.2).toFloat() + if (i == 30000 && c == 0) 0.6f else 0f }
         writeWav(w2, 48000, 1, 48000) { i, _ -> if (i % 12000 == 100) 0.7f else 0f }
-        fun s1() = source(w1, 100_000, 1.0, emptyList(), fmt, rate / 2L)
-        fun s2() = source(w2, 0, 1.0, emptyList(), fmt, rate / 2L)
+        fun s1(from: Long = 0) = source(w1, 100_000 + from * 1_000_000 / rate, 1.0, emptyList(), fmt, rate / 2L - from)
+        fun s2(from: Long = 0) = source(w2, from * 1_000_000 / rate, 1.0, emptyList(), fmt, rate / 2L - from)
         val total = rate * 2L
         val plan = MixPlan(fmt, total, listOf(TrackPlan(1, listOf(
-            PlannedVoice(1, 0, rate / 2L, { s1() }),
-            PlannedVoice(2, rate.toLong(), rate * 3L / 2, { s2() }),
+            PlannedVoice(1, 0, rate / 2L, { from -> s1(from) }),
+            PlannedVoice(2, rate.toLong(), rate * 3L / 2, { from -> s2(from) }),
         ), { NativeDsp.of(echo, fmt)!! }, { 1f })))
         val sum = FloatArray((total * 2).toInt())
         readAll(s1(), rate / 2L, 2).copyInto(sum, 0)
@@ -430,7 +438,12 @@ class F68DeviceTest {
         val d = maxDiff(ref, out)
         log("decoded clips + track echo: max diff $d")
         assertEquals(0f, d, 0f)
+        // a seek inside the second clip (1.25 s): its source opened there by the decoder, the echo started afresh – what
+        // the echo makes of the sum from there, and nothing of the first clip's echo
         val seek = render(plan, at = rate * 5L / 4, block = { 200 })
-        assertEquals("seek with decoded sources", 0f, maxDiff(ref.copyOfRange(rate * 5 / 2, ref.size), seek), 0f)
+        val fromThere = through(echo, fmt, sum.copyOfRange(rate * 5 / 2, sum.size))
+        val ds = maxDiff(fromThere, seek)
+        log("seek with decoded sources: max diff $ds")
+        assertEquals("seek with decoded sources", 0f, ds, 0f)
     }
 }

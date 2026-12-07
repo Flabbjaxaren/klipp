@@ -18,8 +18,8 @@ import se.gendut.klipp.engine.secToTicks
  *
  * Every boundary is a frame of one mapping from timeline ticks (SampleClock), never a length rounded on its own (F93).
  * What a voice plays is resolved here, once, by the old path's resolver (CompositionBuilder.playedPick, with the export's
- * strict checks of F90/F91) and frozen into the order: a source opened later – a seek's new session – plays that file,
- * whatever the caches say by then.
+ * strict checks of F90/F91) and frozen into the order: a source opened later – a seek's new session, which opens it at
+ * the seek's frame – plays that file, whatever the caches say by then.
  */
 
 /**
@@ -91,9 +91,9 @@ internal object ContinuousPlanner {
                 val startFrame = SampleClock.frameAt(secToTicks(pieces.minOf { it.start }).coerceAtLeast(0), rate)
                 val endFrame = minOf(total, SampleClock.frameAt(secToTicks(pieces.maxOf { it.end }).coerceAtLeast(0), rate))
                 if (endFrame <= startFrame) continue
-                // the source time at the voice's first frame: the clip's own line through that frame's time
-                val srcStart = c.sourceIn + (startFrame.toDouble() / rate - c.start) * c.speed
-                val srcStartUs = Math.round(srcStart * 1e6).coerceAtLeast(0)
+                // the source time at a voice frame (0: its first; later: a session started inside it): the clip's own
+                // line through that frame's time
+                val srcStartUs = { from: Long -> Math.round((c.sourceIn + ((startFrame + from).toDouble() / rate - c.start) * c.speed) * 1e6).coerceAtLeast(0) }
                 val sorted = pieces.sortedBy { it.start }
                 val gain = { f: Long -> gainAt(sorted, f.toDouble() / rate) }
                 val effects = first.afx.filter { it.on }
@@ -101,10 +101,9 @@ internal object ContinuousPlanner {
                 val frames = endFrame - startFrame
                 voices += PlannedVoice(
                     clipId, startFrame, endFrame,
-                    source = { source(pick, srcStartUs, speed, frames, format) },
+                    source = { from -> source(pick, srcStartUs(from), speed, frames - from, format) },
                     gain = gain,
                     dsp = if (effects.isEmpty()) null else ({ chain(effects, format) ?: error("clip $clipId: its effects made no chain") }),
-                    sourceRandomAccess = false,
                 )
             }
             if (voices.isEmpty()) continue

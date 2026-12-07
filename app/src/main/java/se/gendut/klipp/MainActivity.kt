@@ -36,8 +36,6 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // (the program picture is drawn anew: back from the background its surface can be empty, see AppLife)
         AppLife.starts++
-        // (F68: the preview's mix cache fills only while the app is in front)
-        se.gendut.klipp.engine.mix.MixCache.foreground = true
     }
 
     // the export's end is said on a screen the user sees; ended while none was resumed, it waits as a notice
@@ -59,7 +57,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        se.gendut.klipp.engine.mix.MixCache.foreground = false
         // save changes now – the process may be killed in the background before a delayed save has run
         controller?.saveNow()
     }

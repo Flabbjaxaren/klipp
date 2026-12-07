@@ -23,8 +23,6 @@ object BackgroundWork {
     fun export(on: Boolean) {
         if (exporting == on) return
         exporting = on
-        // (the preview's mix cache fills no further while an export runs)
-        se.gendut.klipp.engine.mix.MixCache.exporting = on
         se.gendut.klipp.CrashReport.note(if (on) "export: background work held, preview released" else "export: background work resumed")
         for (l in listeners) runCatching { l(on) }
     }

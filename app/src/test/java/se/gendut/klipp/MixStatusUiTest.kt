@@ -29,8 +29,8 @@ import se.gendut.klipp.engine.mix.TrackFormat
 import se.gendut.klipp.engine.mix.TrackPlan
 
 /**
- * F68 step 6 C: what the preview's sound is doing is said beside "Program" – preparing, catching up after a seek (how
- * far), continuous, the old path (a decision made before it plays), failed (an error, never the old path instead) – and
+ * F68 step 6 C: what the preview's sound is doing is said beside "Program" – preparing, continuous (a seek too: it
+ * starts where it is, nothing to catch up), the old path (a decision made before it plays), failed (an error, never the old path instead) – and
  * the export says the sound being mixed first, with its own progress.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -69,11 +69,12 @@ class MixStatusUiTest {
             gate.countDown()
             rule.waitUntil(5000) { p.update(s, uriOf, "st#1", 1f) != null }
             says("ljud: kontinuerligt")
-            // a seek far in: the mix catches up (processes from the start), and says how far
+            // a seek far in: a session starts there – nothing to catch up, still continuous
             val e = MixPreview.entryOf(p.update(s, uriOf, "st#1", 1f)!!.uri!!)!!
             val me = Any()
-            e.attach(me).seek(55_000)
-            rule.waitUntil(5000) { text().startsWith("ljud: kommer ikapp ") }
+            e.attach(me).seek(55_000, fresh = true)
+            Thread.sleep(200)
+            says("ljud: kontinuerligt")
             e.detach(me)
             p.leave()
             // the old path, said – and a failure, said as one

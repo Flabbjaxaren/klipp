@@ -174,8 +174,8 @@ object ContinuousExport {
 }
 
 /**
- * The mix files in use in this process – a render's, an export's, later a mix cache's – each claimed before it is made
- * and released once deleted. The sweep never touches a claimed one, however old (a long render or a cache entry in use);
+ * The mix files in use in this process – a render's, an export's – each claimed before it is made and released once
+ * deleted. The sweep never touches a claimed one, however old (a long render);
  * the app runs in one process, so a file no one here has claimed was left by one that died.
  */
 internal object MixFiles {

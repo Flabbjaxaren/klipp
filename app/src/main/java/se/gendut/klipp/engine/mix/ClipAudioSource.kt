@@ -115,8 +115,6 @@ internal class ClipAudioSource(
         }
     }
 
-    override val randomAccess: Boolean get() = false
-
     override fun read(at: Long, frames: Int, dest: FloatArray) {
         check(!closed) { "source closed" }
         require(at == next) { "a decoded source is read in order" }

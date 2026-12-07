@@ -72,7 +72,6 @@ class NativeDspTest {
         val f = Fake()
         val d = NativeDsp.of(echo, st, f)!!
         assertEquals(5, d.latency)
-        assertTrue(d.stateful)
         val a = FloatArray(20) { it.toFloat() }
         d.process(a, 10)
         assertEquals(19f * 2, a[19])

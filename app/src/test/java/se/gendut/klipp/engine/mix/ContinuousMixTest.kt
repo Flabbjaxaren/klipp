@@ -18,11 +18,11 @@ class ContinuousMixTest {
 
     // ---------------------------------------------------------------- fixtures
 
-    /** A voice's audio from an array (voice frame 0 = index 0). Counts what it was asked for. */
-    private class ArraySource(val data: FloatArray, val channels: Int, override val randomAccess: Boolean = true, val log: Log? = null) : PcmSource {
+    /** A voice's audio from an array (voice frame 0 = index 0), opened at voice frame [from]. Counts what it was asked for (voice frames). */
+    private class ArraySource(val data: FloatArray, val channels: Int, val from: Long = 0, val log: Log? = null) : PcmSource {
         override fun read(at: Long, frames: Int, dest: FloatArray) {
-            log?.reads?.add(at)
-            System.arraycopy(data, (at * channels).toInt(), dest, 0, frames * channels)
+            log?.reads?.add(from + at)
+            System.arraycopy(data, ((from + at) * channels).toInt(), dest, 0, frames * channels)
         }
         override fun close() { log?.let { it.closed++ } }
     }
@@ -53,9 +53,8 @@ class ContinuousMixTest {
         override fun close() { log?.let { it.closed++ } }
     }
 
-    /** A pure delay of [latency] frames that says so (a look-ahead effect with no other change). [claimsNoState]: one that wrongly says it holds none. */
-    private class Lag(val channels: Int, override val latency: Int, val claimsNoState: Boolean = false) : Dsp {
-        override val stateful get() = !claimsNoState
+    /** A pure delay of [latency] frames that says so (a look-ahead effect with no other change). */
+    private class Lag(val channels: Int, override val latency: Int) : Dsp {
         private val q = ArrayDeque<Float>().apply { repeat(latency * channels) { add(0f) } }
         override fun process(samples: FloatArray, frames: Int) {
             for (i in 0 until frames * channels) { q.addLast(samples[i]); samples[i] = q.removeFirst() }
@@ -94,7 +93,6 @@ class ContinuousMixTest {
     /** Non-linear without state; counts the frames it was given. */
     private class Tanh : Dsp {
         var frames = 0L
-        override val stateful get() = false
         override fun process(samples: FloatArray, frames: Int) {
             for (i in 0 until frames) samples[i] = tanh(samples[i])
             this.frames += frames
@@ -104,8 +102,8 @@ class ContinuousMixTest {
     private fun impulse(len: Int, at: Int, a: Float = 1f) = FloatArray(len).also { it[at] = a }
     private fun const(len: Int, v: Float) = FloatArray(len) { v }
 
-    private fun voice(id: Long, start: Long, data: FloatArray, ch: Int = 1, gain: (Long) -> Float = { 1f }, dsp: (() -> Dsp)? = null, log: Log? = null, random: Boolean = true, stateful: Boolean = true) =
-        PlannedVoice(id, start, start + data.size / ch, { ArraySource(data, ch, random, log).also { log?.let { l -> l.opened++ } } }, gain, dsp, sourceRandomAccess = random, dspStateful = stateful)
+    private fun voice(id: Long, start: Long, data: FloatArray, ch: Int = 1, gain: (Long) -> Float = { 1f }, dsp: (() -> Dsp)? = null, log: Log? = null) =
+        PlannedVoice(id, start, start + data.size / ch, { from -> ArraySource(data, ch, from, log).also { log?.let { l -> l.opened++ } } }, gain, dsp)
 
     private fun render(plan: MixPlan, block: (Int) -> Int = { 1024 }, at: Long = 0, live: LiveBus? = null, between: (Long) -> Unit = {}): FloatArray {
         val ch = plan.format.channels
@@ -191,7 +189,7 @@ class ContinuousMixTest {
         val plan = MixPlan(mono, 150, listOf(TrackPlan(1, listOf(
             voice(1, 0, const(100, 0.6f)),
             voice(2, 50, const(100, 0.6f)),
-        ), dsp = { Tanh().also { made = it } }, postGain = { 1f }, dspStateful = false)))
+        ), dsp = { Tanh().also { made = it } }, postGain = { 1f })))
         val out = render(plan)
         near(tanh(0.6f), out[10], "one clip")
         near(tanh(1.2f), out[75], "the sum of both")
@@ -223,18 +221,30 @@ class ContinuousMixTest {
         for (i in ref.indices) assertEquals("sample $i", ref[i], out[i], 1e-6f)
     }
 
-    private fun statefulPlan(): MixPlan {
+    /**
+     * Two tracks with state on clips and tracks, a gap (2000–2500 on track 1) and overlaps. [cut]: the same with every
+     * voice cut to begin at that frame – those ending before it gone, one sounding there begun there with its own sound
+     * from there (what a seek's session is to be: nothing before the target).
+     */
+    private fun statefulPlan(cut: Long = 0): MixPlan {
         val st = TrackFormat(1000, 2)
         val rnd = java.util.Random(7)
         fun noise(frames: Int) = FloatArray(frames * 2) { (rnd.nextFloat() * 2 - 1) * 0.7f }
+        val d1 = noise(900); val d2 = noise(1200); val d3 = noise(400); val d4 = noise(2500)
+        fun v(id: Long, start: Long, data: FloatArray, gain: (Long) -> Float = { 1f }, dsp: (() -> Dsp)? = null): ClipVoiceFactory? {
+            val end = start + data.size / 2
+            if (end <= cut) return null
+            val from = maxOf(0L, cut - start)
+            return voice(id, start + from, data.copyOfRange((from * 2).toInt(), data.size), 2, gain, dsp)
+        }
         return MixPlan(st, 3000, listOf(
-            TrackPlan(1, listOf(
-                voice(1, 0, noise(900), 2, dsp = { Echo(2, 37, 0.6f) }),
-                voice(2, 800, noise(1200), 2, gain = { f -> (f % 500) / 500f }),
-                voice(3, 2500, noise(400), 2),
+            TrackPlan(1, listOfNotNull(
+                v(1, 0, d1, dsp = { Echo(2, 37, 0.6f) }),
+                v(2, 800, d2, gain = { f -> (f % 500) / 500f }),
+                v(3, 2500, d3),
             ), dsp = { Squash(2) }, postGain = { f -> 0.5f + (f % 1000) / 2000f }),
-            TrackPlan(2, listOf(voice(4, 100, noise(2500), 2, dsp = { Echo(2, 211, 0.3f) })), dsp = { Echo(2, 450, 0.5f) }, postGain = { 1f }),
-        ))
+            TrackPlan(2, listOfNotNull(v(4, 100, d4, dsp = { Echo(2, 211, 0.3f) })), dsp = { Echo(2, 450, 0.5f) }, postGain = { 1f }),
+        ).filter { it.voices.isNotEmpty() })
     }
 
     /** The result doesn't depend on how the audio is pulled: 1, 127, 1024 frames at a time, or a changing number. */
@@ -245,92 +255,100 @@ class ContinuousMixTest {
         }
     }
 
-    /** After a seek the audio is the same as that part of a render from the start – echoes, envelopes and all. */
-    @Test fun aSeekGivesWhatARenderFromTheStartGives() {
-        val whole = render(statefulPlan())
-        for (at in listOf(1L, 799L, 1234L, 2999L)) {
+    /**
+     * A seek starts every chain afresh at its target: the audio from there is what the same timeline gives rendered from
+     * its start with every clip cut to begin at the target – no echo, envelope or filter memory of anything before it,
+     * and everything after it processed as ever (across clip edges, overlaps and the gap). Inside clips with chains of
+     * their own, in a gap, at a clip's first frame, at the last frame.
+     */
+    @Test fun aSeekStartsEveryChainAfreshAtItsTarget() {
+        for (at in listOf(1L, 450L, 799L, 800L, 1234L, 2200L, 2999L)) {
+            val cut = render(statefulPlan(cut = at))
             val tail = render(statefulPlan(), at = at, block = { 97 })
-            assertArrayEquals("seek to $at", whole.copyOfRange((at * 2).toInt(), whole.size), tail, 0f)
+            assertArrayEquals("seek to $at", cut.copyOfRange((at * 2).toInt(), cut.size), tail, 0f)
+            // (in pieces of any size alike)
+            assertArrayEquals("seek to $at in blocks of 1", tail, render(statefulPlan(), at = at, block = { 1 }), 0f)
         }
+        // (and it isn't what the continuous render gives: the history before it is gone)
+        val whole = render(statefulPlan())
+        val tail = render(statefulPlan(), at = 1234)
+        assertTrue(!whole.copyOfRange(1234 * 2, whole.size).contentEquals(tail))
     }
 
     /**
-     * A track with no chain of its own but a clip chain with state, from a source readable anywhere: the clip's history
-     * still counts – the seek processes it from the start (the echo of a click long before the target is there).
+     * The contract heard: a click before the start gives no echo after it – neither the track's chain's nor the clip's –
+     * and a click after the start echoes as ever, on through a clip boundary and a gap.
      */
-    @Test fun aSeekIntoAClipWithAStatefulChainProcessesItFromTheStart() {
-        fun plan() = MixPlan(mono, 600, listOf(TrackPlan(1, listOf(
-            voice(1, 0, impulse(600, 10), dsp = { Echo(1, 100, 0.5f) }),
+    @Test fun aStartMidwayHearsNoEarlierEchoButItsOwn() {
+        // track echo: a click at 90 (before the start at 100), one at 200; the clip ends at 220, the next starts at 300
+        fun track() = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(
+            voice(1, 0, FloatArray(220).also { it[90] = 1f; it[200] = 1f }),
+            voice(2, 300, FloatArray(100)),
+        ), dsp = { Echo(1, 30, 0.5f) }, postGain = { 1f })))
+        val t = render(track(), at = 100)
+        for (f in 100 until 200) near(0f, t[f - 100], "no echo of the click before the start ($f)")
+        near(1f, t[200 - 100], "the click after the start")
+        near(0.5f, t[230 - 100], "its echo, after the clip's end – in the gap")
+        near(0.0625f, t[320 - 100], "and in the next clip")
+        // clip echo: the same inside one voice with its own chain
+        fun clip() = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(
+            voice(1, 0, FloatArray(400).also { it[90] = 1f; it[200] = 1f }, dsp = { Echo(1, 30, 0.5f) }),
         ), null, { 1f })))
-        assertTrue("the plan says so", plan().tracks[0].needsHistory)
-        val whole = render(plan())
-        val tail = render(plan(), at = 450, block = { 64 })
-        assertArrayEquals(whole.copyOfRange(450, 600), tail, 0f)
-        near(0.03125f, tail[510 - 450], "the fifth echo, after the target")
+        val c = render(clip(), at = 100)
+        for (f in 100 until 200) near(0f, c[f - 100], "no clip echo of the click before the start ($f)")
+        near(0.5f, c[230 - 100], "the clip's echo of the click after the start")
+        near(0.25f, c[260 - 100], "and on")
     }
 
     /**
-     * The seek guarantee is for a frozen plan with a fixed set of parameters: with an override in force, a seek gives
-     * what a render from the start with that value from the start gives – not a replay of when it was dragged.
+     * Nothing before the target is computed for a seek: no source is read before it (a voice sounding at the target is
+     * opened there), and the chains get the frames from the target on only.
      */
-    @Test fun aSeekIsExactForTheParametersInForceNotForTheirHistory() {
-        fun plan() = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(voice(1, 0, impulse(400, 10), dsp = { Echo(1, 50, 0.5f) })), null, { 1f })))
+    @Test fun aSeekComputesNothingBeforeItsTarget() {
+        val first = Log(); val second = Log()
+        val made = ArrayList<Tanh>()
+        val data = FloatArray(1000) { it / 1000f }
+        val plan = MixPlan(mono, 2000, listOf(TrackPlan(1, listOf(
+            voice(1, 0, data, log = first, dsp = { Tanh().also { made += it } }),
+            voice(2, 1000, data, log = second, dsp = { Tanh().also { made += it } }),
+        ), { Tanh().also { made += it } }, { 1f })))
+        render(plan, at = 600)
+        assertEquals("the clip sounding at the target is read from it on", 600L, first.reads.min())
+        assertEquals("the next from its start", 0L, second.reads.min())
+        // (track chain: 1400 frames; the first clip's: 400; the second's: 1000)
+        assertEquals(listOf(1400L, 400L, 1000L), made.map { it.frames })
+    }
+
+    /**
+     * The effects' look-ahead at a seek is made up for as at the start – the sound lies where it belongs, against the
+     * picture – and never with sound from before the target: with pure delays on a clip and the track, a seek gives the
+     * timeline's own samples from the target, a click just before it unheard.
+     */
+    @Test fun aSeeksLatencyIsMadeUpForWithNothingFromBeforeIt() {
+        fun plan(lag: Boolean) = MixPlan(mono, 500, listOf(TrackPlan(1, listOf(
+            voice(1, 20, FloatArray(300) { if (it == 177) 5f else (it % 17) / 17f }, dsp = if (lag) ({ Lag(1, 11) }) else null),
+            voice(2, 250, FloatArray(200) { -(it % 5) / 5f }),
+        ), dsp = if (lag) ({ Lag(1, 37) }) else null, postGain = { 1f })))
+        for (at in listOf(200L, 230L, 260L, 400L)) {
+            val plain = render(plan(false)).copyOfRange(at.toInt(), 500)
+            assertArrayEquals("seek to $at", plain, render(plan(true), at = at, block = { 13 }), 0f)
+        }
+        // (the click at 197 is before the target 200: nowhere in what is heard)
+        assertTrue(render(plan(true), at = 200).none { it == 5f })
+    }
+
+    /**
+     * A seek's session starts with the parameters in force when it opens – the plan's with the overrides there are – on
+     * the sound after the target; a drag's history in an earlier session isn't replayed (there is none to replay).
+     */
+    @Test fun aSeekStartsWithTheParametersInForce() {
+        fun plan() = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(voice(1, 0, impulse(400, 10).also { it[250] = 1f }, dsp = { Echo(1, 50, 0.5f) })), null, { 1f })))
         val bus = LiveBus("P")
         bus.post(LiveChange.Param("P", 1, 0, "feedback", 0.2f))
-        val fixed = render(plan(), live = bus)
         val tail = render(plan(), at = 230, live = bus, block = { 41 })
-        assertArrayEquals("exact for the parameters in force", fixed.copyOfRange(230, 400), tail, 0f)
-        // a session in which the same drag happened at frame 200 played something else after it: no replay of that
-        val dragged = LiveBus("P")
-        val played = render(plan(), live = dragged, block = { 50 }) { f -> if (f == 200L) dragged.post(LiveChange.Param("P", 1, 0, "feedback", 0.2f)) }
-        // (echoes at 60, 110, 160 with 0.5: 0.125; at 210 and 260 with 0.2)
-        near(0.125f * 0.2f * 0.2f, played[260], "played: echoes built with 0.5, then 0.2")
-        near(0.2f * 0.2f * 0.2f * 0.2f * 0.2f, tail[260 - 230], "the seek: 0.2 from the start")
-    }
-
-    /** A track that holds no state (no effects, sources readable anywhere) jumps to the target: nothing before it is read. */
-    @Test fun aTrackWithoutStateJumpsStraightToTheSeek() {
-        val log = Log()
-        val data = FloatArray(1000) { it / 1000f }
-        val plan = MixPlan(mono, 2000, listOf(TrackPlan(1, listOf(voice(1, 0, data, log = log), voice(2, 1000, data, log = log)), null, { 1f })))
-        val whole = render(plan)
-        log.reads.clear()
-        val tail = render(plan, at = 1500)
-        assertArrayEquals(whole.copyOfRange(1500, 2000), tail, 0f)
-        assertTrue("read before the seek: ${log.reads}", log.reads.all { it >= 500 })
-    }
-
-    /**
-     * A clip whose chain holds no state, from a source readable anywhere, is started right at a seek's target – the plan
-     * and the voice agree on that – and sounds as in a render from the start.
-     */
-    @Test fun aSeekIntoAClipWithAStatelessChainStartsThere() {
-        val log = Log()
-        fun plan() = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(
-            voice(1, 0, FloatArray(400) { (it - 200) / 100f }, dsp = { Tanh() }, log = log, stateful = false),
-        ), null, { 1f })))
-        val whole = render(plan())
-        log.reads.clear()
-        val tail = render(plan(), at = 250, block = { 33 })
-        assertArrayEquals(whole.copyOfRange(250, 400), tail, 0f)
-        assertTrue("read before the seek: ${log.reads}", log.reads.all { it >= 250 })
-    }
-
-    /** A plan that calls a chain stateless is checked against the chain it gets: one with state is refused, never jumped into. */
-    @Test fun aPlansClaimOfNoStateIsCheckedAgainstTheChain() {
-        // the track's chain
-        val track = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(voice(1, 0, impulse(400, 0))), { Echo(1, 30, 0.5f) }, { 1f }, dspStateful = false)))
-        try { MixSession.open(track, at = 200).close(); fail("jumped into a track chain with state") } catch (e: IllegalStateException) {}
-        // a clip's chain
-        val clip = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(voice(1, 0, impulse(400, 0), dsp = { Echo(1, 30, 0.5f) }, stateful = false)), null, { 1f })))
-        try { MixSession.open(clip, at = 200).use { it.render(200, 10, FloatArray(10)) }; fail("jumped into a clip chain with state") } catch (e: IllegalStateException) {}
-        // a chain that says it holds no state but has a latency is a delay: state – refused by its latency alone
-        val lag = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(voice(1, 0, impulse(400, 0))), { Lag(1, 5, claimsNoState = true) }, { 1f }, dspStateful = false)))
-        try { MixSession.open(lag, at = 200).close(); fail("jumped into a delay (track)") } catch (e: IllegalStateException) {}
-        val lagClip = MixPlan(mono, 400, listOf(TrackPlan(1, listOf(voice(1, 0, impulse(400, 0), dsp = { Lag(1, 5, claimsNoState = true) }, stateful = false)), null, { 1f })))
-        try { MixSession.open(lagClip, at = 200).use { it.render(200, 10, FloatArray(10)) }; fail("jumped into a delay (clip)") } catch (e: IllegalStateException) {}
-        // (from the start, the same plans are fine)
-        render(track); render(clip); render(lag); render(lagClip)
+        for (f in 230 until 250) near(0f, tail[f - 230], "no echo of the click at 10 ($f)")
+        near(0.2f, tail[300 - 230], "the click at 250 echoes with the value in force")
+        near(0.04f, tail[350 - 230], "and on")
     }
 
     /** A chain's look-ahead is made up for: with pure delays on the clip and the track, the output is what it is without them. */

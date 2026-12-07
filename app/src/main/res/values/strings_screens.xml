@@ -292,7 +292,6 @@
     <string name="realmode_exporting">Exporting</string>
     <string name="realmode_export_mixing">Mixing the sound · %1$d %%</string>
     <string name="realmode_mix_preparing">sound: preparing</string>
-    <string name="realmode_mix_warming">sound: catching up %1$d %%</string>
     <string name="realmode_mix_continuous">sound: continuous</string>
     <string name="realmode_mix_old_path">sound: old path</string>
     <string name="realmode_mix_failed">sound: failed</string>

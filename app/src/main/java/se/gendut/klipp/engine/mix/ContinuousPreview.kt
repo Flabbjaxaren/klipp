@@ -30,14 +30,9 @@ class ContinuousPreview internal constructor(
     private val enabled: () -> Boolean,
     /** The planner (tests inject failures). */
     private val planner: ((Snapshot, (Long) -> Uri?, Float, Context) -> ContinuousOrder)?,
-    /** The mix cache's directory (7b); null: no cache. */
-    private val cacheDir: java.io.File? = null,
 ) {
-    constructor(context: Context) : this(context, { ContinuousAudio.preview }, null, MixCache.dir(context))
+    constructor(context: Context) : this(context, { ContinuousAudio.preview }, null)
 
-    /** The background writer filling the ready order's cache (7b): one at a time, stopped when its order goes. */
-    private class Writer(val key: String) { @Volatile var stop = false }
-    private var writer: Writer? = null
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "klipp-mix-plan").apply { isDaemon = true } }
     /** The order's planning failed (not a project the core can't play): the preview plays no sound, never the old way. */
     private var failedKey: String? = null
@@ -90,13 +85,6 @@ class ContinuousPreview internal constructor(
         /** The latest preview's [state] (the test bridge reads it). */
         @Volatile var lastState: String = "off"
             private set
-        /** The latest ready order's mix cache (the diagnostics and the test bridge read it). */
-        @Volatile internal var lastCache: MixCache.Handle? = null
-            internal set
-        /** The mix cache said in a line: how much is filled. */
-        fun describeCache(): String = lastCache?.let { h ->
-            "mix cache ${h.key.take(8)}: ${Math.round(100.0 * h.frontier / h.totalFrames.coerceAtLeast(1))} % filled (${h.frontier / h.format.sampleRate} of ${h.totalFrames / h.format.sampleRate} s)"
-        } ?: "mix cache: none"
         /** The latest preview's [state] for the screen (Compose state, set on the main thread). */
         var shown by androidx.compose.runtime.mutableStateOf("off")
             private set
@@ -106,7 +94,10 @@ class ContinuousPreview internal constructor(
      * The ready mix for snapshot [s] of project load [token], or null (the old path: off, preparing, or refused – see
      * [state]). Called on the main thread at every update; asks for a new order when the audio changed.
      */
-    fun update(s: Snapshot, uriOf: (Long) -> Uri?, token: String?, master: Float): ContinuousExport.Mix? = synchronized(lock) {
+    fun update(s: Snapshot, uriOf: (Long) -> Uri?, token: String?, master: Float): ContinuousExport.Mix? =
+        updateLocked(s, uriOf, token, master).also { active = it?.uri != null }
+
+    private fun updateLocked(s: Snapshot, uriOf: (Long) -> Uri?, token: String?, master: Float): ContinuousExport.Mix? = synchronized(lock) {
         if (!enabled() || token == null) { leaveLocked(); state = "off"; return null }
         if (token != this.token) { leaveLocked(); this.token = token; bus = LiveBus(token); version = 0 }
         val key = audioKey(s, uriOf, master, values = true)
@@ -226,6 +217,8 @@ class ContinuousPreview internal constructor(
     private fun reconcile(targets: Collection<Any>) {
         val b = bus ?: return
         for (t in targets) {
+            // (what is heard for it changed – against what was heard, or the plan's value if nothing was worked out yet)
+            heard(t)?.let { h -> val was = lastHeard[t] ?: readyValues[t]; if (was == null || !same(was, h)) heardChanges++; lastHeard[t] = h }
             val d = desired(t, readyValues)
             val cur = posted[t]
             if (d == null) { if (cur != null) { b.post(revertOf(b.project, t)); posted.remove(t) } }
@@ -261,14 +254,31 @@ class ContinuousPreview internal constructor(
     internal val pendingWrites: Int get() = synchronized(lock) { writes.size }
 
     /**
-     * Play starts before the playhead [playheadSec] (the composition player can't start just before a picture's or a
-     * rendered piece's edge) with the player's seeks to [seeksMs], in this order: the mix plays out silence until the
-     * playhead – its effects run from the start as ever, nothing before the playhead is heard. Only these seeks take it.
+     * Playback starts with the player's seeks to [seeksMs] (in order: the millisecond on, if any, and the target).
+     * [fresh]: the user's start – a new place, or a change made since it last played – a new session at the playhead
+     * with no history; otherwise the session goes on where it holds the frame (a pause and play on). [playheadSec]: the
+     * start was moved back before the playhead (the composition player can't start just before a picture's or a rendered
+     * piece's edge) – the mix is silent until it, and starts there. Only these seeks take it.
      */
-    fun startBefore(seeksMs: List<Long>, playheadSec: Double) = synchronized(lock) {
+    fun start(seeksMs: List<Long>, fresh: Boolean, playheadSec: Double?) = synchronized(lock) {
         val e = ready ?: return
-        e.holdUntil(seeksMs.map { it * 1000 }, SampleClock.frameAt(se.gendut.klipp.engine.secToTicks(playheadSec), e.plan.format.sampleRate))
+        val until = playheadSec?.let { SampleClock.frameAt(se.gendut.klipp.engine.secToTicks(it), e.plan.format.sampleRate) } ?: -1L
+        e.start(seeksMs.map { it * 1000 }, MixPreview.Start(fresh, until))
     }
+
+    /** The player plays a continuous mix: the last [update] gave one (the player's starts concern it). */
+    @Volatile var active = false
+        private set
+
+    /**
+     * How often what is heard has changed in this project load: a value of a live control's target (a drag, a write, an
+     * undo, another device's edit) – not a save of what is heard already, nor a plan taking it in. A change while paused
+     * makes the next start a new one ([MixStarts]).
+     */
+    val liveChanges: Long get() = synchronized(lock) { heardChanges }
+    private var heardChanges = 0L
+    /** What was heard last per target (see [heard]), where it was worked out. */
+    private val lastHeard = HashMap<Any, Double>()
 
     /** The project load is left: its mix stops and its live controls are dropped. */
     fun leave() = synchronized(lock) { leaveLocked() }
@@ -277,72 +287,14 @@ class ContinuousPreview internal constructor(
     internal val live: LiveBus? get() = synchronized(lock) { bus }
 
     private fun leaveLocked() {
-        writer?.stop = true; writer = null; lastCache = null
+        active = false
         token?.let { MixPreview.leave(it) }
         token = null; bus = null; ready = null; readyKey = null; askedKey = null; failedKey = null; asked++
         readyStruct = null; readyValues = emptyMap(); drags.clear(); writes.clear(); posted.clear(); seen = emptyMap()
-        seenSerial = Long.MIN_VALUE; levelClip = null; readyState = "continuous"
+        seenSerial = Long.MIN_VALUE; levelClip = null; readyState = "continuous"; lastHeard.clear()
     }
-
-    /** The mix cache's handle for [plan] of snapshot [s] (7b): its key – the order's audio, the files' identities, the app. */
-    private fun cacheFor(plan: ContinuousOrder.Ready, key: String, s: Snapshot, uriOf: (Long) -> Uri?, master: Float, picks: List<String>): MixCache.Handle? {
-        val dir = cacheDir ?: return null
-        val p = plan.plan
-        if (p.tracks.isEmpty() || p.totalFrames == 0L) return null
-        val items = s.sequence?.audio.orEmpty().flatMap { t -> t.clips.map { it.item } }.distinct().sorted()
-        return MixCache.handle(dir, MixCache.keyOf(cacheKeyParts(key, master, p, items.map { "item $it=" + identity(uriOf(it)) } + picks)), p.format, p.totalFrames)
-    }
-
-    /**
-     * Everything the cache's file depends on: the order's audio key, the master, the format, this install of the app (its
-     * version and when it was installed – a build with other DSP, even of the same version, is another), the files'
-     * identities and what the planner resolved each clip to play from (a rendered effect's file, a stand-in, a reversal –
-     * ready or not: no process's revision counter is trusted after a restart).
-     */
-    internal fun cacheKeyParts(key: String, master: Float, p: MixPlan, inputs: List<String>): List<String> {
-        val installed = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime }.getOrDefault(0L)
-        return listOf(key, "master=$master", "fmt=${p.format.sampleRate}/${p.format.channels}/${p.totalFrames}/${p.monoFold}",
-            "app=${se.gendut.klipp.BuildConfig.VERSION_CODE}/${se.gendut.klipp.BuildConfig.VERSION_NAME}/$installed") + inputs
-    }
-
-    /** A file's identity for the cache's key: its size and when it was changed (a file replaced under the same name). */
-    private fun identity(u: Uri?): String {
-        if (u == null) return "none"
-        return runCatching {
-            if (u.scheme == "file") java.io.File(u.path!!).let { "$u:${it.length()}:${it.lastModified()}" }
-            else context.contentResolver.query(u, null, null, null, null)?.use { c ->
-                if (!c.moveToFirst()) return@use "$u"
-                val size = c.getColumnIndex(android.provider.OpenableColumns.SIZE).takeIf { it >= 0 }?.let { c.getLong(it) }
-                val mod = c.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED).takeIf { it >= 0 }?.let { c.getLong(it) }
-                "$u:$size:$mod"
-            } ?: "$u"
-        }.getOrDefault("$u")
-    }
-
-    /** The ready order's cache is filled in the background (one writer; the one before stopped). */
-    private fun fillLocked(h: MixCache.Handle?, plan: MixPlan) {
-        if (writer?.key == h?.key && h != null) return
-        writer?.stop = true; writer = null
-        if (h == null || h.complete) return
-        val w = Writer(h.key); writer = w
-        // (the writer's own use of the file, taken now – the order may let its own go before the thread starts – and let go
-        // by the fill with its reservation, in one step)
-        MixCache.retain(h)
-        Thread({
-            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
-            val t0 = System.nanoTime()
-            runCatching { MixCache.fill(h, plan, stopped = { w.stop }, adopt = true) }
-                .onFailure { e -> if (e !is java.util.concurrent.CancellationException) se.gendut.klipp.CrashReport.note("mix cache: filling failed – ${e.javaClass.simpleName}: ${e.message}") }
-            if (se.gendut.klipp.BuildConfig.TEST_HOOKS) android.util.Log.i("KlippMix", "cache ${h.key.take(8)} filled to ${h.frontier} of ${h.totalFrames} in ${(System.nanoTime() - t0) / 1_000_000} ms${if (w.stop) " (stopped)" else ""}")
-        }, "klipp-mix-cache").apply { isDaemon = true; start() }
-    }
-
-    /** (tests, the bridge) the ready order's cache: its frontier and length, or null. */
-    internal val cacheNow: MixCache.Handle? get() = synchronized(lock) { ready?.currentCache() }
 
     private fun prepare(n: Long, key: String, struct: String, s: Snapshot, uriOf: (Long) -> Uri?, token: String, master: Float, bus: LiveBus) {
-        // (what the planner resolved each clip to play from, with its file's identity: the cache's key has it)
-        val picks = java.util.Collections.synchronizedList(ArrayList<String>())
         val result = runCatching {
             planner?.let { return@runCatching it(s, uriOf, master, context) }
             val sp = FrameSnap.snapshot(s.playable(), uriOf)
@@ -352,7 +304,7 @@ class ContinuousPreview internal constructor(
                 sp, rate, master,
                 md = { MediaProbe.length(uriOf(it), durs[it]) },
                 // (the preview's resolver, as the old preview's: a file still being checked plays as it is)
-                resolve = { p -> CompositionBuilder.playedPick(p, uriOf, strict = false).also { r -> picks += "pick $p=${r?.uri}#${r?.picks}=" + identity(r?.uri) } },
+                resolve = { p -> CompositionBuilder.playedPick(p, uriOf, strict = false) },
                 source = { pick, start, speed, frames, fmt ->
                     val guard = DecodeGuard()
                     ClipAudioSource(MediaPcmDecoder(context, pick.uri, guard), start, speed, pick.picks, fmt, frames, guard)
@@ -361,16 +313,13 @@ class ContinuousPreview internal constructor(
                 version = 0,
             )
         }
-        val handle = (result.getOrNull() as? ContinuousOrder.Ready)?.let { r -> runCatching { cacheFor(r, key, s, uriOf, master, picks.sorted()) }.getOrNull() }
         synchronized(lock) {
-            // (a handle this order won't use is let go)
-            if (n != asked || token != this.token) { handle?.release(); return }
+            if (n != asked || token != this.token) return
             // what the core can't play is a decision made before (Unsupported; a reversed clip whose file is still being
             // made is one too, until it is ready); anything else thrown is a failure: said, no sound – not the old path
             val o = result.getOrElse { e ->
                 if (e is PreparedSoundMissing) ContinuousOrder.Unsupported("${e.message} (yet)")
                 else {
-                    writer?.stop = true; writer = null
                     ready = null; readyKey = null; failedKey = key
                     state = "failed: ${e.javaClass.simpleName}: ${e.message}"
                     se.gendut.klipp.CrashReport.note("continuous preview: planning failed – ${e.stackTraceToString().take(1200)}")
@@ -379,7 +328,7 @@ class ContinuousPreview internal constructor(
             }
             when (o) {
                 null -> {}
-                is ContinuousOrder.Unsupported -> { fillLocked(null, MixPlan(TrackFormat(1, 1), 0, emptyList())); ready = null; readyStruct = null; readyKey = key; failedKey = null; state = "old path: ${o.reason}" }
+                is ContinuousOrder.Unsupported -> { ready = null; readyStruct = null; readyKey = key; failedKey = null; state = "old path: ${o.reason}" }
                 is ContinuousOrder.Ready -> {
                     version++
                     val plan = MixPlan(o.plan.format, o.plan.totalFrames, o.plan.tracks, o.plan.monoFold, version)
@@ -401,11 +350,11 @@ class ContinuousPreview internal constructor(
                             if (was == null || !same(was, v) || t in ended) running += baseOf(bus.project, t, v)
                         }
                         for (t in ended.keys) running += revertOf(bus.project, t)
-                        old.swap(plan, handle) { bus.commit(version, saved, running) }
+                        old.swap(plan) { bus.commit(version, saved, running) }
                     } else {
                         // (a new structure: a new order – the sessions of the old one are replaced, not changed)
                         bus.commit(version, saved)
-                        val made = MixPreview.prepared(token, ++gen, plan, bus, handle)
+                        val made = MixPreview.prepared(token, ++gen, plan, bus)
                         ready = made
                         // (C1: the sound failing while it plays is said – a decoder or an effect in the feeder; a fresh
                         // feeder after it says continuous again. Only while this order is the ready one)
@@ -421,8 +370,6 @@ class ContinuousPreview internal constructor(
                     ended.keys.forEach { posted.remove(it) }
                     readyKey = key; readyStruct = struct; readyValues = values; failedKey = null
                     reconcile(targets)
-                    fillLocked(handle, plan)
-                    lastCache = handle
                     readyState = if (plan.tracks.isEmpty()) "continuous (no sound)" else "continuous"
                     state = readyState
                 }
@@ -467,5 +414,29 @@ class ContinuousPreview internal constructor(
     fun release() {
         leave()
         worker.shutdownNow()
+    }
+}
+
+/**
+ * Which of playback's starts are new ones for the continuous mix (design 2.3): a session at the playhead with no
+ * history. The user's start is – the playhead moved since playback last started (the first start too), the end reached,
+ * or a sound changed (a live change) while paused; a pause and play on is not, nor is the playhead set where playback
+ * paused. Main thread.
+ */
+class MixStarts {
+    private var moved = true
+    private var pausedChanges = -1L
+
+    /** The user moved the playhead (a scrub, a tap, a step; not the playhead set where playback paused). */
+    fun moved() { moved = true }
+
+    /** Playback paused, with [changes] live changes made so far in the project load. */
+    fun paused(changes: Long) { pausedChanges = changes }
+
+    /** Playback starts ([active]: a continuous mix plays; [ended]: from the end; [changes]: live changes so far): a new one? */
+    fun starting(active: Boolean, ended: Boolean, changes: Long): Boolean {
+        val fresh = active && (moved || ended || changes != pausedChanges)
+        moved = false
+        return fresh
     }
 }

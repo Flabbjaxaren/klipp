@@ -361,7 +361,7 @@ fun ProgramMonitor(
                                 "at the playhead: " + (if (rendered) "pre-rendered file" else "live, ${layers.size} video layer(s)") +
                                     layers.joinToString("") { (n, c) -> controller.uriOf(c.item)?.let { u -> "\n  $n: " + if (se.gendut.klipp.engine.Proxies.videoUri(u) != u) "proxy" else "original" } ?: "" } + "\n"
                             }
-                            text = playback.diagnostics() + here + "continuous sound: ${se.gendut.klipp.engine.mix.ContinuousPreview.lastState}\n${se.gendut.klipp.engine.mix.ContinuousPreview.describeCache()}\n" + clipInfo + se.gendut.klipp.engine.Proxies.describe() + se.gendut.klipp.engine.ProRes.describe() + SyncStats.describe()
+                            text = playback.diagnostics() + here + "continuous sound: ${se.gendut.klipp.engine.mix.ContinuousPreview.lastState}\n" + clipInfo + se.gendut.klipp.engine.Proxies.describe() + se.gendut.klipp.engine.ProRes.describe() + SyncStats.describe()
                             kotlinx.coroutines.delay(250)
                         }
                     }
@@ -523,7 +523,7 @@ fun PlaybackSync(
                 val snapped = playheadSec((Math.round(minOf(playback.positionSec, end) * fps) / fps).toFloat(), fps)
                 pauseSnap = snapped.toFloat()
                 state.playhead = snapped.toFloat()
-                playback.seek(snapped)
+                playback.seek(snapped, moves = false)
             }
         }
     }
@@ -613,8 +613,7 @@ fun PlaybackSync(
                 last = now
                 // (real buffering always loads – buffering without loading is the stall: 0.3 s of it is enough to tell,
                 // a second cost a visible hitch every time, seen on the vivo with 4K APV just after a cut)
-                // (F68: the preview's continuous mix warming up after a seek isn't a stall – a seek on would start it over)
-                if (still == 3 && p.playbackState == androidx.media3.common.Player.STATE_BUFFERING && p.playWhenReady && !p.isLoading && !se.gendut.klipp.engine.mix.MixPreview.anyWarming) {
+                if (still == 3 && p.playbackState == androidx.media3.common.Player.STATE_BUFFERING && p.playWhenReady && !p.isLoading) {
                     CrashReport.note("stall: buffering without loading at $now ms (buffered ${p.bufferedPosition}) – a frame on; loads: ${se.gendut.klipp.engine.Perf.asksLine()}")
                     p.seekTo(now + 40)
                     still = 0
@@ -1041,24 +1040,18 @@ fun ExportOverlay(progress: Int?, modifier: Modifier = Modifier, mixing: Int? = 
 }
 
 /**
- * The preview's continuous mix as said beside "Program" (test builds, the switch on): preparing; catching up after a
- * seek, with how far; continuous; the old path (a project it can't play – a decision made before it plays); failed (an
- * error: no sound, never the old path instead). Null: off.
+ * The preview's continuous mix as said beside "Program" (test builds, the switch on): preparing; continuous; the old
+ * path (a project it can't play – a decision made before it plays); failed (an error: no sound, never the old path
+ * instead). Null: off.
  */
 @Composable
 internal fun mixStatusLabel(): String? {
     val s = se.gendut.klipp.engine.mix.ContinuousPreview.shown
-    var warm by remember { mutableStateOf<Float?>(null) }
-    LaunchedEffect(s) {
-        warm = null
-        while (s.startsWith("continuous")) { warm = se.gendut.klipp.engine.mix.MixPreview.warmProgress; kotlinx.coroutines.delay(200) }
-    }
     return when {
         s == "off" -> null
         s == "preparing" -> stringResource(R.string.realmode_mix_preparing)
         s.startsWith("old path") -> stringResource(R.string.realmode_mix_old_path)
         s.startsWith("failed") -> stringResource(R.string.realmode_mix_failed)
-        warm != null -> stringResource(R.string.realmode_mix_warming, Math.round(warm!! * 100))
         else -> stringResource(R.string.realmode_mix_continuous)
     }
 }

@@ -22,20 +22,26 @@ import java.nio.ByteOrder
 /**
  * F68 step 6: the preview's Media3 source over the feeder – the period's contract with the composition player (its
  * positions clamped as the merged silence clamps them, its length the item's), and the samples: the format first, then
- * float PCM stamped by its frames, the same audio as a render from the start; a peek doesn't move on; the end.
+ * float PCM stamped by its frames, the same audio as a render from the start; a peek doesn't move on; the end. A start
+ * registered by the player ([MixPreview.Entry.start]) takes its own seeks only: a new session at the playhead, silent
+ * before it if moved back – nothing before the playhead heard or rendered.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class MixMediaSourceTest {
     private val fmt = TrackFormat(1000, 2)
 
-    private class Clicks(val at: Set<Int>) : PcmSource {
+    /** Clicks at voice frames [at] over a low hum, opened at voice frame [from]. */
+    private class Clicks(val at: Set<Int>, val from: Long = 0) : PcmSource {
         override fun read(at: Long, frames: Int, dest: FloatArray) {
-            for (k in 0 until frames) { val v = if ((at + k).toInt() in this.at) 1f else 0.01f; dest[k * 2] = v; dest[k * 2 + 1] = -v }
+            for (k in 0 until frames) { val v = if ((from + at + k).toInt() in this.at) 1f else 0.01f; dest[k * 2] = v; dest[k * 2 + 1] = -v }
         }
     }
 
-    private fun plan() = MixPlan(fmt, 3000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 500, 2500, { Clicks(setOf(100, 1200)) })), null, { 0.5f })))
+    private fun plan() = MixPlan(fmt, 3000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 500, 2500, { from -> Clicks(setOf(100, 1200), from) })), null, { 0.5f })))
+
+    /** A start registered with the player's seeks [us] (µs): a new one, silent until timeline frame [until] (−1: none). */
+    private fun MixPreview.Entry.starts(us: List<Long>, until: Long, fresh: Boolean = true) = start(us, MixPreview.Start(fresh, until))
 
     private fun reference(p: MixPlan): FloatArray {
         val out = FloatArray(p.totalFrames.toInt() * 2)
@@ -162,15 +168,15 @@ class MixMediaSourceTest {
     }
 
     /**
-     * A start moved back before the playhead (the picture's or a rendered piece's edge): the mix is rendered from the
-     * start – its effects' history – but played out as silence until the playhead, then as it is.
+     * A start moved back before the playhead (the picture's or a rendered piece's edge): silence until the playhead, then
+     * the mix as it is from there.
      */
     @Test fun aStartBeforeThePlayheadIsSilentUntilIt() {
         val p = plan(); val ref = reference(p)
         val e = MixPreview.prepared("p#6", 1, p, null)
         try {
             val (period, s) = period(e)
-            e.holdUntil(listOf(900_000L), 1500)   // the playhead at 1.5 s, the start's seek to 0.9 s
+            e.starts(listOf(900_000L), 1500)   // the playhead at 1.5 s, the start's seek to 0.9 s
             assertEquals(900_000L, period.seekToUs(900_000))
             assertSilentUntil(readFrom(s, 1000), 900, 1500, ref, "the start")
             assertTrue("the click at 1.2 s (before the playhead) is there to be silenced", ref[1200 * 2] != 0f)
@@ -183,7 +189,7 @@ class MixMediaSourceTest {
         val e = MixPreview.prepared("p#7", 1, p, null)
         try {
             val (period, s) = period(e)
-            e.holdUntil(listOf(900_000L), 1500)
+            e.starts(listOf(900_000L), 1500)
             Thread.sleep(500)
             period.seekToUs(900_000)
             assertSilentUntil(readFrom(s, 1000), 900, 1500, ref, "a start seek 500 ms late")
@@ -196,13 +202,13 @@ class MixMediaSourceTest {
         val e = MixPreview.prepared("p#8", 1, p, null)
         try {
             val (period, s) = period(e)
-            e.holdUntil(listOf(900_000L), 1500)
+            e.starts(listOf(900_000L), 1500)
             period.seekToUs(900_000)
             period.seekToUs(700_000)                // at once, before the playhead
             val got = readFrom(s, 1000)
             for (i in got.indices) assertEquals("sample $i", ref[700 * 2 + i], got[i], 0f)
             // (and a seek that isn't the start's at all ends the start's silence before it is taken)
-            e.holdUntil(listOf(900_000L), 1500)
+            e.starts(listOf(900_000L), 1500)
             period.seekToUs(800_000)
             val other = readFrom(s, 300)
             for (i in other.indices) assertEquals("a seek that isn't the start's, sample $i", ref[800 * 2 + i], other[i], 0f)
@@ -218,7 +224,7 @@ class MixMediaSourceTest {
         val e = MixPreview.prepared("p#9", 1, p, null)
         try {
             val (period, s) = period(e)
-            e.holdUntil(listOf(901_000L, 900_000L), 1500)
+            e.starts(listOf(901_000L, 900_000L), 1500)
             period.seekToUs(901_000)
             period.seekToUs(900_000)
             assertSilentUntil(readFrom(s, 1000), 900, 1500, ref, "on and back")
@@ -234,7 +240,7 @@ class MixMediaSourceTest {
         val e = MixPreview.prepared("p#11", 1, p, null)
         try {
             val (period, s) = period(e)
-            e.holdUntil(listOf(901_000L, 900_000L), 1500)
+            e.starts(listOf(901_000L, 900_000L), 1500)
             period.seekToUs(900_000)              // the millisecond on never came
             assertSilentUntil(readFrom(s, 1000), 900, 1500, ref, "the target alone")
             period.seekToUs(700_000)
@@ -250,7 +256,7 @@ class MixMediaSourceTest {
         try {
             val (period, s) = period(e)
             period.seekToUs(900_000)
-            e.holdUntil(listOf(901_000L, 900_000L), 1500)
+            e.starts(listOf(901_000L, 900_000L), 1500)
             assertSilentUntil(readFrom(s, 1000), 900, 1500, ref, "no seek of the pair")
         } finally { MixPreview.leave("p#12") }
     }
@@ -262,9 +268,58 @@ class MixMediaSourceTest {
         try {
             val (period, s) = period(e)
             period.seekToUs(900_000)              // standing there, paused, nothing read yet
-            e.holdUntil(listOf(900_000L), 1500)   // the start's seek to the same place: the player drops it
+            e.starts(listOf(900_000L), 1500)   // the start's seek to the same place: the player drops it
             assertSilentUntil(readFrom(s, 1000), 900, 1500, ref, "a dropped seek")
         } finally { MixPreview.leave("p#10") }
+    }
+
+    /**
+     * Nothing before the playhead is computed for a start moved back before it: the track's echo of a click before the
+     * playhead (1.2 s, the playhead 1.5 s, the start's seek 0.9 s) is never heard after it – the session starts at the
+     * playhead with no history – while a click after it echoes.
+     */
+    @Test fun aStartBeforeThePlayheadComputesNothingBeforeIt() {
+        class Echo(val d: Int) : Dsp {
+            private val line = FloatArray(d * 2); private var i = 0
+            override fun process(samples: FloatArray, frames: Int) { for (k in 0 until frames * 2) { val y = samples[k] + 0.5f * line[i]; line[i] = y; samples[k] = y; i = (i + 1) % line.size } }
+        }
+        val p = MixPlan(fmt, 3000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 500, 2500, { from -> Clicks(setOf(700, 1200), from) })), { Echo(400) }, { 1f })))
+        val e = MixPreview.prepared("p#13", 1, p, null)
+        try {
+            val (period, s) = period(e)
+            e.starts(listOf(900_000L), 1500)
+            period.seekToUs(900_000)
+            val got = readFrom(s, 1500)
+            for (f in 900 until 1500) assertEquals("silent before the playhead ($f)", 0f, got[(f - 900) * 2], 0f)
+            // (the click at 1.2 s would echo at 1.6 s: not heard; the click at 1.7 s is, and its echo at 2.1 s)
+            assertTrue("no echo of the click before the playhead: ${got[(1600 - 900) * 2]}", got[(1600 - 900) * 2] < 0.5f)
+            assertTrue("the click after the playhead", got[(1700 - 900) * 2] > 0.9f)
+            assertTrue("and its echo", got[(2100 - 900) * 2] > 0.45f)
+        } finally { MixPreview.leave("p#13") }
+    }
+
+    /**
+     * A start that isn't a new one (a pause and play on near an edge: moved back before the playhead) keeps the session:
+     * silent until the playhead, and from it what was rendered – its history with it.
+     */
+    @Test fun aStartThatIsntNewGoesOnWithTheSession() {
+        val p = plan(); val ref = reference(p)
+        val e = MixPreview.prepared("p#14", 1, p, null)
+        try {
+            val (period, s) = period(e)
+            readFrom(s, 1800)
+            val f = e.feederNow!!
+            val opened = f.sessionsOpened
+            e.starts(listOf(900_000L), 1500, fresh = false)
+            period.seekToUs(900_000)
+            assertSilentUntil(readFrom(s, 1000), 900, 1500, ref, "a start going on")
+            assertEquals("the same session", opened, f.sessionsOpened)
+            // (and a new one isn't: a session at the playhead)
+            e.starts(listOf(900_000L), 1500)
+            period.seekToUs(900_000)
+            assertSilentUntil(readFrom(s, 1000), 900, 1500, ref, "a new start")
+            assertEquals("a new session", opened + 1, f.sessionsOpened)
+        } finally { MixPreview.leave("p#14") }
     }
 
     /** The period released, or the project left: its feeder is closed and a read hears nothing. */

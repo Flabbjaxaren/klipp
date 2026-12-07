@@ -54,14 +54,14 @@ internal object SampleClock {
 
 /**
  * A synchronous effect chain: as many frames out as in, in the format it was made for, in place. [latency]: frames its
- * output lags its input (look-ahead, STFT) – the sessions compensate it. [stateful]: its output depends on earlier input
- * (delay lines, envelopes, filter memory, a modulation's phase); a stateless one can be started anywhere.
+ * output lags its input (look-ahead, STFT) – the sessions compensate it. A chain holds state (delay lines, envelopes,
+ * filter memory, a modulation's phase) from the input it got since it was made: a session started at a seek makes its
+ * chains there, with none.
  *
  * Created, changed and closed on the render thread only.
  */
 internal interface Dsp : AutoCloseable {
     val latency: Int get() = 0
-    val stateful: Boolean get() = true
     fun process(samples: FloatArray, frames: Int)
     /** A live parameter change ([LiveChange.Param]): the value it had before, or null if the chain has no such effect or parameter. */
     fun setParam(effect: Int, param: String, value: Float): Float? = null
@@ -69,22 +69,12 @@ internal interface Dsp : AutoCloseable {
 }
 
 /**
- * Whether audio can be started in the middle – at a seek's target – and be the same as when rendered from the start:
- * a source readable from anywhere and a chain (if any) that holds no state. A stateless chain has no latency (a delay is
- * state). One rule for the plan's claim ([PlannedVoice.needsHistory], [TrackPlan.needsHistory]) and for the voice and the
- * track that are actually opened, which check it against what they got.
- */
-internal fun startsAnywhere(sourceRandomAccess: Boolean, dsp: Dsp?): Boolean =
-    sourceRandomAccess && (dsp == null || (!dsp.stateful && dsp.latency == 0))
-
-/**
- * A logical clip's own audio, at the timeline rate and format, from the clip's first audible frame (its handles
- * included): frame 0 is the voice's [ClipVoiceFactory.startFrame]. Reads are sequential (each from where the last one
- * ended) unless [randomAccess].
+ * A logical clip's own audio, at the timeline rate and format, from the voice frame it was opened at
+ * ([ClipVoiceFactory.open]'s `from`; frame 0 is the voice's [ClipVoiceFactory.startFrame]): read in order, frame 0 of the
+ * source being that frame.
  */
 internal interface PcmSource : AutoCloseable {
-    val randomAccess: Boolean get() = false
-    /** [frames] frames from voice frame [at] into [dest] (interleaved; exactly frames × channels samples). */
+    /** [frames] frames from source frame [at] into [dest] (interleaved; exactly frames × channels samples). */
     fun read(at: Long, frames: Int, dest: FloatArray)
     override fun close() {}
 }
@@ -109,14 +99,11 @@ internal class LiveState {
      */
     private val bases = HashMap<ChainKey, HashMap<Pair<Int, String>, Float>>()
 
-    // (synchronized: a seek's warm-up runs its tracks on threads of their own – 7a – and their voices and chains open,
-    // read their levels and close on those threads; the changes themselves are applied between blocks, never then)
-
     /** The live level factor of clip [clipId] (1 when nothing is dragged). */
-    @Synchronized fun level(clipId: Long): Float = levels[clipId] ?: 1f
+    fun level(clipId: Long): Float = levels[clipId] ?: 1f
 
     /** A chain opened under [key]: it gets the overrides there are for it first (a failure leaves it unregistered). */
-    @Synchronized internal fun register(key: ChainKey, dsp: Dsp) {
+    internal fun register(key: ChainKey, dsp: Dsp) {
         try {
             bases[key]?.forEach { (t, v) -> dsp.setParam(t.first, t.second, v) }
             overrides[key]?.forEach { (t, v) -> set(dsp, t, v) }
@@ -127,7 +114,7 @@ internal class LiveState {
         chains.getOrPut(key) { ArrayList(1) } += dsp
     }
 
-    @Synchronized internal fun unregister(key: ChainKey, dsp: Dsp) {
+    internal fun unregister(key: ChainKey, dsp: Dsp) {
         chains[key]?.let { it.remove(dsp); if (it.isEmpty()) chains.remove(key) }
         originals.remove(dsp)
     }
@@ -137,7 +124,7 @@ internal class LiveState {
         originals.getOrPut(dsp) { HashMap() }.putIfAbsent(t, before)
     }
 
-    @Synchronized internal fun apply(change: LiveChange) {
+    internal fun apply(change: LiveChange) {
         when (change) {
             is LiveChange.Level -> if (change.factor == null) levels.remove(change.clipId) else levels[change.clipId] = change.factor
             is LiveChange.Param -> {
@@ -226,9 +213,6 @@ internal class LiveBus(val project: String) {
     private val queues = ArrayList<LiveQueue>()
     private var seq = 0L
     private var version = 0L
-
-    /** Some live control overrides the plan now (a drag, a write not seen yet): the mix cache isn't what is heard. */
-    val overriding: Boolean get() = synchronized(lock) { current.isNotEmpty() }
 
     /** Rises whenever the sessions playing get a change (a post, a commit's [commit] `toRunning`): what they rendered before may differ. */
     @Volatile var changes = 0L; private set
@@ -329,15 +313,14 @@ internal class LiveQueue internal constructor() {
 
 /**
  * One logical clip as planned: where it sounds on the timeline ([startFrame] until [endFrame], exclusive, its
- * transition handles included). [needsHistory]: its voice can't be started anywhere but at its start (a clip chain with
- * state, or a source that is read in order).
+ * transition handles included). [open] makes its voice from voice frame `from` on (0: its start; later: a session
+ * started at a seek inside the clip) – its source read from there, its chain new.
  */
 internal interface ClipVoiceFactory {
     val clipId: Long
     val startFrame: Long
     val endFrame: Long
-    val needsHistory: Boolean
-    fun open(format: TrackFormat, live: LiveState, maxBlockFrames: Int): ClipVoice
+    fun open(format: TrackFormat, live: LiveState, maxBlockFrames: Int, from: Long = 0): ClipVoice
 }
 
 /**
@@ -346,7 +329,8 @@ internal interface ClipVoiceFactory {
  * the same voice, never a chain of its own. Its effects' tails end with the voice, as before (and in the engine).
  *
  * The output of frame v is the chain's output once input v + latency went in: the first latency frames are fed at
- * the start and their output dropped.
+ * the start and their output dropped. Opened at voice frame [opened] (a session started inside the clip), its source's
+ * frame 0 is that frame and its chain starts there with no history – nothing before [opened] is fed to it.
  */
 internal class ClipVoice(
     val clipId: Long,
@@ -358,6 +342,8 @@ internal class ClipVoice(
     private val dsp: Dsp?,
     private val live: LiveState,
     maxBlockFrames: Int,
+    /** The voice frame it was opened at: its source's frame 0, its chain's first input. */
+    private val opened: Long = 0,
 ) : AutoCloseable {
     private val length = endFrame - startFrame
     private val latency = dsp?.latency ?: 0
@@ -368,6 +354,7 @@ internal class ClipVoice(
 
     init {
         require(length > 0) { "empty voice" }
+        require(opened in 0 until length) { "opened outside the voice" }
         require(latency >= 0)
         dsp?.let { live.register(ChainKey(false, clipId), it) }
     }
@@ -379,8 +366,8 @@ internal class ClipVoice(
         require(v >= 0 && v + frames <= length) { "outside the voice" }
         val expected = nextOut
         if (expected == null) {
-            // (the plan said this voice starts anywhere: checked against the source and the chain it really got)
-            if (v != 0L) check(startsAnywhere(source.randomAccess, dsp)) { "voice $clipId needs its history: planned as starting anywhere, but its source or chain can't" }
+            require(v == opened) { "a voice is first rendered where it was opened" }
+            // (the chain's look-ahead: input from [opened] on, its first output dropped – never input before it)
             if (latency > 0) feed(v, latency, null)
         } else require(v == expected) { "voices are rendered in order" }
         feed(v + latency, frames, dest)
@@ -395,7 +382,7 @@ internal class ClipVoice(
             val at = from + done
             val audible = (length - at).coerceIn(0L, n.toLong()).toInt()
             val ch = format.channels
-            if (audible > 0) source.read(at, audible, buf)
+            if (audible > 0) source.read(at - opened, audible, buf)
             java.util.Arrays.fill(buf, audible * ch, n * ch, 0f)
             val lv = live.level(clipId)
             for (f in 0 until audible) {
@@ -425,22 +412,18 @@ internal class TrackPlan(
     val dsp: (() -> Dsp)?,
     /** Track volume / automation × master at a timeline frame (applied after the track's effects). */
     val postGain: (Long) -> Float,
-    /** Whether the chain made by [dsp] holds state (false only for a chain known to be stateless, latency 0 – checked when opened). */
-    val dspStateful: Boolean = true,
 ) {
     init {
         require(voices.map { it.clipId }.distinct().size == voices.size) { "one voice per logical clip, not per piece" }
         require(voices.all { it.startFrame >= 0 && it.endFrame > it.startFrame }) { "voice range" }
     }
-
-    /** Whether the track must be processed from the timeline's start to be right at a later frame. */
-    val needsHistory: Boolean get() = (dsp != null && dspStateful) || voices.any { it.needsHistory }
 }
 
 /**
- * One track's audio, rendered in order: every frame goes through the SAME track chain – a gap is silence fed through
- * it, so an echo rings on through gaps and the clips after. Voices are opened when they start and closed when they
- * end (a long project never holds all its decoders). After a failure the session can't be used again.
+ * One track's audio, rendered in order from [start]: every frame goes through the SAME track chain – a gap is silence
+ * fed through it, so an echo rings on through gaps and the clips after. Voices are opened when they start (one already
+ * sounding at [start]: from there) and closed when they end (a long project never holds all its decoders). The chain is
+ * made at [start] with no history: nothing before [start] is fed to it. After a failure the session can't be used again.
  */
 internal class TrackSession(
     private val format: TrackFormat,
@@ -448,14 +431,13 @@ internal class TrackSession(
     private val live: LiveState,
     private val checkCancelled: () -> Unit,
     private val maxBlockFrames: Int,
-    /** The first frame rendered: 0, or later only for a track with no history ([TrackPlan.needsHistory] false). */
+    /** The first frame rendered: 0 (the export), or a seek's target. */
     internal val start: Long = 0,
 ) : AutoCloseable {
     init {
         // (everything that can be checked before the chain exists is: a failure after it is made must close it)
         require(maxBlockFrames > 0)
         require(start >= 0)
-        require(start == 0L || !plan.needsHistory) { "a track with history starts at the timeline's start" }
     }
 
     private val pending = plan.voices.sortedBy { it.startFrame }
@@ -482,8 +464,6 @@ internal class TrackSession(
         try {
             val l = d?.latency ?: 0
             require(l >= 0) { "latency" }
-            // (the plan said this track holds no state: checked against the chain it really got)
-            if (start > 0 && d != null) check(startsAnywhere(true, d)) { "track ${plan.key}'s chain holds state: planned as stateless" }
             d?.let { live.register(ChainKey(true, plan.key), it) }
             dsp = d
             latency = l
@@ -534,8 +514,9 @@ internal class TrackSession(
         java.util.Arrays.fill(mix, 0, frames * ch, 0f)
         while (nextFactory < pending.size && pending[nextFactory].startFrame < until) {
             val factory = pending[nextFactory++]
-            if (factory.endFrame <= from) continue // (wholly before a jumped-to start)
-            val voice = factory.open(format, live, maxBlockFrames)
+            if (factory.endFrame <= from) continue // (wholly before the session's start)
+            // (one sounding already at the session's start – the first input – is opened there)
+            val voice = factory.open(format, live, maxBlockFrames, maxOf(0L, from - factory.startFrame))
             try {
                 check(voice.clipId == factory.clipId && voice.startFrame == factory.startFrame && voice.endFrame == factory.endFrame) { "voice doesn't match its plan" }
             } catch (e: Throwable) {
@@ -590,73 +571,17 @@ internal class MixPlan(
 }
 
 /**
- * The whole mix of a [MixPlan], from frame [at] on, in order, exactly [MixPlan.totalFrames] frames in all. Opening at a
- * later frame processes each track with history from the start up to it without output; a track with no history jumps
- * there. [live]: the project's live controls (none for an export, which renders its frozen order) – the session takes
- * its changes from a queue of its own.
+ * The whole mix of a [MixPlan], from frame [at] on, in order, exactly [MixPlan.totalFrames] frames in all. [live]: the
+ * project's live controls (none for an export, which renders its frozen order) – the session takes its changes from a
+ * queue of its own.
  *
- * What a seek guarantees: for a frozen plan and a fixed set of parameters – the plan's values with the overrides in
- * force when the session opens, as if they had held from the timeline's start – the audio from [at] on is the same as
- * that part of a render from the start with those same parameters. It does NOT replay a history of interactive
- * changes: a drag that happened at some point of an earlier session is, in the new one, a value that held all along
- * (its earlier echoes, say, sound with the dragged value), so a seek during or after a drag may differ from what that
- * earlier session played. A committed edit is part of the plan and is replayed exactly.
+ * A session opened at a later frame – a seek, a start from the playhead – starts there with no history: every track's
+ * chain and every clip's chain is made there, the voices sounding at [at] read their sources from there, and nothing
+ * before [at] is computed. What the effects would have carried into [at] (an echo of what came before, a compressor's
+ * envelope) is not heard; what comes from [at] on is processed as ever – it echoes, and goes on through clip edges,
+ * dissolves and gaps. The chains' latencies are made up for as at the start (processed ahead, never fed input before
+ * [at]): the sound lies where the picture is. Opened at 0 it is the continuous render (the export).
  */
-/**
- * Brings [tracks] from their start to [at], what they render thrown away (a seek's warm-up). On up to [threads] threads
- * (7a): each track on one, its own buffer – they share nothing but the session's live state, which is synchronized, and
- * take no live change meanwhile. The first failure (or cancellation) stops the others at their next block and is thrown
- * once they have stopped; the caller closes the tracks.
- */
-private fun warmUp(
-    tracks: List<TrackSession>, at: Long, block: Int, channels: Int, threads: Int,
-    checkCancelled: () -> Unit, warmed: (Long) -> Unit,
-) {
-    if (tracks.isEmpty()) return
-    val total = tracks.sumOf { at - it.start }.coerceAtLeast(1)
-    val done = java.util.concurrent.atomic.AtomicLong()
-    fun report(n: Int) { warmed(at * done.addAndGet(n.toLong()) / total) }
-    fun run(t: TrackSession, stop: () -> Unit) {
-        val discard = MixBuffers.of(block, channels)
-        var f = t.start
-        while (f < at) {
-            stop()
-            val n = minOf(block.toLong(), at - f).toInt()
-            t.render(f, n, discard)
-            f += n
-            report(n)
-        }
-    }
-    if (threads <= 1 || tracks.size == 1) { for (t in tracks) run(t) {}; return }
-    val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
-    val stop = { if (failure.get() != null) throw java.util.concurrent.CancellationException("another track failed") }
-    // (the caller's thread takes the first track; the pool the others, as many at once as there are threads)
-    val pool = MixWarm.pool(threads)
-    val futures = tracks.drop(1).map { t -> pool.submit { try { run(t, stop) } catch (e: Throwable) { failure.compareAndSet(null, e) } } }
-    try { run(tracks[0], stop) } catch (e: Throwable) { failure.compareAndSet(null, e) }
-    for (fu in futures) {
-        while (true) {
-            try { fu.get(); break } catch (e: InterruptedException) { failure.compareAndSet(null, e) } catch (e: java.util.concurrent.ExecutionException) { failure.compareAndSet(null, e.cause ?: e); break }
-        }
-    }
-    // (checked once more: a cancellation while the others finished)
-    failure.get()?.let { throw it }
-    checkCancelled()
-}
-
-/** The warm-up's threads (7a): daemons, shared by every session, as many as the most a warm-up asked for. */
-internal object MixWarm {
-    private var executor: java.util.concurrent.ThreadPoolExecutor? = null
-    @Synchronized fun pool(threads: Int): java.util.concurrent.ExecutorService {
-        val e = executor
-        if (e != null && e.maximumPoolSize >= threads - 1) return e
-        val n = maxOf(1, threads - 1)
-        return java.util.concurrent.ThreadPoolExecutor(n, n, 30, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue()) { r ->
-            Thread(r, "klipp-mix-warm").apply { isDaemon = true }
-        }.also { it.allowCoreThreadTimeOut(true); executor = it }   // (the smaller one isn't shut: a warm-up may be handing it work; its threads end idle)
-    }
-}
-
 internal class MixSession private constructor(
     private val plan: MixPlan,
     private val bus: LiveBus?,
@@ -681,30 +606,18 @@ internal class MixSession private constructor(
         fun open(
             plan: MixPlan, at: Long = 0, live: LiveBus? = null,
             checkCancelled: () -> Unit = {}, maxBlockFrames: Int = 1024,
-            /** The warm-up's progress: the frame it has reached (towards [at]; with several tracks, their share done). */
-            warmed: (Long) -> Unit = {},
-            /**
-             * Threads the warm-up may run its tracks on (7a). The tracks are independent until they are summed, and the
-             * live changes are taken once before it (none during it): each track's state at [at] – and so everything
-             * rendered after – is the same as warmed one after another.
-             */
-            threads: Int = 1,
         ): MixSession {
             require(at in 0..plan.totalFrames) { "outside the timeline" }
             require(maxBlockFrames > 0)
             val state = LiveState()
             val queue = live?.subscribe(plan.version)
             val opened = ArrayList<TrackSession>()
-            // Everything from the subscription on – the tracks, their warm-up, the session itself – is undone if any of
-            // it fails: the caller gets a session to close, or nothing left open.
+            // Everything from the subscription on – the tracks, the session itself – is undone if any of it fails: the
+            // caller gets a session to close, or nothing left open.
             try {
                 // (taken before the chains exist: the overrides are kept and given to each chain as it opens)
                 queue?.drain(state)
-                for (t in plan.tracks) {
-                    val start = if (t.needsHistory) 0L else at
-                    opened += TrackSession(plan.format, t, state, checkCancelled, maxBlockFrames, start)
-                }
-                warmUp(opened.filter { it.start < at }, at, maxBlockFrames, plan.format.channels, threads, checkCancelled, warmed)
+                for (t in plan.tracks) opened += TrackSession(plan.format, t, state, checkCancelled, maxBlockFrames, at)
                 val tmp = MixBuffers.of(maxBlockFrames, plan.format.channels)
                 return MixSession(plan, live, queue, checkCancelled, maxBlockFrames, state, opened, at, tmp)
             } catch (e: Throwable) {
@@ -769,22 +682,17 @@ internal class PlannedVoice(
     override val clipId: Long,
     override val startFrame: Long,
     override val endFrame: Long,
-    private val source: () -> PcmSource,
+    /** The voice's source from voice frame `from` on (its frame 0 is that frame). */
+    private val source: (Long) -> PcmSource,
     private val gain: (Long) -> Float = { 1f },
     private val dsp: (() -> Dsp)? = null,
-    /** The source can be read from anywhere (decoded already, or seekable to the sample). */
-    private val sourceRandomAccess: Boolean = false,
-    /** Whether the chain made by [dsp] holds state (false: stateless, latency 0 – checked when the voice starts midway). */
-    private val dspStateful: Boolean = true,
 ) : ClipVoiceFactory {
-    // ([startsAnywhere] on what the plan says; the voice checks it on what it gets)
-    override val needsHistory: Boolean get() = !(sourceRandomAccess && (dsp == null || !dspStateful))
-
-    override fun open(format: TrackFormat, live: LiveState, maxBlockFrames: Int): ClipVoice {
-        val s = source()
+    override fun open(format: TrackFormat, live: LiveState, maxBlockFrames: Int, from: Long): ClipVoice {
+        require(from in 0 until endFrame - startFrame) { "opened outside the voice" }
+        val s = source(from)
         val d = try { dsp?.invoke() } catch (e: Throwable) { runCatching { s.close() }.onFailure { e.addSuppressed(it) }; throw e }
         return try {
-            ClipVoice(clipId, startFrame, endFrame, format, s, gain, d, live, maxBlockFrames)
+            ClipVoice(clipId, startFrame, endFrame, format, s, gain, d, live, maxBlockFrames, from)
         } catch (e: Throwable) {
             runCatching { d?.close() }.onFailure { e.addSuppressed(it) }
             runCatching { s.close() }.onFailure { e.addSuppressed(it) }

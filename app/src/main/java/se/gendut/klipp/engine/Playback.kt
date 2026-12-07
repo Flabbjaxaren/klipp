@@ -1084,6 +1084,8 @@ class ProgramPlayback(private val context: Context) {
 
     /** Pause, a pending start included. */
     fun pause() {
+        // (F68: a sound changed from here on makes the next start a new one – see [start])
+        mixStarts.paused(mixPreview.liveChanges)
         startPending = false
         main.removeCallbacks(deferredPlay)
         player.pause()
@@ -1504,6 +1506,9 @@ class ProgramPlayback(private val context: Context) {
         }
         if (!hasContent) return buildProblem?.let { Str.t(R.string.playback_could_not_start, it) } ?: Str.t(R.string.playback_nothing_to_play)
         val ended = player.playbackState == androidx.media3.common.Player.STATE_ENDED
+        // (F68: the user's start is a new one for the continuous mix – a session at the playhead with no history; a pause
+        // and play on, or the picture's own seeks, go on with the session that played. See MixStarts)
+        val fresh = mixStarts.starting(mixPreview.active, ended, mixPreview.liveChanges)
         // not a few frames before the end of a piece: there the composition player never starts (see CutSeek.startSec)
         val from = CutSeek.startSec(positionSec, edges)
         if (from != positionSec) se.gendut.klipp.CrashReport.note("start: %.3f s is just before an edge – from %.3f s".format(java.util.Locale.ROOT, positionSec, from))
@@ -1512,8 +1517,9 @@ class ProgramPlayback(private val context: Context) {
         cancelHandoff()
         // (a paused pick left the player before the playhead: playback starts at the playhead)
         seekTrace("start at $positionSec s: from $from, pausedSec $pausedSec, pos ${positionSec()}")
-        // (F68: started before the playhead – the continuous mix stays silent until it, see ContinuousPreview.startBefore)
-        if (ended || from != positionSec || pausedSec != null || kotlin.math.abs(from - positionSec()) > 0.05) plainSeek(from, positionSec.takeIf { from < it })
+        // (F68: started before the playhead – the continuous mix is silent until it and starts there; a new start is always
+        // sought, see ContinuousPreview.start)
+        if (fresh || ended || from != positionSec || pausedSec != null || kotlin.math.abs(from - positionSec()) > 0.05) plainSeek(from, positionSec.takeIf { from < it }, fresh)
         if (renderedFirstFrame) player.play()
         else {
             se.gendut.klipp.CrashReport.note("start: waits for the first frame after the build")
@@ -1543,16 +1549,29 @@ class ProgramPlayback(private val context: Context) {
      */
     private fun inside(sec: Double): Double = if (endSec <= 0.0) sec else minOf(sec, endSec - 1.0 / cutFps.coerceAtLeast(1.0)).coerceAtLeast(0.0)
 
-    fun seek(sec: Double) {
+    /**
+     * The playhead to [sec]. [moves]: the user's – a new place (the next start from it is a new one for the continuous
+     * mix; playing, this seek is); false: the playhead set where playback paused, no new place.
+     */
+    fun seek(sec: Double, moves: Boolean = true) {
         if (!hasContent) return
         // (a frame "assumed shown" for an earlier seek's READY must not count as this seek's – the scrub's still waits for it)
         main.removeCallbacks(assumeShown)
         hint(sec)
-        if (!player.playWhenReady && cutFps > 0.0) pausedSeek(sec) else plainSeek(sec)
+        when {
+            player.playWhenReady -> plainSeek(sec, fresh = moves && mixPreview.active)
+            else -> { if (moves) mixStarts.moved(); if (cutFps > 0.0) pausedSeek(sec) else plainSeek(sec) }
+        }
     }
 
-    /** [silentUntil] (F68): a start moved back before the playhead – the continuous mix is silent until this time. */
-    private fun plainSeek(sec: Double, silentUntil: Double? = null) {
+    /** F68: which of playback's starts are new ones for the continuous mix. */
+    private val mixStarts = se.gendut.klipp.engine.mix.MixStarts()
+
+    /**
+     * [silentUntil] (F68): a start moved back before the playhead – the continuous mix is silent until this time.
+     * [fresh] (F68): the user's start – the continuous mix starts a new session at the playhead, with no history.
+     */
+    private fun plainSeek(sec: Double, silentUntil: Double? = null, fresh: Boolean = false) {
         // (a seek that isn't the scrub's – playing – calls its wait off)
         if (!scrubSeeking) cancelHandoff()
         // a paused pick leaves the frame rate effect holding its input until the next seek's flush (see PausedPick)
@@ -1564,10 +1583,11 @@ class ProgramPlayback(private val context: Context) {
         // standing, and at the next item the player crept along. Sought a millisecond away first, the flush comes
         // (also a start before the playhead: a seek the player drops would leave what it read ahead while paused – the
         // part before the playhead – to be played without the continuous mix's silence)
-        val nudge = (held || silentUntil != null) && ms == player.currentPosition
-        // (F68: these very seeks – the millisecond on, if any, and the target – are the start's: the continuous mix takes
-        // its silence on them, and on no other)
-        silentUntil?.let { mixPreview.startBefore(listOfNotNull(if (nudge) ms + 1 else null, ms), it) }
+        // (F68: a new start of the continuous mix too: its seek must reach the mix)
+        val nudge = (held || silentUntil != null || fresh) && ms == player.currentPosition
+        // (F68: these very seeks – the millisecond on, if any, and the target – are the start's: the continuous mix starts
+        // anew on them if fresh, and is silent until the playhead if moved back before it – on no other)
+        if (fresh || silentUntil != null) mixPreview.start(listOfNotNull(if (nudge) ms + 1 else null, ms), fresh, silentUntil)
         if (nudge) player.seekTo(ms + 1)
         seekTrace("plainSeek $sec s → $ms ms (pos ${player.currentPosition})")
         player.seekTo(ms)

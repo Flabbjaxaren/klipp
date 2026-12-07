@@ -36,7 +36,7 @@ import java.nio.ByteOrder
  * `klippmix://<token>/<version>`; the player's MediaSource factory ([MixSourceFactory]) makes this source for it and
  * the default one for everything else. The source reads the [MixFeeder] of that order ([MixPreview]): float stereo PCM
  * at the project's rate (quantised to 16 bits by the player at the same point as the export), timestamps from its
- * frames, never waiting – while the feeder warms up a read gives nothing and the player buffers.
+ * frames, never waiting – while the feeder's session opens a read gives nothing and the player buffers.
  *
  * Media3 merges each audio item with a silence of the item's length (the composition player); every position the
  * period takes and gives is clamped exactly as that silence clamps it, and its length is the item's, or the merge fails.
@@ -102,12 +102,13 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
         override fun getBufferedPositionUs(): Long {
             val s = streams.firstOrNull() ?: return C.TIME_END_OF_SOURCE
             val f = entry.ownedBy(this)?.second ?: return usOf(s.frame)
-            val end = s.frame + f.buffered
+            // (a start's silence before the playhead is there already: the mix follows from the playhead)
+            val end = maxOf(s.frame, s.silentUntil) + f.buffered
             return if (end >= entry.plan.totalFrames) C.TIME_END_OF_SOURCE else usOf(end)
         }
         override fun getNextLoadPositionUs(): Long = bufferedPositionUs
         override fun continueLoading(loadingInfo: LoadingInfo) = false
-        /** Honestly loading while the feeder warms up or fills its ring (Media3's stuck-buffering check reads this). */
+        /** Honestly loading while the feeder's session opens or fills its ring (Media3's stuck-buffering check reads this). */
         override fun isLoading(): Boolean = bufferedPositionUs != C.TIME_END_OF_SOURCE
         override fun reevaluateBuffer(positionUs: Long) {}
 
@@ -120,32 +121,43 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
             /** Frames read from the feeder and not yet given (a peek keeps them). */
             private var held = 0
             private var readSince = false
-            /** Frames before this are rendered (the effects' history) but given as silence: a start before the playhead. */
-            private var holdUntil = -1L
+            /**
+             * Frames before this are given as silence, never read from the feeder (which starts at it): a start moved
+             * back before the playhead – nothing before the playhead is heard, and nothing before it is rendered.
+             */
+            var silentUntil = -1L
+                private set
             /** The ownership this stream last sought the feeder under (a period owning it again seeks it to its own frame). */
             private var synced = -1L
 
             fun seekTo(us: Long) {
                 frame = frameOf(us); held = 0; readSince = false
                 val own = entry.ownedBy(this@Period)
-                if (own == null) { holdUntil = -1; trace("seek $us µs → frame $frame (not owning the feeder)"); return }
+                if (own == null) { silentUntil = -1; trace("seek $us µs → frame $frame (not owning the feeder)"); return }
                 synced = own.first
-                // (the seek of a start before the playhead takes its hold; any other seek has none)
-                holdUntil = entry.takeHold(us, frame)
-                own.second.seek(frame)
-                trace("seek $us µs → frame $frame" + if (holdUntil >= 0) ", silent until frame $holdUntil" else "")
+                // (a start's seek: a new session – at the playhead, silent until it if the start was moved back before it;
+                // any other seek is the picture's: the session goes on where it holds the frame)
+                val start = entry.takeStart(us, frame)
+                begin(own.second, start)
+                trace("seek $us µs → frame $frame" + (if (start?.fresh == true) ", a start" else "") + if (silentUntil > frame) ", silent until frame $silentUntil" else "")
+            }
+
+            /** The feeder sought for this stream's frame: as start [start] says (null: the picture's seek). */
+            private fun begin(f: MixFeeder, start: MixPreview.Start?) {
+                silentUntil = start?.silentUntil ?: -1
+                f.seek(maxOf(frame, silentUntil), fresh = start?.fresh == true)
             }
 
             /** The order's feeder if this period owns it (synced: sought to this stream's frame when it came back); null: not. */
             private fun owned(): MixFeeder? {
                 val (own, f) = entry.ownedBy(this@Period) ?: return null
-                if (own != synced) { synced = own; held = 0; f.seek(frame) }
+                if (own != synced) { synced = own; held = 0; f.seek(maxOf(frame, silentUntil)) }
                 return f
             }
 
             override fun isReady(): Boolean {
                 val f = owned() ?: return false
-                return !f.isClosed && (held > 0 || f.buffered > 0 || frame >= entry.plan.totalFrames || f.failed != null)
+                return !f.isClosed && (frame < silentUntil || held > 0 || f.buffered > 0 || frame >= entry.plan.totalFrames || f.failed != null)
             }
             override fun maybeThrowError() { entry.ownedBy(this@Period)?.second?.failed?.let { throw java.io.IOException("the continuous mix failed", it) } }
 
@@ -159,8 +171,21 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
                 // order replaced, nothing of it is heard)
                 val feeder = owned()
                 if (feeder == null || feeder.isClosed) { held = 0; return C.RESULT_NOTHING_READ }
-                // (the start's seek wasn't made – the player stood there already: its silence holds from here all the same)
-                entry.holdHere(frame)?.let { holdUntil = it }
+                // (the start's seek wasn't made – the player stood there already: it starts here all the same)
+                entry.startHere(frame)?.let { held = 0; begin(feeder, it) }
+                if (frame < silentUntil) {
+                    // (before the playhead the start was moved back to: silence, made here – the feeder starts at the playhead)
+                    val n = minOf(1024L, silentUntil - frame).toInt()
+                    buffer.timeUs = usOf(frame)
+                    buffer.addFlag(C.BUFFER_FLAG_KEY_FRAME)
+                    if (readFlags and SampleStream.FLAG_OMIT_SAMPLE_DATA == 0) {
+                        buffer.ensureSpaceForWrite(n * ch * 4)
+                        val b = buffer.data!!.order(ByteOrder.nativeOrder())
+                        for (i in 0 until n * ch) b.putFloat(0f)
+                    }
+                    if (readFlags and SampleStream.FLAG_PEEK == 0) frame += n
+                    return C.RESULT_BUFFER_READ
+                }
                 if (held == 0) {
                     val n = feeder.read(frame, 1024, buf)
                     if (n <= 0) return C.RESULT_NOTHING_READ
@@ -172,9 +197,7 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
                 if (readFlags and SampleStream.FLAG_OMIT_SAMPLE_DATA == 0) {
                     buffer.ensureSpaceForWrite(held * ch * 4)
                     val b = buffer.data!!.order(ByteOrder.nativeOrder())
-                    // (before the playhead the start was moved back to: silence – the effects ran, nothing is played out)
-                    val quiet = if (holdUntil > frame) minOf(held.toLong(), holdUntil - frame).toInt() else 0
-                    for (i in 0 until held * ch) b.putFloat(if (i < quiet * ch) 0f else buf[i])
+                    for (i in 0 until held * ch) b.putFloat(buf[i])
                 }
                 if (readFlags and SampleStream.FLAG_PEEK == 0) { frame += held; held = 0 }
                 return C.RESULT_BUFFER_READ
@@ -237,9 +260,6 @@ internal object MixPreview {
     /** How a feeder's state is told to its listener ([Entry.onFailure]): at once; a test holds events back to order them. */
     @Volatile internal var deliver: (() -> Unit) -> Unit = { it() }
 
-    /** Threads a seek's warm-up runs its tracks on (7a: tracks are independent until they are summed). */
-    @Volatile internal var warmThreads = maxOf(1, Runtime.getRuntime().availableProcessors() - 2)
-
     /** (tests) the core's block for the feeders made from now on (a test at 1 kHz takes small blocks to hear changes soon). */
     @Volatile internal var blockFrames = 1024
 
@@ -248,10 +268,7 @@ internal object MixPreview {
      * value that changes no structure ([swap]) moves the order to a new plan in place – no new address, no rebuild of the
      * player: the playing session keeps the value it has (the live controls'), sessions opened after it the new plan's.
      */
-    class Entry(val token: String, val gen: Long, plan: MixPlan, val bus: LiveBus?, cache: MixCache.Handle? = null) {
-        /** The plan's mix cache (7b), or null – changed with the plan, in the same step. */
-        private var cacheNow: MixCache.Handle? = cache
-        @Synchronized fun currentCache(): MixCache.Handle? = cacheNow
+    class Entry(val token: String, val gen: Long, plan: MixPlan, val bus: LiveBus?) {
         private var feeder: MixFeeder? = null
         /** The periods attached, in order: the last one owns the feeder. */
         private val holders = ArrayList<Any>()
@@ -278,7 +295,7 @@ internal object MixPreview {
                 holders.remove(by); holders += by; ownership++
                 feeder ?: MixFeeder(
                     plan, bus, aheadFrames = plan.format.sampleRate / AHEAD_PER_SECOND, block = blockFrames, current = ::currentPlan,
-                    trailFrames = plan.format.sampleRate * TRAIL_SECONDS, onFailed = ::failedFeeder, warmThreads = warmThreads, cache = ::currentCache,
+                    trailFrames = plan.format.sampleRate * TRAIL_SECONDS, onFailed = ::failedFeeder,
                 ).also { feeder = it; feederGen++; renewed = feederGen }
             }
             // (said outside this order's lock: the listener takes the preview's, which publishes plans holding its own
@@ -336,72 +353,63 @@ internal object MixPreview {
          * A new plan of the same structure (a saved value): [commit] moves the live controls to it in the same step, so a
          * session is never opened from one plan with the other's overrides.
          */
-        @Synchronized fun swap(next: MixPlan, cache: MixCache.Handle? = null, commit: () -> Unit) {
+        @Synchronized fun swap(next: MixPlan, commit: () -> Unit) {
             require(next.totalFrames == plan.totalFrames && next.format == plan.format) { "a swap keeps the structure" }
             commit()
             plan = next
-            // (the order's use of its cache: the new one taken over, the old one let go – the last use closes its file)
-            val old = cacheNow
-            cacheNow = cache
-            old?.release()
             if (se.gendut.klipp.BuildConfig.TEST_HOOKS) android.util.Log.i("KlippMix", "$token/$gen swaps to plan ${next.version} in place")
         }
 
         val isClosed: Boolean @Synchronized get() = closed
 
-        /** Warming up now (the stall watch waits for it instead of seeking on). */
-        val warming: Boolean @Synchronized get() = feeder?.warming == true
-        /** How far a warm-up going on has come (0–1), or null. */
-        val warmProgress: Float? @Synchronized get() = feeder?.takeIf { it.warming }?.progress
-
         @Synchronized fun close() {
             closed = true; parked?.cancel(false); parked = null; feeder?.close(); feeder = null; holders.clear()
-            cacheNow?.release(); cacheNow = null
         }
 
-        /** A start's silence: its seeks (µs, in order) not yet taken, and the frame it lasts until. */
-        private var holdSeeks = ArrayDeque<Long>()
-        private var hold = -1L
+        /** The start registered ([start]): its seeks (µs, in order) not yet taken, and what it is. */
+        private var startSeeks = ArrayDeque<Long>()
+        private var pending: Start? = null
 
         /**
-         * A start moved back before the playhead ([CutSeek.startSec], the picture's or a rendered piece's edge), made with
-         * the player's seeks to [seeksUs] (in order – the millisecond on, if any, and the target): from it up to timeline
-         * frame [untilFrame] the mix is rendered – its effects' history – but played out as silence. Those very seeks take
-         * it, however late they come – also when only a later one of them arrives (the audio sequence's own player
-         * drops a seek to the millisecond it already stands at, and its position is its own: the millisecond on can be
-         * dropped and the target come alone);
-         * the first seek that isn't one of them ends it (a new operation – a user's seek – never inherits it), and so does
-         * the last of them taken.
+         * A start of playback made with the player's seeks to [seeksUs] (in order – the millisecond on, if any, and the
+         * target), as [start] says: [Start.fresh] – the user's start, a new session at the playhead with no history (a
+         * new place, or a change made since it played); otherwise the picture's own seek and the session goes on where
+         * it holds the frame. [Start.silentUntil] (≥ 0): the start was moved back before the playhead ([CutSeek.startSec],
+         * the picture's or a rendered piece's edge) – silence up to that frame, the mix from it. Those very seeks take it,
+         * however late they come – also when only a later one of them arrives (the audio sequence's own player drops a
+         * seek to the millisecond it already stands at, and its position is its own: the millisecond on can be dropped
+         * and the target come alone); the first seek that isn't one of them ends it (another operation never inherits
+         * it), and so does the last of them taken.
          */
-        @Synchronized fun holdUntil(seeksUs: List<Long>, untilFrame: Long) {
-            holdSeeks = ArrayDeque(seeksUs.map { clampUs(it) })
-            hold = if (holdSeeks.isEmpty()) -1 else untilFrame
+        @Synchronized fun start(seeksUs: List<Long>, start: Start) {
+            startSeeks = ArrayDeque(seeksUs.map { clampUs(it) })
+            pending = if (startSeeks.isEmpty()) null else start
         }
 
-        /** The silence for a seek to [us] (frame [frame]): the start's, if it is the start's next seek; else none, and the start's ends. */
-        @Synchronized internal fun takeHold(us: Long, frame: Long): Long {
-            if (hold < 0) return -1
-            val at = holdSeeks.indexOf(us)
-            if (at < 0 || frame >= hold) { hold = -1; holdSeeks.clear(); return -1 }
+        /** The start for a seek to [us] (frame [frame]): the registered one if it is its next seek; else none, and it ends. */
+        @Synchronized internal fun takeStart(us: Long, frame: Long): Start? {
+            val s = pending ?: return null
+            val at = startSeeks.indexOf(us)
+            if (at < 0) { pending = null; startSeeks.clear(); return null }
             // (earlier ones of them that never came – dropped by the player – are passed over)
-            repeat(at + 1) { holdSeeks.removeFirst() }
-            val h = hold
-            if (holdSeeks.isEmpty()) hold = -1
-            return h
+            repeat(at + 1) { startSeeks.removeFirst() }
+            if (startSeeks.isEmpty()) pending = null
+            // (a silence that ends where it starts is none)
+            return if (s.silentUntil >= 0 && frame >= s.silentUntil) s.copy(silentUntil = -1) else s
         }
 
         /**
          * The start's target seek wasn't made because the player stood at it already (the player drops a seek to where it
-         * stands): a stream exactly at that target takes the start's silence when it reads.
+         * stands): a stream exactly at that target takes the start when it reads.
          */
-        @Synchronized internal fun holdHere(frame: Long): Long? {
-            if (hold < 0 || holdSeeks.isEmpty()) return null
+        @Synchronized internal fun startHere(frame: Long): Start? {
+            val s = pending ?: return null
+            if (startSeeks.isEmpty()) return null
             // (the start's target: the last of its seeks – none of them came)
-            val target = SampleClock.frameAt(holdSeeks.last() * (se.gendut.klipp.engine.TICKS_PER_SECOND / 1_000_000), plan.format.sampleRate)
+            val target = SampleClock.frameAt(startSeeks.last() * (se.gendut.klipp.engine.TICKS_PER_SECOND / 1_000_000), plan.format.sampleRate)
             if (frame != target) return null
-            val h = hold
-            hold = -1; holdSeeks.clear()
-            return h
+            pending = null; startSeeks.clear()
+            return if (s.silentUntil >= 0 && frame >= s.silentUntil) s.copy(silentUntil = -1) else s
         }
 
         private fun clampUs(us: Long) = us.coerceIn(0, durationUs)
@@ -409,9 +417,15 @@ internal object MixPreview {
 
     private val entries = java.util.concurrent.ConcurrentHashMap<String, Entry>()
 
+    /**
+     * A start of playback ([Entry.start]): [fresh] – a new session at the playhead, with no history; [silentUntil] (≥ 0) –
+     * silence up to that timeline frame, the playhead, from a start moved back before it.
+     */
+    data class Start(val fresh: Boolean, val silentUntil: Long = -1)
+
     /** A ready order for [token]: replaces the older one of that token (its feeder closed). */
-    fun prepared(token: String, gen: Long, plan: MixPlan, bus: LiveBus?, cache: MixCache.Handle? = null): Entry {
-        val e = Entry(token, gen, plan, bus, cache)
+    fun prepared(token: String, gen: Long, plan: MixPlan, bus: LiveBus?): Entry {
+        val e = Entry(token, gen, plan, bus)
         entries.put(token, e)?.close()
         return e
     }
@@ -428,9 +442,4 @@ internal object MixPreview {
     /** Every mix stops (the player released). */
     fun leaveAll() { entries.keys.toList().forEach(::leave) }
 
-    /** How far the warm-up going on has come (0–1; the least of them), or null when none is. */
-    val warmProgress: Float? get() = entries.values.mapNotNull { it.warmProgress }.minOrNull()
-
-    /** Any mix warming up now. */
-    val anyWarming: Boolean get() = entries.values.any { it.warming }
 }

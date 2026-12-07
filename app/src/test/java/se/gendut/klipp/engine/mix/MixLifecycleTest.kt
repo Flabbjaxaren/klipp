@@ -25,24 +25,26 @@ import java.nio.ByteOrder
 /**
  * F68 step 6 B: the preview mix's lifecycle across the player's periods. The period attached last owns the order's
  * feeder: a composition rebuilt for its picture takes it over – its session and what it rendered, kept a while behind
- * the read point – with no new warm-up; an older period then neither reads nor seeks it, and its release doesn't close
+ * the read point – with no new session; an older period then neither reads nor seeks it, and its release doesn't close
  * it; released, the owner gives it back to the period before it. A new structure is a new order with a fresh feeder;
- * a project left (even warming up) or the player released stops it; a feeder no period holds is closed after a while.
+ * a project left (even while its session renders) or the player released stops it; a feeder no period holds is closed
+ * after a while.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class MixLifecycleTest {
     private val fmt = TrackFormat(1000, 2)
 
-    private class Ramp(val slowMs: Long = 0) : PcmSource {
+    /** A ramp over each second of voice frames, opened at voice frame [from]. */
+    private class Ramp(val slowMs: Long = 0, val from: Long = 0) : PcmSource {
         override fun read(at: Long, frames: Int, dest: FloatArray) {
             if (slowMs > 0) Thread.sleep(slowMs)
-            for (k in 0 until frames) { val v = ((at + k) % 1000) / 1000f; dest[k * 2] = v; dest[k * 2 + 1] = -v }
+            for (k in 0 until frames) { val v = ((from + at + k) % 1000) / 1000f; dest[k * 2] = v; dest[k * 2 + 1] = -v }
         }
     }
 
     private fun plan(frames: Long = 6000, slowMs: Long = 0, gain: Float = 1f) =
-        MixPlan(fmt, frames, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, frames, { Ramp(slowMs) }, { gain })), null, { 1f })))
+        MixPlan(fmt, frames, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, frames, { from -> Ramp(slowMs, from) }, { gain })), null, { 1f })))
 
     private fun reference(p: MixPlan): FloatArray {
         val out = FloatArray(p.totalFrames.toInt() * 2)
@@ -102,8 +104,8 @@ class MixLifecycleTest {
 
     @After fun clean() { MixPreview.leaveAll(); MixPreview.parkMs = 5000 }
 
-    /** A composition rebuilt for its picture (the new period attached, then the old released): no new warm-up. */
-    @Test fun aPictureRebuildTakesTheFeederOverWithNoWarmUp() {
+    /** A composition rebuilt for its picture (the new period attached, then the old released): the same session goes on. */
+    @Test fun aPictureRebuildTakesTheFeederOverWithItsSession() {
         val pl = plan(); val ref = reference(pl)
         val e = MixPreview.prepared("lc#1", 1, pl, null)
         val p1 = period(e)
@@ -188,14 +190,14 @@ class MixLifecycleTest {
         p1.release(); p2.release()
     }
 
-    /** The project left while its feeder warms up (a seek far into a slow mix): it stops at once. */
-    @Test fun aProjectLeftWhileWarmingUpStopsIt() {
-        val e = MixPreview.prepared("lc#6", 1, plan(frames = 60_000, slowMs = 5), null)
+    /** The project left while its feeder's session renders (a slow mix): it stops at once. */
+    @Test fun aProjectLeftWhileItsSessionRendersStopsIt() {
+        val e = MixPreview.prepared("lc#6", 1, plan(frames = 60_000, slowMs = 50), null)
         val p1 = period(e, at = 55_000)
         val f = e.feederNow!!
         val end = System.currentTimeMillis() + 2000
-        while (!f.warming && System.currentTimeMillis() < end) Thread.sleep(2)
-        assertTrue("warming up", f.warming)
+        while (f.sessionsOpened == 0 && System.currentTimeMillis() < end) Thread.sleep(2)
+        assertTrue("a session renders", f.sessionsOpened == 1)
         MixPreview.leave("lc#6")
         assertTrue("stopped", f.awaitEnded(2000))
         assertTrue(nothing(p1.stream))
@@ -237,14 +239,15 @@ class MixLifecycleTest {
 
     /**
      * A live change taken by the session is heard only after its chains' latency: the blocks rendered just after it still
-     * carry the old value. Once a session took a change, nothing it rendered is a seek's target – the seek opens a session.
+     * carry the old value. The picture's seek back into what was rendered goes on with the session all the same (the
+     * change is heard as it is while playing); the user's start there is a new session, the change in it from the start.
      */
-    @Test fun aLiveChangeBehindAChainsLatencyIsntReplayedByASeek() {
+    @Test fun aLiveChangeBehindAChainsLatencyGoesOnUnlessANewStart() {
         val bus = LiveBus("lc#10")
-        val pl = MixPlan(fmt, 8000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, 8000, { Ramp() }, { 1f })), { Delay(500) }, { 1f })))
+        val pl = MixPlan(fmt, 8000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, 8000, { from -> Ramp(from = from) }, { 1f })), { Delay(500) }, { 1f })))
         val f = MixFeeder(pl, bus, aheadFrames = 300, block = 100, trailFrames = 3000, settleMs = 0)
         try {
-            f.seek(2000)
+            f.seek(2000, fresh = true)
             val buf = FloatArray(200)
             fun readAt(from: Long, n: Int): FloatArray {
                 val out = FloatArray(n * 2); var got = 0; val end = System.currentTimeMillis() + 5000
@@ -259,10 +262,12 @@ class MixLifecycleTest {
             assertTrue("heard later than the change was taken", firstHalf > 0)
             val opened = f.sessionsOpened
             val target = 3000L + firstHalf - 1          // just before the change is heard: rendered after it was taken
-            f.seek(target)
-            val got = readAt(target, 1)[0]
             val r = (target % 1000) / 1000f
-            assertEquals("a new session plays the change from the target", r * 0.5f, got, 1e-6f)
+            f.seek(target)
+            assertEquals("the picture's seek: what was rendered", r, readAt(target, 1)[0], 1e-6f)
+            assertEquals(opened, f.sessionsOpened)
+            f.seek(target, fresh = true)
+            assertEquals("a start: a new session plays the change from the target", r * 0.5f, readAt(target, 1)[0], 1e-6f)
             assertEquals(opened + 1, f.sessionsOpened)
         } finally { f.close() }
     }
@@ -293,14 +298,14 @@ class MixLifecycleTest {
      */
     @Test fun aPeriodOwningAgainAfterAFailedFeederWasReplacedPlaysTheNewOne() {
         val fails = java.util.concurrent.atomic.AtomicInteger(1)
-        class FailsOnce : PcmSource {
+        class FailsOnce(val from: Long) : PcmSource {
             override fun read(at: Long, frames: Int, dest: FloatArray) {
-                if (at >= 300 && fails.getAndDecrement() > 0) error("decoder died")
-                for (k in 0 until frames) { val v = ((at + k) % 1000) / 1000f; dest[k * 2] = v; dest[k * 2 + 1] = -v }
+                if (from + at >= 300 && fails.getAndDecrement() > 0) error("decoder died")
+                for (k in 0 until frames) { val v = ((from + at + k) % 1000) / 1000f; dest[k * 2] = v; dest[k * 2 + 1] = -v }
             }
         }
-        val pl = MixPlan(fmt, 6000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, 6000, { FailsOnce() })), null, { 1f })))
-        val ref = reference(MixPlan(fmt, 6000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, 6000, { Ramp() })), null, { 1f }))))
+        val pl = MixPlan(fmt, 6000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, 6000, { from -> FailsOnce(from) })), null, { 1f })))
+        val ref = reference(MixPlan(fmt, 6000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, 6000, { from -> Ramp(from = from) })), null, { 1f }))))
         val e = MixPreview.prepared("lc#12", 1, pl, null)
         val p1 = period(e)
         val f = e.feederNow!!
@@ -316,8 +321,12 @@ class MixLifecycleTest {
         p1.release()
     }
 
-    /** A live change since: what was rendered isn't what a new session would play – the rebuild's seek opens one. */
-    @Test fun aLiveChangeMakesWhatWasRenderedUnusableForASeek() {
+    /**
+     * A live change since what was rendered: a composition rebuilt for its picture seeks back into it and goes on with the
+     * session – what was rendered before the change is heard as rendered, no new session (the change comes as it does
+     * while playing).
+     */
+    @Test fun aPictureRebuildAfterALiveChangeGoesOnWithTheSession() {
         val bus = LiveBus("lc#9")
         val pl = plan()
         val e = MixPreview.prepared("lc#9", 1, pl, bus)
@@ -329,9 +338,9 @@ class MixLifecycleTest {
         val p2 = period(e, at = 1000)
         p1.release()
         val got = play(p2.stream, 300)
-        assertEquals("a new session", opened + 1, f.sessionsOpened)
+        assertEquals("no new session", opened, f.sessionsOpened)
         val ref = reference(pl)
-        assertEquals("with the change: half", ref[1000 * 2 + 2] * 0.5f, got[2], 1e-6f)
+        assertEquals("rendered before the change: as it was", ref[1000 * 2 + 2], got[2], 1e-6f)
         p2.release()
     }
 }

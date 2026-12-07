@@ -49,7 +49,7 @@ internal object EngineNative : NativeFx {
 /**
  * A clip's or a track's effect chain in the continuous core: the effects [effects] (only those [AfxSnap.on] count) in the
  * timeline's [format] (1 or 2 channels – the engine's chains take no more). Its latency is the chain's at the timeline's
- * rate. It holds state ([Dsp.stateful]). [setParam] addresses an effect by its rack slot ([AfxSnap.index]) and a parameter
+ * rate. It holds state from the input it got since it was made. [setParam] addresses an effect by its rack slot ([AfxSnap.index]) and a parameter
  * by its engine name, and gives back the value it replaced (read from the chain), or null if there is no such one.
  */
 internal class NativeDsp private constructor(
@@ -86,8 +86,6 @@ internal class NativeDsp private constructor(
             }
         }
     }
-
-    override val stateful: Boolean get() = true
 
     override fun process(samples: FloatArray, frames: Int) {
         check(!closed) { "chain closed" }

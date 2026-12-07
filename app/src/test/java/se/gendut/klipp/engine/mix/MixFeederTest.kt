@@ -7,22 +7,23 @@ import org.junit.Test
 
 /**
  * F68 step 6: the preview's feeder – the session's lifecycle before anything is wired to Media3. The expected audio is
- * clicks put at known frames (and their echoes, worked out by hand) or a render from the start by a session of its own
- * – never the feeder.
+ * clicks put at known frames (and their echoes, worked out by hand) or what a session of its own opened at the same
+ * frame renders (the core's contract: a start with no history, ContinuousMixTest) – never the feeder.
  */
 class MixFeederTest {
     private val fmt = TrackFormat(1000, 1)
 
     private class Log { @Volatile var opened = 0; @Volatile var closed = 0; @Volatile var reads = 0 }
 
-    /** Clicks at [at] (voice frames), read in order only (so a seek warms up from the start); [slowNs] per read. */
-    private class Clicks(val len: Int, val at: Set<Int>, val log: Log, val slowNs: Long = 0, val failAt: Long = -1) : PcmSource {
+    /** Clicks at [at] (voice frames), opened at voice frame [from] and read in order; [slowNs] per read. */
+    private class Clicks(val len: Int, val at: Set<Int>, val log: Log, val slowNs: Long = 0, val failAt: Long = -1, val from: Long = 0) : PcmSource {
         init { log.opened++ }
         override fun read(at: Long, frames: Int, dest: FloatArray) {
             log.reads++
-            if (failAt in at until at + frames) throw java.io.IOException("can't read")
+            val v = from + at
+            if (failAt in v until v + frames) throw java.io.IOException("can't read")
             if (slowNs > 0) java.util.concurrent.locks.LockSupport.parkNanos(slowNs)
-            for (k in 0 until frames) dest[k] = if ((at + k).toInt() in this.at) 1f else 0f
+            for (k in 0 until frames) dest[k] = if ((v + k).toInt() in this.at) 1f else 0f
         }
         override fun close() { log.closed++ }
     }
@@ -36,13 +37,14 @@ class MixFeederTest {
 
     /** 10 s: clicks at 1, 4 and 7.5 s on two clips with a gap, a track echo of 0.3 s at 50 %. */
     private fun plan(log: Log, slowNs: Long = 0, failAt: Long = -1) = MixPlan(fmt, 10_000, listOf(TrackPlan(1, listOf(
-        PlannedVoice(1, 0, 5000, { Clicks(5000, setOf(1000, 4000), log, slowNs, failAt) }),
-        PlannedVoice(2, 6000, 9000, { Clicks(3000, setOf(1500), log, slowNs) }),
+        PlannedVoice(1, 0, 5000, { from -> Clicks(5000, setOf(1000, 4000), log, slowNs, failAt, from) }),
+        PlannedVoice(2, 6000, 9000, { from -> Clicks(3000, setOf(1500), log, slowNs, from = from) }),
     ), { Echo(300, 0.5f, log) }, { 1f })))
 
-    private fun reference(p: MixPlan): FloatArray {
+    /** What a session of its own opened at [at] renders, at timeline indices (before [at]: 0). */
+    private fun reference(p: MixPlan, at: Long = 0): FloatArray {
         val out = FloatArray(p.totalFrames.toInt())
-        MixSession.open(p).use { s -> var f = 0L; val b = FloatArray(1024); while (f < p.totalFrames) { val n = minOf(1024L, p.totalFrames - f).toInt(); s.render(f, n, b); System.arraycopy(b, 0, out, f.toInt(), n); f += n } }
+        MixSession.open(p, at).use { s -> var f = at; val b = FloatArray(1024); while (f < p.totalFrames) { val n = minOf(1024L, p.totalFrames - f).toInt(); s.render(f, n, b); System.arraycopy(b, 0, out, f.toInt(), n); f += n } }
         return out
     }
 
@@ -61,7 +63,7 @@ class MixFeederTest {
         return out.copyOf(got)
     }
 
-    @Test fun whatIsPlayedAfterASeekIsTheRenderFromTheStart() {
+    @Test fun whatIsPlayedAfterAStartIsASessionStartedThere() {
         val log = Log()
         val p = plan(log)
         val ref = reference(p)
@@ -70,10 +72,14 @@ class MixFeederTest {
         assertEquals(1f, ref[7500], 0f); assertEquals(0.5f, ref[7800], 1e-6f)
         MixFeeder(p, aheadFrames = 700).use { f ->
             for (at in listOf(0L, 1150L, 4200L, 7499L)) {
-                f.seek(at)
+                f.seek(at, fresh = true)
                 val got = play(f, at, 1500.coerceAtMost((p.totalFrames - at).toInt()))
-                assertArrayEquals("from $at", ref.copyOfRange(at.toInt(), at.toInt() + got.size), got, 0f)
+                assertArrayEquals("from $at", reference(p, at).copyOfRange(at.toInt(), at.toInt() + got.size), got, 0f)
             }
+            // (by hand: started at 1150, the click at 1000 is never heard – nor its echoes)
+            f.seek(1150, fresh = true)
+            val got = play(f, 1150, 700)
+            assertEquals(0f, got[1300 - 1150], 0f); assertEquals(0f, got[1600 - 1150], 0f)
         }
     }
 
@@ -81,82 +87,110 @@ class MixFeederTest {
     @Test fun theLatestSeekWins() {
         val log = Log()
         val p = plan(log)
-        val ref = reference(p)
         MixFeeder(p, aheadFrames = 500, settleMs = 40).use { f ->
             // (10 ms apart – a scrub that rests, the +1/−1 ms pairs – each within the last one's settling time)
             for (at in listOf(2000L, 2001L, 2000L, 5000L, 3000L)) { f.seek(at); Thread.sleep(10) }
             val got = play(f, 3000, 2000)
-            assertArrayEquals(ref.copyOfRange(3000, 5000), got, 0f)
+            assertArrayEquals(reference(p, 3000).copyOfRange(3000, 5000), got, 0f)
             assertEquals("one session for the burst", 1, f.sessionsOpened)
         }
     }
 
     /**
-     * A seek while a long warm-up runs stops it at its next block – the new seek's sound comes long before the old warm-up
-     * could have ended – and nothing rendered for the old one is ever heard.
+     * A seek while a session renders slowly stops it at its next block – the new seek's sound comes long before the old
+     * one could have got there – and nothing rendered for the old one is ever heard.
      */
-    @Test fun aSeekDuringAWarmUpStopsIt() {
-        val ref = reference(plan(Log()))
-        // (how long the warm-up to 8.999 s takes when nothing stops it: a read of up to 1024 frames takes 30 ms)
-        val full = MixFeeder(plan(Log(), slowNs = 30_000_000), aheadFrames = 300, settleMs = 0).use { f ->
-            val t0 = System.nanoTime(); f.seek(8999); play(f, 8999, 1); (System.nanoTime() - t0) / 1_000_000
-        }
-        MixFeeder(plan(Log(), slowNs = 30_000_000), aheadFrames = 300, settleMs = 0).use { f ->
-            f.seek(8999)
+    @Test fun aSeekStopsTheSessionBeforeIt() {
+        val log = Log()
+        val p = plan(log, slowNs = 30_000_000)
+        MixFeeder(p, aheadFrames = 3000, settleMs = 0).use { f ->
+            f.seek(6000, fresh = true)
             val t0 = System.currentTimeMillis()
-            while (!f.warming) { check(System.currentTimeMillis() - t0 < 5000); Thread.sleep(1) }
+            while (log.reads < 2) { check(System.currentTimeMillis() - t0 < 5000); Thread.sleep(1) }
             val t1 = System.nanoTime()
-            f.seek(1100)
+            f.seek(1100, fresh = true)
             val got = play(f, 1100, 600)
             val switched = (System.nanoTime() - t1) / 1_000_000
-            assertArrayEquals(ref.copyOfRange(1100, 1700), got, 0f)
+            assertArrayEquals(reference(plan(Log()), 1100).copyOfRange(1100, 1700), got, 0f)
             assertEquals(2, f.sessionsOpened)
-            assertTrue("the old warm-up ran on: ${switched} ms to the new sound, a whole warm-up takes $full ms", switched < full * 0.6)
+            // (the old one had 3000 frames ahead to render, 30 ms a block of 1024: it would have taken about 90 ms more)
+            assertTrue("the old session ran on: $switched ms to the new sound", switched < 1000)
         }
     }
 
-    /** A seek to the very target a warm-up is going to (a composition rebuilt meanwhile) lets it go on: no new warm-up. */
-    @Test fun aSeekToTheTargetBeingWarmedUpToLetsItGoOn() {
-        val ref = reference(plan(Log()))
-        MixFeeder(plan(Log(), slowNs = 30_000_000), aheadFrames = 300, settleMs = 0).use { f ->
-            f.seek(8999)
+    /** A seek to where a session was just opened, nothing of it read yet (a start's seeks arriving twice, a rebuilt composition): it goes on. */
+    @Test fun aSeekToWhereASessionJustOpenedLetsItGoOn() {
+        val log = Log()
+        val p = plan(log, slowNs = 30_000_000)
+        MixFeeder(p, aheadFrames = 300, settleMs = 0).use { f ->
+            f.seek(8999, fresh = true)
             val t0 = System.currentTimeMillis()
-            while (!f.warming) { check(System.currentTimeMillis() - t0 < 5000); Thread.sleep(1) }
+            while (log.reads < 1) { check(System.currentTimeMillis() - t0 < 5000); Thread.sleep(1) }
+            f.seek(8999, fresh = true)
             f.seek(8999)
             val got = play(f, 8999, 1000)
-            assertArrayEquals(ref.copyOfRange(8999, 9999), got, 0f)
-            assertEquals("one warm-up", 1, f.sessionsOpened)
+            assertArrayEquals(reference(p, 8999).copyOfRange(8999, 9999), got, 0f)
+            assertEquals("one session", 1, f.sessionsOpened)
         }
     }
 
-    /** Reading never waits: during a warm-up it gives nothing at once, and says how far the warm-up has come. */
+    /** Reading never waits: while the session's source is inside a read, a read of the feeder gives nothing at once. */
     @Test fun aReadNeverWaits() {
-        val log = Log()
-        val p = plan(log, slowNs = 20_000_000)
+        val inRead = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        class Held : PcmSource {
+            override fun read(at: Long, frames: Int, dest: FloatArray) { inRead.countDown(); release.await(); java.util.Arrays.fill(dest, 0, frames, 0f) }
+        }
+        val p = MixPlan(fmt, 10_000, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, 10_000, { Held() })), null, { 1f })))
         MixFeeder(p, settleMs = 0).use { f ->
             f.seek(9000)
-            val t0 = System.currentTimeMillis()
-            while (!f.warming) { check(System.currentTimeMillis() - t0 < 5000); Thread.sleep(1) }
+            assertTrue(inRead.await(5, java.util.concurrent.TimeUnit.SECONDS))
             val r0 = System.nanoTime()
             assertEquals(0, f.read(9000, 100, FloatArray(100)))
             assertTrue("read waited ${(System.nanoTime() - r0) / 1_000_000} ms", System.nanoTime() - r0 < 20_000_000)
-            assertTrue(f.progress in 0f..1f)
+            release.countDown()
         }
     }
 
-    /** A seek inside what is rendered moves the read point: no new session, the same audio. */
-    @Test fun aSeekInsideWhatIsRenderedReusesIt() {
+    /**
+     * The picture's seek inside what is rendered – ahead of the read point, or back into what was kept behind it (a
+     * composition rebuilt for its picture seeks back to the playhead) – moves the read point: the same session, its
+     * history with it (the echo of the click at 1000 is heard at 1300).
+     */
+    @Test fun thePicturesSeekInsideWhatIsRenderedGoesOn() {
         val log = Log()
         val p = plan(log)
-        val ref = reference(p)
-        MixFeeder(p, aheadFrames = 2000, settleMs = 0).use { f ->
-            f.seek(500)
+        val ref = reference(p, 500)
+        MixFeeder(p, aheadFrames = 2000, trailFrames = 1000, settleMs = 0).use { f ->
+            f.seek(500, fresh = true)
             play(f, 500, 100)
             val t0 = System.currentTimeMillis()
             while (f.buffered < 1500) { check(System.currentTimeMillis() - t0 < 5000); Thread.sleep(1) }
-            f.seek(1000)
-            assertArrayEquals(ref.copyOfRange(1000, 1400), play(f, 1000, 400), 0f)
+            // ahead
+            f.seek(1200)
+            assertArrayEquals(ref.copyOfRange(1200, 1600), play(f, 1200, 400), 0f)
+            assertEquals(0.5f, ref[1300], 1e-6f)
+            // back into the trail
+            f.seek(1250)
+            assertArrayEquals(ref.copyOfRange(1250, 1400), play(f, 1250, 150), 0f)
             assertEquals(1, f.sessionsOpened)
+        }
+    }
+
+    /** The user's start inside what is rendered is a new session there all the same: none of the history before it. */
+    @Test fun aStartInsideWhatIsRenderedIsANewSession() {
+        val log = Log()
+        val p = plan(log)
+        MixFeeder(p, aheadFrames = 2000, trailFrames = 1000, settleMs = 0).use { f ->
+            f.seek(500, fresh = true)
+            play(f, 500, 100)
+            val t0 = System.currentTimeMillis()
+            while (f.buffered < 1500) { check(System.currentTimeMillis() - t0 < 5000); Thread.sleep(1) }
+            f.seek(1200, fresh = true)
+            val got = play(f, 1200, 400)
+            assertArrayEquals(reference(p, 1200).copyOfRange(1200, 1600), got, 0f)
+            assertEquals("no echo of the click at 1000", 0f, got[1300 - 1200], 0f)
+            assertEquals(2, f.sessionsOpened)
         }
     }
 

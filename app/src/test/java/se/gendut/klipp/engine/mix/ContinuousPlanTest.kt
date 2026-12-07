@@ -84,6 +84,25 @@ class ContinuousPlanTest {
         assertTrue(opened.all { it.speed == 1.0 && it.pick.uri == Uri.parse("file:///m/1.mp4") })
     }
 
+    /**
+     * A seek's session opens a voice sounding at its target there: its source from the clip's source time at that frame
+     * (clip 11 at 2 s: 1 s + 2 s into the file; clip 14's handle at 3 s: 5 s), for the rest of the voice.
+     */
+    @Test fun aVoiceOpenedInsideItReadsItsSourceFromThere() {
+        val opened = ArrayList<Opened>()
+        val p = ready(plan(opened = opened))
+        val st = MixSession.open(p, at = 2L * rate)
+        st.use { s -> val b = FloatArray(1024 * 2); s.render(2L * rate, 1024, b) }
+        assertEquals(3_000_000L, opened.single().start)
+        assertEquals((3.4 * rate).toLong() - 2L * rate, opened.single().frames)
+        opened.clear()
+        MixSession.open(p, at = 3L * rate).use { s -> val b = FloatArray(1024 * 2); s.render(3L * rate, 1024, b) }
+        val byStart = opened.sortedBy { it.start }
+        assertEquals("clip 11 in its handle", 3_000_000L + 1_000_000L, byStart[0].start)
+        assertEquals("clip 14 inside its handle", 5_000_000L, byStart[1].start)
+        assertEquals(6L * rate - 3L * rate, byStart[1].frames)
+    }
+
     @Test fun theGainsAreTheOldPiecesRampsAndLevels() {
         val p = ready(plan())
         val v = p.tracks.single().voices.associateBy { it.clipId }

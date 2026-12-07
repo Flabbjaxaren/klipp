@@ -188,18 +188,6 @@ class ContinuousPreviewTest {
         } finally { MixPreview.deliver = { it() }; p.release() }
     }
 
-    /** The cache's key: this install of the app (another build of the same version is another) and what the planner resolved. */
-    @Test fun theCachesKeyHasTheInstallAndTheResolvedInputs() {
-        val p = preview { _, _, _, _ -> ContinuousOrder.Unsupported("-") }
-        try {
-            val plan = MixPlan(TrackFormat(1000, 2), 3000, emptyList())
-            val a = p.cacheKeyParts("k", 1f, plan, listOf("pick 11=file:///r/11.wav#[]=x:1:2"))
-            assertTrue(a.any { it.startsWith("app=") && it.count { c -> c == '/' } == 2 })
-            assertTrue(a.contains("pick 11=file:///r/11.wav#[]=x:1:2"))
-            assertTrue("another resolution is another key", MixCache.keyOf(a) != MixCache.keyOf(p.cacheKeyParts("k", 1f, plan, listOf("pick 11=file:///r/11b.wav#[]=x:1:2"))))
-        } finally { p.release() }
-    }
-
     /**
      * Play just before a clip's edge starts up to 0.6 s early (the composition player won't start a few frames before
      * a piece ends) – in the old path at a sound clip's edge too. With the continuous mix the sound has no such edge: a
