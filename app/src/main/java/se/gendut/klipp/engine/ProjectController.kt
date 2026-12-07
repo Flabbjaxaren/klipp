@@ -3234,30 +3234,40 @@ class ProjectController(
     /** Remove all the sequence's markers (one undo step). */
     fun clearMarkers() = run("markers.clearAll", JSONObject().put("target", "program"))
 
-    /** Markers on the beat of the clip's sound, within the clip (one undo step). */
+    /**
+     * Markers on the beat of the clip's sound, within the clip (one undo step). The sound is the one the clip plays: its
+     * stream and channels (F129: the file's first stream, all channels mixed, was analysed – a camera file's other
+     * microphone, say). The beats are found in source time and placed by the clip as it is when they land: a clip moved or
+     * trimmed meanwhile gets them where its sound now plays; one relinked or removed, or another project, gets none (F121).
+     */
     fun addBeatMarkers(clipId: Long) = scope.launch {
         val (c, _, _) = find(clipId) ?: return@launch
-        val uri = uriOf(c.item) ?: return@launch
+        val epoch = projectEpoch
+        val file = uriOf(c.item) ?: return@launch
+        val pick = AudioChannels.played(file, c.layoutItem?.let { uriOf(it) } ?: file, c.audioStream, c.sourceChannels)
+        if (pick == null) { onMessage(Str.t(R.string.beats_not_ready)); return@launch }
         val speed = kotlin.math.abs(c.speed).coerceAtLeast(0.01)
-        // the beat network over the part of the file the clip uses (the level-rise finder if it can't run)
+        // the beat network over the part of the file the clip uses (the level-rise finder if it can't run – it reads
+        // the file's first stream: only for a clip that plays that)
         val a = c.sourceIn; val b = c.sourceIn + c.duration * speed
-        val net = runCatching { BeatNet.detect(context, SpeechAudio.decode(context, uri, a, b, BeatNet.RATE)) }
+        val net = runCatching { BeatNet.detect(context, SpeechAudio.decode(context, pick.uri, a, b, BeatNet.RATE, pick.picks)) }
             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
-        val found = net?.beats?.map { it + a } ?: run {
-            val peaks = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Peaks.load(context, uri) }
+        val found = net?.beats?.map { it + a } ?: if (pick.uri == file && pick.picks.isEmpty()) run {
+            val peaks = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Peaks.load(context, file) }
             peaks?.let { Beats.detect(it) }.orEmpty()
-        }
-        val times = found
-            .filter { !c.reverse && c.hold == null && it >= c.sourceIn && it < c.sourceIn + c.duration * speed }
-            .map { c.start + (it - c.sourceIn) / speed }
-        if (times.isEmpty()) { onMessage(Str.t(R.string.beats_none)); return@launch }
+        } else emptyList()
         editLock.withLock {
+            if (!se.gendut.klipp.AnalysisGuard.sameLoad(epoch, projectEpoch)) return@withLock
+            val now = find(clipId)?.first
+            if (!beatsStillFit(c, file, now, now?.let { uriOf(it.item) })) { onMessage(Str.t(R.string.beats_changed)); return@withLock }
+            val times = beatTimes(found, now!!)
+            if (times.isEmpty()) { onMessage(Str.t(R.string.beats_none)); return@withLock }
             group(Str.t(R.string.beats_undo)) {
                 for (t in times.take(MAX_BEAT_MARKERS)) engine.tryExec("markers.add", JSONObject().put("target", "program").put("time", frameTicks(t)))
             }
             refresh()
+            onMessage(Str.t(R.string.beats_added, minOf(times.size, MAX_BEAT_MARKERS)))
         }
-        onMessage(Str.t(R.string.beats_added, minOf(times.size, MAX_BEAT_MARKERS)))
     }
 
     /** Choose which track the source's video (V) or audio (A) goes on for insert/overwrite. */
@@ -4669,4 +4679,19 @@ internal fun outEdgeRoom(reverse: Boolean, hold: Boolean, sourceIn: Double, dura
     reverse -> sourceIn
     hold -> null
     else -> mediaLen()?.let { len -> len - (sourceIn + duration * speed) }
+}
+
+/**
+ * Beats found in the sound of clip [was] (from [file]) still belong to clip [now] (F121): the same media item playing the
+ * same file, stream and channels. Its place and trim may have changed – the beats are in source time.
+ */
+internal fun beatsStillFit(was: ClipSnap, file: Uri, now: ClipSnap?, nowFile: Uri?): Boolean =
+    now != null && now.item == was.item && nowFile == file && now.layoutItem == was.layoutItem &&
+        now.audioStream == was.audioStream && now.sourceChannels == was.sourceChannels
+
+/** Beats at source times [found] as timeline times in clip [c] as it is (none in a reversed clip or a freeze frame). */
+internal fun beatTimes(found: List<Double>, c: ClipSnap): List<Double> {
+    if (c.reverse || c.hold != null) return emptyList()
+    val speed = kotlin.math.abs(c.speed).coerceAtLeast(0.01)
+    return found.filter { it >= c.sourceIn && it < c.sourceIn + c.duration * speed }.map { c.start + (it - c.sourceIn) / speed }
 }

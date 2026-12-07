@@ -33,7 +33,7 @@ object AutoReframe {
         val (c, _, _) = controller.find(clipId) ?: return
         // (a freeze frame: one picture – nothing to follow; see AnalysisGuard.reframeBlocked)
         AnalysisGuard.reframeBlocked(c.hold)?.let { why -> refuse(why, notify, clipId); return }
-        val uri = controller.uriOf(c.item) ?: run { fileMissing(clipId); return }
+        val uri = controller.uriOf(c.item) ?: run { fileMissing(clipId, notify); return }
         // (the project load and the clip as they are now: the keyframes land only there – see applyReframe)
         val epoch = controller.projectEpoch
         val file = controller.sourceFileOf(c.item)
@@ -98,9 +98,10 @@ object AutoReframe {
 
     /**
      * A start on [clipId], whose file isn't there: refused as a freeze frame is ([refuse]) – while another clip's
-     * reframe runs, its card keeps its own result coming, and this clip's doesn't show that result as its own.
+     * reframe runs, its card keeps its own result coming, and this clip's doesn't show that result as its own. Started
+     * from the dock ([notify]: a toast), it is said there too (M10: nothing was said – the card isn't open there).
      */
-    internal fun fileMissing(clipId: Long) = refuse(Str.t(R.string.masktrack_file_missing), null, clipId)
+    internal fun fileMissing(clipId: Long, notify: ((String) -> Unit)? = null) = refuse(Str.t(R.string.masktrack_file_missing), notify, clipId)
 
     /** The reframe stopped by [leave] (its message says why). */
     private var left: kotlinx.coroutines.Job? = null

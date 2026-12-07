@@ -39,6 +39,16 @@ import androidx.media3.common.MimeTypes
 /** Short sides to choose from (0 = the project's). */
 private val HEIGHTS = listOf(0, 480, 720, 1080, 1440, 2160)
 private val EXPORT_FPS = listOf(0.0, 23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0)
+
+/**
+ * The export's frame rates below the project's [projectFps] (the project's own is "Project"), with [saved] – the rate the
+ * settings hold – among them when it is one the export makes but the list hasn't (an imported setting).
+ */
+internal fun exportFpsChoices(projectFps: Double, saved: Double): List<Double> {
+    fun below(f: Double) = f > 0.0 && f <= projectFps + 0.01 && kotlin.math.abs(f - projectFps) >= 0.001
+    val list = EXPORT_FPS.filter(::below)
+    return if (below(saved) && list.none { kotlin.math.abs(it - saved) < 0.001 }) (list + saved).sorted() else list
+}
 private val AUDIO_KBPS = listOf(96, 128, 192, 256, 320)
 private val SAMPLE_RATES = listOf(0, 44_100, 48_000)
 private val KEYFRAMES = listOf(0f, 0.5f, 1f, 2f, 5f)
@@ -157,9 +167,10 @@ fun ExportOptions(
     resolution()
 
     // higher than the project isn't possible (frames aren't invented); same as the project = "Project"
+    // (a rate the settings hold that isn't in the list – an imported project's 12 fps, say – is listed too: it showed as
+    // "Project" while the export made that rate, F127)
     val fpsOpts = listOf(Opt(0.0, projects, stringResource(R.string.exportui_fps_value, fpsLabel(projectFps)), key = "fps0")) +
-        EXPORT_FPS.filter { it > 0.0 && it <= projectFps + 0.01 && kotlin.math.abs(it - projectFps) >= 0.001 }
-            .map { Opt(it, stringResource(R.string.exportui_fps_value, fpsLabel(it)), key = "fps$it") }
+        exportFpsChoices(projectFps, s.fps).map { Opt(it, stringResource(R.string.exportui_fps_value, fpsLabel(it)), key = "fps$it") }
     val fpsSel = if (s.fps <= 0.0 || kotlin.math.abs(s.fps - projectFps) < 0.001) 0.0 else fpsOpts.firstOrNull { kotlin.math.abs(it.value - s.fps) < 0.001 }?.value ?: 0.0
     DropField(stringResource(R.string.exportui_frame_rate), fpsOpts, fpsSel, "exp:fps") { onChange(s.copy(fps = it)) }
 

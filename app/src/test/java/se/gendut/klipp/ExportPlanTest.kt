@@ -139,6 +139,14 @@ class ExportPlanTest {
         assertFalse(ExportPlan.resolve(s, 3840, 2160, 30.0, false, false, true, Fake(mapOf(H264 to 2160)), hlgReady = true).hlg)
     }
 
+    /** F127: an imported 12 fps in a 30 fps project is listed (and so shown chosen), not shown as "Project". */
+    @Test fun aSavedRateNotInTheListIsListed() {
+        assertEquals(listOf(12.0, 23.976, 24.0, 25.0, 29.97), exportFpsChoices(30.0, 12.0))
+        assertEquals(listOf(23.976, 24.0, 25.0, 29.97), exportFpsChoices(30.0, 24.0))
+        assertEquals("above the project: never made, not listed", listOf(23.976, 24.0, 25.0, 29.97), exportFpsChoices(30.0, 48.0))
+        assertEquals(listOf(23.976, 24.0, 25.0, 29.97), exportFpsChoices(30.0, 0.0))
+    }
+
     /** F98: simple mode's Good goes straight through the preset – a saved HLG choice made it an HDR file. */
     @Test fun theEightBitPresetsAndGoodMakeSdrWhateverHlgWasSaved() {
         val caps = Fake(mapOf(H264 to 2160, HEVC to 2160), hdr = Support.YES)

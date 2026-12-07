@@ -85,10 +85,13 @@ object RawSources {
         if (u !in l) save(c, l + u)
     }
 
+    /**
+     * The folder leaves the RAW tab; its grant is kept (F113), as the export place keeps an old folder's (ExportPlace.choose):
+     * a lasting grant belongs to the app, and the same folder – or one above the files – may be the MotionCam folder, the
+     * backup or export folder, one media were linked again from, or hold files a project plays. Letting it go took those.
+     */
     fun remove(c: Context, u: Uri) {
         save(c, list(c) - u)
-        // its grant goes too (a clip developed from it keeps its develop; developing it again needs the folder back)
-        runCatching { c.contentResolver.releasePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     }
 
     /** A source's name as shown: the folder's own (Documents/MotionCam → "MotionCam"). */
@@ -197,13 +200,16 @@ fun ColumnScope.RawPanel(picked: List<Uri>, sort: PickSort, refresh: Int, onList
     val files by produceState<List<RawSources.File>?>(null, sources, reload, refresh) { value = withContext(Dispatchers.IO) { RawSources.files(ctx) } }
     val all = files
     // which kinds: all, or one of those present
-    var only by remember { mutableStateOf<RawKind?>(null) }
+    var chosen by remember { mutableStateOf<RawKind?>(null) }
     val kinds = all.orEmpty().map { it.kind }.distinct().sortedBy { it.ordinal }
+    // (a kind chosen whose files are gone – a source removed – or the last other kind gone with its chips: all of them
+    // again; F114: the list stayed filtered to it, empty or partial, with no chip to undo it)
+    val only = rawKindShown(chosen, kinds)
     val list = all?.filter { only == null || it.kind == only }?.let { RawSources.sorted(it, sort) }
     LaunchedEffect(list) { onList(list.orEmpty().map { it.uri }) }
     if (kinds.size > 1) LazyRow(Modifier.fillMaxWidth().padding(vertical = 2.dp), contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        item { ToggleChip(stringResource(R.string.raw_all_kinds), only == null, { only = null }, Modifier.testTag("raw:kind:all")) }
-        items(kinds) { k -> ToggleChip(k.badge, only == k, { only = if (only == k) null else k }, Modifier.testTag("raw:kind:${k.badge}")) }
+        item { ToggleChip(stringResource(R.string.raw_all_kinds), only == null, { chosen = null }, Modifier.testTag("raw:kind:all")) }
+        items(kinds) { k -> ToggleChip(k.badge, only == k, { chosen = if (only == k) null else k }, Modifier.testTag("raw:kind:${k.badge}")) }
     }
     when {
         all == null -> Box(Modifier.fillMaxWidth().weight(1f))
@@ -271,3 +277,6 @@ private fun RawCard(f: RawSources.File, order: Int, onClick: () -> Unit) {
         Text(meta, color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 8.dp))
     }
 }
+
+/** The kind the RAW list is filtered to: [chosen] while its chips show (more than one kind) and it is among [kinds]. */
+internal fun rawKindShown(chosen: RawKind?, kinds: List<RawKind>): RawKind? = chosen?.takeIf { kinds.size > 1 && it in kinds }

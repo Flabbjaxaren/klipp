@@ -238,6 +238,8 @@
     <string name="beats_none">Ingen jämn beat hittades i klippet</string>
     <string name="beats_btn">Beats</string>
     <string name="beats_undo">Beat-markörer</string>
+    <string name="beats_not_ready">Klippets ljud förbereds fortfarande – försök igen om en stund</string>
+    <string name="beats_changed">Klippet ändrades medan takten söktes – inga markörer lades till, försök igen</string>
     <string name="tts_hint">Skriv vad rösten ska säga</string>
     <string name="tts_add">Lägg till vid spelhuvudet</string>
     <string name="tts_busy">Skapar …</string>

@@ -438,20 +438,7 @@ internal class MediaPcmDecoder(
     }
 
     /** [size] bytes of [b] (from its position) in [encoding] as float samples. */
-    private fun samples(b: ByteBuffer, size: Int): FloatArray = when (encoding) {
-        android.media.AudioFormat.ENCODING_PCM_FLOAT -> FloatArray(size / 4).also { b.asFloatBuffer().get(it) }
-        android.media.AudioFormat.ENCODING_PCM_16BIT -> FloatArray(size / 2).also { val sh = b.asShortBuffer(); for (k in it.indices) it[k] = sh.get(k) / 32768f }
-        android.media.AudioFormat.ENCODING_PCM_8BIT -> FloatArray(size).also { for (k in it.indices) it[k] = ((b.get(b.position() + k).toInt() and 0xff) - 128) / 128f }
-        android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> FloatArray(size / 3).also {
-            val p = b.position()
-            for (k in it.indices) {
-                val v = (b.get(p + 3 * k).toInt() and 0xff) or ((b.get(p + 3 * k + 1).toInt() and 0xff) shl 8) or (b.get(p + 3 * k + 2).toInt() shl 16)
-                it[k] = v / 8_388_608f
-            }
-        }
-        android.media.AudioFormat.ENCODING_PCM_32BIT -> FloatArray(size / 4).also { val ib = b.asIntBuffer(); for (k in it.indices) it[k] = ib.get(k) / 2_147_483_648f }
-        else -> throw java.io.IOException("PCM encoding $encoding isn't supported")
-    }
+    private fun samples(b: ByteBuffer, size: Int): FloatArray = se.gendut.klipp.engine.PcmSamples.floats(b, size, encoding)
 
     override fun close() {
         if (closed) return

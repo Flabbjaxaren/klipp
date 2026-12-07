@@ -603,7 +603,8 @@ object TrackService {
         // latest frame forward and backward respectively (written by the tracking threads)
         val fwd = java.util.concurrent.atomic.AtomicReference<Double?>(null)
         val bwd = java.util.concurrent.atomic.AtomicReference<Double?>(null)
-        fun toTimeline(src: Double) = (c.start + (src - c.srcIn) / kotlin.math.abs(c.speed).coerceAtLeast(1e-6)).toFloat().coerceIn(c.start, c.end)
+        // (the clip's own inverse of srcAt – F107: a forward-only formula put a reversed clip's frames at the mirrored time)
+        fun toTimeline(src: Double) = c.timelineAt(src)
         // (the project's grades the window is in: the track lands only there, on this clip – see GradeState.stillSame)
         val session = gs.session
         job = scope.launch {

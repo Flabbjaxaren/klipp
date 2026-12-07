@@ -227,13 +227,17 @@ internal object DngSeq : RawLib {
             val fmt = ex.getTrackFormat(track)
             val mime = fmt.getString(MediaFormat.KEY_MIME) ?: return null
             val pcm = java.io.ByteArrayOutputStream()
+            // (the samples' encoding: a WAV's own – 8, 16, 24 or 32-bit, float – or the decoder's output; F117: every
+            // one was read as 16-bit, so a 24-bit WAV came out as noise)
+            var encoding = runCatching { fmt.getInteger(MediaFormat.KEY_PCM_ENCODING) }.getOrNull() ?: android.media.AudioFormat.ENCODING_PCM_16BIT
             if (mime == MediaFormat.MIMETYPE_AUDIO_RAW) {
-                // WAV: the samples as they are (16-bit; other depths are left out)
+                // WAV: the samples as they are
                 val buf = ByteBuffer.allocate(1 shl 16)
                 while (true) { val n = ex.readSampleData(buf, 0); if (n < 0) break; pcm.write(buf.array(), 0, n); buf.clear(); ex.advance() }
             } else {
                 val c = MediaCodec.createDecoderByType(mime); codec = c
                 fmt.setInteger(MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+                encoding = android.media.AudioFormat.ENCODING_PCM_16BIT
                 c.configure(fmt, null, null, 0); c.start()
                 val info = MediaCodec.BufferInfo()
                 var inDone = false
@@ -248,6 +252,8 @@ internal object DngSeq : RawLib {
                         }
                     }
                     val oi = c.dequeueOutputBuffer(info, 10_000)
+                    if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED)
+                        encoding = runCatching { c.outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) }.getOrNull() ?: android.media.AudioFormat.ENCODING_PCM_16BIT
                     if (oi >= 0) {
                         val ob = c.getOutputBuffer(oi)!!
                         val bytes = ByteArray(info.size); ob.position(info.offset); ob.get(bytes)
@@ -257,8 +263,7 @@ internal object DngSeq : RawLib {
                     }
                 }
             }
-            val b = ByteBuffer.wrap(pcm.toByteArray()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-            val out = ShortArray(b.remaining()); b.get(out)
+            val out = toShorts(pcm.toByteArray(), encoding) ?: return null
             return if (out.isEmpty()) null else out to 0L
         } catch (e: Throwable) {
             android.util.Log.e("KlippDng", "sound", e)
@@ -315,4 +320,13 @@ internal object DngSeq : RawLib {
             return null
         } finally { close(h) }
     }
+}
+
+/** Little-endian PCM [bytes] in [encoding] as 16-bit samples (null: an encoding that can't be read – no sound, not noise). */
+internal fun toShorts(bytes: ByteArray, encoding: Int): ShortArray? {
+    val per = PcmSamples.bytesPer(encoding) ?: return null
+    if (encoding == android.media.AudioFormat.ENCODING_PCM_16BIT)
+        return ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().let { b -> ShortArray(b.remaining()).also { b.get(it) } }
+    val f = PcmSamples.floats(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN), bytes.size / per * per, encoding)
+    return ShortArray(f.size) { k -> (f[k] * 32768f).toInt().coerceIn(-32768, 32767).toShort() }
 }

@@ -56,4 +56,13 @@ class ReframeRefusalTest {
         assertEquals(4L, AutoReframe.messageFor)
         assertTrue(AutoReframe.message != null)
     }
+
+    /** M10: started from the dock (a toast, the card closed), a missing file is said there – also while another runs. */
+    @Test fun aMissingFileFromTheDockIsToasted() {
+        val said = ArrayList<String>()
+        AutoReframe.job = Job()
+        AutoReframe.fileMissing(clipId = 4) { said += it }
+        assertEquals(1, said.size)
+        assertNull("the running one's card keeps its message", AutoReframe.message)
+    }
 }

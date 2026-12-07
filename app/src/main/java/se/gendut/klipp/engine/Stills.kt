@@ -55,7 +55,11 @@ object Stills {
             alpha = info.mimeType == "image/png" || info.mimeType == "image/webp" || info.mimeType == "image/gif"
         }
         try {
-            val png = alpha && bmp.hasAlpha()
+            // PNG when the picture has transparency: a PNG, WebP or GIF that says it has (as before), or any other
+            // format whose decoded picture really holds a pixel that isn't opaque (F110: an AVIF or HEIF with
+            // transparency became a JPEG – black where it was clear). A photo decoded with an alpha channel it doesn't
+            // use stays a JPEG.
+            val png = bmp.hasAlpha() && (alpha || hasTransparentPixel(bmp))
             val out = File(dir, "${java.util.UUID.randomUUID()}.${if (png) "png" else "jpg"}")
             out.outputStream().use { o ->
                 check(bmp.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, if (png) 100 else 94, o)) { "Cannot write the picture" }
@@ -64,6 +68,16 @@ object Stills {
         } finally {
             bmp.recycle()
         }
+    }
+
+    /** The bitmap has a pixel that isn't fully opaque (read row by row). */
+    internal fun hasTransparentPixel(bmp: Bitmap): Boolean {
+        val row = IntArray(bmp.width)
+        for (y in 0 until bmp.height) {
+            bmp.getPixels(row, 0, bmp.width, 0, y, bmp.width, 1)
+            for (p in row) if ((p ushr 24) != 0xFF) return true
+        }
+        return false
     }
 
     /** A small picture for the media panel and the timeline (at most [size] on its long side). */

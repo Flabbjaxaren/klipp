@@ -55,14 +55,14 @@ internal fun CrawDevelopDialog(settings: CrawSettings, importing: Boolean, onClo
     )
 }
 
+/**
+ * The clips of [item] follow a new develop log: their OpenDRT and film nodes that read the old one read the new one – the
+ * same rule as MotionCam's ([followDevelop]; F124: the film nodes kept the old log, reading the new develop wrong).
+ */
 internal fun updateCrawGrades(gs: GradeState, sequence: SequenceSnap?, item: Long, before: CrawSettings, after: CrawSettings) {
     if (before.log == after.log) return
     val changes = sequence?.video.orEmpty().flatMap { it.clips }.filter { it.item == item }.associate { clip ->
-        val grade = gs.of(clip.id)
-        clip.id to grade.copy(nodes = grade.nodes.map { node ->
-            val transform = node.drt
-            if (transform?.input == before.log.key) node.copy(drt = transform.copy(input = after.log.key)) else node
-        })
+        clip.id to followDevelop(gs.of(clip.id), before.log.key, after.log.key)
     }
     gs.setAll(changes, record = false)
 }

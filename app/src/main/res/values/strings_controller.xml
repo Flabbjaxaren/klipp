@@ -238,6 +238,8 @@
     <string name="beats_none">No steady beat found in this clip</string>
     <string name="beats_btn">Beats</string>
     <string name="beats_undo">Beat markers</string>
+    <string name="beats_not_ready">The clip\'s sound is still being prepared – try again in a moment</string>
+    <string name="beats_changed">The clip changed while its beats were found – no markers added, try again</string>
     <string name="tts_hint">Type what the voice should say</string>
     <string name="tts_add">Add at playhead</string>
     <string name="tts_busy">Creating…</string>

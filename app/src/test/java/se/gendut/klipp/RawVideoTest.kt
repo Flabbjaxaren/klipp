@@ -26,6 +26,26 @@ import se.gendut.klipp.engine.RawKind
 class RawVideoTest {
     @get:Rule val rule = createComposeRule()
 
+    /** F116: a develop narrower than 1280 (a 1920 source's half-size quick develop, a small source) gets its size. */
+    @Test fun developsBelow1280HaveSizes() {
+        val half = se.gendut.klipp.engine.McrawConvert.sizeCandidates(960, 540)
+        assertEquals(Triple(960, 540, true), half.first())
+        assertEquals(Triple(3840, 2160, true), se.gendut.klipp.engine.McrawConvert.sizeCandidates(3840, 2160).first())
+        // narrower each time, down to 320 (or the size itself when smaller), never a side of 0
+        val small = se.gendut.klipp.engine.McrawConvert.sizeCandidates(1000, 750)
+        assertEquals(listOf(1000, 992, 744, 736, 488, 480), small.map { it.first })
+        assertEquals(Triple(240, 180, true), se.gendut.klipp.engine.McrawConvert.sizeCandidates(240, 180).first())
+        assertEquals(true, se.gendut.klipp.engine.McrawConvert.sizeCandidates(240, 180).all { it.first > 0 && it.second > 0 })
+    }
+
+    /** F114: a kind chosen whose files went (or whose chips went: one kind left) filters nothing. */
+    @Test fun aKindThatIsGoneFiltersNothing() {
+        assertEquals(RawKind.DNG, rawKindShown(RawKind.DNG, listOf(RawKind.MCRAW, RawKind.DNG)))
+        assertNull(rawKindShown(RawKind.DNG, listOf(RawKind.MCRAW, RawKind.CRAW)))
+        assertNull(rawKindShown(RawKind.DNG, listOf(RawKind.DNG)))
+        assertNull(rawKindShown(null, listOf(RawKind.MCRAW, RawKind.DNG)))
+    }
+
     @Test fun eachRawFileIsKnownByItsName() {
         assertEquals(RawKind.MCRAW, RawKind.ofName("261025_205451_VIDEO_24mm.mcraw"))
         assertEquals(RawKind.RRAW, RawKind.ofName("RAWR_0001.RRAW"))
