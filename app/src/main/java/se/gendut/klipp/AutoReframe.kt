@@ -44,6 +44,9 @@ object AutoReframe {
         message = null
         notify?.invoke(Str.t(R.string.reframe_working))
         job = scope.launch {
+            // (this job: a later one replaces it – what it says at its end or late is said only while it is still the job, F108)
+            val self = coroutineContext.job
+            fun ours() = job === self || job == null
             try {
                 val speed = kotlin.math.abs(c.speed).coerceAtLeast(0.01)
                 val lo = c.sourceIn; val hi = c.sourceIn + c.duration * speed
@@ -52,7 +55,7 @@ object AutoReframe {
                 val centers = java.util.concurrent.ConcurrentLinkedQueue<Triple<Double, Float, Float>>()
                 // the window covers the whole picture: the face nearest its middle is the one followed
                 WindowTracker.track(ctx, uri, lo, lo, hi, Window(shape = 2, cx = 0.5f, cy = 0.5f, rx = 0.5f, ry = 0.5f),
-                    { p -> scope.launch { progress = p } }, onSample = { s ->
+                    { p -> scope.launch { if (ours()) progress = p } }, onSample = { s ->
                         val pts = s.pts
                         if (s.q > 0f && pts != null && pts.size >= 10) {
                             var x = 0f; var y = 0f
@@ -72,14 +75,13 @@ object AutoReframe {
                 message = Str.t(R.string.reframe_done, plan.keys.size)
                 notify?.invoke(message!!)
             } catch (e: kotlinx.coroutines.CancellationException) {
-                message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.masktrack_canceled)
+                if (ours()) message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.masktrack_canceled)
                 throw e
             } catch (e: Throwable) {
                 message = Str.t(R.string.reframe_failed, e.message ?: e.javaClass.simpleName)
                 notify?.invoke(message!!)
             } finally {
-                progress = null
-                target = null
+                if (ours()) { progress = null; target = null }
             }
         }
     }

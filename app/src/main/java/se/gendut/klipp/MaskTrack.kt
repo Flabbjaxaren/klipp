@@ -66,6 +66,9 @@ object MaskTrackService {
         // on this clip; see GradeState.stillSame)
         val session = gs.session
         job = scope.launch {
+            // (this job: a later one replaces it – what it says at its end or late is said only while it is still the job, F108)
+            val self = coroutineContext.job
+            fun ours() = job === self || job == null
             // progress in the image: the mask follows the track so far, a few times per second
             val ticker = launch {
                 var lastF: Double? = null
@@ -86,7 +89,7 @@ object MaskTrackService {
             }
             try {
                 val t0 = System.nanoTime()
-                val track = WindowTracker.track(ctx, uri, ref, lo, hi, win, { p -> scope.launch { progress = p } },
+                val track = WindowTracker.track(ctx, uri, ref, lo, hi, win, { p -> scope.launch { if (ours()) progress = p } },
                     onSample = { smp ->
                         samples += smp
                         if (smp.t >= ref) fwd.set(smp.t) else bwd.set(smp.t)
@@ -105,7 +108,7 @@ object MaskTrackService {
                 message = Str.p(R.plurals.masktrack_done, n, track.end - track.t0, secs, n) +
                     (if (track.weak > 0) " · " + Str.p(R.plurals.masktrack_weak_frames, track.weak, track.weak) else "")
             } catch (e: kotlinx.coroutines.CancellationException) {
-                message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.masktrack_canceled)
+                if (ours()) message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.masktrack_canceled)
                 scope.launch { gs.endLive() }
                 throw e
             } catch (e: Throwable) {
@@ -113,8 +116,7 @@ object MaskTrackService {
                 scope.launch { gs.endLive() }
             } finally {
                 ticker.cancel()
-                progress = null
-                target = null
+                if (ours()) { progress = null; target = null }
             }
         }
     }

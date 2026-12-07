@@ -62,8 +62,15 @@ object WindowTracker {
         fun report() = onProgress(((done[0] + done[1]) / total).toFloat().coerceIn(0f, 1f))
         val fwdPool = Executors.newSingleThreadExecutor { r -> Thread(r, "track-forward").apply { isDaemon = true } }.asCoroutineDispatcher()
         val bwdPool = Executors.newSingleThreadExecutor { r -> Thread(r, "track-backward").apply { isDaemon = true } }.asCoroutineDispatcher()
-        // faces: MediaPipe where it runs (FaceLandmarks), else YuNet in the engine
-        if (face && withContext(fwdPool) { FaceLandmarks.available(context) }) try {
+        // faces: MediaPipe where it runs (FaceLandmarks), else YuNet in the engine. (The check is a suspending call on the
+        // pool: cancelled there, the pools were never closed – two threads left for good, F111)
+        val mediaPipe = try {
+            face && withContext(fwdPool) { FaceLandmarks.available(context) }
+        } catch (e: Throwable) {
+            fwdPool.close(); bwdPool.close()
+            throw e
+        }
+        if (mediaPipe) try {
             val fwd = async(fwdPool) { forwardFaces(context, file, ref, hi, win, onSample) { t -> done[0] = t - ref; report() } }
             val bwd = async(bwdPool) { if (!forwardOnly && ref - lo > 0.02) backwardFaces(context, file, ref, lo, win, onSample) { t -> done[1] = ref - t; report() } else null }
             val f = fwd.await()

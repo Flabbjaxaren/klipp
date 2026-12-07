@@ -48,7 +48,12 @@ internal interface PcmDecoder : AutoCloseable {
  * [nanoTime] is the clock (replaceable in tests).
  */
 internal class DecodeGuard(
-    val checkCancelled: () -> Unit = {},
+    /**
+     * Cancelled? Throws. By default the mix session rendering on this thread ([MixCancel]): the preview's sources are
+     * made without one, and a decoder waiting inside them went on through a seek or a project switch until its own
+     * stall limit (F101) – the session's check only came between blocks.
+     */
+    val checkCancelled: () -> Unit = MixCancel::check,
     val stallNs: Long = 10_000_000_000L,
     val nanoTime: () -> Long = System::nanoTime,
 ) {

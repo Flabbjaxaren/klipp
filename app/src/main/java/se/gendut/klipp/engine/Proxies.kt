@@ -86,8 +86,13 @@ object Proxies {
     /** The queued jobs' signatures (tests). */
     internal fun queuedSigs(): List<String> = queue.map { it.sig }
 
-    /** Rises with every format change: a probe begun for the format before posts nothing. */
+    /**
+     * Rises with every format change and every [clear]: a probe or request begun before posts nothing (F104: one begun
+     * before a clear queued its proxies after it – made again right after they were deleted).
+     */
     private var formatGen = 0
+    /** Rises with every [clear] only: a request (signed when it posts – a format change doesn't drop it) begun before posts nothing. */
+    private var clearGen = 0
 
     /**
      * The jobs not yet done are made again in the current format: the running one is stopped (its half file goes), the
@@ -277,9 +282,11 @@ object Proxies {
     fun request(context: Context, u: Uri) {
         init(context)
         val k = key(u)
+        val gen = clearGen
         Thread({
             val depth = depthFor(context, u, false)
             main.post {
+                if (gen != clearGen) return@post
                 // (signed on the main thread: the format then, not the one when the thread began)
                 val sg = sig(shortSide, quality, depth)
                 checked += k
@@ -435,6 +442,7 @@ object Proxies {
 
     /** Delete all proxy files (they are recreated when needed). */
     fun clear(context: Context) {
+        formatGen++; clearGen++
         running?.cancel(); running = null
         queue.clear(); progress.clear(); failed.clear(); checked.clear()
         ready.clear()

@@ -164,6 +164,9 @@ object FollowPerson {
         message = null
         progress = 0f
         job = scope.launch {
+            // (this job: a later one replaces it – what it says at its end or late is said only while it is still the job, F108)
+            val self = coroutineContext.job
+            fun ours() = job === self || job == null
             try {
                 val speed = abs(c.speed).coerceAtLeast(0.01)
                 val lo = c.sourceIn; val hi = c.sourceIn + c.duration * speed
@@ -187,13 +190,13 @@ object FollowPerson {
                 message = if (covered > 0.9) Str.t(R.string.followperson_done, plan.keys.size)
                     else Str.t(R.string.followperson_done_part, (covered * 100).roundToInt())
             } catch (e: kotlinx.coroutines.CancellationException) {
-                message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.masktrack_canceled)
+                if (ours()) message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.masktrack_canceled)
                 throw e
             } catch (e: Throwable) {
                 android.util.Log.w("FollowPerson", "following failed", e)
                 message = Str.t(R.string.followperson_failed, e.message ?: e.javaClass.simpleName)
             } finally {
-                progress = null
+                if (ours()) progress = null
             }
         }
     }

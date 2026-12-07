@@ -416,6 +416,21 @@ internal class TrackPlan(
     }
 }
 
+/**
+ * The cancellation check of the mix session rendering on this thread: what a source waits on inside a block (a decoder's
+ * output) asks it ([DecodeGuard]'s default), so a seek or a project switch reaches it there and not only between blocks.
+ */
+internal object MixCancel {
+    private val current = ThreadLocal<(() -> Unit)?>()
+    /** Throws if the session rendering on this thread is cancelled (none: nothing to check). */
+    fun check() { current.get()?.invoke() }
+    fun <T> with(cancel: () -> Unit, block: () -> T): T {
+        val before = current.get()
+        current.set(cancel)
+        try { return block() } finally { current.set(before) }
+    }
+}
+
 /** Where a track's level goes while it plays (the preview: [se.gendut.klipp.engine.Meters]; the export: none). */
 internal fun interface TrackMeter {
     /** A block's peak (after the track's volume and the master) at timeline time [timeUs]. */
@@ -648,7 +663,9 @@ internal class MixSession private constructor(
     }
 
     /** The next [frames] frames (from [timelineFrame], which must be [frame]) into [dest]. */
-    fun render(timelineFrame: Long, frames: Int, dest: FloatArray) {
+    fun render(timelineFrame: Long, frames: Int, dest: FloatArray) = MixCancel.with(checkCancelled) { renderBlock(timelineFrame, frames, dest) }
+
+    private fun renderBlock(timelineFrame: Long, frames: Int, dest: FloatArray) {
         check(!closed && !failed) { "mix session closed or failed" }
         require(timelineFrame == position) { "not in order: a seek is a new session" }
         require(frames in 1..maxBlockFrames)

@@ -84,10 +84,13 @@ object PinTrackService {
         // (the project's titles and grades: the pin lands only there – see GradeState.publishPin)
         val session = gs.session
         job = scope.launch {
+            // (this job: a later one replaces it – what it says at its end or late is said only while it is still the job, F108)
+            val self = coroutineContext.job
+            fun ours() = job === self || job == null
             try {
                 val t0 = System.nanoTime()
                 val tracked = wins.mapIndexed { i, w ->
-                    val tr = WindowTracker.track(ctx, uri, ref, lo, hi, w, { p -> scope.launch { progress = (i + p) / 4f } }, face = false)
+                    val tr = WindowTracker.track(ctx, uri, ref, lo, hi, w, { p -> scope.launch { if (ours()) progress = (i + p) / 4f } }, face = false)
                     w.copy(track = tr)
                 }
                 val weak = tracked.sumOf { it.track?.weak ?: 0 }
@@ -99,13 +102,12 @@ object PinTrackService {
                 val secs = (System.nanoTime() - t0) / 1e9
                 message = Str.t(R.string.titlepin_tracked, hi - lo, secs) + (if (weak > 0) " · " + Str.p(R.plurals.colortools_uncertain_frames, weak, weak) else "")
             } catch (e: kotlinx.coroutines.CancellationException) {
-                message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.colortools_tracking_cancelled)
+                if (ours()) message = Str.t(if (left === coroutineContext.job) R.string.analysis_left_project else R.string.colortools_tracking_cancelled)
                 throw e
             } catch (e: Throwable) {
                 message = Str.t(R.string.colortools_tracking_failed, e.message ?: e.javaClass.simpleName)
             } finally {
-                progress = null
-                target = null
+                if (ours()) { progress = null; target = null }
             }
         }
     }

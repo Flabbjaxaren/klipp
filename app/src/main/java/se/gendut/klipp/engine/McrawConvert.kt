@@ -225,6 +225,11 @@ object McrawConvert {
 
             var encoded = 0
             var failed = 0
+            // (what is open until the normal end lets it go: a failure on the way – a stalled read, the encoder stopping,
+            // the GPU – released none of them, F119)
+            var openCodec: MediaCodec? = null
+            var openSurface: android.view.Surface? = null
+            var openMuxer: MediaMuxer? = null
             try {
                 val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, ow, oh).apply {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -242,10 +247,13 @@ object McrawConvert {
                     setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
                 }
                 val codec = MediaCodec.createByCodecName(codecName)
+                openCodec = codec
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 val inputSurface = codec.createInputSurface()
+                openSurface = inputSurface
                 codec.start()
                 val muxer = MediaMuxer(outPfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                openMuxer = muxer
                 if (rotation != 0) muxer.setOrientationHint(rotation)
                 var track = -1
                 var audioTrack = -1
@@ -326,7 +334,7 @@ object McrawConvert {
                 codec.signalEndOfInputStream()
                 drain(true)
                 line("end of stream: ${ms(System.nanoTime() - tEnd)} ms")
-                codec.stop(); codec.release()
+                codec.stop(); codec.release(); openCodec = null
                 val tJoin = System.nanoTime()
                 soundThread.join()
                 line("sound: encoded in $soundMs ms beside the frames (waited ${ms(System.nanoTime() - tJoin)} ms at the end)")
@@ -335,8 +343,11 @@ object McrawConvert {
                 if (snd != null && audioTrack >= 0 && track >= 0) { for ((data, bi) in snd.samples) muxer.writeSampleData(audioTrack, ByteBuffer.wrap(data), bi); soundMuxed = snd.samples.isNotEmpty() }
                 else if (snd != null) line("sound: encoded but not in the file (no track for it)")
                 if (track >= 0) muxer.stop()
-                muxer.release()
+                muxer.release(); openMuxer = null
             } finally {
+                openCodec?.let { c -> runCatching { c.stop() }; runCatching { c.release() } }
+                runCatching { openSurface?.release() }
+                openMuxer?.let { m -> runCatching { m.release() } }
                 stop.set(true)
                 readers.forEach { it.interrupt() }; readers.forEach { it.join(2000) }
                 soundThread.join(30_000) // it reads the file's handle, closed after this

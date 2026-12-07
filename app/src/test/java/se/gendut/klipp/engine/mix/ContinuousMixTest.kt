@@ -839,4 +839,31 @@ class ContinuousMixTest {
         // the export: no meter, nothing reported (and nothing fails)
         MixSession.open(plan).use { s -> s.render(0, 60, FloatArray(60)) }
     }
+
+    /**
+     * F101: a source waiting inside a block (a decoder's output) asks the session's own cancellation check – a seek or a
+     * project switch reached it only between blocks. (DecodeGuard's default check is the rendering session's.)
+     */
+    @Test fun aSourceWaitingInsideABlockSeesTheSessionsCancellation() {
+        var inRead = false
+        var seenInRead = false
+        var cancelNow = false
+        val source = object : PcmSource {
+            override fun read(at: Long, frames: Int, dest: FloatArray) {
+                inRead = true
+                try { DecodeGuard().step() } finally { inRead = false }
+                java.util.Arrays.fill(dest, 0, frames, 0f)
+            }
+        }
+        val plan = MixPlan(mono, 100, listOf(TrackPlan(1, listOf(PlannedVoice(1, 0, 100, { source })), null, { 1f })))
+        val check = { if (inRead) seenInRead = true; if (cancelNow && inRead) throw java.util.concurrent.CancellationException("seek") }
+        MixSession.open(plan, checkCancelled = check, maxBlockFrames = 10).use { s ->
+            s.render(0, 10, FloatArray(10))
+            assertTrue("asked from inside the source", seenInRead)
+            cancelNow = true
+            try { s.render(10, 10, FloatArray(10)); fail("not cancelled inside the block") } catch (e: java.util.concurrent.CancellationException) {}
+        }
+        // outside a session's block: nothing to check, nothing thrown
+        DecodeGuard().step()
+    }
 }

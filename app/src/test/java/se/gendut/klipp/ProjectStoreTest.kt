@@ -266,6 +266,27 @@ class ProjectStoreTest {
         assertFalse(unpacked.exists())
     }
 
+    /**
+     * M9: a delete cut short by a death after its project file went – its .prev, side file, versions and media folder
+     * left (a sweep never takes an id with versions) – is finished by the next sweep, by the delete's own marker.
+     */
+    @Test fun aDeleteCutShortIsFinishedByTheNextSweep() {
+        project("p1", side(clip))
+        File(projects, "p1.fcproj.prev").writeText("<fcp")
+        val versions = File(File(projects, "versions"), "p1").apply { mkdirs(); File(this, "1.fcproj").writeText("<fcp") }
+        // the death: the marker made, the project file gone, nothing else yet
+        File(projects, "p1.deleting").createNewFile()
+        File(projects, "p1.fcproj").delete()
+        assertTrue(runBlocking { store.sweepLeftovers({ emptyList() }) } >= 1)
+        assertEquals(emptyList<String>(), projects.list()!!.filter { it.startsWith("p1.") })
+        assertFalse(versions.exists())
+        assertFalse("the media folder only it used", folder.exists())
+        // an ordinary delete leaves no marker behind
+        project("p2", side())
+        assertTrue(runBlocking { store.delete("p2", mayDelete = { true }, open = { emptyList() }, isSchemaBackup = { false }, before = {}) })
+        assertFalse(File(projects, "p2.deleting").exists())
+    }
+
     /** What may still become a project, or is one, is never swept. */
     @Test fun noSideFileThatMayStillBeAProjectsIsSwept() {
         project("p1", side(clip))

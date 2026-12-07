@@ -2231,7 +2231,9 @@ class ProjectController(
     private fun isSchemaBackup(name: String) = SCHEMA_BACKUP.matches(name)
 
     /** All saved projects, most recently modified first (including those archived before the projects page). */
-    fun listProjects(): List<ProjectInfo> = projectDir.listFiles { f -> f.name.endsWith(".fcproj") && !isSchemaBackup(f.name) }.orEmpty().map { f ->
+    fun listProjects(): List<ProjectInfo> = projectDir.listFiles { f -> f.name.endsWith(".fcproj") && !isSchemaBackup(f.name) &&
+        // (a delete a death cut short: being finished by the next sweep – M9, ProjectStore – not listed meanwhile)
+        !File(projectDir, f.name.removeSuffix(".fcproj") + ".deleting").exists() }.orEmpty().map { f ->
         val id = f.name.removeSuffix(".fcproj")
         val meta = runCatching { JSONObject(java.io.File(projectDir, "$id.media.json").readText()).optJSONObject("meta") }.getOrNull()
         val name = meta?.optString("name").orEmpty().ifBlank {
