@@ -114,7 +114,8 @@ class AudioPlanTest {
 
     /**
      * F68: a fade that doesn't reach its clip's edge (the engine keeps fades on the edges, but a project made elsewhere
-     * needn't) still sounds as before – full volume after a fade-out that ends inside the clip, not silence.
+     * needn't) still sounds as before – full volume after a fade-out that ends inside the clip, not silence. (The planner
+     * serves both paths: the old path's pieces and the continuous mix's voice gains, ContinuousPlanTest.theGainsAreTheOldPiecesRampsAndLevels.)
      */
     @Test
     fun aFadeEndingInsideItsClipKeepsTheRestOfTheClip() {

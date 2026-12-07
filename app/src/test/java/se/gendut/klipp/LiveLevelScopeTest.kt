@@ -121,7 +121,11 @@ class LiveLevelScopeTest {
         assertEquals(base, gains(comp))
     }
 
-    /** The track's volume ramps (after the effects) never apply a clip's drag, so it isn't heard twice. */
+    /**
+     * The old path (the continuous mix switched off – the default – or a project it can't play): the track's volume ramps
+     * (after the effects) never apply a clip's drag, so it isn't heard twice. (The continuous mix: the level once, before
+     * the clip's chain – LivePreviewTest.aDraggedLevelIsHeardOnItsClipAlone.)
+     */
     @Test fun theDragIsAppliedOncePerPiece() {
         val s = snap(withFx = true)
         val comp = preview(s, "p1", FxRegistry(FakeFx))

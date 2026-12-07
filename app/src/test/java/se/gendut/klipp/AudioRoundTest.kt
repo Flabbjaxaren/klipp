@@ -178,6 +178,11 @@ class AudioRoundTest {
         assertEquals(3, shorts(p.output).size)
     }
 
+    /**
+     * The old path's chains per piece (the continuous mix switched off – the default – or a project it can't play): a live
+     * value and a sync reach every piece's chain of a clip, and freeing takes them all. (The continuous mix's live
+     * controls: LivePreviewTest.)
+     */
     @Test fun registryLiveSyncAndRelease() {
         val fx = FakeFx()
         val r = FxRegistry(fx)
@@ -232,8 +237,10 @@ class AudioRoundTest {
              "clips":$clips,"transitions":$transitions}]}}"""))
 
     /**
-     * F68: a fade doesn't start a clip's effects over – the clip was cut into an item per fade edge, each with a new
-     * clip chain and a new track chain, so an echo's repeats stopped dead where the fade-out began.
+     * F68, the old path (the continuous mix switched off – the default – or a project it can't play, design 2.5): a fade
+     * doesn't start a clip's effects over – the clip was cut into an item per fade edge, each with a new clip chain and a
+     * new track chain, so an echo's repeats stopped dead where the fade-out began. (The continuous mix: one chain per
+     * clip and per track, ContinuousMixTest.aClipEffectGoesOnIntoItsTransitionHandle, aTrackEchoCarriesOnAcrossAClipBoundary.)
      */
     @Test fun oneEffectChainPerClipAcrossFades() {
         val s = fxSnap("""[{"id":12,"item":1,"name":"a","start":0,"duration":6,"sourceIn":0,"speed":1,"link":null,"levelDb":0,
@@ -248,9 +255,11 @@ class AudioRoundTest {
     }
 
     /**
-     * F68: in a dissolve each clip has one item of its own on the base sequence; its handle under the dissolve (the
-     * incoming clip before the cut, the outgoing one after it) is still a separate item with chains of its own, so both
-     * clips' effects start over at the cut – a known difference from a continuous mixer.
+     * F68, the old path (the continuous mix switched off – the default – or a project it can't play, design 2.5): in a
+     * dissolve each clip has one item of its own on the base sequence; its handle under the dissolve (the incoming clip
+     * before the cut, the outgoing one after it) is still a separate item with chains of its own, so both clips' effects
+     * start over at the cut. (The continuous mix: one voice and one chain per clip, its handle included –
+     * ContinuousPlanTest.oneVoicePerClipFromItsFirstAudibleFrameToItsLast, ContinuousMixTest.aClipEffectGoesOnIntoItsTransitionHandle.)
      */
     @Test fun aDissolveKeepsOneBaseChainPerClip() {
         val s = fxSnap("""[{"id":12,"item":1,"name":"a","start":0,"duration":3,"sourceIn":2,"speed":1,"link":null,"levelDb":0,
