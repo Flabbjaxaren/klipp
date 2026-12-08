@@ -315,6 +315,14 @@ fun ProgramMonitor(
                 gs.redraw = { if (!state.playing) playback.redraw() }
                 onDispose { gs.capture = null; gs.redraw = null }
             }
+            // the preview's sound failed (a planning error, a decoder or an effect failing as it played): it is silent – said
+            // on the picture with a way to try again, whatever else shows (the "Program" chip showed it only while proxies
+            // were being made – the alpha.14 review's B06)
+            val mixShown = se.gendut.klipp.engine.mix.ContinuousPreview.shown
+            if (mixShown.startsWith("failed")) MixFailedBanner(mixShown, Modifier.align(Alignment.BottomCenter).padding(10.dp)) {
+                playback.mixPreview.retry()
+                playback.refresh(state.playhead.toDouble())
+            }
             // long-press "Program" = diagnostics (which path playback takes, the layers, timings). Not on the color page:
             // its own labels lie in that corner (which side is the still when comparing, the scopes)
             var diag by remember { mutableStateOf(false) }
@@ -1059,6 +1067,25 @@ internal fun mixStatusLabel(): String? {
         s.startsWith("old path") -> stringResource(R.string.realmode_mix_old_path)
         s.startsWith("failed") -> stringResource(R.string.realmode_mix_failed)
         else -> stringResource(R.string.realmode_mix_continuous)
+    }
+}
+
+/**
+ * The preview's sound failed ([state]: "failed: <error>"): no sound, said – with "Try again" ([onRetry]) and the error
+ * itself behind "Details".
+ */
+@Composable
+internal fun MixFailedBanner(state: String, modifier: Modifier = Modifier, onRetry: () -> Unit) {
+    var details by remember { mutableStateOf(false) }
+    Column(
+        modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xE6202020)).padding(horizontal = 12.dp, vertical = 8.dp).testTag("mixFailed"),
+    ) {
+        Text(stringResource(R.string.realmode_mix_failed_banner), color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        if (details) Text(state.removePrefix("failed: "), color = K.OnSurfaceVar, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp).testTag("mixFailed:details"))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlatTextButton(onClick = onRetry, modifier = Modifier.testTag("mixFailed:retry")) { Text(stringResource(R.string.realmode_mix_retry)) }
+            if (!details) FlatTextButton(onClick = { details = true }, modifier = Modifier.testTag("mixFailed:more")) { Text(stringResource(R.string.realmode_mix_details)) }
+        }
     }
 }
 

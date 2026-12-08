@@ -157,6 +157,22 @@ class MixMediaSourceTest {
         assertTrue(!s.isReady)
     }
 
+    /**
+     * A period made for an order already let go (the project left while the player still played it): it threw on the
+     * player's own thread, where nothing caught it, and the app died (seen on a phone: a voice-over stopped by a project
+     * switch). It plays silence to its end instead.
+     */
+    @Test fun aPeriodOfAnOrderLetGoIsSilentNotACrash() {
+        val e = MixPreview.prepared("p#6", 1, plan(), null)
+        MixPreview.leave("p#6")
+        val (p, s) = period(e)
+        assertTrue(s.isReady)
+        assertEquals(C.TIME_END_OF_SOURCE, p.bufferedPositionUs)
+        val (got, _) = play(s, 3000)
+        assertEquals(3000 * 2, got.size)
+        assertTrue("silence", got.all { it == 0f })
+    }
+
     private fun readFrom(s: SampleStream, frames: Int): FloatArray {
         s.readData(FormatHolder(), DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL), SampleStream.FLAG_REQUIRE_FORMAT)
         return play(s, frames).first

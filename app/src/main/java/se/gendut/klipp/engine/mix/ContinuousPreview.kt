@@ -413,6 +413,15 @@ class ContinuousPreview internal constructor(
 
     private fun same(a: Double, b: Double) = kotlin.math.abs(a - b) <= 1e-6 * maxOf(1.0, kotlin.math.abs(a), kotlin.math.abs(b))
 
+    /**
+     * "Try again" after a failure (the alpha.14 review's B06): everything made for the project is let go and its sound is
+     * planned anew at the next update – the player is rebuilt for it ([revision]). Main thread.
+     */
+    fun retry() {
+        synchronized(lock) { leaveLocked(); state = "preparing" }
+        revision++
+    }
+
     fun release() {
         leave()
         worker.shutdownNow()

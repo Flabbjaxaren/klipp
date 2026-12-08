@@ -78,6 +78,21 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
 
     fun release(id: String) { synchronized(reserved) { reserved -= id } }
 
+    /** Projects being packed (a backup, a package export), how many times each – see [hold]. */
+    private val held = HashMap<String, Int>()
+
+    /**
+     * [id]'s files and media stay until [unhold]: a delete refuses it meanwhile ([delete] false, [isHeld] true). Taken
+     * under the store's lock – a delete already under way is waited for, and the packing then finds no project. A
+     * backup read the project's pair under the edit lock, but opened its media later with nothing to stop a delete of
+     * the project in between (the alpha.14 review's R03).
+     */
+    suspend fun hold(id: String) = lock.withLock { synchronized(held) { held[id] = (held[id] ?: 0) + 1 } }
+
+    fun unhold(id: String) { synchronized(held) { val n = (held[id] ?: 1) - 1; if (n <= 0) held.remove(id) else held[id] = n } }
+
+    fun isHeld(id: String): Boolean = synchronized(held) { id in held }
+
     /**
      * Deletes project [id]'s files – unless [mayDelete] says no (it is open), told under the lock, so a project opened
      * meanwhile is never deleted. [before] runs first (a thumbnail being written); [open] is the open project's links.
@@ -86,7 +101,7 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
      */
     suspend fun delete(id: String, mayDelete: () -> Boolean, open: () -> Collection<String>, isSchemaBackup: (String) -> Boolean,
                        before: suspend () -> Unit = {}): Boolean = lock.withLock {
-        if (!mayDelete()) return@withLock false
+        if (!mayDelete() || isHeld(id)) return@withLock false
         before()
         val links = open()
         withContext(Dispatchers.IO) { deleteFiles(id, links, isSchemaBackup) }
@@ -120,7 +135,7 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
             var finished = 0
             for (n in projectDir.list().orEmpty()) if (n.endsWith(DELETING)) {
                 val id = n.removeSuffix(DELETING)
-                if (id == openNow || synchronized(reserved) { id in reserved }) continue
+                if (id == openNow || synchronized(reserved) { id in reserved } || isHeld(id)) continue
                 deleteFiles(id, links) { false }
                 finished++
             }

@@ -71,6 +71,26 @@ class ProjectStoreTest {
         }
     }
 
+    /**
+     * The alpha.14 review's R03: a project being packed (a backup, a package export) is held – a delete refuses it, its
+     * files and its imported media folder stay; once let go it can be deleted.
+     */
+    @Test fun aProjectBeingPackedIsNotDeleted() = runBlocking {
+        project("p1", side(clip))
+        store.hold("p1")
+        assertTrue(store.isHeld("p1"))
+        assertFalse("refused while packed", deleteP1())
+        assertTrue(File(projects, "p1.fcproj").exists())
+        assertTrue("its media too", File(folder, "clip.mp4").exists())
+        // (a second packing of it at once: held until both let go)
+        store.hold("p1"); store.unhold("p1")
+        assertFalse(deleteP1())
+        store.unhold("p1")
+        assertFalse(store.isHeld("p1"))
+        assertTrue("deleted once let go", deleteP1())
+        assertFalse(File(projects, "p1.fcproj").exists())
+    }
+
     @Test fun aProjectCopiedWhileItIsDeletedKeepsItsMedia() {
         project("p1", side(clip))
         val ranBetween = deleteDuring {

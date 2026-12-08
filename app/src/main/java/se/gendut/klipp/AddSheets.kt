@@ -103,7 +103,8 @@ private fun AddSheet(
 /** A voice-over: the timeline plays from the playhead while it records; the sheet stays low so the picture shows. */
 @Composable
 internal fun VoiceSheet(vo: VoiceOverUi, onDismiss: () -> Unit) {
-    AddSheet(stringResource(R.string.panels_voice_over), "voiceSheet", onDismiss, canClose = { vo.phase == 0 }, tall = false) {
+    // (closable during the countdown – which closing calls off – not while it records: Stop places the take, R05)
+    AddSheet(stringResource(R.string.panels_voice_over), "voiceSheet", { if (vo.phase > 0) vo.onStop(); onDismiss() }, canClose = { vo.phase >= 0 }, tall = false) {
         VoiceOverCard(vo)
     }
 }

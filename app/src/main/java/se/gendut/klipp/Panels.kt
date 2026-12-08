@@ -651,7 +651,11 @@ internal fun VoiceOverCard(vo: VoiceOverUi) {
         if (vo.tracks <= DEFAULT_AUDIO_TRACKS) for (i in 0 until vo.tracks) SpringChip("A${i + 1}", vo.track == i, { if (vo.phase == 0) vo.track = i })
         when {
             vo.phase == 0 -> SpringChip(stringResource(R.string.panels_record), false, { haptics.confirm(); vo.onStart() }, Modifier.testTag("voStart"), selectedColor = K.Error)
-            vo.phase > 0 -> Text("${vo.phase} …", color = K.Error, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 8.dp))
+            // (the countdown can be called off: Cancel stops it before anything is recorded – R05)
+            vo.phase > 0 -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${vo.phase} …", color = K.Error, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 8.dp))
+                SpringChip(stringResource(R.string.app_cancel), false, { haptics.tick(); vo.onStop() }, Modifier.testTag("voCancel"))
+            }
             else -> SpringChip(stringResource(R.string.panels_stop), true, { haptics.confirm(); vo.onStop() }, Modifier.testTag("voStop"), selectedColor = K.Error, selectedText = Color.White)
         }
     }

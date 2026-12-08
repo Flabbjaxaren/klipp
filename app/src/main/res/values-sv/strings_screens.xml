@@ -296,6 +296,9 @@
     <string name="realmode_mix_continuous">ljud: kontinuerligt</string>
     <string name="realmode_mix_old_path">ljud: gamla vägen</string>
     <string name="realmode_mix_failed">ljud: fel</string>
+    <string name="realmode_mix_failed_banner">Inget ljud i förhandsvisningen: mixen kunde inte förberedas</string>
+    <string name="realmode_mix_retry">Försök igen</string>
+    <string name="realmode_mix_details">Detaljer</string>
     <plurals name="projectsscreen_proxy_progress">
         <item quantity="one">Pågår: %1$d fil(er).</item>
         <item quantity="other">Pågår: %1$d fil(er).</item>

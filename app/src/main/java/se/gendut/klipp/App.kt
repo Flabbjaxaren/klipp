@@ -548,10 +548,12 @@ private fun KlippAppContent(
     val recorder = remember(context) { VoiceOverRecorder(context) }
     androidx.compose.runtime.DisposableEffect(recorder) { onDispose { recorder.stopQuietly() } }
     var voiceStart by remember { mutableStateOf(0.0) }
+    // the countdown and start, cancellable (Stop during the countdown, the sheet closed, the project left – R05)
+    val voiceJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
     fun startVoice() {
         if (controller == null || playback == null || voice.phase != 0) return
         voice.phase = 3 // immediately, so a double tap doesn't start two recordings
-        scope.launch {
+        voiceJob[0] = scope.launch {
             state.playing = false
             voiceStart = state.playhead.toDouble()
             for (n in 3 downTo 1) { voice.phase = n; haptics.tick(); kotlinx.coroutines.delay(700) }
@@ -563,14 +565,21 @@ private fun KlippAppContent(
             state.playing = true
         }
     }
-    fun stopVoice() {
+    /**
+     * Stops the voice-over: during the countdown it is called off (nothing recorded); while recording the take is placed –
+     * [leaving]: the project is being left, and the take goes into it before the switch (not into the next one).
+     */
+    fun stopVoice(leaving: Boolean = false) {
+        if (voice.phase in 1..3) { voiceJob[0]?.cancel(); voiceJob[0] = null; voice.phase = 0; return }
         if (voice.phase != -1) return
         state.playing = false
         playback?.recordingMute = false
         voice.phase = 0
         val f = recorder.stop()
         if (f == null) { toaster.show(Str.t(R.string.app_nothing_recorded)); return }
-        controller?.placeRecording(f, voiceStart, voice.track, Str.t(R.string.app_voiceover_name, java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())))
+        val name = Str.t(R.string.app_voiceover_name, java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date()))
+        if (leaving) controller?.placeRecordingBeforeLeaving(f, voiceStart, voice.track, name)
+        else controller?.placeRecording(f, voiceStart, voice.track, name)
     }
     val micPermission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startVoice() else toaster.show(Str.t(R.string.app_mic_permission))
@@ -585,6 +594,14 @@ private fun KlippAppContent(
     }
     // recording stops if playback stops (end of the timeline, pause)
     LaunchedEffect(state.playing) { if (!state.playing && voice.phase == -1) stopVoice() }
+    // the app goes to the background (home, the screen locked, a call): a countdown is called off and a recording stops
+    // with its take placed – it went on with the app unseen, its microphone cut off by the system (R05)
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP && voice.phase != 0) stopVoice() }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
     val audioTools = remember(controller) {
         controller?.let { c ->
             // (F68: a track's dragged effect values being saved – named as the live controls name them)
@@ -828,7 +845,7 @@ private fun KlippAppContent(
             }
         }
         // (another project is about to be opened: the analyses running for this one stop – see leaveProjectAnalyses)
-        controller.onProjectLeaving = { leaveProjectAnalyses(); playback?.mixPreview?.leave() }
+        controller.onProjectLeaving = { leaveProjectAnalyses(); playback?.mixPreview?.leave(); stopVoice(leaving = true) }
         controller.onExtraRestore = { o ->
             gs.load(o.optJSONObject("grades"))
             state.magSide = MagSide.fromJson(o.optJSONObject("magnetic"))

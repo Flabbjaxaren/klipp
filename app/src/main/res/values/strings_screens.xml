@@ -296,6 +296,9 @@
     <string name="realmode_mix_continuous">sound: continuous</string>
     <string name="realmode_mix_old_path">sound: old path</string>
     <string name="realmode_mix_failed">sound: failed</string>
+    <string name="realmode_mix_failed_banner">No sound in the preview: its mix couldn\'t be prepared</string>
+    <string name="realmode_mix_retry">Try again</string>
+    <string name="realmode_mix_details">Details</string>
     <plurals name="projectsscreen_proxy_progress">
         <item quantity="one">In progress: %1$d file.</item>
         <item quantity="other">In progress: %1$d files.</item>

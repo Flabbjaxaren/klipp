@@ -112,6 +112,7 @@
     <string name="projectcontroller_package_too_large">the project is too large for a Klipp project package</string>
     <string name="projectcontroller_copy_save_failed">The project couldn\'t be saved, so no copy was made – the newest changes would have been missing from it. Free some space on the phone and try again.</string>
     <string name="projectcontroller_duplicate_failed">Couldn\'t duplicate the project: %1$s</string>
+    <string name="projectcontroller_delete_while_packing">The project is being backed up or exported – delete it once that is done</string>
     <string name="projectcontroller_open_another_first">Open another project first</string>
     <string name="projectcontroller_change_failed">Couldn\'t change: %1$s</string>
     <string name="projectcontroller_sequence_now">The project is now %1$d×%2$d · %3$s fps</string>
@@ -123,6 +124,7 @@
     <string name="projectcontroller_no_speech">No speech on the other audio tracks to duck against</string>
     <string name="projectcontroller_ducking_failed">Ducking failed: %1$s</string>
     <string name="projectcontroller_no_audio">There\'s no audio on the timeline</string>
+    <string name="projectcontroller_measure_elsewhere">Another project was opened while the mix was measured – measure again</string>
     <string name="projectcontroller_mix_silent">The mix is silent</string>
     <string name="projectcontroller_voiceover_placed">Voice-over placed on A%1$d</string>
     <string name="projectcontroller_voiceover_failed">Couldn\'t add the voice-over: %1$s</string>
@@ -252,6 +254,7 @@
     <string name="tts_failed">This phone has no voice for the language</string>
     <string name="projectcontroller_undo_caption_style">Caption style</string>
     <string name="projectcontroller_undo_delete_caption_tracks">Delete empty caption tracks</string>
+    <string name="projectcontroller_relink_elsewhere">The folder search ended after another project was opened – nothing was linked</string>
     <string name="projectcontroller_relinked">Found %1$d of %2$d missing files</string>
     <string name="projectcontroller_relink_failed">%1$s could not be opened</string>
     <string name="analysis_not_kept">Not used: the project or the clip changed while it ran</string>

@@ -71,7 +71,10 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
         // (the period that attached last owns the order's feeder – a composition rebuilt for its picture takes it over,
         // its session and what it rendered with it; a period no longer owning it reads and seeks nothing. The feeder is
         // always the order's current one: one that failed is replaced, and a period owning the order again plays that)
-        init { entry.attach(this) }
+        // (an order let go before its period came – the project left while the player still played it, a voice-over
+        // stopped by the switch: its attach refused on the player's own thread, where nothing caught it, and the app
+        // died. Such a period plays silence to its end and is replaced with the player)
+        private val orphan = runCatching { entry.attach(this) }.isFailure
         private var released = false
 
         override fun prepare(callback: MediaPeriod.Callback, positionUs: Long) { callback.onPrepared(this) }
@@ -100,6 +103,7 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
 
         /** As far as the feeder has rendered past the read point (the end: everything). */
         override fun getBufferedPositionUs(): Long {
+            if (orphan) return C.TIME_END_OF_SOURCE
             val s = streams.firstOrNull() ?: return C.TIME_END_OF_SOURCE
             val f = entry.ownedBy(this)?.second ?: return usOf(s.frame)
             // (a start's silence before the playhead is there already: the mix follows from the playhead)
@@ -164,6 +168,7 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
             }
 
             override fun isReady(): Boolean {
+                if (orphan) return true
                 val f = owned() ?: return false
                 return !f.isClosed && (frame < silentUntil || held > 0 || f.buffered > 0 || frame >= entry.plan.totalFrames || f.failed != null)
             }
@@ -175,6 +180,19 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
                     return C.RESULT_FORMAT_READ
                 }
                 if (frame >= entry.plan.totalFrames) { buffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM); return C.RESULT_BUFFER_READ }
+                if (orphan) {
+                    // (an order let go: silence to its end)
+                    val n = minOf(1024L, entry.plan.totalFrames - frame).toInt()
+                    buffer.timeUs = usOf(frame)
+                    buffer.addFlag(C.BUFFER_FLAG_KEY_FRAME)
+                    if (readFlags and SampleStream.FLAG_OMIT_SAMPLE_DATA == 0) {
+                        buffer.ensureSpaceForWrite(n * ch * 4)
+                        val b = buffer.data!!.order(ByteOrder.nativeOrder())
+                        for (i in 0 until n * ch) b.putFloat(0f)
+                    }
+                    if (readFlags and SampleStream.FLAG_PEEK == 0) frame += n
+                    return C.RESULT_BUFFER_READ
+                }
                 // (a block kept by a peek is given only while its mix still plays: after the project is left or the
                 // order replaced, nothing of it is heard)
                 val feeder = owned()

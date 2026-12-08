@@ -58,4 +58,8 @@ object FolderIndex {
  * is the file the project was made with (its content's fingerprint, length, picture size and rate). Asked: one of
  * [files] linked anyway (a converted copy of the same take), or the file left missing.
  */
-data class RelinkDoubt(val item: Long, val name: String, val size: Long?, val duration: Double, val files: List<Pair<FolderIndex.Found, android.net.Uri>>)
+data class RelinkDoubt(
+    val item: Long, val name: String, val size: Long?, val duration: Double, val files: List<Pair<FolderIndex.Found, android.net.Uri>>,
+    /** The project load it was found in (ProjectController.projectEpoch): another project's item numbers are other media. */
+    val epoch: Long = 0,
+)

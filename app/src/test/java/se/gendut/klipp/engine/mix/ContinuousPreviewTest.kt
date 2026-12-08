@@ -43,6 +43,25 @@ class ContinuousPreviewTest {
         } finally { p.release() }
     }
 
+    /** The alpha.14 review's B06: "Try again" after a failed planning plans anew (here: the second time it is refused). */
+    @Test fun tryingAgainAfterAFailurePlansAnew() {
+        var calls = 0
+        val p = preview { _, _, _, _ -> if (++calls == 1) throw IllegalStateException("a bug") else ContinuousOrder.Unsupported("second time") }
+        try {
+            settled(p)
+            assertTrue(p.state, p.state.startsWith("failed"))
+            // (asked again without retry: the failure stands – nothing is planned again on its own)
+            p.update(s, uriOf, load, 1f); Thread.sleep(50)
+            assertEquals(1, calls)
+            val rev = ContinuousPreview.revision
+            p.retry()
+            assertEquals("the player is rebuilt", rev + 1, ContinuousPreview.revision)
+            assertNull(settled(p))
+            assertEquals(2, calls)
+            assertEquals("old path: second time", p.state)
+        } finally { p.release() }
+    }
+
     @Test fun aProjectTheCoreCantPlayIsTheOldPathSaid() {
         val p = preview { _, _, _, _ -> ContinuousOrder.Unsupported("denoise as a track insert") }
         try {
