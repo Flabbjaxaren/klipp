@@ -176,6 +176,42 @@ class TimelineTransitionTest {
         assertEquals("remove 7", fake.log.last())
     }
 
+    /**
+     * A low track (V2, 40 dp): the edge of a selected clip trims – the fade dots took the top 24 dp and 17 dp to each side,
+     * nearly all of the edge, so a drag there gave a fade out instead. The dot itself still fades.
+     */
+    @Test
+    fun onALowTrackTheEdgeTrimsAndOnlyTheDotFades() {
+        // (a title far off on V3 keeps that track full height: empty tracks shrink to a slim lane)
+        fun clips() = listOf(Clip(1, "A003", ClipKind.VIDEO, 2, 0f, 20f, 0f, 30f, 0), Clip(2, "logo", ClipKind.VIDEO, 1, 4f, 8f, 0f, 30f, 0),
+            Clip(3, "Titel", ClipKind.TITLE, 0, 40f, 5f, 0f, 5f, 0))
+        val fake = FakeProps()
+        val st = EditorState(clips()).apply { props = fake; playhead = 20f; selected = 2L }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { Timeline(st, Tool.SELECT, Modifier.fillMaxSize()) } } }
+        rule.waitForIdle()
+        fun drag(sec: Float, yDp: Float, by: Float) = rule.onNodeWithTag("timeline").performTouchInput {
+            val from = pt(sec, yDp)
+            down(from)
+            for (i in 1..12) moveTo(Offset(from.x + 16f * density * by * i / 12, from.y))
+            up()
+        }
+        val noFade = { fake.log.none { it.startsWith("onesided") || it.startsWith("fade") } }
+        // V2 is 40–80 dp down; the clip ends at 12 s. Its right edge, 2 dp inside, halfway down: a trim to 10 s
+        drag(12f - 2f / 16f, 60f, -2f)
+        rule.waitForIdle()
+        assertTrue(fake.log.toString(), noFade())
+        assertEquals(6f, st.clips.first { it.id == 2L }.length, 0.1f)
+        // just outside the edge, near the top: a trim too (the dot's zone reached past the clip)
+        drag(10f + 2f / 16f, 46f, -2f)
+        rule.waitForIdle()
+        assertTrue(fake.log.toString(), noFade())
+        assertEquals(4f, st.clips.first { it.id == 2L }.length, 0.1f)
+        // the dot (9 dp in from the top corner): a fade out
+        drag(8f - 9f / 16f, 44f, -1.5f)
+        rule.waitForIdle()
+        assertTrue(fake.log.toString(), fake.log.lastOrNull()?.startsWith("onesided ut ") == true)
+    }
+
     @Test
     fun linkedAudioFollowsTrimWhileDragging() {
         val clips = listOf(

@@ -293,7 +293,10 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
     val fadeDotInsetPx = with(density) { 9.dp.toPx() }
     /** A fade dragged this close to nothing snaps to nothing (a short distance: short fades stay possible). */
     val fadeZeroPx = with(density) { 6.dp.toPx() }
+    /** How far down from the clip's top its fade dots can be grabbed: the top 40 % of the track, between these two (on a
+     *  low track the rest of the edge trims – the dots took nearly all of it). */
     val fadeTopPx = with(density) { 24.dp.toPx() }
+    val fadeTopMinPx = with(density) { 14.dp.toPx() }
     val transEdgePx = with(density) { 14.dp.toPx() }
     /** How far outside a transition its edge can be grabbed. */
     val transEdgeOutPx = with(density) { 6.dp.toPx() }
@@ -791,13 +794,15 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     val ty = yOf(a.track.value)
                                     val x0 = a.start.value * pps
                                     val x1 = (a.start.value + a.len.value) * pps
-                                    if (y >= ty - 6f && y <= ty + fadeTopPx && x1 - x0 > fadeZonePx * 2) {
-                                        // (where the dots are drawn: in the corners, or at the ends of the fades there are)
+                                    val fadeTop = (hOf(a.track.value) * 0.4f).coerceIn(fadeTopMinPx, fadeTopPx)
+                                    if (y >= ty - 6f && y <= ty + fadeTop && x1 - x0 > fadeZonePx * 2) {
+                                        // (where the dots are drawn: in the corners, or at the ends of the fades there are) –
+                                        // only near the dot and inside the clip: outside its edge, the drag trims
                                         val nearIn = abs(cx - (x0 + fadeDotInsetPx + fadeReach(state.transitions, null, sel, true) * pps))
                                         val nearOut = abs(cx - (x1 - fadeDotInsetPx - fadeReach(state.transitions, null, sel, false) * pps))
-                                        val zone = fadeZonePx * 0.65f
-                                        if (nearIn <= zone && nearIn <= nearOut) return@run Hit.Fade(sel, true)
-                                        if (nearOut <= zone) return@run Hit.Fade(sel, false)
+                                        val zone = fadeZonePx * 0.5f
+                                        if (cx >= x0 && nearIn <= zone && nearIn <= nearOut) return@run Hit.Fade(sel, true)
+                                        if (cx <= x1 && nearOut <= zone) return@run Hit.Fade(sel, false)
                                     }
                                 }
                             }
