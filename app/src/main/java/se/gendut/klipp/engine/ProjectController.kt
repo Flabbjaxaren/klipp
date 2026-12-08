@@ -181,7 +181,7 @@ class ProjectController(
     // the open project's side of the MotionCam develops (McrawStore): set while this controller lives
     private val mcrawRelink: (Uri, Uri) -> Unit = { old, new -> relinkMcraw(old, new) }
     private val mcrawHas: (Uri) -> Boolean = { u -> uris.containsValue(u) }
-    private val mcrawRemove: (Uri) -> Unit = { u -> uris.filterValues { it == u }.keys.toList().takeIf { it.isNotEmpty() }?.let { deleteMedia(it, emptyList()) } }
+    private val mcrawRemove: (Uri, String) -> Unit = { u, why -> removePlaceholder(u, why) }
     // (an import done: what it left as placeholders is developed now, not at the project's next change)
     private val mcrawKick: () -> Unit = { runCatching { McrawStore.finishDrafts(context, uris.values.toList()) } }
 
@@ -227,6 +227,28 @@ class ProjectController(
             }
             if (n > 0) { refresh(true); saveLocked(); Proxies.request(context, new) }
         }
+    }
+
+    /**
+     * A RAW placeholder whose video can't be imported ([McrawStore.giveUp]): its media and clips go, as the app's own
+     * step (no undo brings back a clip that never plays), and [why] is said. Nothing when the open project doesn't have it.
+     */
+    private fun removePlaceholder(u: Uri, why: String) = scope.launch {
+        var removed = false
+        editLock.withLock {
+            val items = uris.filterValues { it == u }.keys.toList()
+            if (items.isEmpty()) return@withLock
+            val clips = snapshot.sequence?.let { q -> (q.video + q.audio).flatMap { t -> t.clips.filter { it.item in items }.map { it.id } } }.orEmpty()
+            silently {
+                if (clips.isNotEmpty()) engine.tryExec("edit.clear", JSONObject().put("clips", JSONArray(clips)))
+                engine.tryExec("project.delete", JSONObject().put("items", JSONArray(items)))
+            }
+            items.forEach { uris.remove(it); offline.remove(it) }
+            refresh(true)
+            saveLocked()
+            removed = true
+        }
+        if (removed) onMessage(why)
     }
 
     /** Set by the UI: opens the file picker for captions. */

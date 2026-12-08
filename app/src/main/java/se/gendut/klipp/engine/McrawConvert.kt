@@ -88,7 +88,14 @@ object McrawConvert {
         }
     }
 
-    class Result(val uri: Uri?, val summary: String, val log: String)
+    /**
+     * [unreadable]: the failure lies in the file itself (not a RAW video Klipp reads, it can't be opened, too many frames
+     * can't be read) – developing it again gives the same; a placeholder for it is taken out of the project.
+     */
+    class Result(val uri: Uri?, val summary: String, val log: String, val unreadable: Boolean = false)
+
+    /** A failure that lies in the file itself (see [Result.unreadable]). */
+    private class Unreadable(message: String) : Exception(message)
 
     /**
      * Develops [src] into [outFile] (written as .part, renamed when done) at [ei] (≤ 0: Auto, see [autoEi]) into [out]
@@ -113,12 +120,12 @@ object McrawConvert {
         val log = StringBuilder()
         // (the sound thread writes here too)
         fun line(s: String) { synchronized(log) { log.append(s).append('\n') } }
-        val lib = RawLib.of(ctx, src) ?: return Result(null, "Not a RAW video Klipp develops (MCRAW, RRAW or a DNG folder)", "")
+        val lib = RawLib.of(ctx, src) ?: return Result(null, "Not a RAW video Klipp develops (MCRAW, RRAW or a DNG folder)", "", unreadable = true)
         if (!lib.available) return Result(null, "RAW library not loaded", "")
         val name = runCatching {
             ctx.contentResolver.query(src, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
         }.getOrNull() ?: "mcraw"
-        val source = lib.openSource(ctx, src) ?: return Result(null, "Could not open it as RAW video (MCRAW, RRAW or a DNG folder)", "")
+        val source = lib.openSource(ctx, src) ?: return Result(null, "Could not open it as RAW video (MCRAW, RRAW or a DNG folder)", "", unreadable = true)
         val h = source.h
         val part = java.io.File(outFile.path + ".part")
         try {
@@ -361,7 +368,7 @@ object McrawConvert {
             // frames that couldn't be read are left out (the frame before holds there – the clip's length stays): a few
             // are said; many, or all, are no develop (F115: any number went in as a good develop). Checked once the
             // encoder and the muxer are closed – the part file goes with the failure
-            if (failed > 0 && (encoded == 0 || failed * 10 > n)) error("$failed of $n frames couldn't be read")
+            if (failed > 0 && (encoded == 0 || failed * 10 > n)) throw Unreadable("$failed of $n frames couldn't be read")
             if (!part.renameTo(outFile)) error("could not write ${outFile.name}")
             progress(1f)
             line("encoded $encoded frames (failed $failed) in ${"%.1f".format(secs)} s → ${"%.1f".format(encoded / secs)} fps (${"%.2f".format(encoded / secs / fps)}× real time)")
@@ -374,7 +381,8 @@ object McrawConvert {
             line("error: $e")
             appendLog(ctx, "Conversion failed: ${e.message}", log)
             runCatching { part.delete() }
-            return Result(null, "Conversion failed: ${e.message}", log.toString())
+            // (a container whose details don't parse is the file's too; an encoder or a write that failed is not)
+            return Result(null, "Conversion failed: ${e.message}", log.toString(), unreadable = e is Unreadable || e is org.json.JSONException)
         } finally {
             source.close()
         }

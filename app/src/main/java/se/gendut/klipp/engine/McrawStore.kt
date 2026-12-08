@@ -167,8 +167,25 @@ object McrawStore {
     @Volatile var relink: ((old: Uri, new: Uri) -> Unit)? = null
     /** Whether the open project has a media item on this file (a placeholder handed over, see [Placeholder]). Main thread. */
     @Volatile var has: ((Uri) -> Boolean)? = null
-    /** Takes this file's media out of the open project, with its clips (a placeholder whose develop failed). */
-    @Volatile var remove: ((Uri) -> Unit)? = null
+    /**
+     * Takes this file's media out of the open project, with its clips, and says [why] (a placeholder whose RAW video
+     * can't be imported – see [giveUp]). Set by the open project.
+     */
+    @Volatile var remove: ((Uri, why: String) -> Unit)? = null
+
+    /** Placeholders given up on in this run: not developed again (an undo can't bring them back – their removal isn't a step). */
+    private val givenUp = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * The RAW video behind [placeholder] can't be imported ([reason]: the develop's first line): the placeholder and its
+     * clips are taken out of the open project and the user is told – it stayed in the project for good, a clip that
+     * never played. Main thread.
+     */
+    fun giveUp(placeholder: Uri, name: String, reason: String) {
+        givenUp += placeholder.toString()
+        val why = reason.removePrefix("Conversion failed: ").ifBlank { se.gendut.klipp.Str.t(se.gendut.klipp.R.string.mcraw_cannot_read) }
+        remove?.invoke(placeholder, se.gendut.klipp.Str.t(se.gendut.klipp.R.string.mcraw_placeholder_removed, name, why))
+    }
     /** Develops what the open project still has as quick develops or placeholders (set by the open project). */
     @Volatile var kick: (() -> Unit)? = null
 
@@ -226,7 +243,7 @@ object McrawStore {
             // a quick develop's full one; and a placeholder no import is developing any more (the app was closed
             // meanwhile – it stayed a placeholder for good)
             val left = Placeholder.isPlaceholder(u) && !importing && (tries[u.toString()] ?: 0) < 2
-            if (!(isDraft(app, u) || left) || !queued.add(u.toString())) continue
+            if (u.toString() in givenUp || !(isDraft(app, u) || left) || !queued.add(u.toString())) continue
             if (left) tries[u.toString()] = (tries[u.toString()] ?: 0) + 1
             if (drafts++ == 0) Proxies.hold(true)
             bg.launch {
@@ -250,6 +267,10 @@ object McrawStore {
                         queued.remove(u.toString())
                         // the full develop takes the draft's place first, then the proxies go on (none for the draft)
                         if (r?.uri != null) relink?.invoke(u, r.uri)
+                        // a placeholder that can't become a clip: its RAW video unreadable (or its note gone), or the
+                        // last try failed too – out of the project, said (a quick develop stays: it plays)
+                        else if (left && (info == null || r?.unreadable == true || (tries[u.toString()] ?: 0) >= 2))
+                            giveUp(u, info?.name ?: Placeholder.clipName(u) ?: "RAW", r?.summary?.lineSequence()?.firstOrNull().orEmpty())
                         if (drafts == 0 && !importing) Proxies.hold(false)
                     }
                 }

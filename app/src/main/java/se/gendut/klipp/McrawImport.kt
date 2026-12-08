@@ -68,9 +68,11 @@ private suspend fun importAll(ctx: Context, picked: List<Uri>, names: List<Strin
             // the placeholder must be in the project before it can be replaced (its import runs on its own)
             var waited = 0
             while (waited < 20_000 && withContext(Dispatchers.Main) { store.has?.invoke(p) } == false) { delay(100); waited += 100 }
-            // (not developed: the placeholder stays – it is noted, and developed again once the import is done)
+            // (not developed: the placeholder stays – it is noted, and developed again once the import is done; one whose
+            // RAW video can't be read goes at once, said: developing it again gives the same)
             if (r.uri != null) withContext(Dispatchers.Main) { store.relink?.invoke(p, r.uri) }
-            if (r.uri == null) { status(Str.t(R.string.mcraw_not_developed, name, r.summary.lineSequence().firstOrNull().orEmpty())); delay(2500) }
+            else if (r.unreadable) withContext(Dispatchers.Main) { store.giveUp(p, name, r.summary.lineSequence().firstOrNull().orEmpty()) }
+            else { status(Str.t(R.string.mcraw_not_developed, name, r.summary.lineSequence().firstOrNull().orEmpty())); delay(2500) }
         }
         return
     }
