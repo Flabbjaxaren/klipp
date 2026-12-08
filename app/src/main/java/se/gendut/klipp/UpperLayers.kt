@@ -1003,6 +1003,8 @@ private fun OverlayText(plan: LayerPlan, state: EditorState, controller: Project
     val hw = plan.width / 2
     val hh = plan.height / 2
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    // a picture's blend mode, as the export's compositor (the program image is then in a TextureView: usesBlendModes)
+    val grades = LocalGradeState.current?.grades
     Canvas(Modifier.fillMaxSize()) {
         // read in the draw phase: during playback only the drawing is redone, nothing is recomposed every frame
         // (at – or past – the timeline's very end: its last frame's titles and captions, as the picture under them – lastFrameAt)
@@ -1022,7 +1024,8 @@ private fun OverlayText(plan: LayerPlan, state: EditorState, controller: Project
             val mx = if (c?.x != null) (c.x / plan.width * 2 - 1).toFloat() else 0f
             val my = if (c?.y != null) (1 - c.y / plan.height * 2).toFloat() else 0f
             val k = ((c?.scale ?: 100.0) / 100.0).toFloat()
-            drawPlaced(img, se.gendut.klipp.engine.Placement(0f, 0f, mx, my, k, -(c?.rotation ?: 0.0).toFloat(), sg.alpha(t)), hw, hh)
+            val bm = sg.clip?.let { cl -> grades?.get(cl.id)?.layer?.blend }?.let(::composeBlend) ?: androidx.compose.ui.graphics.BlendMode.SrcOver
+            drawPlaced(img, se.gendut.klipp.engine.Placement(0f, 0f, mx, my, k, -(c?.rotation ?: 0.0).toFloat(), sg.alpha(t)), hw, hh, bm)
         }
         for (captions in OVERLAY_KINDS) {
             // the playhead is a Float: a frame's time can come out a hair before the title's start – the same margin as the clips.

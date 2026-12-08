@@ -87,7 +87,7 @@ import kotlin.math.roundToInt
  * (bgX, bgY) in the frame, scaled and rotated around it. [frameW]×[frameH] = the program frame's size in pixels;
  * the image is drawn at the same scale.
  */
-fun DrawScope.drawPlaced(img: ImageBitmap, p0: Placement, frameW: Int, frameH: Int) {
+fun DrawScope.drawPlaced(img: ImageBitmap, p0: Placement, frameW: Int, frameH: Int, blendMode: androidx.compose.ui.graphics.BlendMode = androidx.compose.ui.graphics.BlendMode.SrcOver) {
     if (p0.alpha < 0.003f) return
     // a title drawn larger than the frame (its text goes past it): placed by that region
     val p = p0.inArt(se.gendut.klipp.engine.TitleArt.regionOf(img.asAndroidBitmap()))
@@ -103,7 +103,7 @@ fun DrawScope.drawPlaced(img: ImageBitmap, p0: Placement, frameW: Int, frameH: I
         rotate(-p.rotation, Offset.Zero) {
             scale(p.scale, p.scale, Offset.Zero) {
                 translate(-ox, -oy) {
-                    drawImage(img, dstSize = IntSize(ow.roundToInt().coerceAtLeast(1), oh.roundToInt().coerceAtLeast(1)), dstOffset = IntOffset.Zero, alpha = p.alpha.coerceIn(0f, 1f))
+                    drawImage(img, dstSize = IntSize(ow.roundToInt().coerceAtLeast(1), oh.roundToInt().coerceAtLeast(1)), dstOffset = IntOffset.Zero, alpha = p.alpha.coerceIn(0f, 1f), blendMode = blendMode)
                 }
             }
         }
