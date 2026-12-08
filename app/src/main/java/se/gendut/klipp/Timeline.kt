@@ -2304,11 +2304,13 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                 // where two video clips meet without a transition: a small + on the edit point (a tap there selects it, and
                 // the transitions come up – as simple mode's strip shows it). Not on the selected clip's edges (its trim
                 // handles), not between clips too narrow for it, not while something is dragged or the razor is out
+                // (the chosen edit point drawn as its + here – then not as the marker below)
+                var plusChosen = false
                 if (tool != Tool.RAZOR && state.props != null && !state.groupSelected && anims.values.none { it.lift.value > 0.01f }) {
                     for ((l, r) in state.cutPairs()) {
                         if (l.kind.track != TrackKind.VIDEO || l.id == state.selected || r.id == state.selected) continue
                         if (minOf(l.length, r.length) * pps < plusRoomPx) continue
-                        if (state.selectedCut?.let { it.left == l.id && it.right == r.id } == true) continue
+                        val chosen = state.selectedCut?.let { it.left == l.id && it.right == r.id } == true
                         if (state.transitions.any { it.track == l.track && it.anchor == 0 && abs(it.cut - r.start) < 0.02f }) continue
                         val x = r.start * pps - sx()
                         val top = rulerPx + yOf(l.track.toFloat()) - scrollY
@@ -2316,18 +2318,40 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                         if (x < -20f || x > size.width + 20f || top + h < rulerPx || top > size.height) continue
                         val c = Offset(x, top + h / 2f)
                         // a bare +, no disc – a dark edge under it keeps it readable on any picture
-                        val arm = minOf(plusArmPx, h / 2f - 3.dp.toPx())
+                        val arm = minOf(plusArmPx, h / 2f - 3.dp.toPx()) * (if (chosen) 1.12f else 1f)
                         if (arm < 3.dp.toPx()) continue
-                        val sw = 1.5.dp.toPx()
+                        // chosen: the + in the accent, and the two clips' ends at the edit point framed in it (inside their
+                        // edges, as a selected clip's border) – which two clips meet there
+                        if (chosen) {
+                            val bw = 2.dp.toPx()
+                            val reach = 16.dp.toPx()
+                            val cTop = top + clipInsetPx + bw / 2
+                            val cH = h - clipInsetPx * 2 - bw
+                            val rad = CornerRadius(8.dp.toPx() - bw / 2)
+                            val lx0 = l.start * pps - sx()
+                            val rx1 = (r.start + r.length) * pps - sx()
+                            // (open around the + itself, so the two don't run together)
+                            val gap = arm + 3.dp.toPx()
+                            for ((y0, y1) in listOf(top to c.y - gap, c.y + gap to top + h)) {
+                                clipRect(maxOf(lx0, x - reach), y0, x, y1) {
+                                    drawRoundRect(K.Primary, Offset(lx0 + bw / 2, cTop), Size(x - lx0 - bw, cH), rad, style = androidx.compose.ui.graphics.drawscope.Stroke(bw))
+                                }
+                                clipRect(x, y0, minOf(rx1, x + reach), y1) {
+                                    drawRoundRect(K.Primary, Offset(x + bw / 2, cTop), Size(rx1 - x - bw, cH), rad, style = androidx.compose.ui.graphics.drawscope.Stroke(bw))
+                                }
+                            }
+                        }
+                        if (chosen) plusChosen = true
+                        val sw = (if (chosen) 2.2 else 1.5).dp.toPx()
                         val round = androidx.compose.ui.graphics.StrokeCap.Round
-                        for ((col, w) in listOf(Color.Black.copy(alpha = 0.55f) to sw + 2.dp.toPx(), Color.White to sw)) {
+                        for ((col, w) in listOf(Color.Black.copy(alpha = 0.55f) to sw + 2.dp.toPx(), (if (chosen) K.Primary else Color.White) to sw)) {
                             drawLine(col, Offset(c.x - arm, c.y), Offset(c.x + arm, c.y), w, cap = round)
                             drawLine(col, Offset(c.x, c.y - arm), Offset(c.x, c.y + arm), w, cap = round)
                         }
                     }
                 }
                 // selected edit point: a bright marker over the boundary
-                state.selectedCut?.let { cut ->
+                state.selectedCut?.takeUnless { plusChosen }?.let { cut ->
                     val x = cut.t * pps - sx()
                     val top = rulerPx + yOf(cut.track.toFloat()) - scrollY
                     val h = hOf(cut.track.toFloat())
