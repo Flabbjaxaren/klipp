@@ -3549,6 +3549,46 @@ class ProjectController(
         }
     }
 
+    /**
+     * The loudness (LUFS, true peak, LRA) of the mix as it plays and exports: rendered through the continuous mix at
+     * master gain [master] with the normalization's raise past the peaks [boostDb] and its limiter, as the export renders
+     * it (after what the export waits for). [MixNotContinuous] for a project the old path plays.
+     */
+    suspend fun measureMix(master: Float, boostDb: Float): Result<Triple<Double, Double, Double>> {
+        val s = snapshot
+        if (s.sequence?.audio?.any { it.clips.isNotEmpty() } != true) return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_audio)))
+        val uriOf = frozenUris()
+        val rate = s.sequence?.sampleRate?.takeIf { it > 0 } ?: 48000
+        return try {
+            runCatching { Reversals.await(context, s, uriOf) }
+            runCatching { AudioStreams.await(context, s, uriOf, master) }
+            runCatching { AudioRenders.await(context, s, uriOf) }
+            runCatching { FrameSnap.await(context, s, uriOf) }
+            var why = ""
+            val mix = se.gendut.klipp.engine.mix.ContinuousExport.render(context, s, uriOf, master, rate, note = { why = it; se.gendut.klipp.CrashReport.note(it) }, boostDb = boostDb)
+                ?: return Result.failure(MixNotContinuous(why))
+            try {
+                val f = mix.file ?: return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_mix_silent)))
+                val o = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { JSONObject(Engine.nativeMeasureWav(f.absolutePath)) }
+                if (o.has("error")) Result.failure(IllegalStateException(o.optString("error")))
+                else {
+                    val l = o.optDouble("lufs")
+                    if (l.isNaN() || l < -70) Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_mix_silent)))
+                    else Result.success(Triple(l, o.optDouble("truePeak"), o.optDouble("lra")))
+                }
+            } finally {
+                se.gendut.klipp.engine.mix.ContinuousExport.discard(mix)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /** The project is played and exported the old way (the continuous mix can't: [why]) – the mix can't be measured as it plays. */
+    class MixNotContinuous(why: String) : IllegalStateException(why)
+
     /** Places a recorded file (voice-over) on audio track A(track+1) at [atSec], audio only, overwriting. */
     fun placeRecording(file: File, atSec: Double, track: Int, name: String) = placeAudio(file, atSec, track, name,
         Str.t(R.string.projectcontroller_undo_voiceover), { Str.t(R.string.projectcontroller_voiceover_placed, it + 1) },

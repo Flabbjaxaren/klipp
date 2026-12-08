@@ -114,6 +114,7 @@
     <string name="panels_normalize">Normalize mix</string>
     <string name="panels_normalize_limited">The peak sets the limit: the mix lands at %1$.1f LUFS (true peak −1 dBTP). Put a limiter on the clips to reach the target.</string>
     <string name="panels_normalize_done">Normalization %1$+.1f dB → %2$.1f LUFS</string>
+    <string name="panels_normalize_limiter">Normalized to %1$.1f LUFS – a limiter on the mix takes the highest peaks down by up to %2$.1f dB</string>
     <string name="panels_normalize_remove">Remove normalization</string>
     <string name="panels_target">Target</string>
     <string name="panels_volume_automation">Volume automation</string>

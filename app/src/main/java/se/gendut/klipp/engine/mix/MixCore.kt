@@ -595,6 +595,11 @@ internal class MixPlan(
     val monoFold: Boolean = false,
     /** Which plan of the project this is: sessions with live controls must be of the version their [LiveBus] is at. */
     val version: Long = 0,
+    /**
+     * A chain on the whole mix, after the tracks' sum (and the mono fold): the normalization's true-peak limiter, when it
+     * raises the mix past its peaks. Null: none. Its latency is made up for as a track chain's: the sum is rendered ahead.
+     */
+    val master: (() -> Dsp)? = null,
 ) {
     init {
         require(totalFrames >= 0)
@@ -625,9 +630,16 @@ internal class MixSession private constructor(
     private var position: Long,
     /** A track's block (made in [open], inside its recovery: the constructor itself can't fail). */
     private val tmp: FloatArray,
+    /** The whole mix's chain ([MixPlan.master]) and the block its look-ahead is primed with; null: none. */
+    private val masterDsp: Dsp? = null,
+    private val prime: FloatArray? = null,
 ) : AutoCloseable {
     private var closed = false
     private var failed = false
+    /** The tracks' next frame: [position], or – with a master chain – its latency ahead (its look-ahead). */
+    private var trackPos = position
+    private var primed = false
+    private val masterLatency = masterDsp?.latency ?: 0
 
     val frame: Long get() = position
 
@@ -646,6 +658,7 @@ internal class MixSession private constructor(
             val state = LiveState()
             val queue = live?.subscribe(plan.version)
             val opened = ArrayList<TrackSession>()
+            var masterDsp: Dsp? = null
             // Everything from the subscription on – the tracks, the session itself – is undone if any of it fails: the
             // caller gets a session to close, or nothing left open.
             try {
@@ -653,8 +666,14 @@ internal class MixSession private constructor(
                 queue?.drain(state)
                 for (t in plan.tracks) opened += TrackSession(plan.format, t, state, checkCancelled, maxBlockFrames, at, meter)
                 val tmp = MixBuffers.of(maxBlockFrames, plan.format.channels)
-                return MixSession(plan, live, queue, checkCancelled, maxBlockFrames, state, opened, at, tmp)
+                // (the whole mix's chain last: closed below if it fails after it is made)
+                masterDsp = plan.master?.invoke()
+                val l = masterDsp?.latency ?: 0
+                require(l in 0..plan.format.sampleRate * 10) { "master latency $l" }
+                val prime = if (masterDsp != null) MixBuffers.of(maxBlockFrames, plan.format.channels) else null
+                return MixSession(plan, live, queue, checkCancelled, maxBlockFrames, state, opened, at, tmp, masterDsp, prime)
             } catch (e: Throwable) {
+                masterDsp?.let { d -> runCatching { d.close() }.onFailure { e.addSuppressed(it) } }
                 for (s in opened) runCatching { s.close() }.onFailure { e.addSuppressed(it) }
                 queue?.let { live.unsubscribe(it) }
                 throw e
@@ -675,20 +694,45 @@ internal class MixSession private constructor(
             checkCancelled()
             // (live changes only between blocks: never half a block with the old value)
             queue?.drain(live)
-            java.util.Arrays.fill(dest, 0, frames * ch, 0f)
-            for (t in tracks) {
-                t.render(position, frames, tmp)
-                for (i in 0 until frames * ch) dest[i] += tmp[i]
+            val d = masterDsp
+            if (d != null && !primed) {
+                primed = true
+                // (the whole mix's chain looks ahead: its first output frames are for the sum before the start – fed
+                // from the start on, its output then lies where the picture is, as a track chain's)
+                var done = 0
+                while (done < masterLatency) {
+                    val n = minOf(masterLatency - done, maxBlockFrames)
+                    sum(n, prime!!)
+                    d.process(prime, n)
+                    done += n
+                }
             }
-            if (plan.monoFold && ch == 2) for (f in 0 until frames) {
-                val m = 0.5f * (dest[2 * f] + dest[2 * f + 1])
-                dest[2 * f] = m; dest[2 * f + 1] = m
-            }
+            sum(frames, dest)
+            d?.process(dest, frames)
             position += frames
         } catch (e: Throwable) {
             failed = true
             throw e
         }
+    }
+
+    /**
+     * The tracks' sum of the next [frames] frames ([trackPos] on) into [dest], mono-folded as the plan says; past the
+     * timeline's end (a master chain's look-ahead at the end) silence.
+     */
+    private fun sum(frames: Int, dest: FloatArray) {
+        val ch = plan.format.channels
+        java.util.Arrays.fill(dest, 0, frames * ch, 0f)
+        val inside = (plan.totalFrames - trackPos).coerceIn(0L, frames.toLong()).toInt()
+        if (inside > 0) for (t in tracks) {
+            t.render(trackPos, inside, tmp)
+            for (i in 0 until inside * ch) dest[i] += tmp[i]
+        }
+        if (plan.monoFold && ch == 2) for (f in 0 until frames) {
+            val m = 0.5f * (dest[2 * f] + dest[2 * f + 1])
+            dest[2 * f] = m; dest[2 * f + 1] = m
+        }
+        trackPos += frames
     }
 
     override fun close() {
@@ -697,6 +741,7 @@ internal class MixSession private constructor(
         queue?.let { bus?.unsubscribe(it) }
         var failure: Throwable? = null
         for (t in tracks) try { t.close() } catch (e: Throwable) { failure?.addSuppressed(e) ?: run { failure = e } }
+        masterDsp?.let { d -> try { d.close() } catch (e: Throwable) { failure?.addSuppressed(e) ?: run { failure = e } } }
         failure?.let { throw it }
     }
 }

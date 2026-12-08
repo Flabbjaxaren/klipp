@@ -426,6 +426,7 @@ private fun KlippAppContent(
         val proRes = c.proResWaiting()
         val look = lookOf(grade)
         val master = mixMaster(mix)
+        val boost = mix.normBoostDb
         val grades = HashMap(gs.grades)
         // the matte, the transitions' blur and what titles follow, as they are now: the export is built later and reads
         // them for every frame, perhaps with another project open (see CompositionBuilder.buildFull)
@@ -435,7 +436,7 @@ private fun KlippAppContent(
         se.gendut.klipp.engine.ExportJobs.start(context, name) { ctx, onProgress ->
             if (proRes.isNotEmpty()) try { se.gendut.klipp.engine.ProRes.await(ctx, proRes) }
                 catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e } catch (e: Exception) { return@start Result.failure(e) }
-            se.gendut.klipp.engine.Exporter.export(ctx, snap, uris, name, look, master, grades, st, side, onProgress)
+            se.gendut.klipp.engine.Exporter.export(ctx, snap, uris, name, look, master, grades, st, side, boost, onProgress)
         }
     }
     // while an export runs the preview lets go of its decoders (a screen that comes back during one too); after it,
@@ -594,6 +595,7 @@ private fun KlippAppContent(
                 toggleKf = { i, at, db -> c.toggleTrackKeyframe(i, at, db) },
                 clearKf = { i -> c.clearTrackKeyframes(i) },
                 measure = { c.measureLoudness() },
+                measureMix = { master, boost -> c.measureMix(master, boost) },
                 voiceOver = voice,
                 duck = { t, db -> c.autoDuck(t, db) },
                 unduck = { t -> c.removeDucking(t) },
@@ -845,6 +847,7 @@ private fun KlippAppContent(
             playback?.grades = HashMap(gs.grades)
             playback?.look = lookFromJson(o)
             playback?.master = masterFromJson(o)
+            playback?.masterBoostDb = boostFromJson(o)
             // (loading is not a change: the loaded look becomes the baseline for undo)
             scope.launch { gradeFromJson(o, grade, mix); lookMark[0] = LookValues.of(grade); masterMark[0] = MasterValues.of(mix) }
             if (!o.optBoolean("linkedSelection", true)) controller.setLinkedSelection(false)
@@ -879,8 +882,8 @@ private fun KlippAppContent(
         state.onLevelSaving = { clip, db -> playback?.mixPreview?.levelSaving(clip, db) }
         // the master (fader and normalization) lives in the app, not the engine: to playback and saved – and an undo step
         // of its own, in the same history as the timeline (it used to be left out: undo took the latest cut instead)
-        fun applyMaster() { playback?.master = mixMaster(mix); playback?.refresh(state.playhead.toDouble()); controller.requestSave() }
-        fun restoreMaster(v: MasterValues) { masterMark[0] = v; mix.normDb = v.norm; scope.launch { mix.gains[AudioMix.MASTER].snapTo(v.fader); applyMaster() } }
+        fun applyMaster() { playback?.master = mixMaster(mix); playback?.masterBoostDb = mix.normBoostDb; playback?.refresh(state.playhead.toDouble()); controller.requestSave() }
+        fun restoreMaster(v: MasterValues) { masterMark[0] = v; mix.normDb = v.norm; mix.normBoostDb = v.boost; scope.launch { mix.gains[AudioMix.MASTER].snapTo(v.fader); applyMaster() } }
         masterMark[0] = MasterValues.of(mix)
         mix.onCommit = { i ->
             if (i == AudioMix.MASTER) {
@@ -1734,10 +1737,10 @@ private fun MonitorHandle(onDrag: (Float) -> Unit, onEnd: () -> Unit, onReset: (
 }
 
 
-/** The master fader (0..1, where it is going) and the normalization (dB) as values (for the undo history). */
-data class MasterValues(val fader: Float, val norm: Float) {
+/** The master fader (0..1, where it is going) and the normalization (dB, and its raise past the peaks with the limiter) as values (for the undo history). */
+data class MasterValues(val fader: Float, val norm: Float, val boost: Float = 0f) {
     companion object {
-        fun of(m: AudioMix) = MasterValues(m.gains[AudioMix.MASTER].targetValue, m.normDb)
+        fun of(m: AudioMix) = MasterValues(m.gains[AudioMix.MASTER].targetValue, m.normDb, m.normBoostDb)
     }
 }
 
@@ -1809,6 +1812,7 @@ fun gradeToJson(g: ColorGrade, m: AudioMix): org.json.JSONObject = org.json.JSON
     .put("temp", g.temp.value.toDouble()).put("tint", g.tint.value.toDouble()).put("sat", g.sat.value.toDouble())
     .put("lut", g.lutName ?: org.json.JSONObject.NULL).put("lutMix", g.lutMix.value.toDouble()).put("tetra", g.tetra)
     .put("master", m.gains[AudioMix.MASTER].targetValue.toDouble()).put("norm", m.normDb.toDouble())
+    .put("normBoost", m.normBoostDb.toDouble()).put("normTarget", m.normTarget.toDouble())
 
 suspend fun gradeFromJson(o: org.json.JSONObject, g: ColorGrade, m: AudioMix) {
     g.exposure.snapTo(o.optDouble("exposure", 0.0).toFloat()); g.contrast.snapTo(o.optDouble("contrast", 0.0).toFloat())
@@ -1820,10 +1824,18 @@ suspend fun gradeFromJson(o: org.json.JSONObject, g: ColorGrade, m: AudioMix) {
     g.lutMix.snapTo(o.optDouble("lutMix", 1.0).toFloat()); g.tetra = o.optBoolean("tetra", true)
     m.gains[AudioMix.MASTER].snapTo(o.optDouble("master", 0.75).toFloat())
     m.normDb = o.optDouble("norm", 0.0).toFloat().let { if (it.isNaN()) 0f else it }
+    m.normBoostDb = boostFromJson(o)
+    m.normTarget = o.optDouble("normTarget", -14.0).toFloat().let { if (it.isNaN() || it > 0f || it < -40f) -14f else it }
 }
 
+/** The normalization's raise past the peaks (dB, with the mix's limiter) as saved; 0 when none (or not a number). */
+fun boostFromJson(o: org.json.JSONObject): Float = o.optDouble("normBoost", 0.0).toFloat().let { if (it.isNaN()) 0f else it.coerceIn(0f, 30f) }
+
 /** Master: the fader's gain (where it is going – it springs after the finger) × the normalization (dB, from the loudness measurement). */
-fun mixMaster(m: AudioMix): Float = masterOf(m.gains[AudioMix.MASTER].targetValue) * Math.pow(10.0, m.normDb / 20.0).toFloat()
+fun mixMaster(m: AudioMix): Float = mixMaster(m, m.normDb)
+
+/** The master with the normalization [norm] (dB) in place of the mix's own (a normalization being worked out). */
+fun mixMaster(m: AudioMix, norm: Float): Float = masterOf(m.gains[AudioMix.MASTER].targetValue) * Math.pow(10.0, norm / 20.0).toFloat()
 private fun masterOf(v: Float): Float = if (v < 0.001f) 0f else (v / 0.75f).let { it * it }.coerceIn(0f, 4f)
 
 /** The same look and master that [gradeFromJson] + [lookOf] give – directly, so the first playback is built with them. */

@@ -105,8 +105,20 @@ class AudioMix {
     var role by mutableIntStateOf(0)
     /** Called when a strip has finished changing (fader released, mute/solo) – index 0 = A1, 1 = A2 …, [MASTER] = mix. */
     var onCommit: (Int) -> Unit = {}
-    /** Mix normalization (dB), set by the loudness measurement; applied on top of the master fader. */
+    /**
+     * Mix normalization (dB), set by the loudness measurement; applied on top of the master fader. The raise that keeps
+     * the mix's true peaks under −1 dBTP – what every sound path plays.
+     */
     var normDb by mutableFloatStateOf(0f)
+    /**
+     * The normalization's raise past the peaks (dB, ≥ 0), with a true-peak limiter on the whole mix: what takes a mix
+     * whose peaks stood in the way to its target. The continuous mix's alone (a project the old path plays gets [normDb]).
+     */
+    var normBoostDb by mutableFloatStateOf(0f)
+    /** The loudness target chosen (LUFS), kept with the project. */
+    var normTarget by mutableFloatStateOf(-14f)
+    /** A normalization is on (a raise, a limiter or both). */
+    val normalized: Boolean get() = kotlin.math.abs(normDb) > 0.05f || normBoostDb > 0.05f
     /**
      * Fader 0..1 where 0.75 = 0 dB. The master fader ([MASTER]) has a square law (reaches +5 dB). (Where the fader is going:
      * it springs after the finger, and a release must save where it was let go, not where the spring had got to.)
@@ -284,8 +296,13 @@ class AudioTools(
     /** Keyframe on/off at the playhead for track i (value = the fader's). */
     val toggleKf: (Int, Double, Double) -> Unit,
     val clearKf: (Int) -> Unit,
-    /** Measure the mix loudness (LUFS, true peak, LRA). */
+    /** Measure the mix loudness (LUFS, true peak, LRA) – the mix before the master fader and the normalization. */
     val measure: suspend () -> Result<Triple<Double, Double, Double>>,
+    /**
+     * The loudness of the mix as it plays and exports – through the continuous mix, at master gain `master` with the
+     * normalization's raise `boostDb` past the peaks and its limiter. Fails (MixNotContinuous) for a project the old path plays.
+     */
+    val measureMix: (suspend (master: Float, boostDb: Float) -> Result<Triple<Double, Double, Double>>)? = null,
     val voiceOver: VoiceOverUi,
     /** Automatic ducking: the music on track i is lowered x dB under the speech on the other tracks (number of ducked clips). */
     val duck: suspend (Int, Double) -> Result<Int> = { _, _ -> Result.success(0) },
@@ -382,6 +399,25 @@ fun normalizeDb(measured: Double, truePeak: Double, faderDb: Double, target: Dou
     return minOf(want, room).coerceIn(-40.0, 40.0)
 }
 
+/**
+ * The raise past the peaks (dB) that takes the mix to [target] with the limiter on, and what was measured there; null
+ * when the mix can't be measured as it plays (the old path). [missing]: what the raise the peaks allow left short. The
+ * limiter takes a little of the loudness with the peaks it holds: measured through it, and corrected (at most three
+ * measurements, the last one's value kept).
+ */
+internal suspend fun reachWithLimiter(target: Double, missing: Double, measure: suspend (Double) -> Triple<Double, Double, Double>?): Pair<Double, Triple<Double, Double, Double>>? {
+    var boost = missing.coerceIn(0.0, 30.0)
+    var last: Triple<Double, Double, Double>? = null
+    for (i in 0 until 3) {
+        val h = measure(boost) ?: return null
+        last = h
+        val miss = target - h.first
+        if (abs(miss) < 0.15 || i == 2) break
+        boost = (boost + miss).coerceIn(0.0, 30.0)
+    }
+    return last?.let { boost to it }
+}
+
 /** Targets for loudness normalization. */
 private val LOUDNESS_TARGETS = listOf(-14.0 to R.string.panels_target_youtube, -16.0 to R.string.panels_target_podcast, -23.0 to R.string.panels_target_tv)
 
@@ -393,7 +429,7 @@ private val LOUDNESS_TARGETS = listOf(-14.0 to R.string.panels_target_youtube, -
 internal fun audioTabs(mix: AudioMix, tools: Boolean, effects: Boolean = false, effectsOn: Boolean = false): List<ToolTab> = listOf(
     ToolTab(stringResource(R.string.panels_tab_mixer), Ic.Sliders, "audioTab:mixer"),
 ) + (if (effects) listOf(ToolTab(stringResource(R.string.panels_tab_effects), Ic.Bolt, "audioTab:effects", effectsOn)) else emptyList()) + listOf(
-    ToolTab(stringResource(R.string.panels_tab_loudness), Ic.Waveform, "audioTab:loudness", mix.normDb != 0f),
+    ToolTab(stringResource(R.string.panels_tab_loudness), Ic.Waveform, "audioTab:loudness", mix.normalized),
 ) + if (!tools) emptyList() else listOf(
     ToolTab(stringResource(R.string.panels_tab_ducking), Ic.VolLine, "audioTab:ducking"),
 )
@@ -437,7 +473,10 @@ fun AudioPanel(mix: AudioMix, state: EditorState, tools: AudioTools? = null, doc
     }
     var measured by remember { mutableStateOf<Triple<Double, Double, Double>?>(null) }
     var measuring by remember { mutableStateOf(false) }
-    var target by remember { mutableStateOf(-14.0) }
+    // (the target is the project's: it stays when the tab is opened again)
+    val target = mix.normTarget.toDouble()
+    // the loudness heard with the limiter on (measured through the mix as it plays), and the values it was measured at
+    var heard by remember { mutableStateOf<Pair<Triple<Double, Double, Double>, Triple<Float, Float, Float>>?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     val scroll = rememberScrollState()
     // a result is written last in its card: the page goes to its end, where the card stands clear of the dock
@@ -511,20 +550,28 @@ fun AudioPanel(mix: AudioMix, state: EditorState, tools: AudioTools? = null, doc
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(R.string.panels_integrated_loudness), color = K.OnSurfaceVar, fontSize = 12.sp)
                             val m = measured
-                            val withMaster = m?.let { it.first + mix.db(AudioMix.MASTER) + mix.normDb }
+                            val now = Triple(mix.gains[AudioMix.MASTER].targetValue, mix.normDb, mix.normBoostDb)
+                            // with the limiter: what was measured through it (the raise alone would count the peaks it holds)
+                            val h = heard?.takeIf { it.second == now && mix.normBoostDb > 0.05f }?.first
+                            val withMaster = h?.first ?: m?.let { it.first + mix.db(AudioMix.MASTER) + mix.normDb + mix.normBoostDb }
                             Text(
                                 when { measuring -> stringResource(R.string.panels_measuring_value); withMaster == null -> "– LUFS"; else -> "%.1f LUFS".format(withMaster).replace('-', '−') },
                                 color = if (withMaster != null && abs(withMaster - target) <= 1.0) Color(0xFF5BC27A) else K.OnSurface,
                                 fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace,
                                 modifier = Modifier.testTag("lufs"),
                             )
-                            if (m != null) Text(stringResource(R.string.panels_peak_lra, m.second + mix.db(AudioMix.MASTER) + mix.normDb, m.third).replace('-', '−'), color = K.OnSurfaceVar, fontSize = 11.sp)
+                            val peak = h?.second ?: m?.let { (it.second + mix.db(AudioMix.MASTER) + mix.normDb + mix.normBoostDb).let { p -> if (mix.normBoostDb > 0.05f) minOf(p, -1.0) else p } }
+                            if (m != null || h != null) Text(stringResource(R.string.panels_peak_lra, peak ?: 0.0, (h ?: m)!!.third).replace('-', '−'), color = K.OnSurfaceVar, fontSize = 11.sp)
                         }
                         if (tools != null) SpringChip(stringResource(if (measuring) R.string.panels_measuring else R.string.panels_measure), false, {
                             if (measuring) return@SpringChip
                             measuring = true; message = null
                             scope.launch {
                                 tools.measure().onSuccess { measured = it; haptics.confirm() }.onFailure { message = it.message; reveal() }
+                                // with the limiter on: what it lets through, measured as it plays
+                                if (mix.normBoostDb > 0.05f) tools.measureMix?.invoke(mixMaster(mix), mix.normBoostDb)?.onSuccess {
+                                    heard = it to Triple(mix.gains[AudioMix.MASTER].targetValue, mix.normDb, mix.normBoostDb)
+                                }
                                 measuring = false
                             }
                         }, Modifier.testTag("measure"))
@@ -532,7 +579,11 @@ fun AudioPanel(mix: AudioMix, state: EditorState, tools: AudioTools? = null, doc
                     Text(stringResource(R.string.panels_target), color = K.OnSurfaceVar, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
                     // the targets wrap (a row that scrolled sideways cut the last one on a narrow phone)
                     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for ((t, label) in LOUDNESS_TARGETS) SpringChip("%.0f · %s".format(t, stringResource(label)).replace('-', '−'), target == t, { target = t }, Modifier.testTag("target:${t.toInt()}"))
+                        for ((t, label) in LOUDNESS_TARGETS) SpringChip("%.0f · %s".format(t, stringResource(label)).replace('-', '−'), target == t, {
+                            mix.normTarget = t.toFloat()
+                            // (kept with the project: saved as the master's other values are)
+                            mix.onCommit(AudioMix.MASTER)
+                        }, Modifier.testTag("target:${t.toInt()}"))
                     }
                     if (tools != null) androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         SpringChip(stringResource(R.string.panels_normalize), false, {
@@ -541,21 +592,39 @@ fun AudioPanel(mix: AudioMix, state: EditorState, tools: AudioTools? = null, doc
                             scope.launch {
                                 tools.measure().onSuccess { m ->
                                     measured = m
-                                    val n = normalizeDb(m.first, m.second, mix.db(AudioMix.MASTER), target)
+                                    val fader = mix.db(AudioMix.MASTER)
+                                    // the raise the peaks allow (every sound path plays it), and what is still missing to the target
+                                    val n = normalizeDb(m.first, m.second, fader, target)
+                                    val missing = target - m.first - fader - n
+                                    val withLimiter = if (missing > 0.05) tools.measureMix?.let { mm ->
+                                        reachWithLimiter(target, missing) { boost -> mm(mixMaster(mix, n.toFloat()), boost.toFloat()).getOrNull() }
+                                    } else null
                                     mix.normDb = n.toFloat()
+                                    mix.normBoostDb = withLimiter?.first?.toFloat() ?: 0f
                                     mix.onCommit(AudioMix.MASTER)
                                     haptics.confirm()
-                                    val final = m.first + mix.db(AudioMix.MASTER) + n
-                                    message = if (final < target - 0.3) Str.t(R.string.panels_normalize_limited, final).replace('-', '−')
-                                    else Str.t(R.string.panels_normalize_done, n, final).replace('-', '−')
+                                    message = if (withLimiter != null) {
+                                        val (boost, h) = withLimiter
+                                        heard = h to Triple(mix.gains[AudioMix.MASTER].targetValue, mix.normDb, mix.normBoostDb)
+                                        // how far over the ceiling the highest peak would have gone: what the limiter takes off it
+                                        val held = (m.second + fader + n + boost - se.gendut.klipp.engine.mix.ContinuousPlanner.LIMIT_CEILING_DB).coerceAtLeast(0.0)
+                                        Str.t(R.string.panels_normalize_limiter, h.first, held).replace('-', '−')
+                                    } else {
+                                        heard = null
+                                        val final = m.first + fader + n
+                                        if (final < target - 0.3) Str.t(R.string.panels_normalize_limited, final).replace('-', '−')
+                                        else Str.t(R.string.panels_normalize_done, n, final).replace('-', '−')
+                                    }
                                 }.onFailure { message = it.message }
                                 measuring = false
                                 reveal()
                             }
                         }, Modifier.testTag("normalize"))
-                        // the normalization stays on the mix until it is taken away (it is not the fader)
-                        if (abs(mix.normDb) > 0.05f) SpringChip(stringResource(R.string.panels_normalize_remove), false, {
+                        // the normalization stays on the mix until it is taken away (it is not the fader) – with its limiter
+                        if (mix.normalized) SpringChip(stringResource(R.string.panels_normalize_remove), false, {
                             mix.normDb = 0f
+                            mix.normBoostDb = 0f
+                            heard = null
                             mix.onCommit(AudioMix.MASTER)
                             message = null
                         }, Modifier.testTag("normalize:remove"))

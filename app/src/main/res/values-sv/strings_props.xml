@@ -114,6 +114,7 @@
     <string name="panels_normalize">Normalisera mixen</string>
     <string name="panels_normalize_limited">Toppen begränsar: mixen hamnar på %1$.1f LUFS (sann topp −1 dBTP). Lägg en limiter på klippen för att nå ända fram.</string>
     <string name="panels_normalize_done">Normalisering %1$+.1f dB → %2$.1f LUFS</string>
+    <string name="panels_normalize_limiter">Normaliserad till %1$.1f LUFS – en limiter på mixen tar ner de högsta topparna upp till %2$.1f dB</string>
     <string name="panels_normalize_remove">Ta bort normaliseringen</string>
     <string name="panels_target">Mål</string>
     <string name="panels_volume_automation">Volymautomation</string>

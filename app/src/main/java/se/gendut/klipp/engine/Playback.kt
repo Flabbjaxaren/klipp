@@ -1288,6 +1288,11 @@ class ProgramPlayback(private val context: Context) {
     /** The look the main player itself applies. */
     val playerLook: Look get() = if (lookOnScreen) Look.NONE else look
     var master: Float = 1f
+    /**
+     * The normalization's raise past the mix's peaks (dB), with its limiter: the continuous mix's alone – the old path
+     * plays [master] (the raise that keeps the peaks under the ceiling), so it never clips.
+     */
+    var masterBoostDb: Float = 0f
     /** The clips' grades (the color mode). */
     var grades: Map<Long, ClipGrade> = emptyMap()
     private var shownGrades: Map<Long, ClipGrade>? = null
@@ -1328,7 +1333,7 @@ class ProgramPlayback(private val context: Context) {
 
     /** Key for what affects playback (clips, positions, sources, properties) – not in/out in the source. */
     private fun keyOf(s: Snapshot, uriOf: (Long) -> Uri?): String =
-        PlaybackKey.timeline(s, "" + playerLook + master + hdrCodecFailed + LiveGrades.structureKey(grades)) { id -> uriOf(id)?.let { Proxies.videoUri(it) } }
+        PlaybackKey.timeline(s, "" + playerLook + master + "/" + masterBoostDb + hdrCodecFailed + LiveGrades.structureKey(grades)) { id -> uriOf(id)?.let { Proxies.videoUri(it) } }
 
     /** The pre-render chunks at the latest build (for the render bar and the rendering). */
     @Volatile var renderChunks: List<RenderCache.Chunk> = emptyList()
@@ -1360,7 +1365,7 @@ class ProgramPlayback(private val context: Context) {
         val chunks = plans.chunks
         renderChunks = chunks
         // (F68, test builds: the preview's continuous mix when its order is ready, the old path – and why – until then)
-        val mix = mixPreview.update(s, uriOf, mixToken(), master)
+        val mix = mixPreview.update(s, uriOf, mixToken(), master, masterBoostDb)
         edges = CutSeek.edgesOf(s, chunks, audio = mix?.uri == null)
         cuts = plans.cuts
         val key = "#mix" + (mix?.uri ?: mixPreview.state) + "#render" + plans.usedFiles + keyOf(s, uriOf) + "#hdr" + hdrMode + "#cache" + cacheUsage + "#preview" + VideoPipeline.previewShort + "/" + VideoPipeline.renderFull + "#dc" + DecodeCalibration.stamp + "#snap" + FrameSnap.revision + "#holds" + FrameHolds.revision + "#hv" + HoldVideos.revision + "#rev" + Reversals.revision + "#ar" + AudioRenders.revision + "#as" + AudioStreams.revision +
@@ -1777,13 +1782,15 @@ object Exporter {
         settings: ExportSettings = ExportSettings(),
         /** What the project had beside its timeline when the export was ordered (see CompositionBuilder.buildFull). */
         side: ProjectSide = ProjectSide.frozen(),
+        /** The normalization's raise past the peaks, with the mix's limiter (the continuous mix only; see Playback.masterBoostDb). */
+        boostDb: Float = 0f,
         onProgress: (Int) -> Unit,
     ): Result<Uri> {
         lastResult = null
         // separate effect chains for the export (released when it is done)
         val fx = FxRegistry()
         try {
-            return exportWith(context, s, uriOf, name, look, master, grades, fx, settings, side, onProgress)
+            return exportWith(context, s, uriOf, name, look, master, grades, fx, settings, side, onProgress, boostDb)
         } finally {
             fx.free(fx.takeAll())
         }
@@ -1792,6 +1799,7 @@ object Exporter {
     private suspend fun exportWith(
         context: Context, s: Snapshot, uriOf: (Long) -> Uri?, name: String, look: Look, master: Float,
         grades: Map<Long, ClipGrade>, fx: FxRegistry, settings: ExportSettings, side: ProjectSide, onProgress: (Int) -> Unit,
+        boostDb: Float = 0f,
     ): Result<Uri> {
         // the blank image (a black base under titles and captions without a picture, see CompositionBuilder.blankBase)
         BlankFrame.init(context)
@@ -1813,6 +1821,7 @@ object Exporter {
                 context, s, uriOf, master, s.sequence?.sampleRate?.takeIf { it > 0 } ?: 48000, note = { se.gendut.klipp.CrashReport.note(it) },
                 // (the dialog says it: the sound is mixed first, how far)
                 progress = { ExportJobs.mixing(Math.round(it * 100)) },
+                boostDb = boostDb,
             )
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { return Result.failure(e) }
         try {

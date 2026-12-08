@@ -52,6 +52,11 @@ internal object ContinuousPlanner {
         source: (pick: AudioChannels.Pick, srcStartUs: Long, speed: Double, frames: Long, format: TrackFormat) -> PcmSource,
         chain: (effects: List<AfxSnap>, format: TrackFormat) -> Dsp?,
         version: Long = 0,
+        /**
+         * The normalization's raise past the mix's peaks (dB, ≥ 0): on top of [master] after each track, with a
+         * true-peak limiter at [LIMIT_CEILING_DB] on the whole mix ([MixPlan.master]). 0: neither.
+         */
+        boostDb: Float = 0f,
     ): ContinuousOrder {
         val q = s.sequence ?: return ContinuousOrder.Unsupported("no timeline")
         val format = TrackFormat(rate, 2)
@@ -117,12 +122,19 @@ internal object ContinuousPlanner {
             tracks += TrackPlan(
                 t.id, voices,
                 dsp = if (trackFx.isEmpty()) null else ({ chain(trackFx, format) ?: error("track ${t.id}: its effects made no chain") }),
-                postGain = postGain(t, master, rate),
+                postGain = postGain(t, master * CompositionBuilder.dbToGain(boostDb.coerceAtLeast(0f).toDouble()), rate),
                 meter = ti, // (the track meters' index, as the old path's: the track's place among the audio tracks)
             )
         }
-        return ContinuousOrder.Ready(MixPlan(format, total, tracks, monoFold = false, version = version))
+        val limiter = if (boostDb > 0f) ({ chain(listOf(LIMITER), format) ?: error("the mix's limiter made no chain") }) else null
+        return ContinuousOrder.Ready(MixPlan(format, total, tracks, monoFold = false, version = version, master = limiter))
     }
+
+    /** Where the normalization's limiter holds the mix's true peaks (dBTP). */
+    const val LIMIT_CEILING_DB = -1.0
+
+    /** The normalization's limiter: the engine's look-ahead true-peak limiter at [LIMIT_CEILING_DB], no boost of its own. */
+    internal val LIMITER = AfxSnap(0, "hard_limiter", true, mapOf("max" to LIMIT_CEILING_DB, "boost" to 0.0))
 
     /** A clip's gain at timeline time [t]: its level (keyframes) × the ramps of the piece there – as the old path's pieces. */
     internal fun gainAt(pieces: List<AudioPiece>, t: Double): Float {

@@ -94,14 +94,15 @@ class ContinuousPreview internal constructor(
      * The ready mix for snapshot [s] of project load [token], or null (the old path: off, preparing, or refused – see
      * [state]). Called on the main thread at every update; asks for a new order when the audio changed.
      */
-    fun update(s: Snapshot, uriOf: (Long) -> Uri?, token: String?, master: Float): ContinuousExport.Mix? =
-        updateLocked(s, uriOf, token, master).also { active = it?.uri != null }
+    fun update(s: Snapshot, uriOf: (Long) -> Uri?, token: String?, master: Float, boostDb: Float = 0f): ContinuousExport.Mix? =
+        updateLocked(s, uriOf, token, master, boostDb).also { active = it?.uri != null }
 
-    private fun updateLocked(s: Snapshot, uriOf: (Long) -> Uri?, token: String?, master: Float): ContinuousExport.Mix? = synchronized(lock) {
+    private fun updateLocked(s: Snapshot, uriOf: (Long) -> Uri?, token: String?, master: Float, boostDb: Float): ContinuousExport.Mix? = synchronized(lock) {
         if (!enabled() || token == null) { leaveLocked(); state = "off"; return null }
         if (token != this.token) { leaveLocked(); this.token = token; bus = LiveBus(token); version = 0 }
-        val key = audioKey(s, uriOf, master, values = true)
-        val struct = audioKey(s, uriOf, master, values = false)
+        // (the normalization's raise and limiter are the mix's structure: a change makes a new order)
+        val key = audioKey(s, uriOf, master, values = true) + "|boost" + boostDb
+        val struct = audioKey(s, uriOf, master, values = false) + "|boost" + boostDb
         // (only effects' values changed: the ready order plays on – the live controls have the values – while the new
         // plan is made, and takes it in place)
         val valuesOnly = ready != null && readyStruct == struct
@@ -119,7 +120,7 @@ class ContinuousPreview internal constructor(
             else {
                 if (!valuesOnly) state = "preparing"
                 val b = bus!!
-                worker.execute { prepare(n, key, struct, s, uriOf, token, master, b) }
+                worker.execute { prepare(n, key, struct, s, uriOf, token, master, b, boostDb) }
             }
         }
         // (a failed planning: no sound at all rather than the old path)
@@ -294,7 +295,7 @@ class ContinuousPreview internal constructor(
         seenSerial = Long.MIN_VALUE; levelClip = null; readyState = "continuous"; lastHeard.clear()
     }
 
-    private fun prepare(n: Long, key: String, struct: String, s: Snapshot, uriOf: (Long) -> Uri?, token: String, master: Float, bus: LiveBus) {
+    private fun prepare(n: Long, key: String, struct: String, s: Snapshot, uriOf: (Long) -> Uri?, token: String, master: Float, bus: LiveBus, boostDb: Float = 0f) {
         val result = runCatching {
             planner?.let { return@runCatching it(s, uriOf, master, context) }
             val sp = FrameSnap.snapshot(s.playable(), uriOf)
@@ -311,6 +312,7 @@ class ContinuousPreview internal constructor(
                 },
                 chain = { effects, fmt -> NativeDsp.of(effects, fmt) },
                 version = 0,
+                boostDb = boostDb,
             )
         }
         synchronized(lock) {
@@ -331,7 +333,7 @@ class ContinuousPreview internal constructor(
                 is ContinuousOrder.Unsupported -> { ready = null; readyStruct = null; readyKey = key; failedKey = null; state = "old path: ${o.reason}" }
                 is ContinuousOrder.Ready -> {
                     version++
-                    val plan = MixPlan(o.plan.format, o.plan.totalFrames, o.plan.tracks, o.plan.monoFold, version)
+                    val plan = MixPlan(o.plan.format, o.plan.totalFrames, o.plan.tracks, o.plan.monoFold, version, o.plan.master)
                     val values = valuesOf(s)
                     // the live controls against the new plan: an override the rule no longer wants ends with it (its
                     // change committed – the plan holds it); one it wants is (re)made against the new plan after

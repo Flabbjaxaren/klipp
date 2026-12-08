@@ -48,6 +48,8 @@ object ContinuousExport {
     suspend fun render(
         context: Context, s: Snapshot, uriOf: (Long) -> Uri?, master: Float, rate: Int, note: (String) -> Unit,
         progress: (Float) -> Unit = {},
+        /** The normalization's raise past the peaks, with the mix's limiter (see [ContinuousPlanner.plan]). */
+        boostDb: Float = 0f,
     ): Mix? {
         val dir = File(context.cacheDir, "continuous")
         return renderPlanned(dir, rate, progress, note) { cancel ->
@@ -63,6 +65,7 @@ object ContinuousExport {
                     ClipAudioSource(MediaPcmDecoder(context, pick.uri, guard), start, speed, pick.picks, fmt, frames, guard)
                 },
                 chain = { effects, fmt -> NativeDsp.of(effects, fmt) },
+                boostDb = boostDb,
             )
         }
     }
