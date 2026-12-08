@@ -342,6 +342,7 @@
     <string name="exportservice_title">Exporting video</string>
     <string name="settings_storage_summary">Klipp uses %1$.1f GB · %2$.1f GB free on the phone</string>
     <string name="settings_storage_parts">Proxies %1$.1f · node cache %2$.1f · renders %3$.1f · freeze frames and reversed clips %4$.1f GB</string>
+    <string name="settings_storage_kept">Your projects and their media, voice-overs, speech, LUTs and fonts %1$.1f GB – never cleared</string>
     <string name="settings_storage_low">Little space left: proxies and renders may stop</string>
     <plurals name="medialibrary_missing">
         <item quantity="one">%d file is missing</item>
@@ -430,7 +431,7 @@
     <string name="exportui_date_export">Export time</string>
     <string name="settings_storage_warn">Warn when Klipp uses more than</string>
     <string name="settings_storage_warn_hint">Checked when a project is opened</string>
-    <string name="storage_warning">Klipp is using %1$.1f GB, over your %2$d GB (proxies %3$.1f · cache %4$.1f · renders %5$.1f · other %6$.1f GB). Settings → Playback to clear.</string>
+    <string name="storage_warning">Klipp uses %1$.1f GB, more than your %2$d GB (proxies %3$.1f · cache %4$.1f · renders %5$.1f · other %6$.1f · your projects and media %7$.1f GB). Settings → Playback to clear what is made again.</string>
     <string name="videopicker_sort_newest">Newest</string>
     <string name="videopicker_sort_oldest">Oldest</string>
     <string name="videopicker_sort_name">Name</string>

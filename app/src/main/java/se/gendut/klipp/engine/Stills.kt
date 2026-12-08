@@ -61,12 +61,28 @@ object Stills {
             // use stays a JPEG.
             val png = bmp.hasAlpha() && (alpha || hasTransparentPixel(bmp))
             val out = File(dir, "${java.util.UUID.randomUUID()}.${if (png) "png" else "jpg"}")
-            out.outputStream().use { o ->
+            publish(out) { o ->
                 check(bmp.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, if (png) 100 else 94, o)) { "Cannot write the picture" }
             }
             return Triple(out, bmp.width, bmp.height)
         } finally {
             bmp.recycle()
+        }
+    }
+
+    /**
+     * [out] written by [write] whole or not at all: to a part file of its own, renamed once written – a failure (a full
+     * disk, an error mid-compress) deletes the part. The picture was written straight into the project's media folder,
+     * and a failure left a half file there that nothing knew of (the alpha.14 review's B15).
+     */
+    internal fun publish(out: File, write: (java.io.OutputStream) -> Unit) {
+        val part = File(out.path + ".part")
+        try {
+            part.outputStream().use(write)
+            check(part.renameTo(out)) { "Cannot write the picture" }
+        } catch (e: Throwable) {
+            part.delete()
+            throw e
         }
     }
 

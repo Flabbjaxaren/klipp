@@ -11,18 +11,33 @@ import java.io.File
  * default, 0 = off) – said when a project is opened.
  */
 object StorageUse {
-    class Use(val proxies: Long, val cache: Long, val renders: Long, val other: Long, val mcraw: Long, val free: Long) {
-        val total get() = proxies + cache + renders + other + mcraw
+    /**
+     * [proxies], [cache], [renders] and [other] (freeze frames, reversed clips, ProRes intermediates, motion analyses, the
+     * app's temporary files) are made again when needed; [mcraw] are MotionCam develops (made again from their RAW video);
+     * [kept] is everything else of the app's – the projects, their own media (an imported package's, pictures, CRAW
+     * develops), voice-overs, speech, LUTs, fonts, sound packs: the user's, never cleared (the alpha.14 review's B13: these
+     * weren't counted at all).
+     */
+    class Use(val proxies: Long, val cache: Long, val renders: Long, val other: Long, val mcraw: Long, val free: Long, val kept: Long = 0) {
+        val total get() = proxies + cache + renders + other + mcraw + kept
     }
+
+    /** The app's folders that hold only what is made again (counted as proxies, cache, renders, other or MotionCam). */
+    private val REMADE = setOf("proxies", "nodecache", "render", "holds", "reversed", "prores", "flow", "mcraw")
 
     /** Blocking (reads the folders). */
     fun use(c: Context): Use {
-        fun dirSize(name: String) = File(c.filesDir, name).walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+        fun size(f: File) = f.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+        fun dirSize(name: String) = size(File(c.filesDir, name))
+        // (every folder counted once: the made-again ones by name, the rest of the app's files as kept)
+        val kept = c.filesDir.listFiles().orEmpty().filter { it.name !in REMADE }.sumOf { size(it) }
+        val remadeLeft = dirSize("proxies") - Proxies.size(c) + dirSize("nodecache") - NodeCache.size(c) + dirSize("render") - RenderCache.bytes()
         return Use(
             Proxies.size(c), NodeCache.size(c), RenderCache.bytes(),
-            dirSize("holds") + dirSize("reversed") + dirSize("prores"),
+            dirSize("holds") + dirSize("reversed") + dirSize("prores") + dirSize("flow") + remadeLeft.coerceAtLeast(0) + size(c.cacheDir),
             dirSize("mcraw"),
             runCatching { android.os.StatFs(c.filesDir.path).availableBytes }.getOrDefault(0L),
+            kept,
         )
     }
 
@@ -37,6 +52,6 @@ object StorageUse {
     internal fun warning(limitGb: Int, u: Use): String? {
         if (limitGb <= 0 || u.total < limitGb * 1_000_000_000L) return null
         fun gb(b: Long) = b / 1e9
-        return Str.t(R.string.storage_warning, gb(u.total), limitGb, gb(u.proxies), gb(u.cache), gb(u.renders), gb(u.mcraw + u.other))
+        return Str.t(R.string.storage_warning, gb(u.total), limitGb, gb(u.proxies), gb(u.cache), gb(u.renders), gb(u.mcraw + u.other), gb(u.kept))
     }
 }

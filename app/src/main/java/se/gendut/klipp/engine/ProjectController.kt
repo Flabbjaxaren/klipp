@@ -71,8 +71,13 @@ class ProjectController(
     /** Increases on every timeline change – playback rebuilds its composition. */
     var revision by mutableIntStateOf(0)
         private set
-    var busy by mutableStateOf(false)
-        private set
+    /**
+     * Imports, folder searches, reopenings and develops under way: busy while any one of them runs. One shared flag was
+     * cleared by whichever ended first – a short folder search ending while a long import still prepared its files said
+     * "done" (the alpha.14 review's R06).
+     */
+    private var busyJobs by androidx.compose.runtime.mutableIntStateOf(0)
+    val busy: Boolean get() = busyJobs > 0
 
     private val uris = mutableMapOf<Long, Uri>()
     private val crawSources = androidx.compose.runtime.mutableStateMapOf<Long, CrawSource>()
@@ -326,7 +331,7 @@ class ProjectController(
         val epoch = projectEpoch
         val missing = snapshot.media.filter { it.offline }
         if (missing.isEmpty()) return@launch
-        busy = true
+        busyJobs++
         try {
             runCatching { context.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             // the folder's files by name (lower case), subfolders a few levels down, a bounded number of entries
@@ -350,7 +355,7 @@ class ProjectController(
             }
             onMessage(Str.t(R.string.projectcontroller_relinked, found, missing.size))
         } finally {
-            busy = false
+            busyJobs--
         }
     }
 
@@ -404,7 +409,7 @@ class ProjectController(
         val epoch = projectEpoch
         val todo = offline.filterValues { it.authority == android.provider.MediaStore.AUTHORITY }
         if (todo.isEmpty()) return@launch
-        busy = true
+        busyJobs++
         try {
             var found = 0
             editLock.withLock {
@@ -420,7 +425,7 @@ class ProjectController(
             }
             if (found > 0) onMessage(Str.t(R.string.projectcontroller_relinked, found, todo.size))
         } finally {
-            busy = false
+            busyJobs--
         }
     }
 
@@ -465,7 +470,7 @@ class ProjectController(
     fun import(picked: List<Uri>, crawSettings: CrawSettings = CrawSettings()) = scope.launch {
         // (no early return while busy: an import picked during another one was silently dropped)
         if (picked.isEmpty()) return@launch
-        busy = true
+        busyJobs++
         val project = currentId
         val opened = mutableListOf<ImportSource>()
         val developed = mutableListOf<File>()
@@ -583,7 +588,7 @@ class ProjectController(
                 }
             }
             developed.filterNot { it in retained }.forEach { it.delete() }
-            busy = false
+            busyJobs--
         }
     }
 
@@ -602,7 +607,7 @@ class ProjectController(
         var output: File? = null
         var fd: ParcelFileDescriptor? = null
         var linked = false
-        busy = true
+        busyJobs++
         state.playing = false
         onMessage(Str.t(R.string.craw_developing))
         try {
@@ -644,7 +649,7 @@ class ProjectController(
                 runCatching { fd?.close() }
                 output?.delete()
             }
-            busy = false
+            busyJobs--
         }
     }
 
@@ -973,12 +978,22 @@ class ProjectController(
         if (copied.isEmpty() || targets.isEmpty() || !what.any) return@withLock
         val ids = JSONArray().apply { targets.forEach { put(it) } }
         val topBefore = snapshot.undoIds.lastOrNull()
+        val engineTop = undoTop()
+        // (all of it or none: a refused paste after the receiving clips' effects were taken away left them without any,
+        // and the grade's part went on all the same – the alpha.14 review's R07)
+        var failed: String? = null
         if (what.engine) group(Str.t(R.string.projectcontroller_undo_paste_attributes)) {
             val fx = what.soundFx && ClipCopy.sourceOf(copied, video = false)?.clip?.afx?.isNotEmpty() == true
             fun flags(effects: Boolean, on: Boolean) = JSONObject().put("clips", ids).put("motion", on && what.motion).put("opacity", on && what.opacity)
                 .put("timeRemapping", false).put("volume", on && what.volume).put("channelVolume", false).put("panner", false).put("effects", effects)
-            if (fx) engine.tryExec("edit.removeAttributes", flags(effects = true, on = false)).onFailure { onMessage(friendly(it.message)) }
-            engine.tryExec("edit.pasteAttributes", flags(effects = fx, on = true).put("scaleTimes", true)).onFailure { onMessage(friendly(it.message)) }
+            if (fx) engine.tryExec("edit.removeAttributes", flags(effects = true, on = false)).onFailure { failed = it.message.orEmpty() }
+            if (failed == null) engine.tryExec("edit.pasteAttributes", flags(effects = fx, on = true).put("scaleTimes", true)).onFailure { failed = it.message.orEmpty() }
+        }
+        if (failed != null) {
+            rollBackTo(engineTop)
+            refresh()
+            onMessage(friendly(failed))
+            return@withLock
         }
         refresh()
         val step = snapshot.undoIds.lastOrNull()?.takeIf { it != topBefore }

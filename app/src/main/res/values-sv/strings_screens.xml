@@ -342,6 +342,7 @@
     <string name="exportservice_title">Exporterar video</string>
     <string name="settings_storage_summary">Klipp använder %1$.1f GB · %2$.1f GB ledigt på telefonen</string>
     <string name="settings_storage_parts">Proxyer %1$.1f · nodcache %2$.1f · förrenderat %3$.1f · frysta bilder och bakvända klipp %4$.1f GB</string>
+    <string name="settings_storage_kept">Dina projekt och deras media, voice-over, tal, LUT:ar och typsnitt %1$.1f GB – rensas aldrig</string>
     <string name="settings_storage_low">Lite utrymme kvar: proxyer och förrendering kan stanna</string>
     <plurals name="medialibrary_missing">
         <item quantity="one">%d fil saknas</item>
@@ -430,7 +431,7 @@
     <string name="exportui_date_export">Exporttid</string>
     <string name="settings_storage_warn">Varna när Klipp använder mer än</string>
     <string name="settings_storage_warn_hint">Kontrolleras när ett projekt öppnas</string>
-    <string name="storage_warning">Klipp använder %1$.1f GB, mer än dina %2$d GB (proxyfiler %3$.1f · cache %4$.1f · renderingar %5$.1f · övrigt %6$.1f GB). Inställningar → Uppspelning för att rensa.</string>
+    <string name="storage_warning">Klipp använder %1$.1f GB, mer än dina %2$d GB (proxyfiler %3$.1f · cache %4$.1f · renderingar %5$.1f · övrigt %6$.1f · dina projekt och media %7$.1f GB). Inställningar → Uppspelning för att rensa det som görs om.</string>
     <string name="videopicker_sort_newest">Nyast</string>
     <string name="videopicker_sort_oldest">Äldst</string>
     <string name="videopicker_sort_name">Namn</string>

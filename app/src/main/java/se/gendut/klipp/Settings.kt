@@ -548,6 +548,8 @@ private fun StorageSummary(ctx: android.content.Context) {
             color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Text(stringResource(R.string.settings_storage_parts, gb(u.proxies), gb(u.cache), gb(u.renders), gb(u.other)),
             color = K.OnSurfaceVar, fontSize = 12.sp)
+        // (the user's own – projects and their media, voice-overs, speech, LUTs, fonts: counted, never cleared – B13)
+        Text(stringResource(R.string.settings_storage_kept, gb(u.kept)), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.testTag("set:storageKept"))
         if (u.free < LOW_SPACE) Text(stringResource(R.string.settings_storage_low), color = K.Error, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
     }
     // the warning's limit: said when a project is opened
