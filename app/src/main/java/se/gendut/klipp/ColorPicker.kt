@@ -74,6 +74,30 @@ fun ColorPicker(color: Int, tag: String, onLive: (Int) -> Unit = {}, onCommit: (
         }
     }
     val cur = Hsv.rgb(hsv[0], hsv[1], hsv[2])
+    // a drag that didn't end in a release (the system took it, the pointer was lost, the sheet closed under the finger):
+    // the color it started from, live too, and nothing saved (B04)
+    val restore: (FloatArray) -> Unit = { start -> hsv = start; live(Hsv.rgb(start[0], start[1], start[2])) }
+    /**
+     * Follows pointer [id] until it lifts ([set] on each move): true for a real release; false – the color put back to
+     * [start] – when the gesture ended any other way. [dragging] is cleared on every way out.
+     */
+    suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.trackColor(
+        id: androidx.compose.ui.input.pointer.PointerId, start: FloatArray, set: (Offset) -> Unit, restore: (FloatArray) -> Unit,
+    ): Boolean {
+        var released = false
+        try {
+            while (true) {
+                val ev = awaitPointerEvent()
+                val ch = ev.changes.firstOrNull { it.id == id } ?: break
+                if (!ch.pressed) { released = !ev.isSystemCancel(); break }
+                set(ch.position); ch.consume()
+            }
+        } finally {
+            dragging = false
+            if (!released) restore(start)
+        }
+        return released
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         // the quick colors in two rows: all of them show, also in the narrow sheet of a phone (a cell is pressed, the dot is smaller)
         for (line in PICKER_SWATCHES.chunked(7)) Row(Modifier.fillMaxWidth()) {
@@ -103,15 +127,9 @@ fun ColorPicker(color: Int, tag: String, onLive: (Int) -> Unit = {}, onCommit: (
                             val s = (p.x / size.width).coerceIn(0f, 1f); val v = 1f - (p.y / size.height).coerceIn(0f, 1f)
                             hsv = floatArrayOf(hsv[0], s, v); live(Hsv.rgb(hsv[0], s, v))
                         }
+                        val start = hsv
                         set(down.position)
-                        while (true) {
-                            val ev = awaitPointerEvent()
-                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!ch.pressed) break
-                            set(ch.position); ch.consume()
-                        }
-                        dragging = false
-                        commit(Hsv.rgb(hsv[0], hsv[1], hsv[2]))
+                        if (trackColor(down.id, start, { set(it) }, restore)) commit(Hsv.rgb(hsv[0], hsv[1], hsv[2]))
                     }
                 }
         ) {
@@ -137,15 +155,9 @@ fun ColorPicker(color: Int, tag: String, onLive: (Int) -> Unit = {}, onCommit: (
                             val s = if (hsv[1] < 0.05f) 1f else hsv[1]; val v = if (hsv[2] < 0.05f) 1f else hsv[2]
                             hsv = floatArrayOf(h, s, v); live(Hsv.rgb(h, s, v))
                         }
+                        val start = hsv
                         set(down.position.x)
-                        while (true) {
-                            val ev = awaitPointerEvent()
-                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!ch.pressed) break
-                            set(ch.position.x); ch.consume()
-                        }
-                        dragging = false
-                        commit(Hsv.rgb(hsv[0], hsv[1], hsv[2]))
+                        if (trackColor(down.id, start, { set(it.x) }, restore)) commit(Hsv.rgb(hsv[0], hsv[1], hsv[2]))
                     }
                 }
         ) {

@@ -218,6 +218,7 @@
     <string name="projectsscreen_hide_advanced">Hide advanced</string>
     <string name="projectsscreen_advanced_hint">More formats, frame rate, sound and export defaults</string>
     <string name="projectsscreen_frame_rate">Frame rate</string>
+    <string name="projectsscreen_fps_hint_project">the project\'s own rate</string>
     <string name="projectsscreen_fps_hint_film">film</string>
     <string name="projectsscreen_fps_hint_pal">PAL (Europe)</string>
     <string name="projectsscreen_fps_hint_ntsc">NTSC (USA, Japan)</string>

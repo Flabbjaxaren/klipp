@@ -308,7 +308,8 @@ fun KeyframeLane(anim: AnimUi) {
                             var cancelled = false
                             val longPress = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
                             var now = down.uptimeMillis
-                            while (true) {
+                            // (the gesture's coroutine ended – the lane gone mid-drag: the keyframe drawn where it was, nothing moved)
+                            try { while (true) {
                                 // long-press on a keyframe: no movement before the timeout (counted from the press)
                                 val wait = longPress - now
                                 val ev = if (!moved && hit != null) {
@@ -343,9 +344,10 @@ fun KeyframeLane(anim: AnimUi) {
                                     while (awaitPointerEvent().changes.any { it.pressed }) { }
                                     break
                                 }
-                                val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                // (the pointer lost, or the system taking the gesture away: undone, not moved – B05)
+                                val c = ev.changes.firstOrNull { it.id == down.id } ?: run { cancelled = true; null } ?: break
                                 now = c.uptimeMillis
-                                if (!c.pressed) break
+                                if (!c.pressed) { if (ev.isSystemCancel()) cancelled = true; break }
                                 if (!moved && abs(c.position.x - down.position.x) > viewConfiguration.touchSlop / 2) {
                                     if (abs(c.position.y - down.position.y) > abs(c.position.x - down.position.x)) { cancelled = true; break }
                                     moved = true
@@ -359,7 +361,7 @@ fun KeyframeLane(anim: AnimUi) {
                                     // scrub the playhead along the lane
                                     a.onJump(tOf(c.position.x)); c.consume()
                                 }
-                            }
+                            } } catch (e: kotlin.coroutines.cancellation.CancellationException) { drag = null; throw e }
                             val d = drag
                             drag = null
                             if (cancelled) return@awaitEachGesture

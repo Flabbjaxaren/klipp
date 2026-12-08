@@ -218,6 +218,7 @@
     <string name="projectsscreen_hide_advanced">Dölj avancerat</string>
     <string name="projectsscreen_advanced_hint">Fler format, bildfrekvens, ljud och exportstandard</string>
     <string name="projectsscreen_frame_rate">Bildfrekvens</string>
+    <string name="projectsscreen_fps_hint_project">projektets egen bildfrekvens</string>
     <string name="projectsscreen_fps_hint_film">film</string>
     <string name="projectsscreen_fps_hint_pal">PAL (Europa)</string>
     <string name="projectsscreen_fps_hint_ntsc">NTSC (USA, Japan)</string>

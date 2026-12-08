@@ -198,6 +198,12 @@ fun cinemaPresets(w: Int, h0: Int, fromSource: Boolean = false): List<Preset> {
 val FRAME_RATES = listOf(23.976, 24.0, 25.0, 29.97, 30.0, 48.0, 50.0, 59.94, 60.0, 100.0, 120.0)
 val SEQ_SAMPLE_RATES = listOf(44_100, 48_000, 96_000)
 
+/**
+ * The rate the project settings start at: the project's own – the list's entry when it is one (29.97 for 30000/1001
+ * as stored), else exactly as it is (12, 15, 90 fps). It used to be the list's nearest, so saving a name changed it (B01).
+ */
+internal fun settingsFps(fps: Double): Double = FRAME_RATES.firstOrNull { kotlin.math.abs(it - fps) < 0.001 } ?: fps
+
 /** 29.97 → "29.97" ("29,97" in Swedish), 25.0 → "25" (decimal separator by locale). */
 fun fpsLabel(f: Double): String = "%.3f".format(f).trimEnd('0').trimEnd(',', '.')
 
@@ -851,9 +857,14 @@ fun FormatPicker(selected: Preset?, custom: Boolean, auto: Boolean, cinema: List
 
 /** Frame rate; with [auto] also "like the first clip" (null). */
 @Composable
-fun FpsPicker(selected: Double?, auto: Boolean, onPick: (Double?) -> Unit) {
+fun FpsPicker(selected: Double?, auto: Boolean, current: Double? = null, onPick: (Double?) -> Unit) {
     val opts = buildList {
         if (auto) add(Opt<Double?>(null, Str.t(R.string.projectsscreen_like_first_clip), key = "auto"))
+        // the project's own rate when it isn't one of the list's (12, 15, 90 fps …): shown as it is and kept unless another is
+        // picked (B01: the nearest of the list was chosen in its place, and saving a name changed the project's rate)
+        current?.takeIf { c -> FRAME_RATES.none { kotlin.math.abs(it - c) < 0.001 } }?.let { c ->
+            add(Opt<Double?>(c, Str.t(R.string.exportui_fps_value, fpsLabel(c)), Str.t(R.string.projectsscreen_fps_hint_project), key = fpsLabel(c)))
+        }
         FRAME_RATES.forEach { add(Opt<Double?>(it, Str.t(R.string.exportui_fps_value, fpsLabel(it)), fpsHint(it), key = fpsLabel(it))) }
     }
     val sel = selected?.let { f -> FRAME_RATES.firstOrNull { kotlin.math.abs(it - f) < 0.001 } } ?: selected
@@ -919,7 +930,8 @@ fun ProjectSettingsDialog(
     var fillSet by remember { mutableStateOf(fill) }
     var w by remember { mutableStateOf(width.toString()) }
     var h by remember { mutableStateOf(height.toString()) }
-    var f by remember { mutableStateOf<Double?>(FRAME_RATES.minByOrNull { kotlin.math.abs(it - fps) }) }
+    // (the project's exact rate: only a rate picked here changes it – B01)
+    var f by remember { mutableStateOf<Double?>(settingsFps(fps)) }
     var sr by remember { mutableStateOf(sampleRate) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -940,7 +952,7 @@ fun ProjectSettingsDialog(
                     SpringChip(stringResource(R.string.projectsscreen_clips_fill), fillSet, { fillSet = true }, Modifier.testTag("fmtFill"))
                 }
                 Text(stringResource(R.string.projectsscreen_clips_hint), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp))
-                FpsPicker(f, auto = false) { f = it }
+                FpsPicker(f, auto = false, current = fps) { f = it }
                 SampleRatePicker(sr) { sr = it }
                 Text(
                     stringResource(R.string.projectsscreen_settings_note),

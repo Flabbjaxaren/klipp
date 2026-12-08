@@ -709,10 +709,13 @@ private fun ChannelStrip(name: String, i: Int, mix: AudioMix, scope: CoroutineSc
                     down.consume()
                     mix.dragging[i] = true
                     var moved = false
+                    // (a real release: only then is the drag saved – the system taking the gesture away, the pointer lost or
+                    // the gesture's coroutine ended, as the panel closes, put the fader back where it was, B03)
+                    var released = false
                     try { while (true) {
                         val ev = awaitPointerEvent()
                         val c = ev.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!c.pressed) break
+                        if (!c.pressed) { released = !ev.isSystemCancel(); break }
                         if (!moved && abs(c.position.y - startY) < viewConfiguration.touchSlop / 2) { c.consume(); continue }
                         moved = true
                         var v = (startV - (c.position.y - startY) / size.height).coerceIn(0f, 1f)
@@ -726,7 +729,11 @@ private fun ChannelStrip(name: String, i: Int, mix: AudioMix, scope: CoroutineSc
                             scope.launch { g.animateTo(v, Springs.follow()) }
                         }
                         c.consume()
-                    } } finally { mix.dragging[i] = false }
+                    } } finally {
+                        mix.dragging[i] = false
+                        if (!released && moved) scope.launch { g.snapTo(startV) }
+                    }
+                    if (!released) return@awaitEachGesture
                     if (!moved) {
                         // a tap changes nothing; a double tap = back to 0 dB
                         if (lastTap[0] == 0L || down.uptimeMillis - lastTap[0] >= viewConfiguration.doubleTapTimeoutMillis) { lastTap[0] = down.uptimeMillis; return@awaitEachGesture }

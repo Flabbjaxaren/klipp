@@ -2514,22 +2514,14 @@ class ProjectController(
      * newest are kept. They don't touch the project itself – a damaged save or a regretted change can be gone back from.
      */
     private fun keepVersion(id: String, pf: File, mf: File) {
-        val dir = versionDir(id)
-        val now = System.currentTimeMillis()
-        val newest = dir.listFiles { f -> f.name.endsWith(".fcproj") }.orEmpty().maxOfOrNull { it.name.removeSuffix(".fcproj").toLongOrNull() ?: 0L } ?: 0L
-        if (now - newest < VERSION_EVERY_MS || !pf.exists()) return
-        dir.mkdirs()
-        pf.copyTo(File(dir, "$now.fcproj"), overwrite = true)
-        if (mf.exists()) mf.copyTo(File(dir, "$now.media.json"), overwrite = true)
-        val all = dir.listFiles { f -> f.name.endsWith(".fcproj") }.orEmpty().mapNotNull { it.name.removeSuffix(".fcproj").toLongOrNull() }.sortedDescending()
-        for (old in all.drop(VERSIONS_KEPT)) { File(dir, "$old.fcproj").delete(); File(dir, "$old.media.json").delete() }
+        VersionFiles.keep(versionDir(id), pf, mf, System.currentTimeMillis(), VERSION_EVERY_MS, VERSIONS_KEPT)
     }
 
     /** The project's earlier versions, newest first. */
     fun versions(id: String): List<ProjectVersion> =
-        versionDir(id).listFiles { f -> f.name.endsWith(".fcproj") }.orEmpty().mapNotNull { f ->
-            val stamp = f.name.removeSuffix(".fcproj").toLongOrNull() ?: return@mapNotNull null
-            val meta = runCatching { JSONObject(File(f.parentFile, "$stamp.media.json").readText()).optJSONObject("meta") }.getOrNull()
+        // (only whole versions – a project file with its side file, see VersionFiles)
+        versionDir(id).let { dir -> VersionFiles.stamps(dir).map { stamp -> dir to stamp } }.map { (dir, stamp) ->
+            val meta = runCatching { JSONObject(File(dir, "$stamp.media.json").readText()).optJSONObject("meta") }.getOrNull()
             ProjectVersion(stamp, meta?.optInt("clips") ?: 0, meta?.optDouble("duration", 0.0) ?: 0.0)
         }.sortedByDescending { it.stamp }
 
