@@ -168,6 +168,8 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
         }.getOrDefault(emptyList())
         for (ext in listOf("fcproj", "fcproj.prev", "media.json", "media.json.bak", "jpg")) File(projectDir, "$id.$ext").delete()
         projectDir.listFiles { f -> f.name.startsWith("$id.fcproj.unpaired-") }?.forEach { it.delete() }
+        // (test build: the app dying here, as the memory killer can – the project's files gone, its versions and media not)
+        SaveFaults.killIf(SaveFaults.At.KILL_IN_DELETE)
         // (side files kept under rescue names: they would keep the deleted project's media in use)
         projectDir.listFiles { f -> f.name.startsWith("$id.media.json") && f.name.contains(".rescued-") }?.forEach { it.delete() }
         projectDir.listFiles { f -> f.name.startsWith("$id (") && isSchemaBackup(f.name) }?.forEach { it.delete() }

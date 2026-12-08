@@ -618,12 +618,12 @@ object McpBridge {
         },
         if (!BuildConfig.TEST_HOOKS) null else Tool("save_fault", "Test build only (TEST_HOOKS): storage faults and app deaths at exact points, and the " +
             "project operations to run against them. op=arm (at: PROJECT_FILE | SIDE_FILE | NEW_PROJECT_FILE | KILL_BETWEEN | PACKAGE_WRITE | PACKAGE_RESTORE | " +
-            "KILL_IN_PACKAGE | KILL_IN_UNPACK | KILL_IN_IMPORT – one hit each), op=clear, op=status; op=save (the open project now: SAVED, SKIPPED or FAILED); op=doc (name, tree: " +
+            "KILL_IN_PACKAGE | KILL_IN_UNPACK | KILL_IN_IMPORT | KILL_IN_DELETE | CANCEL_AFTER_BACKUP – one hit each), op=clear, op=status; op=save (the open project now: SAVED, SKIPPED or FAILED); op=doc (name, tree: " +
             "a document of that name in a folder the app was granted – created if missing – returns its content uri and size); op=export " +
             "(id, uri, media: a package to that document, as Projects → Export); op=kept (the files kept in the app); op=save_kept (key, uri); " +
-            "op=backup (id: to the backup folder); op=race (id, ops: e.g. [\"duplicate\",\"delete\"] or [\"open\",\"delete\"] – started at once, " +
+            "op=backup (id: to the backup folder); op=backup_folder (tree: the backup folder, a tree the app was granted); op=race (id, ops: e.g. [\"duplicate\",\"delete\"] or [\"open\",\"delete\"] – started at once, " +
             "as quick taps would); op=versions (id); op=files (id: its files on disk with sizes); op=messages (the app's messages since the last call).",
-            JSONObject().put("op", prop("string", "arm | clear | status | save | doc | export | kept | save_kept | backup | race | versions | files | messages"))
+            JSONObject().put("op", prop("string", "arm | clear | status | save | doc | export | kept | save_kept | backup | backup_folder | race | versions | files | messages"))
                 .put("at", prop("string", "arm")).put("id", prop("string", "project id")).put("name", prop("string", "doc")).put("tree", prop("string", "doc: tree uri"))
                 .put("uri", prop("string", "export, save_kept")).put("media", prop("boolean", "export")).put("key", prop("string", "save_kept"))
                 .put("ops", prop("array", "race")).put("stamp", prop("number", "race: restore's version")),
@@ -662,6 +662,10 @@ object McpBridge {
                     runBlocking { c.saveKept(a.getString("key"), u).join() }
                     val size = ctx.contentResolver.openAssetFileDescriptor(u, "r")?.use { it.length } ?: -1L
                     texts(JSONObject().put("size", size).put("kept", JSONArray(c.keptPackages().map { it.first })).toString())
+                }
+                "backup_folder" -> {
+                    se.gendut.klipp.engine.Backups.setFolder(ctx, android.net.Uri.parse(a.getString("tree")))
+                    texts(JSONObject().put("folder", se.gendut.klipp.engine.Backups.folder(ctx)?.toString()).toString())
                 }
                 "backup" -> {
                     val id = a.getString("id")

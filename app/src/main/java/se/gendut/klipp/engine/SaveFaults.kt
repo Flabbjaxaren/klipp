@@ -34,6 +34,10 @@ object SaveFaults {
         KILL_IN_UNPACK("the app dies 1 MB into the next import's media"),
         /** The app dies after the next import's side file was written, before its project file: a side file alone. */
         KILL_IN_IMPORT("the app dies between the next import's side file and project file"),
+        /** The app dies in the middle of the next project delete: its project files gone, its versions and media not yet (M9). */
+        KILL_IN_DELETE("the app dies in the middle of the next project delete"),
+        /** The next backup is cancelled as its work comes back from the IO thread, after it was recorded (F128). */
+        CANCEL_AFTER_BACKUP("the next backup is cancelled just after it was recorded"),
     }
 
     private val armed = ConcurrentHashMap.newKeySet<At>()

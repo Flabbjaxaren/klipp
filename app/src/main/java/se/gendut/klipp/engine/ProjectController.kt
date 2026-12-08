@@ -2780,6 +2780,7 @@ class ProjectController(
             val c = pairForCopy(id) ?: return@launch
             val now = System.currentTimeMillis()
             val file = se.gendut.klipp.ProjectPackageName.of(name, now)
+            val outer = coroutineContext[kotlinx.coroutines.Job]
             val w = withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val d = try {
                     Backups.createIn(context, tree, file)
@@ -2798,6 +2799,8 @@ class ProjectController(
                     File(context.filesDir, "luts"), File(context.filesDir, "fonts"), packed = w.resourceSha))
                 Backups.record(context, id, Backups.Last(now, file, fp, complete = w.unreadable.isEmpty() && w.missingResources.isEmpty()))
                 recorded.set(true)
+                // (test build: a cancellation arriving now – the withContext then ends in CancellationException)
+                if (SaveFaults.hit(SaveFaults.At.CANCEL_AFTER_BACKUP)) outer?.cancel()
                 w
             }
             projectsRevision++
