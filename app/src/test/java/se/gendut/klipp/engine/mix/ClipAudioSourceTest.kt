@@ -77,9 +77,11 @@ class ClipAudioSourceTest {
         assertEquals(listOf(300), peaks(one, 2, 0)); assertEquals(listOf(300), peaks(one, 2, 1))
         val two = readAll(ClipAudioSource(dec(), 0, 1.0, listOf(3, 0), TrackFormat(48000, 2), 1000), 1000, 2)
         assertEquals(listOf(400), peaks(two, 2, 0)); assertEquals(listOf(100), peaks(two, 2, 1))
-        // (no picks: the first two channels of the stream; a pick past the last channel reads the last)
+        // (no picks: the whole stream folded down to stereo – four channels as quad, the back pair at −3 dB on its side;
+        // a pick past the last channel reads the last)
         val all = readAll(ClipAudioSource(dec(), 0, 1.0, emptyList(), TrackFormat(48000, 2), 1000), 1000, 2)
-        assertEquals(listOf(100), peaks(all, 2, 0)); assertEquals(listOf(200), peaks(all, 2, 1))
+        assertEquals(listOf(100, 300), peaks(all, 2, 0)); assertEquals(listOf(200, 400), peaks(all, 2, 1))
+        assertEquals(0.70710677f, all[300 * 2], 1e-6f); assertEquals(1f, all[100 * 2], 1e-6f)
         val past = readAll(ClipAudioSource(dec(), 0, 1.0, listOf(9), TrackFormat(48000, 2), 1000), 1000, 2)
         assertEquals(listOf(400), peaks(past, 2, 0))
     }

@@ -142,7 +142,8 @@ class AudioChannelsTest {
         AudioStreams.putForTest(f, listOf(1, 4))
         val rev = Uri.fromFile(File("/data/files/reversed/r1.wav"))
         assertEquals(Pick(rev, listOf(2, 3)), AudioChannels.resolve(rev, f, 1, listOf(2, 3)))
-        assertEquals(Pick(rev, listOf(0, 1)), AudioChannels.resolve(rev, f, 1, emptyList()))
+        // (no channels chosen: the whole stream – the mix folds more than two down to stereo, Downmix)
+        assertEquals(Pick(rev, emptyList()), AudioChannels.resolve(rev, f, 1, emptyList()))
         // stream 0's reversed (or rendered) file: as before
         assertEquals(Pick(rev, emptyList()), AudioChannels.resolve(rev, f, 0, emptyList()))
         // not probed: played as it is (never silent)
@@ -172,7 +173,8 @@ class AudioChannelsTest {
         // a multichannel first stream: the channel matrix on the file itself
         val g = Uri.parse("content://media/external/video/media/9")
         AudioStreams.putForTest(g, listOf(6))
-        assertEquals(Pick(g, listOf(0, 1)), AudioChannels.resolve(g, g, 0, emptyList()))
+        // (no channels chosen – a film's 5.1: the whole stream, folded down to stereo by the mix; before, only the first two)
+        assertEquals(Pick(g, emptyList()), AudioChannels.resolve(g, g, 0, emptyList()))
         assertEquals(Pick(g, listOf(4)), AudioChannels.resolve(g, g, 0, listOf(4)))
         tmp.deleteRecursively()
     }
@@ -182,9 +184,17 @@ class AudioChannelsTest {
         val comp = CompositionBuilder.build(s, { Uri.parse("file:///m/$it.mp4") })!!
         val audio = comp.sequences.flatMap { it.editedMediaItems }.filter { it.removeVideo }
         assertTrue(audio.isNotEmpty())
-        // only the stereo upmix (last) – no channel picker in front
-        assertTrue(audio.all { e -> e.effects.audioProcessors.count { it is ChannelMixingAudioProcessor } == 1 })
+        // no channel picker in front: only the fold-down of more than two channels (after the length cap – it passes
+        // stereo as it is) and the stereo upmix (last)
+        assertTrue(audio.all { e -> e.effects.audioProcessors.count { it is ChannelMixingAudioProcessor } == 2 })
         assertTrue(audio.all { e -> e.effects.audioProcessors.last() is ChannelMixingAudioProcessor })
+        for (e in audio) {
+            val down = e.effects.audioProcessors[1] as ChannelMixingAudioProcessor
+            // (stereo and mono: an identity – Media3 then leaves the processor out, NOT_SET; six channels: two)
+            assertEquals(AudioProcessor.AudioFormat.NOT_SET, down.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT)))
+            assertEquals(AudioProcessor.AudioFormat.NOT_SET, down.configure(AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT)))
+            assertEquals(2, down.configure(AudioProcessor.AudioFormat(48000, 6, C.ENCODING_PCM_16BIT)).channelCount)
+        }
     }
 
     @Test fun aMicrophoneTrackClipGetsItsChannelPickedFirst() {

@@ -74,7 +74,7 @@ internal class DecodeGuard(
 /**
  * One clip's voice from its played file: [srcStartUs] is the source time at voice frame 0 (where the clip's audible
  * part – handles included – starts in the file), [speed] the clip's speed (> 0: a reversed clip plays its reversed file
- * forwards), [picks] the channels to play (empty: the stream as it is, at most 2 channels), [frames] the voice's length at
+ * forwards), [picks] the channels to play (empty: the whole stream – more than two folded down to stereo, [se.gendut.klipp.engine.Downmix]), [frames] the voice's length at
  * [format]'s rate. Read in order only. It owns [decoder]: closed with it, and if it can't be made.
  */
 internal class ClipAudioSource(
@@ -212,6 +212,8 @@ internal class ClipAudioSource(
     /** Frames [from, until) of an interleaved block, picked: outChannels each. */
     private fun pick(s: FloatArray, from: Int, until: Int): FloatArray {
         val n = until - from
+        // the whole stream of more than two channels: folded down to stereo (a film's 5.1 – its dialogue is in the centre)
+        if (picks.isEmpty() && inChannels > 2) return se.gendut.klipp.engine.Downmix.toStereo(s, inChannels, from, n)
         val out = FloatArray(n * outChannels)
         for (f in 0 until n) {
             val base = (from + f) * inChannels

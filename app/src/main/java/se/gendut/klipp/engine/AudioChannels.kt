@@ -9,8 +9,8 @@ import androidx.media3.common.util.UnstableApi
 /**
  * Which sound an audio clip plays. The engine places a file with several audio streams (a camera's four mono
  * microphone tracks) or a multichannel stream as one clip per stream or channel: the clip carries the stream
- * (ClipSnap.audioStream, 0 = the first) and the stream's channels it plays (ClipSnap.sourceChannels; empty = the first
- * two – a mono stream its one). Media3 plays only one audio track of a file and all its channels, so per piece:
+ * (ClipSnap.audioStream, 0 = the first) and the stream's channels it plays (ClipSnap.sourceChannels; empty = the whole
+ * stream – one of more than two channels, a film's 5.1, folded down to stereo by the mix, [Downmix]). Media3 plays only one audio track of a file and all its channels, so per piece:
  *  - a ProRes intermediate holds every stream side by side in one track ([ProRes.audioSlots]): the clip's channels
  *    are picked from its stream's slot;
  *  - another file's stream k ≥ 1 plays from a stand-in of just that stream ([AudioStreams]);
@@ -80,12 +80,15 @@ object AudioChannels {
             // own stream; AudioRenders renders from what that resolves to): its channels are that stream's
             val n = counts?.getOrNull(stream)
             if (isDefault(0, sourceChannels, n)) return Pick(play, emptyList())
+            // no channels chosen: the whole stream (more than two are folded down to stereo – before, only the first two
+            // played, and a film's dialogue in the centre was gone)
+            if (sourceChannels.isEmpty()) return Pick(play, emptyList())
             return Pick(play, picks(0, n ?: (sourceChannels.maxOrNull()?.plus(1) ?: 2), sourceChannels))
         }
         // stream k ≥ 1 of an ordinary file: its stand-in, which holds just that stream
         val n = counts?.getOrNull(stream) ?: return null
         val file = AudioStreams.standIn(layout, stream) ?: return null
-        return Pick(file, if (n <= 2 && (sourceChannels.isEmpty() || sourceChannels == (0 until n).toList())) emptyList() else picks(0, n, sourceChannels))
+        return Pick(file, if (sourceChannels.isEmpty() || (n <= 2 && sourceChannels == (0 until n).toList())) emptyList() else picks(0, n, sourceChannels))
     }
 
     /**

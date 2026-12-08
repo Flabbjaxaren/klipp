@@ -137,10 +137,10 @@ object Peaks {
     private fun decode(context: Context, uri: Uri, channels: List<Int>): FloatArray? = synchronized(decodeLock) { decodeNow(context, uri, channels) }
 
     private fun decodeNow(context: Context, uri: Uri, channels: List<Int>): FloatArray? {
-        val ex = MediaExtractor()
+        // (Android's extractor, or the player's for what Android doesn't read – AC-3 in Matroska)
+        val ex = try { AudioExtractor.open(context, uri) } catch (e: Exception) { return null }
         var codec: MediaCodec? = null
         try {
-            ex.setDataSource(context, uri, null)
             val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: return null
             ex.selectTrack(track)
             val fmt = ex.getTrackFormat(track)

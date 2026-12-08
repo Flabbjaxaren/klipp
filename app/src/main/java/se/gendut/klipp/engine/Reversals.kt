@@ -137,7 +137,12 @@ object Reversals {
      * A range to reverse: of the audio stream [stream] and, when [video], the video too (an audio-only job of a stream
      * k ≥ 1 leaves the video to the first stream's job). The first stream's key is as it always was (its files stay).
      */
-    internal data class Job(val uri: Uri, val a: Double, val b: Double, val stream: Int = 0, val video: Boolean = true) {
+    /**
+     * [needsAudio]: a reversed sound clip asks for this range – the job isn't done by a reversed picture alone (one made
+     * when the file's sound couldn't be read, AC-3 in Matroska before [AudioExtractor], held no sound, and the clip's
+     * reversed sound was then never made).
+     */
+    internal data class Job(val uri: Uri, val a: Double, val b: Double, val stream: Int = 0, val video: Boolean = true, val needsAudio: Boolean = false) {
         val key get() = "$uri@${"%.1f".format(java.util.Locale.ROOT, a)}-${"%.1f".format(java.util.Locale.ROOT, b)}" + if (stream > 0) "#a$stream" else ""
     }
 
@@ -160,10 +165,12 @@ object Reversals {
             val len = MediaProbe.probe(context, uri)?.duration?.takeIf { it > 0 }
             val a = (Math.floor((s0 - MARGIN) * 10) / 10).coerceAtLeast(0.0)
             val b = (Math.ceil((s1 + MARGIN) * 10) / 10).let { if (len != null) it.coerceAtMost(len) else it }
-            val j = Job(uri, a, maxOf(b, s1), stream, video = stream == 0)
-            // a range (of the same stream) already in progress that covers the clip is enough
-            if (out.values.any { it.uri == uri && it.stream == stream && it.a <= s0 && it.b >= s1 } || (skipPending && pendingCovers(uri.toString(), stream, s0, s1))) continue
-            out[j.key] = j
+            val j = Job(uri, a, maxOf(b, s1), stream, video = stream == 0, needsAudio = audio)
+            // a range (of the same stream) already in progress that covers the clip is enough (a sound clip's: it must make the sound too)
+            val covers = out.values.firstOrNull { it.uri == uri && it.stream == stream && it.a <= s0 && it.b >= s1 }
+            if (covers != null) { if (audio && !covers.needsAudio) out[covers.key] = covers.copy(needsAudio = true); continue }
+            if (skipPending && pendingCovers(uri.toString(), stream, s0, s1)) continue
+            out[j.key] = out[j.key]?.let { if (audio) it.copy(needsAudio = true) else it } ?: j
         }
         return out.values.toList()
     }
@@ -223,8 +230,12 @@ object Reversals {
         try {
             // a stream k ≥ 1's job is done only by that stream's file (the first stream's, made for the same range just
             // before, is another microphone)
-            val done = if (j.video) covering(j.uri.toString(), j.a, j.b, false) != null || covering(j.uri.toString(), j.a, j.b, true) != null
-                else covering(j.uri.toString(), j.a, j.b, true, j.stream) != null
+            val done = if (j.video) {
+                // (a sound clip's job: its sound must be there too – not only a reversed picture made without it)
+                val pic = covering(j.uri.toString(), j.a, j.b, false) != null
+                val snd = covering(j.uri.toString(), j.a, j.b, true) != null
+                if (j.needsAudio) snd else pic || snd
+            } else covering(j.uri.toString(), j.a, j.b, true, j.stream) != null
             if (done) return true
             se.gendut.klipp.CrashReport.note("reverse starting: ${j.uri.lastPathSegment} ${"%.1f".format(j.a)}–${"%.1f".format(j.b)} s")
             main.post { onMessage?.invoke(Str.t(R.string.reversals_preparing)) }
@@ -262,6 +273,15 @@ object Reversals {
     }
 
     private fun trackOf(c: Context, uri: Uri, prefix: String): Int? {
+        if (prefix == "audio/") {
+            // (also what only the player's extractor reads – AC-3 in Matroska; else such a clip's reversed sound was
+            // never made, and the preview waited for it)
+            val ex = AudioExtractor.open(c, uri)
+            try {
+                for (i in 0 until ex.trackCount) if (ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true) return i
+                return null
+            } finally { ex.release() }
+        }
         val ex = MediaExtractor()
         try {
             ex.setDataSource(c, uri, null)
@@ -428,10 +448,10 @@ object Reversals {
 
     /** Decode [a, b) of the job's audio stream to raw 16-bit PCM in [raw]; returns (sample rate, channels). */
     private fun decodePcm(c: Context, j: Job, raw: File): Pair<Int, Int> {
-        val ex = MediaExtractor()
+        // (Android's extractor, or the player's for what Android doesn't read – AC-3 in Matroska)
+        val ex = AudioExtractor.open(c, j.uri)
         var dec: MediaCodec? = null
         try {
-            ex.setDataSource(c, j.uri, null)
             val track = audioTrackIndex((0 until ex.trackCount).map { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME) }, j.stream)
                 ?: error("the file has no audio stream ${j.stream}")
             ex.selectTrack(track)

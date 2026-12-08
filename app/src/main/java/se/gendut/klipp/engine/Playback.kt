@@ -123,13 +123,27 @@ object CompositionBuilder {
     }
 
     /**
-     * Mono sound out as stereo (the one channel at full level on both sides, as in the engine's mixer); other channel
-     * counts pass unchanged. Last on every audio item: Media3's mix takes the format of the input it meets first, so a
+     * Mono sound out as stereo (the one channel at full level on both sides, as in the engine's mixer); stereo passes,
+     * more channels are folded down ([Downmix]). Last on every audio item: Media3's mix takes the format of the input it meets first, so a
      * mono clip first would otherwise make the whole mix – preview and export – mono.
      */
+    /**
+     * A stream of more than two channels (a film's 5.1, played whole) folded down to stereo ([Downmix]); mono and stereo
+     * pass. First on an audio item: the clip's and the track's effects and Media3's mix take mono and stereo only – six
+     * channels made the player fail ("Unhandled input format"), and the whole preview on this path went silent.
+     */
+    fun stereoDownmix(): androidx.media3.common.audio.AudioProcessor = androidx.media3.common.audio.ChannelMixingAudioProcessor().apply {
+        putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix.createForConstantGain(1, 1))
+        putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix.createForConstantGain(2, 2))
+        for (n in 3..AudioChannels.MAX_INPUT) putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix(n, 2, Downmix.matrix(n)))
+    }
+
     fun stereoUpmix(): androidx.media3.common.audio.AudioProcessor = androidx.media3.common.audio.ChannelMixingAudioProcessor().apply {
         putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix.createForConstantGain(1, 2))
-        for (n in 2..8) putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix(n, n, FloatArray(n * n) { if (it % (n + 1) == 0) 1f else 0f }))
+        putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix.createForConstantGain(2, 2))
+        // more channels (a whole 5.1 stream): folded down to stereo – Media3's mix takes mono and stereo only, and six
+        // channels made the whole preview on this path fail and go silent
+        for (n in 3..AudioChannels.MAX_INPUT) putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix(n, 2, Downmix.matrix(n)))
     }
 
     fun constantSpeed(speed: Float) = object : androidx.media3.common.audio.SpeedProvider {
@@ -182,7 +196,8 @@ object CompositionBuilder {
                 EditedMediaItem.Builder(clipped(uri, p.srcIn, p.dur, p.speed))
                     .setDurationUs(mediaUs(mediaDur(p.item), p.srcIn, p.dur, p.speed))
                     .setRemoveVideo(true)
-                    .setEffects(androidx.media3.transformer.Effects(select + procs + stereoUpmix(), emptyList()))
+                    // (more than two channels folded down first: the effects and Media3's mix take mono and stereo only)
+                    .setEffects(androidx.media3.transformer.Effects(select + stereoDownmix() + procs + stereoUpmix(), emptyList()))
                     .apply { if (speed != null) setSpeed(speed) }
                     .build()
             )

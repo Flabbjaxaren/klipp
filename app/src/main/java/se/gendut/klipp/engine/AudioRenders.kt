@@ -269,8 +269,12 @@ object AudioRenders {
             main.post { progress[j.key] = 0.02f }
             if (!out.exists()) {
                 val (rate, all) = Reversals.decodePcmRange(c, j.uri, j.a, j.b, raw)
-                // just the clip's channels (the renderer takes mono or stereo)
-                val channels = if (j.picks.isEmpty()) all else { pickChannels(raw, all, j.picks); j.picks.size }
+                // just the clip's channels (the renderer takes mono or stereo; a whole stream of more channels folded down)
+                val channels = when {
+                    j.picks.isNotEmpty() -> { pickChannels(raw, all, j.picks); j.picks.size }
+                    all > 2 -> { Downmix.rawToStereo(raw, all); 2 }
+                    else -> all
+                }
                 // decoding is the first fifth
                 main.post { progress[j.key] = 0.2f }
                 poll = ticker.scheduleWithFixedDelay({

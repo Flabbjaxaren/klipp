@@ -168,7 +168,9 @@ class EngineContractTest {
         val a = comp.sequences[1].editedMediaItems.first { it.mediaItem.localConfiguration != null }
         // (every piece ends at its length first – LengthCap, F93)
         assertTrue(a.effects.audioProcessors[0] is se.gendut.klipp.engine.LengthCap)
-        assertEquals("A1 at −6 dB gets a volume processor (and the stereo upmix last)", 1, a.effects.audioProcessors.drop(1).dropLast(1).size)
+        // (then the fold-down of more than two channels – stereo passes it – Downmix)
+        assertTrue(a.effects.audioProcessors[1] is androidx.media3.common.audio.ChannelMixingAudioProcessor)
+        assertEquals("A1 at −6 dB gets a volume processor (and the stereo upmix last)", 1, a.effects.audioProcessors.drop(2).dropLast(1).size)
         assertTrue(a.effects.videoEffects.filterNot { it is androidx.media3.effect.Presentation || it is se.gendut.klipp.engine.PrerollDrop }.isEmpty())
     }
 
@@ -176,9 +178,9 @@ class EngineContractTest {
     fun neutralLookAddsNoEffects() {
         val comp = CompositionBuilder.build(snap(), { Uri.parse("file:///m/$it.mp4") })!!
         // (no effects; a sound has only its volume ramp – at a fixed level too, so a dragged level can be heard on it, see
-        // LiveLevel – and the stereo upmix last)
+        // LiveLevel – and the stereo upmix last; before it the length cap and the fold-down of more than two channels)
         assertTrue(comp.sequences.flatMap { it.editedMediaItems }.all { it.effects.videoEffects.filterNot { it is androidx.media3.effect.Presentation || it is se.gendut.klipp.engine.PrerollDrop }.isEmpty() &&
-            it.effects.audioProcessors.drop(1).dropLast(1).all { p -> p is se.gendut.klipp.engine.GainRampProcessor } })
+            it.effects.audioProcessors.drop(2).dropLast(1).all { p -> p is se.gendut.klipp.engine.GainRampProcessor } })
     }
 
     @Test
@@ -206,9 +208,9 @@ class EngineContractTest {
         assertTrue("the contrast on the composition", comp.effects.videoEffects.first() is se.gendut.klipp.engine.LookEffect)
         val a = comp.sequences[1].editedMediaItems.first { it.mediaItem.localConfiguration != null }
         assertEquals(2f, a.speedProvider.getSpeed(0), 1e-6f)
-        assertEquals("only the volume (and the stereo upmix last)", 1, a.effects.audioProcessors.drop(1).dropLast(1).size)
+        assertEquals("only the volume (and the stereo upmix last)", 1, a.effects.audioProcessors.drop(2).dropLast(1).size)
         // (the volume ramp, also for a fixed level: it follows the clip's level while that is dragged – see LiveLevel)
-        assertTrue(a.effects.audioProcessors.drop(1)[0] is se.gendut.klipp.engine.GainRampProcessor)
+        assertTrue(a.effects.audioProcessors.drop(2)[0] is se.gendut.klipp.engine.GainRampProcessor)
         // clipping takes source material = duration × speed
         val clip = v.mediaItem.clippingConfiguration
         assertTrue(kotlin.math.abs((q.video[0].clips[0].duration * 1_000_000).toLong() - (clip.endPositionUs - clip.startPositionUs)) < 50)
@@ -288,7 +290,7 @@ class EngineContractTest {
         // titles and captions as overlays on the whole composition
         assertTrue(comp.effects.videoEffects.any { it is androidx.media3.effect.OverlayEffect })
         val a = comp.sequences[2].editedMediaItems.first { it.mediaItem.localConfiguration != null }
-        assertEquals(1, a.effects.audioProcessors.drop(1).dropLast(1).size)
+        assertEquals(1, a.effects.audioProcessors.drop(2).dropLast(1).size)
         val total = (s.sequence!!.duration * 1_000_000).toLong()
         for (i in 0..1) {
             val sum = comp.sequences[i].editedMediaItems.sumOf { e ->
