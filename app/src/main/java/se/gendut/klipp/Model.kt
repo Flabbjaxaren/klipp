@@ -864,6 +864,11 @@ class EditorState(initial: List<Clip> = initialClips()) {
         return out
     }
 
+    /** Two video clips meet somewhere without a transition between them (the timeline shows a + on that edit point). */
+    fun hasBareVideoCut(): Boolean = cutPairs().any { (l, r) ->
+        l.kind.track == TrackKind.VIDEO && transitions.none { it.track == l.track && it.anchor == 0 && abs(it.cut - r.start) < 0.02f }
+    }
+
     /** Several selected clips (lasso). Empty = normal selection via [selected]. */
     var multi by mutableStateOf<Set<Long>>(emptySet())
     /** Captions selected with the marquee: moved and deleted together (and with selected clips). */

@@ -299,6 +299,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
     val transEdgeOutPx = with(density) { 6.dp.toPx() }
     /** A tap this close to the edit point selects it (instead of the clip). */
     val cutTapPx = with(density) { 14.dp.toPx() }
+    // the + on an edit point without a transition: its size, and how wide both clips must be for it (as simple mode's)
+    val plusRadiusPx = with(density) { 10.dp.toPx() }
+    val plusRoomPx = with(density) { 40.dp.toPx() }
     /** Any clip's edge can be dragged (trim) within this distance inside the clip. */
     val edgePx = with(density) { 12.dp.toPx() }
     /** A clip released this far above the tracks (or flung up) is deleted. */
@@ -2297,6 +2300,30 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     val gw = 3.dp.toPx()
                     if (tr.anchor != -1) drawRoundRect(K.OnSurface.copy(alpha = 0.8f), Offset(x0 + 2.dp.toPx(), top + h * 0.3f), Size(gw, h * 0.4f), CornerRadius(gw / 2))
                     if (tr.anchor != 1) drawRoundRect(K.OnSurface.copy(alpha = 0.8f), Offset(x1 - 2.dp.toPx() - gw, top + h * 0.3f), Size(gw, h * 0.4f), CornerRadius(gw / 2))
+                }
+                // where two video clips meet without a transition: a small + on the edit point (a tap there selects it, and
+                // the transitions come up – as simple mode's strip shows it). Not on the selected clip's edges (its trim
+                // handles), not between clips too narrow for it, not while something is dragged or the razor is out
+                if (tool != Tool.RAZOR && state.props != null && !state.groupSelected && anims.values.none { it.lift.value > 0.01f }) {
+                    for ((l, r) in state.cutPairs()) {
+                        if (l.kind.track != TrackKind.VIDEO || l.id == state.selected || r.id == state.selected) continue
+                        if (minOf(l.length, r.length) * pps < plusRoomPx) continue
+                        if (state.selectedCut?.let { it.left == l.id && it.right == r.id } == true) continue
+                        if (state.transitions.any { it.track == l.track && it.anchor == 0 && abs(it.cut - r.start) < 0.02f }) continue
+                        val x = r.start * pps - sx()
+                        val top = rulerPx + yOf(l.track.toFloat()) - scrollY
+                        val h = hOf(l.track.toFloat())
+                        if (x < -20f || x > size.width + 20f || top + h < rulerPx || top > size.height) continue
+                        val c = Offset(x, top + h / 2f)
+                        val rad = minOf(plusRadiusPx, h / 2f - 2.dp.toPx())
+                        if (rad < 6.dp.toPx()) continue
+                        drawCircle(K.SurfaceHighest.copy(alpha = 0.92f), rad, c)
+                        drawCircle(K.Outline, rad, c, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+                        val arm = rad * 0.5f
+                        val sw = 1.6.dp.toPx()
+                        drawLine(K.OnSurface, Offset(c.x - arm, c.y), Offset(c.x + arm, c.y), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        drawLine(K.OnSurface, Offset(c.x, c.y - arm), Offset(c.x, c.y + arm), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    }
                 }
                 // selected edit point: a bright marker over the boundary
                 state.selectedCut?.let { cut ->

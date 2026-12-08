@@ -63,12 +63,18 @@ internal object TipsState {
     var revision by androidx.compose.runtime.mutableIntStateOf(0)
 }
 
-/** One tip at a time over the timeline: "Next" shows the next one, × hides them all for good. */
+/** Shown once, ahead of the others, when two clips first meet without a transition: where the + adds one. */
+internal val TRANSITION_TIP = "transition" to R.string.tip_transition
+
+/**
+ * One tip at a time over the timeline: "Next" shows the next one, × hides them all for good. [cutReady]: two video
+ * clips meet somewhere without a transition (a + is on the edit point) – the transition tip comes first, once.
+ */
 @Composable
-fun TipCard(visible: Boolean, modifier: Modifier = Modifier, simple: Boolean = false) {
+fun TipCard(visible: Boolean, modifier: Modifier = Modifier, simple: Boolean = false, cutReady: Boolean = false) {
     val ctx = LocalContext.current
-    val tips = if (simple) SIMPLE_TIPS else TIPS
-    var current by remember(TipsState.revision, simple) { mutableStateOf(tips.indexOfFirst { !AppPrefs.tipSeen(ctx, it.first) }) }
+    val tips = (if (cutReady) listOf(TRANSITION_TIP) else emptyList()) + if (simple) SIMPLE_TIPS else TIPS
+    var current by remember(TipsState.revision, simple, cutReady) { mutableStateOf(tips.indexOfFirst { !AppPrefs.tipSeen(ctx, it.first) }) }
     AnimatedVisibility(
         visible && current >= 0, modifier = modifier,
         enter = slideInVertically(spring(0.7f, 400f)) { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut(),
@@ -87,7 +93,7 @@ fun TipCard(visible: Boolean, modifier: Modifier = Modifier, simple: Boolean = f
                 current = tips.indexOfFirst { !AppPrefs.tipSeen(ctx, it.first) }
             }) { Text(stringResource(if (current < tips.lastIndex) R.string.tip_next else R.string.tip_done), fontWeight = FontWeight.Bold) }
             RoundIcon(Ic.Close, stringResource(R.string.tip_hide_all), modifier = Modifier.size(40.dp)) {
-                TIPS.forEach { AppPrefs.setTipSeen(ctx, it.first) }
+                (TIPS + TRANSITION_TIP).forEach { AppPrefs.setTipSeen(ctx, it.first) }
                 current = -1
             }
         }
