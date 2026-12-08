@@ -254,7 +254,8 @@ class ProjectController(
     /** Set by the UI: opens the file picker for captions. */
     var captionPicker: (() -> Unit)? = null
     /** Asks where to save a file named as given; the callback gets the place (null: called off). Set by the app. */
-    var captionSaver: ((String, (Uri?) -> Unit) -> Unit)? = null
+    /** Asks where to save a file named as given; the place comes back to [srtPicked] (also after the app was recreated). */
+    var captionSaver: ((String) -> Unit)? = null
 
     /**
      * The file to decode for a media item; negative ids = reversed clips' files ([Reversals]). A ProRes source decodes
@@ -2493,6 +2494,8 @@ class ProjectController(
                     writeNew(nid, c.project, o, thumbFile(id).takeIf { it.exists() }?.let { f -> runCatching { f.readBytes() }.getOrNull() })
                 }
             }, undo = { removeMade(nid) }) ?: return@launch
+            // (the copy exports as the project did – B09)
+            ExportSettings.copyOwn(context, id, nid)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2512,6 +2515,8 @@ class ProjectController(
             // a thumbnail still being made from the project's last save would write its image back after the delete
             before = { thumbs.join() })
         if (!deleted) { onMessage(Str.t(if (store.isHeld(id)) R.string.projectcontroller_delete_while_packing else R.string.projectcontroller_open_another_first)); return@launch }
+        // its own export settings go with it (B09)
+        ExportSettings.forget(context, id)
         // the MotionCam develops only this project used
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { McrawStore.clean(context, projectDir) } }
         projectsRevision++
@@ -2562,6 +2567,8 @@ class ProjectController(
                     writeNew(nid, project, o, thumbFile(id).takeIf { it.exists() }?.let { f -> runCatching { f.readBytes() }.getOrNull() })
                 }
             }, undo = { removeMade(nid) })
+            // (exports as the project does now: versions keep no export settings of their own – B09)
+            ExportSettings.copyOwn(context, id, nid)
             onMessage(Str.t(R.string.projectcontroller_version_restored, restoredName))
         } catch (e: CancellationException) {
             throw e
@@ -2985,10 +2992,15 @@ class ProjectController(
         val q0 = snapshot.sequence
         // (the clips' sizes for the refit, read before anything is changed)
         val sizes = if (old != null && fill != null) sizesFor(before) else emptyMap()
+        // (whether the engine took the change: only then is it confirmed and the clips refitted – a refused change was
+        // said, then overwritten by "now W×H at F fps" with the values asked for; the alpha.14 review's B11)
+        var ok = false
         if (q0 == null) engine.tryExec("file.newSequence", newSeqParams().put("width", width).put("height", height).put("fps", fps).apply { sampleRate?.let { put("sampleRate", it) } })
+            .onFailure { onMessage(Str.t(R.string.projectcontroller_change_failed, friendly(it.message))) }.onSuccess { ok = true }
         else group(Str.t(R.string.projectcontroller_undo_sequence_settings)) {
             engine.tryExec("sequence.settings", p).onFailure { onMessage(Str.t(R.string.projectcontroller_change_failed, friendly(it.message))) }
                 .onSuccess {
+                    ok = true
                     // positions follow the new frame (the center stays the center) – see FormatChange
                     for (m in FormatChange.moves(q0, width, height)) {
                         if (m.keys.isEmpty()) engine.tryExec("effects.setParam", JSONObject().put("clip", m.clip).put("effect", "motion")
@@ -3001,8 +3013,15 @@ class ProjectController(
                 }
         }
         refresh()
+        if (!ok) {
+            // (the project's Fill / Fit, set with the change, goes back with it)
+            if (fitWas != null && fill != null && fitWas != fill) { ProjectFit.fill = fitWas; requestSave() }
+            return@withLock
+        }
         if (fill != null && fitWas != null) fitStep(top, fitWas, fill)
-        onMessage(Str.t(R.string.projectcontroller_sequence_now, width, height, "%.3f".format(fps).trimEnd('0').trimEnd(',', '.')))
+        // (what the sequence is now, as the engine has it)
+        val q = snapshot.sequence
+        onMessage(Str.t(R.string.projectcontroller_sequence_now, q?.width ?: width, q?.height ?: height, "%.3f".format(snapshot.fps).trimEnd('0').trimEnd(',', '.')))
     } }
 
     /**
@@ -4473,7 +4492,7 @@ class ProjectController(
 
     override fun exportCaptionsSrt(track: Long) {
         val seq = snapshot.sequence ?: return onMessage(Str.t(R.string.projectcontroller_captions_srt_none))
-        val captions = seq.captions
+        val captions = se.gendut.klipp.CaptionSrt.exportable(seq.captions, seq.hiddenCaptions)
         val n = se.gendut.klipp.CaptionSrt.count(captions, track)
         if (n == 0) return onMessage(Str.t(R.string.projectcontroller_captions_srt_none))
         val text = se.gendut.klipp.CaptionSrt.of(captions, track)
@@ -4481,18 +4500,45 @@ class ProjectController(
         val base = listOf(currentName.ifBlank { defaultName() }, trackName).filter { it.isNotBlank() }.joinToString(" – ")
         val name = base.replace(Regex("[\\/:*?\"<>|]"), "_").take(100).ifBlank { "captions" } + ".srt"
         val saver = captionSaver ?: return onMessage(Str.t(R.string.projectcontroller_picker_not_ready))
-        saver(name) { uri ->
-            if (uri == null) return@saver
-            scope.launch {
-                try {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray(Charsets.UTF_8)) }
-                    }
-                    onMessage(Str.p(R.plurals.projectcontroller_captions_srt_saved, n, n))
-                } catch (e: Exception) {
-                    onMessage(Str.t(R.string.projectcontroller_captions_srt_failed, e.message.orEmpty()))
+        // (kept on disk while the user picks the place: the app can be closed and made again meanwhile, and a callback
+        // in memory was gone – the file picked stayed empty, nothing said (the alpha.14 review's B10))
+        runCatching { pendingSrt.writeText(JSONObject().put("text", text).put("n", n).toString()) }
+            .onFailure { return onMessage(Str.t(R.string.projectcontroller_captions_srt_failed, it.message.orEmpty())) }
+        saver(name)
+    }
+
+    /** The SRT waiting for its place ([exportCaptionsSrt] → [srtPicked]). */
+    private val pendingSrt get() = File(context.filesDir, "pending_srt.json")
+
+    /**
+     * The place picked for the waiting SRT ([uri], null: none): written there whole – read back for its length – or the
+     * document just made for it removed, and said (R08: a write that failed left an empty or half file).
+     */
+    fun srtPicked(uri: Uri?) = scope.launch {
+        val f = pendingSrt
+        if (!f.exists()) return@launch
+        try {
+            if (uri == null) return@launch
+            val o = runCatching { JSONObject(f.readText()) }.getOrNull() ?: return@launch
+            val bytes = o.optString("text").toByteArray(Charsets.UTF_8)
+            val n = o.optInt("n")
+            try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) }
+                    val len = runCatching { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: -1L
+                    // (a provider that can't tell the length (-1) is taken at its word)
+                    check(len < 0 || len == bytes.size.toLong()) { "the file is $len bytes, not ${bytes.size}" }
                 }
+                onMessage(Str.p(R.plurals.projectcontroller_captions_srt_saved, n, n))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // (the document is the one the picker just made for this file: nothing else is in it)
+                runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
+                onMessage(Str.t(R.string.projectcontroller_captions_srt_failed, e.message.orEmpty()))
             }
+        } finally {
+            f.delete()
         }
     }
 

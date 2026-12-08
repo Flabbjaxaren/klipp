@@ -111,6 +111,7 @@
     <string name="panels_peak_lra">Topp %1$.1f dBTP · LRA %2$.1f LU</string>
     <string name="panels_measuring">Mäter …</string>
     <string name="panels_measure">Mät</string>
+    <string name="panels_measure_stale">Ljudet har ändrats sedan mätningen – mät igen</string>
     <string name="panels_normalize">Normalisera mixen</string>
     <string name="panels_normalize_limited">Toppen begränsar: mixen hamnar på %1$.1f LUFS (sann topp −1 dBTP). Lägg en limiter på klippen för att nå ända fram.</string>
     <string name="panels_normalize_done">Normalisering %1$+.1f dB → %2$.1f LUFS</string>

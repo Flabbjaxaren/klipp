@@ -102,6 +102,14 @@ fun captionWriteSlot(captions: List<UiCaption>, track: Long?, at: Float, length:
  * would end its block in SRT, so blank lines in the text are left out. Empty captions are skipped.
  */
 object CaptionSrt {
+    /**
+     * A sequence's captions as an SRT export takes them: shown and hidden tracks alike – hiding a track's burned-in text
+     * doesn't make it a track that can't be saved as its own file (the alpha.14 review's B07: the hidden ones were left
+     * out, and their track said "nothing to export").
+     */
+    fun exportable(shown: List<se.gendut.klipp.engine.CaptionSnap>, hidden: List<se.gendut.klipp.engine.CaptionSnap>) =
+        (shown + hidden).distinctBy { it.id }
+
     fun of(captions: List<se.gendut.klipp.engine.CaptionSnap>, track: Long): String = buildString {
         var n = 0
         for (c in captions.filter { it.track == track }.sortedWith(compareBy({ it.start }, { it.id }))) {

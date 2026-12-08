@@ -124,8 +124,19 @@ data class ExportSettings(
             prefs(c).edit().apply { projectId?.let { putString("p:$it", j) }; if (last || projectId == null) putString("last", j) }.apply()
         }
 
-        /** Project [projectId]'s own settings go (an import that failed). */
+        /** Project [projectId]'s own settings go (an import that failed, a project deleted). */
         fun forget(c: Context, projectId: String) { prefs(c).edit().remove("p:$projectId").apply() }
+
+        /**
+         * Project [from]'s own settings become [to]'s too (a copy, a version restored as a new project) – not the last
+         * used ones: a copy fell back on those, another project's (the alpha.14 review's B09). Nothing when [from] has none.
+         * A restored version takes the project's settings as they are now: versions don't keep their own.
+         */
+        fun copyOwn(c: Context, from: String, to: String) {
+            val p = prefs(c)
+            val s = p.getString("p:$from", null) ?: return
+            p.edit().putString("p:$to", s).apply()
+        }
     }
 }
 

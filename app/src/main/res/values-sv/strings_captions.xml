@@ -76,4 +76,8 @@
     <string name="captionfit_already">Undertexterna ryms redan i det säkra området för %1$s.</string>
     <string name="captionfit_done">Placerade inom det säkra området för %1$s.</string>
     <string name="captionfit_done_smaller">Placerade inom det säkra området för %1$s – texten gjordes mindre för att få plats (%2$d → %3$d).</string>
+    <plurals name="captiontracks_show_more">
+        <item quantity="one">Visa %1$d till (%2$d kvar)</item>
+        <item quantity="other">Visa %1$d till (%2$d kvar)</item>
+    </plurals>
 </resources>

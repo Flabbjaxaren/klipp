@@ -111,6 +111,7 @@
     <string name="panels_peak_lra">Peak %1$.1f dBTP · LRA %2$.1f LU</string>
     <string name="panels_measuring">Measuring …</string>
     <string name="panels_measure">Measure</string>
+    <string name="panels_measure_stale">The sound has changed since it was measured – measure again</string>
     <string name="panels_normalize">Normalize mix</string>
     <string name="panels_normalize_limited">The peak sets the limit: the mix lands at %1$.1f LUFS (true peak −1 dBTP). Put a limiter on the clips to reach the target.</string>
     <string name="panels_normalize_done">Normalization %1$+.1f dB → %2$.1f LUFS</string>

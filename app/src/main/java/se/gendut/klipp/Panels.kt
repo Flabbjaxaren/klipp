@@ -303,6 +303,11 @@ class AudioTools(
      * normalization's raise `boostDb` past the peaks and its limiter. Fails (MixNotContinuous) for a project the old path plays.
      */
     val measureMix: (suspend (master: Float, boostDb: Float) -> Result<Triple<Double, Double, Double>>)? = null,
+    /**
+     * What a loudness measurement depends on besides the master (the project load and its audio: tracks, clips, effects):
+     * a measurement taken under another is out of date (the alpha.14 review's B12). Null: never out of date (tests).
+     */
+    val audioKey: (() -> Any?)? = null,
     val voiceOver: VoiceOverUi,
     /** Automatic ducking: the music on track i is lowered x dB under the speech on the other tracks (number of ducked clips). */
     val duck: suspend (Int, Double) -> Result<Int> = { _, _ -> Result.success(0) },
@@ -472,6 +477,11 @@ fun AudioPanel(mix: AudioMix, state: EditorState, tools: AudioTools? = null, doc
         }
     }
     var measured by remember { mutableStateOf<Triple<Double, Double, Double>?>(null) }
+    // (the audio the measurement was taken of: another now – a clip, an effect, a track level changed, another project
+    // opened – and the values shown would be the old mix's; only the master is reckoned in, as before)
+    var measuredKey by remember { mutableStateOf<Any?>(null) }
+    val audioNow = tools?.audioKey?.invoke()
+    val stale = measured != null && tools?.audioKey != null && measuredKey != audioNow
     var measuring by remember { mutableStateOf(false) }
     // (the target is the project's: it stays when the tab is opened again)
     val target = mix.normTarget.toDouble()
@@ -549,10 +559,11 @@ fun AudioPanel(mix: AudioMix, state: EditorState, tools: AudioTools? = null, doc
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(R.string.panels_integrated_loudness), color = K.OnSurfaceVar, fontSize = 12.sp)
-                            val m = measured
+                            // (out of date: nothing shown as if it were the mix now – "measure again" below)
+                            val m = measured?.takeIf { !stale }
                             val now = Triple(mix.gains[AudioMix.MASTER].targetValue, mix.normDb, mix.normBoostDb)
                             // with the limiter: what was measured through it (the raise alone would count the peaks it holds)
-                            val h = heard?.takeIf { it.second == now && mix.normBoostDb > 0.05f }?.first
+                            val h = heard?.takeIf { it.second == now && mix.normBoostDb > 0.05f && !stale }?.first
                             val withMaster = h?.first ?: m?.let { it.first + mix.db(AudioMix.MASTER) + mix.normDb + mix.normBoostDb }
                             Text(
                                 when { measuring -> stringResource(R.string.panels_measuring_value); withMaster == null -> "– LUFS"; else -> "%.1f LUFS".format(withMaster).replace('-', '−') },
@@ -562,12 +573,14 @@ fun AudioPanel(mix: AudioMix, state: EditorState, tools: AudioTools? = null, doc
                             )
                             val peak = h?.second ?: m?.let { (it.second + mix.db(AudioMix.MASTER) + mix.normDb + mix.normBoostDb).let { p -> if (mix.normBoostDb > 0.05f) minOf(p, -1.0) else p } }
                             if (m != null || h != null) Text(stringResource(R.string.panels_peak_lra, peak ?: 0.0, (h ?: m)!!.third).replace('-', '−'), color = K.OnSurfaceVar, fontSize = 11.sp)
+                            if (stale) Text(stringResource(R.string.panels_measure_stale), color = K.OnSurfaceVar, fontSize = 11.sp, modifier = Modifier.testTag("lufs:stale"))
                         }
                         if (tools != null) SpringChip(stringResource(if (measuring) R.string.panels_measuring else R.string.panels_measure), false, {
                             if (measuring) return@SpringChip
                             measuring = true; message = null
                             scope.launch {
-                                tools.measure().onSuccess { measured = it; haptics.confirm() }.onFailure { message = it.message; reveal() }
+                                val key = tools.audioKey?.invoke()
+                                tools.measure().onSuccess { measured = it; measuredKey = key; haptics.confirm() }.onFailure { message = it.message; reveal() }
                                 // with the limiter on: what it lets through, measured as it plays
                                 if (mix.normBoostDb > 0.05f) tools.measureMix?.invoke(mixMaster(mix), mix.normBoostDb)?.onSuccess {
                                     heard = it to Triple(mix.gains[AudioMix.MASTER].targetValue, mix.normDb, mix.normBoostDb)
@@ -590,8 +603,10 @@ fun AudioPanel(mix: AudioMix, state: EditorState, tools: AudioTools? = null, doc
                             if (measuring) return@SpringChip
                             measuring = true; message = null
                             scope.launch {
+                                val key = tools.audioKey?.invoke()
                                 tools.measure().onSuccess { m ->
                                     measured = m
+                                    measuredKey = key
                                     val fader = mix.db(AudioMix.MASTER)
                                     // the raise the peaks allow (every sound path plays it), and what is still missing to the target
                                     val n = normalizeDb(m.first, m.second, fader, target)

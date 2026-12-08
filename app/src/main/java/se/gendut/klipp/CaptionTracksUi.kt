@@ -181,13 +181,18 @@ internal fun CaptionsExisting(state: EditorState, backend: PropsBackend, onPart:
         FillButtons(onPart)
     } else {
         Text(stringResource(R.string.titleui_captions_hint), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
-        for (c in lines.take(300)) key(c.id) {
+        // (in pages of [CAPTION_PAGE]: the rest behind "Show more" – they were cut off after 300 with nothing said, and a
+        // long transcript's later lines couldn't be reached from here, the alpha.14 review's B08)
+        var shown by remember(t.id) { androidx.compose.runtime.mutableIntStateOf(CAPTION_PAGE) }
+        for (c in lines.take(shown)) key(c.id) {
             ListRow(formatTc(c.start), c.text.replace('\n', ' '), "caption:row:${c.id}") {
                 haptics.tick(); state.playing = false; state.playhead = c.start
                 state.clearSelection(); state.selectedCaption = c.id; state.editingCaption = true
                 onEdit()
             }
         }
+        if (lines.size > shown) PillButton(pluralStringResource(R.plurals.captiontracks_show_more, lines.size - shown, minOf(CAPTION_PAGE, lines.size - shown), lines.size - shown),
+            { haptics.tick(); shown += CAPTION_PAGE }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("capShowMore"), filled = false)
     }
     // empty tracks: removed on request (undo brings them back)
     // (simple mode: the tracks are advanced mode's – none removed, none shown or hidden all at once from here)
@@ -254,3 +259,6 @@ internal fun CaptionsStylePart(state: EditorState, backend: PropsBackend, onPart
         androidx.compose.animation.AnimatedVisibility(on) { Column { CaptionStyleContent(backend, current, tab) } }
     }
 }
+
+/** Caption rows shown at a time in a track's list (the rest behind "Show more"). */
+internal const val CAPTION_PAGE = 300

@@ -76,4 +76,8 @@
     <string name="captionfit_already">The captions already fit %1$s\'s safe area.</string>
     <string name="captionfit_done">Placed inside %1$s\'s safe area.</string>
     <string name="captionfit_done_smaller">Placed inside %1$s\'s safe area – the text made smaller to fit (%2$d → %3$d).</string>
+    <plurals name="captiontracks_show_more">
+        <item quantity="one">Show %1$d more (%2$d left)</item>
+        <item quantity="other">Show %1$d more (%2$d left)</item>
+    </plurals>
 </resources>
