@@ -62,6 +62,11 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
   could reach a program after its release: it drew with the deleted GL program ("glError: invalid value" in
   `glUseProgram`) and the player failed, the picture standing still (vivo, paused seeks around a pre-rendered push).
 
+- `MultipleInputVideoGraph.java`: the fence that comes with every composited frame (`onCompositionVideoFrameProcessorInputFrameProcessed`)
+  is deleted. Upstream drops it: one GL sync object leaked per frame, and after ~13 500 frames the driver had none left
+  (`glError: out of memory` in `TexIdTextureManager`'s `createGlSyncFence`) – every export or pre-render longer than ~9 minutes
+  with an upper layer or a title failed.
+
 The resources (`res/raw`, shaders) and the manifest come from the AAR file of the same version.
 
 To update: unpack `media3-effect-<version>-sources.jar` and the AAR's `res/` here and redo the changes above.

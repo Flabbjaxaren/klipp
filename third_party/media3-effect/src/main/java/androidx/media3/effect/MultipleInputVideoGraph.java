@@ -56,6 +56,7 @@ import androidx.media3.common.VideoCompositorSettings;
 import androidx.media3.common.VideoFrameProcessingException;
 import androidx.media3.common.VideoFrameProcessor;
 import androidx.media3.common.VideoGraph;
+import androidx.media3.common.util.GlUtil;
 import androidx.media3.common.util.GlUtil.GlException;
 import androidx.media3.common.util.Log;
 import androidx.media3.common.util.Size;
@@ -491,6 +492,11 @@ public final class MultipleInputVideoGraph implements VideoGraph {
 
   // This method is called on the sharedExecutorService.
   private void onCompositionVideoFrameProcessorInputFrameProcessed(int textureId, long syncObject) {
+    // Klipp: the fence that comes with every composited frame was never deleted – one sync object
+    // leaked per frame, until the driver had none left (GL_OUT_OF_MEMORY after ~13 500 frames: an
+    // export of more than ~9 minutes with a title or an upper layer failed). Deleting it changes
+    // nothing else: the texture was released without waiting on it before, too.
+    GlUtil.deleteSyncObjectQuietly(syncObject);
     // CompositionVideoFrameProcessor's input is VideoCompositor's output.
     checkState(contains(compositorOutputTextureReleases, textureId));
     compositorOutputTextureReleases.get(textureId).release();
