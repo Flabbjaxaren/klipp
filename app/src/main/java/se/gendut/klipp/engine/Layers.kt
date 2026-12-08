@@ -817,10 +817,21 @@ class LayerCompositor(
     }
 }
 
-/** A layer's settings with blend mode (the compositor then blends in a shader, see KlippBlend). */
+/**
+ * A layer's settings with blend mode (the compositor then blends in a shader, see KlippBlend). Every getter is passed
+ * on by hand: OverlaySettings' methods are Java default methods, which Kotlin's `by` delegation doesn't forward – a
+ * layer with a blend mode lost its position, scale, rotation and opacity in the export and the pre-render (a logo
+ * placed small in a corner came out full size in the middle).
+ */
 @OptIn(UnstableApi::class)
-private class BlendOverlay(base: OverlaySettings, private val mode: Int) : OverlaySettings by base, androidx.media3.effect.KlippBlend.Settings {
+internal class BlendOverlay(private val base: OverlaySettings, private val mode: Int) : OverlaySettings, androidx.media3.effect.KlippBlend.Settings {
     override fun getBlendMode(): Int = mode
+    override fun getAlphaScale(): Float = base.alphaScale
+    override fun getBackgroundFrameAnchor(): android.util.Pair<Float, Float> = base.backgroundFrameAnchor
+    override fun getOverlayFrameAnchor(): android.util.Pair<Float, Float> = base.overlayFrameAnchor
+    override fun getScale(): android.util.Pair<Float, Float> = base.scale
+    override fun getRotationDegrees(): Float = base.rotationDegrees
+    override fun getHdrLuminanceMultiplier(): Float = base.hdrLuminanceMultiplier
 }
 
 /**
