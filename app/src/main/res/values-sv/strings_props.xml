@@ -176,4 +176,11 @@
     <string name="properties_preset_zoom_in">Zooma in</string>
     <string name="properties_preset_zoom_out">Zooma ut</string>
     <string name="properties_presets_hint">En långsam zoom över hela klippet, som nyckelbildrutor för Skala som du kan ändra</string>
+    <plurals name="panels_left_takes">
+        <item quantity="one">%1$d tagning som aldrig lades in</item>
+        <item quantity="other">%1$d tagningar som aldrig lades in</item>
+    </plurals>
+    <string name="panels_left_place">Lägg in</string>
+    <string name="panels_left_drop">Ta bort</string>
+    <string name="panels_left_drop_sure">Ja, ta bort</string>
 </resources>

@@ -71,4 +71,23 @@ class ScopeFloatTest {
         assertEquals(108f, rule.onNodeWithTag("scopeFloat").getBoundsInRoot().top.value, 1f)
         assertNull(ScopePlace.load(ctx))
     }
+
+    /** F10: what the fingers do is there as actions too (TalkBack): larger, moved, put back. */
+    @Test fun theScopesActionsForTalkBack() {
+        ScopePlace.save(ctx, null)
+        rule.setContent { FloatingScope(Rect(0f, 100f, 400f, 325f), 1.6f) { m -> Box(m.background(Color.Gray)) } }
+        rule.waitForIdle()
+        fun act(label: String) = rule.runOnIdle {
+            rule.onNodeWithTag("scopeFloat").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+                .first { it.label == label }.action()
+        }
+        val b0 = rule.onNodeWithTag("scopeFloat").getBoundsInRoot()
+        act("Större"); rule.waitForIdle()
+        val b1 = rule.onNodeWithTag("scopeFloat").getBoundsInRoot()
+        assertTrue("larger", (b1.right - b1.left).value > (b0.right - b0.left).value + 10f)
+        act("Flytta ner"); rule.waitForIdle()
+        assertTrue("moved down", rule.onNodeWithTag("scopeFloat").getBoundsInRoot().top.value > b1.top.value + 20f)
+        act("Lägg tillbaka scopet över bilden"); rule.waitForIdle()
+        assertEquals(b0.top.value, rule.onNodeWithTag("scopeFloat").getBoundsInRoot().top.value, 1f)
+    }
 }

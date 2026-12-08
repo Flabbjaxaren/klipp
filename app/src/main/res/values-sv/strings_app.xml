@@ -219,4 +219,7 @@
     <string name="app_source_still_converting">%1$s konverteras fortfarande – den öppnas när den är klar</string>
     <string name="app_loop">Loopa: spela filmen igen från början</string>
     <string name="app_loop_off">Loopa är på – tryck för att stänga av</string>
+    <string name="app_unsaved_changes">Osparade ändringar</string>
+    <string name="app_voice_track_locked">A%1$d är låst – lås upp det eller välj ett annat spår</string>
+    <string name="app_voice_over_sound">A%1$d har ljud efter spelhuvudet: tagningen läggs över det – välj ett ledigt spår för att behålla det</string>
 </resources>

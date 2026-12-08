@@ -28,6 +28,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -99,9 +103,30 @@ internal fun FloatingScope(home: Rect?, aspect: Float, content: @Composable (Mod
         fun fit(p: ScopePlace.Place) = ScopePlace.fit(p, areaW, areaH, aspect)
         val pl = fit(live ?: saved ?: start)
         fun commit(p: ScopePlace.Place) { val f = fit(p); saved = f; live = null; ScopePlace.save(ctx, f) }
+        val scopeDesc = androidx.compose.ui.res.stringResource(se.gendut.klipp.R.string.scope_float_desc)
+        val actBack = androidx.compose.ui.res.stringResource(se.gendut.klipp.R.string.scope_act_back)
+        val actLarger = androidx.compose.ui.res.stringResource(se.gendut.klipp.R.string.scope_act_larger)
+        val actSmaller = androidx.compose.ui.res.stringResource(se.gendut.klipp.R.string.scope_act_smaller)
+        val actUp = androidx.compose.ui.res.stringResource(se.gendut.klipp.R.string.scope_act_up)
+        val actDown = androidx.compose.ui.res.stringResource(se.gendut.klipp.R.string.scope_act_down)
+        val actLeft = androidx.compose.ui.res.stringResource(se.gendut.klipp.R.string.scope_act_left)
+        val actRight = androidx.compose.ui.res.stringResource(se.gendut.klipp.R.string.scope_act_right)
         Box(
             Modifier.offset { IntOffset((pl.x * areaW).dp.roundToPx(), (pl.y * areaH).dp.roundToPx()) }
                 .size(pl.wDp.dp, pl.hDp.dp).testTag("scopeFloat")
+                // (what the fingers do, as actions too – TalkBack, a switch: move it, size it, put it back; F10)
+                .semantics {
+                    contentDescription = scopeDesc
+                    customActions = listOf(
+                        CustomAccessibilityAction(actBack) { saved = null; live = null; ScopePlace.save(ctx, null); true },
+                        CustomAccessibilityAction(actLarger) { commit(pl.copy(wDp = pl.wDp * 1.25f, hDp = pl.hDp * 1.25f)); true },
+                        CustomAccessibilityAction(actSmaller) { commit(pl.copy(wDp = pl.wDp * 0.8f, hDp = pl.hDp * 0.8f)); true },
+                        CustomAccessibilityAction(actUp) { commit(pl.copy(y = pl.y - 0.1f)); true },
+                        CustomAccessibilityAction(actDown) { commit(pl.copy(y = pl.y + 0.1f)); true },
+                        CustomAccessibilityAction(actLeft) { commit(pl.copy(x = pl.x - 0.1f)); true },
+                        CustomAccessibilityAction(actRight) { commit(pl.copy(x = pl.x + 0.1f)); true },
+                    )
+                }
                 // move: one finger anywhere on it; double tap: back over the picture
                 .pointerInput(areaW, areaH, aspect) {
                     // (the last tap's lift, in the events' own time; none yet)

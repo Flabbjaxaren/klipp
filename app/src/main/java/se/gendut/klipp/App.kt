@@ -591,6 +591,23 @@ private fun KlippAppContent(
             else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
         }
         voice.onStop = { stopVoice() }
+        voice.locked = { i -> controller?.snapshot?.sequence?.audio?.getOrNull(i)?.locked == true }
+        voice.findLeft = { controller?.leftTakes().orEmpty() }
+        voice.placeLeft = { f ->
+            controller?.placeRecording(f, state.playhead.toDouble(), voice.track,
+                Str.t(R.string.app_voiceover_name, java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(f.lastModified()))))
+        }
+        voice.dropLeft = { f -> f.delete() }
+        voice.notice = { i ->
+            val t = controller?.snapshot?.sequence?.audio?.getOrNull(i)
+            when {
+                t == null -> null
+                t.locked -> Str.t(R.string.app_voice_track_locked, i + 1)
+                // (the magnetic timeline puts a take below the storyline where it is free: nothing is put over)
+                !state.magnetic && t.clips.any { it.end > state.playhead + 0.01 } -> Str.t(R.string.app_voice_over_sound, i + 1)
+                else -> null
+            }
+        }
     }
     // recording stops if playback stops (end of the timeline, pause)
     LaunchedEffect(state.playing) { if (!state.playing && voice.phase == -1) stopVoice() }
@@ -1576,8 +1593,29 @@ private fun KlippAppContent(
                     .clip(RoundedCornerShape(12.dp)).background(K.SurfaceHigh.copy(alpha = 0.92f)).padding(horizontal = 14.dp, vertical = 8.dp)
                     .testTag("mcraw:progress"))
         }
+        // a save that failed: the work is in memory only – said for as long as it lasts, with Try again (F03)
+        controller?.saveProblem?.let { why ->
+            SaveProblemBanner(why, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 96.dp, start = 12.dp, end = 12.dp)) {
+                controller.retrySave()
+            }
+        }
         MessageHost(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 70.dp), toaster = toaster, layer = 0)
     }
+    }
+}
+
+/** Unsaved work ([why] the last save failed), with Try again – shown until a save succeeds. */
+@Composable
+internal fun SaveProblemBanner(why: String, modifier: Modifier = Modifier, onRetry: () -> Unit) {
+    Row(
+        modifier.clip(RoundedCornerShape(14.dp)).background(K.SurfaceHighest).border(1.dp, K.Error, RoundedCornerShape(14.dp)).padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp).testTag("saveProblem"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.app_unsaved_changes), color = K.Error, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(why, color = K.OnSurface, fontSize = 12.sp, maxLines = 2)
+        }
+        FlatTextButton(onClick = onRetry, modifier = Modifier.testTag("saveProblem:retry")) { Text(stringResource(R.string.realmode_mix_retry), color = K.OnSurface) }
     }
 }
 
@@ -1992,6 +2030,7 @@ private fun controllerProjects(c: se.gendut.klipp.engine.ProjectController) = ob
     override fun export(id: String, withMedia: Boolean, to: android.net.Uri) { c.exportProject(id, withMedia, to) }
     override fun import(from: android.net.Uri) { c.importProject(from) }
     override val progress: Float? get() = c.packProgress
+    override val progressWhat: String? get() = c.packWhat
     override fun versions(id: String) = c.versions(id).map { it.stamp to it.clips }
     override fun restoreVersion(id: String, stamp: Long) { c.restoreVersion(id, stamp) }
     override fun backupFolder() = c.backupFolderName()

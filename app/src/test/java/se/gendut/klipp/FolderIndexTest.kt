@@ -73,4 +73,24 @@ class FolderIndexTest {
         }
         assertEquals(3, folders)
     }
+
+    /** The alpha.14 review's F04: a walk says when it stopped at its limit or left deeper folders out. */
+    @Test fun aWalkSaysHowFarItGot() {
+        // root → a → b → c → d → e, a file in each, and 5 files beside a
+        val tree = mapOf(
+            "root" to listOf(FolderIndex.Entry("a", "a", true, null)) + (1..5).map { FolderIndex.Entry("r$it", "r$it.mp4", false, 1) },
+            "a" to listOf(FolderIndex.Entry("b", "b", true, null), FolderIndex.Entry("fa", "fa.mp4", false, 1)),
+            "b" to listOf(FolderIndex.Entry("c", "c", true, null), FolderIndex.Entry("fb", "fb.mp4", false, 1)),
+            "c" to listOf(FolderIndex.Entry("d", "d", true, null), FolderIndex.Entry("fc", "fc.mp4", false, 1)),
+            "d" to listOf(FolderIndex.Entry("e", "e", true, null), FolderIndex.Entry("fd", "fd.mp4", false, 1)),
+            "e" to listOf(FolderIndex.Entry("fe", "fe.mp4", false, 1)),
+        )
+        val list = { folder: String, each: (FolderIndex.Entry) -> Boolean -> for (e in tree[folder].orEmpty()) if (!each(e)) break }
+        val all = FolderIndex.walk("root", depth = 10, list = list)
+        assertTrue(!all.atLimit && !all.tooDeep); assertTrue("fe.mp4" in all.files)
+        val shallow = FolderIndex.walk("root", depth = 2, list = list)
+        assertTrue(shallow.tooDeep); assertTrue("fe.mp4" !in shallow.files)
+        val few = FolderIndex.walk("root", limit = 4, depth = 10, list = list)
+        assertTrue(few.atLimit); assertEquals(4, few.entries)
+    }
 }

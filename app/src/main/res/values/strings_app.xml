@@ -219,4 +219,7 @@
     <string name="app_source_still_converting">%1$s is still being converted – it opens when it\'s ready</string>
     <string name="app_loop">Loop: play the film again from the start</string>
     <string name="app_loop_off">Loop is on – tap to turn it off</string>
+    <string name="app_unsaved_changes">Unsaved changes</string>
+    <string name="app_voice_track_locked">A%1$d is locked – unlock it or pick another track</string>
+    <string name="app_voice_over_sound">A%1$d has sound after the playhead: the take goes over it – pick a free track to keep it</string>
 </resources>

@@ -49,4 +49,5 @@
         <item quantity="one">%1$d RAW clip is developed into a log clip as it is imported.</item>
         <item quantity="other">%1$d RAW clips are developed into log clips as they are imported.</item>
     </plurals>
+    <string name="mcraw_no_room">not enough room on the phone: the develop needs about %1$.1f GB, %2$.1f GB is free</string>
 </resources>

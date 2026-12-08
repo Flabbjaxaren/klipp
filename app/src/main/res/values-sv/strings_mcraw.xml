@@ -49,4 +49,5 @@
         <item quantity="one">%1$d RAW-klipp framkallas till ett loggklipp när det importeras.</item>
         <item quantity="other">%1$d RAW-klipp framkallas till loggklipp när de importeras.</item>
     </plurals>
+    <string name="mcraw_no_room">för lite plats på telefonen: framkallningen behöver ungefär %1$.1f GB, %2$.1f GB är ledigt</string>
 </resources>

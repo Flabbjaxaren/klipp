@@ -103,6 +103,8 @@ interface ProjectsBackend {
     fun import(from: android.net.Uri) {}
     /** Progress (0..1) of an export/import in progress; null = none. */
     val progress: Float? get() = null
+    /** What [progress] is of: the operation and its project or file. */
+    val progressWhat: String? get() = null
     /** The project's earlier versions (time, clips), newest first. */
     fun versions(id: String): List<Pair<Long, Int>> = emptyList()
     /** Earlier version [stamp] of project [id] as a new project. */
@@ -330,7 +332,9 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
             }
             backend.progress?.let { f ->
                 Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).testTag("packProgress")) {
-                    Text(stringResource(R.string.projectsscreen_copying, (f * 100).toInt()), color = K.OnSurfaceVar, fontSize = 13.sp)
+                    // (what is being done and to what – a backup, an export, an import – not just "Copying…", F06)
+                    Text(backend.progressWhat?.let { "$it · ${(f * 100).toInt()} %" } ?: stringResource(R.string.projectsscreen_copying, (f * 100).toInt()),
+                        color = K.OnSurfaceVar, fontSize = 13.sp)
                     androidx.compose.material3.LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth().padding(top = 6.dp), color = K.Primary, trackColor = K.SurfaceHigh)
                 }
             }

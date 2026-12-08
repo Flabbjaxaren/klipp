@@ -94,6 +94,10 @@ object McrawConvert {
      */
     class Result(val uri: Uri?, val summary: String, val log: String, val unreadable: Boolean = false)
 
+    /** Not room on the phone for the develop ([need] bytes with a reserve, [free] free) – said before it starts. */
+    class NoRoom(val need: Long, val free: Long) : Exception(
+        se.gendut.klipp.Str.t(se.gendut.klipp.R.string.mcraw_no_room, need / 1e9, free / 1e9))
+
     /** A failure that lies in the file itself (see [Result.unreadable]). */
     private class Unreadable(message: String) : Exception(message)
 
@@ -160,6 +164,11 @@ object McrawConvert {
             val top = ((EncoderCaps.maxMbps(MediaFormat.MIMETYPE_VIDEO_HEVC) ?: 160.0) * 1e6).toLong()
             val bitrate = (if (high) maxOf(standard, minOf((standard * 1.6).toLong(), top)) else standard).toInt()
             line("bitrate: ${bitrate / 1_000_000} Mb/s")
+            // room for the develop before it starts (F09: a long 4K take needs gigabytes – the encoder ran until the disk
+            // was full): its size from the rate and length, a tenth more and a reserve, or said
+            val roomNeed = Math.round(bitrate / 8.0 * (n / fps.coerceAtLeast(1.0)) * 1.1) + (200L shl 20)
+            val roomFree = outFile.parentFile?.usableSpace ?: Long.MAX_VALUE
+            if (roomFree < roomNeed) throw NoRoom(roomNeed, roomFree)
 
             val tAuto = System.nanoTime()
             val ei = ei0.takeIf { it > 0 } ?: autoEi(ctx, src) ?: 800

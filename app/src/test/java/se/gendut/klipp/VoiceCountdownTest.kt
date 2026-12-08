@@ -28,4 +28,40 @@ class VoiceCountdownTest {
         assertEquals(0, vo.phase)
         rule.onNodeWithTag("voStart").assertExists()
     }
+
+    /** F07: the track's notice before recording; a locked track starts nothing; takes never placed are offered. */
+    @Test fun noticeLockedAndLeftTakes() {
+        val take = java.io.File.createTempFile("voiceover_x", ".m4a").apply { writeText("x") }
+        var starts = 0
+        val placed = mutableListOf<java.io.File>(); val dropped = mutableListOf<java.io.File>()
+        val vo = VoiceOverUi().apply {
+            track = 1
+            onStart = { starts++ }
+            locked = { it == 1 }
+            notice = { if (it == 1) "A2 är låst" else null }
+            findLeft = { listOf(take) }
+            placeLeft = { placed += it }
+            dropLeft = { dropped += it }
+        }
+        rule.setContent { KlippTheme { androidx.compose.foundation.layout.Column { VoiceOverCard(vo) } } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("voNotice").assertExists()
+        rule.onNodeWithTag("voStart").performClick()
+        assertEquals("a locked track starts nothing", 0, starts)
+        rule.onNodeWithTag("voLeft").assertExists()
+        rule.onNodeWithTag("voLeft:drop").performClick()
+        assertEquals("one tap only asks", 0, dropped.size)
+        rule.onNodeWithTag("voLeft:place").performClick()
+        assertEquals(listOf(take), placed)
+        rule.onNodeWithTag("voLeft").assertDoesNotExist()
+        take.delete()
+    }
+
+    @Test fun anUnsavedProjectSaysSoUntilItIsSaved() {
+        var retries = 0
+        rule.setContent { KlippTheme { SaveProblemBanner("Projektet kunde inte sparas: No space left on device") { retries++ } } }
+        rule.onNodeWithTag("saveProblem").assertExists()
+        rule.onNodeWithTag("saveProblem:retry").performClick()
+        assertEquals(1, retries)
+    }
 }

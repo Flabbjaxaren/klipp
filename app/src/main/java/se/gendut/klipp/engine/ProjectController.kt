@@ -335,7 +335,8 @@ class ProjectController(
         try {
             runCatching { context.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             // the folder's files by name (lower case), subfolders a few levels down, a bounded number of entries
-            val files = withContext(kotlinx.coroutines.Dispatchers.IO) { folderFiles(tree) }
+            val search = withContext(kotlinx.coroutines.Dispatchers.IO) { folderFiles(tree) }
+            val files = search.walk.files
             fun nameOf(u: Uri?): String? = u?.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
             var found = 0
             val doubts = mutableListOf<RelinkDoubt>()
@@ -353,10 +354,24 @@ class ProjectController(
                 // (published under the lock: no project opened between the search's end and its questions)
                 relinkDoubts = doubts
             }
-            onMessage(Str.t(R.string.projectcontroller_relinked, found, missing.size))
+            onMessage(Str.t(R.string.projectcontroller_relinked, found, missing.size) + searchLimits(search, found < missing.size))
         } finally {
             busyJobs--
         }
+    }
+
+    /**
+     * Where a folder search that didn't find everything didn't look – it stopped after so many files, didn't go deeper,
+     * couldn't read some folders – with the way out (a smaller folder); "" when it looked everywhere or found all (F04).
+     */
+    private fun searchLimits(s: FolderSearch, short: Boolean): String {
+        if (!short) return ""
+        val why = buildList {
+            if (s.walk.atLimit) add(Str.t(R.string.projectcontroller_search_at_limit, FolderIndex.LIMIT))
+            if (s.walk.tooDeep) add(Str.t(R.string.projectcontroller_search_too_deep, FolderIndex.DEPTH))
+            if (s.unreadable > 0) add(Str.p(R.plurals.projectcontroller_search_unreadable, s.unreadable, s.unreadable))
+        }
+        return if (why.isEmpty()) "" else " – " + Str.t(R.string.projectcontroller_search_partial, why.joinToString(", "))
     }
 
     /** Missing files the last folder search found only other files of the same name for ([RelinkDoubt]), asked one by one. */
@@ -433,12 +448,16 @@ class ProjectController(
      * The picked folder's files by name ([FolderIndex]: every file of a name, the entries counted one by one – a single
      * big folder stops the walk too – and called off with the search).
      */
-    private suspend fun folderFiles(tree: Uri): Map<String, List<FolderIndex.Found>> {
+    /** A folder search's files, how far it got, and how many folders couldn't be read (F04). */
+    private class FolderSearch(val walk: FolderIndex.Walk, val unreadable: Int)
+
+    private suspend fun folderFiles(tree: Uri): FolderSearch {
         val cr = context.contentResolver
         val search = kotlinx.coroutines.currentCoroutineContext()
         val cols = arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE, android.provider.DocumentsContract.Document.COLUMN_SIZE)
-        return FolderIndex.build(android.provider.DocumentsContract.getTreeDocumentId(tree), alive = { search.ensureActive() }) { folder, each ->
+        var unreadable = 0
+        val walk = FolderIndex.walk(android.provider.DocumentsContract.getTreeDocumentId(tree), alive = { search.ensureActive() }) { folder, each ->
             runCatching {
                 cr.query(android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder), cols, null, null, null)?.use { c ->
                     while (c.moveToNext()) {
@@ -447,9 +466,10 @@ class ProjectController(
                         val dir = c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR
                         if (!each(FolderIndex.Entry(id, name, dir, if (c.isNull(3)) null else c.getLong(3)))) break
                     }
-                }
-            }
+                } ?: run { unreadable++ }
+            }.onFailure { unreadable++ }
         }
+        return FolderSearch(walk, unreadable)
     }
 
     // ------------------------------------------------------------------ import
@@ -1997,6 +2017,16 @@ class ProjectController(
 
     override fun requestSave() = scheduleSave()
 
+    /**
+     * The last save failed (why), null once one succeeds: the work is in memory only until then – shown on the screen as
+     * long as it lasts, with a way to try again (the alpha.14 review's F03: said once in a message, then nothing).
+     */
+    var saveProblem by mutableStateOf<String?>(null)
+        private set
+
+    /** "Try again" after a failed save. */
+    fun retrySave() = scope.launch { save() }
+
     /** When the first change not yet saved came (elapsed ms; 0 = none): autosaves wait at most [SavePacing.MAX_WAIT_MS] after it. */
     private var firstPending = 0L
 
@@ -2073,10 +2103,11 @@ class ProjectController(
                 SaveSteps.Stop.PREVIOUS -> {
                     se.gendut.klipp.CrashReport.note("save stopped: the project file on disk couldn't be kept ($id)")
                     onMessage(Str.t(R.string.projectcontroller_save_previous_failed))
+                    saveProblem = Str.t(R.string.projectcontroller_save_previous_failed)
                 }
-                SaveSteps.Stop.PROJECT_FILE -> onMessage(Str.t(R.string.projectcontroller_save_failed, r.detail.orEmpty()))
-                SaveSteps.Stop.SIDE_FILE -> onMessage(Str.t(R.string.projectcontroller_save_media_failed, r.detail.orEmpty()))
-                null -> projectsRevision++
+                SaveSteps.Stop.PROJECT_FILE -> Str.t(R.string.projectcontroller_save_failed, r.detail.orEmpty()).let { onMessage(it); saveProblem = it }
+                SaveSteps.Stop.SIDE_FILE -> Str.t(R.string.projectcontroller_save_media_failed, r.detail.orEmpty()).let { onMessage(it); saveProblem = it }
+                null -> { projectsRevision++; saveProblem = null }
             }
             // (from the values read above: the project may be another one by the time it runs)
             thumbs.saved(r.outcome) { writeThumb(id, snap, links) }
@@ -2603,6 +2634,19 @@ class ProjectController(
     /** Progress (0..1) while a project package is written or read; null otherwise. */
     var packProgress by mutableStateOf<Float?>(null)
         private set
+    /** What [packProgress] is the progress of – the operation and its project or file (F06: only "Copying… N %" was said). */
+    var packWhat by mutableStateOf<String?>(null)
+        private set
+
+    /** A package operation asked for while another runs: said, not dropped without a word (F06). */
+    private fun packBusy(): Boolean {
+        if (packProgress == null) return false
+        onMessage(Str.t(R.string.projectcontroller_pack_wait, packWhat.orEmpty()))
+        return true
+    }
+
+    /** The project [id]'s name as listed. */
+    private fun nameOfProject(id: String): String = if (id == currentId) currentName else runCatching { listProjects().firstOrNull { it.id == id }?.name }.getOrNull().orEmpty()
 
     private fun sizeOf(u: Uri): Long = runCatching {
         context.contentResolver.query(u, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
@@ -2656,8 +2700,9 @@ class ProjectController(
      * the project opens anywhere – otherwise only the links to them (fine on the same phone).
      */
     fun exportProject(id: String, withMedia: Boolean, to: Uri) = scope.launch {
-        if (packProgress != null) return@launch
+        if (packBusy()) return@launch
         // (set before the save waits: a second tap meanwhile doesn't start another)
+        packWhat = Str.t(R.string.projectcontroller_pack_exporting, nameOfProject(id))
         packProgress = 0f
         // a file that was there before (the user chose to replace it) is never cut off or removed: the package is made
         // and checked beside it first, the earlier file is copied into the app, and when the new one doesn't land whole
@@ -2688,7 +2733,7 @@ class ProjectController(
             onMessage(Str.t(R.string.projectcontroller_export_project_failed, reasonOf(e)))
         } finally {
             if (held) store.unhold(id)
-            packProgress = null
+            packProgress = null; packWhat = null
         }
     }
 
@@ -2765,7 +2810,8 @@ class ProjectController(
      * read back whole. A file [to] held before is replaced as an export replaces one ([PackagePublish]).
      */
     fun saveKept(key: String, to: Uri) = scope.launch {
-        if (packProgress != null) return@launch
+        if (packBusy()) return@launch
+        packWhat = Str.t(R.string.projectcontroller_pack_saving_kept)
         packProgress = 0f
         try {
             // (a cancellation as the work hands back, after the kept copy is gone, never removes the verified save)
@@ -2794,7 +2840,7 @@ class ProjectController(
         } catch (e: Exception) {
             onMessage(Str.t(R.string.projectcontroller_kept_save_failed, reasonOf(if (e is ReplaceFailed) e.cause else e)))
         } finally {
-            packProgress = null
+            packProgress = null; packWhat = null
             projectsRevision++
         }
     }
@@ -2823,9 +2869,10 @@ class ProjectController(
      * before the backup counts; a failed one is removed and earlier backups are never touched.
      */
     fun backupProject(id: String, name: String) = scope.launch {
-        if (packProgress != null) return@launch
+        if (packBusy()) return@launch
         val tree = Backups.folder(context) ?: return@launch
         // (set before the save waits: a second tap meanwhile doesn't start another)
+        packWhat = Str.t(R.string.projectcontroller_pack_backing_up, name)
         packProgress = 0f
         var doc: Uri? = null
         // (the backup is recorded as the project's last: from then on it is a backup, kept whatever comes after – F128:
@@ -2878,7 +2925,7 @@ class ProjectController(
             onMessage(Str.t(R.string.projectcontroller_backup_failed, if (e is PackageTooLarge) Str.t(R.string.projectcontroller_package_too_large) else e.message.orEmpty()))
         } finally {
             if (held) store.unhold(id)
-            packProgress = null
+            packProgress = null; packWhat = null
         }
     }
 
@@ -2894,7 +2941,7 @@ class ProjectController(
      * import removes what it made – a new project id, so nothing that was there before is touched.
      */
     fun importProject(from: Uri) = scope.launch {
-        if (packProgress != null) return@launch
+        if (packBusy()) return@launch
         // (held until the project is in place: its media folder is made long before its files; taken in the same step
         // as the check above – nothing waits in between, so no second import or export starts meanwhile)
         val nid = store.reserve()
@@ -2911,6 +2958,7 @@ class ProjectController(
         var imported: String? = null
         // the package's export settings: the project's own once it is in place
         var export: ExportSettings? = null
+        packWhat = Str.t(R.string.projectcontroller_pack_importing, displayName(from))
         packProgress = 0f
         try {
             val name = withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -2991,7 +3039,7 @@ class ProjectController(
         } finally {
             runCatching { resDir.deleteRecursively() }
             store.release(nid)
-            packProgress = null
+            packProgress = null; packWhat = null
         }
     }
 
@@ -3651,6 +3699,21 @@ class ProjectController(
 
     /** The project is played and exported the old way (the continuous mix can't: [why]) – the mix can't be measured as it plays. */
     class MixNotContinuous(why: String) : IllegalStateException(why)
+
+    /**
+     * Voice-over takes no project has – the app stopped between a recording and its placing (F07): found again, oldest
+     * first. None when a project couldn't be read (a take it may hold isn't offered as left), nor one made in the last
+     * minute (a recording or placing under way).
+     */
+    suspend fun leftTakes(): List<File> {
+        val inv = mediaInUse()
+        if (!inv.complete) return emptyList()
+        val now = System.currentTimeMillis()
+        return withContext(Dispatchers.IO) {
+            File(context.filesDir, "voiceover").listFiles { f -> f.name.endsWith(".m4a") && f.length() > 0 && now - f.lastModified() > 60_000 }.orEmpty()
+                .filter { !inv.mayUse(Uri.fromFile(it).toString()) }.sortedBy { it.lastModified() }
+        }
+    }
 
     /** Places a recorded file (voice-over) on audio track A(track+1) at [atSec], audio only, overwriting. */
     fun placeRecording(file: File, atSec: Double, track: Int, name: String) = placeAudio(file, atSec, track, name,

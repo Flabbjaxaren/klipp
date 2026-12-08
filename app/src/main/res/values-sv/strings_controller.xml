@@ -259,4 +259,16 @@
     <string name="projectcontroller_relink_failed">%1$s gick inte att öppna</string>
     <string name="analysis_not_kept">Inte använt: projektet eller klippet ändrades under tiden</string>
     <string name="analysis_left_project">Avbrutet: ett annat projekt skulle öppnas</string>
+    <string name="projectcontroller_search_partial">sökningen %1$s: välj en mindre mapp, närmare filerna</string>
+    <string name="projectcontroller_search_at_limit">stannade efter %1$d filer</string>
+    <string name="projectcontroller_search_too_deep">gick högst %1$d mappar ner</string>
+    <plurals name="projectcontroller_search_unreadable">
+        <item quantity="one">kunde inte läsa %1$d mapp</item>
+        <item quantity="other">kunde inte läsa %1$d mappar</item>
+    </plurals>
+    <string name="projectcontroller_pack_wait">Vänta tills det är klart: %1$s</string>
+    <string name="projectcontroller_pack_exporting">Exporterar ”%1$s”</string>
+    <string name="projectcontroller_pack_backing_up">Säkerhetskopierar ”%1$s”</string>
+    <string name="projectcontroller_pack_importing">Importerar %1$s</string>
+    <string name="projectcontroller_pack_saving_kept">Sparar ett behållet paket</string>
 </resources>

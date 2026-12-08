@@ -176,4 +176,11 @@
     <string name="properties_preset_zoom_in">Zoom in</string>
     <string name="properties_preset_zoom_out">Zoom out</string>
     <string name="properties_presets_hint">A slow zoom over the whole clip, as Scale keyframes you can still change</string>
+    <plurals name="panels_left_takes">
+        <item quantity="one">%1$d take that was never placed</item>
+        <item quantity="other">%1$d takes that were never placed</item>
+    </plurals>
+    <string name="panels_left_place">Place</string>
+    <string name="panels_left_drop">Delete</string>
+    <string name="panels_left_drop_sure">Yes, delete</string>
 </resources>

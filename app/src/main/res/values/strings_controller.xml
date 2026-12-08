@@ -259,4 +259,16 @@
     <string name="projectcontroller_relink_failed">%1$s could not be opened</string>
     <string name="analysis_not_kept">Not used: the project or the clip changed while it ran</string>
     <string name="analysis_left_project">Stopped: another project was being opened</string>
+    <string name="projectcontroller_search_partial">the search %1$s: pick a smaller folder, nearer the files</string>
+    <string name="projectcontroller_search_at_limit">stopped after %1$d files</string>
+    <string name="projectcontroller_search_too_deep">went no more than %1$d folders down</string>
+    <plurals name="projectcontroller_search_unreadable">
+        <item quantity="one">couldn\'t read %1$d folder</item>
+        <item quantity="other">couldn\'t read %1$d folders</item>
+    </plurals>
+    <string name="projectcontroller_pack_wait">Wait until it is done: %1$s</string>
+    <string name="projectcontroller_pack_exporting">Exporting “%1$s”</string>
+    <string name="projectcontroller_pack_backing_up">Backing up “%1$s”</string>
+    <string name="projectcontroller_pack_importing">Importing %1$s</string>
+    <string name="projectcontroller_pack_saving_kept">Saving a kept package</string>
 </resources>

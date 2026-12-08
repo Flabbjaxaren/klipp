@@ -2017,12 +2017,26 @@ object Exporter {
     }
 
     /** [file] → the new document [uri] in the chosen folder; a half file is removed (as from Movies). */
+    /** Throws unless the file at [uri] is [length] bytes (where the provider tells) and opens with its tracks. */
+    private fun verifyCopy(context: Context, uri: Uri, length: Long) {
+        val got = runCatching { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: -1L
+        check(got < 0 || got == length) { Str.t(R.string.playback_copy_not_whole, got, length) }
+        val tracks = runCatching {
+            val ex = android.media.MediaExtractor()
+            try { ex.setDataSource(context, uri, null); ex.trackCount } finally { ex.release() }
+        }.getOrDefault(0)
+        check(tracks > 0) { Str.t(R.string.playback_copy_unreadable) }
+    }
+
     private fun saveToFolder(context: Context, uri: Uri, file: File, cancelled: () -> Boolean): Uri {
         val resolver = context.contentResolver
         // recorded before a byte is written: if the process dies in the copy, the next start removes the half file
         ExportGuard.writing(context, uri)
         try {
-            (resolver.openOutputStream(uri, "w") ?: error(Str.t(R.string.playback_write_file_failed))).use { o -> file.inputStream().use { copyFile(it, o, file.length(), cancelled) } }
+            (resolver.openOutputStream(uri, "wt") ?: error(Str.t(R.string.playback_write_file_failed))).use { o -> file.inputStream().use { copyFile(it, o, file.length(), cancelled) } }
+            // the copy checked where it lies before it counts (a cloud folder or an SD card can take a stream and keep less
+            // of it): its length, and that it opens as a video with its tracks (the alpha.14 review's F05)
+            verifyCopy(context, uri, file.length())
             ExportLatch.atPublished()
             ExportGuard.published(context)
         } catch (e: Exception) {

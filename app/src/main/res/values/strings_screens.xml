@@ -457,4 +457,14 @@
     <string name="exportui_hdr_format_dv">Dolby Vision 8.4</string>
     <string name="exportui_note_dv">Dolby Vision profile 8.4: the same HLG picture, encoded by the phone\'s Dolby Vision encoder, which makes the dynamic metadata from the exported frames – so cut and graded clips get metadata that matches what is in the file. Plays as HLG where there is no Dolby Vision.</string>
     <string name="exportplan_dv_none">This phone has no Dolby Vision encoder – exporting HEVC.</string>
+    <string name="playback_copy_not_whole">The saved file isn\'t whole (%1$d of %2$d bytes) – it was removed</string>
+    <string name="playback_copy_unreadable">The saved file can\'t be read as a video – it was removed</string>
+    <string name="scope_float_desc">Scope: drag to move, drag its corner to size it, double tap to put it back</string>
+    <string name="scope_act_back">Put the scope back over the picture</string>
+    <string name="scope_act_larger">Larger</string>
+    <string name="scope_act_smaller">Smaller</string>
+    <string name="scope_act_up">Move up</string>
+    <string name="scope_act_down">Move down</string>
+    <string name="scope_act_left">Move left</string>
+    <string name="scope_act_right">Move right</string>
 </resources>

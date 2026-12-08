@@ -26,22 +26,41 @@ object FolderIndex {
         depth: Int = DEPTH,
         alive: () -> Unit = {},
         list: (folder: String, each: (Entry) -> Boolean) -> Unit,
-    ): Map<String, List<Found>> {
+    ): Map<String, List<Found>> = walk(root, limit, depth, alive, list).files
+
+    /**
+     * What a walk found and how far it got: [atLimit] – it stopped after [LIMIT] entries; [tooDeep] – folders below
+     * [DEPTH] levels were left out. Either way a missing file may lie where it didn't look – said, not taken for
+     * "not there" (the alpha.14 review's F04).
+     */
+    class Walk(val files: Map<String, List<Found>>, val entries: Int, val atLimit: Boolean, val tooDeep: Boolean)
+
+    /** As [build], with how far the walk got. */
+    fun walk(
+        root: String,
+        limit: Int = LIMIT,
+        depth: Int = DEPTH,
+        alive: () -> Unit = {},
+        list: (folder: String, each: (Entry) -> Boolean) -> Unit,
+    ): Walk {
         val out = LinkedHashMap<String, MutableList<Found>>()
         val todo = ArrayDeque<Triple<String, String, Int>>().apply { add(Triple(root, "", 0)) }
         var seen = 0
-        while (todo.isNotEmpty() && seen < limit) {
+        var atLimit = false
+        var tooDeep = false
+        while (todo.isNotEmpty()) {
+            if (seen >= limit) { atLimit = true; break }
             alive()
             val (folder, under, d) = todo.removeFirst()
             list(folder) { e ->
-                if (seen >= limit) return@list false
+                if (seen >= limit) { atLimit = true; return@list false }
                 seen++
-                if (e.dir) { if (d < depth) todo.add(Triple(e.id, under + e.name + "/", d + 1)) }
+                if (e.dir) { if (d < depth) todo.add(Triple(e.id, under + e.name + "/", d + 1)) else tooDeep = true }
                 else out.getOrPut(e.name.lowercase()) { mutableListOf() } += Found(e.id, under + e.name, e.size)
                 true
             }
         }
-        return out
+        return Walk(out, seen, atLimit, tooDeep)
     }
 
     /**

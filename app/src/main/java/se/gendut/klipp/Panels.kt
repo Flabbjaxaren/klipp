@@ -31,6 +31,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -392,6 +394,17 @@ class VoiceOverUi {
     var startedAt by mutableStateOf(0L)
     var onStart: () -> Unit = {}
     var onStop: () -> Unit = {}
+    /**
+     * What the chosen track means for the take, before it is recorded (F07): track i locked – the take can't go there –
+     * or sound on it after the playhead, which the take would be put over. Null: nothing to say. Asked while the card shows.
+     */
+    var notice: (track: Int) -> String? = { null }
+    /** Track i is locked (recording is refused there). */
+    var locked: (track: Int) -> Boolean = { false }
+    /** Takes no project has (F07), found when the card shows; placed at the playhead on the chosen track, or deleted. */
+    var findLeft: suspend () -> List<java.io.File> = { emptyList() }
+    var placeLeft: (java.io.File) -> Unit = {}
+    var dropLeft: (java.io.File) -> Unit = {}
 }
 
 /**
@@ -665,7 +678,9 @@ internal fun VoiceOverCard(vo: VoiceOverUi) {
     Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (vo.tracks <= DEFAULT_AUDIO_TRACKS) for (i in 0 until vo.tracks) SpringChip("A${i + 1}", vo.track == i, { if (vo.phase == 0) vo.track = i })
         when {
-            vo.phase == 0 -> SpringChip(stringResource(R.string.panels_record), false, { haptics.confirm(); vo.onStart() }, Modifier.testTag("voStart"), selectedColor = K.Error)
+            // (a locked track takes no take: nothing starts – the notice below says why)
+            vo.phase == 0 -> SpringChip(stringResource(R.string.panels_record), false, { if (vo.locked(vo.track)) haptics.tick() else { haptics.confirm(); vo.onStart() } },
+                Modifier.testTag("voStart"), selectedColor = K.Error)
             // (the countdown can be called off: Cancel stops it before anything is recorded – R05)
             vo.phase > 0 -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("${vo.phase} …", color = K.Error, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 8.dp))
@@ -678,6 +693,26 @@ internal fun VoiceOverCard(vo: VoiceOverUi) {
         stringResource(if (vo.phase < 0) R.string.panels_recording_hint else R.string.panels_record_hint),
         color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
     )
+    // (before it records: the track locked, or sound it would be put over – F07)
+    if (vo.phase == 0) vo.notice(vo.track)?.let { Text(it, color = K.Error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("voNotice")) }
+    // takes the app recorded but never placed (it stopped in between): offered again – F07
+    var left by remember { mutableStateOf<List<java.io.File>>(emptyList()) }
+    LaunchedEffect(vo.phase) { if (vo.phase == 0) left = runCatching { vo.findLeft() }.getOrDefault(emptyList()) }
+    if (vo.phase == 0 && left.isNotEmpty()) {
+        Text(pluralStringResource(R.plurals.panels_left_takes, left.size, left.size), color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("voLeft"))
+        for (f in left) key(f.path) {
+            var sure by remember { mutableStateOf(false) }
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(f.lastModified())),
+                    color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                SpringChip(stringResource(R.string.panels_left_place), false, { haptics.confirm(); vo.placeLeft(f); left = left - f }, Modifier.testTag("voLeft:place"))
+                SpringChip(stringResource(if (sure) R.string.panels_left_drop_sure else R.string.panels_left_drop), sure, {
+                    if (!sure) { haptics.tick(); sure = true } else { haptics.confirm(); vo.dropLeft(f); left = left - f }
+                }, Modifier.testTag("voLeft:drop"))
+            }
+        }
+    }
 }
 
 /** Text read aloud by the phone's own voice, placed at the playhead. */
