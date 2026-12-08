@@ -8,8 +8,8 @@
     <string name="transcript_hint">Tryck på ett ord för att hoppa dit. Tryck på ett annat ord för att markera allt emellan.</string>
     <string name="transcript_hint_selected">Ta bort klipper bort orden ur video och ljud på målspåren och stänger luckan. Undertexter i området kortas, men deras text ändras inte.</string>
     <plurals name="transcript_delete_words">
-        <item quantity="one">Ta bort %1$d ord och stäng luckan</item>
-        <item quantity="other">Ta bort %1$d ord och stäng luckan</item>
+        <item quantity="one">Ta bort %1$d ord</item>
+        <item quantity="other">Ta bort %1$d ord</item>
     </plurals>
     <string name="transcript_redo">Transkribera igen</string>
     <string name="transcript_redo_hint">Lyssna igen, till exempel på ett annat språk eller med högre kvalitet. Den nya transkriptionen ersätter den gamla.</string>
@@ -39,5 +39,13 @@
     <plurals name="transcript_cut_captions">
         <item quantity="one">%1$d undertext ligger i området – dess text ändras inte.</item>
         <item quantity="other">%1$d undertexter ligger i området – deras text ändras inte.</item>
+    </plurals>
+    <string name="transcript_remove_menu">Ta bort…</string>
+    <string name="transcript_help">Så fungerar det</string>
+    <string name="transcript_sel_summary">%1$s s ur %2$s</string>
+    <string name="transcript_sel_nothing">Inget målspår – inget tas bort</string>
+    <plurals name="transcript_sel_tracks">
+        <item quantity="one">%1$d spår</item>
+        <item quantity="other">%1$d spår</item>
     </plurals>
 </resources>

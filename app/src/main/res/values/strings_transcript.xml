@@ -8,8 +8,8 @@
     <string name="transcript_hint">Tap a word to jump there. Tap another word to select everything in between.</string>
     <string name="transcript_hint_selected">Deleting cuts the words out of the video and sound on the targeted tracks and closes the gap. Captions in the range are shortened, but their text is not changed.</string>
     <plurals name="transcript_delete_words">
-        <item quantity="one">Delete %1$d word and close the gap</item>
-        <item quantity="other">Delete %1$d words and close the gap</item>
+        <item quantity="one">Delete %1$d word</item>
+        <item quantity="other">Delete %1$d words</item>
     </plurals>
     <string name="transcript_redo">Transcribe again</string>
     <string name="transcript_redo_hint">Listen again, for example in another language or at a higher quality. The new transcript replaces the old one.</string>
@@ -39,5 +39,13 @@
     <plurals name="transcript_cut_captions">
         <item quantity="one">%1$d caption lies in the range – its text is not changed.</item>
         <item quantity="other">%1$d captions lie in the range – their text is not changed.</item>
+    </plurals>
+    <string name="transcript_remove_menu">Remove…</string>
+    <string name="transcript_help">How it works</string>
+    <string name="transcript_sel_summary">%1$s s from %2$s</string>
+    <string name="transcript_sel_nothing">No targeted track – nothing would go</string>
+    <plurals name="transcript_sel_tracks">
+        <item quantity="one">%1$d track</item>
+        <item quantity="other">%1$d tracks</item>
     </plurals>
 </resources>

@@ -1,6 +1,18 @@
 package se.gendut.klipp
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -79,81 +91,165 @@ fun TranscriptView(controller: ProjectController, state: EditorState, modifier: 
             if (redo) ToggleChip(stringResource(R.string.titleui_cancel), false, { redo = false }, Modifier.padding(horizontal = 14.dp))
             Spacer(Modifier.height(24.dp))
         } else {
-            if (sel != null) {
-                // what the delete does, before it is done
-                val cut = transcriptCut(t.words[sel.first].start.toFloat(), t.words[sel.last].end.toFloat(), FRAME,
-                    state.clips, state.trackStates, state.targetVideo, state.targetAudio, state.captions, state.tracks)
-                TranscriptCutInfo(cut)
-                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillButton(pluralStringResource(R.plurals.transcript_delete_words, sel.count(), sel.count()), {
-                        haptics.heavy()
-                        state.playing = false
-                        controller.extractWords(t.words[sel.first].i, t.words[sel.last].i)
-                        anchor = null; end = null
-                    }, Modifier.testTag("tx:delete"), icon = Ic.Delete, enabled = cut.tracks.isNotEmpty())
-                    ToggleChip(stringResource(R.string.app_deselect), false, { anchor = null; end = null }, Modifier.testTag("tx:deselect"))
-                }
-            }
-            val list = rememberLazyListState()
-            // the word being spoken at the playhead
-            val now = state.playhead.toDouble()
-            LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(top = 6.dp), state = list) {
-                // the tools and the tips go with the text (its first rows): fixed above it they took the page, and a phone
-                // held upright showed one line of what was said
-                item(key = "tools") {
-                    // wraps onto a second line on narrow screens (a sideways-scrolling row hid "Transcribe again")
-                    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PillButton(stringResource(R.string.transcript_remove_pauses), { haptics.confirm(); state.playing = false; controller.removePauses(PAUSE_MIN, PAUSE_KEEP) },
-                            Modifier.testTag("tx:pauses"), filled = false)
-                        PillButton(stringResource(R.string.transcript_remove_fillers), { haptics.confirm(); state.playing = false; controller.removeFillers() },
-                            Modifier.testTag("tx:fillers"), filled = false)
-                        // the captions are made in the captions' own flow (it reuses this transcript)
-                        state.onAddAction?.let { add ->
-                            PillButton(stringResource(R.string.transcript_make_captions), { haptics.tick(); add(AddAction.CAPTIONS) },
-                                Modifier.testTag("tx:captions"), icon = Ic.Subs, filled = false)
-                        }
-                        PillButton(stringResource(R.string.transcript_redo), { haptics.tick(); redo = true },
-                            Modifier.testTag("tx:redo"), icon = Ic.Transcript, filled = false)
+            TranscriptWords(
+                t, state, sel,
+                onWord = { k ->
+                    // tap = select this word; a second tap elsewhere extends; a tap in the selection clears it
+                    when {
+                        sel != null && k in sel && sel.count() > 1 -> { anchor = k; end = null }
+                        sel != null && k in sel -> { anchor = null; end = null }
+                        anchor == null -> anchor = k
+                        else -> end = k
                     }
-                    Text(stringResource(R.string.transcript_hint), color = K.Outline, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp))
-                    Text(stringResource(R.string.transcript_bulk_scope), color = K.Outline, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp))
-                }
-                itemsIndexed(t.paragraphs, key = { _, r -> r.first }) { _, r ->
-                    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                        for (k in r) {
-                            val w = t.words[k]
-                            val selected = sel != null && k in sel
-                            val current = now >= w.start && now < w.end
-                            Text(
-                                w.text, fontSize = 17.sp, lineHeight = 26.sp,
-                                color = when { selected -> K.PrimarySoft; current -> K.Primary; else -> K.OnSurface },
-                                fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.padding(end = 3.dp, bottom = 2.dp).clip(RoundedCornerShape(6.dp))
-                                    .background(if (selected) K.PrimaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                                        haptics.tick()
-                                        state.playing = false
-                                        state.playhead = w.start.toFloat()
-                                        // tap = select this word; a second tap elsewhere extends; a tap in the selection clears it
-                                        when {
-                                            sel != null && k in sel && sel.count() > 1 -> { anchor = k; end = null }
-                                            sel != null && k in sel -> { anchor = null; end = null }
-                                            anchor == null -> anchor = k
-                                            else -> end = k
-                                        }
-                                    }
-                                    .padding(horizontal = 3.dp, vertical = 1.dp)
-                                    .testTag("tx:w$k"),
-                            )
-                        }
-                    }
-                }
-                item { Spacer(Modifier.width(1.dp).padding(bottom = 24.dp)) }
-            }
+                },
+                onDeselect = { anchor = null; end = null },
+                onDelete = { r ->
+                    state.playing = false
+                    controller.extractWords(t.words[r.first].i, t.words[r.last].i)
+                    anchor = null; end = null
+                },
+                onPauses = { state.playing = false; controller.removePauses(PAUSE_MIN, PAUSE_KEEP) },
+                onFillers = { state.playing = false; controller.removeFillers() },
+                onRedo = { redo = true },
+                Modifier.weight(1f),
+            )
         }
         ac.message?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("tx:msg")) }
     }
 }
+
+/**
+ * The words with their tools – made to leave room for the text when the monitor takes most of the page (a phone held
+ * upright showed one line of it): the tools are one row (the removals in a menu, with what they do), the hint is shown
+ * until a word has been tapped once (then behind the bulb), a selection is one line (what goes and where; tap it for all
+ * of it), and the text follows the word being spoken – until the text is scrolled by hand, and again after a word is tapped.
+ */
+@Composable
+internal fun TranscriptWords(
+    t: ProjectController.TxText, state: EditorState, sel: IntRange?,
+    onWord: (Int) -> Unit, onDeselect: () -> Unit, onDelete: (IntRange) -> Unit,
+    onPauses: () -> Unit, onFillers: () -> Unit, onRedo: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = rememberHaptics()
+    val ctx = LocalContext.current
+    var hintSeen by remember { mutableStateOf(runCatching { AppPrefs.tipSeen(ctx, HINT_KEY) }.getOrDefault(false)) }
+    var showHint by remember { mutableStateOf(false) }
+    Column(modifier.fillMaxWidth()) {
+        if (sel != null) {
+            // what the delete does, in one line before it is done – all of it when tapped
+            val cut = transcriptCut(t.words[sel.first].start.toFloat(), t.words[sel.last].end.toFloat(), FRAME,
+                state.clips, state.trackStates, state.targetVideo, state.targetAudio, state.captions, state.tracks)
+            var open by remember { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { haptics.tick(); open = !open }.padding(horizontal = 4.dp, vertical = 8.dp)
+                    .testTag("tx:sel:summary"), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (cut.tracks.isEmpty()) stringResource(R.string.transcript_sel_nothing)
+                        else stringResource(R.string.transcript_sel_summary, "%.1f".format(cut.length),
+                            // (more than three tracks: how many – the names are in the details)
+                            if (cut.tracks.size > 3) pluralStringResource(R.plurals.transcript_sel_tracks, cut.tracks.size, cut.tracks.size) else cut.tracks.joinToString(" · ")),
+                        color = if (cut.tracks.isEmpty()) K.Error else K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(Ic.ChevronDown, null, tint = K.OnSurfaceVar, modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = if (open) 180f else 0f })
+                }
+                PillButton(pluralStringResource(R.plurals.transcript_delete_words, sel.count(), sel.count()), {
+                    haptics.heavy(); onDelete(sel)
+                }, Modifier.testTag("tx:delete"), icon = Ic.Delete, enabled = cut.tracks.isNotEmpty())
+                RoundIcon(Ic.Close, stringResource(R.string.app_deselect), modifier = Modifier.size(40.dp).testTag("tx:deselect")) { onDeselect() }
+            }
+            if (open) TranscriptCutInfo(cut)
+        } else Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            // the removals: a menu that says what they do (they act on the whole sequence)
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                PillButton(stringResource(R.string.transcript_remove_menu), { haptics.tick(); menu = true }, Modifier.testTag("tx:remove"), icon = Ic.Delete, filled = false)
+                DropdownMenu(menu, { menu = false }, containerColor = K.SurfaceHighest, modifier = Modifier.widthIn(min = 240.dp, max = 320.dp).testTag("tx:removeMenu")) {
+                    for ((label, tag, act) in listOf(
+                        Triple(R.string.transcript_remove_pauses, "tx:pauses", onPauses),
+                        Triple(R.string.transcript_remove_fillers, "tx:fillers", onFillers),
+                    )) Text(stringResource(label), color = K.OnSurface, fontSize = 14.sp,
+                        modifier = Modifier.fillMaxWidth().clickable { haptics.confirm(); menu = false; act() }.padding(horizontal = 16.dp, vertical = 12.dp).testTag(tag))
+                    Text(stringResource(R.string.transcript_bulk_scope), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            // the captions are made in the captions' own flow (it reuses this transcript)
+            state.onAddAction?.let { add ->
+                RoundIcon(Ic.Subs, stringResource(R.string.transcript_make_captions), modifier = Modifier.size(44.dp).testTag("tx:captions")) { add(AddAction.CAPTIONS) }
+            }
+            RoundIcon(Ic.Transcript, stringResource(R.string.transcript_redo), modifier = Modifier.size(44.dp).testTag("tx:redo")) { onRedo() }
+            RoundIcon(Ic.Bulb, stringResource(R.string.transcript_help), tint = if (showHint) K.Primary else K.OnSurface,
+                modifier = Modifier.size(44.dp).testTag("tx:help")) { showHint = !showHint }
+        }
+        if (!hintSeen || showHint)
+            Text(stringResource(R.string.transcript_hint), color = K.Outline, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(horizontal = 16.dp).testTag("tx:hint"))
+
+        val list = rememberLazyListState()
+        // the word being spoken at the playhead
+        val now = state.playhead.toDouble()
+        val current = remember(t, now) {
+            var lo = 0; var hi = t.words.lastIndex; var found = -1
+            while (lo <= hi) { val m = (lo + hi) / 2; val w = t.words[m]; if (now < w.start) hi = m - 1 else if (now >= w.end) lo = m + 1 else { found = m; break } }
+            found
+        }
+        // following the spoken word: off when the text is dragged by hand (scrolling by code is no drag), on again when a
+        // word is tapped
+        var follow by remember { mutableStateOf(true) }
+        val dragged by list.interactionSource.collectIsDraggedAsState()
+        LaunchedEffect(dragged) { if (dragged) follow = false }
+        var listBox by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+        var wordBox by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        val para = remember(t, current) { if (current < 0) -1 else t.paragraphs.indexOfFirst { current in it } }
+        LaunchedEffect(para, follow) {
+            if (!follow || para < 0) return@LaunchedEffect
+            // its paragraph not laid out (far off): there first
+            if (list.layoutInfo.visibleItemsInfo.none { it.index == para }) list.scrollToItem(para)
+        }
+        LaunchedEffect(wordBox, follow) {
+            val b = wordBox ?: return@LaunchedEffect
+            val h = listBox?.size?.height?.toFloat() ?: return@LaunchedEffect
+            if (!follow) return@LaunchedEffect
+            // kept in the upper part of the text: a line of what comes after stays in sight
+            val margin = b.height * 1.2f
+            if (b.top < 0f || b.bottom > h - margin) list.animateScrollBy(b.top - h * 0.25f)
+        }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp).onGloballyPositioned { listBox = it }.testTag("tx:words"), state = list) {
+            itemsIndexed(t.paragraphs, key = { _, r -> r.first }) { _, r ->
+                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    for (k in r) {
+                        val w = t.words[k]
+                        val selected = sel != null && k in sel
+                        val isNow = k == current
+                        Text(
+                            w.text, fontSize = 17.sp, lineHeight = 26.sp,
+                            color = when { selected -> K.PrimarySoft; isNow -> K.Primary; else -> K.OnSurface },
+                            fontWeight = if (isNow) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier.padding(end = 3.dp, bottom = 2.dp).clip(RoundedCornerShape(6.dp))
+                                .background(if (selected) K.PrimaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                                .then(if (isNow) Modifier.onGloballyPositioned { c -> wordBox = listBox?.takeIf { it.isAttached }?.localBoundingBoxOf(c) } else Modifier)
+                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                    haptics.tick()
+                                    state.playing = false
+                                    state.playhead = w.start.toFloat()
+                                    follow = true
+                                    if (!hintSeen) { hintSeen = true; runCatching { AppPrefs.setTipSeen(ctx, HINT_KEY) } }
+                                    onWord(k)
+                                }
+                                .padding(horizontal = 3.dp, vertical = 1.dp)
+                                .testTag("tx:w$k"),
+                        )
+                    }
+                }
+            }
+            item { Spacer(Modifier.width(1.dp).padding(bottom = 24.dp)) }
+        }
+    }
+}
+
+/** The transcript hint is shown until a word has been tapped once. */
+private const val HINT_KEY = "transcript_hint"
 
 /** What a delete of the selected words does: the range, what is cut and what moves, what stays as it is. */
 @Composable

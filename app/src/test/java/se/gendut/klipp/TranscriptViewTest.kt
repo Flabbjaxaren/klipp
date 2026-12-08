@@ -15,11 +15,17 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -102,5 +108,97 @@ class TranscriptViewTest {
         rule.onNodeWithText("Det som kommer efter flyttas 1,5 s tidigare på de spåren.", substring = false).assertExists()
         rule.onNodeWithText("Ändras inte: V2", substring = true).assertIsDisplayed()
         rule.onNodeWithText("1 undertext ligger i området – dess text ändras inte.").assertIsDisplayed()
+    }
+
+    // ---- the words view: room for the text with the monitor open (a phone held upright showed one line of it) ----
+
+    private val text = run {
+        val words = (0 until 90).map { k -> se.gendut.klipp.engine.ProjectController.TxWord(k, "ord$k", k * 0.4, k * 0.4 + 0.35) }
+        se.gendut.klipp.engine.ProjectController.TxText(words, listOf(0..29, 30..59, 60..89))
+    }
+
+    /** The words view in [heightDp] (what is left under the monitor), with the selection kept as the real view keeps it. */
+    private fun host(st: EditorState, heightDp: Int, first: Int? = null, last: Int? = null) {
+        rule.setContent {
+            KlippTheme {
+                var anchor by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(first) }
+                var end by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(last) }
+                val sel = anchor?.let { a -> val b = end ?: a; minOf(a, b)..maxOf(a, b) }
+                Column(Modifier.fillMaxSize().background(K.Bg)) {
+                    TranscriptWords(text, st, sel,
+                        onWord = { k -> if (anchor == null) anchor = k else end = k }, onDeselect = { anchor = null; end = null },
+                        onDelete = {}, onPauses = {}, onFillers = {}, onRedo = {},
+                        Modifier.height(heightDp.dp))
+                }
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    /** The lines of words wholly inside the text area. */
+    private fun linesShown(): Int {
+        val area = rule.onNodeWithTag("tx:words").getUnclippedBoundsInRoot()
+        val m = androidx.compose.ui.test.SemanticsMatcher("a word") { val tag = it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.TestTag) { null }; tag != null && tag.startsWith("tx:w") && tag != "tx:words" }
+        return rule.onAllNodes(m).fetchSemanticsNodes().map { it.boundsInRoot }
+            .filter { with(rule.density) { it.top >= area.top.toPx() - 0.5f && it.bottom <= area.bottom.toPx() + 0.5f } }
+            .map { it.top.toInt() / 4 }.distinct().size
+    }
+
+    private fun inView(k: Int): Boolean {
+        val area = rule.onNodeWithTag("tx:words").getUnclippedBoundsInRoot()
+        val n = rule.onAllNodesWithTag("tx:w$k").fetchSemanticsNodes().firstOrNull() ?: return false
+        return with(rule.density) { n.boundsInRoot.top >= area.top.toPx() - 0.5f && n.boundsInRoot.bottom <= area.bottom.toPx() + 0.5f }
+    }
+
+    @Test fun withTheMonitorOpenSeveralLinesOfTextShowEvenWithASelection() {
+        // 220 dp: what a phone held upright leaves for the text under an open monitor
+        host(EditorState().apply { playhead = 0f }, 220)
+        val free = linesShown()
+        assertTrue("$free lines without a selection", free >= 5)
+        // two words tapped: the words between are selected
+        rule.onNodeWithTag("tx:w3").performClick(); rule.onNodeWithTag("tx:w6").performClick(); rule.waitForIdle()
+        val withSel = linesShown()
+        assertTrue("$withSel lines with a selection", withSel >= 4)
+        // the selection is one line: what goes and where; all of it when tapped
+        rule.onNodeWithTag("tx:sel:summary").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithTag("tx:cut").fetchSemanticsNodes().size)
+        rule.onNodeWithTag("tx:sel:summary").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("tx:cut").assertExists()
+    }
+
+    @Test fun theTextFollowsTheSpokenWordUntilScrolledByHand() {
+        val st = EditorState().apply { playhead = 0f }
+        host(st, 220)
+        assertTrue(inView(0)); assertFalse(inView(80))
+        // playing on: word 80 is said – the text is there
+        rule.runOnUiThread { st.playhead = 80 * 0.4f + 0.1f }; rule.waitForIdle()
+        assertTrue("word 80 in view", inView(80))
+        // and back to the start
+        rule.runOnUiThread { st.playhead = 5 * 0.4f + 0.1f }; rule.waitForIdle()
+        assertTrue("word 5 in view", inView(5))
+        // scrolled by hand: the text stays where it was put
+        rule.onNodeWithTag("tx:words").performTouchInput { swipeUp() }; rule.waitForIdle()
+        rule.runOnUiThread { st.playhead = 6 * 0.4f + 0.1f }; rule.waitForIdle()
+        assertFalse("not pulled back while read by hand", inView(6))
+        // a word tapped: following again
+        val shown = (0 until 90).first { inView(it) }
+        rule.onNodeWithTag("tx:w$shown").performClick(); rule.waitForIdle()
+        rule.runOnUiThread { st.playhead = 2 * 0.4f + 0.1f }; rule.waitForIdle()
+        assertTrue("word 2 in view again", inView(2))
+    }
+
+    @Test fun theHintGoesOnceAWordIsTappedAndTheBulbBringsItBack() {
+        host(EditorState().apply { playhead = 0f }, 300)
+        rule.onNodeWithTag("tx:hint").assertIsDisplayed()
+        rule.onNodeWithTag("tx:w2").performClick(); rule.waitForIdle()
+        assertEquals(0, rule.onAllNodesWithTag("tx:hint").fetchSemanticsNodes().size)
+        // (the tap selected the word: the selection's line stands in for the tools until it is let go)
+        rule.onNodeWithTag("tx:deselect").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("tx:help").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("tx:hint").assertIsDisplayed()
+        // the tools are one row: the removals are in a menu that says what they do
+        rule.onNodeWithTag("tx:remove").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("tx:pauses").assertIsDisplayed()
+        rule.onNodeWithText("Pauser (tystnader inom en tagning)", substring = true).assertIsDisplayed()
     }
 }
