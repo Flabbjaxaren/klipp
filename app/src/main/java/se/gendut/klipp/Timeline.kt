@@ -300,7 +300,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
     /** A tap this close to the edit point selects it (instead of the clip). */
     val cutTapPx = with(density) { 14.dp.toPx() }
     // the + on an edit point without a transition: its size, and how wide both clips must be for it (as simple mode's)
-    val plusRadiusPx = with(density) { 10.dp.toPx() }
+    val plusArmPx = with(density) { 4.5.dp.toPx() }
     val plusRoomPx = with(density) { 40.dp.toPx() }
     /** Any clip's edge can be dragged (trim) within this distance inside the clip. */
     val edgePx = with(density) { 12.dp.toPx() }
@@ -2315,14 +2315,15 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                         val h = hOf(l.track.toFloat())
                         if (x < -20f || x > size.width + 20f || top + h < rulerPx || top > size.height) continue
                         val c = Offset(x, top + h / 2f)
-                        val rad = minOf(plusRadiusPx, h / 2f - 2.dp.toPx())
-                        if (rad < 6.dp.toPx()) continue
-                        drawCircle(K.SurfaceHighest.copy(alpha = 0.92f), rad, c)
-                        drawCircle(K.Outline, rad, c, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
-                        val arm = rad * 0.5f
-                        val sw = 1.6.dp.toPx()
-                        drawLine(K.OnSurface, Offset(c.x - arm, c.y), Offset(c.x + arm, c.y), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                        drawLine(K.OnSurface, Offset(c.x, c.y - arm), Offset(c.x, c.y + arm), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        // a bare +, no disc – a dark edge under it keeps it readable on any picture
+                        val arm = minOf(plusArmPx, h / 2f - 3.dp.toPx())
+                        if (arm < 3.dp.toPx()) continue
+                        val sw = 1.5.dp.toPx()
+                        val round = androidx.compose.ui.graphics.StrokeCap.Round
+                        for ((col, w) in listOf(Color.Black.copy(alpha = 0.55f) to sw + 2.dp.toPx(), Color.White to sw)) {
+                            drawLine(col, Offset(c.x - arm, c.y), Offset(c.x + arm, c.y), w, cap = round)
+                            drawLine(col, Offset(c.x, c.y - arm), Offset(c.x, c.y + arm), w, cap = round)
+                        }
                     }
                 }
                 // selected edit point: a bright marker over the boundary

@@ -108,7 +108,7 @@ android {
         create("designTest") {
             initWith(getByName("release"))
             applicationIdSuffix = ".designtest"
-            versionNameSuffix = "-designtest.427"
+            versionNameSuffix = "-designtest.428"
             // the export's test points (the copy's latch, a refused foreground start, the time limit): this build only
             buildConfigField("boolean", "TEST_HOOKS", "true")
             manifestPlaceholders["appLabel"] = "Klipp test"
@@ -117,7 +117,7 @@ android {
             if (instrumentDesignTest) {
                 isMinifyEnabled = false
                 isShrinkResources = false
-                versionNameSuffix = "-designtest.427-instrumented"
+                versionNameSuffix = "-designtest.428-instrumented"
             }
         }
     }
