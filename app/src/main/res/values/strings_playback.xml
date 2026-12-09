@@ -57,6 +57,10 @@
     <!-- ProRes import (engine/ProRes.kt) -->
     <string name="prores_converting">Converting %1$s from ProRes – the phone can\'t play ProRes as it is</string>
     <string name="prores_ready">%1$s is converted and ready to edit</string>
+    <plurals name="prores_ready_streams_dropped">
+        <item quantity="one">%1$s is converted and ready to edit – %2$d of its audio streams couldn\'t be kept and plays silent</item>
+        <item quantity="other">%1$s is converted and ready to edit – %2$d of its audio streams couldn\'t be kept and play silent</item>
+    </plurals>
     <string name="prores_failed">%1$s couldn\'t be converted from ProRes: %2$s</string>
     <string name="prores_export_failed">The export needs %1$s, which couldn\'t be converted from ProRes: %2$s</string>
     <string name="prores_no_decoder">the ProRes decoder is missing from this build of Klipp</string>

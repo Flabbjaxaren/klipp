@@ -392,4 +392,11 @@ class ProResTest {
         // a file that can't be read to its end has no mark (and so is never taken for another)
         assertEquals("", ProResPlan.mark(1_000_000) { _, _ -> ByteArray(10) })
     }
+
+    /** The alpha.15 review's F17: the streams an intermediate couldn't keep (they play silent) are said when it is ready. */
+    @Test fun theReadyMessageCountsTheStreamsNotKept() {
+        assertEquals(Str.t(R.string.prores_ready, "a.mov"), ProRes.readyMessage("a.mov", listOf(ProResPlan.Slot(0, 2))))
+        val m = ProRes.readyMessage("a.mov", listOf(ProResPlan.Slot(0, 2), null, null))
+        assertTrue(m, m.contains("2") && m != Str.t(R.string.prores_ready, "a.mov"))
+    }
 }

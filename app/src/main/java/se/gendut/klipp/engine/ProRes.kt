@@ -61,6 +61,16 @@ object ProRes {
     val failures = mutableStateMapOf<String, String>()
     /** Messages to the user (start, done, errors) – set by the project controller. */
     @Volatile var onMessage: ((String) -> Unit)? = null
+
+    /**
+     * The message when a conversion is ready: with the audio streams the intermediate couldn't keep counted (another
+     * sample rate than the first PCM stream's, compressed sound beside PCM, a second AAC stream) – their clips play
+     * silent, and only a trail note said so (the alpha.15 review's F17).
+     */
+    internal fun readyMessage(name: String, slots: List<ProResPlan.Slot?>): String {
+        val dropped = slots.count { it == null }
+        return if (dropped == 0) Str.t(R.string.prores_ready, name) else Str.p(R.plurals.prores_ready_streams_dropped, dropped, name, dropped)
+    }
     /** A conversion finished: the project's files changed (the controller refreshes). */
     @Volatile var onChange: (() -> Unit)? = null
 
@@ -357,7 +367,7 @@ object ProRes {
             main.post {
                 progress.remove(k)
                 revision++
-                onMessage?.invoke(Str.t(R.string.prores_ready, name))
+                onMessage?.invoke(readyMessage(name, slots))
                 onChange?.invoke()
             }
         } catch (e: Throwable) {
