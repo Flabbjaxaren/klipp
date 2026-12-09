@@ -19,8 +19,11 @@ import org.robolectric.annotation.GraphicsMode
 import se.gendut.klipp.engine.CompositionBuilder
 import se.gendut.klipp.engine.ExportSettings
 import se.gendut.klipp.engine.FrameHolds
+import se.gendut.klipp.engine.HoldFrame
+import se.gendut.klipp.engine.HoldFrames
 import se.gendut.klipp.engine.HoldImage
 import se.gendut.klipp.engine.HoldVideos
+import se.gendut.klipp.engine.LiveCuts
 import se.gendut.klipp.engine.Snapshot
 import se.gendut.klipp.engine.VideoStill
 import java.io.File
@@ -290,15 +293,95 @@ class FrameHoldsTest {
         }
     }
 
-    @Test fun aFreezeFramesVideoKeepsTheValuesAPicturesStaysAsItWas() {
+    /**
+     * The one renderer's freeze frame (A15-F23): its picture's frame ([HoldFrames]) over the black carrier, drawn by
+     * [HoldFrame], played without any headroom mapping – its values are the picture's. A project picture's video stays as
+     * it was. The old version's 10-bit videos go with the version.
+     */
+    @Test fun aFreezeFramePlaysItsPicturesValuesAPicturesVideoStaysAsItWas() {
         val still = FrameHolds.fullFor(original, 1.0)!!
-        val v = HoldVideos.outFor(still, 2.0, 1080)
-        assertTrue("10-bit with the headroom mapping: ${v.name}", v.name.endsWith(se.gendut.klipp.engine.Headroom.SUFFIX))
-        // played with the values brought back
-        assertNotNull(CompositionBuilder.headroomOf(v, true, Uri.fromFile(still)))
+        val f = HoldVideos.frameFor(still)
+        assertTrue(f.name, HoldFrames.isFrame(f))
+        assertTrue(f.name.startsWith(still.nameWithoutExtension))
+        assertEquals(LiveCuts.GAP_URI, HoldVideos.carrierOf(f))
+        assertEquals(LiveCuts.GAP_LENGTH_S, HoldVideos.mediaLength(f, 2.0)!!, 0.0)
+        assertEquals(HoldFrame(f), HoldVideos.frameEffect(f))
+        assertNull("its values as they are", CompositionBuilder.headroomOf(f, true, Uri.fromFile(still)))
         // a picture's (an 8-bit JPEG or PNG) as before
         val picture = HoldVideos.outFor(File("/m/photo.jpg"), 2.0, 1080)
         assertFalse(picture.name.endsWith(se.gendut.klipp.engine.Headroom.SUFFIX))
+        assertFalse(HoldFrames.isFrame(picture))
+        assertEquals(Uri.fromFile(picture), HoldVideos.carrierOf(picture))
+        assertEquals(2.0, HoldVideos.mediaLength(picture, 1.0)!!, 0.0)
+        assertNull(HoldVideos.frameEffect(picture))
         assertNull(CompositionBuilder.headroomOf(picture, true, Uri.parse("file:///m/photo.jpg")))
+        // version 4's videos (10-bit, the headroom mapping) are deleted at start
+        val d = still.parentFile!!.apply { mkdirs() }
+        val old = File(d, "h4_0123abcd_v2s_1080_10.h.mp4").apply { writeText("x") }
+        FrameHolds.clean(d)
+        assertFalse(old.exists())
+    }
+
+    /** The timeline of snapshot.json with its first clip a freeze frame at 3 s of its file: (snapshot, files, that file). */
+    private fun frozenTimeline(): Triple<Snapshot, (Long) -> Uri?, Uri> {
+        val s0 = Snapshot.parse(JSONObject(javaClass.classLoader!!.getResource("snapshot.json")!!.readText()))
+        val q = s0.sequence!!
+        val first = q.video[0].clips.minBy { it.start }
+        val s = s0.copy(sequence = q.copy(video = q.video.mapIndexed { i, t ->
+            if (i == 0) t.copy(clips = t.clips.map { c -> if (c.id == first.id) c.copy(hold = 3.0) else c }) else t
+        }))
+        val uriOf: (Long) -> Uri? = { Uri.parse("file:///m/$it.mp4") }
+        return Triple(s, uriOf, uriOf(first.item)!!)
+    }
+
+    /** The freeze frames' pictures a composition reads as images. */
+    private fun stillsOf(c: androidx.media3.transformer.Composition) = c.sequences.flatMap { it.editedMediaItems }
+        .mapNotNull { it.mediaItem.localConfiguration?.uri }.filter { it.scheme == "file" && it.path?.contains("/holds/") == true }
+
+    /**
+     * A15-F23 in the builds: an HDR clip's freeze frame in the export (each attempt), the pre-render and the preview is the
+     * picture made for the composition's own HDR mode – the export's fallback attempt's, the preview's after its first path
+     * failed (hdrCodecFailed) – never the first path's under its name. A preview that keeps HDR (its HDR clips all from their
+     * proxies) shows the first path's.
+     */
+    @Test fun theCompositionsReadTheFreezeFrameMadeForTheirToneMapping() {
+        val (s, uriOf, u) = frozenTimeline()
+        se.gendut.klipp.engine.Perf.hdrForTest(u, true)
+        try {
+            val a = FrameHolds.fullFor(u, 3.0, first)!!.also { FrameHolds.storeChain(frame(), it, HoldImage.FROM_CHAIN or HoldImage.TONE_MAPPED, first) }
+            val b = FrameHolds.fullFor(u, 3.0, fallback)!!.also { FrameHolds.storeChain(frame(), it, HoldImage.FROM_CHAIN or HoldImage.TONE_MAPPED, fallback) }
+            assertNotEquals(a, b)
+            assertEquals("the export's first attempt", listOf(Uri.fromFile(a)), stillsOf(CompositionBuilder.build(s, uriOf, hdrMode = first, output = ExportSettings())!!))
+            assertEquals("its fallback attempt", listOf(Uri.fromFile(b)), stillsOf(CompositionBuilder.build(s, uriOf, hdrMode = fallback, output = ExportSettings())!!))
+            assertEquals("the preview after its first path failed", listOf(Uri.fromFile(b)),
+                stillsOf(CompositionBuilder.buildFull(s, uriOf, forceSingle = true, hdrMode = fallback)!!.composition))
+            assertEquals("a preview keeping HDR", listOf(Uri.fromFile(a)),
+                stillsOf(CompositionBuilder.buildFull(s, uriOf, forceSingle = true, hdrMode = keep)!!.composition))
+        } finally {
+            se.gendut.klipp.engine.Perf.hdrForTest(u, null)
+        }
+    }
+
+    /**
+     * A15-F23, live playback with one renderer: a freeze frame whose frame is ready plays the black carrier with the
+     * picture drawn over it ([HoldFrame] first after the pre-roll drop, so the preview's downscale and the grade come after
+     * it as they do after the image), the carrier's own length, no headroom decode. The export still reads the picture.
+     */
+    @Test fun theOneRendererPlaysAFreezeFrameFromItsPictureOverTheCarrier() {
+        val (s, uriOf, u) = frozenTimeline()
+        assertTrue(LiveCuts.oneRenderer)
+        val still = FrameHolds.fullFor(u, 3.0)!!.also { FrameHolds.storeChain(frame(64, 36), it) }
+        val f = HoldVideos.frameFor(still)
+        HoldFrames.write(still, HoldFrames.factorFor(FrameHolds.shortSide(still)!!, se.gendut.klipp.engine.VideoPipeline.previewShort), f)
+        val items = CompositionBuilder.buildFull(s, uriOf, forceSingle = true)!!.composition.sequences.flatMap { it.editedMediaItems }
+        val item = items.single { i -> i.effects.videoEffects.any { it is HoldFrame } }
+        assertEquals(LiveCuts.GAP_URI, item.mediaItem.localConfiguration!!.uri)
+        val fx = item.effects.videoEffects
+        assertTrue("${fx.map { it.javaClass.simpleName }}", fx[0] is se.gendut.klipp.engine.PrerollDrop)
+        assertEquals(HoldFrame(f), fx[1])
+        assertTrue("no headroom decode: ${fx.map { it.javaClass.simpleName }}", fx.none { it is se.gendut.klipp.engine.DecodeCalibration.CorrectionEffect })
+        assertEquals(Math.round(LiveCuts.GAP_LENGTH_S * 1e6), item.durationUs)
+        assertTrue("the picture isn't played as an image beside it", stillsOf(CompositionBuilder.buildFull(s, uriOf, forceSingle = true)!!.composition).isEmpty())
+        assertEquals("the export reads the picture", listOf(Uri.fromFile(still)), stillsOf(CompositionBuilder.build(s, uriOf, output = ExportSettings())!!))
     }
 }

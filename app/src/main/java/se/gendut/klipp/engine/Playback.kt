@@ -335,6 +335,8 @@ object CompositionBuilder {
          * (FrameHolds.fullFile, made by their await) – never the quick one from the proxy that stands in for it in playback.
          */
         fullStills: Boolean = false,
+        /** The composition's HDR mode: an HDR clip's freeze frame is the picture made with its tone mapping (FrameHolds.toneFor). */
+        hdrMode: Int = androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR,
     ): EditedMediaItemSequence? {
         val previewDownscale = outW > 0 && outH > 0
         val fw = if (previewDownscale) outW else plan.width
@@ -377,10 +379,10 @@ object CompositionBuilder {
             val holdSrc = seg.src as? SegSrc.Still
             // a picture in the project (Stills): the image itself, as a freeze frame is shown, whatever part of it plays
             val picture = (originalUriOf(seg.src.item) ?: uri).takeIf { Stills.isStillFile(it) }?.path?.let(::File)
-            val still = picture ?: holdSrc?.let { st -> (originalUriOf(st.item) ?: uri).let { u -> if (fullStills) FrameHolds.fullFile(u, st.sec) else FrameHolds.file(u, st.sec) } }
+            val still = picture ?: holdSrc?.let { st -> (originalUriOf(st.item) ?: uri).let { u -> if (fullStills) FrameHolds.fullFile(u, st.sec, hdrMode) else FrameHolds.file(u, st.sec, hdrMode) } }
             if (holdSrc != null && still == null) continue
-            // live playback with one renderer: the freeze frame as a short video, read on into by the same renderer (see
-            // HoldVideos); made in the background – the image until it is there. Not next to HDR (the video is SDR).
+            // live playback with one renderer: the freeze frame as video, read on into by the same renderer – its picture's
+            // values over a carrier (see HoldVideos); made in the background – the image until it is there. Not next to HDR.
             val holdVideo = if (still == null || !oneRenderer || multi || cfr || Perf.cachedHdr(originalUriOf(seg.src.item) ?: uri) == true) null
                 else HoldVideos.file(still, seg.dur).also { if (it == null) HoldVideos.ensure(still, seg.dur) }
             val src = seg.src as? SegSrc.Media ?: SegSrc.Media(seg.src.item, (seg.src as SegSrc.Still).sec, 1.0)
@@ -481,15 +483,15 @@ object CompositionBuilder {
             // a file stored with headroom (proxy, cache, reversed clip): its values back first (see Headroom)
             // (only where that file is what plays: a freeze frame's picture plays its values as they are – with the proxy's
             // fix on top it had 16 % more contrast in the preview, the lens's own vignetting showed more than in the clip
-            // around it; the short video made of it has the headroom mapping, see HoldVideos)
+            // around it; over the carrier it has the picture's own values, see HoldVideos)
             val headroomFix = headroomOf(holdVideo, still != null, itemUri)
             // one renderer across the items (LiveCuts): the item's frames from its keyframe on reach the chain – those
             // before its start are dropped first, before any work is done on them
             val preroll = if (oneRenderer && (still == null || holdVideo != null)) PrerollDrop(Math.round((seg.start - plan.origin) * 1e6)) else null
-            val effects = listOfNotNull(preroll, scaleDown, fill, decodeFix, headroomFix, keyFx) + grade + listOfNotNull(maskFx) + (if (multi) listOf(fit) else single) + listOfNotNull(transition)
+            val effects = listOfNotNull(preroll, holdVideo?.let(HoldVideos::frameEffect), scaleDown, fill, decodeFix, headroomFix, keyFx) + grade + listOfNotNull(maskFx) + (if (multi) listOf(fit) else single) + listOfNotNull(transition)
             val edited = if (holdVideo != null) {
-                EditedMediaItem.Builder(clipped(Uri.fromFile(holdVideo), 0.0, seg.dur, 1.0, VIDEO_LEAD_US, keyFrameStart = true))
-                    .setDurationUs(mediaUs(HoldVideos.lengthFor(seg.dur), 0.0, seg.dur, 1.0, VIDEO_LEAD_US))
+                EditedMediaItem.Builder(clipped(HoldVideos.carrierOf(holdVideo), 0.0, seg.dur, 1.0, VIDEO_LEAD_US, keyFrameStart = true))
+                    .setDurationUs(mediaUs(HoldVideos.mediaLength(holdVideo, seg.dur), 0.0, seg.dur, 1.0, VIDEO_LEAD_US))
                     .setRemoveAudio(true)
                     .setEffects(androidx.media3.transformer.Effects(emptyList(), effects))
                     .build()
@@ -658,8 +660,8 @@ object CompositionBuilder {
 
     /**
      * The headroom's values back first where the played file has them (see Headroom): a clip's proxy, cache or reversed
-     * file – and a freeze frame's video (10-bit, with the mapping, see HoldVideos). A freeze frame's picture or a project
-     * picture plays its values as they are.
+     * file (a freeze frame's frame over its carrier and a picture's video have none, see HoldVideos). A freeze frame's
+     * picture or a project picture plays its values as they are.
      */
     internal fun headroomOf(holdVideo: File?, still: Boolean, itemUri: Uri): androidx.media3.common.Effect? = when {
         holdVideo != null -> Headroom.decodeFor(Uri.fromFile(holdVideo))
@@ -808,7 +810,7 @@ object CompositionBuilder {
         val (pw, ph) = if (plan == null || outShort <= 0) 0 to 0 else previewSize(plan.width, plan.height, outShort)
         // the size the effects compute at (the downscale before them): the preview's, also when the frames are larger
         val (ew, eh) = if (plan == null || previewShort <= 0) 0 to 0 else previewSize(plan.width, plan.height, previewShort)
-        plan?.layers?.forEach { l -> layerSequence(l, plan, videoUriOf, mdVideo, multi, clipTime, grades, liveGrades, nodeCache, uriOf, md, pw, ph, workW = ew, workH = eh, fps =  output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps, fillSlots = output != null, realStarts = realStarts, oneRenderer = output == null && LiveCuts.oneRenderer, hlg = output?.hlg == true, fullStills = output != null)?.let { seqs += it } }
+        plan?.layers?.forEach { l -> layerSequence(l, plan, videoUriOf, mdVideo, multi, clipTime, grades, liveGrades, nodeCache, uriOf, md, pw, ph, workW = ew, workH = eh, fps =  output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps, fillSlots = output != null, realStarts = realStarts, oneRenderer = output == null && LiveCuts.oneRenderer, hlg = output?.hlg == true, fullStills = output != null, hdrMode = hdrMode)?.let { seqs += it } }
         // text without a picture (titles only, the picture track hidden or its clips disabled, captions): a black base of
         // the timeline's size and length for the titles and captions to be drawn on – they are effects on the picture's
         // chain, and without a picture sequence there was none: the export failed ("the timeline is empty") or, with
@@ -1392,8 +1394,6 @@ class ProgramPlayback(private val context: Context) {
         endSec = s.playable().sequence?.duration ?: 0.0
         lastUriOf = uriOf
         // proxy files are already SDR – HDR only if some video clip plays from an HDR original file (already probed)
-        // the freeze frames (images from the originals) are extracted in the background; playback is rebuilt when they are ready
-        FrameHolds.ensure(context, FrameHolds.holdsOf(s, uriOf))
         // reversed clips: the files that run backwards, likewise in the background
         Reversals.ensure(context, s, uriOf)
         AudioStreams.ensure(context, s, uriOf)
@@ -1402,6 +1402,8 @@ class ProgramPlayback(private val context: Context) {
         // the clips' first frame times (their in points on their own frames, see FrameSnap), likewise
         FrameSnap.ensure(context, s) { id -> uriOf(id)?.let { Proxies.videoUri(it) } }
         hdrMode = VideoPipeline.toneMapMode(CompositionBuilder.anyHdr(context, s) { id -> uriOf(id)?.takeUnless { Proxies.enabled && Proxies.hasProxy(it) } }, hdrCodecFailed)
+        // the freeze frames (images from the originals, made for this tone mapping) are extracted in the background; playback is rebuilt when they are ready
+        FrameHolds.ensure(context, FrameHolds.holdsOf(s, uriOf), hdrMode)
         // which clips read the node cache (and which file): if it changes the player is rebuilt
         cacheUsage = NodeCache.usage(s, grades, uriOf)
         // video from the proxy when available (light 1080p), audio from the original
@@ -1989,6 +1991,7 @@ object Exporter {
         grades: Map<Long, ClipGrade>, fx: FxRegistry, hdrMode: Int, settings: ExportSettings, tenBit: Boolean, side: ProjectSide, onProgress: (Int) -> Unit,
         mix: se.gendut.klipp.engine.mix.ContinuousExport.Mix? = null,
     ): Result<Uri> {
+        runCatching { FrameHolds.await(context, FrameHolds.holdsOf(s, uriOf), hdrMode) }.onFailure { return Result.failure(it) } // (A15-F23: this attempt's tone mapping)
         val comp = CompositionBuilder.build(s, uriOf, look, master, grades = grades, fx = fx, hdrMode = hdrMode, output = settings, side = side, continuous = mix) ?: return Result.failure(IllegalStateException(Str.t(R.string.playback_timeline_empty)))
         // Auto: a fixed bitrate for the file's format (not Media3's guess from the source frame rate)
         val q = s.sequence

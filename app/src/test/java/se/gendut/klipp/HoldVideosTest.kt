@@ -18,6 +18,22 @@ class HoldVideosTest {
         assertEquals(1080, HoldVideos.shortFor(0, null))
         assertEquals(1080, HoldVideos.shortFor(1080, null))
     }
+
+    /**
+     * A freeze frame's frame (A15-F23) has the size the preview's image decoder reads its picture at – the largest power
+     * of two that keeps the preview's short side – so the preview's downscale after it is the image's.
+     */
+    @Test fun aFreezeFramesFrameIsThePictureAsThePreviewReadsIt() {
+        assertEquals(2, se.gendut.klipp.engine.HoldFrames.factorFor(2160, 1080))
+        assertEquals(1080, se.gendut.klipp.engine.HoldFrames.shortAt(2160, 2))
+        assertEquals(2, se.gendut.klipp.engine.HoldFrames.factorFor(2160, 720))
+        assertEquals(1, se.gendut.klipp.engine.HoldFrames.factorFor(2160, 0))
+        assertEquals(1, se.gendut.klipp.engine.HoldFrames.factorFor(720, 1080))
+        assertEquals(541, se.gendut.klipp.engine.HoldFrames.shortAt(1081, 2))
+        for ((short, preview) in listOf(2160 to 1080, 2160 to 720, 1080 to 1440, 3000 to 720)) {
+            assertEquals(se.gendut.klipp.engine.HoldBitmaps.factorFor(short * 2, short, preview), se.gendut.klipp.engine.HoldFrames.factorFor(short, preview))
+        }
+    }
 }
 
 /** A node's film turned off keeps its settings, and they come back with it (found on the phone: on gave the default film). */
