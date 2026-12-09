@@ -251,7 +251,7 @@
     <string name="tts_hint">Skriv vad rösten ska säga</string>
     <string name="tts_add">Lägg till vid spelhuvudet</string>
     <string name="tts_busy">Skapar …</string>
-    <string name="tts_failed">Telefonen har ingen röst för språket</string>
+    <string name="tts_failed">Telefonen har ingen egen röst för språket (en röst som behöver nätet används inte: texten stannar på telefonen)</string>
     <string name="projectcontroller_undo_caption_style">Undertextstil</string>
     <string name="projectcontroller_undo_delete_caption_tracks">Ta bort tomma undertextspår</string>
     <string name="projectcontroller_relink_elsewhere">Mappsökningen blev klar efter att ett annat projekt öppnats – inget länkades</string>

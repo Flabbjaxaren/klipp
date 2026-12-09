@@ -50,7 +50,7 @@ version and keep your projects. Requires Android 10+ on a 64-bit ARM phone.
 - 🎧 **Audio:** volume lines on the clips in the timeline (tap for a keyframe, drag the line or a keyframe, double tap
   to delete), mixer with automation, effects on clips and tracks (noise reduction and speech enhance worked out ahead
   over the whole clip, EQ, compressor …), ducking under
-  speech, loudness measurement, voice-over, text to speech (the phone's voices), built-in sound effect packs.
+  speech, loudness measurement, voice-over, text to speech (the phone's own voices – never one that needs the network), built-in sound effect packs.
 - 📷 **RAW and pro formats:** ProRes and CineForm import, MotionCam RAW (`.mcraw`) and Cinematic RAW Studio (`.CRAW`) developed on
   the phone into an editable log copy (see Known limitations).
 - 📱 **Fits the screen:** the picture follows the project's shape (16:9, 9:16, 4:3 …) and its height is kept per

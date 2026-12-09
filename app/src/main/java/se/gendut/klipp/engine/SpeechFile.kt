@@ -17,12 +17,9 @@ object SpeechFile {
 
     class Result(val file: File, val seconds: Double)
 
-    /** The text as speech; null = the phone has no voice for the language. */
+    /** The text as speech; null = the phone has no voice of its own for the language ([offlineVoice]). */
     suspend fun make(context: Context, text: String, locale: Locale = Locale.getDefault()): Result? {
         val dir = File(context.filesDir, "speech").apply { mkdirs() }
-        val name = MessageDigest.getInstance("SHA-1").digest("$locale|$text".toByteArray()).joinToString("") { "%02x".format(it) }
-        val out = File(dir, "$name.wav")
-        if (out.length() > 0) return Result(out, seconds(out))
         // (what earlier runs cut short left: a run's own part file goes with it now, B14)
         sweepTemps(dir, System.currentTimeMillis())
         val ready = CompletableDeferred<Int>()
@@ -32,6 +29,13 @@ object SpeechFile {
         try {
             if (withTimeout(TIMEOUT_MS) { ready.await() } != TextToSpeech.SUCCESS) return null
             if (tts.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) return null
+            // a voice on the phone itself, or none (the text never leaves the phone)
+            val voice = offlineVoice(runCatching { tts.voices }.getOrNull().orEmpty(), locale) ?: return null
+            if (tts.setVoice(voice) != TextToSpeech.SUCCESS) return null
+            // (kept per voice: read once, played again from the file)
+            val name = cacheName(locale, tts.defaultEngine, voice.name, text)
+            val out = File(dir, "$name.wav")
+            if (out.length() > 0) return Result(out, seconds(out))
             val done = CompletableDeferred<Boolean>()
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(id: String?) {}
@@ -50,6 +54,22 @@ object SpeechFile {
             tts.shutdown()
         }
     }
+
+    /**
+     * The voice the text is read with: one on the phone itself – never one that needs the network (it sends the text to
+     * the engine's server; the alpha.15 review's F29) or one not downloaded yet – of the language, the locale's own
+     * country first, then the best quality and the shortest wait. null: none.
+     */
+    internal fun offlineVoice(voices: Collection<android.speech.tts.Voice>, locale: Locale): android.speech.tts.Voice? =
+        voices.filter { v -> v.locale.language == locale.language && !v.isNetworkConnectionRequired &&
+            TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in v.features.orEmpty() }
+            .sortedWith(compareByDescending<android.speech.tts.Voice> { it.locale.country == locale.country }
+                .thenByDescending { it.quality }.thenBy { it.latency })
+            .firstOrNull()
+
+    /** The kept file's name: per language, engine, voice and text – another voice reads the text anew (F28). */
+    internal fun cacheName(locale: Locale, engine: String?, voice: String?, text: String): String =
+        MessageDigest.getInstance("SHA-1").digest("$locale|$engine|$voice|$text".toByteArray()).joinToString("") { "%02x".format(it) }
 
     /** Part files a run left (the app closed in the middle): older than [STALE_MS] – none of a run still going. */
     internal fun sweepTemps(dir: File, now: Long) {
