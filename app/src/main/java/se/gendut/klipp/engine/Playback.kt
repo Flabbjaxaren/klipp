@@ -1385,7 +1385,7 @@ class ProgramPlayback(private val context: Context) {
         val mix = mixPreview.update(s, uriOf, mixToken(), master, masterBoostDb)
         edges = CutSeek.edgesOf(s, chunks, audio = mix?.uri == null)
         cuts = plans.cuts
-        val key = "#mix" + (mix?.uri ?: mixPreview.state) + "#render" + plans.usedFiles + keyOf(s, uriOf) + "#hdr" + hdrMode + "#cache" + cacheUsage + "#preview" + VideoPipeline.previewShort + "/" + VideoPipeline.renderFull + "#dc" + DecodeCalibration.stamp + "#snap" + FrameSnap.revision + "#holds" + FrameHolds.revision + "#hv" + HoldVideos.revision + "#rev" + Reversals.revision + "#ar" + AudioRenders.revision + "#as" + AudioStreams.revision + "#cl" + ChannelLayouts.revision +
+        val key = "#mix" + (mix?.uri ?: mixPreview.state) + "#render" + plans.usedFiles + keyOf(s, uriOf) + "#hdr" + hdrMode + "#cache" + cacheUsage + "#preview" + VideoPipeline.previewShort + "/" + VideoPipeline.renderFull + "#dc" + DecodeCalibration.stamp + "#snap" + FrameSnap.revision + "#holds" + FrameHolds.revision + "#hv" + HoldVideos.revision + "#rev" + Reversals.revision + "#ar" + AudioRenders.revision + "#as" + AudioStreams.revision + "#cl" + ChannelLayouts.revision + "#src" + SourceIds.revision +
             // the film's reference and the preview's downscale follow the sources' sizes: a size that came late rebuilds
             "#sizes" + SourceSizes.revision + (if (CompositionBuilder.testUnscaledFilm) "#unscaled" else "")
         // the grades' values go directly to the shader passes; only which nodes exist requires a rebuild. (The LUT generation
@@ -1813,6 +1813,16 @@ object Exporter {
         }
     }
 
+    /** The sources' check after the file is made (an error message: one changed) – set by [exportWith] for its run. */
+    @Volatile private var sourcesCheck: (suspend () -> String?)? = null
+
+    /** The user's files the timeline's clips read (a ProRes intermediate stands for its source file). */
+    private fun sourcesOf(s: Snapshot, uriOf: (Long) -> Uri?): List<Uri> {
+        val q = s.sequence ?: return emptyList()
+        return (q.video + q.audio).flatMap { it.clips }.filter { it.enabled && it.item > 0 }.flatMap { listOfNotNull(it.item, it.layoutItem) }
+            .distinct().mapNotNull { uriOf(it) }.map { ProRes.originalOf(it) ?: it }.distinct()
+    }
+
     private suspend fun exportWith(
         context: Context, s: Snapshot, uriOf: (Long) -> Uri?, name: String, look: Look, master: Float,
         grades: Map<Long, ClipGrade>, fx: FxRegistry, settings: ExportSettings, side: ProjectSide, onProgress: (Int) -> Unit,
@@ -1820,6 +1830,25 @@ object Exporter {
     ): Result<Uri> {
         // the blank image (a black base under titles and captions without a picture, see CompositionBuilder.blankBase)
         BlankFrame.init(context)
+        // the sources read in full first (F08): what they hold now, by its hash – a source that can't be read stops the
+        // export; one whose content changed meanwhile gets a new generation, so nothing made of the old file is used
+        val sources = sourcesOf(s, uriOf)
+        val gens = try {
+            ExportJobs.checking(0)
+            var done = 0
+            val got = HashMap<Uri, Int>()
+            for (u in sources) {
+                val g = SourceIds.verified(context, listOf(u)) ?: return Result.failure(IllegalStateException(Str.t(R.string.playback_source_unreadable, SourceIds.nameOf(u))))
+                got += g
+                ExportJobs.checking(Math.round(++done * 100f / sources.size.coerceAtLeast(1)))
+            }
+            got
+        } finally { ExportJobs.checking(null) }
+        // and checked again once the file is made, before it is published: a source that changed during the export
+        // fails it, said – the file would hold some of the old and some of the new
+        sourcesCheck = {
+            SourceIds.changedSince(context, gens).firstOrNull()?.let { u -> Str.t(R.string.playback_source_changed_during, SourceIds.nameOf(u)) }
+        }
         // the freeze frames must exist (otherwise they became gaps in the file)
         runCatching { FrameHolds.await(context, FrameHolds.holdsOf(s, uriOf)) }.onFailure { return Result.failure(it) }
         // the reversed clips' files likewise (otherwise they played forwards in the file)
@@ -1845,6 +1874,7 @@ object Exporter {
             return exportAttempts(context, s, uriOf, name, look, master, grades, fx, settings, side, onProgress, mix)
         } finally {
             se.gendut.klipp.engine.mix.ContinuousExport.discard(mix)
+            sourcesCheck = null
         }
     }
 
@@ -2003,6 +2033,8 @@ object Exporter {
     private suspend fun exportTo(context: Context, comp: Composition, out: File, name: String, st: ExportSettings, tenBit: Boolean, expect: Pair<Int, Int>?, onProgress: (Int) -> Unit, date: Long? = null): Result<Uri> {
         val result = transform(context, comp, out, st, tenBit, expect = expect, onProgress = onProgress)
         result.exceptionOrNull()?.let { return Result.failure(it) }
+        // (a source changed while the file was made: not published – F08)
+        sourcesCheck?.invoke()?.let { msg -> out.delete(); return Result.failure(SourceChangedException(msg)) }
         // the file's date as chosen (see ExportSettings.exportDate)
         if (date != null) runCatching { Mp4Date.set(out, date) }.onFailure { se.gendut.klipp.CrashReport.note("export date: ${it.message}") }
         // the copy stops at a cancel (its half entry removed) up to the moment it is published; once published, the file

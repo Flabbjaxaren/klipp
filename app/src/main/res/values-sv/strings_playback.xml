@@ -66,4 +66,6 @@
     <string name="prores_export_failed">Exporten behöver %1$s, som inte kunde konverteras från ProRes: %2$s</string>
     <string name="prores_no_decoder">ProRes-avkodaren saknas i det här bygget av Klipp</string>
     <string name="prores_no_encoder">telefonen har ingen HEVC-kodare för %1$d × %2$d</string>
+    <string name="playback_source_unreadable">%1$s går inte att läsa – exporten stoppades</string>
+    <string name="playback_source_changed_during">%1$s ändrades medan den exporterades – filen sparades inte; exportera igen</string>
 </resources>

@@ -106,6 +106,15 @@ object ProRes {
     private fun dir(c: Context) = File(c.filesDir, "prores").apply { mkdirs() }
     private fun index(c: Context) = File(dir(c), "index.json")
 
+    /** [uri]'s content changed ([SourceIds], F08): its intermediate is the old file's – gone; it is converted again. */
+    fun sourceChanged(c: Context, uri: Uri) {
+        val k = uri.toString()
+        val e = ready.remove(k) ?: return
+        e.file.delete()
+        save(c.applicationContext)
+        main.post { revision++ }
+    }
+
     fun init(context: Context) {
         if (loaded) return
         val c = context.applicationContext
@@ -355,7 +364,9 @@ object ProRes {
         val k = uri.toString()
         if (k in cancelled || ready.containsKey(k)) { main.post { progress.remove(k) }; return }
         val name = names[k] ?: uri.lastPathSegment.orEmpty()
-        val key = ProResPlan.key(k, sizes[k] ?: -1L, VERSION)
+        // (with the source's generation, F08: a conversion of an older file is never kept for the new one)
+        val gen = SourceIds.gen(uri)
+        val key = ProResPlan.key(k + "|g$gen", sizes[k] ?: -1L, VERSION)
         val out = File(dir(c), "$key.mov")
         val tmp = File(dir(c), "$key.tmp.mov")
         main.post { if (progress.containsKey(k)) progress[k] = 0; onMessage?.invoke(Str.t(R.string.prores_converting, name)) }
@@ -366,6 +377,7 @@ object ProRes {
             val mark = markOf(c, uri).ifEmpty { marks[k].orEmpty() }
             val (note, slots) = Transcode(c, uri, tmp, { p -> main.post { if (progress.containsKey(k)) progress[k] = p } }, { k in cancelled }).run()
             if (!tmp.renameTo(out)) error("the intermediate file couldn't be saved")
+            if (SourceIds.gen(uri) != gen) { out.delete(); error("the file changed while it was converted") }
             ready[k] = Entry(out, key, note, slots, mark)
             save(c)
             CameraLog.alias(uri, Uri.fromFile(out))

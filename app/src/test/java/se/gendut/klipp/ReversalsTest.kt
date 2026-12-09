@@ -148,9 +148,9 @@ class ReversalsTest {
 
     @Test fun theFirstStreamsKeyIsUnchangedAndOtherStreamsHaveTheirOwn() {
         val u = Uri.parse("content://a")
-        // the first stream's files keep their names (they are named after the key)
-        assertEquals("content://a@4.0-9.0", Reversals.Job(u, 4.0, 9.0).key)
-        assertEquals("content://a@4.0-9.0#a1", Reversals.Job(u, 4.0, 9.0, stream = 1, video = false).key)
+        // the key holds the source's generation (F08: a file replaced under the address is another source)
+        assertEquals("content://a|g1@4.0-9.0", Reversals.Job(u, 4.0, 9.0).key)
+        assertEquals("content://a|g1@4.0-9.0#a1", Reversals.Job(u, 4.0, 9.0, stream = 1, video = false).key)
     }
 
     private fun createTempDirectory(): File = kotlin.io.path.createTempDirectory("rev").toFile()

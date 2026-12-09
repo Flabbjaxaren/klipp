@@ -211,6 +211,7 @@ class ProjectController(
         McrawStore.remove = mcrawRemove
         McrawStore.kick = mcrawKick
         ChannelLayouts.onUnknown = unknownLayout
+        SourceIds.onProjectSource = { u -> sourceChanged(u) }
     }
 
 
@@ -423,7 +424,7 @@ class ProjectController(
         val p = JSONObject().put("item", item).put("path", FdPath.of(pfd.fd, displayName(doc), context.contentResolver.getType(doc)))
             .put("force", !checked).put("relinkOthers", false).put("match", JSONObject().put("fileName", false).put("extension", false))
         val ok = engine.tryExec("media.relink", p).isSuccess
-        if (ok) { fds += pfd; uris[item] = doc; offline.remove(item); MediaProbe.forget(doc) } else runCatching { pfd.close() }
+        if (ok) { fds += pfd; uris[item] = doc; offline.remove(item); MediaProbe.forget(doc); validateSources(full = true, only = listOf(doc)) } else runCatching { pfd.close() }
         return ok
     }
 
@@ -578,6 +579,8 @@ class ProjectController(
                     errors += r.optJSONArray("errors")?.length() ?: 0
                     // ProRes? (before anything is built from the new files: a ProRes original has no decoder)
                     probeProRes(used.map { opened[it].uri })
+                    // (what each new source holds: recorded now, hashed in the background – F08)
+                    validateSources(full = true, only = used.map { opened[it].uri })
                     val snap = engine.snapshot()
                     if (snap.sequence == null) {
                         // (the first video's size and rate – not a picture's: a phone photo is 3:4 and has no frame rate)
@@ -2207,6 +2210,40 @@ class ProjectController(
         thumbFailed = if (made) null else key
     }
 
+    /**
+     * Checks what the project's sources hold ([SourceIds], F08): the cheap signals now, with [full] the whole content
+     * hashed in the background – on opening, import and relink (with [only] those); [full] false on return to the app.
+     */
+    fun validateSources(full: Boolean, only: Collection<Uri>? = null) {
+        val list = (only ?: uris.values).toList()
+        if (list.isEmpty()) return
+        val c = context.applicationContext
+        java.util.concurrent.Executors.newSingleThreadExecutor().let { ex -> ex.execute { runCatching { SourceIds.validate(c, list, full) }; ex.shutdown() } }
+    }
+
+    /**
+     * Told when sources' content changed: the media items using them (the app drops their clips' stabilization, motion
+     * blur and window tracks – analyses of the old file).
+     */
+    var onSourcesChanged: ((Set<Long>) -> Unit)? = null
+
+    /**
+     * A source's content changed under its address ([SourceIds]): its transcript and analyses were of the old file – gone,
+     * said; the playback is planned again (the caches key by the generation and make the rest anew).
+     */
+    private fun sourceChanged(u: Uri) {
+        scope.launch {
+            val items = uris.filterValues { it == u }.keys
+            if (items.isEmpty()) return@launch
+            val epoch = projectEpoch
+            for (i in items) runCatching { deleteTranscript(i, epoch, u) }
+            onSourcesChanged?.invoke(items)
+            val name = snapshot.media.firstOrNull { it.id in items }?.name ?: u.lastPathSegment.orEmpty()
+            onMessage(Str.t(R.string.source_changed, name))
+            refresh(force = true)
+        }
+    }
+
     /** Opens the most recently saved project and relinks media to new file handles. */
     fun restore() = scope.launch {
         // (a controller before this one may still be making its last save: read after it – R01)
@@ -2215,6 +2252,7 @@ class ProjectController(
         restoring = true
         try {
             editLock.withLock { restoreNow() }
+            validateSources(full = true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2447,6 +2485,7 @@ class ProjectController(
             clearFor(id)
             try {
                 restoreNow()
+                validateSources(full = true)
                 saveBlocked = false
             } catch (e: CancellationException) {
                 throw e
@@ -2454,7 +2493,7 @@ class ProjectController(
                 // don't stay in an empty project under the new id – the next change would overwrite it
                 clearFor(prev)
                 try {
-                    if (projectFile.exists()) restoreNow() else refresh()
+                    if (projectFile.exists()) { restoreNow(); validateSources(full = true) } else refresh()
                     saveBlocked = false
                     onMessage(Str.t(R.string.projectcontroller_open_failed, e.message.orEmpty()))
                 } catch (e2: CancellationException) {

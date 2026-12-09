@@ -48,6 +48,8 @@ object ExportJobs {
         val place: String? = null,
         /** RUNNING: the sound being mixed first (F68's continuous mix), its percent; null otherwise. */
         val mixing: Int? = null,
+        /** RUNNING: the source files being checked first (read in full: F08), the percent of them done; null otherwise. */
+        val checking: Int? = null,
     ) {
         val active get() = phase == Phase.STARTING || phase == Phase.RUNNING
     }
@@ -166,6 +168,14 @@ object ExportJobs {
      * The running job's sound is being mixed first ([percent] of it; F68's continuous mix, before the video is made):
      * said in the dialog until the export's own progress comes. Any thread; no job running: nothing.
      */
+    fun checking(percent: Int?) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            val s = status ?: return@post
+            if (s.phase != Phase.RUNNING || reason != null || s.checking == percent) return@post
+            status = s.copy(checking = percent)
+        }
+    }
+
     fun mixing(percent: Int) {
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             val s = status ?: return@post

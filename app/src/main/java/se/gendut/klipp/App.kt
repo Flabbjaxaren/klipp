@@ -798,6 +798,8 @@ private fun KlippAppContent(
             se.gendut.klipp.engine.TitleFollow.publish(HashMap(gs.follows), HashMap(gs.grades), controller.snapshot, HashMap(gs.pins))
         }
     }
+    // back in the app: the sources' cheap signals checked again (a file replaced meanwhile – F08)
+    LaunchedEffect(controller, AppLife.starts) { if (AppLife.starts > 1) controller?.validateSources(full = false) }
     LaunchedEffect(controller) {
         if (controller == null) return@LaunchedEffect
         se.gendut.klipp.engine.LutStore.init(context)
@@ -810,6 +812,13 @@ private fun KlippAppContent(
             .put("duckMarks", DuckMark.toJson(state.duckMarks))
             .put("channelLayouts", se.gendut.klipp.engine.ProjectChannelLayouts.toJson()) }
         // the pieces get the clip's grade as part of the split (undone with it) – no separate color step
+        // a source's content changed under its address (F08): its clips' stabilization, motion blur and window tracks
+        // were made of the old file – dropped (the windows stay where they are, as for another clip)
+        controller.onSourcesChanged = { items ->
+            val clips = controller.snapshot.sequence?.let { q -> (q.video + q.audio).flatMap { it.clips } }.orEmpty().filter { it.item in items || it.layoutItem in items }
+            val changed = clips.associate { c -> gs.of(c.id).let { g -> c.id to g.forOtherClip(null, g.layer, null) } }.filter { (id, g) -> g != gs.of(id) }
+            if (changed.isNotEmpty()) gs.setAll(changed, record = false)
+        }
         controller.onSplit = { old, fresh ->
             gs.grades[old]?.let { g -> gs.setAll(fresh.associateWith { g }, record = false) }
             gs.handOn(old, fresh)
@@ -1464,7 +1473,7 @@ private fun KlippAppContent(
         if (controller != null && sourcePlayback != null) {
             MediaSheet(mediaOpen, remember(controller) { controllerLibrary(controller) }, ::openImport, onOpen = { if (openableSource(it)) { state.playing = false; playback?.player?.pause(); sourceMedia = it; mediaOpen = false; goTo(0) } }, onClose = { mediaOpen = false },
                 onOpenText = { if (openableSource(it)) { state.sourceInText = true; state.playing = false; playback?.player?.pause(); sourceMedia = it; mediaOpen = false; goTo(0) } })
-            ExportOverlay(exportJob?.takeIf { it.active }?.percent, mixing = exportJob?.takeIf { it.active }?.mixing) { se.gendut.klipp.engine.ExportJobs.cancel(se.gendut.klipp.engine.ExportJobs.Reason.USER) }
+            ExportOverlay(exportJob?.takeIf { it.active }?.percent, mixing = exportJob?.takeIf { it.active }?.mixing, checking = exportJob?.takeIf { it.active }?.checking) { se.gendut.klipp.engine.ExportJobs.cancel(se.gendut.klipp.engine.ExportJobs.Reason.USER) }
         }
 
         } // end of the editor (not full screen)

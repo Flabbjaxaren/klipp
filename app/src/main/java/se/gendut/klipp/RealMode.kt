@@ -1028,7 +1028,7 @@ fun ScrubBar(
 // ------------------------------------------------------------------ export
 
 @Composable
-fun ExportOverlay(progress: Int?, modifier: Modifier = Modifier, mixing: Int? = null, onCancel: () -> Unit = {}) {
+fun ExportOverlay(progress: Int?, modifier: Modifier = Modifier, mixing: Int? = null, checking: Int? = null, onCancel: () -> Unit = {}) {
     AnimatedVisibility(progress != null, enter = fadeIn(), exit = fadeOut(), modifier = modifier) {
         Box(Modifier.fillMaxSize().background(Color(0xCC000000)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }, contentAlignment = Alignment.Center) {
             Column(
@@ -1038,11 +1038,16 @@ fun ExportOverlay(progress: Int?, modifier: Modifier = Modifier, mixing: Int? = 
                 Text(stringResource(R.string.realmode_exporting), color = K.OnSurface, fontSize = 22.sp, lineHeight = 28.sp, fontFamily = Type.Heavy)
                 Spacer(Modifier.height(16.dp))
                 // (F68: the sound mixed first – its own progress, said as such)
-                val p by animateFloatAsState((mixing ?: progress ?: 0) / 100f, spring(1f, 200f), label = "ep")
+                val p by animateFloatAsState((checking ?: mixing ?: progress ?: 0) / 100f, spring(1f, 200f), label = "ep")
                 WavyProgress(p, Modifier.width(240.dp).height(20.dp))
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    if (mixing != null) stringResource(R.string.realmode_export_mixing, mixing) else "${progress ?: 0} %",
+                    when {
+                        // (F08: the sources read in full first – the export never mixes an old and a new file)
+                        checking != null -> stringResource(R.string.realmode_export_checking, checking)
+                        mixing != null -> stringResource(R.string.realmode_export_mixing, mixing)
+                        else -> "${progress ?: 0} %"
+                    },
                     color = K.OnSurfaceVar, fontSize = 13.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.testTag("exportProgress"),
                 )
                 Spacer(Modifier.height(8.dp))

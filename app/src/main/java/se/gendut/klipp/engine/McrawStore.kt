@@ -54,7 +54,8 @@ object McrawStore {
         val base = name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9_.-]"), "_").take(60)
         // (a quick develop is the same whatever the quality: only the full one is made at High)
         val hq = high && !draft
-        val key = src.toString() + "|ei" + ei + (if (out != DEFAULT_OUT) "|$out" else "") + (if (draft) "|draft" else "") + (if (hq) "|high" else "")
+        // (and the RAW file's generation, F08: a replaced file is developed anew)
+        val key = src.toString() + "|" + SourceIds.tag(src) + "|ei" + ei + (if (out != DEFAULT_OUT) "|$out" else "") + (if (draft) "|draft" else "") + (if (hq) "|high" else "")
         val h = hash(key)
         return File(dir(c), "${base}_ei${ei}${if (out != DEFAULT_OUT) "_$out" else ""}${if (hq) "_hq" else ""}${if (draft) DRAFT else ""}_$h.mp4")
     }

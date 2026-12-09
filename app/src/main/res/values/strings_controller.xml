@@ -271,4 +271,5 @@
     <string name="projectcontroller_pack_backing_up">Backing up “%1$s”</string>
     <string name="projectcontroller_pack_importing">Importing %1$s</string>
     <string name="projectcontroller_pack_saving_kept">Saving a kept package</string>
+    <string name="source_changed">%1$s has changed – what was made of the old file (proxies, waveforms, renders) is made again; its transcript, stabilization, motion blur and tracking were removed</string>
 </resources>

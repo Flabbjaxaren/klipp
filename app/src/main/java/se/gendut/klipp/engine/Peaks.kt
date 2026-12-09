@@ -47,7 +47,7 @@ object Peaks {
      * The memory and file key: the file, and the channels of its audio track the waveform shows ([channels]: a clip of
      * one of a camera's microphone tracks, AudioChannels; empty = all).
      */
-    private fun key(uri: Uri, channels: List<Int>) = uri.toString() + if (channels.isEmpty()) "" else "#ch" + channels.joinToString(",")
+    private fun key(uri: Uri, channels: List<Int>) = uri.toString() + "|" + SourceIds.tag(uri) + if (channels.isEmpty()) "" else "#ch" + channels.joinToString(",")
 
     /** The waveform at all its levels if it is in memory (the timeline draws from it right away). */
     fun cachedLevels(uri: Uri, channels: List<Int> = emptyList()): PeakLevels? = synchronized(mem) { mem[key(uri, channels)] }

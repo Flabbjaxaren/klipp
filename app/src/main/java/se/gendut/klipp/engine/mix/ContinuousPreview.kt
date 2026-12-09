@@ -394,7 +394,7 @@ class ContinuousPreview internal constructor(
         return buildString {
             append(audio).append('|').append(q.duration).append('|').append(q.sampleRate).append('|').append(master).append("|mono").append(q.mono)
             append("|rev").append(Reversals.revision).append('/').append(AudioRenders.revision).append('/').append(AudioStreams.revision)
-                .append('/').append(se.gendut.klipp.engine.ChannelLayouts.revision)
+                .append('/').append(se.gendut.klipp.engine.ChannelLayouts.revision).append('/').append(se.gendut.klipp.engine.SourceIds.revision)
             for (i in items) append('|').append(i).append('=').append(uriOf(i))
         }
     }

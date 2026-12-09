@@ -128,7 +128,8 @@ object Proxies {
 
     private fun dir(c: Context) = File(c.filesDir, "proxies").apply { mkdirs() }
     private fun index(c: Context) = File(dir(c), "index.json")
-    private fun key(u: Uri) = u.toString()
+    /** The source's address and generation ([SourceIds], F08): a proxy of an older file is never found for the new one. */
+    private fun key(u: Uri) = u.toString() + "|" + SourceIds.tag(u)
     private fun fileFor(c: Context, u: Uri, sig: String) = File(dir(c), fileName(key(u), sig))
 
     /**

@@ -119,7 +119,8 @@ object ScrubFrames {
      */
     fun ensure(context: Context, media: Uri) {
         init(context)
-        val key = media.toString()
+        // (with the source's generation, F08: frames of an older file are never shown for the new one)
+        val key = media.toString() + "|" + SourceIds.tag(media)
         if (key in done || building.containsKey(key)) return
         val attempt = key + "|" + Proxies.videoUri(media)
         if (attempt in skipped) return

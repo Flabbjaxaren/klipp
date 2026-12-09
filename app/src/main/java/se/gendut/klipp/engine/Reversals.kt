@@ -59,7 +59,8 @@ object Reversals {
      * A reversed range [a, b] of [uri]: the video ([video], id [vid]) and the audio ([audio], id [aid]) – of the audio
      * stream [stream] (0 = the first; a stream k ≥ 1's rendition has no video).
      */
-    data class Rendition(val uri: String, val a: Double, val b: Double, val video: File?, val audio: File?, val vid: Long, val aid: Long, val stream: Int = 0)
+    /** [gen]: the source's generation it was made of ([SourceIds]) – one of an older file is never played (F08). */
+    data class Rendition(val uri: String, val a: Double, val b: Double, val video: File?, val audio: File?, val vid: Long, val aid: Long, val stream: Int = 0, val gen: Int = 1)
 
     /** Increments when a file is ready (playback is then rebuilt). */
     var revision by mutableIntStateOf(0)
@@ -106,8 +107,10 @@ object Reversals {
         return s0 to s0 + c.duration * kotlin.math.abs(c.speed)
     }
 
-    private fun covering(uri: String, s0: Double, s1: Double, audio: Boolean, stream: Int = 0): Rendition? =
-        ready.firstOrNull { it.uri == uri && it.a <= s0 + 1e-3 && it.b >= s1 - 1e-3 && (if (audio) it.audio != null && it.stream == stream else it.video != null) }
+    private fun covering(uri: String, s0: Double, s1: Double, audio: Boolean, stream: Int = 0): Rendition? {
+        val gen = SourceIds.gen(Uri.parse(uri))
+        return ready.firstOrNull { it.uri == uri && it.gen == gen && it.a <= s0 + 1e-3 && it.b >= s1 - 1e-3 && (if (audio) it.audio != null && it.stream == stream else it.video != null) }
+    }
 
     /**
      * The audio stream whose reversed file a clip of [uri] plays: its own for an audio clip (another stream's would be
@@ -142,8 +145,10 @@ object Reversals {
      * when the file's sound couldn't be read, AC-3 in Matroska before [AudioExtractor], held no sound, and the clip's
      * reversed sound was then never made).
      */
-    internal data class Job(val uri: Uri, val a: Double, val b: Double, val stream: Int = 0, val video: Boolean = true, val needsAudio: Boolean = false) {
-        val key get() = "$uri@${"%.1f".format(java.util.Locale.ROOT, a)}-${"%.1f".format(java.util.Locale.ROOT, b)}" + if (stream > 0) "#a$stream" else ""
+    internal data class Job(val uri: Uri, val a: Double, val b: Double, val stream: Int = 0, val video: Boolean = true, val needsAudio: Boolean = false,
+                            /** The source's generation when the job was asked for: what it makes is of that file. */
+                            val gen: Int = SourceIds.gen(uri)) {
+        val key get() = "$uri|g$gen@${"%.1f".format(java.util.Locale.ROOT, a)}-${"%.1f".format(java.util.Locale.ROOT, b)}" + if (stream > 0) "#a$stream" else ""
     }
 
     /** The index of the [stream]-th audio track among a file's tracks ([mimes] in file order), null = there is none. */
@@ -177,7 +182,7 @@ object Reversals {
 
     private val pendingRanges = ConcurrentHashMap<String, Job>()
     private fun pendingCovers(uri: String, stream: Int, s0: Double, s1: Double) =
-        pendingRanges.values.any { it.uri.toString() == uri && it.stream == stream && it.a <= s0 && it.b >= s1 }
+        pendingRanges.values.any { it.uri.toString() == uri && it.gen == SourceIds.gen(it.uri) && it.stream == stream && it.a <= s0 && it.b >= s1 }
 
     /** Create the missing reversed files, in the background (playback). */
     fun ensure(context: Context, s: Snapshot, uriOf: (Long) -> Uri?) {
@@ -248,7 +253,7 @@ object Reversals {
             val video = if (hasVideo) File(d, base + if (headroom) Headroom.SUFFIX else ".mp4").also { if (!it.exists()) reverseVideo(c, j, it, headroom) } else null
             val audio = if (hasAudio) File(d, "$base.wav").also { if (!it.exists()) reverseAudio(c, j, it) } else null
             if (video == null && audio == null) error("no video or audio in the file")
-            add(Rendition(j.uri.toString(), j.a, j.b, video, audio, 0, 0, j.stream))
+            add(Rendition(j.uri.toString(), j.a, j.b, video, audio, 0, 0, j.stream, j.gen))
             video?.let { MediaProbe.probe(c, Uri.fromFile(it)) }
             save(d)
             se.gendut.klipp.CrashReport.note("reverse done: ${j.uri.lastPathSegment}")
@@ -656,15 +661,18 @@ object Reversals {
 
     // ------------------------------------------------------------------ index on disk
 
-    /** Bumped when reversed files come out differently: the old ones are then made anew. */
-    private const val INDEX = "index6.json"
+    /**
+     * Bumped when reversed files come out differently: the old ones are then made anew. 7: each of a source's generation
+     * ([SourceIds], F08) – the ones before can't tell what file they were made of.
+     */
+    private const val INDEX = "index7.json"
 
     private fun index(d: File) = File(d, INDEX)
 
     private fun save(d: File) = synchronized(ready) {
         runCatching {
             val a = JSONArray()
-            for (r in ready) a.put(JSONObject().put("uri", r.uri).put("a", r.a).put("b", r.b).put("video", r.video?.name ?: JSONObject.NULL).put("audio", r.audio?.name ?: JSONObject.NULL).put("stream", r.stream))
+            for (r in ready) a.put(JSONObject().put("uri", r.uri).put("a", r.a).put("b", r.b).put("video", r.video?.name ?: JSONObject.NULL).put("audio", r.audio?.name ?: JSONObject.NULL).put("stream", r.stream).put("gen", r.gen))
             index(d).writeText(a.toString())
         }
     }
@@ -680,7 +688,7 @@ object Reversals {
                 val w = o.optString("audio").takeIf { !o.isNull("audio") && it.isNotEmpty() }?.let { File(d, it) }?.takeIf { it.exists() }
                 if (v == null && w == null) continue
                 // an index from before streams were kept: every file is of the first stream
-                add(Rendition(o.getString("uri"), o.getDouble("a"), o.getDouble("b"), v, w, 0, 0, o.optInt("stream", 0)))
+                add(Rendition(o.getString("uri"), o.getDouble("a"), o.getDouble("b"), v, w, 0, 0, o.optInt("stream", 0), o.optInt("gen", 1)))
             }
         }
     }

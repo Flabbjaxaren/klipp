@@ -66,4 +66,6 @@
     <string name="prores_export_failed">The export needs %1$s, which couldn\'t be converted from ProRes: %2$s</string>
     <string name="prores_no_decoder">the ProRes decoder is missing from this build of Klipp</string>
     <string name="prores_no_encoder">the phone has no HEVC encoder for %1$d × %2$d</string>
+    <string name="playback_source_unreadable">%1$s can\'t be read – the export stopped</string>
+    <string name="playback_source_changed_during">%1$s changed while it was exported – the file wasn\'t saved; export again</string>
 </resources>

@@ -112,7 +112,8 @@ object AudioStreams {
         return r
     }
 
-    private fun key(uri: Uri, stream: Int) = "$uri#$stream"
+    /** A stream's key: the address, its generation ([SourceIds], F08) and the stream. */
+    private fun key(uri: Uri, stream: Int) = "$uri|${SourceIds.tag(uri)}#$stream"
 
     /** Stream [stream]'s stand-in when it is ready, else null ([ensure] makes it). */
     fun standIn(uri: Uri, stream: Int): Uri? {
@@ -127,7 +128,7 @@ object AudioStreams {
 
     private fun fileFor(c: Context, uri: Uri, stream: Int): File {
         val id = identities[uri.toString()] ?: identity(c, uri).also { identities[uri.toString()] = it }
-        val h = MessageDigest.getInstance("SHA-1").digest("$uri|$id|$stream|v$VERSION".toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
+        val h = MessageDigest.getInstance("SHA-1").digest("$uri|$id|${SourceIds.tag(uri)}|$stream|v$VERSION".toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
         return File(dir(c), "v$VERSION-$h.wav")
     }
 
@@ -565,8 +566,17 @@ object AudioStreams {
     private fun forget(k: String) {
         told.removeIf { it.startsWith("$k#") }
         counts.remove(k)
-        ready.keys.removeIf { it.startsWith("$k#") }
-        failed.keys.removeIf { it.startsWith("$k#") }
+        ready.keys.removeIf { it.startsWith("$k#") || it.startsWith("$k|") }
+        failed.keys.removeIf { it.startsWith("$k#") || it.startsWith("$k|") }
+    }
+
+    /** [uri]'s content changed ([SourceIds], F08): its channel counts, timing verdict and stand-ins are the old file's. */
+    fun sourceChanged(uri: Uri) {
+        val k = uri.toString()
+        forget(k)
+        timings.remove(k)
+        identities.remove(k)
+        main.post { revision++ }
     }
 
     /**

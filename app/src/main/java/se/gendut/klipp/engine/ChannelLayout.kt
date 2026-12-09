@@ -215,6 +215,13 @@ object ChannelLayouts {
         }
     }
 
+    /** [uri]'s content changed ([SourceIds], F08): the layouts its streams were found to have are asked again. */
+    fun sourceChanged(uri: Uri) {
+        val p = "$uri#"
+        files.keys.removeIf { it.startsWith(p) }; asked.removeIf { it.startsWith(p) }
+        main.post { revision++ }
+    }
+
     /** Tests: forget what was learned and chosen. */
     internal fun clearForTest() { files.clear(); users = emptyMap(); asked.clear() }
 }

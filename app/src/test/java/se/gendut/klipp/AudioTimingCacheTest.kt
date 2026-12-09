@@ -111,8 +111,8 @@ class AudioTimingCacheTest {
         assertNull(AudioChannels.played(gap, gap, 0, emptyList()))
         // (the chip's entry is posted from the worker: looked for until it is there)
         val tp = System.currentTimeMillis()
-        while (AudioStreams.progress.keys.none { it.startsWith("$gap#0") } && System.currentTimeMillis() - tp < 5000) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
-        assertTrue(AudioStreams.progress.toString(), AudioStreams.progress.keys.any { it.startsWith("$gap#0") })
+        while (AudioStreams.progress.keys.none { it.startsWith("$gap|") } && System.currentTimeMillis() - tp < 5000) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
+        assertTrue(AudioStreams.progress.toString(), AudioStreams.progress.keys.any { it.startsWith("$gap|") })
         release.countDown()
         val t0 = System.currentTimeMillis()
         while (AudioStreams.standIn(gap, 0) == null && System.currentTimeMillis() - t0 < 10_000) Thread.sleep(20)

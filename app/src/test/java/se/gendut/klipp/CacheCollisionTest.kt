@@ -99,7 +99,7 @@ class CacheCollisionTest {
         fb.delete()
     }
 
-    @Test fun anOldNamedMotionCamDevelopIsReusedOnlyForItsOwnSource() {
+    @Test fun anOldNamedMotionCamDevelopIsNeverReused() {
         val ma = Uri.parse("content://media/Aa/take.mcraw")
         val mb = Uri.parse("content://media/BB/take.mcraw")
         // A's develop made under the old name (shared by B's)
@@ -107,8 +107,9 @@ class CacheCollisionTest {
         val legacy = File(McrawStore.dir(ctx), "take_ei800_" + key.hashCode().toUInt().toString(16) + ".mp4")
         legacy.writeBytes(ByteArray(16))
         McrawStore.notePlaceholder(ctx, Uri.fromFile(legacy), ma, "take.mcraw", 800, "slog3")
-        // A keeps it (not developed again)
-        assertEquals(Uri.fromFile(legacy), McrawStore.develop(ctx, ma, "take.mcraw", 800) {}.uri)
+        // not even A is handed it now (F08): it carries no generation of its source, so nothing says it was made of the
+        // file A holds today – it is developed again (no RAW library in a test → no file), never reused
+        assertNotEquals(Uri.fromFile(legacy), McrawStore.develop(ctx, ma, "take.mcraw", 800) {}.uri)
         // B isn't handed it: B is developed (no RAW library in a test → no file), never A's
         assertNotEquals(Uri.fromFile(legacy), McrawStore.develop(ctx, mb, "take.mcraw", 800) {}.uri)
         legacy.delete()

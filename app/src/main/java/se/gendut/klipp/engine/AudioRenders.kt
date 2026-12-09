@@ -46,9 +46,11 @@ object AudioRenders {
      * [picks]: the channels of [uri]'s audio the clip plays (AudioChannels: one of a camera's microphone tracks); empty =
      * all of it. The rendered file then holds just those – the clip's own sound.
      */
-    private data class Job(val uri: Uri, val a: Double, val b: Double, val chain: String, val picks: List<Int> = emptyList(), val layout: ChannelLayout? = null) {
-        /** The source as the renditions name it: the file, and the channels when picked, and the layout they are folded by. */
-        val src: String get() = sourceOf(uri, picks, layout)
+    private data class Job(val uri: Uri, val a: Double, val b: Double, val chain: String, val picks: List<Int> = emptyList(), val layout: ChannelLayout? = null,
+                           /** The source's generation when asked for ([SourceIds], F08): the file it renders is of that one. */
+                           val gen: Int = SourceIds.gen(uri)) {
+        /** The source as the renditions name it: the file and its generation, the channels when picked, the layout they are folded by. */
+        val src: String get() = sourceOf(uri, picks, layout, gen)
         val key: String by lazy {
             val k = "$src@${"%.1f".format(java.util.Locale.ROOT, a)}-${"%.1f".format(java.util.Locale.ROOT, b)}#$chain"
             MessageDigest.getInstance("SHA-1").digest(k.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -87,7 +89,7 @@ object AudioRenders {
     /** Clip → source, for the clips that play some channels or another stream of their file (see [Job.picks]). */
     private val clipSources = ConcurrentHashMap<Long, String>()
 
-    private fun sourceOf(uri: Uri, picks: List<Int>, layout: ChannelLayout? = null) = uri.toString() +
+    private fun sourceOf(uri: Uri, picks: List<Int>, layout: ChannelLayout? = null, gen: Int = SourceIds.gen(uri)) = uri.toString() + "|g$gen" +
         (if (picks.isEmpty()) "" else "#ch" + picks.joinToString(",")) +
         // (a stream of more than two channels is folded by its layout: another layout, another file – F15)
         (if (layout != null && (picks.isEmpty() || picks.size > 2)) "#L" + layout.code else "")
@@ -158,8 +160,9 @@ object AudioRenders {
     fun rewrite(c: ClipSnap, track: TrackSnap? = null): ClipSnap {
         if (c.reverse || c.hold != null || c.text != null) return c
         val sp = split(c.afx, track?.afx.orEmpty()) ?: return c
-        val picked = clipSources[c.id]
-        val uri = picked ?: itemUris[c.item] ?: return c
+        // (a source of an older generation – the file changed since – is no source: F08)
+        val picked = clipSources[c.id]?.takeIf { src -> src.substringBefore("|g").let { u -> src.startsWith("$u|g${SourceIds.gen(Uri.parse(u))}") } }
+        val uri = picked ?: itemUris[c.item]?.let { sourceOf(Uri.parse(it), emptyList()) } ?: return c
         val (s0, s1) = rangeOf(c)
         val r = covering(uri, AfxSnap.chainJson(sp.pre), s0, s1) ?: return c
         // a file of picked channels is the clip's own sound: nothing more to pick from it
@@ -398,7 +401,7 @@ object AudioRenders {
     internal fun putForTest(item: Long, uri: String, a: Double, b: Double, chain: String, file: File): Long {
         itemUris[item] = uri
         val id = idOf(MessageDigest.getInstance("SHA-1").digest("$uri$a$b$chain".toByteArray()).joinToString("") { "%02x".format(it) })
-        add(Rendition(uri, a, b, chain, file, id))
+        add(Rendition(sourceOf(Uri.parse(uri), emptyList()), a, b, chain, file, id))
         return id
     }
 

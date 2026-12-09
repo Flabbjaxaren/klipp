@@ -63,6 +63,9 @@ object MediaProbe {
     /** The file is linked anew (relinked, found again, imported): a read that failed before is tried again at once. */
     fun forget(uri: Uri) { failed.remove(uri.toString()) }
 
+    /** [uri]'s content changed ([SourceIds], F08): what was probed of it is the old file's. */
+    fun sourceChanged(uri: Uri) { cache.remove(uri.toString()); failed.remove(uri.toString()) }
+
     /**
      * The files of [media] that need a probe and that no probe is reading yet: the file or its proxy not probed, and
      * its key added to [inFlight] here (the caller removes it when its probe has ended – also when it was cancelled).

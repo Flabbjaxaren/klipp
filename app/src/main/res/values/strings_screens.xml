@@ -467,4 +467,5 @@
     <string name="scope_act_down">Move down</string>
     <string name="scope_act_left">Move left</string>
     <string name="scope_act_right">Move right</string>
+    <string name="realmode_export_checking">Checking the source files … %1$d %%</string>
 </resources>

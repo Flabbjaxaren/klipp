@@ -323,9 +323,9 @@ object RenderCache {
                         is SegSrc.Media -> {
                             val u = uriOf(s.item)
                             u?.let { sources[it] = srcOf(it) }
-                            sb.append("M").append(u).append(proxyKey(u, srcOf)).append(refKey(u)).append(',').append(r(s.srcIn)).append(',').append(s.speed)
+                            sb.append("M").append(u).append(u?.let { SourceIds.tag(it) }).append(proxyKey(u, srcOf)).append(refKey(u)).append(',').append(r(s.srcIn)).append(',').append(s.speed)
                         }
-                        is SegSrc.Still -> { sb.append("S").append(uriOf(s.item)).append(refKey(uriOf(s.item))).append(',').append(r(s.sec)); heavy = true }
+                        is SegSrc.Still -> { sb.append("S").append(uriOf(s.item)).append(uriOf(s.item)?.let { SourceIds.tag(it) }).append(refKey(uriOf(s.item))).append(',').append(r(s.sec)); heavy = true }
                     }
                     // ramps and transition windows only where they apply in the chunk (a transition further on does not change this one)
                     sg.ramp?.takeIf { it.t1 > a + 1e-6 && it.t0 < b - 1e-6 }?.let { sb.append(",R").append(it); heavy = true }
@@ -365,7 +365,7 @@ object RenderCache {
             val sb = StringBuilder()
             sb.append("v").append(VERSION).append(if (androidx.media3.effect.KlippPrecision.sdrYuv) "y" else "").append('|').append(plan.width).append('x').append(plan.height).append('@').append(fps).append('/').append(short)
                 .append('|').append(r(from)).append('-').append(r(to)).append("|L0[").append(r(c.start)).append(',').append(r(c.end)).append(',')
-                .append("M").append(uriOf(s.item)).append(proxyKey(uriOf(s.item), srcOf)).append(refKey(uriOf(s.item))).append(',').append(r(c.sourceIn)).append(',').append(s.speed).append(",C").append(videoKey(c))
+                .append("M").append(uriOf(s.item)).append(uriOf(s.item)?.let { SourceIds.tag(it) }).append(proxyKey(uriOf(s.item), srcOf)).append(refKey(uriOf(s.item))).append(',').append(r(c.sourceIn)).append(',').append(s.speed).append(",C").append(videoKey(c))
             gradeOf(c.id)?.let { g -> sb.append(gradeKeyOf(g)) }
             sb.append(']')
             return sha1(sb.toString())

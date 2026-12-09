@@ -467,4 +467,5 @@
     <string name="scope_act_down">Flytta ner</string>
     <string name="scope_act_left">Flytta vänster</string>
     <string name="scope_act_right">Flytta höger</string>
+    <string name="realmode_export_checking">Kontrollerar källfilerna … %1$d %%</string>
 </resources>
