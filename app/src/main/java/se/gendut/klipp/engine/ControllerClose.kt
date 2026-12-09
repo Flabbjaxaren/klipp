@@ -6,22 +6,23 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * A project controller closing (its screen gone): the last save, then the engine released – without waiting on the main
- * thread for the edit lock (the alpha.14 review's R01). The close ran `runBlocking { save() }` on the main thread; an
- * edit holding the lock that had to come back to the main thread to let go of it could not, and the thread stood still
- * until the timeout – then the engine was released under that edit.
+ * A project controller closing (its screen gone): the last save, then the engine released – never waited for on the main
+ * thread. The close ran `runBlocking { save() }` on the main thread; an edit holding the lock that had to come back to
+ * the main thread to let go of it could not, and the thread stood still until the timeout – then the engine was released
+ * under that edit (the alpha.14 review's R01). With the lock free the save was still made there, all of it (it runs
+ * non-cancellable: the 2 s timeout cut nothing), and an edit holding the lock past 10 s had the engine released under it
+ * – its next call failed and it was never saved (the alpha.15 review's F02).
  *
- * The lock free (almost always): the save is made here and now, as before – nothing holds what it waits for. The lock
- * held: nothing waits here; the save and the release run once the edit lets go ([later]), and the next controller reads
- * the project only after them ([awaitPending]) – never a project file older than the last edit.
+ * Now: nothing to save – released at once (with the lock free; else once the edit lets go). A save – made and the engine
+ * released in [later], after the edit holding the lock (if any) lets go, however long that takes; the next controller
+ * reads the project only after them ([awaitPending]) – never a project file older than the last edit.
  */
 internal object ControllerClose {
-    /** Where a close that couldn't be made at once is finished (the process's, not a screen's: it outlives the one closing). */
+    /** Where a close is finished (the process's, not a screen's: it outlives the one closing). */
     val later: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     /** The close still being finished, if any. */
@@ -29,23 +30,18 @@ internal object ControllerClose {
         private set
 
     /**
-     * [save] (null: nothing to save; it runs with [lock] held) and then [release]. Returns the job finishing it when the
-     * lock was held, null when it was done here.
+     * [save] (null: nothing to save; it runs with [lock] held) and then [release]. Returns the job finishing it, or null
+     * when it was done here (nothing to save and the lock free).
      */
     fun close(lock: EditLock, save: (suspend () -> Unit)?, release: () -> Unit, later: CoroutineScope = this.later): Job? {
-        if (lock.mutex.tryLock()) {
-            try {
-                if (save != null) runCatching { runBlocking { withTimeoutOrNull(2000) { save() } } }
-            } finally {
-                lock.mutex.unlock()
-            }
-            release()
+        if (save == null && lock.mutex.tryLock()) {
+            try { release() } finally { lock.mutex.unlock() }
             return null
         }
         val job = later.launch {
             withContext(NonCancellable) {
                 try {
-                    withTimeoutOrNull(10_000) { lock.withLock { if (save != null) runCatching { save() } } }
+                    lock.withLock { if (save != null) runCatching { save() } }
                 } finally {
                     release()
                 }

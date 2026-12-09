@@ -4839,8 +4839,8 @@ class ProjectController(
         if (McrawStore.has === mcrawHas) McrawStore.has = null
         if (McrawStore.remove === mcrawRemove) McrawStore.remove = null
         if (McrawStore.kick === mcrawKick) McrawStore.kick = null
-        // a pending save happens before the engine is released – now when the edit lock is free, else once the edit
-        // holding it lets go (never waited for here, on the main thread: R01, see ControllerClose)
+        // a pending save happens before the engine is released – off the main thread, once the edit lock is free (never
+        // waited for here: R01, F02 – see ControllerClose)
         val pending = saveJob?.isActive == true
         saveJob?.cancel()
         ControllerClose.close(editLock, if (pending) ({ saveLocked(); Unit }) else null, {

@@ -22,13 +22,51 @@ import java.util.concurrent.TimeUnit
  * thread plays the main thread: an edit holds the lock and must come back to that thread to let go of it.
  */
 class ControllerCloseTest {
-    @Test fun theLockFreeTheSaveIsMadeAtOnce() {
+    @Test fun theLockFreeTheSaveIsMadeThenTheRelease() = runBlocking {
         val lock = EditLock()
         val log = Collections.synchronizedList(ArrayList<String>())
-        val job = ControllerClose.close(lock, { log += "save" }, { log += "release" })
-        assertNull("done here", job)
-        assertEquals(listOf("save", "release"), log)
+        ControllerClose.close(lock, { log += "save" }, { log += "release" }, later = CoroutineScope(SupervisorJob() + Dispatchers.Default))
+        withTimeout(5000) { ControllerClose.awaitPending() }
+        assertEquals(listOf("save", "release"), log.toList())
         assertTrue(!lock.mutex.isLocked)
+    }
+
+    @Test fun nothingToSaveIsReleasedAtOnce() {
+        val log = Collections.synchronizedList(ArrayList<String>())
+        assertNull(ControllerClose.close(EditLock(), null, { log += "release" }))
+        assertEquals(listOf("release"), log.toList())
+    }
+
+    /**
+     * The alpha.15 review's F02: with the lock free the save was made on the main thread, all of it – it runs
+     * non-cancellable, so the 2 s timeout cut nothing – and the main thread waited for it.
+     */
+    @Test fun aLongSaveIsNotWaitedForOnTheMainThreadEitherWithTheLockFree() = runBlocking {
+        val lock = EditLock()
+        val log = Collections.synchronizedList(ArrayList<String>())
+        val t0 = System.nanoTime()
+        ControllerClose.close(lock, { withContext(kotlinx.coroutines.NonCancellable) { Thread.sleep(3000) }; log += "save" }, { log += "release" },
+            later = CoroutineScope(SupervisorJob() + Dispatchers.Default))
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        assertTrue("the close waited $ms ms", ms < 200)
+        withTimeout(10_000) { ControllerClose.awaitPending() }
+        assertEquals(listOf("save", "release"), log.toList())
+    }
+
+    /**
+     * F02: an edit holding the lock past the wait's 10 s had the engine released under it (its next call failed, it was
+     * never saved). The save and the release wait for the edit, however long it takes.
+     */
+    @Test fun anEditHeldLongIsNotReleasedUnder() = runBlocking {
+        val lock = EditLock()
+        val log = Collections.synchronizedList(ArrayList<String>())
+        val held = CompletableDeferred<Unit>()
+        val edit = CoroutineScope(Dispatchers.Default).launch { lock.withLock { held.complete(Unit); Thread.sleep(10_500); log += "edit done" } }
+        held.await()
+        ControllerClose.close(lock, { log += "save" }, { log += "release" }, later = CoroutineScope(SupervisorJob() + Dispatchers.Default))
+        edit.join()
+        withTimeout(5000) { ControllerClose.pending?.join() }
+        assertEquals(listOf("edit done", "save", "release"), log.toList())
     }
 
     @Test fun anEditHoldingTheLockIsNotWaitedForOnTheMainThread() = runBlocking {
