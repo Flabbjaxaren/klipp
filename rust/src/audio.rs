@@ -422,60 +422,89 @@ pub fn chain_count() -> usize {
     chains().lock().unwrap_or_else(|e| e.into_inner()).len()
 }
 
-/// Loudness (BS.1770 / EBU R128) of a WAV file: integrated LUFS, true peak (dBTP), LRA.
+/// Loudness (BS.1770 / EBU R128) of a WAV file: integrated LUFS, true peak (dBTP), LRA. The file is read and measured a
+/// block at a time – a long mix is hundreds of MB, and the whole file plus its samples were held at once (the alpha.15
+/// review's F01: a 30-minute float mix took 1.29 GiB).
 pub fn measure_wav(path: &str) -> Result<(f64, f64, f64), String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let (rate, chans, samples) = read_wav(&bytes)?;
-    let mut m = filmcraft_audio_dsp::loudness::LoudnessMeter::new(rate as f64, chans);
-    for chunk in samples.chunks(chans * 4800) {
-        m.process_interleaved(chunk);
-    }
-    Ok((m.integrated(), m.true_peak_dbtp(), m.loudness_range()))
-}
-
-/// Simple WAV reader: PCM 16/24/32-bit and float 32, interleaved.
-fn read_wav(b: &[u8]) -> Result<(u32, usize, Vec<f32>), String> {
-    if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
+    use std::io::{Read, Seek, SeekFrom};
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let len = file.metadata().map_err(|e| e.to_string())?.len();
+    let mut r = std::io::BufReader::with_capacity(1 << 16, file);
+    let mut head = [0u8; 12];
+    if r.read_exact(&mut head).is_err() || &head[0..4] != b"RIFF" || &head[8..12] != b"WAVE" {
         return Err("not a WAV file".into());
     }
-    let u16le = |i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
-    let u32le = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
-    let mut i = 12;
     let (mut fmt, mut chans, mut rate, mut bits) = (0u16, 0usize, 0u32, 0u16);
-    while i + 8 <= b.len() {
-        let id = &b[i..i + 4];
-        let size = u32le(i + 4) as usize;
-        let body = i + 8;
-        let end = body.saturating_add(size).min(b.len());
-        if id == b"fmt " {
-            if size < 16 || body + 16 > b.len() {
+    let mut at = 12u64;
+    loop {
+        let mut ch = [0u8; 8];
+        if at + 8 > len || r.read_exact(&mut ch).is_err() {
+            return Err("WAV without data".into());
+        }
+        let size = u32::from_le_bytes([ch[4], ch[5], ch[6], ch[7]]) as u64;
+        let body = at + 8;
+        if &ch[0..4] == b"fmt " {
+            if size < 16 || body + 16 > len {
                 return Err("corrupt WAV (fmt too short)".into());
             }
-            fmt = u16le(body);
-            chans = u16le(body + 2) as usize;
-            rate = u32le(body + 4);
-            bits = u16le(body + 14);
-            if fmt == 0xFFFE && size >= 26 && body + 26 <= b.len() {
-                fmt = u16le(body + 24); // WAVE_FORMAT_EXTENSIBLE: the subtype
+            let mut f = vec![0u8; size.min(64) as usize];
+            r.read_exact(&mut f).map_err(|_| "corrupt WAV (fmt too short)".to_string())?;
+            let u16le = |i: usize| u16::from_le_bytes([f[i], f[i + 1]]);
+            fmt = u16le(0);
+            chans = u16le(2) as usize;
+            rate = u32::from_le_bytes([f[4], f[5], f[6], f[7]]);
+            bits = u16le(14);
+            if fmt == 0xFFFE && f.len() >= 26 {
+                fmt = u16le(24); // WAVE_FORMAT_EXTENSIBLE: the subtype
             }
-        } else if id == b"data" {
+        } else if &ch[0..4] == b"data" {
             if chans == 0 {
                 return Err("WAV without fmt".into());
             }
             if rate == 0 || chans > 8 {
                 return Err(format!("WAV with {chans} channels / {rate} Hz is not supported"));
             }
-            let d = &b[body..end];
-            let s: Vec<f32> = match (fmt, bits) {
-                (1, 16) => d.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect(),
-                (1, 24) => d.chunks_exact(3).map(|c| ((i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8) as f32) / 8_388_608.0).collect(),
-                (1, 32) => d.chunks_exact(4).map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f32 / 2_147_483_648.0).collect(),
-                (3, 32) => d.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(),
+            let width = match (fmt, bits) {
+                (1, 16) => 2,
+                (1, 24) => 3,
+                (1, 32) | (3, 32) => 4,
                 _ => return Err(format!("WAV format {fmt}/{bits}-bit is not supported")),
             };
-            return Ok((rate, chans, s));
+            let mut m = filmcraft_audio_dsp::loudness::LoudnessMeter::new(rate as f64, chans);
+            // what the chunk says, but no further than the file goes (a mix being written may say more)
+            let mut left = size.min(len.saturating_sub(body));
+            let block = chans * 4800;
+            let mut bytes = vec![0u8; block * width];
+            let mut samples = vec![0f32; block];
+            while left >= (chans * width) as u64 {
+                let want = (bytes.len() as u64).min(left) as usize / (chans * width) * (chans * width);
+                if r.read_exact(&mut bytes[..want]).is_err() {
+                    break;
+                }
+                left -= want as u64;
+                let n = want / width;
+                for (s, c) in samples[..n].iter_mut().zip(bytes[..want].chunks_exact(width)) {
+                    *s = match (fmt, width) {
+                        (1, 2) => i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0,
+                        (1, 3) => ((i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8) as f32) / 8_388_608.0,
+                        (1, _) => i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f32 / 2_147_483_648.0,
+                        _ => f32::from_le_bytes([c[0], c[1], c[2], c[3]]),
+                    };
+                }
+                m.process_interleaved(&samples[..n]);
+            }
+            return Ok((m.integrated(), m.true_peak_dbtp(), m.loudness_range()));
+        } else {
+            let next = body.saturating_add(size).saturating_add(size & 1);
+            if next > len {
+                return Err("WAV without data".into());
+            }
+            r.seek(SeekFrom::Start(next)).map_err(|e| e.to_string())?;
+            at = next;
+            continue;
         }
-        i = body.saturating_add(size).saturating_add(size & 1);
+        let next = body.saturating_add(size).saturating_add(size & 1);
+        r.seek(SeekFrom::Start(next)).map_err(|e| e.to_string())?;
+        at = next;
     }
-    Err("WAV without data".into())
 }

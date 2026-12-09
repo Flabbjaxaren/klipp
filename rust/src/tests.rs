@@ -2014,3 +2014,94 @@ fn f68_a_continuous_chain_has_every_effect_or_none() {
     // (the old chains still skip what they can't play)
     assert!(audio::FxChain::from_json(&json!([{"i": 0, "id": "delay", "on": true, "p": {}}, {"i": 1, "id": "no_such_effect", "on": true, "p": {}}])).is_some());
 }
+
+/// Counts what the current thread has allocated (live and peak), for memory tests; other threads' allocations don't count.
+mod alloc_peak {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+    pub struct Counting;
+    thread_local! {
+        static LIVE: Cell<isize> = const { Cell::new(0) };
+        static PEAK: Cell<isize> = const { Cell::new(0) };
+    }
+    fn add(d: isize) {
+        let _ = LIVE.try_with(|c| {
+            let v = c.get() + d;
+            c.set(v);
+            let _ = PEAK.try_with(|p| if v > p.get() { p.set(v) });
+        });
+    }
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            let p = unsafe { System.alloc(l) };
+            if !p.is_null() { add(l.size() as isize) }
+            p
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            unsafe { System.dealloc(p, l) };
+            add(-(l.size() as isize))
+        }
+        unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+            let q = unsafe { System.realloc(p, l, n) };
+            if !q.is_null() { add(n as isize - l.size() as isize) }
+            q
+        }
+    }
+    /// Starts a new peak from what is live now; returns that.
+    pub fn reset() -> isize { LIVE.with(|c| { PEAK.with(|p| p.set(c.get())); c.get() }) }
+    pub fn peak() -> isize { PEAK.with(|p| p.get()) }
+}
+#[global_allocator]
+static ALLOC: alloc_peak::Counting = alloc_peak::Counting;
+
+/// The alpha.15 review's F01: the loudness of a mix WAV is measured as it is read – the whole file and all its samples
+/// were held at once (a 30-minute float mix took 1.29 GiB), and the measure is the same as over the samples in memory.
+#[test]
+fn a_wav_is_measured_as_it_is_read() {
+    let rate = 48_000u32;
+    let frames = rate as usize * 60;
+    let samples: Vec<f32> = (0..frames * 2)
+        .map(|i| { let t = (i / 2) as f32 / rate as f32; (t * 997.0 * std::f32::consts::TAU).sin() * if i % 2 == 0 { 0.25 } else { 0.1 } })
+        .collect();
+    let wav = |fmt: u16, bits: u16, data: Vec<u8>| {
+        let mut v = b"RIFF".to_vec();
+        v.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        v.extend_from_slice(b"WAVEfmt ");
+        v.extend_from_slice(&16u32.to_le_bytes());
+        v.extend_from_slice(&fmt.to_le_bytes());
+        v.extend_from_slice(&2u16.to_le_bytes());
+        v.extend_from_slice(&rate.to_le_bytes());
+        v.extend_from_slice(&(rate * 2 * bits as u32 / 8).to_le_bytes());
+        v.extend_from_slice(&(2 * bits / 8).to_le_bytes());
+        v.extend_from_slice(&bits.to_le_bytes());
+        // a chunk the reader passes over
+        v.extend_from_slice(b"LIST");
+        v.extend_from_slice(&3u32.to_le_bytes());
+        v.extend_from_slice(&[1, 2, 3, 0]);
+        v.extend_from_slice(b"data");
+        v.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        v.extend_from_slice(&data);
+        v
+    };
+    let float: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    let pcm16: Vec<u8> = samples.iter().flat_map(|s| ((s * 32767.0).round() as i16).to_le_bytes()).collect();
+    let expect = |s: &[f32]| {
+        let mut m = filmcraft_audio_dsp::loudness::LoudnessMeter::new(rate as f64, 2);
+        for c in s.chunks(2 * 4800) { m.process_interleaved(c); }
+        (m.integrated(), m.true_peak_dbtp(), m.loudness_range())
+    };
+    let s16: Vec<f32> = samples.iter().map(|s| ((s * 32767.0).round() as i16) as f32 / 32768.0).collect();
+    let dir = std::env::temp_dir();
+    for (name, bytes, want) in [("f32", wav(3, 32, float), expect(&samples)), ("s16", wav(1, 16, pcm16), expect(&s16))] {
+        let p = dir.join(format!("klipp-measure-{}-{name}.wav", std::process::id()));
+        std::fs::write(&p, &bytes).unwrap();
+        drop(bytes);
+        let base = alloc_peak::reset();
+        let got = audio::measure_wav(&p.to_string_lossy()).unwrap();
+        let used = alloc_peak::peak() - base;
+        std::fs::remove_file(&p).ok();
+        println!("{name}: {got:?}, peak {:.1} MB", used as f64 / 1e6);
+        assert!((got.0 - want.0).abs() < 1e-6 && (got.1 - want.1).abs() < 1e-6 && (got.2 - want.2).abs() < 1e-6, "{name}: {got:?} vs {want:?}");
+        assert!(used < 4_000_000, "{name}: measuring a 60 s file held {used} bytes");
+    }
+}
