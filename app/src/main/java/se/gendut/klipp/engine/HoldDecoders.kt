@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.media3.common.Format
 import androidx.media3.common.util.BitmapLoader
-import androidx.media3.common.util.GlUtil
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.decoder.DecoderInputBuffer
 import androidx.media3.decoder.SimpleDecoder
@@ -28,6 +27,12 @@ import java.util.concurrent.Executors
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 object HoldDecoders {
+    /**
+     * The largest side Media3 decodes a picture at (its own GlUtil.MAX_BITMAP_DECODING_SIZE, which the transformer's and
+     * the player's defaults use – kept to the library itself, so its value here).
+     */
+    private const val MAX_PICTURE_SIDE = 4096
+
     /** One thread for the freeze frames the loaders read (a 4K one is two 64 MB buffers for a moment: one at a time). */
     private val pool by lazy {
         MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor { r -> Thread(r, "hold-pictures").apply { isDaemon = true } })
@@ -41,7 +46,7 @@ object HoldDecoders {
         plain ?: androidx.media3.datasource.DataSourceBitmapLoader.Builder(context.applicationContext)
             .setExecutorService(MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor { r -> Thread(r, "pictures").apply { isDaemon = true } }))
             .setBitmapFactoryOptions(android.graphics.BitmapFactory.Options().apply { inPreferredColorSpace = android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB) })
-            .setMaximumOutputDimension(GlUtil.MAX_BITMAP_DECODING_SIZE)
+            .setMaximumOutputDimension(MAX_PICTURE_SIDE)
             .build().also { plain = it }
     })
 
@@ -70,7 +75,7 @@ object HoldDecoders {
 
     /** The preview player's image decoders: [Decoder]. */
     class ImageFactory(context: Context) : ImageDecoder.Factory {
-        private val plain = BitmapFactoryImageDecoder.Factory(context.applicationContext).setMaxOutputSize(GlUtil.MAX_BITMAP_DECODING_SIZE)
+        private val plain = BitmapFactoryImageDecoder.Factory(context.applicationContext).setMaxOutputSize(MAX_PICTURE_SIDE)
         override fun supportsFormat(format: Format): Int = plain.supportsFormat(format)
         override fun createImageDecoder(): ImageDecoder = Decoder()
     }
@@ -103,7 +108,7 @@ object HoldDecoders {
             val len = data.remaining()
             try {
                 val hold = HoldImage.info(bytes, len)
-                outputBuffer.bitmap = if (hold == null) androidx.media3.datasource.BitmapUtil.decode(bytes, len, null, GlUtil.MAX_BITMAP_DECODING_SIZE)
+                outputBuffer.bitmap = if (hold == null) androidx.media3.datasource.BitmapUtil.decode(bytes, len, null, MAX_PICTURE_SIDE)
                     else HoldBitmaps.read(bytes, len, HoldBitmaps.factorFor(hold.width, hold.height, VideoPipeline.previewShort))
                         ?: return ImageDecoderException("damaged freeze frame")
             } catch (e: java.io.IOException) {
