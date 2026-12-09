@@ -61,6 +61,10 @@ internal fun McrawRawButton(gs: GradeState, clips: List<ColorClip>, current: Col
             Column {
                 Text(stringResource(R.string.mcraw_settings_info, i.name, if (i.auto) autoWas else "${i.ei}", OpenDrt.Input.of(i.out).label),
                     color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
+                // a develop made without its source's sound says so for as long as it is used (A15-F19)
+                i.soundLost?.let { l ->
+                    Text(soundLostLine(l), color = K.Error, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp).testTag("raw:nosound"))
+                }
                 Text(stringResource(R.string.mcraw_develop_at_ei), color = K.OnSurfaceVar, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 4.dp))
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (v in McrawFolder.EIS) ToggleChip(if (v == 0 && i.auto) autoWas else McrawFolder.eiLabel(v), ei == v, { ei = v }, Modifier.testTag("raw:ei$v"))
@@ -81,10 +85,11 @@ internal fun McrawRawButton(gs: GradeState, clips: List<ColorClip>, current: Col
                 // (the project's grades as they are now: the develop lands only in them – another project opened
                 // meanwhile has clips of the same numbers)
                 val session = gs.session
-                McrawStore.redevelop(ctx, old, i, newEi, newOut, high, stillHere = { gs.session == session }) { uri, summary, here ->
-                    if (uri == null) { toaster?.show(Str.t(R.string.mcraw_not_developed, i.name, summary.lineSequence().firstOrNull().orEmpty())); return@redevelop }
+                McrawStore.redevelop(ctx, old, i, newEi, newOut, high, stillHere = { gs.session == session }) { r, here ->
+                    if (r.uri == null) { toaster?.show(Str.t(R.string.mcraw_not_developed, i.name, r.summary.lineSequence().firstOrNull().orEmpty())); return@redevelop }
                     if (!here) { toaster?.show(Str.t(R.string.mcraw_developed_elsewhere, i.name)); return@redevelop }
-                    toaster?.show(Str.t(R.string.mcraw_developed, McrawFolder.eiLabel(newEi), OpenDrt.Input.of(newOut).label))
+                    // (without its source's sound: said instead of a plain "developed")
+                    toaster?.show(developedNote(i.name, r) ?: Str.t(R.string.mcraw_developed, McrawFolder.eiLabel(newEi), OpenDrt.Input.of(newOut).label))
                     // the clips' OpenDRT and film nodes read the develop's new log (no undo step: the relink has none)
                     if (newOut != i.out) gs.setAll(ids.associateWith { followDevelop(gs.of(it), i.out, newOut) }, record = false)
                 }
@@ -93,6 +98,10 @@ internal fun McrawRawButton(gs: GradeState, clips: List<ColorClip>, current: Col
         dismissButton = { PillButton(stringResource(android.R.string.cancel), { open = false }, filled = false) },
     )
 }
+
+/** The RAW settings' line for a develop made without its source's sound ([McrawStore.Info.soundLost]). */
+internal fun soundLostLine(l: se.gendut.klipp.engine.McrawConvert.SoundLoss): String =
+    Str.t(R.string.mcraw_no_sound_info, McrawStore.soundLostText(l))
 
 /** A clip's grade with the OpenDRT and film nodes that read the develop's log [from] reading [to] instead. */
 internal fun followDevelop(g: ClipGrade, from: String, to: String): ClipGrade = g.copy(nodes = g.nodes.map { n ->

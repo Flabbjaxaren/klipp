@@ -222,8 +222,16 @@ internal object DngSeq : RawLib {
         } finally { ex.release() }
     }.getOrDefault(0 to 0)
 
-    /** All the sound, decoded to interleaved 16-bit (FLAC, WAV, AAC… through the phone's decoders); it starts with the first frame. */
-    override fun audio(h: Long): Pair<ShortArray, Long>? {
+    override fun audio(h: Long): Pair<ShortArray, Long>? = audio(h) { false }
+
+    /**
+     * All the sound, decoded to interleaved 16-bit (FLAC, WAV, AAC… through the phone's decoders); it starts with the first
+     * frame. Null when the folder has no sound; an error when it has one that can't be read – a decoder that stops
+     * answering ([CodecLoop]), [cancelled] (the develop gave up on the sound), samples in a format that can't be read.
+     * (A15-F19: the decoder's loop waited for good when the decoder stopped answering, and a failure looked like a folder
+     * without sound – the develop went on silently.)
+     */
+    override fun audio(h: Long, cancelled: () -> Boolean): Pair<ShortArray, Long>? {
         val s = open[h] ?: return null
         val uri = s.sound ?: return null
         val ex = MediaExtractor()
@@ -241,44 +249,45 @@ internal object DngSeq : RawLib {
             if (mime == MediaFormat.MIMETYPE_AUDIO_RAW) {
                 // WAV: the samples as they are
                 val buf = ByteBuffer.allocate(1 shl 16)
-                while (true) { val n = ex.readSampleData(buf, 0); if (n < 0) break; pcm.write(buf.array(), 0, n); buf.clear(); ex.advance() }
+                while (true) {
+                    if (cancelled()) error("stopped")
+                    val n = ex.readSampleData(buf, 0); if (n < 0) break; pcm.write(buf.array(), 0, n); buf.clear(); ex.advance()
+                }
             } else {
                 val c = MediaCodec.createDecoderByType(mime); codec = c
                 fmt.setInteger(MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
                 encoding = android.media.AudioFormat.ENCODING_PCM_16BIT
                 c.configure(fmt, null, null, 0); c.start()
                 val info = MediaCodec.BufferInfo()
-                var inDone = false
-                while (true) {
-                    if (!inDone) {
-                        val ii = c.dequeueInputBuffer(10_000)
-                        if (ii >= 0) {
-                            val ib = c.getInputBuffer(ii)!!
-                            val n = ex.readSampleData(ib, 0)
-                            if (n < 0) { c.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
-                            else { c.queueInputBuffer(ii, 0, n, ex.sampleTime, 0); ex.advance() }
-                        }
-                    }
-                    val oi = c.dequeueOutputBuffer(info, 10_000)
-                    if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED)
-                        encoding = runCatching { c.outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) }.getOrNull() ?: android.media.AudioFormat.ENCODING_PCM_16BIT
-                    if (oi >= 0) {
+                CodecLoop.run(
+                    dequeueIn = { c.dequeueInputBuffer(10_000) },
+                    input = { ii ->
+                        val n = ex.readSampleData(c.getInputBuffer(ii)!!, 0)
+                        if (n < 0) { c.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); true }
+                        else { c.queueInputBuffer(ii, 0, n, ex.sampleTime, 0); ex.advance(); false }
+                    },
+                    dequeueOut = { c.dequeueOutputBuffer(info, 10_000) },
+                    output = { oi ->
                         val ob = c.getOutputBuffer(oi)!!
                         val bytes = ByteArray(info.size); ob.position(info.offset); ob.get(bytes)
                         pcm.write(bytes)
                         c.releaseOutputBuffer(oi, false)
-                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
-                    }
-                }
+                        info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    },
+                    onFormat = {
+                        encoding = runCatching { c.outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) }.getOrNull() ?: android.media.AudioFormat.ENCODING_PCM_16BIT
+                    },
+                    cancelled = cancelled,
+                )
             }
-            val out = toShorts(pcm.toByteArray(), encoding) ?: return null
+            val out = toShorts(pcm.toByteArray(), encoding) ?: error("the sound's samples can't be read (encoding $encoding)")
             return if (out.isEmpty()) null else out to 0L
         } catch (e: Throwable) {
             android.util.Log.e("KlippDng", "sound", e)
-            return null
+            throw e
         } finally {
-            runCatching { codec?.stop() }; runCatching { codec?.release() }
-            ex.release()
+            CodecLoop.close(codec)
+            runCatching { ex.release() }
         }
     }
 

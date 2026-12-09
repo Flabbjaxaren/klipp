@@ -42,4 +42,18 @@ internal object CodecLoop {
             if (idle >= MAX_IDLE) error("the codec gave nothing back for $MAX_IDLE tries")
         }
     }
+
+    /**
+     * A codec's end: [stop], then [release] whatever [stop] did. A codec in its error state (or one whose stop() an
+     * interrupted loop never reached) throws from stop(): the sound's encoder was then never released (A15-F19).
+     */
+    fun close(stop: () -> Unit, release: () -> Unit) {
+        runCatching(stop)
+        runCatching(release)
+    }
+
+    /** [close] for [codec] (none: nothing). */
+    fun close(codec: MediaCodec?) {
+        if (codec != null) close(codec::stop, codec::release)
+    }
 }

@@ -50,4 +50,9 @@
         <item quantity="other">%1$d RAW-klipp framkallas till loggklipp när de importeras.</item>
     </plurals>
     <string name="mcraw_no_room">för lite plats på telefonen: framkallningen behöver ungefär %1$.1f GB, %2$.1f GB är ledigt</string>
+    <string name="mcraw_sound_slow">ljudet var inte klart %1$d s efter bilden</string>
+    <string name="mcraw_sound_late">ljudet blev klart först när filen redan hade börjats utan det</string>
+    <string name="mcraw_sound_failed">ljudet gick inte att läsa eller koda (%1$s)</string>
+    <string name="mcraw_developed_no_sound">%1$s kom in utan sitt ljud: %2$s</string>
+    <string name="mcraw_no_sound_info">Framkallat utan RAW-videons ljud: %1$s.</string>
 </resources>

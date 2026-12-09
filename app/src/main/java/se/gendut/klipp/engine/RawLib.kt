@@ -25,6 +25,11 @@ internal interface RawLib {
     fun emptyBottomRows(h: Long, limit: Int): Int = 0
     /** All the sound, interleaved 16-bit, and the time (ns, the frames' clock) of its first sample; null when none. */
     fun audio(h: Long): Pair<ShortArray, Long>?
+    /**
+     * [audio], ended with an error once [cancelled] says so – where reading the sound runs a codec of its own (a DNG
+     * folder's sound file) and the develop has given up on it (A15-F19).
+     */
+    fun audio(h: Long, cancelled: () -> Boolean): Pair<ShortArray, Long>? = audio(h)
     /** A picker card's preview and what the clip is (blocking). */
     fun thumb(ctx: Context, uri: Uri): Mcraw.Thumb?
     /** Reading a frame costs CPU time of its own (lossless JPEG tiles, a DNG file per frame): more threads read. */

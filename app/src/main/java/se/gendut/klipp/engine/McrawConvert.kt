@@ -91,8 +91,48 @@ object McrawConvert {
     /**
      * [unreadable]: the failure lies in the file itself (not a RAW video Klipp reads, it can't be opened, too many frames
      * can't be read) – developing it again gives the same; a placeholder for it is taken out of the project.
+     * [soundLost]: the source has sound, the develop was made without it – why (said at the import, kept with the develop,
+     * see [McrawStore.Info.soundLost]); null when the sound is in the file or the source has none.
      */
-    class Result(val uri: Uri?, val summary: String, val log: String, val unreadable: Boolean = false)
+    class Result(val uri: Uri?, val summary: String, val log: String, val unreadable: Boolean = false, val soundLost: SoundLoss? = null)
+
+    /**
+     * Why a develop is without the sound its source has (A15-F19 – it went in as if the source had none): [reason] one of
+     * [SLOW], [FAILED], [LATE]; [detail] the error's own words (for [FAILED]).
+     */
+    data class SoundLoss(val reason: String, val detail: String? = null) {
+        companion object {
+            /** The sound wasn't done [SOUND_WAIT_S] after the picture. */
+            const val SLOW = "slow"
+            /** Reading or encoding it failed (a codec that stopped answering, a sound file that can't be read …). */
+            const val FAILED = "failed"
+            /** It was ready only after the file had begun without a track for it. */
+            const val LATE = "late"
+        }
+    }
+
+    /**
+     * Why the file is without the source's sound, from how the develop's sound ([DevelopSound]) ended: not [done] in time,
+     * with a [failure], [encoded] but no track for it ([tracked]), or nothing out of the encoder. Null when it is in the
+     * file ([muxed]) or the source turned out to have none (done, no error, nothing encoded).
+     */
+    internal fun soundLoss(muxed: Boolean, done: Boolean, failure: Throwable?, encoded: Boolean, tracked: Boolean): SoundLoss? = when {
+        muxed -> null
+        !done -> SoundLoss(SoundLoss.SLOW)
+        failure != null -> SoundLoss(SoundLoss.FAILED, failure.message ?: failure.javaClass.simpleName)
+        encoded && !tracked -> SoundLoss(SoundLoss.LATE)
+        encoded -> SoundLoss(SoundLoss.FAILED, "nothing came out of the sound encoder")
+        else -> null
+    }
+
+    /** The summary's words for the sound (the develop's log, English like the rest of it). */
+    internal fun soundText(muxed: Boolean, lost: SoundLoss?): String = when {
+        muxed -> " with sound"
+        lost == null -> ", no sound (the source has none)"
+        lost.reason == SoundLoss.SLOW -> ", WITHOUT the source's sound (not ready ${SOUND_WAIT_S} s after the picture)"
+        lost.reason == SoundLoss.LATE -> ", WITHOUT the source's sound (ready too late for the file)"
+        else -> ", WITHOUT the source's sound (${lost.detail ?: "it failed"})"
+    }
 
     /** Not room on the phone for the develop ([need] bytes with a reserve, [free] free) – said before it starts. */
     class NoRoom(val need: Long, val free: Long) : Exception(
@@ -185,23 +225,15 @@ object McrawConvert {
 
             val tStart = System.nanoTime()
             line("before the frames: ${ms(tStart - tCall)} ms (open, picture height, EI, colour, output file)")
-            // the sound: AAC, encoded on its own thread while the frames are developed (it took 2-4 s before them).
-            // The muxer needs its format to start, which the encoder gives at once; the samples are written at the end.
-            val soundFormat = java.util.concurrent.CompletableFuture<MediaFormat?>()
-            var sound: Sound? = null
-            var soundMs = 0L
+            // the sound: AAC, encoded on its own thread while the frames are developed (it took 2-4 s before them), through
+            // a handle of its own on the source (DevelopSound: never this one, closed when the develop ends). The muxer
+            // needs its format to start, which the encoder gives at once; the samples are written at the end.
+            val rate = info.optInt("audioRate"); val channels = info.optInt("audioChannels")
+            val sound = soundFor(lib, ctx, src, rate, channels, t0ns)?.start()
             // (the sound is in the file only when its track was added and its samples written – the summary says so)
             var soundMuxed = false
-            // (set when the develop no longer waits for the sound: its encoder stops at the next round)
-            val soundStop = java.util.concurrent.atomic.AtomicBoolean(false)
-            val soundThread = Thread {
-                runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
-                val ts = System.nanoTime()
-                sound = runCatching { encodeAudio(lib, h, info.optInt("audioRate"), info.optInt("audioChannels"), t0ns, { soundStop.get() }) { soundFormat.complete(it) } }
-                    .onFailure { line("sound: failed – $it") }.getOrNull()
-                soundFormat.complete(null)
-                soundMs = (System.nanoTime() - ts) / 1_000_000
-            }.apply { this.name = "mcraw-sound"; start() }
+            // (the source has sound but the file is made without it: why – said, and kept with the develop)
+            var soundLost: SoundLoss? = null
             // where the time goes, per stage (for optimizing): decode on the reader thread; on this one the
             // wait for a decoded frame, the upload and draw (texture upload is a CPU copy), the swap (blocks when the
             // encoder has no free input buffer or the GPU is behind) and the drain to the muxer
@@ -304,9 +336,10 @@ object McrawConvert {
                                 // FLAC takes a while – F118: after 10 s the video went on without it, silently). Waited
                                 // for until the sound thread ends (it completes it, with null when there is none), at most
                                 // SOUND_WAIT_S
-                                audioTrack = runCatching { soundFormat.get(SOUND_WAIT_S, java.util.concurrent.TimeUnit.SECONDS) }
-                                    .onFailure { line("sound: no format after $SOUND_WAIT_S s – the video without it") }
-                                    .getOrNull()?.let { muxer.addTrack(it) } ?: -1
+                                audioTrack = sound?.format(SOUND_WAIT_S)?.let { f ->
+                                    runCatching { muxer.addTrack(f) }.onFailure { line("sound: its track couldn't be added – $it") }.getOrNull()
+                                } ?: -1
+                                if (sound != null && audioTrack < 0 && !sound.done) line("sound: no format after $SOUND_WAIT_S s – the video without it")
                                 muxer.start()
                             }
                             i >= 0 -> {
@@ -354,26 +387,30 @@ object McrawConvert {
                 line("end of stream: ${ms(System.nanoTime() - tEnd)} ms")
                 codec.stop(); codec.release(); openCodec = null
                 val tJoin = System.nanoTime()
-                // at most SOUND_WAIT_S: the sound not done by then is left out (the summary says "no sound") – the join
-                // had no limit, and a stalled sound encoder held the develop for good (A15-F19)
-                soundThread.join(SOUND_WAIT_S * 1000L)
-                val soundDone = !soundThread.isAlive
-                if (!soundDone) { soundStop.set(true); line("sound: not done after $SOUND_WAIT_S s – the video without it") }
-                else line("sound: encoded in $soundMs ms beside the frames (waited ${ms(System.nanoTime() - tJoin)} ms at the end)")
-                val snd = if (soundDone) sound else null
+                // at most SOUND_WAIT_S: the sound not done by then is left out (said, see soundLoss) – the join had no
+                // limit, and a stalled sound encoder held the develop for good (A15-F19). A sound given up on is told to
+                // stop and ends by itself, on its own handle and encoder.
+                val snd = sound?.await(SOUND_WAIT_S * 1000L)
+                when {
+                    sound == null -> Unit
+                    !sound.done -> line("sound: not done after $SOUND_WAIT_S s – the video without it")
+                    sound.failure != null -> line("sound: failed – ${sound.failure}")
+                    else -> line("sound: encoded in ${sound.ms} ms beside the frames (waited ${ms(System.nanoTime() - tJoin)} ms at the end)")
+                }
                 if (snd != null) line("sound: ${snd.samples.size} AAC frames, starts at ${"%.3f".format(snd.offsetUs / 1e6)} s")
                 if (snd != null && audioTrack >= 0 && track >= 0) { for ((data, bi) in snd.samples) muxer.writeSampleData(audioTrack, ByteBuffer.wrap(data), bi); soundMuxed = snd.samples.isNotEmpty() }
                 else if (snd != null) line("sound: encoded but not in the file (no track for it)")
+                soundLost = sound?.let { soundLoss(muxed = soundMuxed, done = it.done, failure = it.failure, encoded = snd != null, tracked = audioTrack >= 0) }
                 if (track >= 0) muxer.stop()
                 muxer.release(); openMuxer = null
             } finally {
-                openCodec?.let { c -> runCatching { c.stop() }; runCatching { c.release() } }
+                openCodec?.let { c -> CodecLoop.close(c) }
                 runCatching { openSurface?.release() }
                 openMuxer?.let { m -> runCatching { m.release() } }
                 stop.set(true)
                 readers.forEach { it.interrupt() }; readers.forEach { it.join(2000) }
-                soundStop.set(true)
-                soundThread.join(30_000) // it reads the file's handle, closed after this
+                // (the sound reads its own handle and encodes with its own codec – nothing here is closed under it)
+                sound?.stop()
                 outPfd.close()
             }
             val secs = (System.nanoTime() - tStart) / 1e9
@@ -390,9 +427,9 @@ object McrawConvert {
             line("encoded $encoded frames (failed $failed) in ${"%.1f".format(secs)} s → ${"%.1f".format(encoded / secs)} fps (${"%.2f".format(encoded / secs / fps)}× real time)")
             val summary = "Converted $encoded frames in ${"%.1f".format(secs)} s (${"%.1f".format(encoded / secs)} fps, ${"%.2f".format(encoded / secs / fps)}× real time)" +
                 (if (failed > 0) " – $failed unreadable frame${if (failed == 1) "" else "s"} left out (the frame before holds)" else "") + "\n" +
-                outFile.name + " – " + "${ow}×$oh 10-bit HEVC${if (soundMuxed) " with sound" else ", no sound"}. In Klipp: input ${outIn.label}, developed at EI $ei."
+                outFile.name + " – " + "${ow}×$oh 10-bit HEVC${soundText(soundMuxed, soundLost)}. In Klipp: input ${outIn.label}, developed at EI $ei."
             appendLog(ctx, summary, log)
-            return Result(Uri.fromFile(outFile), summary, log.toString())
+            return Result(Uri.fromFile(outFile), summary, log.toString(), soundLost = soundLost)
         } catch (e: Throwable) {
             line("error: $e")
             appendLog(ctx, "Conversion failed: ${e.message}", log)
@@ -424,19 +461,36 @@ object McrawConvert {
         f.appendText("=== $stamp\n$summary\n$log\n")
     }
 
-    /** How long the video waits at its first frame for the sound's format (the sound thread ends sooner when there is none). */
-    private const val SOUND_WAIT_S = 180L
+    /**
+     * How long the video waits at its first frame for the sound's format (the sound thread ends sooner when there is none),
+     * and for the sound once the picture is done.
+     */
+    internal const val SOUND_WAIT_S = 180L
 
-    private class Sound(val format: MediaFormat, val samples: List<Pair<ByteArray, MediaCodec.BufferInfo>>, val offsetUs: Long)
+    internal class Sound(val format: MediaFormat, val samples: List<Pair<ByteArray, MediaCodec.BufferInfo>>, val offsetUs: Long)
+
+    /**
+     * The develop's sound ([DevelopSound], not started): [src]'s sound as AAC, read through a handle of its own on [src]
+     * ([RawLib.openSource]) – never the develop's own, which is closed when the develop ends whether the sound is done or
+     * not (A15-F19). Null when the source has none ([rate], [channels]).
+     */
+    internal fun soundFor(lib: RawLib, ctx: Context, src: Uri, rate: Int, channels: Int, t0ns: Long): DevelopSound<MediaFormat, Sound>? {
+        if (rate <= 0 || channels <= 0) return null
+        return DevelopSound("mcraw-sound", { lib.openSource(ctx, src) }) { h, stop, onFormat ->
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+            encodeAudio(lib, h, rate, channels, t0ns, stop, onFormat)
+        }
+    }
 
     /**
      * The file's sound as AAC (256 kb/s), timed against the first frame ([t0ns], the frames' clock). Sound before the
      * first frame is left out; when the clocks don't match (more than 2 s apart) it starts with the picture. Null when
-     * the file has none.
+     * the file has none. [cancelled]: the develop gave up on it – the read (where it runs a codec) and the encoder stop.
      */
     private fun encodeAudio(lib: RawLib, h: Long, rate: Int, channels: Int, t0ns: Long, cancelled: () -> Boolean = { false }, onFormat: (MediaFormat) -> Unit = {}): Sound? {
         if (rate <= 0 || channels <= 0) return null
-        val (pcm, startNs) = lib.audio(h) ?: return null
+        val (pcm, startNs) = lib.audio(h, cancelled) ?: return null
+        if (cancelled()) error("stopped")
         var offsetUs = (startNs - t0ns) / 1000
         if (kotlin.math.abs(offsetUs) > 2_000_000) offsetUs = 0
         var first = 0 // first sample frame to use
@@ -449,13 +503,14 @@ object McrawConvert {
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
         }
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        codec.start()
         val out = ArrayList<Pair<ByteArray, MediaCodec.BufferInfo>>()
         var outFormat: MediaFormat? = null
         var pos = first
         val bi = MediaCodec.BufferInfo()
+        // (released whatever happens – a configure or start that throws too, and a stop() that throws, A15-F19)
         try {
+            codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.start()
             // (an encoder that stops answering, or the develop giving up on the sound, ends it with an error, A15-F19)
             CodecLoop.run(
                 dequeueIn = { codec.dequeueInputBuffer(10_000) },
@@ -483,7 +538,7 @@ object McrawConvert {
                 onFormat = { outFormat = codec.outputFormat; onFormat(codec.outputFormat) },
                 cancelled = cancelled,
             )
-        } finally { codec.stop(); codec.release() }
+        } finally { CodecLoop.close(codec) }
         return outFormat?.let { Sound(it, out, offsetUs) }
     }
 

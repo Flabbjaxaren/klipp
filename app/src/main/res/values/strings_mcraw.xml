@@ -50,4 +50,9 @@
         <item quantity="other">%1$d RAW clips are developed into log clips as they are imported.</item>
     </plurals>
     <string name="mcraw_no_room">not enough room on the phone: the develop needs about %1$.1f GB, %2$.1f GB is free</string>
+    <string name="mcraw_sound_slow">its sound wasn\'t ready %1$d s after the picture</string>
+    <string name="mcraw_sound_late">its sound was ready only after the file had been begun without it</string>
+    <string name="mcraw_sound_failed">its sound couldn\'t be read or encoded (%1$s)</string>
+    <string name="mcraw_developed_no_sound">%1$s went in without its sound: %2$s</string>
+    <string name="mcraw_no_sound_info">Developed without the RAW video\'s sound: %1$s.</string>
 </resources>

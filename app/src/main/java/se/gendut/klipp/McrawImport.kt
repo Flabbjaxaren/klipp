@@ -70,8 +70,11 @@ private suspend fun importAll(ctx: Context, picked: List<Uri>, names: List<Strin
             while (waited < 20_000 && withContext(Dispatchers.Main) { store.has?.invoke(p) } == false) { delay(100); waited += 100 }
             // (not developed: the placeholder stays – it is noted, and developed again once the import is done; one whose
             // RAW video can't be read goes at once, said: developing it again gives the same)
-            if (r.uri != null) withContext(Dispatchers.Main) { store.relink?.invoke(p, r.uri) }
-            else if (r.unreadable) withContext(Dispatchers.Main) { store.giveUp(p, name, r.summary.lineSequence().firstOrNull().orEmpty()) }
+            if (r.uri != null) {
+                withContext(Dispatchers.Main) { store.relink?.invoke(p, r.uri) }
+                // (in without its source's sound: said, not passed off as a whole import – kept with the develop too)
+                developedNote(name, r)?.let { status(it); delay(4000) }
+            } else if (r.unreadable) withContext(Dispatchers.Main) { store.giveUp(p, name, r.summary.lineSequence().firstOrNull().orEmpty()) }
             else { status(Str.t(R.string.mcraw_not_developed, name, r.summary.lineSequence().firstOrNull().orEmpty())); delay(2500) }
         }
         return
@@ -97,7 +100,16 @@ private suspend fun importAll(ctx: Context, picked: List<Uri>, names: List<Strin
             // its proxy right away (playing the 4K 60 fps develop itself freezes the picture); a quick develop is half
             // size, light enough to play itself: its full develop gets the proxy
             if (!quick) Proxies.request(ctx, r.uri)
+            developedNote(name, r)?.let { status(it); delay(4000) }
         } else { status(Str.t(R.string.mcraw_not_developed, name, r.summary.lineSequence().firstOrNull().orEmpty())); delay(2500) }
     }
     flush()
 }
+
+/**
+ * What the import says of a develop that went in without its source's sound (A15-F19: the develop gave up on the sound –
+ * a codec that stopped answering, a sound not ready in time – and the clip came in as if the file had none); null when
+ * it has its sound or the file has none. The RAW settings keep saying it ([McrawStore.Info.soundLost]).
+ */
+internal fun developedNote(name: String, r: se.gendut.klipp.engine.McrawConvert.Result): String? =
+    r.soundLost?.let { Str.t(R.string.mcraw_developed_no_sound, name, McrawStore.soundLostText(it)) }

@@ -96,28 +96,43 @@ object McrawStore {
             if (!reusable(c, f, src)) return McrawConvert.Result(null, se.gendut.klipp.Str.t(se.gendut.klipp.R.string.mcraw_name_taken, f.name), "")
             if (infoOfFile(c, f) == null) record(c, f, src, name, ei, out, auto, high)
             CameraLog.remember(Uri.fromFile(f), OpenDrt.Input.of(out))
-            return McrawConvert.Result(Uri.fromFile(f), "Reused ${f.name}", "")
+            // (one made without its source's sound says so again – the import tells it, as when it was made)
+            return McrawConvert.Result(Uri.fromFile(f), "Reused ${f.name}", "", soundLost = infoOfFile(c, f)?.soundLost)
         }
         // a develop made under the old name is used only when the index says it is this source's (one without a note
         // is developed again: it may be another source's)
         val old = legacyFileFor(c, src, name, ei, out, draft, high)
         if (old.exists() && old.length() > 0 && infoOfFile(c, old)?.source == src) {
             CameraLog.remember(Uri.fromFile(old), OpenDrt.Input.of(out))
-            return McrawConvert.Result(Uri.fromFile(old), "Reused ${old.name}", "")
+            return McrawConvert.Result(Uri.fromFile(old), "Reused ${old.name}", "", soundLost = infoOfFile(c, old)?.soundLost)
         }
         val r = McrawConvert.convert(c, src, f, ei, out, draft, high && !draft, progress)
         if (r.uri != null) {
-            record(c, f, src, name, ei, out, auto, high); revision++
+            record(c, f, src, name, ei, out, auto, high, r.soundLost); revision++
             CameraLog.remember(r.uri, OpenDrt.Input.of(out))
         }
         return r
     }
 
-    @Synchronized private fun record(c: Context, f: File, src: Uri, name: String, ei: Int, out: String, auto: Boolean, high: Boolean = false) {
+    /**
+     * Notes what [f] was made from in the index – and [soundLost], why it is without its source's sound (kept with the
+     * develop for as long as a project uses it: the RAW settings say it, see [Info.soundLost]).
+     */
+    @Synchronized internal fun record(c: Context, f: File, src: Uri, name: String, ei: Int, out: String, auto: Boolean, high: Boolean = false,
+                                      soundLost: McrawConvert.SoundLoss? = null) {
         val o = runCatching { JSONObject(index(c).readText()) }.getOrDefault(JSONObject())
         o.put(f.name, JSONObject().put("source", src.toString()).put("name", name).put("ei", ei).put("auto", auto).put("out", out)
-            .put("high", high).put("made", System.currentTimeMillis()))
+            .put("high", high).put("made", System.currentTimeMillis()).apply {
+                if (soundLost != null) { put("soundLost", soundLost.reason); soundLost.detail?.let { put("soundWhy", it) } }
+            })
         runCatching { index(c).writeText(o.toString()) }
+    }
+
+    /** Why a develop is without its source's sound, in the user's words ([McrawConvert.SoundLoss.reason]). */
+    fun soundLostText(l: McrawConvert.SoundLoss): String = when (l.reason) {
+        McrawConvert.SoundLoss.SLOW -> se.gendut.klipp.Str.t(se.gendut.klipp.R.string.mcraw_sound_slow, McrawConvert.SOUND_WAIT_S.toInt())
+        McrawConvert.SoundLoss.LATE -> se.gendut.klipp.Str.t(se.gendut.klipp.R.string.mcraw_sound_late)
+        else -> se.gendut.klipp.Str.t(se.gendut.klipp.R.string.mcraw_sound_failed, l.detail ?: "?")
     }
 
     /** What a develop was made from. */
@@ -133,8 +148,12 @@ object McrawStore {
         CameraLog.remember(placeholder, OpenDrt.Input.of(out))
     }
 
-    /** [high]: the full develop at High quality (see [McrawConvert.convert]). */
-    data class Info(val source: Uri, val name: String, val ei: Int, val out: String, val auto: Boolean = false, val high: Boolean = false)
+    /**
+     * [high]: the full develop at High quality (see [McrawConvert.convert]). [soundLost]: the source has sound, this
+     * develop was made without it – why (null: it has the sound, or the source has none).
+     */
+    data class Info(val source: Uri, val name: String, val ei: Int, val out: String, val auto: Boolean = false, val high: Boolean = false,
+                    val soundLost: McrawConvert.SoundLoss? = null)
 
     /** The develop behind [uri] (a clip's file), or null when it is not one. Reads a small file: off the main thread. */
     fun infoOf(c: Context, uri: Uri?): Info? {
@@ -147,7 +166,8 @@ object McrawStore {
     private fun infoOfFile(c: Context, f: File): Info? {
         val o = runCatching { JSONObject(index(c).readText()).optJSONObject(f.name) }.getOrNull() ?: return null
         val src = o.optString("source").takeIf { it.isNotEmpty() } ?: return null
-        return Info(Uri.parse(src), o.optString("name", f.name), o.optInt("ei", 800), o.optString("out", DEFAULT_OUT), o.optBoolean("auto", false), o.optBoolean("high", false))
+        val lost = o.optString("soundLost").takeIf { it.isNotEmpty() }?.let { McrawConvert.SoundLoss(it, o.optString("soundWhy").takeIf { w -> w.isNotEmpty() }) }
+        return Info(Uri.parse(src), o.optString("name", f.name), o.optInt("ei", 800), o.optString("out", DEFAULT_OUT), o.optBoolean("auto", false), o.optBoolean("high", false), lost)
     }
 
     /**
@@ -200,10 +220,11 @@ object McrawStore {
      * Develops [info]'s source again at [ei] into [out] in the background and, when done, puts it in the place of
      * [old] in the project – while it is still the project it was asked in ([stillHere], asked on the main thread when
      * done; F120: another project opened meanwhile got the relink and, by its clip numbers, the grade change); [done]
-     * (on the main thread) gets the new file, or null and the reason, and whether it was put in place.
+     * (on the main thread) gets the develop (its file, or null and the reason; whether it is without its source's sound)
+     * and whether it was put in place.
      */
     fun redevelop(c: Context, old: Uri, info: Info, ei: Int, out: String, high: Boolean = info.high, stillHere: () -> Boolean = { true },
-                  done: (Uri?, String, Boolean) -> Unit) {
+                  done: (McrawConvert.Result, Boolean) -> Unit) {
         if (working != null) return
         val app = c.applicationContext
         working = workingText(info.name, 0f)
@@ -214,7 +235,7 @@ object McrawStore {
                 working = null
                 val here = stillHere()
                 if (here && r.uri != null && r.uri != old) relink?.invoke(old, r.uri)
-                done(r.uri, r.summary, here)
+                done(r, here)
             }
         }
     }
