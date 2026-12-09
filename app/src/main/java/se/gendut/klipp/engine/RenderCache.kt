@@ -325,7 +325,7 @@ object RenderCache {
                             u?.let { sources[it] = srcOf(it) }
                             sb.append("M").append(u).append(u?.let { SourceIds.tag(it) }).append(proxyKey(u, srcOf)).append(refKey(u)).append(',').append(r(s.srcIn)).append(',').append(s.speed)
                         }
-                        is SegSrc.Still -> { sb.append("S").append(uriOf(s.item)).append(uriOf(s.item)?.let { SourceIds.tag(it) }).append(refKey(uriOf(s.item))).append(',').append(r(s.sec)); heavy = true }
+                        is SegSrc.Still -> { sb.append(stillKey(uriOf(s.item), s.sec)); heavy = true }
                     }
                     // ramps and transition windows only where they apply in the chunk (a transition further on does not change this one)
                     sg.ramp?.takeIf { it.t1 > a + 1e-6 && it.t0 < b - 1e-6 }?.let { sb.append(",R").append(it); heavy = true }
@@ -429,6 +429,12 @@ object RenderCache {
     ).joinToString(";") + if (c.reversedFile) ";rk" else "" // keys backwards on a reversed file (pieces before were forwards)
 
     private fun r(v: Double) = Math.round(v * 1e5) / 1e5
+
+    /**
+     * A freeze frame in a chunk's key: the file, the source's size, the frame's time – and the version of its picture
+     * (FrameHolds.VERSION: a part rendered from an 8-bit picture is made again from the 16-bit one, A15-F23).
+     */
+    internal fun stillKey(u: Uri?, sec: Double): String = "S" + u + (u?.let { SourceIds.tag(it) } ?: "") + refKey(u) + "," + r(sec) + ",h" + FrameHolds.VERSION
 
     /** The source's size (the film's reference, see SourceSizes): a piece rendered before it was known is made again. */
     private fun refKey(u: Uri?): String = ",r" + (SourceSizes.short(u) ?: 0)

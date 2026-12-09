@@ -120,6 +120,16 @@ class FrameHoldsTest {
         assertTrue(out.parentFile!!.listFiles().orEmpty().none { it.name.endsWith(".part") || it.name.endsWith(".tmp") })
     }
 
+    /**
+     * A pre-rendered part with a freeze frame was made from the 8-bit picture: its key changes with the pictures' version,
+     * so it is made again (a stale render is never shown as current). Parts without one keep their keys and files.
+     */
+    @Test fun aPreRenderedPartWithAFreezeFrameIsMadeAgainFromTheNewPicture() {
+        val k = se.gendut.klipp.engine.RenderCache.stillKey(original, 1.0)
+        assertTrue(k, k.endsWith(",h${FrameHolds.VERSION}"))
+        assertTrue(k.startsWith("S$original"))
+    }
+
     @Test fun aFreezeFramesVideoKeepsTheValuesAPicturesStaysAsItWas() {
         val still = FrameHolds.fullFor(original, 1.0)!!
         val v = HoldVideos.outFor(still, 2.0, 1080)
