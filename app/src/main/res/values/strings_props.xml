@@ -185,4 +185,11 @@
     <string name="panels_left_place">Place</string>
     <string name="panels_left_drop">Delete</string>
     <string name="panels_left_drop_sure">Yes, delete</string>
+    <string name="properties_channels">Channels</string>
+    <string name="properties_channels_assumed">The file doesn\'t say where its %1$d channels play – Klipp assumes the marked order. Pick the right one if it sounds wrong.</string>
+    <string name="properties_channels_file">Where the channels play, as the file says.</string>
+    <string name="properties_channels_chosen">Your choice of where the channels play.</string>
+    <string name="properties_channels_separate">Separate (each on both sides)</string>
+    <string name="properties_channels_reset">As the file says</string>
+    <string name="channel_layout_assumed">%1$s: the file doesn\'t say where its channels play – Klipp assumes %2$s. Change it under the clip\'s Properties → Volume.</string>
 </resources>

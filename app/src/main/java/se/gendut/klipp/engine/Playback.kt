@@ -132,10 +132,12 @@ object CompositionBuilder {
      * pass. First on an audio item: the clip's and the track's effects and Media3's mix take mono and stereo only – six
      * channels made the player fail ("Unhandled input format"), and the whole preview on this path went silent.
      */
-    fun stereoDownmix(): androidx.media3.common.audio.AudioProcessor = androidx.media3.common.audio.ChannelMixingAudioProcessor().apply {
+    fun stereoDownmix(layout: ChannelLayout? = null): androidx.media3.common.audio.AudioProcessor = androidx.media3.common.audio.ChannelMixingAudioProcessor().apply {
         putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix.createForConstantGain(1, 1))
         putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix.createForConstantGain(2, 2))
-        for (n in 3..AudioChannels.MAX_INPUT) putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix(n, 2, Downmix.matrix(n)))
+        // (the piece's stream by where its channels play – F15; other counts by the usual order)
+        for (n in 3..AudioChannels.MAX_INPUT) putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix(n, 2,
+            Downmix.matrix(layout?.takeIf { it.count == n } ?: ChannelLayouts.assumed(n))))
     }
 
     fun stereoUpmix(): androidx.media3.common.audio.AudioProcessor = androidx.media3.common.audio.ChannelMixingAudioProcessor().apply {
@@ -170,7 +172,7 @@ object CompositionBuilder {
             val uri = pick.uri
             // every piece ends at its length (Media3 keeps the block that runs past a clip's end whole: up to 100 ms of a
             // WAV – a stand-in, a reversed or rendered file, an imported recording – and a codec frame of others)
-            val select = listOf(LengthCap(us(p.dur))) + if (pick.picks.isEmpty()) emptyList() else listOf(AudioChannels.processor(pick.picks))
+            val select = listOf(LengthCap(us(p.dur))) + if (pick.picks.isEmpty()) emptyList() else listOf(AudioChannels.processor(pick.picks, pick.layout))
             if (p.start > t + 0.001) b.addGap(us(p.start - t))
             val speed = if (kotlin.math.abs(p.speed - 1.0) > 0.001) constantSpeed(p.speed.toFloat()) else null
             val chain = fx?.create(p.clip, p.afx) ?: 0L
@@ -197,7 +199,7 @@ object CompositionBuilder {
                     .setDurationUs(mediaUs(mediaDur(p.item), p.srcIn, p.dur, p.speed))
                     .setRemoveVideo(true)
                     // (more than two channels folded down first: the effects and Media3's mix take mono and stereo only)
-                    .setEffects(androidx.media3.transformer.Effects(select + stereoDownmix() + procs + stereoUpmix(), emptyList()))
+                    .setEffects(androidx.media3.transformer.Effects(select + stereoDownmix(pick.layout) + procs + stereoUpmix(), emptyList()))
                     .apply { if (speed != null) setSpeed(speed) }
                     .build()
             )
@@ -1383,7 +1385,7 @@ class ProgramPlayback(private val context: Context) {
         val mix = mixPreview.update(s, uriOf, mixToken(), master, masterBoostDb)
         edges = CutSeek.edgesOf(s, chunks, audio = mix?.uri == null)
         cuts = plans.cuts
-        val key = "#mix" + (mix?.uri ?: mixPreview.state) + "#render" + plans.usedFiles + keyOf(s, uriOf) + "#hdr" + hdrMode + "#cache" + cacheUsage + "#preview" + VideoPipeline.previewShort + "/" + VideoPipeline.renderFull + "#dc" + DecodeCalibration.stamp + "#snap" + FrameSnap.revision + "#holds" + FrameHolds.revision + "#hv" + HoldVideos.revision + "#rev" + Reversals.revision + "#ar" + AudioRenders.revision + "#as" + AudioStreams.revision +
+        val key = "#mix" + (mix?.uri ?: mixPreview.state) + "#render" + plans.usedFiles + keyOf(s, uriOf) + "#hdr" + hdrMode + "#cache" + cacheUsage + "#preview" + VideoPipeline.previewShort + "/" + VideoPipeline.renderFull + "#dc" + DecodeCalibration.stamp + "#snap" + FrameSnap.revision + "#holds" + FrameHolds.revision + "#hv" + HoldVideos.revision + "#rev" + Reversals.revision + "#ar" + AudioRenders.revision + "#as" + AudioStreams.revision + "#cl" + ChannelLayouts.revision +
             // the film's reference and the preview's downscale follow the sources' sizes: a size that came late rebuilds
             "#sizes" + SourceSizes.revision + (if (CompositionBuilder.testUnscaledFilm) "#unscaled" else "")
         // the grades' values go directly to the shader passes; only which nodes exist requires a rebuild. (The LUT generation

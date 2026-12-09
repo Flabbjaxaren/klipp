@@ -42,9 +42,16 @@ internal object PcmSamples {
      * Interleaved [samples] of [channels] channels as one value per frame: the mean of channels [picks] (empty: all of
      * them; a pick past the last channel reads the last – as the player's channel picker does).
      */
-    fun mono(samples: FloatArray, channels: Int, picks: List<Int> = emptyList()): FloatArray {
+    fun mono(samples: FloatArray, channels: Int, picks: List<Int> = emptyList(), layout: ChannelLayout? = null): FloatArray {
         val ch = channels.coerceAtLeast(1)
         val use = if (picks.isEmpty()) (0 until ch).toList() else picks.map { it.coerceIn(0, ch - 1) }
+        // a stream of more than two channels: the mean of its stereo fold, by where its channels play – the centre's
+        // dialogue counts, the LFE doesn't (the same rule as playback and export: F15); else the plain mean
+        val lay = layout?.takeIf { use.size > 2 && it.count == use.size }
+        if (lay != null) {
+            val w = FloatArray(use.size) { k -> val (l, r) = Downmix.gains(lay, k); 0.5f * (l + r) }
+            return FloatArray(samples.size / ch) { f -> var s = 0f; for ((k, c) in use.withIndex()) s += samples[f * ch + c] * w[k]; s }
+        }
         return FloatArray(samples.size / ch) { f -> var s = 0f; for (c in use) s += samples[f * ch + c]; s / use.size }
     }
 }

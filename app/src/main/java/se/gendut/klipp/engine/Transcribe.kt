@@ -187,7 +187,8 @@ object SpeechAudio {
      * [from]–[to] seconds in the file. The decoder is the hardware/system one; mixed down to mono (the channels [picks]
      * of the file's first audio stream – a clip's own, AudioChannels.Pick; empty: all) and resampled to [target] Hz.
      */
-    suspend fun decode(context: Context, uri: Uri, from: Double, to: Double, target: Int = RATE, picks: List<Int> = emptyList()): FloatArray = withContext(Dispatchers.Default) {
+    suspend fun decode(context: Context, uri: Uri, from: Double, to: Double, target: Int = RATE, picks: List<Int> = emptyList(),
+                       layout: ChannelLayout? = null): FloatArray = withContext(Dispatchers.Default) {
         val ex = MediaExtractorCompat(androidx.media3.extractor.DefaultExtractorsFactory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
         try {
             ex.setDataSource(uri, 0)
@@ -206,6 +207,7 @@ object SpeechAudio {
                 ex.seekTo((from * 1e6).toLong().coerceAtLeast(0), MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
                 var rate = runCatching { fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) }.getOrDefault(48_000)
                 var channels = runCatching { fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(2)
+                var mask = runCatching { fmt.getInteger(MediaFormat.KEY_CHANNEL_MASK) }.getOrDefault(0)
                 // (the decoder's output encoding: 16-bit unless it says otherwise – F103: 24- and 32-bit were read as 16)
                 var encoding = runCatching { fmt.getInteger(MediaFormat.KEY_PCM_ENCODING) }.getOrNull() ?: android.media.AudioFormat.ENCODING_PCM_16BIT
                 if (PcmSamples.bytesPer(encoding) == null) encoding = android.media.AudioFormat.ENCODING_PCM_16BIT
@@ -238,6 +240,7 @@ object SpeechAudio {
                         val f = codec.outputFormat
                         rate = runCatching { f.getInteger(MediaFormat.KEY_SAMPLE_RATE) }.getOrDefault(rate)
                         channels = runCatching { f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(channels)
+                        mask = runCatching { f.getInteger(MediaFormat.KEY_CHANNEL_MASK) }.getOrDefault(0)
                         encoding = runCatching { f.getInteger(MediaFormat.KEY_PCM_ENCODING) }.getOrNull() ?: android.media.AudioFormat.ENCODING_PCM_16BIT
                     } else if (o >= 0) {
                         val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
@@ -246,7 +249,9 @@ object SpeechAudio {
                             b.position(info.offset); b.limit(info.offset + info.size)
                             val per = PcmSamples.bytesPer(encoding) ?: throw java.io.IOException("PCM encoding $encoding isn't supported")
                             val usable = info.size / (channels * per) * channels * per
-                            val mono = PcmSamples.mono(PcmSamples.floats(b, usable, encoding), channels, picks)
+                            // (more than two channels: folded by where they play – the user's layout, the decoder's mask, the file's)
+                            val lay = when { picks.size > 2 -> layout; picks.isEmpty() && channels > 2 -> ChannelLayouts.resolve(channels, mask, layout); else -> null }
+                            val mono = PcmSamples.mono(PcmSamples.floats(b, usable, encoding), channels, picks, lay)
                             placer.block(info.presentationTimeUs / 1e6, rate, mono) { v -> rs.push(v, rate, out) }
                         }
                         codec.releaseOutputBuffer(o, false)
@@ -850,7 +855,7 @@ object AutoCaptions {
                 currentCoroutineContext().ensureActive()
                 val b = minOf(len, a + 300.0)
                 phase = Str.t(R.string.transcribe_listening, i + 1, items.size)
-                val pcm = SpeechAudio.decode(context, pick.uri, a, b, picks = pick.picks)
+                val pcm = SpeechAudio.decode(context, pick.uri, a, b, picks = pick.picks, layout = pick.layout)
                 if (pcm.size > SpeechAudio.RATE / 4) {
                     val base = done
                     val part = b - a

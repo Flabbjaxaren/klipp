@@ -46,9 +46,9 @@ object AudioRenders {
      * [picks]: the channels of [uri]'s audio the clip plays (AudioChannels: one of a camera's microphone tracks); empty =
      * all of it. The rendered file then holds just those – the clip's own sound.
      */
-    private data class Job(val uri: Uri, val a: Double, val b: Double, val chain: String, val picks: List<Int> = emptyList()) {
-        /** The source as the renditions name it: the file, and the channels when picked. */
-        val src: String get() = sourceOf(uri, picks)
+    private data class Job(val uri: Uri, val a: Double, val b: Double, val chain: String, val picks: List<Int> = emptyList(), val layout: ChannelLayout? = null) {
+        /** The source as the renditions name it: the file, and the channels when picked, and the layout they are folded by. */
+        val src: String get() = sourceOf(uri, picks, layout)
         val key: String by lazy {
             val k = "$src@${"%.1f".format(java.util.Locale.ROOT, a)}-${"%.1f".format(java.util.Locale.ROOT, b)}#$chain"
             MessageDigest.getInstance("SHA-1").digest(k.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -87,7 +87,10 @@ object AudioRenders {
     /** Clip → source, for the clips that play some channels or another stream of their file (see [Job.picks]). */
     private val clipSources = ConcurrentHashMap<Long, String>()
 
-    private fun sourceOf(uri: Uri, picks: List<Int>) = uri.toString() + if (picks.isEmpty()) "" else "#ch" + picks.joinToString(",")
+    private fun sourceOf(uri: Uri, picks: List<Int>, layout: ChannelLayout? = null) = uri.toString() +
+        (if (picks.isEmpty()) "" else "#ch" + picks.joinToString(",")) +
+        // (a stream of more than two channels is folded by its layout: another layout, another file – F15)
+        (if (layout != null && (picks.isEmpty() || picks.size > 2)) "#L" + layout.code else "")
     /** The job keys the timeline wants now (older queued jobs are dropped when their turn comes). */
     @Volatile private var wanted: Set<String> = emptySet()
     private val main = Handler(Looper.getMainLooper())
@@ -196,15 +199,15 @@ object AudioRenders {
             // the clip's own stream and channels (a camera's microphone track): rendered from just those
             val pick = AudioChannels.resolve(file, uriOf(c.layoutItem ?: c.item) ?: file, c.audioStream, c.sourceChannels) ?: continue
             val uri = pick.uri
-            if (pick.picks.isEmpty() && uri == file) { itemUris[c.item] = uri.toString(); clipSources.remove(c0.id) }
-            else clipSources[c0.id] = sourceOf(uri, pick.picks)
+            if (pick.picks.isEmpty() && uri == file && pick.layout == null) { itemUris[c.item] = uri.toString(); clipSources.remove(c0.id) }
+            else clipSources[c0.id] = sourceOf(uri, pick.picks, pick.layout)
             val chain = AfxSnap.chainJson(pre)
             val (s0, s1) = rangeOf(c)
-            if (covering(sourceOf(uri, pick.picks), chain, s0, s1) != null) { out += c0.id to null; continue }
+            if (covering(sourceOf(uri, pick.picks, pick.layout), chain, s0, s1) != null) { out += c0.id to null; continue }
             val len = MediaProbe.probe(context, uri)?.duration?.takeIf { it > 0 }
             val a = (Math.floor((s0 - MARGIN) * 10) / 10).coerceAtLeast(0.0)
             val b = (Math.ceil((s1 + MARGIN) * 10) / 10).let { if (len != null) it.coerceAtMost(len) else it }
-            out += c0.id to Job(uri, a, maxOf(b, s1), chain, pick.picks)
+            out += c0.id to Job(uri, a, maxOf(b, s1), chain, pick.picks, pick.layout)
         }
         return out
     }
@@ -281,13 +284,15 @@ object AudioRenders {
             if (!out.exists()) {
                 // (the bridge must take float input: one older than its version 4 would read it as 16 bits)
                 if (runCatching { Engine.nativeAfxVersion() }.getOrDefault(0) < 4) error("the engine bridge is older than the app's rendered effects")
-                val (rate, all) = Reversals.decodePcmRange(c, j.uri, j.a, j.b, raw, float32 = true)
+                val d = Reversals.decodePcmRange(c, j.uri, j.a, j.b, raw, float32 = true)
+                val rate = d.rate; val all = d.channels
                 // just the clip's channels (the renderer takes mono or stereo; a whole stream of more channels folded down)
                 val channels = when {
                     // (more than two picked: that stream of several, folded down – F04)
-                    j.picks.size > 2 -> { pickChannels(raw, all, j.picks, 4); Downmix.rawToStereo(raw, j.picks.size); 2 }
+                    j.picks.size > 2 -> { pickChannels(raw, all, j.picks, 4); Downmix.rawToStereo(raw, j.layout?.takeIf { it.count == j.picks.size } ?: ChannelLayouts.assumed(j.picks.size)); 2 }
                     j.picks.isNotEmpty() -> { pickChannels(raw, all, j.picks, 4); j.picks.size }
-                    all > 2 -> { Downmix.rawToStereo(raw, all); 2 }
+                    // (by where the channels play: the user's layout, the decoder's mask, else the file's or the usual – F15)
+                    all > 2 -> { Downmix.rawToStereo(raw, ChannelLayouts.resolve(all, d.mask, j.layout)); 2 }
                     else -> all
                 }
                 // decoding is the first fifth

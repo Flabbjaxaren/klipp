@@ -185,4 +185,11 @@
     <string name="panels_left_place">Lägg in</string>
     <string name="panels_left_drop">Ta bort</string>
     <string name="panels_left_drop_sure">Ja, ta bort</string>
+    <string name="properties_channels">Kanaler</string>
+    <string name="properties_channels_assumed">Filen anger inte var dess %1$d kanaler hör hemma – Klipp antar den markerade ordningen. Välj rätt om det låter fel.</string>
+    <string name="properties_channels_file">Var kanalerna hör hemma, enligt filen.</string>
+    <string name="properties_channels_chosen">Ditt val av var kanalerna hör hemma.</string>
+    <string name="properties_channels_separate">Separata (var och en i båda sidorna)</string>
+    <string name="properties_channels_reset">Som filen säger</string>
+    <string name="channel_layout_assumed">%1$s: filen anger inte var kanalerna hör hemma – Klipp antar %2$s. Ändra under klippets Egenskaper → Volym.</string>
 </resources>

@@ -162,6 +162,13 @@ object ProRes {
         return ready.values.firstOrNull { it.file.path == path }?.audio
     }
 
+    /** The source an intermediate ([file], as [playable] gives it) was made from; null = [file] is no intermediate. */
+    fun originalOf(file: Uri): Uri? {
+        if (file.scheme != "file") return null
+        val path = file.path ?: return null
+        return ready.entries.firstOrNull { it.value.file.path == path }?.key?.let(Uri::parse)
+    }
+
     private fun slotsJson(l: List<ProResPlan.Slot?>) = org.json.JSONArray().apply { for (x in l) put(if (x == null) JSONObject.NULL else org.json.JSONArray().put(x.first).put(x.count)) }
 
     private fun slotsOf(a: org.json.JSONArray?): List<ProResPlan.Slot?> =

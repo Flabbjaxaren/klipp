@@ -187,6 +187,19 @@ class ProjectController(
     private val mcrawRelink: (Uri, Uri) -> Unit = { old, new -> relinkMcraw(old, new) }
     private val mcrawHas: (Uri) -> Boolean = { u -> uris.containsValue(u) }
     private val mcrawRemove: (Uri, String) -> Unit = { u, why -> removePlaceholder(u, why) }
+    /**
+     * Neither the file nor its decoder said where a stream's channels play: when a clip on the timeline plays all of that
+     * stream (and no order was chosen), it is said once which order is assumed and where to change it (F15).
+     */
+    private val unknownLayout: (Uri, Int, Int) -> Unit = { uri, stream, n ->
+        val items = uris.filterValues { it == uri }.keys
+        val clip = snapshot.sequence?.audio?.flatMap { it.clips }?.firstOrNull { c ->
+            (c.layoutItem ?: c.item) in items && c.audioStream == stream && c.sourceChannels.isEmpty()
+        }
+        if (clip != null && ChannelLayouts.of(uri, stream, n)?.source == ChannelLayout.Source.ASSUMED)
+            onMessage(Str.t(R.string.channel_layout_assumed, clip.name, ChannelLayouts.assumed(n).label))
+    }
+
     // (an import done: what it left as placeholders is developed now, not at the project's next change)
     private val mcrawKick: () -> Unit = { runCatching { McrawStore.finishDrafts(context, uris.values.toList()) } }
 
@@ -197,7 +210,9 @@ class ProjectController(
         McrawStore.has = mcrawHas
         McrawStore.remove = mcrawRemove
         McrawStore.kick = mcrawKick
+        ChannelLayouts.onUnknown = unknownLayout
     }
+
 
     /**
      * A MotionCam clip's develop replaced (a placeholder by its develop, a quick develop by its full one, a develop by
@@ -1850,6 +1865,8 @@ class ProjectController(
     private val pendingTails = HashMap<Long, Long>()
 
     suspend fun refresh(force: Boolean = false) {
+        // (the chosen channel layouts follow the items' files: a relink changes the address they are kept by)
+        applyChannelLayouts()
         val snap = try {
             engine.snapshot()
         } catch (e: CancellationException) {
@@ -3381,7 +3398,7 @@ class ProjectController(
         // the beat network over the part of the file the clip uses (the level-rise finder if it can't run – it reads
         // the file's first stream: only for a clip that plays that)
         val a = c.sourceIn; val b = c.sourceIn + c.duration * speed
-        val net = runCatching { BeatNet.detect(context, SpeechAudio.decode(context, pick.uri, a, b, BeatNet.RATE, pick.picks)) }
+        val net = runCatching { BeatNet.detect(context, SpeechAudio.decode(context, pick.uri, a, b, BeatNet.RATE, pick.picks, pick.layout)) }
             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
         val found = net?.beats?.map { it + a } ?: if (pick.uri == file && pick.picks.isEmpty()) run {
             val peaks = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Peaks.load(context, file) }
@@ -3824,8 +3841,32 @@ class ProjectController(
             kf = c0.kf.mapValues { (_, l) -> l.map { se.gendut.klipp.UiKf(it.t.toFloat(), it.mt, it.interp, it.v, it.inInf, it.outInf) } },
             clipStart = c0.start.toFloat(), clipEnd = c0.end.toFloat(),
             afx = c0.afx, reverse = c0.reverse,
+            layout = if (audio) layoutChoice(c0) else null,
         )
     }
+
+    /**
+     * The clip's stream of more than two channels, when it plays all of them: its layout as known now (the user's, the
+     * file's, else assumed – [ChannelLayouts.revision] makes the panel follow) and the orders to choose from.
+     */
+    private fun layoutChoice(c: ClipSnap): se.gendut.klipp.LayoutChoice? {
+        if (c.sourceChannels.isNotEmpty()) return null
+        val item = c.layoutItem ?: c.item
+        val file = uris[item] ?: return null
+        val n = AudioStreams.cached(file)?.getOrNull(c.audioStream)?.takeIf { it > 2 } ?: return null
+        @Suppress("UNUSED_VARIABLE") val r = ChannelLayouts.revision
+        val now = ChannelLayouts.of(file, c.audioStream, n) ?: return null
+        return se.gendut.klipp.LayoutChoice(item, c.audioStream, now, ChannelLayouts.choices(n))
+    }
+
+    override fun setChannelLayout(item: Long, stream: Int, layout: ChannelLayout?) {
+        ProjectChannelLayouts.set(item, stream, layout)
+        ProjectChannelLayouts.apply { uris[it] }
+        requestSave()
+    }
+
+    /** The project's chosen channel layouts handed on by the items' current files (after a load, a relink). */
+    fun applyChannelLayouts() = ProjectChannelLayouts.apply { uris[it] }
 
     override fun addAudioFx(id: Long, effect: String) = run("effects.apply", JSONObject().put("clips", JSONArray().put(id)).put("effect", effect)).let { }
     override fun removeAudioFx(id: Long, index: Int) = run("effects.remove", JSONObject().put("clip", id).put("index", index)).let { }

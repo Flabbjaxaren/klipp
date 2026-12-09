@@ -38,7 +38,8 @@ internal interface PcmDecoder : AutoCloseable {
     fun seek(us: Long)
     /** The next block (its first frame's time in µs, rate, channels, samples), or null at the end. */
     fun next(): Block?
-    class Block(val timeUs: Long, val rate: Int, val channels: Int, val samples: FloatArray)
+    /** [mask]: the decoder's channel mask for [channels] (Android's AudioFormat bits; 0 = not said). */
+    class Block(val timeUs: Long, val rate: Int, val channels: Int, val samples: FloatArray, val mask: Int = 0)
 }
 
 /**
@@ -87,6 +88,11 @@ internal class ClipAudioSource(
     private val guard: DecodeGuard = DecodeGuard(),
     /** Speed and rate in one: [sonicResampler] (replaceable in tests). */
     private val resampler: (speed: Float, outRate: Int) -> AudioProcessor = ::sonicResampler,
+    /**
+     * The stream's layout as known for the pick ([AudioChannels.Pick.layout]): the user's choice wins over the decoder's
+     * own mask, which wins over the file's and the assumed order – more than two channels are folded down by it (F15).
+     */
+    private val layout: se.gendut.klipp.engine.ChannelLayout? = null,
 ) : PcmSource {
     // (the player applies a speed only when it differs by more than 0.1 %: the same here)
     private val speed = if (kotlin.math.abs(speed - 1.0) > 0.001) speed else 1.0
@@ -97,6 +103,7 @@ internal class ClipAudioSource(
     private var sonic: AudioProcessor? = null
     private var inRate = 0
     private var inChannels = 0
+    private var inLayout: se.gendut.klipp.engine.ChannelLayout? = null
     private var outChannels = 0
     /** Frames ready for the voice, at the timeline's rate, picked and mixed (outChannels each). */
     private var fifo = FloatArray(0)
@@ -157,6 +164,8 @@ internal class ClipAudioSource(
             if (!started) {
                 started = true
                 setUp(b.rate, b.channels)
+                // (the whole stream folded: by the user's layout, else the decoder's mask, else the file's or the usual)
+                if (inChannels > 2) inLayout = se.gendut.klipp.engine.ChannelLayouts.resolve(inChannels, b.mask, layout)
             }
             check(b.rate == inRate && b.channels == inChannels) { "the file's format changed mid-stream" }
             val blockFrames = b.samples.size / b.channels
@@ -212,13 +221,13 @@ internal class ClipAudioSource(
     private fun pick(s: FloatArray, from: Int, until: Int): FloatArray {
         val n = until - from
         // the whole stream of more than two channels: folded down to stereo (a film's 5.1 – its dialogue is in the centre)
-        if (picks.isEmpty() && inChannels > 2) return se.gendut.klipp.engine.Downmix.toStereo(s, inChannels, from, n)
+        if (picks.isEmpty() && inChannels > 2) return se.gendut.klipp.engine.Downmix.toStereo(s, inLayout ?: se.gendut.klipp.engine.ChannelLayouts.assumed(inChannels), from, n)
         // more than two picks: those channels – a stream of several inside a wider track – folded down the same way (F04)
         if (picks.size > 2) {
             val k = picks.size
             val sub = FloatArray(n * k)
             for (f in 0 until n) for (j in 0 until k) sub[f * k + j] = s[(from + f) * inChannels + picks[j].coerceIn(0, inChannels - 1)]
-            return se.gendut.klipp.engine.Downmix.toStereo(sub, k, 0, n)
+            return se.gendut.klipp.engine.Downmix.toStereo(sub, layout?.takeIf { it.count == k } ?: se.gendut.klipp.engine.ChannelLayouts.assumed(k), 0, n)
         }
         val out = FloatArray(n * outChannels)
         for (f in 0 until n) {
@@ -366,6 +375,7 @@ internal class MediaPcmDecoder(
     private var outputDone = false
     private var rate = 0
     private var channels = 0
+    private var mask = 0
     private var encoding = android.media.AudioFormat.ENCODING_PCM_16BIT
     /** The encoder's priming, as time: subtracted from every block's time. */
     private val delayUs: Long
@@ -382,6 +392,7 @@ internal class MediaPcmDecoder(
             val fmt = ex.format(track)
             rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            mask = if (fmt.containsKey(MediaFormat.KEY_CHANNEL_MASK)) fmt.getInteger(MediaFormat.KEY_CHANNEL_MASK) else 0
             // (every channel: the picks may name any of them)
             fmt.setInteger(MediaFormat.KEY_MAX_OUTPUT_CHANNEL_COUNT, maxOf(channels, 2))
             // (uncompressed: the bytes pass through in the file's own encoding)
@@ -430,6 +441,7 @@ internal class MediaPcmDecoder(
                 val f = codec.outputFormat
                 rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                 channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                mask = if (f.containsKey(MediaFormat.KEY_CHANNEL_MASK)) f.getInteger(MediaFormat.KEY_CHANNEL_MASK) else 0
                 if (f.containsKey(MediaFormat.KEY_PCM_ENCODING)) encoding = f.getInteger(MediaFormat.KEY_PCM_ENCODING)
                 // (not progress: a codec that only changes its format, or gives empty buffers, gets nowhere)
             } else if (o >= 0) {
@@ -439,7 +451,7 @@ internal class MediaPcmDecoder(
                     if (info.size > 0) {
                         val b = codec.outputBuffer(o).order(ByteOrder.nativeOrder())
                         b.position(info.offset); b.limit(info.offset + info.size)
-                        block = PcmDecoder.Block(info.presentationTimeUs - delayUs, rate, channels, samples(b, info.size))
+                        block = PcmDecoder.Block(info.presentationTimeUs - delayUs, rate, channels, samples(b, info.size), mask)
                     }
                 } finally {
                     codec.releaseOutput(o)

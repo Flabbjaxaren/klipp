@@ -99,11 +99,16 @@ object AudioStreams {
             val ex = MediaExtractor()
             try {
                 ex.setDataSource(context, uri, null)
-                (0 until ex.trackCount).map { ex.getTrackFormat(it) }.filter { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
-                    .map { f -> if (f.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2 }
+                val formats = (0 until ex.trackCount).map { ex.getTrackFormat(it) }.filter { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+                formats.map { f -> if (f.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2 }.also { n ->
+                    // (a stream's layout, when its format names it; else its decoder is asked in the background – F15)
+                    for ((s, f) in formats.withIndex()) if (n[s] > 2 && f.containsKey(MediaFormat.KEY_CHANNEL_MASK))
+                        ChannelLayouts.fromMask(f.getInteger(MediaFormat.KEY_CHANNEL_MASK), n[s])?.let { ChannelLayouts.learned(uri, s, it) }
+                }
             } finally { ex.release() }
         }.getOrNull() ?: return null
         counts[k] = r
+        ChannelLayouts.probe(context, uri, r)
         return r
     }
 

@@ -308,7 +308,7 @@ class ContinuousPreview internal constructor(
                 resolve = { p -> CompositionBuilder.playedPick(p, uriOf, strict = false) },
                 source = { pick, start, speed, frames, fmt ->
                     val guard = DecodeGuard()
-                    ClipAudioSource(MediaPcmDecoder(context, pick.uri, guard), start, speed, pick.picks, fmt, frames, guard)
+                    ClipAudioSource(MediaPcmDecoder(context, pick.uri, guard), start, speed, pick.picks, fmt, frames, guard, layout = pick.layout)
                 },
                 chain = { effects, fmt -> NativeDsp.of(effects, fmt) },
                 version = 0,
@@ -394,6 +394,7 @@ class ContinuousPreview internal constructor(
         return buildString {
             append(audio).append('|').append(q.duration).append('|').append(q.sampleRate).append('|').append(master).append("|mono").append(q.mono)
             append("|rev").append(Reversals.revision).append('/').append(AudioRenders.revision).append('/').append(AudioStreams.revision)
+                .append('/').append(se.gendut.klipp.engine.ChannelLayouts.revision)
             for (i in items) append('|').append(i).append('=').append(uriOf(i))
         }
     }

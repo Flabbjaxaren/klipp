@@ -164,8 +164,9 @@ class AudioChannelsTest {
         AudioStreams.putForTest(f, listOf(1, 4))
         val rev = Uri.fromFile(File("/data/files/reversed/r1.wav"))
         assertEquals(Pick(rev, listOf(2, 3)), AudioChannels.resolve(rev, f, 1, listOf(2, 3)))
-        // (no channels chosen: the whole stream – the mix folds more than two down to stereo, Downmix)
-        assertEquals(Pick(rev, emptyList()), AudioChannels.resolve(rev, f, 1, emptyList()))
+        // (no channels chosen: the whole stream – the mix folds more than two down to stereo by the stream's layout, F15:
+        // here not said by the file, so assumed)
+        assertEquals(Pick(rev, emptyList(), se.gendut.klipp.engine.ChannelLayouts.assumed(4)), AudioChannels.resolve(rev, f, 1, emptyList()))
         // stream 0's reversed (or rendered) file: as before
         assertEquals(Pick(rev, emptyList()), AudioChannels.resolve(rev, f, 0, emptyList()))
         // not probed: played as it is (never silent)
@@ -196,7 +197,7 @@ class AudioChannelsTest {
         val g = Uri.parse("content://media/external/video/media/9")
         AudioStreams.putForTest(g, listOf(6))
         // (no channels chosen – a film's 5.1: the whole stream, folded down to stereo by the mix; before, only the first two)
-        assertEquals(Pick(g, emptyList()), AudioChannels.resolve(g, g, 0, emptyList()))
+        assertEquals(Pick(g, emptyList(), se.gendut.klipp.engine.ChannelLayouts.assumed(6)), AudioChannels.resolve(g, g, 0, emptyList()))
         assertEquals(Pick(g, listOf(4)), AudioChannels.resolve(g, g, 0, listOf(4)))
         tmp.deleteRecursively()
     }

@@ -807,7 +807,8 @@ private fun KlippAppContent(
             .put("matte", se.gendut.klipp.engine.ProjectMatte.toJson())
             .put("fit", se.gendut.klipp.engine.ProjectFit.toJson())
             .put("magnetic", state.magSide.toJson())
-            .put("duckMarks", DuckMark.toJson(state.duckMarks)) }
+            .put("duckMarks", DuckMark.toJson(state.duckMarks))
+            .put("channelLayouts", se.gendut.klipp.engine.ProjectChannelLayouts.toJson()) }
         // the pieces get the clip's grade as part of the split (undone with it) – no separate color step
         controller.onSplit = { old, fresh ->
             gs.grades[old]?.let { g -> gs.setAll(fresh.associateWith { g }, record = false) }
@@ -868,6 +869,8 @@ private fun KlippAppContent(
             gs.load(o.optJSONObject("grades"))
             state.magSide = MagSide.fromJson(o.optJSONObject("magnetic"))
             state.duckMarks = DuckMark.fromJson(o.optJSONObject("duckMarks"))
+            se.gendut.klipp.engine.ProjectChannelLayouts.load(o.optJSONObject("channelLayouts"))
+            controller.applyChannelLayouts()
             se.gendut.klipp.engine.RenderCache.renderAll = false
             se.gendut.klipp.engine.RenderCache.halted = false
             se.gendut.klipp.engine.TransitionLooks.load(o.optJSONObject("transitionBlur"))

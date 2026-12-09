@@ -248,6 +248,8 @@ data class ClipProps(
     val afx: List<se.gendut.klipp.engine.AfxSnap> = emptyList(),
     /** The clip plays its media backwards: the keyframe lanes and graphs turn the keyframes' holds and eases round. */
     val reverse: Boolean = false,
+    /** An audio clip playing a whole stream of more than two channels: where they play, and what may be chosen (F15). */
+    val layout: LayoutChoice? = null,
 ) {
     val isTitle get() = title != null
 }
@@ -362,8 +364,13 @@ data class UiCut(val track: Int, val t: Float, val left: Long, val right: Long)
 data class UiCaption(val id: Long, val start: Float, val end: Float, val text: String, val track: Long = 0, val hidden: Boolean = false)
 
 /** The engine side of properties, titles, transitions and captions. */
+/** A stream's channel layout as the clip's properties show it: the media [item]'s [stream], its [current] layout, [choices]. */
+data class LayoutChoice(val item: Long, val stream: Int, val current: se.gendut.klipp.engine.ChannelLayout, val choices: List<se.gendut.klipp.engine.ChannelLayout>)
+
 interface PropsBackend {
     fun props(id: Long): ClipProps?
+    /** Where the channels of [item]'s [stream] play (null = as the file says, else as assumed). Saved with the project. */
+    fun setChannelLayout(item: Long, stream: Int, layout: se.gendut.klipp.engine.ChannelLayout?) {}
     /** Change motion/opacity/volume; null = unchanged. One undo step. */
     fun setProps(id: Long, x: Float? = null, y: Float? = null, scale: Float? = null, rotation: Float? = null, opacity: Float? = null, levelDb: Float? = null)
     fun resetMotion(id: Long)

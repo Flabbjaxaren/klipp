@@ -434,7 +434,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
                     PropSlider(stringResource(R.string.properties_volume), p.levelDb, -40f, 15f, 0f, { "%+.1f dB".format(it).replace('-', '−') }, "volume", anim = anim("level"),
                         onLive = { v -> live { it.copy(levelDb = v) } }, enabled = !curve, onCancel = { state.dropLive(p.id) }) { backend.setLevel(p.id, it, state.onLevelSaving?.invoke(p.id, it - p.levelDb)); done() }
                     if (curve) DisabledReason(stringResource(R.string.simple_reason_volume_curve), "reason:volume")
-                }
+                }.also { p.layout?.let { ChannelLayoutCard(it, backend) } }
                 // (simple mode: clean speech and remove noise as two switches – the same effects in the same rack)
                 1 -> PanelCard(Modifier.padding(top = 10.dp)) { if (simple) SimpleSoundFx(p, backend) else AudioFxSection(state, p, backend) }
                 else -> fade()
@@ -460,6 +460,36 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         }
         Spacer(Modifier.height(24.dp))
         }
+        }
+    }
+}
+
+/**
+ * Where a stream's channels play (more than two, the whole stream on the clip): what the file says, or the order Klipp
+ * assumes when it says nothing – said, never silently – and the orders to choose from (the alpha.15 review's F15).
+ */
+@Composable
+private fun ChannelLayoutCard(l: LayoutChoice, backend: PropsBackend) {
+    val haptics = rememberHaptics()
+    PanelCard(Modifier.padding(top = 10.dp).testTag("channels"), title = stringResource(R.string.properties_channels)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            val why = when (l.current.source) {
+                se.gendut.klipp.engine.ChannelLayout.Source.ASSUMED -> stringResource(R.string.properties_channels_assumed, l.current.count)
+                se.gendut.klipp.engine.ChannelLayout.Source.FILE -> stringResource(R.string.properties_channels_file)
+                se.gendut.klipp.engine.ChannelLayout.Source.USER -> stringResource(R.string.properties_channels_chosen)
+            }
+            Text(why, color = if (l.current.source == se.gendut.klipp.engine.ChannelLayout.Source.ASSUMED) K.Error else K.OnSurfaceVar, fontSize = 12.sp,
+                modifier = Modifier.testTag("channels:why"))
+            androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((k, c) in l.choices.withIndex()) {
+                    val separate = c.speakers.all { it == se.gendut.klipp.engine.Speaker.OTHER }
+                    SpringChip(if (separate) stringResource(R.string.properties_channels_separate) else c.label, l.current.sameOrder(c), {
+                        haptics.confirm(); backend.setChannelLayout(l.item, l.stream, c)
+                    }, Modifier.testTag("channels:$k"))
+                }
+                if (l.current.source == se.gendut.klipp.engine.ChannelLayout.Source.USER)
+                    SpringChip(stringResource(R.string.properties_channels_reset), false, { haptics.tick(); backend.setChannelLayout(l.item, l.stream, null) }, Modifier.testTag("channels:reset"))
+            }
         }
     }
 }

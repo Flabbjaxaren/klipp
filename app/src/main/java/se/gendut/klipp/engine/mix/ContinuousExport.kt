@@ -62,7 +62,7 @@ object ContinuousExport {
                 resolve = { CompositionBuilder.playedPick(it, uriOf, strict = true) },
                 source = { pick, start, speed, frames, fmt ->
                     val guard = DecodeGuard(cancel)
-                    ClipAudioSource(MediaPcmDecoder(context, pick.uri, guard), start, speed, pick.picks, fmt, frames, guard)
+                    ClipAudioSource(MediaPcmDecoder(context, pick.uri, guard), start, speed, pick.picks, fmt, frames, guard, layout = pick.layout)
                 },
                 chain = { effects, fmt -> NativeDsp.of(effects, fmt) },
                 boostDb = boostDb,

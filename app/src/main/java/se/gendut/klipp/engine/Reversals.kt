@@ -443,12 +443,18 @@ object Reversals {
         }
     }
 
+    /** What [decodePcmRange] decoded: its rate, channels and the decoder's channel mask (0 = not said). */
+    internal data class Decoded(val rate: Int, val channels: Int, val mask: Int)
+
     /** [decodePcm] for others (the rendered sound effects): [float32] – 32-bit float samples, nothing clipped (F14). */
-    internal fun decodePcmRange(c: Context, uri: Uri, a: Double, b: Double, raw: File, float32: Boolean = false): Pair<Int, Int> =
-        decodePcm(c, Job(uri, a, b), raw, float32)
+    internal fun decodePcmRange(c: Context, uri: Uri, a: Double, b: Double, raw: File, float32: Boolean = false): Decoded {
+        var mask = 0
+        val (rate, ch) = decodePcm(c, Job(uri, a, b), raw, float32) { mask = it }
+        return Decoded(rate, ch, mask)
+    }
 
     /** Decode [a, b) of the job's audio stream to raw 16-bit (or [float32]) PCM in [raw]; returns (sample rate, channels). */
-    private fun decodePcm(c: Context, j: Job, raw: File, float32: Boolean = false): Pair<Int, Int> {
+    private fun decodePcm(c: Context, j: Job, raw: File, float32: Boolean = false, onMask: (Int) -> Unit = {}): Pair<Int, Int> {
         // (Android's extractor, or the player's for what Android doesn't read – AC-3 in Matroska)
         val ex = AudioExtractor.open(c, j.uri)
         var dec: MediaCodec? = null
@@ -472,6 +478,7 @@ object Reversals {
                     return Triple(f.getInteger(MediaFormat.KEY_SAMPLE_RATE), f.getInteger(MediaFormat.KEY_CHANNEL_COUNT),
                         f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == android.media.AudioFormat.ENCODING_PCM_FLOAT)
                 }
+                override fun outputMask(): Int = codec.outputFormat.let { f -> if (f.containsKey(MediaFormat.KEY_CHANNEL_MASK)) f.getInteger(MediaFormat.KEY_CHANNEL_MASK) else 0 }
                 override fun outputBuffer(index: Int): ByteBuffer = codec.getOutputBuffer(index)!!
                 override fun releaseOutputBuffer(index: Int) = codec.releaseOutputBuffer(index, false)
             }
@@ -481,7 +488,7 @@ object Reversals {
                 override fun advance() { ex.advance() }
             }
             return raw.outputStream().buffered(1 shl 16).use { os ->
-                drainPcm(io, src, a, b, fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE), fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT), os, float32 = float32)
+                drainPcm(io, src, a, b, fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE), fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT), os, float32 = float32, onMask = onMask)
             }
         } finally {
             runCatching { dec?.stop() }; runCatching { dec?.release() }
@@ -497,6 +504,8 @@ object Reversals {
         fun dequeueOutputBuffer(info: MediaCodec.BufferInfo, timeoutUs: Long): Int
         /** (sample rate, channels, float samples) – asked after [MediaCodec.INFO_OUTPUT_FORMAT_CHANGED]. */
         fun outputFormat(): Triple<Int, Int, Boolean>
+        /** The output's channel mask (Android's AudioFormat bits; 0 = not said) – asked with [outputFormat]. */
+        fun outputMask(): Int = 0
         fun outputBuffer(index: Int): ByteBuffer
         fun releaseOutputBuffer(index: Int)
     }
@@ -520,6 +529,8 @@ object Reversals {
          * (the alpha.15 review's F14); else 16 bits (a reversed file: the source's own samples).
          */
         float32: Boolean = false,
+        /** The decoder's channel mask when it says it (the rendered effects fold more than two channels by it – F15). */
+        onMask: (Int) -> Unit = {},
     ): Pair<Int, Int> {
         var rate = rate0
         var channels = channels0
@@ -548,6 +559,7 @@ object Reversals {
             if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 val (r, ch, fl) = codec.outputFormat()
                 rate = r; channels = ch; float = fl
+                onMask(codec.outputMask())
                 continue
             }
             if (o < 0) continue
