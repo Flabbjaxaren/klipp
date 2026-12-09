@@ -74,11 +74,12 @@ source jar, each marked one of three ways:
 - **NO CODE** – bills of materials (version numbers only) and empty jars: nothing of them is in the APK.
 - **CODE IN THE APK** – code that ships in the APK although its publisher puts out no source jar. Its source is in
   `third_party-sources/upstream/`, pinned by SHA-256 in `tools/source-release/upstream-sources.json`.
-- **CODE IN THE APK – SOURCE INCOMPLETE** – code that ships in the APK whose complete source is not available. In
-  this release: MediaPipe Tasks (`tasks-core`, `tasks-vision` 1.2.3). Its native library is Google's build from
-  Google's internal tree; part of that code is in no public source and the revisions of the rest are unknown.
-  `third_party-sources/upstream/mediapipe-1.2.3.tar.gz` (MediaPipe's public tag v1.2.3) is only the nearest public
-  counterpart, not the verified source, and the MediaPipe library cannot be rebuilt from this package.
+- **CODE IN THE APK – SOURCE INCOMPLETE** – code that ships in the APK for which we have not been able to identify
+  and provide sufficiently corresponding source. In this release: MediaPipe Tasks (`tasks-core`, `tasks-vision`
+  1.2.3). Its native library was built by Google with its internal toolchain; for part of its code we found no public
+  source and the revisions of the rest are unknown. `third_party-sources/upstream/mediapipe-1.2.3.tar.gz` (MediaPipe's
+  public tag v1.2.3) is only the nearest public counterpart, not the verified source, and this package gives no way to
+  rebuild that MediaPipe library.
   `SOURCE-GAPS.md` has the details.
 
 Building the APK itself needs none of these sources: Gradle downloads the libraries' published binaries (step 3).

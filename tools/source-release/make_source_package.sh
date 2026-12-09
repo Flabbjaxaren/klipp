@@ -13,7 +13,7 @@
 # Two commits are recorded: SOURCE_COMMIT – <git ref>, the app's source (what the APK was built from) – and
 # PACKAGER_COMMIT – the commit of this script and its lists (upstream-sources.json, BUILDING-FROM-SOURCE.md), which may
 # be newer: a package can be made again for the same release with a corrected packager. The packager must be committed.
-# Known gaps (code in the APK whose complete source isn't available, upstream-sources.json "gap_doc") are written to
+# Known gaps (code in the APK for which sufficiently corresponding source wasn't found, upstream-sources.json "gap_doc") are written to
 # SOURCE-GAPS.md, and the packaging stops on them unless KLIPP_ACCEPT_SOURCE_GAPS=1 says they are known and accepted.
 set -euo pipefail
 REF=${1:?git ref}
@@ -167,7 +167,7 @@ def why(coord):
     if u.get("gap_doc"):
         gaps.append((coord, u))
         return (f"CODE IN THE APK – SOURCE INCOMPLETE ({classes} classes, {natives} native libraries; no source jar, and the complete "
-                f"source of this binary is not available – see SOURCE-GAPS.md). Nearest public counterpart, NOT the verified source: "
+                f"corresponding source of this binary has not been identified – see SOURCE-GAPS.md). Nearest public counterpart, NOT the verified source: "
                 f"third_party-sources/upstream/{u['file']} (SHA-256 {u['sha256']}) = {u['source']}. {u['note']}")
     return (f"CODE IN THE APK ({classes} classes, {natives} native libraries; the publisher puts out no source jar) – its source: "
             f"third_party-sources/upstream/{u['file']} (SHA-256 {u['sha256']}) = {u['source']}. {u['note']}")
@@ -176,7 +176,7 @@ with open(os.path.join(out, "MISSING.txt"), "w") as f:
     f.write("Maven artifacts on the release runtime classpath without a published source jar, told apart:\n"
             "  NO CODE – nothing of the artifact is in the APK, so there is no source to give;\n"
             "  CODE IN THE APK – the artifact's code ships in the APK; its source is included from upstream (third_party-sources/upstream/);\n"
-            "  CODE IN THE APK – SOURCE INCOMPLETE – its code ships in the APK but its complete source is not available (SOURCE-GAPS.md).\n"
+            "  CODE IN THE APK – SOURCE INCOMPLETE – its code ships in the APK but sufficiently corresponding source has not been identified (SOURCE-GAPS.md).\n"
             "Every line must say one of the three (the packaging stops otherwise).\n\n")
     f.write("".join(f"{m}: {why(m)}\n" for m in missing))
 if unexplained:
@@ -184,7 +184,7 @@ if unexplained:
 if gaps:
     with open(os.path.join(pkg, "SOURCE-GAPS.md"), "w") as f:
         f.write("# Known gaps in this Corresponding Source\n\nThis package is NOT complete. The parts below ship in the APK, but "
-                "their complete source is not available to Klipp; what is known about them, and the nearest public source "
+                "we have not been able to identify and provide sufficiently corresponding source for them; what is known, and the nearest public source "
                 "included, follows.\n\n")
         f.write("".join(f"- `{c}`: {u['gap']}\n" for c, u in gaps) + "\n")
         for doc in sorted({u["gap_doc"] for _, u in gaps}):

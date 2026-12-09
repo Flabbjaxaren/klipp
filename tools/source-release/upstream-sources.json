@@ -6,7 +6,7 @@
   "sha256": "f61f5e5f1cd291489d20410e83f635e02066e2adf7e2a68e062d0e3c2d5316b5",
   "source": "github.com/google-ai-edge/mediapipe, tag v1.2.3 (commit 1b9800ed7baddd397b888eaaaf0c841fe0358241), Apache-2.0",
   "note": "The public tag holds the Java classes' source (824 of the AAR's 884 classes) and the public part of the native library's MediaPipe code; its WORKSPACE/MODULE.bazel describe the public build, not Google's.",
-  "gap": "libmediapipe_tasks_jni.so is Google's build from its internal tree (google3 compiler and linker); 86 of its logged source files and 60 of tasks-core's Java classes (usage logging) are in no public source, the revisions of its public parts (Abseil head, OpenCV 5.x, ML Drift, …) are unknown, and it cannot be rebuilt from public material.",
+  "gap": "libmediapipe_tasks_jni.so was built by Google with its internal toolchain (google3 compiler and linker). We have not been able to identify and provide sufficiently corresponding source material: for 86 of its logged source files and 60 of tasks-core's Java classes (usage logging) we found no public source, the revisions of the parts we found (Abseil head, OpenCV 5.x, ML Drift, …) are unknown, and we have no way to rebuild it from the public material.",
   "gap_doc": "docs/mediapipe-provenance.md"
  },
  "com.google.mediapipe:tasks-vision:1.2.3": {

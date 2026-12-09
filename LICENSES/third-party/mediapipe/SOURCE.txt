@@ -7,11 +7,12 @@ MediaPipe in Klipp (face following: windows, masks and titles that follow a face
    strip step rewrites only its section-name table). NOTICE in this folder is the META-INF/NOTICE of both AARs
    (byte-identical), unchanged.
 
-   Source: Google builds these libraries from its internal source tree. The Java classes' source is public in
-   MediaPipe's repository (github.com/google-ai-edge/mediapipe, tag v1.2.3), apart from the usage-logging classes;
-   the native library's complete source is not public – part of its code is in no public source and the revisions of
-   the rest are unknown. Klipp's source package carries the public tag as the nearest counterpart and says so
-   (SOURCE-GAPS.md; docs/mediapipe-provenance.md in Klipp's repository).
+   Source: Google built these libraries with its internal toolchain. The Java classes' source is public in
+   MediaPipe's repository (github.com/google-ai-edge/mediapipe, tag v1.2.3), except the usage-logging classes, for
+   which we found none. For the native library we have not been able to identify and provide sufficiently
+   corresponding source: for part of its code we found no public source, and the revisions of the rest are unknown.
+   Klipp's source package carries the public tag as the nearest counterpart and says so (SOURCE-GAPS.md;
+   docs/mediapipe-provenance.md in Klipp's repository).
 
    Changed by Klipp, in the build (app/build.gradle.kts, NoTaskStats): MediaPipe Tasks sends usage statistics to
    Google (the privacy notice at the top of NOTICE). Klipp sends none: the one call that creates the statistics logger
