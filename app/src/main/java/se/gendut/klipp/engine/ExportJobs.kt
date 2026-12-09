@@ -41,6 +41,11 @@ object ExportJobs {
         val reason: Reason? = null,
         /** SAVED: the file made (for sharing it), when known. */
         val uri: Uri? = null,
+        /**
+         * SAVED: where the file went, as the folder is named – decided when the job ends, from the file's own address
+         * (also for a cancel after publishing, which gives no [uri]); the place chosen may change after (A15-F38).
+         */
+        val place: String? = null,
         /** RUNNING: the sound being mixed first (F68's continuous mix), its percent; null otherwise. */
         val mixing: Int? = null,
     ) {
@@ -182,7 +187,8 @@ object ExportJobs {
         val published = ExportGuard.isPublished(c)
         val error = result?.exceptionOrNull()
         val end = when {
-            result?.isSuccess == true || published -> Status(p.id, p.name, Phase.SAVED, 100, message = Exporter.lastResult, uri = result?.getOrNull())
+            result?.isSuccess == true || published -> Status(p.id, p.name, Phase.SAVED, 100, message = Exporter.lastResult, uri = result?.getOrNull(),
+                place = ExportPlace.labelOf(c, result?.getOrNull() ?: ExportGuard.file(c)))
             result != null && error !is CancellationException -> Status(p.id, p.name, Phase.FAILED, message = error?.message ?: "")
             else -> Status(p.id, p.name, Phase.CANCELLED, reason = reason ?: Reason.SERVICE_STOPPED)
         }
@@ -204,7 +210,7 @@ object ExportJobs {
             status = end
         } else {
             status = null
-            ExportGuard.keep(c, ExportGuard.Notice(p.name, saved = end.phase == Phase.SAVED, failure = if (end.phase == Phase.FAILED) end.message ?: "" else null))
+            ExportGuard.keep(c, ExportGuard.Notice(p.name, saved = end.phase == Phase.SAVED, failure = if (end.phase == Phase.FAILED) end.message ?: "" else null, place = end.place))
         }
         onEnd()
     }

@@ -66,7 +66,20 @@ object ExportPlace {
         }.getOrNull() ?: id ?: uri.toString()
     }
 
-    /** Where a saved export's file is (its uri), for "Saved to …". */
-    fun labelOf(c: Context, file: Uri?): String =
-        if (file == null || file.authority == android.provider.MediaStore.AUTHORITY) Str.t(R.string.exportui_place_default) else label(c)
+    /**
+     * Where a saved export's file is (its uri), for "Saved to …": the folder it lies in, from its own address – it was
+     * named by the place chosen now, which may have changed since the file was made (A15-F38).
+     */
+    fun labelOf(c: Context, file: Uri?): String {
+        if (file == null || file.authority == android.provider.MediaStore.AUTHORITY) return Str.t(R.string.exportui_place_default)
+        val doc = runCatching { DocumentsContract.getDocumentId(file) }.getOrNull()
+        // the phone's storage and SD cards: the document's own path, less its name
+        if (file.authority == "com.android.externalstorage.documents" && doc != null && ':' in doc) {
+            val folder = doc.substringBefore(':') + ":" + doc.substringAfter(':').substringBeforeLast('/', "")
+            return label(c, DocumentsContract.buildTreeDocumentUri(file.authority, folder))
+        }
+        // another provider: the folder chosen when it was made (the document was made in the tree's own folder)
+        val tree = runCatching { DocumentsContract.getTreeDocumentId(file) }.getOrNull() ?: return label(c)
+        return label(c, DocumentsContract.buildTreeDocumentUri(file.authority, tree))
+    }
 }

@@ -137,9 +137,10 @@ class ExportService : Service() {
 object ExportGuard {
     /**
      * What the editor says about an export that ended while no screen watched: its name, and whether its file was saved
-     * ([failure]: it failed, with this error, rather than being stopped).
+     * ([failure]: it failed, with this error, rather than being stopped); [place]: where a saved file went, as the
+     * folder is named (ExportPlace.labelOf) – null: not known.
      */
-    data class Notice(val name: String, val saved: Boolean, val failure: String? = null)
+    data class Notice(val name: String, val saved: Boolean, val failure: String? = null, val place: String? = null)
 
     /** Set when the last export ended unseen (cut off with the process, ended with no screen); shown once by the editor. */
     var notice by androidx.compose.runtime.mutableStateOf<Notice?>(null)
@@ -152,13 +153,14 @@ object ExportGuard {
     fun keep(c: Context, n: Notice) {
         notice = n
         prefs(c).edit().putString("notice", n.name).putBoolean("noticeSaved", n.saved)
-            .apply { if (n.failure != null) putString("noticeFailure", n.failure) else remove("noticeFailure") }.commit()
+            .apply { if (n.failure != null) putString("noticeFailure", n.failure) else remove("noticeFailure") }
+            .apply { if (n.place != null) putString("noticePlace", n.place) else remove("noticePlace") }.commit()
     }
 
     /** The notice has been read: gone, from the preferences too. */
     fun dismiss(c: Context) {
         notice = null
-        prefs(c).edit().remove("notice").remove("noticeSaved").remove("noticeFailure").commit()
+        prefs(c).edit().remove("notice").remove("noticeSaved").remove("noticeFailure").remove("noticePlace").commit()
     }
 
     /** The export's entries in Movies (MediaStore; tests put in their own). */
@@ -214,6 +216,9 @@ object ExportGuard {
     /** Whether this export's file has been published (whole, in Movies). */
     fun isPublished(c: Context) = prefs(c).getBoolean("published", false)
 
+    /** The export's file (its entry in Movies or its document in the chosen folder), once it is being written. */
+    fun file(c: Context): Uri? = prefs(c).getString("file", null)?.let(Uri::parse)
+
     /** The job has ended (its end decided): the marks go. */
     fun end(c: Context) {
         marked = null
@@ -228,8 +233,8 @@ object ExportGuard {
      */
     fun interrupted(c: Context): Notice? {
         val p = prefs(c)
-        val kept = p.getString("notice", null)?.let { Notice(it, p.getBoolean("noticeSaved", false), p.getString("noticeFailure", null)) }
-        p.edit().remove("notice").remove("noticeSaved").remove("noticeFailure").apply()
+        val kept = p.getString("notice", null)?.let { Notice(it, p.getBoolean("noticeSaved", false), p.getString("noticeFailure", null), p.getString("noticePlace", null)) }
+        p.edit().remove("notice").remove("noticeSaved").remove("noticeFailure").remove("noticePlace").apply()
         val name = p.getString("running", null)
         val file = p.getString("file", null)?.let { Uri.parse(it) }
         var saved = p.getBoolean("published", false)
@@ -243,7 +248,8 @@ object ExportGuard {
         p.edit().remove("running").remove("since").remove("file").remove("published").apply()
         c.cacheDir.listFiles { f -> (f.name.startsWith("export_") && f.name.endsWith(".mp4")) || (f.name.startsWith("package_") && f.name.endsWith(".klipp")) }
             ?.forEach { runCatching { it.delete() } }
-        return name?.let { Notice(it, saved) } ?: kept
+        // (where a saved file went, from its own address: the place chosen may have changed since)
+        return name?.let { Notice(it, saved, place = if (saved) ExportPlace.labelOf(c, file) else null) } ?: kept
     }
 
     /**

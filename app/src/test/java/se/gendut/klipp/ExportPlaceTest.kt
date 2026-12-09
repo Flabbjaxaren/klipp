@@ -33,6 +33,18 @@ class ExportPlaceTest {
         assertEquals("Filmer/Klipp", ExportPlace.labelOf(c, Uri.parse("content://media/external/video/media/12")))
     }
 
+    /** A15-F38: "Saved to …" names the folder the file went to, not the one chosen since. */
+    @Test fun aFileIsSaidToBeInItsOwnFolder() {
+        Str.init(c)
+        val a = "primary:Film/A"
+        val doc = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree(a), "$a/Klipp.mp4")
+        ExportPlace.choose(c, tree("primary:Film/B"))
+        assertEquals("Film/A", ExportPlace.labelOf(c, doc))
+        // a document of no tree, in a folder on an SD card
+        assertEquals("1A2B-3C4D/Film", ExportPlace.labelOf(c, Uri.parse("content://com.android.externalstorage.documents/document/" + Uri.encode("1A2B-3C4D:Film/Klipp.mp4"))))
+        ExportPlace.choose(c, null)
+    }
+
     @Test fun aFolderWithoutItsGrantIsNotUsed() {
         Str.init(c)
         // chosen once, the grant since taken back (or never held): the export goes to Movies/Klipp

@@ -82,7 +82,7 @@ class ExportGuardTest {
         withEntries(f) {
             ExportGuard.begin(c, "Sparad")
             ExportGuard.writing(c, whole)
-            assertEquals(ExportGuard.Notice("Sparad", saved = true), ExportGuard.interrupted(c))
+            assertEquals(ExportGuard.Notice("Sparad", saved = true, place = Str.t(R.string.exportui_place_default)), ExportGuard.interrupted(c))
             assertTrue("a published file is never removed", f.deleted.isEmpty())
         }
     }
@@ -94,7 +94,7 @@ class ExportGuardTest {
             ExportGuard.begin(c, "Klar men avbruten")
             ExportGuard.writing(c, Uri.parse("content://media/external/video/media/13"))
             ExportGuard.published(c)
-            assertEquals(ExportGuard.Notice("Klar men avbruten", saved = true), ExportGuard.interrupted(c))
+            assertEquals(ExportGuard.Notice("Klar men avbruten", saved = true, place = Str.t(R.string.exportui_place_default)), ExportGuard.interrupted(c))
         }
     }
 
