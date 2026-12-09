@@ -281,6 +281,8 @@ object AudioRenders {
                 val (rate, all) = Reversals.decodePcmRange(c, j.uri, j.a, j.b, raw)
                 // just the clip's channels (the renderer takes mono or stereo; a whole stream of more channels folded down)
                 val channels = when {
+                    // (more than two picked: that stream of several, folded down – F04)
+                    j.picks.size > 2 -> { pickChannels(raw, all, j.picks); Downmix.rawToStereo(raw, j.picks.size); 2 }
                     j.picks.isNotEmpty() -> { pickChannels(raw, all, j.picks); j.picks.size }
                     all > 2 -> { Downmix.rawToStereo(raw, all); 2 }
                     else -> all

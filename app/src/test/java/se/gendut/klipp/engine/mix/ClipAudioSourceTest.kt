@@ -86,6 +86,18 @@ class ClipAudioSourceTest {
         assertEquals(listOf(400), peaks(past, 2, 0))
     }
 
+    /** F04: more than two picks – a stream of several channels inside a wider track – are that stream folded to stereo. */
+    @Test fun morePicksThanTwoAreFoldedDown() {
+        // eight channels: a 5.1 stream (0–5) and a stereo one (6–7); channel c clicks at 100·(c+1)
+        val dec = Fake(48000, 8, 2000) { i, c -> if (i == 100 * (c + 1)) 1f else 0f }
+        val out = readAll(ClipAudioSource(dec, 0, 1.0, (0..5).toList(), TrackFormat(48000, 2), 1000), 1000, 2)
+        // left: FL (100), FC (300) and BL (500) at −3 dB; right: FR (200), FC, BR (600); the LFE (400) and the other stream out
+        assertEquals(listOf(100), peaks(out, 2, 0, over = 0.9f)); assertEquals(listOf(200), peaks(out, 2, 1, over = 0.9f))
+        assertEquals(0.70710677f, out[300 * 2], 1e-6f); assertEquals(0.70710677f, out[300 * 2 + 1], 1e-6f)
+        assertEquals(0.70710677f, out[500 * 2], 1e-6f); assertEquals(0f, out[500 * 2 + 1], 0f)
+        assertEquals(0f, out[400 * 2], 0f); assertEquals(0f, out[700 * 2], 0f)
+    }
+
     @Test fun exactlyTheVoicesFramesSilenceAfterTheMaterial() {
         val dec = Fake(48000, 2, 300) { _, _ -> 0.25f }
         val s = ClipAudioSource(dec, 0, 1.0, emptyList(), TrackFormat(48000, 2), 1000)

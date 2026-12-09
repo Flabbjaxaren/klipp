@@ -20,7 +20,11 @@ import androidx.media3.common.util.UnstableApi
  */
 @OptIn(UnstableApi::class)
 object AudioChannels {
-    /** What a piece plays: [uri], and of its audio track the channels [picks] (empty = all of it, as it is). */
+    /**
+     * What a piece plays: [uri], and of its audio track the channels [picks] (empty = all of it, as it is; one or two:
+     * those channels; more than two: those channels as one stream of that many, folded down to stereo as [Downmix] does –
+     * a ProRes intermediate's 5.1 stream beside others in its one track).
+     */
     data class Pick(val uri: Uri, val picks: List<Int>)
 
     /** The largest input channel count a picker is prepared for (the intermediate keeps at most 64). */
@@ -28,12 +32,13 @@ object AudioChannels {
 
     /**
      * The channels of a track to take for a stream that starts at channel [first] with [count] channels: the clip's
-     * [sourceChannels] (within the stream; at most two – left and right), or empty = the stream's first two (one if
-     * mono). Channels beyond the stream are read as its last.
+     * [sourceChannels] (within the stream; at most two – left and right), or empty = the whole stream (more than two
+     * channels: all of them, folded down to stereo – the alpha.15 review's F04: a ProRes intermediate's 5.1 stream played
+     * its first two, and the centre's dialogue was gone). Channels beyond the stream are read as its last.
      */
     fun picks(first: Int, count: Int, sourceChannels: List<Int>): List<Int> {
         val n = count.coerceAtLeast(1)
-        val own = if (sourceChannels.isEmpty()) (0 until minOf(2, n)).toList() else sourceChannels.take(2).map { it.coerceIn(0, n - 1) }
+        val own = if (sourceChannels.isEmpty()) (0 until n).toList() else sourceChannels.take(2).map { it.coerceIn(0, n - 1) }
         return own.map { first + it }
     }
 
@@ -49,6 +54,15 @@ object AudioChannels {
     fun matrix(inputs: Int, picks: List<Int>): ChannelMixingMatrix {
         val out = picks.size.coerceIn(1, 2)
         val m = FloatArray(inputs * out)
+        // more than two: those channels folded down to stereo
+        if (picks.size > 2) {
+            for ((k, ch) in picks.withIndex()) {
+                val (l, r) = Downmix.gains(picks.size, k)
+                val inCh = ch.coerceIn(0, inputs - 1)
+                m[inCh * 2] += l; m[inCh * 2 + 1] += r
+            }
+            return ChannelMixingMatrix(inputs, 2, m)
+        }
         for (o in 0 until out) {
             val inCh = (picks.getOrNull(o) ?: picks.first()).coerceIn(0, inputs - 1)
             m[inCh * out + o] = 1f

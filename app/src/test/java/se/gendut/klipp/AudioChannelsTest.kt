@@ -80,10 +80,11 @@ class AudioChannelsTest {
         // one side of a stereo stream: not today's path
         assertFalse(AudioChannels.isDefault(0, listOf(1), 2))
         assertEquals(listOf(1), AudioChannels.picks(0, 2, listOf(1)))
-        // a four-channel stream split into four clips: each its own channel; the whole of it its first two
+        // a four-channel stream split into four clips: each its own channel; the whole of it all four (folded down – F04;
+        // it was its first two)
         for (k in 0..3) assertEquals(listOf(k), AudioChannels.picks(0, 4, listOf(k)))
         assertFalse(AudioChannels.isDefault(0, emptyList(), 4))
-        assertEquals(listOf(0, 1), AudioChannels.picks(0, 4, emptyList()))
+        assertEquals(listOf(0, 1, 2, 3), AudioChannels.picks(0, 4, emptyList()))
         // stream k of four mono streams side by side (a ProRes intermediate): channel k
         for (k in 0..3) assertEquals(listOf(k), AudioChannels.picks(k, 1, emptyList()))
         // a stereo stream after two mono ones; a channel past the stream's end reads its last
@@ -134,6 +135,27 @@ class AudioChannelsTest {
         // a reversed or rendered file made from the intermediate keeps its channels: picked the same way
         val rendered = Uri.fromFile(File("/data/files/afx/x.wav"))
         assertEquals(Pick(rendered, listOf(1)), AudioChannels.resolve(rendered, inter, 1, emptyList()))
+    }
+
+    /**
+     * The alpha.15 review's F04: a ProRes intermediate's stream of more than two channels (a film's 5.1 PCM) played its
+     * first two only – the centre's dialogue was gone. It is folded down to stereo, also when it is one of several streams.
+     */
+    @Test fun aProResIntermediatesMultichannelStreamIsFoldedDown() {
+        ProRes.putForTest(orig, File(inter.path!!), audio = listOf(ProResPlan.Slot(0, 6), ProResPlan.Slot(6, 2)))
+        val five = AudioChannels.resolve(inter, inter, 0, emptyList())!!
+        assertEquals("the whole 5.1 stream", (0..5).toList(), five.picks)
+        assertEquals(Pick(inter, listOf(6, 7)), AudioChannels.resolve(inter, inter, 1, emptyList()))
+        // the 8-channel track's matrix: the 5.1 folded as Downmix does (centre on both sides, LFE out), the stereo stream out
+        val m = AudioChannels.matrix(8, five.picks)
+        val h = 0.70710677f
+        fun row(c: Int) = m.getMixingCoefficient(c, 0) to m.getMixingCoefficient(c, 1)
+        assertEquals(1f to 0f, row(0)); assertEquals(0f to 1f, row(1))
+        assertEquals(h to h, row(2)); assertEquals(0f to 0f, row(3))
+        assertEquals(h to 0f, row(4)); assertEquals(0f to h, row(5))
+        assertEquals(0f to 0f, row(6)); assertEquals(0f to 0f, row(7))
+        // a chosen channel of it is still just that channel
+        assertEquals(Pick(inter, listOf(2)), AudioChannels.resolve(inter, inter, 0, listOf(2)))
     }
 
     @Test fun aReversedFileOfAnOrdinaryFilesStreamIsPickedWithinThatStream() {

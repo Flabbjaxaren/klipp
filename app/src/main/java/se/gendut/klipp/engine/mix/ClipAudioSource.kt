@@ -112,7 +112,6 @@ internal class ClipAudioSource(
             require(speed > 0) { "speed" }
             require(srcStartUs >= 0) { "source start" }
             require(frames > 0) { "length" }
-            require(picks.size <= 2) { "at most two channels are picked" }
             decoder.seek(srcStartUs)
         } catch (e: Throwable) {
             runCatching { decoder.close() }.onFailure { e.addSuppressed(it) }
@@ -196,7 +195,7 @@ internal class ClipAudioSource(
     private fun setUp(rate: Int, channels: Int) {
         inRate = rate
         inChannels = channels
-        outChannels = if (picks.isEmpty()) minOf(channels, 2) else picks.size
+        outChannels = if (picks.isEmpty()) minOf(channels, 2) else minOf(picks.size, 2)
         if (speed == 1.0 && rate == format.sampleRate) return
         val s = resampler(speed.toFloat(), format.sampleRate)
         try {
@@ -214,6 +213,13 @@ internal class ClipAudioSource(
         val n = until - from
         // the whole stream of more than two channels: folded down to stereo (a film's 5.1 – its dialogue is in the centre)
         if (picks.isEmpty() && inChannels > 2) return se.gendut.klipp.engine.Downmix.toStereo(s, inChannels, from, n)
+        // more than two picks: those channels – a stream of several inside a wider track – folded down the same way (F04)
+        if (picks.size > 2) {
+            val k = picks.size
+            val sub = FloatArray(n * k)
+            for (f in 0 until n) for (j in 0 until k) sub[f * k + j] = s[(from + f) * inChannels + picks[j].coerceIn(0, inChannels - 1)]
+            return se.gendut.klipp.engine.Downmix.toStereo(sub, k, 0, n)
+        }
         val out = FloatArray(n * outChannels)
         for (f in 0 until n) {
             val base = (from + f) * inChannels
