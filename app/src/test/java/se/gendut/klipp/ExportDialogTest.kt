@@ -89,7 +89,7 @@ class ExportDialogTest {
             KlippTheme { ExportDialog(saved, "film", 1920, 1080, 30.0, 10.0, hdrPossible = false, hdrBlocked = null, anyTenBit = false,
                 caps = Phone(mapOf(MimeTypes.VIDEO_H264 to 2160, MimeTypes.VIDEO_H265 to 2160)), hlgReady = false, onDismiss = {}) { _, _ -> } }
         }
-        rule.onNodeWithTag("expTab:2").performClick()
+        rule.onNodeWithTag("expTab:2").performScrollTo().performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("exp:sdr").assertIsSelected()
         rule.onNodeWithTag(other).assertIsNotSelected()
@@ -127,7 +127,7 @@ class ExportDialogTest {
             }
         }
         rule.waitForIdle()
-        rule.onNodeWithTag("expTab:3").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("expTab:3").performScrollTo().performClick(); rule.waitForIdle()
         rule.onNodeWithTag("exp:mono").performScrollTo().assertIsSelected()
         rule.onNodeWithTag("exp:stereo").assertIsNotSelected().assertIsNotEnabled()
         rule.onNodeWithTag("exp:projectMono").assertTextContains(Str.t(R.string.exportui_project_mono))
