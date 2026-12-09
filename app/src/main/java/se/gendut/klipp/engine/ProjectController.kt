@@ -4594,35 +4594,11 @@ class ProjectController(
     private val pendingSrt get() = File(context.filesDir, "pending_srt.json")
 
     /**
-     * The place picked for the waiting SRT ([uri], null: none): written there whole – read back for its length – or the
-     * document just made for it removed, and said (R08: a write that failed left an empty or half file).
+     * The place picked for the waiting SRT ([uri], null: none): written there whole or the document just made for it
+     * removed, and said – see [SrtSave.picked] (a cancel in the write keeps the SRT waiting).
      */
     fun srtPicked(uri: Uri?) = scope.launch {
-        val f = pendingSrt
-        if (!f.exists()) return@launch
-        try {
-            if (uri == null) return@launch
-            val o = runCatching { JSONObject(f.readText()) }.getOrNull() ?: return@launch
-            val bytes = o.optString("text").toByteArray(Charsets.UTF_8)
-            val n = o.optInt("n")
-            try {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) }
-                    val len = runCatching { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: -1L
-                    // (a provider that can't tell the length (-1) is taken at its word)
-                    check(len < 0 || len == bytes.size.toLong()) { "the file is $len bytes, not ${bytes.size}" }
-                }
-                onMessage(Str.p(R.plurals.projectcontroller_captions_srt_saved, n, n))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // (the document is the one the picker just made for this file: nothing else is in it)
-                runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
-                onMessage(Str.t(R.string.projectcontroller_captions_srt_failed, e.message.orEmpty()))
-            }
-        } finally {
-            f.delete()
-        }
+        SrtSave.picked(pendingSrt, uri, SrtSave.Resolver(context))?.let { onMessage(it) }
     }
 
     /** Reads SRT/VTT: copied to the app's cache (the engine reads the file by path). */
