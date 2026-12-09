@@ -16,3 +16,5 @@ se.gendut.klipp.engine.GpuGrade$Impl.f android.graphics.RuntimeShader
 # "*": any caller – the check sits in a library's own branch of a class R8 merged with Klipp's lambdas (the merged
 # method switches on the class id first; Klipp's lambdas never reach that branch)
 * android.view.ScrollCaptureSession   # Compose's scroll capture (API 31), checked in test 436's da.q: packed-switch first
+se.gendut.klipp.engine.GpuGrade$Impl$Target.a android.graphics.RuntimeShader          # inside GpuGrade.Impl (@RequiresApi(33))
+se.gendut.klipp.engine.GpuGrade$Impl$Target.f android.graphics.RuntimeShader

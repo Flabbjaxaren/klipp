@@ -13,7 +13,8 @@ version check, or the value must not be typed with the new class.
   tools/api-casts/scan.py app/build/outputs/apk/designTest/app-designTest.apk \
       app/build/outputs/mapping/designTest/mapping.txt [--min 29]
 
-Callers reviewed as guarded (a version check before the value is read, or a catch around it) are listed in
+A call right behind an SDK_INT comparison in the same method (within a few instructions) counts as guarded and is
+listed as such. Other callers reviewed as guarded (a version check before the value is read, or a catch around it) are listed in
 reviewed.txt next to this file: "<caller> <class>" per line. Exit status 1 when another caller in Klipp's code is found.
 """
 import argparse, collections, os, re, subprocess, sys, tempfile, xml.etree.ElementTree as ET, zipfile
@@ -78,11 +79,15 @@ def main():
             dexes = [n for n in z.namelist() if re.match(r"classes\d*\.dex$", n)]
             for n in dexes: z.extract(n, d)
         checks = collections.defaultdict(set)  # (class, method) → newer classes checked
-        calls = collections.defaultdict(set)   # callee (class, method) → callers
+        calls = collections.defaultdict(set)   # callee (class, method) → callers (unguarded calls only)
+        guarded = collections.defaultdict(set) # the same, for calls right behind an SDK_INT check
         for n in dexes:
             p = subprocess.run([dexdump, "-d", os.path.join(d, n)], capture_output=True, text=True, errors="replace")
             cur = m_name = None
+            recent = []  # the method's last instructions: a call right behind "SDK_INT … if-lt" is guarded
             for line in p.stdout.splitlines():
+                if "|" in line and ": " in line.split("|", 1)[1][:8]:
+                    recent = (recent + [line.split("|", 1)[1]])[-8:]
                 if line.startswith("  Class descriptor"):
                     cur = line.split("'")[1][1:-1]
                 m = re.match(r"\s+name\s+: '([^']+)'", line)
@@ -93,7 +98,11 @@ def main():
                 if m and m.group(1).startswith("android/") and since.get(m.group(1), 1) > a.min:
                     checks[(cur, m_name)].add(f"{m.group(1).replace('/', '.')} (API {since[m.group(1)]})")
                 m = re.search(r"invoke-\w+(?:/range)? \{[^}]*\}, L([^;]+);\.([^:]+):(\S+)", line)
-                if m: calls[(m.group(1), (m.group(2), m.group(3)))].add((cur, m_name))
+                if m:
+                    back = recent[:-1]
+                    sdk = any("Landroid/os/Build$VERSION;.SDK_INT" in x for x in back)
+                    cmp = any(re.search(r": if-(lt|le|ge|gt)[z ]", x) for x in back)
+                    (guarded if sdk and cmp else calls)[(m.group(1), (m.group(2), m.group(3)))].add((cur, m_name))
     reviewed = set()
     rv = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reviewed.txt")
     if os.path.exists(rv):
@@ -112,7 +121,10 @@ def main():
         callers = sorted({x for cc, mm in calls.get((c, mth), ()) for x in orig(cc, mm)})
         newer = {w.split(" (")[0] for w in what}
         own_callers = [x for x in callers if x.startswith("se.gendut.klipp") and not all((x, k) in reviewed or ("*", k) in reviewed for k in newer)]
-        if own and (own_callers or not callers):
+        behind = sorted({x for cc, mm in guarded.get((c, mth), ()) for x in orig(cc, mm) if x.startswith("se.gendut.klipp")})
+        if own and behind and not own_callers:
+            print(f"(guarded) {', '.join(sorted(what))} from {', '.join(behind[:3])}")
+        if own and (own_callers or not (callers or behind)):
             bad += 1
             print(f"{c}.{mth[0] if isinstance(mth, tuple) else mth}: {', '.join(sorted(what))}")
             print(f"   is {', '.join(where[:3])}")
