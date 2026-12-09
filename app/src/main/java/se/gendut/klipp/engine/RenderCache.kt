@@ -143,23 +143,30 @@ object RenderCache {
 
     private fun fileOf(hash: String): File? = dir?.let { File(it, "$hash.mp4") }
 
-    private fun exists(hash: String) = fileOf(hash)?.let { it.exists() && it.length() > 0 && whole(hash, it) } == true
+    /** Whether the file for [hash] is there and whole ([whole]); [lenUs] = the stretch it holds (null: not known). */
+    private fun exists(hash: String, lenUs: Long?) = fileOf(hash)?.let { it.exists() && it.length() > 0 && whole(hash, it, lenUs) } == true
+
+    /** A chunk's length, µs (the stretch its file holds). */
+    private fun lenOf(c: Chunk) = Math.round((c.b - c.a) * 1e6)
+
+    /** A run's joined file's length, µs. */
+    private fun lenOf(run: List<Chunk>) = Math.round((run.last().b - run.first().a) * 1e6)
 
     /** Files read once and found whole (by name: a chunk's or join's key never changes its content). */
     private val wholeFiles = ConcurrentHashMap<String, Boolean>()
 
     /**
-     * Whether [f] holds every frame: a file with a hole is thrown away (and rendered again) – a 5.32 s chunk with its
-     * first frame and then nothing until 4.0 s froze playback at every play through it (vivo: the picture stood on the
-     * frame, the player waited 4 s for the next and the stall watch nudged it a frame at a time). Read once per file.
+     * Whether [f] holds every frame ([wholeVerdict]; [lenUs] the stretch it holds, null when not known): a file that is
+     * not is thrown away (and rendered again) – a 5.32 s chunk with its first frame and then nothing until 4.0 s froze
+     * playback at every play through it (vivo: the picture stood on the frame, the player waited 4 s for the next and
+     * the stall watch nudged it a frame at a time). Read once per file.
      */
-    private fun whole(hash: String, f: File): Boolean {
+    private fun whole(hash: String, f: File, lenUs: Long?): Boolean {
         if (wholeFiles[hash] == true) return true
         val times = runCatching { frameTimes(f) }.getOrNull()
-        val hole = times?.let { holeIn(it) }
-        if (hole != null) {
+        if (!wholeVerdict(times, lenUs, 0)) {
             // (only "whole" is remembered: the file is gone, and the next one under this key is read again)
-            se.gendut.klipp.CrashReport.note("pre-render: ${f.name} has no frames for ${hole / 1000} ms (${times.size} frames) – thrown away")
+            se.gendut.klipp.CrashReport.note("pre-render: ${f.name} not whole (${notWhole(times, lenUs)}) – thrown away")
             files.entries.removeIf { it.value == f }
             f.delete()
             return false
@@ -168,8 +175,12 @@ object RenderCache {
         return true
     }
 
+    /** Tests: the frame times of a file put there as a rendered one (it holds no video to read). */
+    @Volatile internal var frameTimesForTest: ((File) -> List<Long>)? = null
+
     /** The video frames' times in [f] (µs, in time order) from its sample table – nothing is decoded. */
     private fun frameTimes(f: File): List<Long> {
+        frameTimesForTest?.let { return it(f) }
         val ex = android.media.MediaExtractor()
         try {
             ex.setDataSource(f.path)
@@ -197,10 +208,34 @@ object RenderCache {
 
     private const val HOLE_US = 500_000L
 
-    fun isReady(c: Chunk): Boolean = exists(c.hash) || c.longer.any { exists(it.first) }
+    /**
+     * Whether a pre-rendered file with its frames at [times] (µs, sorted; null: its sample table couldn't be read) is
+     * whole: two frames or more, no hole ([holeIn]), and – when the stretch it holds is known ([lenUs]) – a last frame
+     * at most two frame steps before its end: [stepUs], or the file's own usual step when that is longer (a slow
+     * stretch; 0: the file's own). A table that couldn't be read, a file of one frame (no step to judge a hole by) and
+     * one that ended early were all kept as whole (A15-F24).
+     */
+    internal fun wholeVerdict(times: List<Long>?, lenUs: Long?, stepUs: Long): Boolean {
+        if (times == null || times.size < 2 || holeIn(times) != null) return false
+        if (lenUs == null) return true
+        val usual = times.zipWithNext { a, b -> b - a }.sorted().let { it[it.size / 2] }
+        val step = maxOf(stepUs, usual, 1L)
+        // (a millisecond for the times' rounding to whole µs: a 30 fps file whose last frame was lost is still whole)
+        return times.last() + 2 * step >= lenUs - 1_000
+    }
+
+    /** What a file that is not whole lacks, for the log. */
+    private fun notWhole(times: List<Long>?, lenUs: Long?): String = when {
+        times == null -> "its frames couldn't be read"
+        times.size < 2 -> "${times.size} frame(s)"
+        else -> holeIn(times)?.let { "no frames for ${it / 1000} ms, ${times.size} frames" }
+            ?: "its last frame at ${times.last() / 1000} ms of ${lenUs?.div(1000)} ms"
+    }
+
+    fun isReady(c: Chunk): Boolean = exists(c.hash, lenOf(c)) || c.longer.any { exists(it.first, null) }
 
     /** The longer file this chunk plays from, having none of its own. */
-    private fun borrowed(c: Chunk) = if (exists(c.hash)) null else c.longer.firstOrNull { exists(it.first) }
+    private fun borrowed(c: Chunk) = if (exists(c.hash, lenOf(c))) null else c.longer.firstOrNull { exists(it.first, null) }
 
     /**
      * The chunks in [plan] (playback's plan, before substitution). [gradeOf] = the clips' grade, [uriOf] = the files,
@@ -651,7 +686,7 @@ object RenderCache {
 
     private fun joinRunsLocked(chunks: List<Chunk>) {
         val d = dir ?: return
-        for (run in runs(chunks.filter { exists(it.hash) })) {
+        for (run in runs(chunks.filter { exists(it.hash, lenOf(it)) })) {
             if (run.size < 2) continue
             val h = joinHash(run)
             val out = File(d, "$h.mp4")
@@ -827,7 +862,7 @@ object RenderCache {
     fun diagFiles(chunks: List<Chunk>): List<Triple<String, Double, File>> {
         val out = ArrayList<Triple<String, Double, File>>()
         for (c in chunks.sortedBy { it.a }) fileOf(c.hash)?.takeIf { it.exists() && it.length() > 0 }?.let { out += Triple("chunk", c.a, it) }
-        for (run in runs(chunks.filter { exists(it.hash) })) {
+        for (run in runs(chunks.filter { exists(it.hash, lenOf(it)) })) {
             if (run.size < 2) continue
             fileOf(joinHash(run))?.takeIf { it.exists() && it.length() > 0 }?.let { out += Triple("join", run.first().a, it) }
         }
@@ -883,7 +918,7 @@ object RenderCache {
             out += Seg(a, b - a, SegSrc.Media(id, at, 1.0), null)
         }
         for (run in runs(ready)) {
-            val joined = run.size > 1 && run.none { borrowed(it) != null } && exists(joinHash(run))
+            val joined = run.size > 1 && run.none { borrowed(it) != null } && exists(joinHash(run), lenOf(run))
             if (joined) add(joinHash(run), run.first().a, run.last().b)
             else for (c in run) borrowed(c)?.let { (h, at) -> add(h, c.a, c.b, at) } ?: add(c.hash, c.a, c.b)
         }
@@ -1031,10 +1066,14 @@ object RenderCache {
                         continue
                     }
                     r = out
-                    // a file with a hole (see whole) is a failed attempt: rendered once more, never kept
-                    if (r.isSuccess) runCatching { holeIn(frameTimes(tmp)) }.getOrNull()?.let { hole ->
-                        se.gendut.klipp.CrashReport.note("pre-render: chunk ${"%.2f".format(java.util.Locale.ROOT, c.a)}–${"%.2f".format(java.util.Locale.ROOT, c.b)} s came out with no frames for ${hole / 1000} ms – rendered again")
-                        r = Result.failure(IllegalStateException("frames missing in the chunk"))
+                    // a file that is not whole (see wholeVerdict: a hole, an early end, a frame table that can't be read)
+                    // is a failed attempt: rendered once more, never kept
+                    if (r.isSuccess) {
+                        val times = runCatching { frameTimes(tmp) }.getOrNull()
+                        if (!wholeVerdict(times, lenOf(c), Math.round(1e6 / s.fps.coerceAtLeast(1.0)))) {
+                            se.gendut.klipp.CrashReport.note("pre-render: chunk ${"%.2f".format(java.util.Locale.ROOT, c.a)}–${"%.2f".format(java.util.Locale.ROOT, c.b)} s came out not whole (${notWhole(times, lenOf(c))}) – rendered again")
+                            r = Result.failure(IllegalStateException("frames missing in the chunk"))
+                        }
                     }
                     if (r.isSuccess || r.exceptionOrNull() is kotlinx.coroutines.CancellationException) break
                     kotlinx.coroutines.delay(1000)

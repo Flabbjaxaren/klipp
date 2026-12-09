@@ -8,6 +8,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -30,6 +32,11 @@ class RenderCacheTest {
         return Snapshot.parse(o)
     }
     private val uriOf: (Long) -> Uri? = { id -> Uri.parse("file:///media/$id.mp4") }
+
+    // the files put there as rendered ones hold no video: read as 10 s of frames at 30 fps (whole – see A15-F24, a file
+    // whose frames can't be read is not)
+    @Before fun wholeFiles() { RenderCache.frameTimesForTest = { (0 until 300).map { it * 33_333L } } }
+    @After fun realFiles() { RenderCache.frameTimesForTest = null }
 
     @Test fun chunksSplitAtEveryEdgeAndKnowWhatIsHeavy() {
         // A (0–3 s) | B (3–6 s) with a transition 2.6–3.4: the transition is one chunk (no edge inside its window)
