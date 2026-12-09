@@ -66,13 +66,16 @@ class TranscriptCutEngineTest {
             val heard = { w: TxWord -> listOf(w.track, w.item, w.stream, w.channels, w.index).toString() }
             val left = wordsAfter.map(heard).toMutableList()
             check("words missing after the cut", words.filter { it.key in listed }.map(heard).sorted(), words.map(heard).filter { !left.remove(it) }.sorted())
-            // the other words it names: those that go and weren't picked (nor the picked word heard through another clip)
+            // the other words it names: every word that goes and wasn't picked, each on its own track (the same word heard on
+            // another track too – the view shows it once)
             val name = { w: TxWord -> rows.first { it.id == w.trackId }.name }
             val pickedKeys = picked.mapTo(HashSet()) { it.key }
-            val twins = picked.filter { it.key in listed }.mapTo(HashSet()) { it.twinKey }
-            check("other words", cut.otherWords.toSet(),
-                words.filter { it.key in listed && it.key !in pickedKeys && it.twinKey !in twins }.map { CutWord(it.text, name(it)) }.toSet())
-            check("picked words that stay", cut.keptWords, picked.filter { it.key !in listed }.map { CutWord(it.text, name(it)) })
+            check("other words", cut.otherWords.sortedBy { it.toString() },
+                words.filter { it.key in listed && it.key !in pickedKeys }.map { CutWord(it.text, name(it)) }.sortedBy { it.toString() })
+            // the picked words that stay, and the same words heard on a track that isn't cut
+            val twins = picked.mapTo(HashSet()) { it.twinKey }
+            check("picked words that stay", cut.keptWords,
+                (picked.filter { it.key !in listed } + words.filter { it.key !in pickedKeys && it.twinKey in twins && it.key !in listed }).map { CutWord(it.text, name(it)) })
             // the tracks: a track cut is one whose clips changed; the tracks left as they are kept theirs
             val after = clipsOf(qa)
             val changed = rows.indices.filter { r -> clips.filter { it.track == r }.map { Triple(it.id, it.start, it.length) } != after.filter { it.track == r }.map { Triple(it.id, it.start, it.length) } }

@@ -18,6 +18,11 @@ import se.gendut.klipp.engine.ProjectController.TxWord
  * speaker's, the music's sung words, a track the view doesn't show – and [otherWords] lists them; the cut does exactly
  * that (the engine's words_cut is the same rule, and its transcript.extract lists the same words: [gone]). A word on a
  * track that is not cut stays – a picked one too ([keptWords]).
+ *
+ * The same word heard on two tracks at once – one clip copied to two tracks, or two microphones that heard the same words
+ * at the same times – is one word in the view (a visual de-duplication, [transcriptLayout]) but two words to cut, one on
+ * each track: the one on the other track is named with the words that go when its track is cut ([otherWords]), and with
+ * the picked words that stay when it isn't ([keptWords]: the word is still heard there).
  */
 data class TranscriptCut(
     /** The range cut out (timeline seconds, whole frames). */
@@ -81,9 +86,9 @@ fun transcriptCut(
 
 /**
  * What deleting the [picked] words cuts: their range (earliest start to latest end, widened to whole frames) on the
- * tracks above, and the [all] words – every source's – that go with them ([TranscriptCut.otherWords]; the same word
- * heard through another clip at once counts as the picked one), the picked words that stay ([TranscriptCut.keptWords])
- * and every word that goes by identity ([TranscriptCut.gone]).
+ * tracks above, and the [all] words – every source's – that go with them ([TranscriptCut.otherWords]: every one, each on
+ * its own track, the same word heard on another track too), the picked words that stay ([TranscriptCut.keptWords]: on a
+ * track that isn't cut, or heard on one) and every word that goes by identity ([TranscriptCut.gone]).
  */
 fun transcriptCut(
     picked: List<TxWord>, all: List<TxWord>, frame: Float,
@@ -98,10 +103,13 @@ fun transcriptCut(
     // every word on a cut track whose middle lies in the range: what the engine's cut takes
     val gone = all.filter { w -> cutsWord(w) && w.mid >= s - 1e-5 && w.mid < e - 1e-5 }
     val keys = picked.mapTo(HashSet()) { it.key }
-    val twins = picked.filter(cutsWord).mapTo(HashSet()) { it.twinKey }
     val name = { w: TxWord -> tracks.getOrNull(rowOf(w, tracks))?.name ?: "A${w.track + 1}" }
-    val others = gone.filter { w -> w.key !in keys && w.twinKey !in twins }.distinctBy { it.twinKey }.map { CutWord(it.text, name(it)) }
-    val kept = picked.filterNot(cutsWord).map { CutWord(it.text, name(it)) }
+    // every word that goes and wasn't picked, each on its own track – also the same word heard on another track (a second
+    // microphone, a copy of the clip): the view shows it once, the cut takes it there too (A15-F27 review: it was left out)
+    val others = gone.filter { w -> w.key !in keys }.map { CutWord(it.text, name(it)) }
+    // the picked words on a track the cut doesn't reach, and the same words heard on such a track: they are still heard
+    val twins = picked.mapTo(HashSet()) { it.twinKey }
+    val kept = (picked.filterNot(cutsWord) + all.filter { w -> w.key !in keys && w.twinKey in twins && !cutsWord(w) }).map { CutWord(it.text, name(it)) }
     return base.copy(otherWords = others, keptWords = kept, gone = gone.map { it.clip to it.index })
 }
 

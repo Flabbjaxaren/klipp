@@ -264,6 +264,34 @@ class TranscriptViewTest {
     }
 
     /**
+     * A15-F27 review (the user's point 4): two microphones that heard the same word at the same time – the view shows it
+     * once, the summary names both: with both tracks cut the other microphone's word goes too ("+1 word on A2"); with
+     * that track locked it stays ("1 picked stays on A2") and the delete is still offered – the picked word goes.
+     */
+    @Test fun theSameWordOnTwoMicrophonesIsShownOnceAndTheSummaryNamesBoth() {
+        fun w(track: Int) = se.gendut.klipp.engine.ProjectController.TxWord(0, "Hello", 1.0, 1.4, clip = track + 1L, index = 0, item = 5, track = track, trackId = 100L + track, stream = track + 1)
+        val all = listOf(w(0), w(1))
+        val st = EditorState(listOf(Clip(1, "a", ClipKind.AUDIO, 3, 0f, 10f, 0f, 10f, 0), Clip(2, "b", ClipKind.AUDIO, 4, 0f, 10f, 0f, 10f, 0))).apply { playhead = 0f }
+        rule.setContent {
+            KlippTheme {
+                Column(Modifier.fillMaxSize().background(K.Bg)) {
+                    TranscriptPicking(transcriptLayout(all), st, onDelete = {}, onPauses = {}, onFillers = {}, onRedo = {}, Modifier.height(400.dp))
+                }
+            }
+        }
+        rule.waitForIdle()
+        assertEquals(1, rule.onAllNodesWithText("Hello").fetchSemanticsNodes().size)
+        rule.onNodeWithTag("tx:w0").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("0,4 s ur A1 · A2 · +1 ord på A2").assertIsDisplayed()
+        rule.onNodeWithTag("tx:delete").assertIsEnabled()
+        // the second microphone's track (A2, row 4) locked
+        rule.runOnIdle { st.trackStates = List(6) { if (it == 4) TrackState(locked = true) else TrackState() } }
+        rule.waitForIdle()
+        rule.onNodeWithText("0,4 s ur A1 · 1 valt blir kvar på A2").assertIsDisplayed()
+        rule.onNodeWithTag("tx:delete").assertIsEnabled()
+    }
+
+    /**
      * A15-F27 review: the selection belongs to the words it was made in. When they change under it – a Redo takes the
      * selected words away, a transcription finishes, a track is left out – it is let go at once (it pointed into the old
      * words by index: with fewer words the view crashed, with as many it said and could delete other words), and a new

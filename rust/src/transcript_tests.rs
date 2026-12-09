@@ -745,6 +745,27 @@ fn f27_text_cuts_as_the_summary_says_them() {
         let (g, f) = (key(&mut b, "now"), key(&mut b, "friend."));
         cases.push(cut_case(&mut b, "words of two speakers picked", &[g, f]));
     }
+    // 5. two microphones (streams 1 and 2 of one camera file on A2 and A3, its first stream on A1) that heard the same
+    //    words at the same times: the view shows each word once (A2's) – the word picked there. Both tracks cut: both
+    //    microphones' words go; the second microphone's track locked: its word stays. (The app's TwoMicrophonesTest also
+    //    reads these words for the track chips and the ducking.)
+    for locked in [false, true] {
+        let mut b = Bridge::new();
+        ok(&mut b, "file.import", json!({"paths": [media("three.mov")]}));
+        ok(&mut b, "file.newSequence", json!({"width": 1280, "height": 720, "fps": 25.0}));
+        ok(&mut b, "source.open", json!({"item": 1}));
+        ok(&mut b, "source.insert", json!({}));
+        for s in [1, 2] {
+            set_sound_words(&mut b, 1, json!({"stream": s}), &[("Hello", 1.0, 1.4), ("again", 2.0, 2.4), ("friend.", 5.0, 5.4)]);
+        }
+        let w = inspect(&mut b);
+        assert_eq!(w.iter().filter(|x| x["text"] == "Hello").map(|x| (x["track"].as_u64().unwrap(), x["stream"].as_u64().unwrap())).collect::<Vec<_>>(), [(1, 1), (2, 2)], "{w:?}");
+        if locked {
+            ok(&mut b, "timeline.setTrack", json!({"track": "A3", "locked": true}));
+        }
+        let k = key(&mut b, "Hello");
+        cases.push(cut_case(&mut b, if locked { "two microphones, the second one's track locked" } else { "two microphones, the same words" }, &[k]));
+    }
     // (each cut also did what its words say: every word it lists is gone, no other)
     for c in &cases {
         let words = c["words"].as_array().unwrap();

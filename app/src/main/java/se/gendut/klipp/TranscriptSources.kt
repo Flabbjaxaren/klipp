@@ -10,8 +10,12 @@ import se.gendut.klipp.engine.ProjectController.TxWord
  * words, each word with the clip and track it is heard in. Which sources are shown is the view's choice ([hidden]: audio
  * track ids left out), not the project's: the words stay stored, and a cut still says what it takes of a hidden track.
  *
- * - The same word heard through two clips at once (one clip copied to two tracks, or a file's streams reading the one
- *   transcript of a project made before sounds were told apart) is shown once, at its first track.
+ * - The same word heard through two clips at once (one clip copied to two tracks, two microphones – streams of one file
+ *   – that heard the same words at the same times, or a file's streams reading the one transcript of a project made
+ *   before sounds were told apart) is shown once, at its first track. That is a visual de-duplication only: both words
+ *   keep their identity in [TxText.all] and in the engine; leaving the first track out shows the other's; a cut names
+ *   both ([transcriptCut]: the other with the words that go, or that stay); ducking hears each source on its own
+ *   (SpeechDuck.duckWords). Tests: TwoMicrophonesTest, TranscriptSourcesTest.theSameWordHeardThroughTwoClipsIsShownOnce.
  * - Each source's words read as its own paragraphs (split at a pause of [gap] s), never interleaved with another
  *   speaker's words; the paragraphs are ordered by their first word's time, then track.
  * - [TxText.words] is that reading order (the selection's indices), [TxText.all] every word of every source (what a cut
@@ -19,6 +23,7 @@ import se.gendut.klipp.engine.ProjectController.TxWord
  */
 fun transcriptLayout(all: List<TxWord>, hidden: Set<Long> = emptySet(), gap: Double = 1.5): TxText {
     val sources = all.groupBy { it.trackId }.map { (id, ws) -> TxSource(id, ws.first().track, ws.size, id !in hidden) }.sortedBy { it.track }
+    // (shown once – not lost: see above)
     val seen = HashSet<se.gendut.klipp.engine.ProjectController.TwinKey>()
     val shown = all.filter { it.trackId !in hidden && seen.add(it.twinKey) }
     val paragraphs = ArrayList<List<TxWord>>()

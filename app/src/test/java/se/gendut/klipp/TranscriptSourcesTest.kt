@@ -44,15 +44,26 @@ class TranscriptSourcesTest {
         assertEquals(listOf(false, true, true), t.sources.map { it.shown })
     }
 
-    /** One clip copied to two tracks, or a file's streams reading the one transcript of an older project: shown once. */
+    /**
+     * One clip copied to two tracks, or a file's streams reading the one transcript of an older project: shown once – a
+     * visual de-duplication. Both words stay in [ProjectController.TxText.all]; a cut of the shown one names the other
+     * where it goes too (its own track), or where it stays.
+     */
     @Test fun theSameWordHeardThroughTwoClipsIsShownOnce() {
         val twice = listOf(w("Hi", 1.0, 1.3, 0, 1, 0, item = 5), w("Hi", 1.0, 1.3, 1, 2, 0, item = 5), w("you", 1.4, 1.6, 0, 1, 1, item = 5), w("you", 1.4, 1.6, 1, 2, 1, item = 5))
         val t = transcriptLayout(twice)
         assertEquals(listOf("Hi", "you"), t.words.map { it.text })
         assertTrue(t.words.all { it.track == 0 })
-        // picking A1's: A2's copy is the same word, not another source's
+        assertEquals(twice.size, t.all.size)
+        // picking A1's: A2's copy goes too, on A2 – and the summary says so
         val cut = transcriptCut(t.words.take(1), t.all, 0.04f, clips, List(tracks.size) { TrackState() }, -1, -1, emptyList(), tracks)
-        assertEquals(emptyList<CutWord>(), cut.otherWords)
+        assertEquals(listOf(CutWord("Hi", "A2")), cut.otherWords)
+        assertEquals(emptyList<CutWord>(), cut.keptWords)
+        // A2 locked: its copy stays, still heard there
+        val locked = List(tracks.size) { if (it == tracks.audioRow(1)) TrackState(locked = true) else TrackState() }
+        val c2 = transcriptCut(t.words.take(1), t.all, 0.04f, clips, locked, -1, -1, emptyList(), tracks)
+        assertEquals(emptyList<CutWord>(), c2.otherWords)
+        assertEquals(listOf(CutWord("Hi", "A2")), c2.keptWords)
     }
 
     /** The view says what goes: the picked word's range (to whole frames), on the tracks cut – and the other speaker's word. */

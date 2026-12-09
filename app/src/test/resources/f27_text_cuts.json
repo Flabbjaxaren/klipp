@@ -3158,6 +3158,1033 @@
           "trackId": 9
         }
       ]
+    },
+    {
+      "after": {
+        "fps": 25.0,
+        "sequence": {
+          "audio": [
+            {
+              "clips": [
+                {
+                  "duration": 1.0,
+                  "enabled": true,
+                  "id": 11,
+                  "item": 1,
+                  "link": 9,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 8.6,
+                  "enabled": true,
+                  "id": 19,
+                  "item": 1,
+                  "link": 17,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 1.4,
+                  "speed": 1.0,
+                  "start": 1.0
+                }
+              ],
+              "enabled": true,
+              "id": 5,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "audioStream": 1,
+                  "duration": 1.0,
+                  "enabled": true,
+                  "id": 12,
+                  "item": 1,
+                  "link": 9,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "audioStream": 1,
+                  "duration": 8.6,
+                  "enabled": true,
+                  "id": 21,
+                  "item": 1,
+                  "link": 17,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 1.4,
+                  "speed": 1.0,
+                  "start": 1.0
+                }
+              ],
+              "enabled": true,
+              "id": 6,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "audioStream": 2,
+                  "duration": 1.0,
+                  "enabled": true,
+                  "id": 13,
+                  "item": 1,
+                  "link": 9,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "audioStream": 2,
+                  "duration": 8.6,
+                  "enabled": true,
+                  "id": 23,
+                  "item": 1,
+                  "link": 17,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 1.4,
+                  "speed": 1.0,
+                  "start": 1.0
+                }
+              ],
+              "enabled": true,
+              "id": 7,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "audioTarget": 5,
+          "captionTracks": [],
+          "captions": [],
+          "duration": 9.6,
+          "hiddenCaptions": [],
+          "targeted": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "video": [
+            {
+              "clips": [
+                {
+                  "duration": 1.0,
+                  "enabled": true,
+                  "id": 10,
+                  "item": 1,
+                  "link": 9,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 8.6,
+                  "enabled": true,
+                  "id": 16,
+                  "item": 1,
+                  "link": 17,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 1.4,
+                  "speed": 1.0,
+                  "start": 1.0
+                }
+              ],
+              "enabled": true,
+              "id": 2,
+              "locked": false,
+              "muted": false,
+              "name": "Video 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 3,
+              "locked": false,
+              "muted": false,
+              "name": "Video 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 4,
+              "locked": false,
+              "muted": false,
+              "name": "Video 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "videoTarget": 2
+        }
+      },
+      "before": {
+        "fps": 25.0,
+        "sequence": {
+          "audio": [
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 11,
+                  "item": 1,
+                  "link": 9,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 5,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "audioStream": 1,
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 12,
+                  "item": 1,
+                  "link": 9,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 6,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "audioStream": 2,
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 13,
+                  "item": 1,
+                  "link": 9,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 7,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "audioTarget": 5,
+          "captionTracks": [],
+          "captions": [],
+          "duration": 10.0,
+          "hiddenCaptions": [],
+          "targeted": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "video": [
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 10,
+                  "item": 1,
+                  "link": 9,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 2,
+              "locked": false,
+              "muted": false,
+              "name": "Video 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 3,
+              "locked": false,
+              "muted": false,
+              "name": "Video 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 4,
+              "locked": false,
+              "muted": false,
+              "name": "Video 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "videoTarget": 2
+        }
+      },
+      "name": "two microphones, the same words",
+      "picked": [
+        {
+          "clip": 12,
+          "index": 0
+        }
+      ],
+      "result": {
+        "end": 355622400000,
+        "start": 254016000000,
+        "words": [
+          {
+            "clip": 12,
+            "index": 0,
+            "text": "Hello",
+            "track": 1
+          },
+          {
+            "clip": 13,
+            "index": 0,
+            "text": "Hello",
+            "track": 2
+          }
+        ]
+      },
+      "words": [
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 355622400000,
+          "i": 0,
+          "index": 0,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 1,
+          "text": "Hello",
+          "track": 1,
+          "trackId": 6
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 355622400000,
+          "i": 1,
+          "index": 0,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 2,
+          "text": "Hello",
+          "track": 2,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 609638400000,
+          "i": 2,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 508032000000,
+          "stream": 1,
+          "text": "again",
+          "track": 1,
+          "trackId": 6
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 609638400000,
+          "i": 3,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 508032000000,
+          "stream": 2,
+          "text": "again",
+          "track": 2,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 1371686400000,
+          "i": 4,
+          "index": 2,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1270080000000,
+          "stream": 1,
+          "text": "friend.",
+          "track": 1,
+          "trackId": 6
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 1371686400000,
+          "i": 5,
+          "index": 2,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1270080000000,
+          "stream": 2,
+          "text": "friend.",
+          "track": 2,
+          "trackId": 7
+        }
+      ],
+      "wordsAfter": [
+        {
+          "channels": [],
+          "clip": 21,
+          "confidence": 1.0,
+          "end": 508032000000,
+          "i": 0,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 406425600000,
+          "stream": 1,
+          "text": "again",
+          "track": 1,
+          "trackId": 6
+        },
+        {
+          "channels": [],
+          "clip": 23,
+          "confidence": 1.0,
+          "end": 508032000000,
+          "i": 1,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 406425600000,
+          "stream": 2,
+          "text": "again",
+          "track": 2,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 21,
+          "confidence": 1.0,
+          "end": 1270080000000,
+          "i": 2,
+          "index": 2,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1168473600000,
+          "stream": 1,
+          "text": "friend.",
+          "track": 1,
+          "trackId": 6
+        },
+        {
+          "channels": [],
+          "clip": 23,
+          "confidence": 1.0,
+          "end": 1270080000000,
+          "i": 3,
+          "index": 2,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1168473600000,
+          "stream": 2,
+          "text": "friend.",
+          "track": 2,
+          "trackId": 7
+        }
+      ]
+    },
+    {
+      "after": {
+        "fps": 25.0,
+        "sequence": {
+          "audio": [
+            {
+              "clips": [
+                {
+                  "duration": 1.0,
+                  "enabled": true,
+                  "id": 11,
+                  "item": 1,
+                  "link": 9,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 8.6,
+                  "enabled": true,
+                  "id": 19,
+                  "item": 1,
+                  "link": 17,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 1.4,
+                  "speed": 1.0,
+                  "start": 1.0
+                }
+              ],
+              "enabled": true,
+              "id": 5,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "audioStream": 1,
+                  "duration": 1.0,
+                  "enabled": true,
+                  "id": 12,
+                  "item": 1,
+                  "link": 9,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "audioStream": 1,
+                  "duration": 8.6,
+                  "enabled": true,
+                  "id": 21,
+                  "item": 1,
+                  "link": 17,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 1.4,
+                  "speed": 1.0,
+                  "start": 1.0
+                }
+              ],
+              "enabled": true,
+              "id": 6,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "audioStream": 2,
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 13,
+                  "item": 1,
+                  "link": 9,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 7,
+              "locked": true,
+              "muted": false,
+              "name": "Audio 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "audioTarget": 5,
+          "captionTracks": [],
+          "captions": [],
+          "duration": 10.0,
+          "hiddenCaptions": [],
+          "targeted": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "video": [
+            {
+              "clips": [
+                {
+                  "duration": 1.0,
+                  "enabled": true,
+                  "id": 10,
+                  "item": 1,
+                  "link": 9,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 8.6,
+                  "enabled": true,
+                  "id": 16,
+                  "item": 1,
+                  "link": 17,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 1.4,
+                  "speed": 1.0,
+                  "start": 1.0
+                }
+              ],
+              "enabled": true,
+              "id": 2,
+              "locked": false,
+              "muted": false,
+              "name": "Video 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 3,
+              "locked": false,
+              "muted": false,
+              "name": "Video 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 4,
+              "locked": false,
+              "muted": false,
+              "name": "Video 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "videoTarget": 2
+        }
+      },
+      "before": {
+        "fps": 25.0,
+        "sequence": {
+          "audio": [
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 11,
+                  "item": 1,
+                  "link": 9,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 5,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "audioStream": 1,
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 12,
+                  "item": 1,
+                  "link": 9,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 6,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "audioStream": 2,
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 13,
+                  "item": 1,
+                  "link": 9,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 7,
+              "locked": true,
+              "muted": false,
+              "name": "Audio 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "audioTarget": 5,
+          "captionTracks": [],
+          "captions": [],
+          "duration": 10.0,
+          "hiddenCaptions": [],
+          "targeted": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "video": [
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 10,
+                  "item": 1,
+                  "link": 9,
+                  "name": "three.mov",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 2,
+              "locked": false,
+              "muted": false,
+              "name": "Video 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 3,
+              "locked": false,
+              "muted": false,
+              "name": "Video 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 4,
+              "locked": false,
+              "muted": false,
+              "name": "Video 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "videoTarget": 2
+        }
+      },
+      "name": "two microphones, the second one's track locked",
+      "picked": [
+        {
+          "clip": 12,
+          "index": 0
+        }
+      ],
+      "result": {
+        "end": 355622400000,
+        "start": 254016000000,
+        "words": [
+          {
+            "clip": 12,
+            "index": 0,
+            "text": "Hello",
+            "track": 1
+          }
+        ]
+      },
+      "words": [
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 355622400000,
+          "i": 0,
+          "index": 0,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 1,
+          "text": "Hello",
+          "track": 1,
+          "trackId": 6
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 355622400000,
+          "i": 1,
+          "index": 0,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 2,
+          "text": "Hello",
+          "track": 2,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 609638400000,
+          "i": 2,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 508032000000,
+          "stream": 1,
+          "text": "again",
+          "track": 1,
+          "trackId": 6
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 609638400000,
+          "i": 3,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 508032000000,
+          "stream": 2,
+          "text": "again",
+          "track": 2,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 1371686400000,
+          "i": 4,
+          "index": 2,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1270080000000,
+          "stream": 1,
+          "text": "friend.",
+          "track": 1,
+          "trackId": 6
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 1371686400000,
+          "i": 5,
+          "index": 2,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1270080000000,
+          "stream": 2,
+          "text": "friend.",
+          "track": 2,
+          "trackId": 7
+        }
+      ],
+      "wordsAfter": [
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 355622400000,
+          "i": 0,
+          "index": 0,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 2,
+          "text": "Hello",
+          "track": 2,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 21,
+          "confidence": 1.0,
+          "end": 508032000000,
+          "i": 1,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 406425600000,
+          "stream": 1,
+          "text": "again",
+          "track": 1,
+          "trackId": 6
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 609638400000,
+          "i": 2,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 508032000000,
+          "stream": 2,
+          "text": "again",
+          "track": 2,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 21,
+          "confidence": 1.0,
+          "end": 1270080000000,
+          "i": 3,
+          "index": 2,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1168473600000,
+          "stream": 1,
+          "text": "friend.",
+          "track": 1,
+          "trackId": 6
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 1371686400000,
+          "i": 4,
+          "index": 2,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1270080000000,
+          "stream": 2,
+          "text": "friend.",
+          "track": 2,
+          "trackId": 7
+        }
+      ]
     }
   ]
 }

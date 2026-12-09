@@ -194,7 +194,8 @@ internal fun TranscriptWords(
                 state.clips, state.trackStates, state.targetVideo, state.targetAudio, state.captions, state.tracks, targeted, captionTracksCut)
             // none of the picked words would go (their tracks are locked, or neither targeted nor sync-locked): the delete
             // would cut the other tracks only – not offered
-            val noneGo = cut.keptWords.size >= sel.count()
+            // (counted by identity: the same word heard on a track that isn't cut stays, the picked one can still go)
+            val noneGo = cut.gone.toHashSet().let { gone -> t.words.slice(sel).none { it.key in gone } }
             var open by remember { mutableStateOf(false) }
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { haptics.tick(); open = !open }.padding(horizontal = 4.dp, vertical = 8.dp)
