@@ -27,8 +27,12 @@
         </intent>
     </queries>
 
+    <!-- no automatic backup or device transfer of Klipp's data (projects, transcripts, recordings, settings): the user's
+         own backups and project packages move projects (the alpha.15 review's F10) -->
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:largeHeap="true"
         android:label="${appLabel}"
         android:icon="@drawable/ic_launcher"

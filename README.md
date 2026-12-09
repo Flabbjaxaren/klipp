@@ -58,7 +58,8 @@ version and keep your projects. Requires Android 10+ on a 64-bit ARM phone.
   size *Normal*, *Compact* or *Small* and a full screen without the system bars in **Settings → Appearance**.
 - ⚡ **Performance:** proxies, pre-rendering of heavy parts, render cache, HDR and 10-bit.
 - 🔒 **Private:** nothing leaves the phone: speech recognition and all processing run locally, and Klipp collects no
-  usage data. The network is only used to download the speech models you ask for.
+  usage data. The network is only used to download the speech models you ask for. Android's automatic backup and
+  device transfer are turned off for Klipp's data – projects move with Klipp's own backups or project packages.
 
 ## 🔬 Experimental features
 
