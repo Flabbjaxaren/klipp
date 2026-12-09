@@ -15,6 +15,7 @@ import se.gendut.klipp.engine.Curve
 import se.gendut.klipp.engine.FrameHolds
 import se.gendut.klipp.engine.GradeNode
 import se.gendut.klipp.engine.HoldBitmaps
+import se.gendut.klipp.engine.HoldFrames
 import se.gendut.klipp.engine.HoldImage
 import se.gendut.klipp.engine.VideoStill
 import se.gendut.klipp.engine.Wheel
@@ -184,6 +185,108 @@ class FreezeFrameValuesTest {
         assertTrue(checked > 1000)
         // far below what an 8-bit picture gives through this grade
         assertTrue("worst difference after the grade $worst (8-bit: $worst8)", worst * 8 < worst8)
+    }
+
+    /** The node the freeze-frame comparisons grade with (GradeNode's own math), as in [afterTheSameNodeGradeTheStillIsTheMovingFrame]. */
+    private val nodeParams = GradeNode(1, lift = Wheel(0.05f, 0f, -0.03f), gamma = Wheel(-0.1f, 0.15f, 0.25f), gain = Wheel(0f, 0f, -0.15f),
+        contrast = 1.35f, sat = 1.4f, curveY = Curve(listOf(0f to 0f, 0.25f to 0.18f, 0.75f to 0.84f, 1f to 1f))).params()
+
+    private fun nodeGraded(rgb: FloatArray) = rgb.copyOf().also { GradeNode.apply(nodeParams, it) }
+
+    /** A bitmap's raw halves, as GLUtils uploads them: pixel ([x], [y]) channel [c]'s 16 bits. */
+    private fun rawHalves(bmp: android.graphics.Bitmap): (Int, Int, Int) -> Short {
+        val b = ByteBuffer.allocateDirect(bmp.byteCount).order(ByteOrder.nativeOrder())
+        bmp.copyPixelsToBuffer(b)
+        return { x, y, c -> b.getShort(y * bmp.rowBytes + x * 8 + c * 2) }
+    }
+
+    /**
+     * A15-F23, the one renderer's freeze frame: live playback with one video renderer shows a freeze frame over a carrier
+     * video from its frame file ([HoldFrames], uploaded by [se.gendut.klipp.engine.HoldFrame]); the image renderer, the
+     * export and the pre-render from its picture ([HoldBitmaps]' bitmap, uploaded by GLUtils). Both must hand the effects
+     * the same values – under black, over white and the colours the YUV read gives outside 0..1 too – so the frozen frame
+     * looks the same whichever plays it: compared half float for half float (what the two uploads put into the RGBA16F
+     * texture) and after the same node, whole (the export's size) and at the preview's downscale. The 10-bit video with
+     * the headroom mapping that stood in its place cut everything outside −0.07..1.09
+     * ([aTenBitVideoOfTheFreezeFrameIsNotItsPicture]).
+     */
+    @Test fun theOneRenderersFreezeFrameHasThePicturesValuesAfterTheGrade() {
+        val px = knownPixels()
+        val dir = File(org.robolectric.RuntimeEnvironment.getApplication().cacheDir, "holds").apply { mkdirs() }
+        val still = File(dir, "${FrameHolds.PREFIX}values.png")
+        FrameHolds.storeChain(frameOf(px), still)
+        val bytes = still.readBytes()
+        for (factor in listOf(1, 2)) {
+            val picture = HoldBitmaps.read(bytes, factor = factor)!!
+            val pictureAt = rawHalves(picture)
+            val out = HoldFrames.fileFor(still, factor)
+            HoldFrames.write(still, factor, out)
+            assertTrue(out.name, HoldFrames.isFrame(out))
+            val frame = HoldFrames.read(out)!!
+            assertEquals(picture.width, frame.width)
+            assertEquals(picture.height, frame.height)
+            var worst = 0f
+            var lo = Float.MAX_VALUE; var hi = -Float.MAX_VALUE
+            for (y in 0 until frame.height) for (x in 0 until frame.width) {
+                for (c in 0 until 4) assertEquals("factor $factor pixel $x,$y channel $c: the same half float", pictureAt(x, y, c), frame.data.getShort(((y * frame.width + x) * 4 + c) * 2))
+                val fromPicture = FloatArray(3) { HoldImage.fromHalf(pictureAt(x, y, it)) }
+                val fromFrame = FloatArray(3) { frame.at(x, y, it) }
+                for (v in fromFrame) { lo = minOf(lo, v); hi = maxOf(hi, v) }
+                val gp = nodeGraded(fromPicture); val gf = nodeGraded(fromFrame)
+                for (r in 0 until 3) worst = maxOf(worst, kotlin.math.abs(gp[r] - gf[r]))
+            }
+            println("A15-F23 factor $factor: one renderer's frame vs the picture after the node – worst difference $worst over values $lo…$hi")
+            assertEquals("factor $factor: after the same node", 0f, worst, 0f)
+            // (the picture's whole range reached the frame: the darkest and brightest colours of the YUV read, under black, over white)
+            if (factor == 1) assertTrue("values $lo…$hi", lo < -1.1f && hi > 2.1f)
+        }
+    }
+
+    /**
+     * A freeze frame's values through a 10-bit video mapped [lo]..[hi] (RGBA_1010102 into the encoder, the inverse when it
+     * is played), as the chain's half floats. Only the 10 bits – no YUV, chroma subsampling or compression: a real file is
+     * further off.
+     */
+    private fun tenBit(v: Float, lo: Float, hi: Float): Float {
+        val x = ((v - lo) / (hi - lo)).coerceIn(0f, 1f)
+        return HoldImage.asTexture(lo + Math.round(x * 1023f) / 1023f * (hi - lo))
+    }
+
+    /**
+     * Why the one renderer's freeze frame is no longer a 10-bit video: compared with the picture after the same node, the
+     * headroom mapping (−0.07..1.09, what HoldVideos made) cuts the super-whites and sub-blacks outright, and a mapping wide
+     * enough for them (−1.5..2.5) holds them in steps of 4/1023 ≈ 0.0039 – an 8-bit picture's – which the node spreads to
+     * several times the picture's own tolerance (the same bound [afterTheSameNodeGradeTheStillIsTheMovingFrame] holds the
+     * picture to). The numbers are printed for the record.
+     */
+    @Test fun aTenBitVideoOfTheFreezeFrameIsNotItsPicture() {
+        val px = knownPixels()
+        val stillAt = halves(stillOf(px, "tenbit.png"))
+        fun compare(lo: Float, hi: Float): Triple<Float, Float, Int> {
+            var worst = 0f; var worstIn = 0f; var outside = 0
+            for (k in px.indices) {
+                val still = stillAt(k)
+                val video = FloatArray(3) { tenBit(still[it], lo, hi) }
+                val gs = nodeGraded(still); val gv = nodeGraded(video)
+                val bound = spread(::nodeGraded, still, FloatArray(3) { tolerance(still[it]) })
+                val inRange = still.all { it in lo..hi }
+                for (r in 0 until 3) {
+                    val d = kotlin.math.abs(gs[r] - gv[r])
+                    worst = maxOf(worst, d)
+                    if (inRange) worstIn = maxOf(worstIn, d)
+                    if (d > bound[r] * 1.5f + 2e-6f) outside++
+                }
+            }
+            return Triple(worst, worstIn, outside)
+        }
+        val (headroom, headroomIn, headroomOut) = compare(se.gendut.klipp.engine.Headroom.LO, se.gendut.klipp.engine.Headroom.HI)
+        val (wide, _, wideOut) = compare(HoldImage.LO, HoldImage.HI)
+        println("A15-F23 10-bit headroom video (−0.07..1.09) vs the picture after the node: worst $headroom (inside its range $headroomIn), $headroomOut values outside the picture's bound")
+        println("A15-F23 10-bit wide video (−1.5..2.5) vs the picture after the node: worst $wide, $wideOut values outside the picture's bound (an 8-bit step is ${1f / 255})")
+        // the headroom mapping cuts: 1.5 comes back 1.09, −0.5 as −0.07 – far apart after the grade
+        assertTrue("headroom video worst $headroom", headroom > 0.1f)
+        // the wide one keeps the range but not the precision the picture is held to
+        assertTrue("wide video: $wideOut values outside the bound", wideOut > 0)
     }
 
     @Test fun theStillCarriesTheMovingFramesValuesBeforeAndAfterTheGrade() {
