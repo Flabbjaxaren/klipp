@@ -30,6 +30,20 @@ class SpeechDuckTest {
         assertEquals(listOf(1.0 to 1.5), w)
     }
 
+    /**
+     * The alpha.15 review's F27: a word is speech by the clip it was heard in – the music track's own words (a lyric video's
+     * captions gave the music a transcript) were counted wherever another track made a sound under them, and the
+     * dialogue's words dropped where the music track claimed the range.
+     */
+    @Test fun theMusicTracksOwnWordsAreNotSpeechWhateverPlaysUnderThem() {
+        // (start, end, the clip it was heard in): 1 and 2 are the music's clips, 7 the dialogue's
+        val heard = listOf(Triple(1.0, 1.5, 1L), Triple(2.0, 2.5, 7L), Triple(8.0, 8.5, 2L))
+        val w = SpeechDuck.speechWords(heard, music = setOf(1L, 2L), others = listOf(0.0 to 10.0))
+        assertEquals(listOf(2.0 to 2.5), w)
+        // a word of no known clip is judged by what plays under it, as before
+        assertEquals(listOf(3.0 to 3.4), SpeechDuck.speechWords(listOf(Triple(3.0, 3.4, 0L), Triple(12.0, 12.4, 0L)), emptySet(), listOf(0.0 to 10.0)))
+    }
+
     /** A narration made in the app has no transcript: its clip counts as spoken, start to end – a sound effect doesn't. */
     @Test fun aVoiceMadeInTheAppCountsAsSpokenWithoutATranscript() {
         // (item, start, end) beside the music: the camera's sound (transcribed), a text read aloud, a whoosh

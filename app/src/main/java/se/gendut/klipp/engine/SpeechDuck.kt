@@ -59,6 +59,14 @@ object SpeechDuck {
     fun speechOnly(words: List<Pair<Double, Double>>, others: List<Pair<Double, Double>>): List<Pair<Double, Double>> =
         words.filter { (a, b) -> others.any { (s, e) -> min(b, e) - max(a, s) > 0.02 } }
 
+    /**
+     * The words that are speech, from (start, end, the clip it was heard in): never a word of the music track's own clips
+     * ([music]) – a lyric video's captions give the music a transcript, and its words counted wherever another track made
+     * a sound under them (the alpha.15 review's F27) – and the rest only where a clip on another track plays ([others]).
+     */
+    fun speechWords(heard: List<Triple<Double, Double, Long>>, music: Set<Long>, others: List<Pair<Double, Double>>): List<Pair<Double, Double>> =
+        speechOnly(heard.filter { it.third !in music }.map { it.first to it.second }, others)
+
     /** The level a clip is ducked from: its own, or with volume keys on it (an earlier ducking) the highest of them. */
     fun baseLevel(level: Double, keys: List<Double>): Double = keys.maxOrNull() ?: level
 

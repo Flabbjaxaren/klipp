@@ -3511,17 +3511,22 @@ class ProjectController(
         val ids = q.audio.getOrNull(track)?.clips?.filter { it.enabled && it.id !in own }?.map { it.id }.orEmpty()
         if (ids.isEmpty() && own.isNotEmpty()) return Result.success(0)
         if (ids.isEmpty()) return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_music, track + 1)))
-        if (q.audio.withIndex().none { (i, t) -> i != track && t.clips.any { it.enabled } })
+        // the tracks beside the music that are heard: a muted track, or one left out by another's solo, speaks no words
+        // the music should make room for (the alpha.15 review's F27)
+        val anySolo = q.audio.any { it.solo }
+        val beside = q.audio.withIndex().filter { (i, t) -> i != track && CompositionBuilder.trackPlays(t, anySolo, 1f) }.map { it.value }
+        if (beside.none { t -> t.clips.any { it.enabled } })
             return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_speech)))
         // with a transcript: lowered under the words (SpeechDuck), not under every sound on the other tracks
-        val others = q.audio.withIndex().filter { (i, _) -> i != track }.flatMap { (_, t) -> t.clips.filter { it.enabled }.map { it.start to it.start + it.duration } }
+        val others = beside.flatMap { t -> t.clips.filter { it.enabled }.map { it.start to it.start + it.duration } }
         val heard = engine.tryExec("transcript.inspect").getOrNull()?.optJSONArray("words")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty()
-        val words = heard.map { it.optLong("start") / TICKS_PER_SECOND.toDouble() to it.optLong("end") / TICKS_PER_SECOND.toDouble() }
-        val spoken = SpeechDuck.speechOnly(words, others)
+        val words = heard.map { Triple(it.optLong("start") / TICKS_PER_SECOND.toDouble(), it.optLong("end") / TICKS_PER_SECOND.toDouble(), it.optLong("clip")) }
+        // (a word heard in one of the music track's own clips is never speech)
+        val spoken = SpeechDuck.speechWords(words, q.audio[track].clips.mapTo(HashSet()) { it.id }, others)
         if (spoken.size >= 3) {
             // and the voices made in the app that have no transcript: a text read aloud, a recorded voice-over
             val voices = SpeechDuck.voices(
-                q.audio.withIndex().filter { (i, _) -> i != track }.flatMap { (_, t) -> t.clips.filter { it.enabled }.map { Triple(it.item, it.start, it.start + it.duration) } },
+                beside.flatMap { t -> t.clips.filter { it.enabled }.map { Triple(it.item, it.start, it.start + it.duration) } },
                 heard.mapTo(HashSet()) { it.optLong("item") },
             ) { item -> uris[item]?.path?.let { p -> p.contains("/files/speech/") || p.contains("/files/voiceover/") } == true }
             val regions = SpeechDuck.regions(spoken + voices)
