@@ -133,8 +133,14 @@ internal object DngSeq : RawLib {
         }
     }.getOrNull()
 
-    /** What a folder holds: its DNG frames (in their names' number order, gaps filled), and its sound file. */
-    class Contents(val frames: List<Frame>, val sound: Uri?, val count: Int, val missing: Int, val bytes: Long)
+    /** What a folder holds: its DNG frames ([names] theirs, as listed) and its sound file. */
+    class Contents(private val files: List<Frame>, private val names: List<String>, val sound: Uri?, val bytes: Long) {
+        val count get() = files.size
+        /** The take's first frame (by the number in its name): its rate is the take's. */
+        val first: Frame get() = files[frameOrder(names, 0.0).first()]
+        /** The frames in their names' number order, the places of dropped ones filled at the take's rate [fps] ([frameOrder]). */
+        fun frames(fps: Double): List<Frame> = frameOrder(names, fps).map { files[it] }
+    }
 
     fun contents(ctx: Context, dir: Uri): Contents? {
         val top = children(ctx, dir)
@@ -147,24 +153,24 @@ internal object DngSeq : RawLib {
         fun frameOf(f: Child) = where[f.name] ?: Frame(f.uri)
         if (files.isEmpty()) return null
         val sound = top.firstOrNull { !it.dir && it.name.substringAfterLast('.').lowercase() in setOf("flac", "wav", "m4a", "aac", "mp3", "ogg") }?.uri
-        val order = frameOrder(files.map { it.name })
-        val frames = order.map { frameOf(files[it]) }
-        return Contents(frames, sound, files.size, frames.size - files.size, files.sumOf { it.size })
+        return Contents(files.map { frameOf(it) }, files.map { it.name }, sound, files.sumOf { it.size })
     }
 
     /**
      * The frames' order, as indices into [names]: by the number at the end of each name; a number that is missing (a
-     * frame the camera dropped) repeats the frame before it – at most a second's worth, a bigger gap is another take –
-     * so the clip keeps its length and its sound stays in sync. Names without numbers: by name.
+     * frame the camera dropped) repeats the frame before it – at most a second's worth at the take's rate [fps], a
+     * bigger gap is another take – so the clip keeps its length and its sound stays in sync. Names without numbers: by
+     * name. (A fixed 60 frames was half a second at 120 fps and two and a half at 24, A15-F22.)
      */
-    fun frameOrder(names: List<String>): List<Int> {
+    fun frameOrder(names: List<String>, fps: Double): List<Int> {
         fun num(n: String) = Regex("(\\d+)(?!.*\\d)").find(n.substringBeforeLast('.'))?.value?.toLongOrNull()
         val numbered = names.indices.mapNotNull { i -> num(names[i])?.let { it to i } }
         if (numbered.size != names.size) return names.indices.sortedBy { names[it] }
+        val limit = Math.ceil(fps).toLong()
         val out = ArrayList<Int>()
         var prev: Long? = null
         for ((n, i) in numbered.sortedBy { it.first }) {
-            if (prev != null && n > prev + 1 && n - prev <= 60) repeat((n - prev - 1).toInt()) { out += out.last() }
+            if (prev != null && n > prev + 1 && n - prev <= limit) repeat((n - prev - 1).toInt()) { out += out.last() }
             out += i; prev = n
         }
         return out
@@ -174,11 +180,13 @@ internal object DngSeq : RawLib {
     fun openSeq(ctx: Context, dir: Uri): Long {
         if (!available) return 0
         val c = contents(ctx, dir) ?: return 0
-        val first = runCatching { c.frames.first().info(ctx) }.getOrNull() ?: return 0
+        val first = runCatching { c.first.info(ctx) }.getOrNull() ?: return 0
         val fi = JSONObject(first)
         val fps = fi.optDouble("frameRate", 30.0).takeIf { it in 1.0..1000.0 } ?: 30.0
+        // (ordered once the rate is known: a dropped frame's place is filled up to a second's worth of frames)
+        val order = c.frames(fps)
         val frames = JSONArray()
-        for (i in c.frames.indices) frames.put((i * 1e9 / fps).toLong())
+        for (i in order.indices) frames.put((i * 1e9 / fps).toLong())
         val (rate, channels) = c.sound?.let { soundFormat(ctx, it) } ?: (0 to 0)
         val container = JSONObject()
         for (k in listOf("blackLevel", "whiteLevel", "sensorArrangment", "colorMatrix1", "colorMatrix2", "forwardMatrix1", "forwardMatrix2",
@@ -187,9 +195,9 @@ internal object DngSeq : RawLib {
             .put("firstFrame", JSONObject().put("width", fi.getInt("width")).put("height", fi.getInt("height"))
                 .put("asShotNeutral", fi.optJSONArray("asShotNeutral") ?: JSONArray(listOf(1, 1, 1))))
             .put("audioRate", rate).put("audioChannels", channels).put("dng", JSONObject().put("bits", fi.optInt("bits"))
-                .put("missing", c.missing).put("frameRate", fps))
+                .put("missing", order.size - c.count).put("frameRate", fps))
         val h = ids.getAndIncrement()
-        open[h] = Seq(ctx.applicationContext, c.frames, c.sound, info.toString())
+        open[h] = Seq(ctx.applicationContext, order, c.sound, info.toString())
         return h
     }
 

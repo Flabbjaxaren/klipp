@@ -59,11 +59,22 @@ class RawVideoTest {
     @Test fun aDroppedDngFrameRepeatsTheOneBeforeIt() {
         // the files listed in any order; frame 3 was dropped: frame 2 is shown twice, so the clip keeps its length
         val names = listOf("RAW_00004.dng", "RAW_00001.dng", "RAW_00002.dng")
-        assertEquals(listOf(1, 2, 2, 0), DngSeq.frameOrder(names))
+        assertEquals(listOf(1, 2, 2, 0), DngSeq.frameOrder(names, 30.0))
         // a gap of more than a second's worth is another take: nothing is repeated over it
-        assertEquals(listOf(0, 1), DngSeq.frameOrder(listOf("A_0001.dng", "A_0100.dng")))
+        assertEquals(listOf(0, 1), DngSeq.frameOrder(listOf("A_0001.dng", "A_0100.dng"), 30.0))
         // names without numbers go by name
-        assertEquals(listOf(1, 0), DngSeq.frameOrder(listOf("b.dng", "a.dng")))
+        assertEquals(listOf(1, 0), DngSeq.frameOrder(listOf("b.dng", "a.dng"), 30.0))
+    }
+
+    /** A15-F22: "a second's worth" at the take's own rate – a fixed 60 frames was half a second at 120 fps, 2.5 s at 24. */
+    @Test fun aDngGapIsFilledUpToASecondAtTheTakesRate() {
+        fun take(vararg runs: IntRange) = runs.flatMap { r -> r.map { "RAW_" + it.toString().padStart(5, '0') + ".dng" } }
+        // 70 frames dropped at 120 fps (0.6 s): repeated, the clip keeps its length
+        val fast = DngSeq.frameOrder(take(1..10, 81..90), 120.0)
+        assertEquals(90, fast.size)
+        assertEquals(9, fast[79])
+        // 50 frames missing at 24 fps (2 s): another take, nothing repeated over it
+        assertEquals(20, DngSeq.frameOrder(take(1..10, 61..70), 24.0).size)
     }
 
     @Test fun theRawTabSortsItsClips() {
