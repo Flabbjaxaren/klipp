@@ -35,6 +35,11 @@ import java.security.MessageDigest
  *
  * Memory: a frame is written row by row as it is read (the chain's read is two byte planes – 32 MB for 4K – never a
  * floating-point bitmap); one full picture is made at a time.
+ *
+ * A picture is made for the way the composition that shows it brings the clip to the effects ([colourOf]): the chain's
+ * decoding (floating point, the unclamped YUV read) and, for an HDR clip, the tone mapping that composition runs – the
+ * preview's after its first path failed on the phone, the export's fallback attempt. Every caller passes its
+ * composition's HDR mode ([file], [fullFile], [ensure], [await]): a picture made one way is never shown for another.
  */
 object FrameHolds {
     /** Increments when a picture is ready (playback is then rebuilt). */
@@ -46,11 +51,13 @@ object FrameHolds {
 
     /**
      * The pictures' version, in their names: 3 = the chain's values in 16 bits over −1..2, 4 = over −1.5..2.5 (every
-     * value the chain's read gives, see [HoldImage.LO]; 3 cut the brightest saturated blues). Pictures of earlier versions
-     * (8-bit PNG made from a clamped copy, or a range that cut values) and their videos are deleted when the app starts
-     * ([clean]) and made again when a timeline needs them.
+     * value the chain's read gives, see [HoldImage.LO]; 3 cut the brightest saturated blues), 5 = keyed by the decoding
+     * and the tone mapping they were made with ([colourOf]; 4 always assumed the first tone mapping), and played live
+     * from the picture's own values ([HoldVideos]; 4's videos cut them to −0.07..1.09). Pictures of earlier versions
+     * (8-bit PNG made from a clamped copy, a range that cut values, a key without the decoding) and their videos are
+     * deleted when the app starts ([clean]) and made again when a timeline needs them.
      */
-    internal const val VERSION = 4
+    internal const val VERSION = 5
     internal const val PREFIX = "h${VERSION}_"
     private const val PART = ".part"
 
@@ -78,24 +85,50 @@ object FrameHolds {
         d.listFiles()?.forEach { f -> if (!f.name.startsWith(PREFIX) || f.name.endsWith(PART) || f.name.endsWith(".tmp")) f.delete() }
     }
 
+    /** Composition.HDR_MODE_KEEP_HDR: no tone mapping in the composition (an SDR timeline, or every HDR clip from its proxy). */
+    private const val KEEP = androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR
+
     /**
-     * A picture's key: the file and the frame's time (ms), and for an HDR clip the tone mapping it was made with (a setting
-     * changed makes it again). Not yet the file's own version (A15-F08: a file replaced under the same address).
+     * A picture's key: the file (with its generation, F08), the frame's time (ms) and how a composition with [hdrMode]
+     * brings the clip to the effects ([colourOf]).
      */
-    internal fun key(uri: Uri, sec: Double, toneMap: Int? = toneOf(uri)): String =
+    internal fun key(uri: Uri, sec: Double, hdrMode: Int = KEEP): String =
         // (with the source's generation, F08: a freeze frame of an older file is never shown for the new one)
-        MessageDigest.getInstance("SHA-1").digest(("v$VERSION|$uri|${SourceIds.tag(uri)}@${Math.round(sec * 1000)}" + (toneMap?.let { "|tm$it" } ?: "")).toByteArray())
+        MessageDigest.getInstance("SHA-1").digest(("v$VERSION|$uri|${SourceIds.tag(uri)}@${Math.round(sec * 1000)}|" + colourOf(uri, hdrMode)).toByteArray())
             .joinToString("") { "%02x".format(it) }
 
-    /** The tone mapping an HDR clip's picture is made with (null: SDR, or not known yet). */
-    private fun toneOf(uri: Uri): Int? = if (Perf.cachedHdr(uri) == true) VideoPipeline.toneMapMode(true, false) else null
+    /**
+     * What a freeze frame of [uri] holds besides the file and the time – whatever changes its values before the effects
+     * (A15-F23): the chain's precision (floating-point or 8-bit textures), its YUV read (the file's own matrix unclamped,
+     * super-whites and sub-blacks kept – or the driver's), and for an HDR clip the tone mapping of a composition with
+     * [hdrMode] ([toneFor]). In the picture's key and in every pre-rendered part made with it (RenderCache.stillKey): a
+     * picture made another way is made again, never shown as this one.
+     */
+    fun colourOf(uri: Uri, hdrMode: Int = KEEP): String =
+        "c" + (if (androidx.media3.effect.KlippPrecision.highPrecision) "f" else "8") + (if (androidx.media3.effect.KlippPrecision.sdrYuv) "y" else "") +
+            (toneOf(uri, hdrMode)?.let { "|tm$it" } ?: "")
+
+    /**
+     * The tone mapping an HDR clip's freeze frame is made with in a composition with [hdrMode]: the composition's own when
+     * it tone-maps (the first path, or the other one after it failed – the preview's hdrCodecFailed, the export's
+     * fallback attempt); one that keeps HDR (the preview's HDR clips all from their proxies) shows it tone-mapped the
+     * first way.
+     */
+    fun toneFor(hdrMode: Int): Int = when (hdrMode) {
+        androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL,
+        androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC -> hdrMode
+        else -> VideoPipeline.toneMapMode(true, false)
+    }
+
+    /** The tone mapping [uri]'s picture is made with in a composition with [hdrMode] (null: SDR, or not known yet). */
+    private fun toneOf(uri: Uri, hdrMode: Int): Int? = if (Perf.cachedHdr(uri) == true) toneFor(hdrMode) else null
 
     private fun fullName(k: String) = "$PREFIX$k.png"
     private fun quickName(k: String) = "$PREFIX$k.q.png"
     private fun ready(f: File) = f.exists() && f.length() > 0
 
-    internal fun fullFor(uri: Uri, sec: Double): File? = dir?.let { File(it, fullName(key(uri, sec))) }
-    internal fun quickFor(uri: Uri, sec: Double): File? = dir?.let { File(it, quickName(key(uri, sec))) }
+    internal fun fullFor(uri: Uri, sec: Double, hdrMode: Int = KEEP): File? = dir?.let { File(it, fullName(key(uri, sec, hdrMode))) }
+    internal fun quickFor(uri: Uri, sec: Double, hdrMode: Int = KEEP): File? = dir?.let { File(it, quickName(key(uri, sec, hdrMode))) }
 
     private val sizes = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
@@ -106,17 +139,23 @@ object FrameHolds {
         if (o.outWidth > 0 && o.outHeight > 0) minOf(o.outWidth, o.outHeight) else 0
     }.takeIf { it > 0 }
 
-    /** The picture for [uri] at [sec] for playback: the full one, else the quick one meanwhile (null: none yet). */
-    fun file(uri: Uri, sec: Double): File? {
+    /**
+     * The picture for [uri] at [sec] for playback in a composition with [hdrMode]: the full one, else the quick one
+     * meanwhile (null: none yet).
+     */
+    fun file(uri: Uri, sec: Double, hdrMode: Int = KEEP): File? {
         val d = dir ?: return null
-        val k = key(uri, sec)
+        val k = key(uri, sec, hdrMode)
         return File(d, fullName(k)).takeIf(::ready) ?: File(d, quickName(k)).takeIf(::ready)
     }
 
-    /** The export's and the pre-render's picture: only the one from the original at full size (null: not made yet). */
-    fun fullFile(uri: Uri, sec: Double): File? {
+    /**
+     * The export's and the pre-render's picture in a composition with [hdrMode]: only the one from the original at full
+     * size (null: not made yet).
+     */
+    fun fullFile(uri: Uri, sec: Double, hdrMode: Int = KEEP): File? {
         val d = dir ?: return null
-        return File(d, fullName(key(uri, sec))).takeIf(::ready)
+        return File(d, fullName(key(uri, sec, hdrMode))).takeIf(::ready)
     }
 
     /** The quick picture's longest side (the preview plays at most this size). */
@@ -134,12 +173,12 @@ object FrameHolds {
     /** The proxy of [uri], if there is one (tests replace it). */
     internal var proxyOf: (Uri) -> Uri? = { u -> Proxies.videoUri(u).takeIf { it != u } }
 
-    /** Make the missing pictures, in the background. */
-    fun ensure(context: Context, holds: Collection<Pair<Uri, Double>>) {
+    /** Make the missing pictures for a composition with [hdrMode], in the background. */
+    fun ensure(context: Context, holds: Collection<Pair<Uri, Double>>, hdrMode: Int = KEEP) {
         val app = context.applicationContext
         val d = dir(app)
         for ((uri, sec) in holds) {
-            val k = key(uri, sec)
+            val k = key(uri, sec, hdrMode)
             val full = File(d, fullName(k))
             // (the quick one is no longer read: this is called before playback builds again)
             if (ready(full)) { dropQuick(d, k); continue }
@@ -147,14 +186,14 @@ object FrameHolds {
             // first a quick one (the proxy, the preview's size), so playback has the freeze frame at once
             val quick = File(d, quickName(k))
             if (!ready(quick) && quickTried.add("$k|${proxy ?: uri}")) quickWorker.execute {
-                val ok = runCatching { extractQuick(app, proxy ?: uri, proxy != null, sec, quick) }
+                val ok = runCatching { extractQuick(app, proxy ?: uri, proxy != null, sec, quick, hdrMode) }
                     .onFailure { se.gendut.klipp.CrashReport.note("freeze frame (quick): ${it.message}") }.isSuccess
                 if (ok && !ready(full)) main.post { revision++ }
             }
             if (k in failed) continue
             synchronized(pending) { if (!pending.add(k)) continue }
             worker.execute {
-                val ok = runCatching { extractFull(app, uri, sec, full) }
+                val ok = runCatching { extractFull(app, uri, sec, full, hdrMode) }
                     .onFailure { if (failed.add(k)) se.gendut.klipp.CrashReport.note("freeze frame: ${it.message}") }
                     .isSuccess
                 synchronized(pending) { pending.remove(k) }
@@ -164,18 +203,19 @@ object FrameHolds {
     }
 
     /**
-     * All full pictures (the export, the pre-render): missing ones are taken from the original now. One the original
-     * can't give is an error – never the proxy's picture in its place.
+     * All full pictures for a composition with [hdrMode] (the export – each attempt with its own tone mapping –, the
+     * pre-render): missing ones are taken from the original now. One the original can't give is an error – never the
+     * proxy's picture in its place.
      */
-    suspend fun await(context: Context, holds: Collection<Pair<Uri, Double>>) = withContext(Dispatchers.IO) {
+    suspend fun await(context: Context, holds: Collection<Pair<Uri, Double>>, hdrMode: Int = KEEP) = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         val d = dir(app)
         for ((uri, sec) in holds) {
-            val k = key(uri, sec)
+            val k = key(uri, sec, hdrMode)
             val f = File(d, fullName(k))
             if (ready(f)) continue
             try {
-                extractFull(app, uri, sec, f)
+                extractFull(app, uri, sec, f, hdrMode)
                 failed.remove(k)
             } catch (e: Exception) {
                 se.gendut.klipp.CrashReport.note("freeze frame for the export: ${uri.lastPathSegment} at $sec s (${e.message})")
@@ -193,17 +233,17 @@ object FrameHolds {
     private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
     private fun lockOf(out: File): Any = locks.getOrPut(out.path) { Any() }
 
-    /** The full picture: from the original only, at full size. */
-    private fun extractFull(c: Context, uri: Uri, sec: Double, out: File) = synchronized(lockOf(out)) {
+    /** The full picture: from the original only, at full size (an HDR clip tone-mapped as a composition with [hdrMode] does). */
+    private fun extractFull(c: Context, uri: Uri, sec: Double, out: File, hdrMode: Int) = synchronized(lockOf(out)) {
         // the background extraction and a render's/the export's await can ask for the same picture at once
         if (ready(out)) return@synchronized
-        store(take(c, uri, sec, MAX_SIDE, FULL_WAIT_MS), out)
+        store(take(c, uri, sec, MAX_SIDE, FULL_WAIT_MS, hdrMode), out)
     }
 
     /** The quick picture: from [source] (the proxy when [fromProxy], marked so), at the preview's size. */
-    private fun extractQuick(c: Context, source: Uri, fromProxy: Boolean, sec: Double, out: File) = synchronized(lockOf(out)) {
+    private fun extractQuick(c: Context, source: Uri, fromProxy: Boolean, sec: Double, out: File, hdrMode: Int) = synchronized(lockOf(out)) {
         if (ready(out)) return@synchronized
-        val p = take(c, source, sec, QUICK_SIDE, QUICK_WAIT_MS)
+        val p = take(c, source, sec, QUICK_SIDE, QUICK_WAIT_MS, hdrMode)
         store(if (fromProxy) p.marked(HoldImage.FROM_PROXY) else p, out)
     }
 
@@ -253,18 +293,21 @@ object FrameHolds {
         }
     }
 
-    /** Where frames come from (tests replace it): null = [take]'s own way. */
-    internal var taker: ((Context, Uri, Double, Int, Long) -> Picture)? = null
+    /**
+     * Where frames come from (tests replace it): null = [take]'s own way. Its last argument is the HDR mode of the
+     * composition the picture is made for (see [toneFor]).
+     */
+    internal var taker: ((Context, Uri, Double, Int, Long, Int) -> Picture)? = null
 
     /**
      * The frame at [sec] (closest, as the player shows it), at most [side] pixels: through the video chain ([VideoStill],
-     * waiting at most [waitMs]) – an HDR file tone-mapped as the preview and an SDR export do it – else Android's frame
-     * grabber.
+     * waiting at most [waitMs]) – an HDR file tone-mapped as a composition with [hdrMode] does it ([toneFor]) – else
+     * Android's frame grabber.
      */
-    private fun take(c: Context, uri: Uri, sec: Double, side: Int, waitMs: Long): Picture {
-        taker?.let { return it(c, uri, sec, side, waitMs) }
+    private fun take(c: Context, uri: Uri, sec: Double, side: Int, waitMs: Long, hdrMode: Int): Picture {
+        taker?.let { return it(c, uri, sec, side, waitMs, hdrMode) }
         val hdr = Perf.isHdr(c, uri) == true
-        val tone = if (hdr) VideoPipeline.toneMapMode(true, false) else androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR
+        val tone = if (hdr) toneFor(hdrMode) else KEEP
         VideoStill.grabFrame(c, uri, sec, side, waitMs, tone)?.let { f ->
             return pictureOf(f, HoldImage.FROM_CHAIN or (if (hdr) HoldImage.TONE_MAPPED else 0), if (hdr) tone else 0)
         }

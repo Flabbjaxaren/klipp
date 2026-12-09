@@ -151,6 +151,10 @@ object Perf {
     /** Only what's already probed (null = not yet) – never blocks. */
     fun cachedHdr(uri: Uri): Boolean? = synchronized(hdrCache) { hdrCache[uri.toString()] }
 
+    /** Tests: [uri] as probed [hdr] (null: not probed). */
+    @androidx.annotation.VisibleForTesting
+    internal fun hdrForTest(uri: Uri, hdr: Boolean?) = synchronized(hdrCache) { if (hdr == null) hdrCache.remove(uri.toString()) else hdrCache[uri.toString()] = hdr }
+
     /** Files [prefetchHdr] is reading now. */
     private val hdrPending: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 

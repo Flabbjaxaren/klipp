@@ -66,7 +66,7 @@ class FrameHoldsTest {
     @Test fun theExportNeverTakesTheProxysPictureForTheOriginals() {
         FrameHolds.proxyOf = { u -> if (u == original) proxy else null }
         // the original can't be read (as MediaMetadataRetriever with APV), the proxy can
-        FrameHolds.taker = { _, uri, _, _, _ -> if (uri == original) error("no decoder") else FrameHolds.pictureOf(frame(), HoldImage.FROM_CHAIN or HoldImage.FROM_PROXY) }
+        FrameHolds.taker = { _, uri, _, _, _, _ -> if (uri == original) error("no decoder") else FrameHolds.pictureOf(frame(), HoldImage.FROM_CHAIN or HoldImage.FROM_PROXY) }
         val r = runCatching { kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(original to 1.0)) } }
         assertTrue("the export stops instead of using the proxy's picture", r.isFailure)
         assertNull(FrameHolds.fullFile(original, 1.0)?.takeIf { it.exists() })
@@ -136,7 +136,7 @@ class FrameHoldsTest {
             // the export takes it again: from the original only
             FrameHolds.proxyOf = { u -> if (u == original) proxy else null }
             val asked = ArrayList<Uri>()
-            FrameHolds.taker = { _, uri, _, _, _ -> synchronized(asked) { asked += uri }; FrameHolds.pictureOf(frame()) }
+            FrameHolds.taker = { _, uri, _, _, _, _ -> synchronized(asked) { asked += uri }; FrameHolds.pictureOf(frame()) }
             kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(original to 1.0)) }
             assertEquals(listOf(original), asked)
             val now = FrameHolds.fullFile(original, 1.0)
@@ -186,7 +186,7 @@ class FrameHoldsTest {
 
     @Test fun aSaveThatFailsLeavesNothingBehind() {
         val out = FrameHolds.fullFor(original, 2.0)!!
-        FrameHolds.taker = { _, _, _, _, _ -> error("the chain stopped") }
+        FrameHolds.taker = { _, _, _, _, _, _ -> error("the chain stopped") }
         runCatching { kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(original to 2.0)) } }
         assertFalse(out.exists())
         assertTrue(out.parentFile!!.listFiles().orEmpty().none { it.name.endsWith(".part") || it.name.endsWith(".tmp") })
@@ -198,8 +198,96 @@ class FrameHoldsTest {
      */
     @Test fun aPreRenderedPartWithAFreezeFrameIsMadeAgainFromTheNewPicture() {
         val k = se.gendut.klipp.engine.RenderCache.stillKey(original, 1.0)
-        assertTrue(k, k.endsWith(",h${FrameHolds.VERSION}"))
+        assertTrue(k, k.contains(",h${FrameHolds.VERSION},"))
         assertTrue(k.startsWith("S$original"))
+    }
+
+    private val keep = androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR
+    private val first get() = se.gendut.klipp.engine.VideoPipeline.toneMapMode(true, false)
+    private val fallback get() = se.gendut.klipp.engine.VideoPipeline.toneMapMode(true, true)
+
+    /**
+     * A15-F23: an HDR clip's freeze frame is made with the tone mapping of the composition that shows it. The export's
+     * fallback attempt (ExportAttempts: the other path after the first failed) and the preview after its first path failed
+     * (hdrCodecFailed) tone-map the moving clip the other way – their freeze frame is a picture of its own, taken with that
+     * path, never the first path's under the same name. A composition that keeps HDR (the preview's HDR clips all from
+     * their proxies) shows the first path's.
+     */
+    @Test fun theFallbackToneMappingHasAFreezeFrameOfItsOwn() {
+        se.gendut.klipp.engine.Perf.hdrForTest(original, true)
+        try {
+            assertNotEquals(first, fallback)
+            val asked = ArrayList<Int>()
+            FrameHolds.taker = { _, _, _, _, _, mode ->
+                val tone = FrameHolds.toneFor(mode)
+                synchronized(asked) { asked += tone }
+                FrameHolds.pictureOf(frame(), HoldImage.FROM_CHAIN or HoldImage.TONE_MAPPED, tone)
+            }
+            kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(original to 1.0), first) }
+            val a = FrameHolds.fullFile(original, 1.0, first)
+            assertNotNull(a)
+            assertNull("the fallback's export has no picture yet – not the first path's", FrameHolds.fullFile(original, 1.0, fallback))
+            assertNull("nor the preview after its first path failed", FrameHolds.file(original, 1.0, fallback))
+            // the fallback attempt's await takes it with the fallback's path
+            kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(original to 1.0), fallback) }
+            val b = FrameHolds.fullFile(original, 1.0, fallback)
+            assertNotNull(b)
+            assertNotEquals(a, b)
+            assertEquals(listOf(first, fallback), asked)
+            assertEquals("the picture says how it was tone-mapped", fallback, b!!.inputStream().use { HoldImage.info(it) }!!.toneMap)
+            assertEquals(first, a!!.inputStream().use { HoldImage.info(it) }!!.toneMap)
+            // HDR kept in the composition (its HDR clips from their proxies): the first path's picture
+            assertEquals(a, FrameHolds.fullFile(original, 1.0, keep))
+            // an SDR clip's picture is the same whatever the composition's HDR mode
+            se.gendut.klipp.engine.Perf.hdrForTest(original, false)
+            assertEquals(FrameHolds.fullFor(original, 1.0, first), FrameHolds.fullFor(original, 1.0, fallback))
+            assertEquals(FrameHolds.fullFor(original, 1.0, keep), FrameHolds.fullFor(original, 1.0, fallback))
+        } finally {
+            se.gendut.klipp.engine.Perf.hdrForTest(original, null)
+        }
+    }
+
+    /**
+     * A15-F23: whatever changes the freeze frame's values before the effects is part of its identity – the chain's
+     * precision (floating point or 8 bits), its YUV read (unclamped: super-whites kept) and an HDR clip's tone mapping (the
+     * setting) – and of every pre-rendered part made with it (RenderCache.stillKey): a part rendered from a picture made
+     * another way is rendered again. An SDR clip's key doesn't follow the tone-mapping setting.
+     */
+    @Test fun theDecodingAndToneMappingArePartOfTheFreezeFramesIdentity() {
+        val yuv = androidx.media3.effect.KlippPrecision.sdrYuv
+        val float = androidx.media3.effect.KlippPrecision.highPrecision
+        val tone = se.gendut.klipp.engine.VideoPipeline.hdrToneMap
+        val sdr = Uri.parse("file:///m/sdr.mp4")
+        se.gendut.klipp.engine.Perf.hdrForTest(original, true)
+        se.gendut.klipp.engine.Perf.hdrForTest(sdr, false)
+        try {
+            fun ids() = listOf(FrameHolds.key(original, 1.0, keep), se.gendut.klipp.engine.RenderCache.stillKey(original, 1.0),
+                FrameHolds.key(sdr, 1.0, keep), se.gendut.klipp.engine.RenderCache.stillKey(sdr, 1.0))
+            androidx.media3.effect.KlippPrecision.sdrYuv = false
+            androidx.media3.effect.KlippPrecision.highPrecision = true
+            val base = ids()
+            androidx.media3.effect.KlippPrecision.sdrYuv = true
+            val unclamped = ids()
+            for (i in base.indices) assertNotEquals("the YUV read ($i)", base[i], unclamped[i])
+            androidx.media3.effect.KlippPrecision.highPrecision = false
+            val eight = ids()
+            for (i in base.indices) assertNotEquals("8-bit textures ($i)", unclamped[i], eight[i])
+            androidx.media3.effect.KlippPrecision.highPrecision = true
+            assertEquals(unclamped, ids())
+            // the tone-mapping setting: the HDR clip's picture and parts change, the SDR clip's stay
+            se.gendut.klipp.engine.VideoPipeline.setHdrToneMap(app, 1 - tone)
+            val other = ids()
+            assertNotEquals(unclamped[0], other[0])
+            assertNotEquals(unclamped[1], other[1])
+            assertEquals(unclamped[2], other[2])
+            assertEquals(unclamped[3], other[3])
+        } finally {
+            androidx.media3.effect.KlippPrecision.sdrYuv = yuv
+            androidx.media3.effect.KlippPrecision.highPrecision = float
+            se.gendut.klipp.engine.VideoPipeline.setHdrToneMap(app, tone)
+            se.gendut.klipp.engine.Perf.hdrForTest(original, null)
+            se.gendut.klipp.engine.Perf.hdrForTest(sdr, null)
+        }
     }
 
     @Test fun aFreezeFramesVideoKeepsTheValuesAPicturesStaysAsItWas() {

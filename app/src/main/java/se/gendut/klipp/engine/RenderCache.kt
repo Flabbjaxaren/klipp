@@ -441,9 +441,18 @@ object RenderCache {
 
     /**
      * A freeze frame in a chunk's key: the file, the source's size, the frame's time – and the version of its picture
-     * (FrameHolds.VERSION: a part rendered from an 8-bit picture is made again from the 16-bit one, A15-F23).
+     * (FrameHolds.VERSION: a part rendered from an 8-bit picture is made again from the 16-bit one, A15-F23) and what the
+     * picture is made with (FrameHolds.colourOf: the chain's decoding and, for an HDR clip, the render's tone mapping – a
+     * part rendered from a picture made another way is made again).
      */
-    internal fun stillKey(u: Uri?, sec: Double): String = "S" + u + (u?.let { SourceIds.tag(it) } ?: "") + refKey(u) + "," + r(sec) + ",h" + FrameHolds.VERSION
+    internal fun stillKey(u: Uri?, sec: Double): String = "S" + u + (u?.let { SourceIds.tag(it) } ?: "") + refKey(u) + "," + r(sec) + ",h" + FrameHolds.VERSION +
+        (u?.let { "," + FrameHolds.colourOf(it, hdrModeFor(true)) } ?: "")
+
+    /**
+     * The HDR mode a render runs with ([render], [renderRange]): the first tone mapping when the timeline has HDR clips. The
+     * freeze frames it reads are made for it ([FrameHolds.await]), and its chunks' keys name them so ([stillKey]).
+     */
+    internal fun hdrModeFor(anyHdr: Boolean): Int = VideoPipeline.toneMapMode(anyHdr, false)
 
     /** The source's size (the film's reference, see SourceSizes): a piece rendered before it was known is made again. */
     private fun refKey(u: Uri?): String = ",r" + (SourceSizes.short(u) ?: 0)
@@ -921,12 +930,13 @@ object RenderCache {
         val src = if (export != null) uriOf else sourcesOf(s, uriOf, short)
         // the same reading as a chunk's: from before [a] and one frame past [b] when the timeline goes on
         val end = renderEnd(s, Chunk(a, b, "", false))
-        FrameHolds.await(context, FrameHolds.holdsOf(s, uriOf))
+        val anyHdr = withContext(Dispatchers.IO) { CompositionBuilder.anyHdr(context, s, probe = true, uriOf = uriOf) }
+        // (the freeze frames made for this render's tone mapping, as its composition reads them)
+        FrameHolds.await(context, FrameHolds.holdsOf(s, uriOf), hdrModeFor(anyHdr))
         Reversals.await(context, s, uriOf)
         FrameSnap.await(context, s, src)
-        val anyHdr = withContext(Dispatchers.IO) { CompositionBuilder.anyHdr(context, s, probe = true, uriOf = uriOf) }
         val built = CompositionBuilder.buildFull(
-            s, uriOf, Look.NONE, overlays = false, grades = grades, hdrMode = VideoPipeline.toneMapMode(anyHdr, false),
+            s, uriOf, Look.NONE, overlays = false, grades = grades, hdrMode = hdrModeFor(anyHdr),
             videoUriOf = src,
             previewShort = if (export == null) short else 0, range = (a - preRollFor(context, s, uriOf, a, export = export != null, short = short))..end, visibleFrom = a, output = settings,
         ) ?: return Result.failure(IllegalStateException("nothing to render in $a–$b"))
@@ -1038,14 +1048,14 @@ object RenderCache {
         var done = 0.0
         progress = 0f
         try {
-            // the freeze frames and the reversed clips' files must exist (as in the export)
-            FrameHolds.await(context, FrameHolds.holdsOf(s, uriOf))
+            val anyHdr = withContext(Dispatchers.IO) { CompositionBuilder.anyHdr(context, s, probe = true, uriOf = uriOf) }
+            // the freeze frames (made for the renders' tone mapping) and the reversed clips' files must exist (as in the export)
+            FrameHolds.await(context, FrameHolds.holdsOf(s, uriOf), hdrModeFor(anyHdr))
             Reversals.await(context, s, uriOf)
             // the clips' first frame times (their in points on their own frames, see FrameSnap)
             val short = s.sequence?.let { VideoPipeline.renderShortFor(it.width, it.height) } ?: VideoPipeline.previewShort
             val src = sourcesOf(s, uriOf, short)
             FrameSnap.await(context, s, src)
-            val anyHdr = withContext(Dispatchers.IO) { CompositionBuilder.anyHdr(context, s, probe = true, uriOf = uriOf) }
             var n = 0
             for (c in list) {
                 while (!canWork()) kotlinx.coroutines.delay(300)
@@ -1077,7 +1087,7 @@ object RenderCache {
                 current = c.a to c.b
                 currentDone = 0f
                 val built = CompositionBuilder.buildFull(
-                    s, uriOf, Look.NONE, overlays = false, grades = grades, hdrMode = VideoPipeline.toneMapMode(anyHdr, false),
+                    s, uriOf, Look.NONE, overlays = false, grades = grades, hdrMode = hdrModeFor(anyHdr),
                     videoUriOf = src, previewShort = short,
                     range = (c.a - preRollFor(context, s, uriOf, c.a, export = false, short = short))..renderEnd(s, c), visibleFrom = c.a, output = renderSettings(s, short),
                 ) ?: run { done += c.b - c.a; continue }
