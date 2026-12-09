@@ -93,8 +93,37 @@ object McrawConvert {
      * can't be read) – developing it again gives the same; a placeholder for it is taken out of the project.
      * [soundLost]: the source has sound, the develop was made without it – why (said at the import, kept with the develop,
      * see [McrawStore.Info.soundLost]); null when the sound is in the file or the source has none.
+     * [codecStuck]: not developed because a call in the phone's codec or storage never returned – this develop's, or
+     * earlier ones' (refused, see [RawJobs]): nothing to do with the file, so a placeholder for it stays.
      */
-    class Result(val uri: Uri?, val summary: String, val log: String, val unreadable: Boolean = false, val soundLost: SoundLoss? = null)
+    class Result(val uri: Uri?, val summary: String, val log: String, val unreadable: Boolean = false, val soundLost: SoundLoss? = null,
+                 val codecStuck: Boolean = false)
+
+    /** A develop not made because a call never returned ([RawJobs.Ended.Stuck] in [what]), or refused ([RawJobs.refusal]). */
+    internal fun stuckResult(what: String?): Result =
+        if (what == null) Result(null, RawJobs.refusal() ?: se.gendut.klipp.Str.t(se.gendut.klipp.R.string.mcraw_stuck_refused), "", codecStuck = true)
+        else Result(null, se.gendut.klipp.Str.t(se.gendut.klipp.R.string.mcraw_stuck, what), "stuck in $what", codecStuck = true)
+
+    /**
+     * What a develop has open at its end ([name]), let go by [letGo]: its [stop] (none for a surface or a file) and its
+     * [release] or close.
+     */
+    internal class Open(val name: String, val stop: (() -> Unit)?, val release: () -> Unit)
+
+    /**
+     * Lets [open] go, in order, on the develop's own thread – each stop and release a call of its own ([RawJobs.Job.call]):
+     * a stop that throws still has its release; a call that never returns leaves the develop stuck right there, and
+     * nothing after it is let go (a muxer's file descriptor isn't closed under a muxer that may still write). The errors,
+     * by name.
+     */
+    internal fun letGo(job: RawJobs.Job, open: List<Open>): List<Pair<String, Throwable>> {
+        val errors = ArrayList<Pair<String, Throwable>>()
+        for (o in open) {
+            o.stop?.let { s -> job.call("${o.name}: stop()", block = s)?.let { errors += "${o.name}: stop()" to it } }
+            job.call("${o.name}: release()", block = o.release)?.let { errors += "${o.name}: release()" to it }
+        }
+        return errors
+    }
 
     /**
      * Why a develop is without the sound its source has (A15-F19 – it went in as if the source had none): [reason] one of
@@ -145,25 +174,43 @@ object McrawConvert {
      * Develops [src] into [outFile] (written as .part, renamed when done) at [ei] (≤ 0: Auto, see [autoEi]) into [out]
      * (an [OpenDrt.Input] key). [draft]: half size, each 2×2 CFA block one pixel (no demosaic) – a quick develop for
      * editing; the full one follows (McrawStore). Blocking: call off the main thread.
+     *
+     * The develop runs on a thread of its own that owns everything it opens ([RawJobs]); this returns when it ends – or
+     * as soon as one of its calls hangs past its time, as stuck ([Result.codecStuck]), the thread left where it hangs.
+     * With [RawJobs.MAX_STUCK] develops stuck it is refused at once.
      */
     fun convert(ctx: Context, src: Uri, outFile: java.io.File, ei: Int, out: String = OpenDrt.Input.SLOG3.key,
                 draft: Boolean = false, high: Boolean = false, progress: (Float) -> Unit): Result {
+        if (RawJobs.refusal() != null) return stuckResult(null)
         val outIn = OpenDrt.Input.of(out)
-        // the develop runs below the app's own threads (decoding, sound and drawing alike), so the app stays responsive
-        // while clips develop – the screen was hard to use during an import
-        val myTid = android.os.Process.myTid()
-        val oldPriority = runCatching { android.os.Process.getThreadPriority(myTid) }.getOrDefault(0)
-        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
-        try { return convert0(ctx, src, draft, outFile, ei, outIn, high, progress) }
-        finally { runCatching { android.os.Process.setThreadPriority(myTid, oldPriority) } }
+        val ended = RawJobs.run("develop") { job ->
+            // the develop runs below the app's own threads (decoding, sound and drawing alike), so the app stays responsive
+            // while clips develop – the screen was hard to use during an import
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+            // (a develop given up on says nothing more: its progress would stand for the next one's)
+            convert0(ctx, src, draft, outFile, ei, outIn, high, job) { p -> if (!job.abandoned) progress(p) }
+        }
+        return when (ended) {
+            is RawJobs.Ended.Done -> ended.value
+            // (said in the crash report's trail by RawJobs – no file written here: the storage may be what hangs)
+            is RawJobs.Ended.Stuck -> stuckResult(ended.what)
+        }
     }
 
+    /**
+     * [autoEi] for the develop's file name, on a thread of its own (a native read of the file, which can hang with the
+     * storage): the EI (null: it couldn't be measured), or stuck.
+     */
+    internal fun autoEiJob(ctx: Context, src: Uri): RawJobs.Ended<Int?> =
+        RawJobs.run("auto-ei") { job -> job.step("measuring the exposure (native read of the middle frame)"); autoEi(ctx, src) }
+
     private fun convert0(ctx: Context, src: Uri, draft: Boolean, outFile: java.io.File, ei0: Int, outIn: OpenDrt.Input,
-                         high: Boolean, progress: (Float) -> Unit): Result {
+                         high: Boolean, job: RawJobs.Job, progress: (Float) -> Unit): Result {
         val tCall = System.nanoTime()
         val log = StringBuilder()
         // (the sound thread writes here too)
         fun line(s: String) { synchronized(log) { log.append(s).append('\n') } }
+        job.step("opening the RAW video")
         val lib = RawLib.of(ctx, src) ?: return Result(null, "Not a RAW video Klipp develops (MCRAW, RRAW or a DNG folder)", "", unreadable = true)
         if (!lib.available) return Result(null, "RAW library not loaded", "")
         val name = runCatching {
@@ -171,8 +218,11 @@ object McrawConvert {
         }.getOrNull() ?: "mcraw"
         val source = lib.openSource(ctx, src) ?: return Result(null, "Could not open it as RAW video (MCRAW, RRAW or a DNG folder)", "", unreadable = true)
         val h = source.h
-        val part = java.io.File(outFile.path + ".part")
+        // (a part file of this develop's own: one stuck with its muxer on a part file must never share it with the next
+        // develop of the same file and settings)
+        val part = java.io.File(outFile.path + "." + job.id + ".part")
         try {
+            job.step("reading the RAW video's details and its middle frame (native)")
             val info = JSONObject(lib.info(h))
             val c = info.getJSONObject("container")
             val frames = info.getJSONArray("frames")
@@ -211,6 +261,7 @@ object McrawConvert {
             if (roomFree < roomNeed) throw NoRoom(roomNeed, roomFree)
 
             val tAuto = System.nanoTime()
+            job.step("measuring the exposure (native read of the middle frame)")
             val ei = ei0.takeIf { it > 0 } ?: autoEi(ctx, src) ?: 800
             if (ei0 <= 0) line("auto EI: $ei in ${ms(System.nanoTime() - tAuto)} ms")
             line("developed at EI $ei (sensor clip ${"%.1f".format(headroom(ei))} stops over 18 % grey)")
@@ -219,6 +270,7 @@ object McrawConvert {
             val camToOut = colorMatrix(c, ff, outIn.gamut)
             line("cfa $cfa  camera → ${outIn.label}: ${camToOut.joinToString { "%.4f".format(it) }}")
 
+            job.step("creating the output file")
             part.parentFile?.mkdirs()
             val outPfd = android.os.ParcelFileDescriptor.open(part, android.os.ParcelFileDescriptor.MODE_CREATE or
                 android.os.ParcelFileDescriptor.MODE_TRUNCATE or android.os.ParcelFileDescriptor.MODE_READ_WRITE)
@@ -272,6 +324,24 @@ object McrawConvert {
                     } finally { rs?.close() }
                 }.apply { this.name = "mcraw-read-$t"; start() }
             }
+            // a develop given up on as stuck (its own thread left where it hangs): its readers and its sound are told to stop
+            // – a flag and an interrupt, nothing closed – and let their own handles and codec go as they end
+            job.onAbandon { stop.set(true); readers.forEach { it.interrupt() }; sound?.stop() }
+            // the readers told to stop (once the frames are all read, or on the way out): a reader still in a native read
+            // after its wait goes on with its own handle and counts as stuck until it returns (RawJobs.linger)
+            var readersStopped = false
+            fun stopReaders() {
+                if (readersStopped) return
+                readersStopped = true
+                stop.set(true)
+                readers.forEach { it.interrupt() }
+                job.step("waiting for the frame readers")
+                readers.forEach { it.join(2000) }
+                readers.filter { it.isAlive }.forEach {
+                    line("${it.name}: still reading after 2 s – left with its own handle")
+                    RawJobs.linger(job, it, "${it.name} (a native read of the RAW file, on its own handle)")
+                }
+            }
 
             var encoded = 0
             var failed = 0
@@ -296,12 +366,14 @@ object McrawConvert {
                     setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
                     setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
                 }
+                job.step("starting the video encoder ($codecName)")
                 val codec = MediaCodec.createByCodecName(codecName)
                 openCodec = codec
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 val inputSurface = codec.createInputSurface()
                 openSurface = inputSurface
                 codec.start()
+                job.step("starting the muxer")
                 val muxer = MediaMuxer(outPfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
                 openMuxer = muxer
                 if (rotation != 0) muxer.setOrientationHint(rotation)
@@ -336,6 +408,7 @@ object McrawConvert {
                                 // FLAC takes a while – F118: after 10 s the video went on without it, silently). Waited
                                 // for until the sound thread ends (it completes it, with null when there is none), at most
                                 // SOUND_WAIT_S
+                                job.step("waiting for the sound's format", SOUND_WAIT_S * 1000 + RawJobs.stepMs)
                                 audioTrack = sound?.format(SOUND_WAIT_S)?.let { f ->
                                     runCatching { muxer.addTrack(f) }.onFailure { line("sound: its track couldn't be added – $it") }.getOrNull()
                                 } ?: -1
@@ -356,14 +429,19 @@ object McrawConvert {
                 var lastPts = Long.MIN_VALUE
                 var stepped = 0
                 val frameNs = (1e9 / fps).toLong().coerceAtLeast(1L)
+                job.step("setting up the GPU")
                 val gl = Gl(inputSurface, w, hh, ch, ow, oh)
                 try {
                     gl.setup(cfa, c, camToOut, headroom(ei), draft, outIn.oetf)
                     for (k in 0 until n) {
                         var t = System.nanoTime()
+                        // (each part of a frame a step of its own: a hang is named where it is – the readers' native read,
+                        // the swap into the encoder's surface, the muxer's write)
+                        job.step("frame $k of $n: waiting for its read")
                         val f = readyQ[k % READERS].poll(20, java.util.concurrent.TimeUnit.SECONDS) ?: error("reading the frames stopped at $k")
                         var t2 = System.nanoTime(); tWait += t2 - t; t = t2
                         if (f.meta == null) { failed++; free.put(f.buf); continue }
+                        job.step("frame $k of $n: drawing it into the encoder's surface (eglSwapBuffers)")
                         gl.drawFrame(f.buf, f.meta, c)
                         free.put(f.buf)
                         t2 = System.nanoTime(); tDraw += t2 - t; t = t2
@@ -375,21 +453,32 @@ object McrawConvert {
                         gl.present(pts)
                         t2 = System.nanoTime(); tSwap += t2 - t; t = t2
                         encoded++
+                        job.step("frame $k of $n: the encoder's output into the muxer")
                         drain(false)
                         tDrain += System.nanoTime() - t
                         if (k % 4 == 0) progress(k / n.toFloat())
                     }
-                } finally { uploadNs = gl.tUpload; gl.release() }
+                } finally {
+                    uploadNs = gl.tUpload
+                    job.call("EGL: release()") { gl.release() }?.let { line("EGL release: $it") }
+                }
+                // every frame read: the readers go before the encoder's end (one hanging there would leave them waiting)
+                stopReaders()
                 if (stepped > 0) line("frame times: $stepped did not move on – each put one frame after the one before")
                 val tEnd = System.nanoTime()
-                codec.signalEndOfInputStream()
+                job.call("video encoder: signalEndOfInputStream()") { codec.signalEndOfInputStream() }?.let { throw it }
+                job.step("video encoder: its last frames")
                 drain(true)
                 line("end of stream: ${ms(System.nanoTime() - tEnd)} ms")
-                codec.stop(); codec.release(); openCodec = null
+                // (each a call of its own: one that hangs leaves the develop stuck there, nothing let go under it; a stop
+                // that throws still has its release)
+                openCodec = null
+                letGo(job, listOf(Open("video encoder", codec::stop, codec::release))).forEach { (what, e) -> line("$what: $e") }
                 val tJoin = System.nanoTime()
                 // at most SOUND_WAIT_S: the sound not done by then is left out (said, see soundLoss) – the join had no
                 // limit, and a stalled sound encoder held the develop for good (A15-F19). A sound given up on is told to
                 // stop and ends by itself, on its own handle and encoder.
+                job.step("waiting for the sound", SOUND_WAIT_S * 1000 + RawJobs.stepMs)
                 val snd = sound?.await(SOUND_WAIT_S * 1000L)
                 when {
                     sound == null -> Unit
@@ -398,20 +487,30 @@ object McrawConvert {
                     else -> line("sound: encoded in ${sound.ms} ms beside the frames (waited ${ms(System.nanoTime() - tJoin)} ms at the end)")
                 }
                 if (snd != null) line("sound: ${snd.samples.size} AAC frames, starts at ${"%.3f".format(snd.offsetUs / 1e6)} s")
+                job.step("writing the sound into the file")
                 if (snd != null && audioTrack >= 0 && track >= 0) { for ((data, bi) in snd.samples) muxer.writeSampleData(audioTrack, ByteBuffer.wrap(data), bi); soundMuxed = snd.samples.isNotEmpty() }
                 else if (snd != null) line("sound: encoded but not in the file (no track for it)")
                 soundLost = sound?.let { soundLoss(muxed = soundMuxed, done = it.inTime, failure = it.failure, encoded = snd != null, tracked = audioTrack >= 0) }
-                if (track >= 0) muxer.stop()
-                muxer.release(); openMuxer = null
+                // the muxer's stop writes the file's index: an error there is no develop – after its release
+                val muxErr = if (track >= 0) job.call("muxer: stop()") { muxer.stop() } else null
+                openMuxer = null
+                letGo(job, listOf(Open("muxer", null, muxer::release))).forEach { (what, e) -> line("$what: $e") }
+                muxErr?.let { throw it }
             } finally {
-                openCodec?.let { c -> CodecLoop.close(c) }
-                runCatching { openSurface?.release() }
-                openMuxer?.let { m -> runCatching { m.release() } }
-                stop.set(true)
-                readers.forEach { it.interrupt() }; readers.forEach { it.join(2000) }
-                // (the sound reads its own handle and encodes with its own codec – nothing here is closed under it)
+                // what is still open after a failure on the way, let go on this thread – the same calls, each with its time
+                // (one that hangs leaves the develop stuck, and what comes after it stays open: never closed under it)
+                letGo(job, listOfNotNull(
+                    openCodec?.let { c -> Open("video encoder", c::stop, c::release) },
+                    openSurface?.let { s -> Open("encoder surface", null, s::release) },
+                    openMuxer?.let { m -> Open("muxer", null, m::release) },
+                )).forEach { (what, e) -> line("$what: $e") }
+                openCodec = null; openSurface = null; openMuxer = null
+                stopReaders()
+                // (the sound reads its own handle and encodes with its own codec – nothing here is closed under it; one
+                // still running after its grace counts as stuck)
                 sound?.stop()
-                outPfd.close()
+                sound?.lingerAs(job)
+                job.call("output file: close()") { outPfd.close() }?.let { line("output file close: $it") }
             }
             val secs = (System.nanoTime() - tStart) / 1e9
             val per = encoded.coerceAtLeast(1) * 1e6
@@ -422,6 +521,9 @@ object McrawConvert {
             // are said; many, or all, are no develop (F115: any number went in as a good develop). Checked once the
             // encoder and the muxer are closed – the part file goes with the failure
             if (failed > 0 && (encoded == 0 || failed * 10 > n)) throw Unreadable("$failed of $n frames couldn't be read")
+            // a develop given up on as stuck puts nothing in place, whatever came back since (its caller was told)
+            if (!job.publish()) { runCatching { part.delete() }; return stuckResult(job.what) }
+            job.step("putting the file in place")
             if (!part.renameTo(outFile)) error("could not write ${outFile.name}")
             progress(1f)
             line("encoded $encoded frames (failed $failed) in ${"%.1f".format(secs)} s → ${"%.1f".format(encoded / secs)} fps (${"%.2f".format(encoded / secs / fps)}× real time)")
@@ -437,7 +539,7 @@ object McrawConvert {
             // (a container whose details don't parse is the file's too; an encoder or a write that failed is not)
             return Result(null, "Conversion failed: ${e.message}", log.toString(), unreadable = e is Unreadable || e is org.json.JSONException)
         } finally {
-            source.close()
+            job.call("RAW source: close() (native)") { source.close() }
         }
     }
 

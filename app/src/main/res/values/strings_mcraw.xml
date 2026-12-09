@@ -55,4 +55,6 @@
     <string name="mcraw_sound_failed">its sound couldn\'t be read or encoded (%1$s)</string>
     <string name="mcraw_developed_no_sound">%1$s went in without its sound: %2$s</string>
     <string name="mcraw_no_sound_info">Developed without the RAW video\'s sound: %1$s.</string>
+    <string name="mcraw_stuck">the phone\'s codec or storage didn\'t answer (%1$s) – that develop is left where it hangs; restart Klipp to free it</string>
+    <string name="mcraw_stuck_refused">a previous develop is stuck in the phone\'s codec – restart Klipp before developing more RAW video</string>
 </resources>

@@ -80,6 +80,13 @@ internal class DevelopSound<F : Any, S : Any>(
     /** The develop is done with the sound (it ended, or was given up on): a sound still running stops at its next round. */
     fun stop() = stopping.set(true)
 
+    /**
+     * The develop [job] is done with the sound (told to [stop]): a sound still running after the grace time counts as
+     * stuck for that develop ([RawJobs.linger]) until it ends – in a native read or its codec's stop/release, with its own
+     * handle and codec, which it lets go itself if it ever returns.
+     */
+    internal fun lingerAs(job: RawJobs.Job) = RawJobs.linger(job, thread, "the sound (${thread.name}: its own handle and codec)")
+
     /** Waits at most [ms] for the thread to end (tests, diagnostics); true when it has. */
     internal fun join(ms: Long): Boolean { thread.join(ms); return !thread.isAlive }
 }

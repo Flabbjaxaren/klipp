@@ -55,4 +55,6 @@
     <string name="mcraw_sound_failed">ljudet gick inte att läsa eller koda (%1$s)</string>
     <string name="mcraw_developed_no_sound">%1$s kom in utan sitt ljud: %2$s</string>
     <string name="mcraw_no_sound_info">Framkallat utan RAW-videons ljud: %1$s.</string>
+    <string name="mcraw_stuck">telefonens kodare eller lagring svarade inte (%1$s) – den framkallningen lämnas där den hänger; starta om Klipp för att frigöra den</string>
+    <string name="mcraw_stuck_refused">en tidigare framkallning har fastnat i telefonens kodare – starta om Klipp innan du framkallar mer RAW-video</string>
 </resources>

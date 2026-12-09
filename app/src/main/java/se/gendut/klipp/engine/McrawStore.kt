@@ -89,7 +89,14 @@ object McrawStore {
      */
     fun develop(c: Context, src: Uri, name: String, ei0: Int, out: String = DEFAULT_OUT, draft: Boolean = false,
                 auto: Boolean = ei0 <= 0, high: Boolean = false, progress: (Float) -> Unit): McrawConvert.Result {
-        val ei = if (ei0 <= 0) McrawConvert.autoEi(c, src) ?: 800 else ei0
+        // (Auto's measure reads the file natively, on a thread of its own: storage that hangs leaves it stuck, not this)
+        val ei = if (ei0 > 0) ei0 else {
+            if (RawJobs.refusal() != null) return McrawConvert.stuckResult(null)
+            when (val a = McrawConvert.autoEiJob(c, src)) {
+                is RawJobs.Ended.Done -> a.value ?: 800
+                is RawJobs.Ended.Stuck -> return McrawConvert.stuckResult(a.what)
+            }
+        }
         val f = fileFor(c, src, name, ei, out, draft, high)
         if (f.exists() && f.length() > 0) {
             // another source's develop under this name is never handed out, nor written over (its clips use it)
@@ -291,7 +298,9 @@ object McrawStore {
                         if (r?.uri != null) relink?.invoke(u, r.uri)
                         // a placeholder that can't become a clip: its RAW video unreadable (or its note gone), or the
                         // last try failed too – out of the project, said (a quick develop stays: it plays)
-                        else if (left && (info == null || r?.unreadable == true || (tries[u.toString()] ?: 0) >= 2))
+                        // (not for a develop stuck in the phone's codec, or refused for one: the file is not at fault –
+                        // the placeholder stays, and is developed after a restart)
+                        else if (left && r?.codecStuck != true && (info == null || r?.unreadable == true || (tries[u.toString()] ?: 0) >= 2))
                             giveUp(u, info?.name ?: Placeholder.clipName(u) ?: "RAW", r?.summary?.lineSequence()?.firstOrNull().orEmpty())
                         if (drafts == 0 && !importing) Proxies.hold(false)
                     }
