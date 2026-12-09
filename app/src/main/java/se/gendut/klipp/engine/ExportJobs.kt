@@ -204,7 +204,7 @@ object ExportJobs {
             status = end
         } else {
             status = null
-            ExportGuard.notice = ExportGuard.Notice(p.name, saved = end.phase == Phase.SAVED, failure = if (end.phase == Phase.FAILED) end.message ?: "" else null)
+            ExportGuard.keep(c, ExportGuard.Notice(p.name, saved = end.phase == Phase.SAVED, failure = if (end.phase == Phase.FAILED) end.message ?: "" else null))
         }
         onEnd()
     }

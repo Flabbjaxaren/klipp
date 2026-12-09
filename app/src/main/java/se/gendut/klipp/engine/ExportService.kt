@@ -144,6 +144,23 @@ object ExportGuard {
     /** Set when the last export ended unseen (cut off with the process, ended with no screen); shown once by the editor. */
     var notice by androidx.compose.runtime.mutableStateOf<Notice?>(null)
 
+    /**
+     * An export that ended with no screen watching: [notice], and in the preferences too, so that the next start says
+     * it if the process goes before a screen has ([interrupted] reads it back once). It was in memory only: a failure
+     * at the end of an export left unattended was lost with the process (A15-F34).
+     */
+    fun keep(c: Context, n: Notice) {
+        notice = n
+        prefs(c).edit().putString("notice", n.name).putBoolean("noticeSaved", n.saved)
+            .apply { if (n.failure != null) putString("noticeFailure", n.failure) else remove("noticeFailure") }.commit()
+    }
+
+    /** The notice has been read: gone, from the preferences too. */
+    fun dismiss(c: Context) {
+        notice = null
+        prefs(c).edit().remove("notice").remove("noticeSaved").remove("noticeFailure").commit()
+    }
+
     /** The export's entries in Movies (MediaStore; tests put in their own). */
     interface Entries {
         /** The entry: true pending (being written), false published, null gone. */
@@ -206,11 +223,13 @@ object ExportGuard {
     /**
      * At start (a new process: nothing can be running): the export that ended with the old process, or null. Saved if
      * its file was published (also when the process died right after publishing, before it was noted); otherwise
-     * interrupted, and its pending entry removed. Clears the marks and removes the temporary files an export or a
-     * package leaves in the cache.
+     * interrupted, and its pending entry removed. Else the notice of one that ended unseen and was never shown ([keep]),
+     * once. Clears the marks and removes the temporary files an export or a package leaves in the cache.
      */
     fun interrupted(c: Context): Notice? {
         val p = prefs(c)
+        val kept = p.getString("notice", null)?.let { Notice(it, p.getBoolean("noticeSaved", false), p.getString("noticeFailure", null)) }
+        p.edit().remove("notice").remove("noticeSaved").remove("noticeFailure").apply()
         val name = p.getString("running", null)
         val file = p.getString("file", null)?.let { Uri.parse(it) }
         var saved = p.getBoolean("published", false)
@@ -224,7 +243,7 @@ object ExportGuard {
         p.edit().remove("running").remove("since").remove("file").remove("published").apply()
         c.cacheDir.listFiles { f -> (f.name.startsWith("export_") && f.name.endsWith(".mp4")) || (f.name.startsWith("package_") && f.name.endsWith(".klipp")) }
             ?.forEach { runCatching { it.delete() } }
-        return name?.let { Notice(it, saved) }
+        return name?.let { Notice(it, saved) } ?: kept
     }
 
     /**

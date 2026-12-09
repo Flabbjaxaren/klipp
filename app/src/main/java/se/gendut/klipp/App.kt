@@ -371,7 +371,7 @@ private fun KlippAppContent(
     // file is whole in Movies
     se.gendut.klipp.engine.ExportGuard.notice?.let { n ->
         val tag = when { n.saved -> "exportSavedLate"; n.failure != null -> "exportFailedLate"; else -> "exportInterrupted" }
-        val close = { se.gendut.klipp.engine.ExportGuard.notice = null }
+        val close = { se.gendut.klipp.engine.ExportGuard.dismiss(context) }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = close,
             title = { Text(stringResource(when { n.saved -> R.string.app_export_saved_late_title; n.failure != null -> R.string.app_export_failed_title; else -> R.string.app_export_interrupted_title })) },

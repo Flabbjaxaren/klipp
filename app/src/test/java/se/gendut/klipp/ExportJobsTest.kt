@@ -183,6 +183,24 @@ class ExportJobsTest {
         assertEquals(ExportGuard.Notice("Fel", saved = false, failure = "kodaren sa nej"), ExportGuard.notice)
     }
 
+    /**
+     * A15-F34: an end nobody saw outlives the process – the marks were cleared and the notice held in memory only, so a
+     * process gone before the next screen lost the failure. Kept in the preferences, said once at the next start.
+     */
+    @Test fun anUnseenFailureOutlivesTheProcess() {
+        ExportJobs.watching = false
+        startAndRun("Fel", { _, _ -> Result.failure(IllegalStateException("kodaren sa nej")) })
+        // the process gone: what memory held is lost
+        ExportGuard.notice = null
+        assertEquals(ExportGuard.Notice("Fel", saved = false, failure = "kodaren sa nej"), ExportGuard.interrupted(c))
+        assertNull("said once", ExportGuard.interrupted(c))
+        // read on a screen in the same process: not said again at the next start
+        startAndRun("Fel igen", { _, _ -> Result.failure(IllegalStateException("igen")) })
+        ExportGuard.dismiss(c)
+        assertNull(ExportGuard.notice)
+        assertNull(ExportGuard.interrupted(c))
+    }
+
     /** Work that throws instead of returning its failure: a failed export with the error, not a stopped one, no crash. */
     @Test fun aThrownErrorIsAFailureNotACancel() {
         var ended = false
