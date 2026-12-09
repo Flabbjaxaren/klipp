@@ -27,11 +27,23 @@ internal object AnalysisGuard {
     fun sameFile(then: Uri?, now: Uri?): Boolean = then != null && then == now
 
     /**
+     * The content behind the address is still the one analysed: the source's generation ([se.gendut.klipp.engine.SourceIds],
+     * F08) when the work began ([then]; null or −1 = not known) is the one now – a file replaced at the same address with
+     * other bytes is another file.
+     */
+    fun sameContent(then: Int?, now: Int): Boolean = then == null || then < 0 || now < 0 || then == now
+
+    /** [file] with its content's generation, for [sameFile] checks that a replaced file at the same address fails. */
+    fun stamped(file: Uri, gen: Int): Uri = file.buildUpon().fragment("klipp-g$gen").build()
+
+    /**
      * The clip is still the one the work was done on: the same media item and file. Results in source time
      * (stabilization, window and mask tracks) still fit after a trim.
      */
     fun sameSource(was: ColorClip, now: ColorClip?): Boolean =
-        now != null && sameFile(was.uri, now.uri) && (was.item < 0 || now.item < 0 || was.item == now.item)
+        now != null && sameFile(was.uri, now.uri) && (was.item < 0 || now.item < 0 || was.item == now.item) &&
+            // (the same address with another content – the file replaced while it was analysed, F08)
+            sameContent(was.gen, now.gen)
 
     /**
      * Timeline-timed results (reframe keyframes): the clip still begins where it did and runs its source the same way –

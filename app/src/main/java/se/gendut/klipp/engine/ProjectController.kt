@@ -211,7 +211,7 @@ class ProjectController(
         McrawStore.remove = mcrawRemove
         McrawStore.kick = mcrawKick
         ChannelLayouts.onUnknown = unknownLayout
-        SourceIds.onProjectSource = { u -> sourceChanged(u) }
+        SourceIds.onProjectSource = { u -> sourceChanged(u, told = true) }
     }
 
 
@@ -305,7 +305,12 @@ class ProjectController(
      * keeps the item's number but changes this; a RAW clip's develop replaced by another of the same source (a quick
      * develop by its full one, a develop at other RAW settings) does not ([sameFrames]).
      */
-    fun sourceFileOf(item: Long): Uri? = if (item < 0) uriOf(item) else sameFrames.identity(uris[item])
+    fun sourceFileOf(item: Long): Uri? = (if (item < 0) uriOf(item) else sameFrames.identity(uris[item]))
+        // (with the content's generation, F08: a file replaced at the same address is another file to the analyses)
+        ?.let { f -> uris[item]?.let { o -> se.gendut.klipp.AnalysisGuard.stamped(f, SourceIds.gen(o)) } ?: f }
+
+    /** The generation of the content behind media item [item] ([SourceIds]); −1 when the item has no file. */
+    fun sourceGenOf(item: Long): Int = uris[item]?.let { SourceIds.gen(it) } ?: -1
 
     /** A ProRes source's conversion state for the media panel; null = not ProRes. */
     fun proResStatus(item: Long): ProRes.Status? = uris[item]?.let { ProRes.statusOf(it) }
@@ -2087,6 +2092,8 @@ class ProjectController(
         for ((item, u) in offline + links) {
             val link = JSONObject().put("item", item).put("uri", u.toString())
             crawSources[item]?.let { link.put("craw", it.toJson()) }
+            // (the content generation this project's transcript and analyses of the item were made of – F08)
+            link.put("gen", analysedGen(item, u))
             arr.put(link)
         }
         val q = snap.sequence
@@ -2214,11 +2221,33 @@ class ProjectController(
      * Checks what the project's sources hold ([SourceIds], F08): the cheap signals now, with [full] the whole content
      * hashed in the background – on opening, import and relink (with [only] those); [full] false on return to the app.
      */
-    fun validateSources(full: Boolean, only: Collection<Uri>? = null) {
+    fun validateSources(full: Boolean, only: Collection<Uri>? = null, minAgeMs: Long = 0) {
         val list = (only ?: uris.values).toList()
         if (list.isEmpty()) return
         val c = context.applicationContext
-        java.util.concurrent.Executors.newSingleThreadExecutor().let { ex -> ex.execute { runCatching { SourceIds.validate(c, list, full) }; ex.shutdown() } }
+        val whole = only == null
+        java.util.concurrent.Executors.newSingleThreadExecutor().let { ex -> ex.execute {
+            // (the whole project: first, sources whose content moved on since this project's data was made of them –
+            // found while another project was open, or before the app died with this one unsaved)
+            if (whole) runCatching { SourceIds.ensureLoaded(c); scope.launch { staleSinceSaved() } }
+            runCatching { SourceIds.validate(c, list, full, minAgeMs) }
+            ex.shutdown()
+        } }
+    }
+
+    /**
+     * Per media item: the address and content generation ([SourceIds]) its transcript and analyses in this project were
+     * made of – saved with the links ("gen"), set again when a change has been dealt with ([sourceChanged]). Without
+     * it, a change found while another project was open, or one found just before the app died with this project
+     * unsaved, left the old file's words and analyses in the project for good.
+     */
+    private val analysedGens = HashMap<Long, Pair<String, Int>>()
+
+    private fun analysedGen(item: Long, u: Uri): Int = analysedGens[item]?.takeIf { it.first == u.toString() }?.second ?: SourceIds.gen(u)
+
+    /** The sources whose content is another generation than this project's data was made of: handled as changed. */
+    private fun staleSinceSaved() {
+        for (u in SourceStamps.stale(uris.toMap(), analysedGens) { SourceIds.record(it)?.gen }) sourceChanged(u)
     }
 
     /**
@@ -2231,17 +2260,27 @@ class ProjectController(
      * A source's content changed under its address ([SourceIds]): its transcript and analyses were of the old file – gone,
      * said; the playback is planned again (the caches key by the generation and make the rest anew).
      */
-    private fun sourceChanged(u: Uri) {
+    private fun sourceChanged(u: Uri, told: Boolean = false) {
+        // ([told]: by SourceIds, which an export asks whether the change has been dealt with – also when this is cancelled)
         scope.launch {
             val items = uris.filterValues { it == u }.keys
             if (items.isEmpty()) return@launch
             val epoch = projectEpoch
-            for (i in items) runCatching { deleteTranscript(i, epoch, u) }
+            // (out of the project and every undo and redo step – an Undo never brings back the old file's words)
+            editLock.withLock {
+                if (epoch == projectEpoch) {
+                    engine.tryExec("transcript.forget", JSONObject().put("items", JSONArray().apply { items.forEach { put(it) } }))
+                        .onFailure { se.gendut.klipp.CrashReport.note("source changed: forget words: ${it.message}") }
+                    transcriptRevision++
+                }
+            }
+            if (epoch != projectEpoch) return@launch
             onSourcesChanged?.invoke(items)
+            for (i in items) analysedGens[i] = u.toString() to SourceIds.gen(u)
             val name = snapshot.media.firstOrNull { it.id in items }?.name ?: u.lastPathSegment.orEmpty()
             onMessage(Str.t(R.string.source_changed, name))
             refresh(force = true)
-        }
+        }.invokeOnCompletion { if (told) SourceIds.handled(u) }
     }
 
     /** Opens the most recently saved project and relinks media to new file handles. */
@@ -2285,8 +2324,10 @@ class ProjectController(
         currentName = side.optJSONObject("meta")?.optString("name").orEmpty().ifBlank { if (currentId == "aktuellt") Str.t(R.string.projectcontroller_my_project) else defaultName() }
         val m = side.optJSONArray("media") ?: JSONArray()
         crawSources.clear()
+        analysedGens.clear()
         for (i in 0 until m.length()) {
             val entry = m.optJSONObject(i) ?: continue
+            if (entry.has("gen") && entry.has("uri")) analysedGens[entry.optLong("item", -1)] = entry.optString("uri") to entry.optInt("gen")
             val source = entry.optJSONObject("craw")?.let(CrawSource::fromJson) ?: continue
             val item = entry.optLong("item", -1)
             if (item >= 0) crawSources[item] = source
@@ -4794,8 +4835,8 @@ class ProjectController(
      * that sound. [epoch] and [file]: the project load and the item's file the words were heard in – stored only if the
      * item is still that ([mayStoreTranscript]). False = not stored.
      */
-    suspend fun setTranscript(item: Long, language: String, words: List<SpeechLine>, epoch: Long? = null, file: Uri? = null, sound: SpeechSource? = null): Boolean = editLock.withLock {
-        if (!mayStoreTranscript(item, epoch, file)) return@withLock false
+    suspend fun setTranscript(item: Long, language: String, words: List<SpeechLine>, epoch: Long? = null, file: Uri? = null, sound: SpeechSource? = null, gen: Int? = null): Boolean = editLock.withLock {
+        if (!mayStoreTranscript(item, epoch, file, gen)) return@withLock false
         val arr = JSONArray()
         for (w in words) arr.put(JSONObject().put("text", w.text).put("start", secToTicks(w.start)).put("end", secToTicks(maxOf(w.end, w.start))))
         val tr = JSONObject().put("language", language).put("source", "whisper").put("speakers", JSONArray()).put("words", arr)
@@ -4817,8 +4858,10 @@ class ProjectController(
      * numbers start from 1 in every project) and the same file ([file], null = no check; a number reused after an Undo
      * plays another). The caller holds [editLock] – the switch to another project holds it too.
      */
-    private fun mayStoreTranscript(item: Long, epoch: Long?, file: Uri?): Boolean =
-        se.gendut.klipp.AnalysisGuard.sameLoad(epoch, projectEpoch) && (file == null || se.gendut.klipp.AnalysisGuard.sameFile(file, uriOf(item)))
+    private fun mayStoreTranscript(item: Long, epoch: Long?, file: Uri?, gen: Int? = null): Boolean =
+        se.gendut.klipp.AnalysisGuard.sameLoad(epoch, projectEpoch) && (file == null || se.gendut.klipp.AnalysisGuard.sameFile(file, uriOf(item))) &&
+            // (the file's content replaced while it was heard – the same address, another generation: the old file's words, F08)
+            se.gendut.klipp.AnalysisGuard.sameContent(gen, sourceGenOf(item))
 
     /**
      * One media item's transcript: words with media seconds (empty without a transcript) – of the sound [sound] (a clip's
@@ -4837,8 +4880,8 @@ class ProjectController(
      * Remove a media item's transcript of [sound] (a new run found no speech in it; null: all of the item's).
      * [epoch], [file]: as [setTranscript].
      */
-    suspend fun deleteTranscript(item: Long, epoch: Long? = null, file: Uri? = null, sound: SpeechSource? = null): Boolean = editLock.withLock {
-        if (!mayStoreTranscript(item, epoch, file)) return@withLock false
+    suspend fun deleteTranscript(item: Long, epoch: Long? = null, file: Uri? = null, sound: SpeechSource? = null, gen: Int? = null): Boolean = editLock.withLock {
+        if (!mayStoreTranscript(item, epoch, file, gen)) return@withLock false
         if (engine.tryExec("transcript.delete", soundParams(JSONObject().put("items", JSONArray().put(item)), sound)).isSuccess) { refresh(); transcriptRevision++ }
         true
     }

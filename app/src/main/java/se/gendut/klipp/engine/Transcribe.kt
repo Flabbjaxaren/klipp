@@ -872,6 +872,8 @@ object AutoCaptions {
         // (the snapshot and files the job was asked for, to make a stream's stand-in)
         val asked = controller.snapshot
         val askedUris = items.associate { it.item to it.uri }
+        // (and the generation of each file's content: words heard in a file replaced meanwhile aren't stored – F08)
+        val askedGens = items.associate { it.item to controller.sourceGenOf(it.item) }
         for ((i, src) in items.withIndex()) {
             val item = src.item
             val uri = src.uri ?: continue
@@ -907,8 +909,8 @@ object AutoCaptions {
             }
             // no speech found: an earlier transcript of the item (another language, model) must not stay behind
             // (stored for the sound it was heard in: the clips that play it read it)
-            val stored = if (words.isNotEmpty()) controller.setTranscript(item, SpeechChoice.whisperLanguage(model, language).takeIf { it != "auto" } ?: "", words, epoch, uri, src.sound)
-                else controller.deleteTranscript(item, epoch, uri, src.sound)
+            val stored = if (words.isNotEmpty()) controller.setTranscript(item, SpeechChoice.whisperLanguage(model, language).takeIf { it != "auto" } ?: "", words, epoch, uri, src.sound, askedGens[item])
+                else controller.deleteTranscript(item, epoch, uri, src.sound, askedGens[item])
             if (!stored) throw NotKept()
             count += words.size
         }

@@ -279,6 +279,43 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"item": item.0, "words": n, "stream": named.as_ref().map(|s| s.stream), "channels": named.map(|s| s.channels)}))
 }
 
+/// `transcript.forget`: the items' transcripts were heard in a file that has since been replaced by other content
+/// (the same address, other bytes): they go from the project AND from every undo and redo step – an Undo must not bring
+/// back words of a file that no longer exists – without a step of their own (the redo steps stay).
+fn forget(s: &mut Session, p: &Value) -> Result<Value> {
+    let items: Vec<ItemId> = ids_p(p, "items")
+        .ok_or_else(|| bad("transcript.forget", "`items` is required"))?
+        .into_iter()
+        .filter_map(|i| media_item(s, i))
+        .collect();
+    let strip = |pr: &Arc<Project>| -> Option<Arc<Project>> {
+        if !items.iter().any(|i| pr.transcripts.contains_key(i) || pr.transcript_sounds.contains_key(i)) {
+            return None;
+        }
+        let mut q = (**pr).clone();
+        for &i in &items {
+            q.remove_transcripts(i, None);
+        }
+        Some(Arc::new(q))
+    };
+    let mut steps = 0usize;
+    let now = strip(&s.project);
+    for e in s.history.undo.iter_mut().chain(s.history.redo.iter_mut()) {
+        if let Some(q) = strip(&e.1) {
+            e.1 = q;
+            steps += 1;
+        }
+    }
+    let here = now.is_some();
+    if let Some(q) = now {
+        s.project = q;
+    }
+    if here || steps > 0 {
+        s.bump();
+    }
+    Ok(json!({"removed": here, "steps": steps}))
+}
+
 fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let items: Vec<ItemId> = match ids_p(p, "items").or_else(|| u64_p(p, "item").map(|i| vec![ItemId(i)])) {
         Some(v) => v.into_iter().filter_map(|i| media_item(s, i)).collect(),
@@ -567,6 +604,7 @@ pub fn commands() -> Vec<CommandSpec> {
             true,
         ),
         spec("transcript.delete", "Delete Transcript", &["Sequence", "Transcript"], r#"{"items":[id]?}"#, has_transcripts, delete, true),
+        spec("transcript.forget", "Forget Transcript", &[], r#"{"items":[id]}"#, always, forget, true),
         spec("transcript.inspect", "Inspect Transcript", &[], r#"{"paragraphGapSeconds":f?}"#, always, inspect, false),
         spec("transcript.search", "Search Transcript", &[], r#"{"query":str}"#, always, search, false),
         spec("transcript.models", "List Speech Models", &[], "{}", always, models, false),

@@ -51,6 +51,10 @@ file's second microphone (another audio stream of the same media item) had no tr
   source's word. Generate stores a transcript without a sound (the item's, for every clip); automatic transcription
   also skips items with sound transcripts; rename speaker covers every sound's transcript.
 - `engine/src/project_tools.rs`: a project subset keeps its items' sound transcripts.
+- `engine/src/transcript.rs` (2026-12-09): `transcript.forget {items}` – the items' transcripts were heard in a file
+  that has since been replaced by other content: they go from the project and from every undo and redo snapshot, with
+  no step of their own (an Undo or Redo never brings the old file's words back; the redo steps stay). Test: the
+  bridge's `forgotten_words_never_come_back_through_undo_or_redo` in `rust/src/tests.rs`.
 
 Tests: `project` (sounds and old files), `edit` (several sources, two streams, identity selections, fillers, pauses;
 the test that asserted the claim now asserts that both tracks keep their words) – both run on their own

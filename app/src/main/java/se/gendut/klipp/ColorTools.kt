@@ -1249,6 +1249,11 @@ fun StabilizeCard(gs: GradeState, clip: ColorClip, blurOnly: Boolean = false, st
             Text(stringResource(R.string.colortools_stab_intro),
                 color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp))
         }
+        // (the file replaced since the analysis: the settings are here, the path isn't – F08)
+        if (st?.needsAnalysis == true && !stabBusy) {
+            Text(stringResource(R.string.colortools_analysis_source_replaced), color = K.OnSurfaceVar, fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp).testTag("stab:again"))
+        }
         val p = StabService.progress
         if (stabBusy && p != null) {
             androidx.compose.material3.LinearProgressIndicator(progress = { p }, Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp), color = K.Primary)
@@ -1306,8 +1311,8 @@ fun StabilizeCard(gs: GradeState, clip: ColorClip, blurOnly: Boolean = false, st
             // made before the blur followed every part of the picture (or its analysis is not on this phone): offered again
             val flowHere = remember(mb.flow) { mb.flow?.let { se.gendut.klipp.engine.MotionFlow.file(ctx, it).isFile } == true }
             if (!flowHere && !busy) {
-                Text(stringResource(R.string.colortools_motion_blur_camera_only), color = K.OnSurfaceVar, fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp).testTag("mblur:cameraOnly"))
+                Text(stringResource(if (mb.needsAnalysis) R.string.colortools_analysis_source_replaced else R.string.colortools_motion_blur_camera_only), color = K.OnSurfaceVar, fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp).testTag(if (mb.needsAnalysis) "mblur:again" else "mblur:cameraOnly"))
                 PillButton(stringResource(R.string.colortools_motion_blur_analyze), { haptics.tick(); StabService.start(ctx, gs, clip, 0f, blurOnly = true) },
                     Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("mblur:analyze"), icon = Ic.Target, filled = false)
             }

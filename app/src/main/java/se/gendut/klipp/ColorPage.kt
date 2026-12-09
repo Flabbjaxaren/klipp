@@ -174,7 +174,27 @@ class GradeState {
         if (record && before != after) history?.invoke(Str.t(R.string.colorpage_history_color), { before.forEach { (id, g) -> put(id, g) } }, { after.forEach { (id, g) -> put(id, g) } })
     }
 
-    private fun put(id: Long, g: ClipGrade?) {
+    /**
+     * Analyses made of a file that was since replaced by other content (F08): an Undo or Redo step that hands one back
+     * gets the grade without it (the settings kept – [ClipGrade.withoutStale]). By identity; a project switch forgets them.
+     */
+    private val stale: MutableSet<Any> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+
+    /**
+     * The files behind clips [ids] were replaced by other content: their analyses go – stabilization and blur paths, the
+     * windows' and the corner pins' tracking – and what the person set stays; no undo step of its own, and none of the
+     * undo steps can bring the analyses back.
+     */
+    fun sourceReplaced(ids: Collection<Long>) {
+        val changed = LinkedHashMap<Long, ClipGrade>()
+        for (id in ids) grades[id]?.let { g -> g.forReplacedSource(stale).let { n -> if (n != g) changed[id] = n } }
+        stale.remove(se.gendut.klipp.engine.WindowTrack.EMPTY)
+        for ((id, g) in changed) put(id, g)
+        for ((title, p) in pins.toMap()) p.track?.takeIf { it.clip in ids }?.let { t -> stale.add(t); putPin(title, p.copy(track = null)) }
+    }
+
+    private fun put(id: Long, g0: ClipGrade?) {
+        val g = g0?.withoutStale(stale)
         // empty = a node that neither grades nor has a window/qualifier (those must stay while being set up)
         // (a film turned off is kept for when it is turned on again)
         // (a node turned off or at 0 % mix still holds its settings – only what would be neutral when on goes: turning the
@@ -412,7 +432,8 @@ class GradeState {
         if (before != p) history?.invoke(Str.t(R.string.colorpage_history_pin), { putPin(title, before) }, { putPin(title, p) })
     }
 
-    private fun putPin(title: Long, p: se.gendut.klipp.engine.CornerPin?) {
+    private fun putPin(title: Long, p0: se.gendut.klipp.engine.CornerPin?) {
+        val p = p0?.let { if (it.track != null && it.track in stale) it.copy(track = null) else it }
         if (p == null) pins.remove(title) else pins[title] = p
         revision++
     }
@@ -428,6 +449,7 @@ class GradeState {
         // dragged state of its clip stays on the same clip number)
         session++
         live = null
+        stale.clear()
         grades.clear()
         follows.clear()
         pins.clear()
@@ -449,6 +471,8 @@ data class ColorClip(
     /** Reverse. */
     val reverse: Boolean = false,
     val item: Long = -1,
+    /** The generation of the content behind [uri] when this was read ([se.gendut.klipp.engine.SourceIds]; −1 = unknown). */
+    val gen: Int = -1,
 )
 
 /** The clip the color page works on: the selected one, else the topmost under the playhead, else the first. */
@@ -456,7 +480,7 @@ data class ColorClip(
 internal fun colorClipsOf(controller: se.gendut.klipp.engine.ProjectController): List<ColorClip> {
     val q = controller.snapshot.sequence ?: return emptyList()
     return q.video.flatMapIndexed { k, t ->
-        t.clips.filter { it.text == null }.map { c -> ColorClip(c.id, c.name, c.start.toFloat(), c.end.toFloat(), controller.uriOf(c.item), c.sourceIn, q.video.size - 1 - k, c.speed, c.hold, c.reverse, item = c.item) }
+        t.clips.filter { it.text == null }.map { c -> ColorClip(c.id, c.name, c.start.toFloat(), c.end.toFloat(), controller.uriOf(c.item), c.sourceIn, q.video.size - 1 - k, c.speed, c.hold, c.reverse, item = c.item, gen = controller.sourceGenOf(c.item)) }
     }.sortedBy { it.start }
 }
 

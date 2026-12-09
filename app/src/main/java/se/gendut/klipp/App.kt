@@ -228,7 +228,7 @@ private fun KlippAppContent(
         gs.siblings = { id -> state.clips.firstOrNull { it.id == id }?.let { c -> state.groupMembers(c).filter { it.kind == ClipKind.VIDEO }.map { it.id } }.orEmpty() }
         gs.clipInfo = { id ->
             controller?.snapshot?.sequence?.video?.firstNotNullOfOrNull { t -> t.clips.firstOrNull { it.id == id } }
-                ?.let { c -> ColorClip(c.id, c.name, c.start.toFloat(), c.end.toFloat(), controller.uriOf(c.item), c.sourceIn, 0, c.speed, c.hold, c.reverse, item = c.item) }
+                ?.let { c -> ColorClip(c.id, c.name, c.start.toFloat(), c.end.toFloat(), controller.uriOf(c.item), c.sourceIn, 0, c.speed, c.hold, c.reverse, item = c.item, gen = controller.sourceGenOf(c.item)) }
         }
         onDispose { gs.history = null; gs.siblings = null; gs.clipInfo = null }
     }
@@ -810,8 +810,9 @@ private fun KlippAppContent(
             se.gendut.klipp.engine.TitleFollow.publish(HashMap(gs.follows), HashMap(gs.grades), controller.snapshot, HashMap(gs.pins))
         }
     }
-    // back in the app: the sources' cheap signals checked again (a file replaced meanwhile – F08)
-    LaunchedEffect(controller, AppLife.starts) { if (AppLife.starts > 1) controller?.validateSources(full = false) }
+    // back in the app: the sources checked again (a file replaced meanwhile – F08): size and time at once, the content
+    // in the background – a file replaced with the same size and time is found too (at most every ten minutes a file)
+    LaunchedEffect(controller, AppLife.starts) { if (AppLife.starts > 1) controller?.validateSources(full = true, minAgeMs = 10 * 60_000L) }
     LaunchedEffect(controller) {
         if (controller == null) return@LaunchedEffect
         se.gendut.klipp.engine.LutStore.init(context)
@@ -828,8 +829,8 @@ private fun KlippAppContent(
         // were made of the old file – dropped (the windows stay where they are, as for another clip)
         controller.onSourcesChanged = { items ->
             val clips = controller.snapshot.sequence?.let { q -> (q.video + q.audio).flatMap { it.clips } }.orEmpty().filter { it.item in items || it.layoutItem in items }
-            val changed = clips.associate { c -> gs.of(c.id).let { g -> c.id to g.forOtherClip(null, g.layer, null) } }.filter { (id, g) -> g != gs.of(id) }
-            if (changed.isNotEmpty()) gs.setAll(changed, record = false)
+            // (the analyses go, the person's settings stay – and no undo step brings the analyses back)
+            gs.sourceReplaced(clips.map { it.id })
         }
         controller.onSplit = { old, fresh ->
             gs.grades[old]?.let { g -> gs.setAll(fresh.associateWith { g }, record = false) }

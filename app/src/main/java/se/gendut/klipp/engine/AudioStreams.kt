@@ -136,7 +136,13 @@ object AudioStreams {
      * The file's size and change time ("size:time", −1 for what the provider doesn't give): a file replaced under the
      * same address is another file – its verdict and stand-ins are its own.
      */
-    internal fun identity(c: Context, uri: Uri): String {
+    internal fun identity(c: Context, uri: Uri): String = cheapIdentity(c, uri) + ":" + SourceIds.tag(uri)
+
+    /**
+     * The size and change time; with the content's generation ([identity], F08) a file replaced with the same size and
+     * time is another file too – its verdict and stand-ins were keyed by the first two alone.
+     */
+    private fun cheapIdentity(c: Context, uri: Uri): String {
         if (uri.scheme == "file") { val f = File(uri.path ?: ""); return "${if (f.isFile) f.length() else -1}:${if (f.isFile) f.lastModified() else -1}" }
         var size = -1L
         var time = -1L
@@ -381,6 +387,8 @@ object AudioStreams {
     /** A verdict reached ([stored]: one kept from before): kept, and the player told when it changes what it plays. */
     private fun apply(c: Context, uri: Uri, before: Checked?, now: Checked, stored: Boolean) {
         val k = uri.toString()
+        // (a verdict on a generation of the file that is no longer the current one: the old file's – not kept, F08)
+        if (!now.identity.startsWith("-1:") && !now.identity.endsWith(":" + SourceIds.tag(uri))) return
         if (before != null && before.identity != now.identity) { forget(k); probe(c, uri) }
         identities[k] = now.identity
         timings[k] = now

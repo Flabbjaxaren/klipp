@@ -279,4 +279,5 @@
     <string name="craw_quality_standard">Standard</string>
     <string name="craw_quality_high">High – bigger files</string>
     <string name="film_card_preview">Preview</string>
+    <string name="colortools_analysis_source_replaced">The clip\'s file was replaced, so its analysis was removed. Your settings are kept – analyse the clip again to use them.</string>
 </resources>

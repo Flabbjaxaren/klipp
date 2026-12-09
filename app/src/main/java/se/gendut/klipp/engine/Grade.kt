@@ -295,6 +295,9 @@ class WindowTrack(
     override fun hashCode() = listOf<Any>(t0, dt, smooth, dx.contentHashCode(), dy.contentHashCode(), s.contentHashCode(), r.contentHashCode()).hashCode()
 
     companion object {
+        /** No path: a stabilization or blur whose file was replaced keeps its settings on it until analysed again. */
+        val EMPTY = WindowTrack(0.0, 1.0 / 30, FloatArray(0), FloatArray(0), FloatArray(0), FloatArray(0))
+
         private fun arr(a: FloatArray) = JSONArray().also { j -> a.forEach { j.put(Math.round(it * 100000.0) / 100000.0) } }
         private fun floats(a: JSONArray?) = FloatArray(a?.length() ?: 0) { a!!.optDouble(it, 0.0).toFloat() }
 
@@ -817,6 +820,38 @@ data class ClipGrade(
      * The grade for another clip: the stabilization and the tracks belong to this clip's file (its camera and
      * objects, in its source time) and are not carried over – the windows stay where they are. [keepStab] = the recipient's own.
      */
+    /**
+     * The clip's file was replaced by other content (the same address, other bytes – F08): what was analysed in the old
+     * file goes – the stabilization's and the motion blur's paths, their flow, the windows' tracking – and what the person
+     * set stays: the stabilization's strength, mode and zoom and the blur's shutter (kept with an empty path that does
+     * nothing until the clip is analysed again – the cards say so), the windows themselves, the layer.
+     * [stale] gets the analyses that went, so an Undo that hands them back can be turned away ([GradeState]).
+     */
+    fun forReplacedSource(stale: MutableSet<Any>? = null): ClipGrade {
+        stab?.path?.let { stale?.add(it) }
+        mblur?.path?.let { stale?.add(it) }
+        for (n in nodes) n.win.track?.let { stale?.add(it) }
+        return copy(
+            stab = stab?.let { Stabilization(WindowTrack.EMPTY, it.strength, it.mode, it.maxZoom) },
+            mblur = mblur?.let { MotionBlur(WindowTrack.EMPTY, it.shutter, null) },
+            nodes = nodes.map { n -> if (n.win.track == null) n else n.copy(win = n.win.copy(track = null)) },
+        )
+    }
+
+    /** [forReplacedSource] for what of this grade is in [stale] (an Undo or Redo handing back the old file's analyses). */
+    fun withoutStale(stale: Set<Any>): ClipGrade {
+        if (stale.isEmpty()) return this
+        val s = stab?.takeIf { it.path in stale }
+        val m = mblur?.takeIf { it.path in stale }
+        val w = nodes.any { it.win.track?.let { t -> t in stale } == true }
+        if (s == null && m == null && !w) return this
+        return copy(
+            stab = if (s != null) Stabilization(WindowTrack.EMPTY, s.strength, s.mode, s.maxZoom) else stab,
+            mblur = if (m != null) MotionBlur(WindowTrack.EMPTY, m.shutter, null) else mblur,
+            nodes = nodes.map { n -> if (n.win.track?.let { it in stale } == true) n.copy(win = n.win.copy(track = null)) else n },
+        )
+    }
+
     fun forOtherClip(keepStab: Stabilization?, keepLayer: LayerFx? = null, keepBlur: MotionBlur? = null): ClipGrade =
         copy(stab = keepStab, layer = keepLayer, mblur = keepBlur, nodes = nodes.map { n -> if (n.win.track == null) n else n.copy(win = n.win.copy(track = null)) })
 
@@ -1121,6 +1156,10 @@ class Stabilization(val path: WindowTrack, val strength: Float = 0.6f, val mode:
     fun withMaxZoom(z: Float) = Stabilization(path, strength, mode, z.coerceIn(1f, 1.5f))
 
     fun toJson(): JSONObject = JSONObject().put("path", path.toJson()).put("str", strength.toDouble()).put("mode", mode).put("zmax", maxZoom.toDouble())
+        .apply { if (needsAnalysis) put("again", true) }
+
+    /** The file was replaced since the analysis (F08): the settings are kept, the path is empty – analyse again. */
+    val needsAnalysis get() = path.size == 0
 
     override fun equals(other: Any?) = other is Stabilization && other.path == path && other.strength == strength && other.mode == mode && other.maxZoom == maxZoom
     override fun hashCode() = ((path.hashCode() * 31 + strength.hashCode()) * 31 + mode) * 31 + maxZoom.hashCode()
@@ -1134,7 +1173,7 @@ class Stabilization(val path: WindowTrack, val strength: Float = 0.6f, val mode:
         internal fun tripodTarget(v: FloatArray): FloatArray { val m = v.average().toFloat(); return FloatArray(v.size) { m } }
 
         fun fromJson(o: JSONObject?): Stabilization? {
-            val p = WindowTrack.fromJson(o?.optJSONObject("path")) ?: return null
+            val p = WindowTrack.fromJson(o?.optJSONObject("path")) ?: (if (o?.optBoolean("again") == true) WindowTrack.EMPTY else return null)
             return Stabilization(p, o!!.optDouble("str", 0.6).toFloat(), o.optInt("mode", 0).coerceIn(0, 1), o.optDouble("zmax", 1.3).toFloat().coerceIn(1f, 1.5f))
         }
     }
@@ -1189,7 +1228,10 @@ class MotionBlur(val path: WindowTrack, val shutter: Float = 180f, val flow: Str
     }
 
     fun withShutter(v: Float) = MotionBlur(path, v.coerceIn(MIN_SHUTTER, MAX_SHUTTER), flow)
-    fun toJson(): JSONObject = JSONObject().put("path", path.toJson()).put("shutter", shutter.toDouble()).apply { flow?.let { put("flow", it) } }
+    fun toJson(): JSONObject = JSONObject().put("path", path.toJson()).put("shutter", shutter.toDouble()).apply { flow?.let { put("flow", it) }; if (needsAnalysis) put("again", true) }
+
+    /** The file was replaced since the analysis (F08): the shutter is kept, the path is empty – analyse again. */
+    val needsAnalysis get() = path.size == 0 && flow == null
     override fun equals(other: Any?) = other is MotionBlur && other.path == path && other.shutter == shutter && other.flow == flow
     override fun hashCode() = (path.hashCode() * 31 + shutter.hashCode()) * 31 + (flow?.hashCode() ?: 0)
 
@@ -1199,7 +1241,7 @@ class MotionBlur(val path: WindowTrack, val shutter: Float = 180f, val flow: Str
         /** The longest smear (fraction of the image): a whip pan would otherwise wash the picture out and show the samples. */
         const val MAX = 0.08f
         fun fromJson(o: JSONObject?): MotionBlur? {
-            val p = WindowTrack.fromJson(o?.optJSONObject("path")) ?: return null
+            val p = WindowTrack.fromJson(o?.optJSONObject("path")) ?: (if (o?.optBoolean("again") == true) WindowTrack.EMPTY else return null)
             return MotionBlur(p, o!!.optDouble("shutter", 180.0).toFloat().coerceIn(MIN_SHUTTER, MAX_SHUTTER), o.optString("flow").takeIf { it.isNotEmpty() })
         }
     }

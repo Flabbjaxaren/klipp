@@ -54,8 +54,10 @@ object MediaProbe {
         synchronized(locks.computeIfAbsent(key) { Any() }) {
             cache[key]?.let { return it }
             if (failed[key]?.let { android.os.SystemClock.elapsedRealtime() - it < RETRY_MS } == true) return null
+            // (the source's generation when the read began: a read of a file replaced meanwhile isn't kept – F08)
+            val gen = SourceIds.gen(uri)
             val info = runCatching { reader(context, uri) }.getOrNull()
-            if (info != null) { cache[key] = info; failed.remove(key) } else failed[key] = android.os.SystemClock.elapsedRealtime()
+            if (info != null && SourceIds.gen(uri) == gen) { cache[key] = info; failed.remove(key) } else if (info == null) failed[key] = android.os.SystemClock.elapsedRealtime()
             return info
         }
     }

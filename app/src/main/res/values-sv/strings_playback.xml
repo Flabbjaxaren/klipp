@@ -68,4 +68,6 @@
     <string name="prores_no_encoder">telefonen har ingen HEVC-kodare för %1$d × %2$d</string>
     <string name="playback_source_unreadable">%1$s går inte att läsa – exporten stoppades</string>
     <string name="playback_source_changed_during">%1$s ändrades medan den exporterades – filen sparades inte; exportera igen</string>
+    <string name="playback_source_changed_before">%1$s hade ändrats när exporten började – projektet följer nu den nya filen; exportera igen</string>
+    <string name="playback_source_unreadable_after">%1$s gick inte att läsa efter exporten för att se att den var oförändrad – filen sparades inte; exportera igen</string>
 </resources>

@@ -279,4 +279,5 @@
     <string name="craw_quality_standard">Standard</string>
     <string name="craw_quality_high">Hög – större filer</string>
     <string name="film_card_preview">Förhandsvisning</string>
+    <string name="colortools_analysis_source_replaced">Klippets fil har bytts ut, så analysen togs bort. Dina inställningar finns kvar – analysera klippet igen för att använda dem.</string>
 </resources>

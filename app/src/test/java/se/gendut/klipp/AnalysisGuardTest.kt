@@ -202,4 +202,79 @@ class AnalysisGuardTest {
         assertFalse(AnalysisGuard.sameFile(fileA, fileB))
         assertFalse(AnalysisGuard.sameFile(fileA, null))
     }
+
+    // ------------------------------------------------------------------ the final integration review (F08 × analyses)
+
+    /**
+     * A file replaced at the same address while it was analysed (same size and time, other bytes – found by its hash,
+     * a new generation): the stabilization made of the old content doesn't land on the clip.
+     */
+    @Test fun aStabilizationOfAReplacedFileDoesNotLand() {
+        val gs = GradeState()
+        gs.load(projectB())
+        val session = gs.session
+        val was = ColorClip(5L, "c", 0f, 4f, fileA, 0.0, 0, item = 2, gen = 1)
+        gs.clipInfo = { id -> if (id == 5L) was.copy(gen = 2) else null }
+        assertFalse(gs.publish(session, was) { it.copy(stab = stab()) })
+        assertNull(gs.of(5L).stab)
+        // the same content: it lands
+        gs.clipInfo = { id -> if (id == 5L) was else null }
+        assertTrue(gs.publish(session, was) { it.copy(stab = stab()) })
+    }
+
+    /** Reframe and follow-person compare the file with its generation: the replaced file's keys don't land. */
+    @Test fun aReframeOfAReplacedFileDoesNotLand() {
+        val was = ClipSnap(5L, 2L, "c", 1.0, 4.0, 0.5, 1.0, null)
+        assertTrue(AnalysisGuard.sameReframeTarget(was, AnalysisGuard.stamped(fileA, 1), was, AnalysisGuard.stamped(fileA, 1)))
+        assertFalse(AnalysisGuard.sameReframeTarget(was, AnalysisGuard.stamped(fileA, 1), was, AnalysisGuard.stamped(fileA, 2)))
+    }
+
+    /** Speech: words heard in the old content aren't stored for the new (the generation asked for vs now). */
+    @Test fun wordsOfAReplacedFileAreNotStored() {
+        assertTrue(AnalysisGuard.sameContent(1, 1))
+        assertFalse(AnalysisGuard.sameContent(1, 2))
+        assertTrue("not known: the file and load checks decide", AnalysisGuard.sameContent(null, 2))
+    }
+
+    /**
+     * Area 2: a clip's file replaced by other content – its analyses go (the stabilization's and blur's paths and flow,
+     * the windows' tracking, a title's corner-pin track of it) and the person's settings stay (strength, mode, zoom,
+     * shutter, the windows, the pin's corners); an Undo or Redo of an earlier step never hands the analyses back; the
+     * kept settings survive a save and reopen.
+     */
+    @Test fun aReplacedFileKeepsTheSettingsAndUndoNeverBringsTheAnalysisBack() {
+        val steps = ArrayList<Pair<() -> Unit, () -> Unit>>()
+        val gs = GradeState()
+        gs.history = { _, undo, redo -> steps += undo to redo }
+        val path = WindowTrack(0.0, 1.0 / 30, floatArrayOf(0f, 0.01f), floatArrayOf(0f, 0f), floatArrayOf(1f, 1f), floatArrayOf(1f, 1f))
+        val track = WindowTrack(0.0, 1.0 / 30, floatArrayOf(0f, 0.02f), floatArrayOf(0f, 0f), floatArrayOf(1f, 1f), floatArrayOf(1f, 1f))
+        val node = GradeNode(1, contrast = 1.2f).let { it.copy(win = it.win.copy(track = track)) }
+        val g = ClipGrade(nodes = listOf(node), stab = Stabilization(path, 0.8f, 1, 1.1f), mblur = se.gendut.klipp.engine.MotionBlur(path, 270f, "flow1"))
+        gs.set(5L, g)                                        // step 1: analyses made
+        gs.set(5L, gs.of(5L).copy(nodes = listOf(node.copy(contrast = 1.4f))))   // step 2: a later grade change
+        val pin = se.gendut.klipp.engine.CornerPin(FloatArray(8) { it * 0.1f }, se.gendut.klipp.engine.PinTrack(5L, 0.0, FloatArray(8), emptyList()))
+        gs.setPin(9L, pin)
+        gs.sourceReplaced(listOf(5L))
+        fun check(where: String) {
+            val now = gs.of(5L)
+            val st = now.stab
+            assertTrue("$where: the stabilization's settings stay", st != null && st.strength == 0.8f && st.mode == 1 && st.maxZoom == 1.1f)
+            assertTrue("$where: its path goes", st!!.needsAnalysis)
+            val mb = now.mblur
+            assertTrue("$where: the shutter stays, the path and flow go", mb != null && mb.shutter == 270f && mb.needsAnalysis)
+            assertTrue("$where: the window stays, its tracking goes", now.nodes.single().win.track == null)
+        }
+        check("after the change")
+        assertNull("the pin's track goes", gs.pins[9L]?.track)
+        assertTrue("its corners stay", gs.pins[9L]!!.quad.contentEquals(pin.quad))
+        // undo both steps and redo them: never the old analyses
+        steps.reversed().forEach { it.first() }
+        assertNull(gs.of(5L).stab)
+        steps.forEach { it.second() }
+        check("after undo and redo")
+        // the kept settings survive a save and reopen
+        val back = GradeState().apply { load(gs.toJson()) }.of(5L)
+        assertTrue(back.stab?.needsAnalysis == true && back.stab?.strength == 0.8f)
+        assertTrue(back.mblur?.needsAnalysis == true && back.mblur?.shutter == 270f)
+    }
 }

@@ -169,8 +169,11 @@ object ChannelLayouts {
             val k = key(uri, stream)
             if (files.containsKey(k) || !asked.add(k)) continue
             val c = context.applicationContext
+            val gen = SourceIds.gen(uri)
             worker.execute {
                 val found = runCatching { probeNow(c, uri, stream, n) }.getOrNull()
+                // (the file replaced while it was probed: its answer is the old file's – asked again)
+                if (SourceIds.gen(uri) != gen) { asked.remove(k); return@execute }
                 if (found != null) learned(uri, stream, found)
                 // (nothing said by the file or its decoder: the assumed order is told, never used silently)
                 else main.post { onUnknown?.invoke(uri, stream, n) }

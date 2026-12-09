@@ -123,4 +123,124 @@ class SourceIdsTest {
         assertSame("the old file's reversed file is not the new one's", clip.item, Reversals.rewrite(clip, false).item)
         rev.delete()
     }
+
+    // ------------------------------------------------------------------ the final integration review (area 1)
+
+    /** A probe that was reading when the file was replaced: its answer is the old file's – not kept. */
+    @Test fun aProbeOfTheOldFileIsNotKept() {
+        full()
+        se.gendut.klipp.engine.MediaProbe.clearForTest()
+        se.gendut.klipp.engine.MediaProbe.reader = { _, _ ->
+            // the file is replaced while it is read
+            bytes = "gggg"; full()
+            se.gendut.klipp.engine.MediaProbe.Info(5.0, 0.0, 25.0)
+        }
+        se.gendut.klipp.engine.MediaProbe.probe(c, u)
+        assertNull("not cached for the new file", se.gendut.klipp.engine.MediaProbe.cached(u))
+        se.gendut.klipp.engine.MediaProbe.clearForTest()
+    }
+
+    /**
+     * While an export runs, the sources' size and time are watched: a file changed – also one changed and changed back
+     * (A → B → A), which a hash before and after can't see – moves its change time. Put back with its old time forced,
+     * it can't be seen without copying the source: that is the limit the export states.
+     */
+    @Test fun theExportsWatchSeesAFileChangedAndChangedBack() {
+        val w = se.gendut.klipp.engine.SourceWatch(c, listOf(u), periodMs = 60_000)
+        assertNull(w.changed())
+        meta = 1000L to 6000L      // B written
+        meta = 1000L to 7000L      // A written back: another change time
+        assertEquals(u, w.changed())
+        w.stop()
+        meta = 1000L to 5000L
+        val forced = se.gendut.klipp.engine.SourceWatch(c, listOf(u), periodMs = 60_000)
+        bytes = "hhhh"; bytes = "aaaa"  // changed and put back with the old time: not seen (the stated limit)
+        assertNull(forced.changed())
+        forced.stop()
+    }
+
+    /** On return to the app the content is hashed too, but a file hashed less than [minAgeMs] ago isn't read again. */
+    @Test fun theReturnCheckHashesAtMostEveryTenMinutes() {
+        var reads = 0
+        SourceIds.hashForTest = { reads++; bytes }
+        full(); assertEquals(1, reads)
+        SourceIds.validate(c, listOf(u), full = true, minAgeMs = 10 * 60_000L); Thread.sleep(200)
+        assertEquals("hashed a moment ago: not again", 1, reads)
+        SourceIds.validate(c, listOf(u), full = true, minAgeMs = 0); Thread.sleep(200)
+        assertEquals(2, reads)
+    }
+
+    /** The sound-timing verdict and stand-ins key by the content's generation too, not only size and time. */
+    @Test fun theTimingVerdictFollowsTheGeneration() {
+        full()
+        val f = File.createTempFile("ident", ".mp4"); f.writeBytes(ByteArray(100))
+        val fu = Uri.fromFile(f)
+        SourceIds.cheapForTest = null
+        SourceIds.hashForTest = { "x1" }
+        runBlocking { SourceIds.verified(c, listOf(fu)) }
+        val before = se.gendut.klipp.engine.AudioStreams.identity(c, fu)
+        SourceIds.hashForTest = { "x2" }
+        runBlocking { SourceIds.verified(c, listOf(fu)) }
+        assertNotEquals("same size and time, other content", before, se.gendut.klipp.engine.AudioStreams.identity(c, fu))
+        f.delete()
+    }
+
+    /**
+     * A project's own stamps (area 2): its data was made of generation 1; the file was found changed (generation 2)
+     * while another project was open, or just before the app died with this one unsaved – handled as changed when it is
+     * opened. No record on this phone (a moved project): no evidence, the stamp goes. Another address: not this file.
+     */
+    @Test fun aProjectOpenedAfterAChangeElsewhereHandlesItAsChanged() {
+        val stamps = HashMap<Long, Pair<String, Int>>()
+        stamps[3L] = u.toString() to 1
+        val uris = mapOf(3L to u)
+        assertTrue(se.gendut.klipp.engine.SourceStamps.stale(uris, stamps) { 1 }.isEmpty())
+        assertEquals(setOf(u), se.gendut.klipp.engine.SourceStamps.stale(uris, stamps) { 2 })
+        // relinked to another address: the stamp says nothing about it
+        val other = Uri.parse("content://media/external/video/media/99")
+        assertTrue(se.gendut.klipp.engine.SourceStamps.stale(mapOf(3L to other), stamps) { 2 }.isEmpty())
+        // no record on this phone: no evidence – the stamp goes, nothing is dropped
+        assertTrue(se.gendut.klipp.engine.SourceStamps.stale(uris, stamps) { null }.isEmpty())
+        assertNull(stamps[3L])
+    }
+
+    /**
+     * A moment the file can't be read (a card, a grant away) is no evidence of a change: nothing gets a new generation,
+     * the export's watch doesn't call it changed, and the check after the export says it couldn't be read – not changed.
+     */
+    @Test fun aReadErrorIsNoEvidenceOfAChange() {
+        val gens = runBlocking { SourceIds.verified(c, listOf(u)) }!!
+        val w = se.gendut.klipp.engine.SourceWatch(c, listOf(u), periodMs = 60_000)
+        meta = null
+        assertNull("the watch: no change", w.changed())
+        assertEquals(u to true, runBlocking { SourceIds.afterExport(c, gens) })
+        assertEquals("no new generation", 1, SourceIds.gen(u))
+        meta = 1000L to 5000L
+        assertNull(w.changed())
+        assertNull(runBlocking { SourceIds.afterExport(c, gens) })
+        bytes = "zzzz"
+        assertEquals(u to false, runBlocking { SourceIds.afterExport(c, gens) })
+        w.stop()
+    }
+
+    /**
+     * A change told to the open project is "being dealt with" until the project says it is: an export ordered in that
+     * moment stops (its snapshot may still hold the old file's words). A listener that fails doesn't leave it stuck.
+     */
+    @Test fun aChangeIsBeingDealtWithUntilTheProjectSaysSo() {
+        full()
+        val was = SourceIds.onProjectSource
+        try {
+            var told = 0
+            SourceIds.onProjectSource = { told++ }
+            bytes = "nnnn"; full()
+            assertEquals(1, told)
+            assertTrue(SourceIds.beingHandled(u))
+            SourceIds.handled(u)
+            assertFalse(SourceIds.beingHandled(u))
+            SourceIds.onProjectSource = { throw IllegalStateException("x") }
+            bytes = "oooo"; full()
+            assertFalse("a failed listener isn't left pending", SourceIds.beingHandled(u))
+        } finally { SourceIds.onProjectSource = was }
+    }
 }

@@ -2160,3 +2160,45 @@ fn a_wav_is_measured_as_it_is_read() {
         assert!(used < 4_000_000, "{name}: measuring a 60 s file held {used} bytes");
     }
 }
+
+/// The alpha.15 integration review (F08 × F27): a source replaced by other content – its words go from the project and
+/// from every undo and redo step (`transcript.forget`), with no step of their own: an Undo or a Redo never brings back
+/// words of the file that is gone, and what could be redone stays redoable.
+#[test]
+fn forgotten_words_never_come_back_through_undo_or_redo() {
+    let mut b = Bridge::new();
+    ok(&mut b, "file.import", json!({"paths": [media("klipp_a.mp4")]}));
+    let snap: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    let item = snap["media"][0]["id"].as_u64().unwrap();
+    let words = |w: &str| json!({"item": item, "transcript": {"language": "en", "source": "whisper", "speakers": [], "words": [{"text": w, "start": 0, "end": 1000}]}});
+    ok(&mut b, "transcript.set", words("old"));
+    ok(&mut b, "transcript.set", words("older"));
+    ok(&mut b, "transcript.set", words("oldest"));
+    ok(&mut b, "edit.undo", json!({}));
+    let count = |b: &Bridge| -> (usize, u64) {
+        let s: Value = serde_json::from_str(&b.snapshot()).unwrap();
+        (s["undoIds"].as_array().map_or(0, |a| a.len()), s["redoCount"].as_u64().unwrap_or(0))
+    };
+    let before = count(&b);
+    assert_eq!(before.1, 1);
+    let r = ok(&mut b, "transcript.forget", json!({"items": [item]}));
+    assert_eq!(r["removed"], true, "{r}");
+    assert_eq!(count(&b), before, "no step of its own; the redo step stays");
+    let heard = |b: &mut Bridge| -> usize {
+        let r: Value = serde_json::from_str(&b.execute("klipp.transcriptOf", &json!({"item": item}).to_string())).unwrap();
+        r["result"]["words"].as_array().map_or(0, |a| a.len())
+    };
+    assert_eq!(heard(&mut b), 0);
+    loop {
+        let r: Value = serde_json::from_str(&b.execute("edit.undo", "{}")).unwrap();
+        if r["ok"] != true { break; }
+        assert_eq!(heard(&mut b), 0, "an undo brought the old words back");
+        if count(&b).0 == 0 { break; }
+    }
+    loop {
+        let r: Value = serde_json::from_str(&b.execute("edit.redo", "{}")).unwrap();
+        if r["ok"] != true { break; }
+        assert_eq!(heard(&mut b), 0, "a redo brought the old words back");
+        if count(&b).1 == 0 { break; }
+    }
+}

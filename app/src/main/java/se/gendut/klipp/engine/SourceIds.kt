@@ -34,6 +34,51 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Caches made before records existed carry no generation in their keys: they are made again (the only safe way –
  * nothing tells what file they were made of).
  */
+/**
+ * The export's sources watched while the file is made ([SourceIds], F08): their size and change time every [periodMs];
+ * the first that changed is kept ([changed]). Cheap (no reading of the content); stopped by [stop].
+ */
+class SourceWatch(private val c: Context, sources: Collection<Uri>, periodMs: Long = 2000) {
+    private val list = sources.toList()
+    private val start = list.associateWith { SourceIds.cheapNow(c, it) }
+    @Volatile private var first: Uri? = null
+    private val timer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "source-watch").apply { isDaemon = true } }
+    init {
+        if (list.isNotEmpty()) timer.scheduleWithFixedDelay({ look() }, periodMs, periodMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+    /** One look now (also run by the timer). */
+    fun look() {
+        if (first != null) return
+        // (a moment the file can't be read is no evidence of a change – the check after the export reads it again)
+        for (u in list) SourceIds.cheapNow(c, u)?.let { now -> if (start[u] != null && now != start[u]) { first = u; return } }
+    }
+    fun changed(): Uri? { look(); return first }
+    fun stop() { timer.shutdownNow() }
+}
+
+/**
+ * A project's stamps: per media item, the address and content generation its transcript and analyses were made of
+ * (saved with the project's links). [stale]: the addresses whose content is now another generation – found while
+ * another project was open, or just before the app died with this project unsaved.
+ */
+internal object SourceStamps {
+    /**
+     * [genOf]: the generation known for an address now, null when this phone has no record of it (a moved project,
+     * cleared data) – no evidence either way: that stamp is dropped (the next save stamps what is known then).
+     * A stamp of another address (relinked, found elsewhere) says nothing about the item's file now.
+     */
+    fun stale(uris: Map<Long, Uri>, stamps: MutableMap<Long, Pair<String, Int>>, genOf: (Uri) -> Int?): Set<Uri> {
+        val out = LinkedHashSet<Uri>()
+        for ((item, u) in uris) {
+            val st = stamps[item]?.takeIf { it.first == u.toString() } ?: continue
+            val now = genOf(u)
+            if (now == null) { stamps.remove(item); continue }
+            if (now != st.second) out += u
+        }
+        return out
+    }
+}
+
 /** A source changed while an export read it: the file was not published. */
 class SourceChangedException(message: String) : IllegalStateException(message)
 
@@ -52,6 +97,15 @@ object SourceIds {
     /** The open project's handler (one at a time: the latest controller's). */
     @Volatile var onProjectSource: ((Uri) -> Unit)? = null
 
+    /** Changes told to the open project ([onProjectSource]) and not yet dealt with there, per address. */
+    private val handling = ConcurrentHashMap<String, Int>()
+
+    /** The project has dealt with a change of [u] it was told of ([onProjectSource]). */
+    fun handled(u: Uri) { handling.computeIfPresent(u.toString()) { _, n -> (n - 1).takeIf { it > 0 } } }
+
+    /** A change of [u] is still being dealt with by the open project (its transcript and analyses being dropped). */
+    fun beingHandled(u: Uri): Boolean = handling.containsKey(u.toString())
+
     @Volatile private var file: File? = null
     @Volatile private var loaded = false
 
@@ -67,6 +121,9 @@ object SourceIds {
     internal var cheapForTest: ((Uri) -> Pair<Long, Long>?)? = null
     /** Tests: the content's hash (null = can't be read). */
     internal var hashForTest: ((Uri) -> String?)? = null
+
+    /** The cheap signals as they are now (size, change time); null when the source can't be opened. */
+    fun cheapNow(c: Context, uri: Uri): Pair<Long, Long>? = cheap(c, uri)
 
     private fun cheap(c: Context, uri: Uri): Pair<Long, Long>? {
         cheapForTest?.let { return it(uri) }
@@ -111,13 +168,18 @@ object SourceIds {
      * content hashed in the background too (a different hash is a new generation). Blocking for the cheap part – call
      * off the main thread.
      */
-    fun validate(c: Context, uris: Collection<Uri>, full: Boolean) {
+    fun validate(c: Context, uris: Collection<Uri>, full: Boolean, minAgeMs: Long = 0) {
         load(c)
+        val now = android.os.SystemClock.elapsedRealtime()
         for (u in uris.distinct()) {
             checkCheap(c, u)
-            if (full) hashLater(c, u)
+            // ([minAgeMs]: on return to the app, a source hashed less than that ago isn't read again yet)
+            if (full && (minAgeMs <= 0 || hashedAt[u.toString()]?.let { now - it >= minAgeMs } != false)) hashLater(c, u)
         }
     }
+
+    /** When each address was last hashed in full (this run). */
+    private val hashedAt = ConcurrentHashMap<String, Long>()
 
     /** The cheap signals: a record made for an address not seen yet; a changed size or time – a new generation. */
     internal fun checkCheap(c: Context, u: Uri): Boolean? {
@@ -153,6 +215,7 @@ object SourceIds {
                         was.sha256 != h -> changed(u, was.copy(sha256 = h, gen = was.gen + 1))
                     }
                 }
+                if (h != null) hashedAt[k] = android.os.SystemClock.elapsedRealtime()
                 done.complete(h != null)
             } catch (e: Throwable) {
                 done.complete(false)
@@ -174,7 +237,11 @@ object SourceIds {
         runCatching { ChannelLayouts.sourceChanged(u) }
         appContext?.let { c -> runCatching { ProRes.sourceChanged(c, u) } }
         for (l in listeners) runCatching { l(u) }
-        onProjectSource?.let { f -> runCatching { f(u) } }
+        onProjectSource?.let { f ->
+            // (being dealt with until the project says it is: an export ordered meanwhile could take the old words in)
+            handling.merge(u.toString(), 1, Int::plus)
+            runCatching { f(u) }.onFailure { handled(u) }
+        }
         main.post { revision++ }
     }
 
@@ -199,6 +266,20 @@ object SourceIds {
         return out
     }
 
+    /**
+     * After an export: the first source whose content is no longer what [before] says (second = false), or that couldn't
+     * be read to tell (second = true – no evidence of a change: nothing is dropped, but the file can't be vouched for).
+     */
+    suspend fun afterExport(c: Context, before: Map<Uri, Int>): Pair<Uri, Boolean>? {
+        for ((u, g) in before) {
+            if (checkCheap(c, u) == null) return u to true
+            hashing[u.toString()]?.await()
+            if (!hashLater(c, u).await()) return u to true
+            if (gen(u) != g) return u to false
+        }
+        return null
+    }
+
     /** After an export: the sources whose content is no longer what [before] says (each hashed again in full). */
     suspend fun changedSince(c: Context, before: Map<Uri, Int>): List<Uri> {
         val out = ArrayList<Uri>()
@@ -214,6 +295,9 @@ object SourceIds {
     fun nameOf(u: Uri): String = u.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: u.toString()
 
     // ------------------------------------------------------------------ on disk
+
+    /** The records read from disk (once per run) – before [record] and [gen] are asked about a project just opened. */
+    fun ensureLoaded(c: Context) = load(c)
 
     private fun load(c: Context) {
         appContext = c.applicationContext
