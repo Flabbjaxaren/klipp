@@ -65,11 +65,6 @@ fun TranscriptView(controller: ProjectController, state: EditorState, modifier: 
     // every source's words are stored; the view shows the tracks not left out (A15-F27)
     val hidden = controller.hiddenTranscriptTracks
     val text = remember(all, hidden) { all?.let { transcriptLayout(it, hidden) } }
-    /** The selection: the word tapped first and the one tapped last (indices into the words). */
-    var anchor by remember { mutableStateOf<Int?>(null) }
-    var end by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(text) { anchor = null; end = null }
-    val sel = anchor?.let { a -> val b = end ?: a; minOf(a, b)..maxOf(a, b) }
     /** Listen again (another language or quality): the picker instead of the words. */
     var redo by remember { mutableStateOf(false) }
     Column(modifier.fillMaxWidth().testTag("transcriptView")) {
@@ -94,23 +89,12 @@ fun TranscriptView(controller: ProjectController, state: EditorState, modifier: 
             if (redo) ToggleChip(stringResource(R.string.titleui_cancel), false, { redo = false }, Modifier.padding(horizontal = 14.dp))
             Spacer(Modifier.height(24.dp))
         } else {
-            TranscriptWords(
-                t, state, sel,
-                onWord = { k ->
-                    // tap = select this word; a second tap elsewhere extends; a tap in the selection clears it
-                    when {
-                        sel != null && k in sel && sel.count() > 1 -> { anchor = k; end = null }
-                        sel != null && k in sel -> { anchor = null; end = null }
-                        anchor == null -> anchor = k
-                        else -> end = k
-                    }
-                },
-                onDeselect = { anchor = null; end = null },
-                onDelete = { r ->
+            TranscriptPicking(
+                t, state,
+                onDelete = { words ->
                     state.playing = false
                     // the picked words by identity: of two sources speaking at once, the one picked sets the range
-                    controller.extractWords(t.words.slice(r))
-                    anchor = null; end = null
+                    controller.extractWords(words)
                 },
                 // (the shown tracks' takes and fillers; null: every track is shown)
                 onPauses = { state.playing = false; controller.removePauses(PAUSE_MIN, PAUSE_KEEP, shownTracks(t)) },
@@ -118,11 +102,61 @@ fun TranscriptView(controller: ProjectController, state: EditorState, modifier: 
                 onRedo = { redo = true },
                 Modifier.weight(1f),
                 targeted = controller.snapshot.sequence?.targeted,
-                onSource = { id, shown -> anchor = null; end = null; controller.showTranscriptTrack(id, shown) },
+                onSource = { id, shown -> controller.showTranscriptTrack(id, shown) },
             )
         }
         ac.message?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("tx:msg")) }
     }
+}
+
+/**
+ * A selection of words: the word tapped first ([anchor]) and the one tapped last ([end]), indices into the words of
+ * [text] – the text it was made in, and only there ([rangeIn]): in any other the indices name other words.
+ */
+internal class WordPick(val text: ProjectController.TxText, val anchor: Int, val end: Int? = null) {
+    /** The selected indices in [now]; null when [now] is not the text the selection was made in. */
+    fun rangeIn(now: ProjectController.TxText): IntRange? {
+        if (now !== text) return null
+        val b = end ?: anchor
+        return (minOf(anchor, b)..maxOf(anchor, b)).takeIf { it.first >= 0 && it.last < now.words.size }
+    }
+}
+
+/**
+ * The words and their selection: the word tapped first and the one tapped last; a tap in the selection clears it, a
+ * delete sends the selected words. The selection belongs to the words it was made in (A15-F27 review): when they change
+ * under it – a Redo or an Undo, a finished transcription, a track shown or left out – it is gone in the same frame. (It
+ * was cleared a frame later: that frame read the old indices in the new words – with fewer words the view crashed, with
+ * as many its summary and its Delete named other words.)
+ */
+@Composable
+internal fun TranscriptPicking(
+    t: ProjectController.TxText, state: EditorState,
+    onDelete: (List<ProjectController.TxWord>) -> Unit, onPauses: () -> Unit, onFillers: () -> Unit, onRedo: () -> Unit,
+    modifier: Modifier = Modifier,
+    targeted: Set<Long>? = null,
+    onSource: (Long, Boolean) -> Unit = { _, _ -> },
+) {
+    var pick by remember { mutableStateOf<WordPick?>(null) }
+    val sel = pick?.rangeIn(t)
+    TranscriptWords(
+        t, state, sel,
+        onWord = { k ->
+            // tap = select this word; a second tap elsewhere extends; a tap in the selection clears it
+            pick = when {
+                sel != null && k in sel && sel.count() > 1 -> WordPick(t, k)
+                sel != null && k in sel -> null
+                sel == null -> WordPick(t, k)
+                else -> pick?.let { WordPick(t, it.anchor, k) }
+            }
+        },
+        onDeselect = { pick = null },
+        onDelete = { r -> onDelete(t.words.slice(r)); pick = null },
+        onPauses = onPauses, onFillers = onFillers, onRedo = onRedo,
+        modifier = modifier,
+        targeted = targeted,
+        onSource = { id, shown -> pick = null; onSource(id, shown) },
+    )
 }
 
 /**

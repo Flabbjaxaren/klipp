@@ -226,6 +226,44 @@ class TranscriptViewTest {
         rule.onNodeWithText("Goodbye").assertIsDisplayed()
     }
 
+    /**
+     * A15-F27 review: the selection belongs to the words it was made in. When they change under it – a Redo takes the
+     * selected words away, a transcription finishes, a track is left out – it is let go at once (it pointed into the old
+     * words by index: with fewer words the view crashed, with as many it said and could delete other words), and a new
+     * selection deletes exactly the words it shows.
+     */
+    @Test fun aSelectionIsLetGoWhenTheWordsChangeUnderIt() {
+        fun words(n: Int, from: Int = 0) = (from until from + n).map { k ->
+            se.gendut.klipp.engine.ProjectController.TxWord(0, "ord$k", k * 0.5, k * 0.5 + 0.4, clip = 1, index = k, item = 1, track = 0, trackId = 100)
+        }
+        val st = EditorState(listOf(Clip(1, "a", ClipKind.AUDIO, 3, 0f, 10f, 0f, 10f, 0))).apply { playhead = 0f }
+        var text by androidx.compose.runtime.mutableStateOf(transcriptLayout(words(6)))
+        val deleted = mutableListOf<List<Pair<Long, Int>>>()
+        rule.setContent {
+            KlippTheme {
+                Column(Modifier.fillMaxSize().background(K.Bg)) {
+                    TranscriptPicking(text, st, onDelete = { ws -> deleted += ws.map { it.key } }, onPauses = {}, onFillers = {}, onRedo = {}, Modifier.height(400.dp))
+                }
+            }
+        }
+        rule.waitForIdle()
+        // the last two words selected, then they are taken away (a Redo of their deletion)
+        rule.onNodeWithTag("tx:w4").performClick(); rule.onNodeWithTag("tx:w5").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("tx:sel:summary").assertExists()
+        rule.runOnIdle { text = transcriptLayout(words(4)) }
+        rule.waitForIdle()
+        assertEquals(0, rule.onAllNodesWithTag("tx:sel:summary").fetchSemanticsNodes().size)
+        // as many words, but others (the first two gone, two new at the end): the selection goes too
+        rule.onNodeWithTag("tx:w1").performClick(); rule.onNodeWithTag("tx:w2").performClick(); rule.waitForIdle()
+        rule.runOnIdle { text = transcriptLayout(words(4, from = 2)) }
+        rule.waitForIdle()
+        assertEquals(0, rule.onAllNodesWithTag("tx:sel:summary").fetchSemanticsNodes().size)
+        // a selection made now deletes exactly what it shows
+        rule.onNodeWithTag("tx:w1").performClick(); rule.onNodeWithTag("tx:w2").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("tx:delete").performClick(); rule.waitForIdle()
+        assertEquals(listOf(listOf(1L to 3, 1L to 4)), deleted)
+    }
+
     @Test fun theHintGoesOnceAWordIsTappedAndTheBulbBringsItBack() {
         host(EditorState().apply { playhead = 0f }, 300)
         rule.onNodeWithTag("tx:hint").assertIsDisplayed()
