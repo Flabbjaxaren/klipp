@@ -167,4 +167,27 @@ class ExportSourcesTest {
         f.release()
         assertNull("forgotten with the job", ExportSources.originalOf(f.copies.getValue(u)))
     }
+
+    /**
+     * Copies a job left when the app's process died (its job never deleted them) go when the app starts again; a job
+     * still running in this process – the activity made again under a running export – keeps its files.
+     */
+    @Test fun leftoversOfADeadProcessGoButARunningJobsFilesStay() {
+        val d = ExportSources.dir(c).apply { mkdirs() }
+        val left = File(d, "0123456789abcdef-old.mp4").apply { writeBytes(a) }
+        val part = File(d, "job7-0.part").apply { writeBytes(a) }
+        assertEquals(2, ExportSources.sweep(c))
+        assertFalse(left.exists()); assertFalse(part.exists())
+        // a sweep while a job copies (the app's start on a recreated activity): its part and finished copies stay
+        var seen: List<String> = emptyList()
+        ExportSources.afterBlockForTest = { _, blk -> if (blk == 1) { ExportSources.sweep(c); seen = d.list().orEmpty().toList() } }
+        val f = freeze()
+        assertTrue("the running job's part stayed", seen.any { it.endsWith(".part") })
+        ExportSources.afterBlockForTest = null
+        val copy = File(f.copies.getValue(u).path!!)
+        ExportSources.sweep(c)
+        assertTrue("a running job's copy stays", copy.exists())
+        f.release()
+        assertFalse(copy.exists())
+    }
 }

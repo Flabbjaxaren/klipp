@@ -43,12 +43,29 @@ object ExportSources {
         /** Deletes this job's copies (and forgets them as aliases). */
         fun release() {
             for ((_, c) in copies) aliases.remove(c.toString())
-            for (f in files) runCatching { f.delete() }
+            for (f in files) { active.remove(f.path); runCatching { f.delete() } }
         }
     }
 
     /** The export can't copy its sources: [message] says why (no space, unreadable, changed, kept changing). */
     class Refused(message: String) : IllegalStateException(message)
+
+    /** The files of jobs running in this process (their copies, and "<job>-" for their parts): never swept. */
+    private val active: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * Deletes what no running job owns: what an ended job left – also one ended by the app's process dying, whose job
+     * could not delete its copies (called when the app starts and when a job begins). A job still running in this
+     * process (the activity made again under a running export) keeps its files. Returns how many files went.
+     */
+    fun sweep(c: Context): Int {
+        var n = 0
+        dir(c).listFiles()?.forEach { f ->
+            val mine = f.path in active || active.any { it.endsWith("-") && f.name.startsWith(it) }
+            if (!mine && f.delete()) n++
+        }
+        return n
+    }
 
     /** copy address → original (what is chosen per source – channel layouts, names – follows the original). */
     private val aliases = ConcurrentHashMap<String, Uri>()
@@ -87,10 +104,11 @@ object ExportSources {
      */
     suspend fun freeze(c: Context, sources: List<Uri>, known: Map<Uri, Int>, job: String, progress: (Int) -> Unit = {}): Frozen {
         val d = dir(c).apply { mkdirs() }
-        // what an ended job left (one export runs at a time)
-        d.listFiles()?.forEach { runCatching { it.delete() } }
         val todo = sources.distinct().filter { !appOwned(c, it) }
         if (todo.isEmpty()) return Frozen(emptyMap(), emptyList())
+        // what an ended job left (not a running one's); then this job's parts are its own
+        sweep(c)
+        active += "$job-"
         val sizes = todo.associateWith { SourceIds.cheapNow(c, it)?.first ?: -1L }
         todo.firstOrNull { SourceIds.cheapNow(c, it) == null }?.let { throw Refused(Str.t(R.string.playback_source_unreadable, SourceIds.nameOf(it))) }
         val total = sizes.values.sumOf { it.coerceAtLeast(0) }
@@ -126,17 +144,20 @@ object ExportSources {
                 val copy = File(d, "${h!!.take(16)}-${safe(SourceIds.nameOf(u))}")
                 if (copy.exists()) part.delete() else if (!part.renameTo(copy)) throw Refused(Str.t(R.string.export_sources_unreadable_copy, SourceIds.nameOf(u)))
                 copy.setLastModified(FIXED_TIME)
+                active += copy.path
                 files += copy
                 val cu = Uri.fromFile(copy)
                 aliases[cu.toString()] = u
                 copies[u] = cu
             }
         } catch (e: Throwable) {
-            for (f in files) runCatching { f.delete() }
+            for (f in files) { active.remove(f.path); runCatching { f.delete() } }
             for ((_, cu) in copies) aliases.remove(cu.toString())
             d.listFiles { f -> f.name.startsWith("$job-") }?.forEach { runCatching { it.delete() } }
+            active.remove("$job-")
             throw e
         }
+        active.remove("$job-")
         progress(100)
         return Frozen(copies, files)
     }
