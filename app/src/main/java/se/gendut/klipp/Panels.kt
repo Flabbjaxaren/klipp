@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -57,6 +58,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.annotation.StringRes
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextRange
@@ -781,8 +787,17 @@ private fun ChannelStrip(name: String, i: Int, mix: AudioMix, scope: CoroutineSc
         Text(name, color = K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
         Text(if (auto > 0) "AUTO" else " ", color = K.Primary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
+        val dbText = if (isMix) gainToDb(g.value, squared = true) else gainToDb(g.value)
+        // for a screen reader: the strip's name, its level as a range and in dB, and set without dragging – saved as a
+        // drag is (the fader was a drawing with a gesture only, A15-F36)
+        val faderSemantics = Modifier.semantics {
+            contentDescription = name
+            stateDescription = dbText
+            progressBarRangeInfo = androidx.compose.ui.semantics.ProgressBarRangeInfo(g.value, 0f..1f)
+            setProgress { v -> scope.launch { g.snapTo(v.coerceIn(0f, 1f)); mix.onCommit(i) }; true }
+        }
         Box(
-            Modifier.weight(1f).width(56.dp).testTag("fader:$name").pointerInput(Unit) {
+            Modifier.weight(1f).width(56.dp).testTag("fader:$name").then(faderSemantics).pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     val startY = down.position.y
@@ -851,7 +866,7 @@ private fun ChannelStrip(name: String, i: Int, mix: AudioMix, scope: CoroutineSc
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text(if (isMix) gainToDb(g.value, squared = true) else gainToDb(g.value), color = K.OnSurfaceVar, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        Text(dbText, color = K.OnSurfaceVar, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
         Spacer(Modifier.height(6.dp))
         if (!isMix) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -874,7 +889,8 @@ private fun ToggleSquare(label: String, on: Boolean, width: Dp = 28.dp, onClick:
     Box(
         Modifier.pressPop(src, 0.8f)
             .size(width, 28.dp).clip(RoundedCornerShape(radius)).background(bg)
-            .clickable(interactionSource = src, indication = null) {
+            // (a switch, on or off, for a screen reader – A15-F36)
+            .toggleable(value = on, interactionSource = src, indication = null, role = androidx.compose.ui.semantics.Role.Switch) {
                 haptics.tick()
                 onClick()
             },
