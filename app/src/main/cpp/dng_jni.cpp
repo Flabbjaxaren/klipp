@@ -106,11 +106,20 @@ struct Tiff {
             default: return 0;
         }
     }
+    // All the tag's values. Bounded by the file: a count whose values would run past its end is a broken file, refused
+    // before anything is read. (A cap of 4096 values was the bound before: a valid DNG with more strips or tiles than
+    // that – one row a strip in a picture over 4096 rows high – lost the rest and was refused as too short, A15-F20.)
     std::vector<double> nums(const Ifd& f, uint16_t tag) const {
         std::vector<double> v;
         auto it = f.find(tag);
         if (it == f.end()) return v;
-        for (uint32_t i = 0; i < it->second.count && i < 4096; ++i) v.push_back(num(it->second, i));
+        const Entry& e = it->second;
+        const uint64_t bytes = uint64_t(typeSize(e.type)) * e.count;
+        if (bytes == 0) return v;
+        if (bytes > m.n) throw std::runtime_error("DNG: truncated");
+        need(e.off, size_t(bytes));
+        v.reserve(e.count);
+        for (uint32_t i = 0; i < e.count; ++i) v.push_back(num(e, i));
         return v;
     }
     double num1(const Ifd& f, uint16_t tag, double fallback) const {
@@ -150,7 +159,11 @@ struct Dng {
         ifd0 = t.ifd(t.u32(4), &next);
         // the raw image: NewSubfileType 0 with CFA (32803) or Linear (34892) data, in IFD 0 or a SubIFD
         std::vector<Ifd> all{ifd0};
-        for (double so : t.nums(ifd0, 330)) all.push_back(t.ifd(size_t(so)));
+        // (a camera writes a few SubIFDs – a preview, the raw image; the first 64 are looked in, however many a broken
+        // file lists)
+        auto subs = t.nums(ifd0, 330);
+        if (subs.size() > 64) subs.resize(64);
+        for (double so : subs) all.push_back(t.ifd(size_t(so)));
         bool found = false;
         for (auto& f : all) {
             const double kind = t.num1(f, 254, 0);
