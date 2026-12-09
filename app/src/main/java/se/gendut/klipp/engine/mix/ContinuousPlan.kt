@@ -127,7 +127,11 @@ internal object ContinuousPlanner {
             )
         }
         val limiter = if (boostDb > 0f) ({ chain(listOf(LIMITER), format) ?: error("the mix's limiter made no chain") }) else null
-        return ContinuousOrder.Ready(MixPlan(format, total, tracks, monoFold = false, version = version, master = limiter))
+        // a Mono project: the sum folded to the mean of its sides before the limiter – what the measurement and Normalize
+        // read is what plays and is exported (the alpha.15 review's F06: they read the unfolded stereo, ~3 LU off for a
+        // mono voice and "on target" for sides in opposite phase, which export as silence). The export's and playback's
+        // own fold after the mix (ProjectMix.downmix) leaves a folded mix as it is.
+        return ContinuousOrder.Ready(MixPlan(format, total, tracks, monoFold = q.mono, version = version, master = limiter))
     }
 
     /** Where the normalization's limiter holds the mix's true peaks (dBTP). */

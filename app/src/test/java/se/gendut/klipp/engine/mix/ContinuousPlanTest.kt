@@ -230,6 +230,31 @@ class ContinuousPlanTest {
         return out
     }
 
+    /**
+     * The alpha.15 review's F06: a Mono project's mix is folded before the limiter and the measurement – what plays and is
+     * exported is the mean of its two sides, and the loudness and Normalize measured the unfolded stereo (L and R in
+     * opposite phase: silence on export, on target as measured).
+     */
+    @Test fun aMonoProjectsMixIsFoldedBeforeItIsMeasured() {
+        fun opposite(mono: Boolean): FloatArray {
+            val o = JSONObject(javaClass.classLoader!!.getResource("snapshot_audio.json")!!.readText())
+            o.getJSONObject("sequence").put("mix", if (mono) "Mono" else "Stereo")
+            val p = ready(ContinuousPlanner.plan(
+                Snapshot.parse(o), rate, 1f, md = { 10.0 }, resolve = { CompositionBuilder.playedPick(it, uriOf, strict = true) },
+                source = { _, _, _, _, fmt -> object : PcmSource {
+                    override fun read(at: Long, frames: Int, dest: FloatArray) { for (i in 0 until frames * fmt.channels) dest[i] = if (i % 2 == 0) 0.5f else -0.5f }
+                } },
+                chain = { _, _ -> null },
+            ))
+            return render(p)
+        }
+        val mid = rate * 3 / 2 * 2 // 1.5 s, left
+        val stereo = opposite(false)
+        assertTrue("stereo keeps its sides", stereo[mid] > 0.1f && stereo[mid + 1] < -0.1f)
+        val mono = opposite(true)
+        assertEquals("mono: the mean", 0f, mono[mid], 1e-6f); assertEquals(0f, mono[mid + 1], 1e-6f)
+    }
+
     // ---------------------------------------------------------------- the WAV and the composition
 
     /**

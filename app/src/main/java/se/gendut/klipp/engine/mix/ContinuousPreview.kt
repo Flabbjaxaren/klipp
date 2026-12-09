@@ -392,7 +392,7 @@ class ContinuousPreview internal constructor(
             t.copy(afx = t.afx.map { it.copy(params = emptyMap()) }, clips = t.clips.map { c -> c.copy(afx = c.afx.map { it.copy(params = emptyMap()) }) })
         }
         return buildString {
-            append(audio).append('|').append(q.duration).append('|').append(q.sampleRate).append('|').append(master)
+            append(audio).append('|').append(q.duration).append('|').append(q.sampleRate).append('|').append(master).append("|mono").append(q.mono)
             append("|rev").append(Reversals.revision).append('/').append(AudioRenders.revision).append('/').append(AudioStreams.revision)
             for (i in items) append('|').append(i).append('=').append(uriOf(i))
         }
