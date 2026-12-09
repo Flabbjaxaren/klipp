@@ -3,28 +3,40 @@
 //! Clip transcripts (`filmcraft_project::Transcript`) hold words in **media time**. The sequence
 //! transcript ([`sequence_words`]) maps them through the audio track items that play them:
 //!
-//! - audio tracks are read top first (A1, A2…); a word is taken from the first track whose
-//!   transcribed clip covers the word's midpoint, so a dialogue clip duplicated on two tracks (or a
-//!   stereo pair split over two mono tracks) reads once;
+//! - every source keeps its words (Klipp, A15-F27): where clips on several audio tracks play at
+//!   once – music with sung words, two speakers, two microphones of one file – each clip's words are
+//!   listed, sorted by time and then track. (FilmCraft let the top track's transcribed clips claim
+//!   their time range and dropped every other source's words there.) A clip reads the transcript of
+//!   the sound it plays ([`TranscriptLookup`]: its item, audio stream and channels), and every word
+//!   says where it is heard: [`SeqWord::clip`], [`SeqWord::track`] / [`SeqWord::track_id`],
+//!   [`SeqWord::item`], [`SeqWord::sound`] and its [`SeqWord::index`] in that transcript – an
+//!   identity that a move, trim, split, speed change or reverse keeps (a split hands the words after
+//!   the cut to the new clip; the item, sound and index stay). Which sources a view shows is the
+//!   view's choice, not the list's.
 //! - a word belongs to a clip when its midpoint, mapped through the clip's speed, falls inside the
 //!   clip; its timeline bounds are clamped to the clip, so a word cut by an edit is shown cut;
-//! - disabled clips, reversed clips and frame holds contribute no words (they don't play speech).
+//! - a reversed clip's words are listed where they are heard, last word first
+//!   ([`SeqWord::reversed`]); disabled clips and frame holds contribute no words (they play no
+//!   speech).
 //!
-//! Text edits turn word ranges into timeline ranges ([`word_range`]) snapped outward to frames, then
-//! reuse the ordinary [`crate::extract`] / [`crate::lift`] edits. Pause and filler-word removal
-//! ([`find_pauses`], [`find_fillers`]) produce many ranges that [`ripple_delete_ranges`] removes in
-//! one pass, right to left. Captions come from [`caption_blocks`].
+//! Text edits turn word selections into timeline ranges ([`word_range`], [`selection_range`])
+//! snapped outward to frames, then reuse the ordinary [`crate::extract`] / [`crate::lift`] edits:
+//! the range is cut on every track the edit reaches, so the words of every source whose midpoint
+//! lies in it go too ([`words_cut`] says which). Pause and filler-word removal ([`find_pauses`],
+//! [`source_filler_ranges`]) produce many ranges that [`ripple_delete_ranges`] removes in one pass,
+//! right to left; they never cut into a word of another source. Captions come from
+//! [`caption_blocks`].
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use filmcraft_project::{Caption, ClipId, ItemId, Sequence, TrackId, Transcript};
+use filmcraft_project::{Caption, ClipId, ItemId, Project, Sequence, Sound, TrackId, Transcript};
 use filmcraft_time::{FrameRate, TICKS_PER_SECOND, Tick, TimeRange};
 
 use crate::EditCtx;
 
 /// A word of the sequence transcript.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SeqWord {
     pub text: String,
     /// Sequence time.
@@ -33,10 +45,16 @@ pub struct SeqWord {
     /// The track item it is heard through and that item's media.
     pub clip: ClipId,
     pub item: ItemId,
-    /// Index of the word in the media item's transcript.
+    /// Index of the word in the transcript the clip reads.
     pub index: usize,
     /// Audio track index (0 = A1).
     pub track: usize,
+    /// The audio track (stays the same when tracks are added or removed around it).
+    pub track_id: TrackId,
+    /// The sound of the item the clip plays (stream, channels): the transcript the word is from.
+    pub sound: Sound,
+    /// Heard backwards (a reversed clip).
+    pub reversed: bool,
     pub speaker: Option<String>,
     pub confidence: f32,
 }
@@ -48,37 +66,75 @@ impl SeqWord {
     pub fn range(&self) -> TimeRange {
         TimeRange::from_bounds(self.start, self.end.max(self.start))
     }
+    /// The middle of the word: it is in a range when this is.
+    pub fn mid(&self) -> Tick {
+        Tick(self.start.0 + (self.end.max(self.start).0 - self.start.0) / 2)
+    }
+    /// The word that is meant when a word is picked: its clip and index (unique in a sequence).
+    pub fn key(&self) -> (ClipId, usize) {
+        (self.clip, self.index)
+    }
+    /// The source the word is heard from: the track and the media item's sound. Two clips of one
+    /// source lying end to end are one take of it.
+    pub fn source(&self) -> (TrackId, ItemId, &Sound) {
+        (self.track_id, self.item, &self.sound)
+    }
 }
 
 /// Transcripts by media item (as in `Project::transcripts`).
 pub type Transcripts = BTreeMap<ItemId, Arc<Transcript>>;
+
+/// The transcript a clip reads: of its media item and the sound it plays.
+pub trait TranscriptLookup {
+    fn transcript_of(&self, item: ItemId, sound: &Sound) -> Option<&Arc<Transcript>>;
+}
+
+/// One transcript per item, whatever sound a clip plays.
+impl TranscriptLookup for Transcripts {
+    fn transcript_of(&self, item: ItemId, _: &Sound) -> Option<&Arc<Transcript>> {
+        self.get(&item)
+    }
+}
+
+/// The project's transcripts, told apart by sound where they are ([`Project::transcript_for`]).
+impl TranscriptLookup for Project {
+    fn transcript_of(&self, item: ItemId, sound: &Sound) -> Option<&Arc<Transcript>> {
+        self.transcript_for(item, sound)
+    }
+}
 
 fn ticks(t: f64) -> Tick {
     Tick(t.round() as i64)
 }
 
 /// The sequence transcript: words of every transcribed clip on the audio tracks, in sequence
-/// time order (see the module docs for the rules).
-pub fn sequence_words(seq: &Sequence, transcripts: &Transcripts) -> Vec<SeqWord> {
+/// time order, then track order (see the module docs for the rules).
+pub fn sequence_words<T: TranscriptLookup + ?Sized>(seq: &Sequence, transcripts: &T) -> Vec<SeqWord> {
     let mut out: Vec<SeqWord> = Vec::new();
-    // timeline ranges already served by a higher track's transcribed clips
-    let mut claimed = Coverage::default();
     for (ti, track) in seq.audio_tracks.iter().enumerate() {
-        let mut mine = Vec::new();
         for it in &track.items {
-            if !it.enabled || it.reverse || it.frame_hold.is_some() || it.speed <= 0.0 {
+            let speed = it.speed.abs();
+            if !it.enabled || it.frame_hold.is_some() || speed <= 0.0 || it.duration <= Tick::ZERO {
                 continue;
             }
-            let Some(tr) = transcripts.get(&it.item) else { continue };
-            mine.push(it.range());
-            let speed = it.speed;
+            let sound = Sound::of_clip(it);
+            let Some(tr) = transcripts.transcript_of(it.item, &sound) else { continue };
+            let reversed = it.reverse || it.speed < 0.0;
             let media_end = it.source_in + ticks(it.duration.0 as f64 * speed);
-            let to_tl = |m: Tick| it.start + ticks((m - it.source_in).0 as f64 / speed);
+            // forwards from the source in point; reversed, backwards from the source out point
+            let to_tl = |m: Tick| {
+                if reversed {
+                    it.start + ticks((media_end - m).0 as f64 / speed)
+                } else {
+                    it.start + ticks((m - it.source_in).0 as f64 / speed)
+                }
+            };
             for wi in tr.words_in(TimeRange::from_bounds(it.source_in, media_end.max(it.source_in))) {
                 let w = &tr.words[wi];
-                let (a, b) = (to_tl(w.start), to_tl(w.end.max(w.start)));
+                let (x, y) = (to_tl(w.start), to_tl(w.end.max(w.start)));
+                let (a, b) = (x.min(y), x.max(y));
                 let mid = Tick(a.0 + (b.0 - a.0) / 2);
-                if mid < it.start || mid >= it.end() || claimed.contains(mid) {
+                if mid < it.start || mid >= it.end() {
                     continue;
                 }
                 out.push(SeqWord {
@@ -89,47 +145,56 @@ pub fn sequence_words(seq: &Sequence, transcripts: &Transcripts) -> Vec<SeqWord>
                     item: it.item,
                     index: wi,
                     track: ti,
+                    track_id: track.id,
+                    sound: sound.clone(),
+                    reversed,
                     speaker: tr.speaker_name(w),
                     confidence: w.confidence,
                 });
             }
         }
-        claimed.add(mine);
     }
-    out.sort_by_key(|w| (w.start, w.track));
+    // (a stable order for words of several sources at the same time: by track, then clip and word)
+    out.sort_by(|a, b| (a.start, a.track, a.end, a.clip, a.index).cmp(&(b.start, b.track, b.end, b.clip, b.index)));
     out
 }
 
-/// Sorted, disjoint, non-empty `[start, end)` ranges: a point lookup is a binary search, so a
-/// project with many clips and words is not checked range by range for every word.
-#[derive(Debug, Default)]
-struct Coverage(Vec<(Tick, Tick)>);
-
-impl Coverage {
-    /// Merge `ranges` in (empty and negative ones cover nothing).
-    fn add(&mut self, ranges: Vec<TimeRange>) {
-        let mut all: Vec<(Tick, Tick)> = std::mem::take(&mut self.0);
-        all.extend(ranges.into_iter().filter(|r| r.end() > r.start).map(|r| (r.start, r.end())));
-        all.sort_unstable();
-        for (a, b) in all {
-            match self.0.last_mut() {
-                Some(last) if a <= last.1 => last.1 = last.1.max(b),
-                _ => self.0.push((a, b)),
-            }
-        }
-    }
-
-    fn contains(&self, t: Tick) -> bool {
-        let i = self.0.partition_point(|r| r.0 <= t);
-        i.checked_sub(1).and_then(|i| self.0.get(i)).is_some_and(|r| t < r.1)
-    }
+/// Index of a word being spoken at `t`: of the words around `t` (several sources can speak at
+/// once) the one that started last.
+pub fn word_at(words: &[SeqWord], t: Tick) -> Option<usize> {
+    let n = words.partition_point(|w| w.start <= t);
+    (0..n).rev().find(|&i| t < words[i].end)
 }
 
-/// Index of the word being spoken at `t` (the last word starting at or before `t` whose end is
-/// after `t`).
-pub fn word_at(words: &[SeqWord], t: Tick) -> Option<usize> {
-    let i = words.partition_point(|w| w.start <= t).checked_sub(1)?;
-    (t < words[i].end).then_some(i)
+/// The words of `words` picked by [`SeqWord::key`] (clip, index), as indices; None when one of
+/// them is not in the list (the selection is out of date).
+pub fn find_keys(words: &[SeqWord], keys: &[(ClipId, usize)]) -> Option<Vec<usize>> {
+    keys.iter().map(|k| words.iter().position(|w| w.key() == *k)).collect()
+}
+
+/// Timeline range of the picked words (indices): from the earliest start to the latest end,
+/// snapped outward to frames. Words of several sources can be picked; their order doesn't matter.
+pub fn selection_range(words: &[SeqWord], picked: &[usize], rate: FrameRate) -> Option<TimeRange> {
+    let ws: Vec<&SeqWord> = picked.iter().map(|&i| words.get(i)).collect::<Option<_>>()?;
+    let s = ws.iter().map(|w| w.start).min()?;
+    let e = ws.iter().map(|w| w.end).max()?;
+    Some(snap_outward(s, e, rate))
+}
+
+fn snap_outward(s: Tick, e: Tick, rate: FrameRate) -> TimeRange {
+    let s = rate.snap(s);
+    let mut e2 = rate.snap(e);
+    if e2 < e || e2 <= s {
+        e2 += rate.frame_duration();
+    }
+    TimeRange::from_bounds(s, e2)
+}
+
+/// The words a cut of `range` on the tracks `cut` (audio track indices) takes away: those whose
+/// middle lies in the range – of every source on those tracks, picked or not. (A word whose
+/// middle is outside keeps its place in the list, shortened.)
+pub fn words_cut(words: &[SeqWord], range: TimeRange, cut: impl Fn(usize) -> bool) -> Vec<usize> {
+    (0..words.len()).filter(|&i| cut(words[i].track) && range.contains(words[i].mid())).collect()
 }
 
 /// Paragraphs (Text panel segments): runs of words split where the speaker changes or at a pause
@@ -187,16 +252,12 @@ pub fn search(words: &[SeqWord], query: &str) -> Vec<std::ops::Range<usize>> {
     starts.into_iter().filter(|&i| norm.get(i + m - 1).is_some_and(|w| w.starts_with(last.as_str()))).map(|i| i..i + m).collect()
 }
 
-/// Timeline range of words `a..=b`, snapped outward to frames.
+/// Timeline range of words `a..=b`, snapped outward to frames (with words of several sources in
+/// between, to the latest end among them).
 pub fn word_range(words: &[SeqWord], a: usize, b: usize, rate: FrameRate) -> Option<TimeRange> {
     let (a, b) = (a.min(b), a.max(b));
-    let (s, e) = (words.get(a)?.start, words.get(b)?.end);
-    let s = rate.snap(s);
-    let mut e2 = rate.snap(e);
-    if e2 < e || e2 <= s {
-        e2 += rate.frame_duration();
-    }
-    Some(TimeRange::from_bounds(s, e2))
+    words.get(b)?;
+    selection_range(words, &(a..=b).collect::<Vec<_>>(), rate)
 }
 
 /// Media range of words `a..=b` of a clip transcript, snapped outward to the media's frames (for
@@ -212,26 +273,57 @@ pub fn media_word_range(t: &Transcript, a: usize, b: usize, rate: FrameRate) -> 
     Some(TimeRange::from_bounds(s, e2))
 }
 
-/// Pauses between consecutive words of at least `min`, as the ranges to remove: each keeps `keep`
-/// of silence next to both words and is snapped inward to frames (pauses shorter than one frame
-/// after that are skipped).
+/// Pauses of at least `min` where none of `words` is spoken (between consecutive words; with words
+/// of several sources, where all of them are silent), as the ranges to remove: each keeps `keep` of
+/// silence next to both words and is snapped inward to frames (pauses shorter than one frame after
+/// that are skipped).
 pub fn find_pauses(words: &[SeqWord], min: Tick, keep: Tick, rate: FrameRate) -> Vec<TimeRange> {
     let mut out = Vec::new();
-    for p in words.windows(2) {
-        let (a, b) = (p[0].end, p[1].start);
-        if b - a < min || b <= a {
-            continue;
+    // (the latest end so far: a long word of another source can span the words after it)
+    let mut spoken_to: Option<Tick> = None;
+    for w in words {
+        if let Some(a) = spoken_to {
+            push_pause(&mut out, a, w.start, min, keep, rate);
         }
-        let s = a + keep;
-        let e = b - keep;
-        let mut s2 = rate.snap(s);
-        if s2 < s {
-            s2 += rate.frame_duration();
+        spoken_to = Some(spoken_to.map_or(w.end, |a| a.max(w.end)));
+    }
+    out
+}
+
+/// The silence `a..b` as a range to remove, if it is at least `min` long (see [`find_pauses`]).
+fn push_pause(out: &mut Vec<TimeRange>, a: Tick, b: Tick, min: Tick, keep: Tick, rate: FrameRate) {
+    if b - a < min || b <= a {
+        return;
+    }
+    let s = a + keep;
+    let e = b - keep;
+    let mut s2 = rate.snap(s);
+    if s2 < s {
+        s2 += rate.frame_duration();
+    }
+    let e2 = rate.snap(e);
+    if e2 > s2 {
+        out.push(TimeRange::from_bounds(s2, e2));
+    }
+}
+
+/// The pause `gap` of one source (between two of its words) as ranges to remove, where `others` –
+/// words of any other source – are silent too: the gap is split around their words, and each
+/// silence of at least `min` is removed as [`find_pauses`] does (keeping `keep` next to the words on
+/// both sides). Removing a pause never cuts into another source's word.
+pub fn pause_without<'a>(gap: TimeRange, others: impl IntoIterator<Item = &'a SeqWord>, min: Tick, keep: Tick, rate: FrameRate) -> Vec<TimeRange> {
+    let mut spoken: Vec<(Tick, Tick)> = others.into_iter().filter(|w| w.end > gap.start && w.start < gap.end()).map(|w| (w.start, w.end.max(w.start))).collect();
+    spoken.sort_unstable();
+    let mut out = Vec::new();
+    let mut a = gap.start;
+    for (s, e) in spoken {
+        if s > a {
+            push_pause(&mut out, a, s.min(gap.end()), min, keep, rate);
         }
-        let e2 = rate.snap(e);
-        if e2 > s2 {
-            out.push(TimeRange::from_bounds(s2, e2));
-        }
+        a = a.max(e);
+    }
+    if gap.end() > a {
+        push_pause(&mut out, a, gap.end(), min, keep, rate);
     }
     out
 }
@@ -268,24 +360,71 @@ pub fn find_fillers(words: &[SeqWord], fillers: &[String]) -> Vec<std::ops::Rang
 /// Timeline ranges removing the filler words `hits`: each word range snapped to the nearest frames
 /// (never into the neighbouring words' frames).
 pub fn filler_ranges(words: &[SeqWord], hits: &[std::ops::Range<usize>], rate: FrameRate) -> Vec<TimeRange> {
-    let mut out = Vec::new();
-    for h in hits {
-        let (a, b) = (h.start, h.end - 1);
-        let mut s = rate.snap_nearest(words[a].start);
-        let mut e = rate.snap_nearest(words[b].end);
-        if a > 0 && s < words[a - 1].end {
-            s = rate.snap(words[a - 1].end) + rate.frame_duration();
+    hits.iter().filter_map(|h| filler_range(words, h, rate)).collect()
+}
+
+/// The words of `words` grouped by source ([`SeqWord::source`]: track, item, sound), each group in
+/// time order – what one speaker or microphone says, without the words of the others in between.
+pub fn by_source(words: &[SeqWord]) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut at: std::collections::HashMap<(TrackId, ItemId, &Sound), usize> = std::collections::HashMap::new();
+    for (i, w) in words.iter().enumerate() {
+        let g = *at.entry(w.source()).or_insert_with(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        groups[g].push(i);
+    }
+    groups
+}
+
+/// Filler words of the sources `shown` picks, as the timeline ranges that remove them: a phrase is
+/// matched within one source (never across two speakers' words), each range is snapped as
+/// [`filler_ranges`] does against the neighbouring words of its source, and a filler is left alone
+/// when its range would cut into a word of any other source that is not removed with it – the other
+/// speaker talks over it (the same word heard on two tracks goes with it). Ranges in time order,
+/// each once.
+pub fn source_filler_ranges(words: &[SeqWord], fillers: &[String], shown: impl Fn(&SeqWord) -> bool, rate: FrameRate) -> Vec<TimeRange> {
+    let mut found: Vec<(TimeRange, Vec<usize>)> = Vec::new();
+    for group in by_source(words) {
+        if !group.first().is_some_and(|&i| shown(&words[i])) {
+            continue;
         }
-        if let Some(n) = words.get(b + 1)
-            && e > n.start
-        {
-            e = rate.snap(n.start);
-        }
-        if e > s {
-            out.push(TimeRange::from_bounds(s, e));
+        let own: Vec<SeqWord> = group.iter().map(|&i| words[i].clone()).collect();
+        let hits = find_fillers(&own, fillers);
+        for h in hits {
+            if let Some(r) = filler_range(&own, &h, rate) {
+                found.push((r, h.map(|k| group[k]).collect()));
+            }
         }
     }
+    // the words that go: the fillers, and the same words heard through another clip (same item, sound, index)
+    let gone: std::collections::HashSet<(ItemId, &Sound, usize)> =
+        found.iter().flat_map(|(_, h)| h.iter()).map(|&i| (words[i].item, &words[i].sound, words[i].index)).collect();
+    let mut out: Vec<TimeRange> = found
+        .into_iter()
+        .filter(|(r, _)| !words.iter().any(|w| w.end > r.start && w.start < r.end() && !gone.contains(&(w.item, &w.sound, w.index))))
+        .map(|(r, _)| r)
+        .collect();
+    out.sort_by_key(|r| (r.start, r.duration));
+    out.dedup();
     out
+}
+
+/// One filler hit's range (see [`filler_ranges`]).
+fn filler_range(words: &[SeqWord], h: &std::ops::Range<usize>, rate: FrameRate) -> Option<TimeRange> {
+    let (a, b) = (h.start, h.end - 1);
+    let mut s = rate.snap_nearest(words[a].start);
+    let mut e = rate.snap_nearest(words[b].end);
+    if a > 0 && s < words[a - 1].end {
+        s = rate.snap(words[a - 1].end) + rate.frame_duration();
+    }
+    if let Some(n) = words.get(b + 1)
+        && e > n.start
+    {
+        e = rate.snap(n.start);
+    }
+    (e > s).then(|| TimeRange::from_bounds(s, e))
 }
 
 /// Sort and merge ranges (overlapping or touching).

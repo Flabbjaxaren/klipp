@@ -1656,11 +1656,11 @@
   },
   "filmcraft-edit": {
    "status": "verified",
-   "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit."
+   "notes": "MIT OR Apache-2.0 – vendored in third_party/filmcraft from FilmCraft's commit 72831a4 with Klipp's changes (every source keeps its transcript words, A15-F27; listed in third_party/filmcraft/README.md); the repository's license files and NOTICE lie beside the crate and are shipped unchanged."
   },
   "filmcraft-engine": {
    "status": "verified",
-   "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit."
+   "notes": "MIT OR Apache-2.0 – vendored in third_party/filmcraft from FilmCraft's commit 72831a4 with Klipp's changes (every source keeps its transcript words, A15-F27; listed in third_party/filmcraft/README.md); the repository's license files and NOTICE lie beside the crate and are shipped unchanged."
   },
   "filmcraft-export": {
    "status": "verified",
@@ -1740,7 +1740,7 @@
   },
   "filmcraft-project": {
    "status": "verified",
-   "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit."
+   "notes": "MIT OR Apache-2.0 – vendored in third_party/filmcraft from FilmCraft's commit 72831a4 with Klipp's changes (every source keeps its transcript words, A15-F27; listed in third_party/filmcraft/README.md); the repository's license files and NOTICE lie beside the crate and are shipped unchanged."
   },
   "filmcraft-prores": {
    "status": "verified",

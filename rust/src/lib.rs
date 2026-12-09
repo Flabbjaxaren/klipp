@@ -184,14 +184,24 @@ impl Bridge {
                 };
             }
             "klipp.transcriptOf" => {
-                // one media item's transcript (the engine only lists the sequence's): words with media times
+                // one media item's transcript (the engine only lists the sequence's): words with media times – of the
+                // sound `stream` / `channels` (a clip's audio stream and channels; none = the first stream as clips play
+                // it), as a clip playing that sound reads it
                 let Some(id) = params["item"].as_u64() else {
                     return json!({"ok": false, "error": "needs item"}).to_string();
                 };
-                let words: Vec<Value> = self.session.project.transcripts.get(&filmcraft_engine::project::ItemId(id))
-                    .map(|t| t.words.iter().map(|w| json!({"text": w.text, "start": w.start.0, "end": w.end.0})).collect())
-                    .unwrap_or_default();
-                let language = self.session.project.transcripts.get(&filmcraft_engine::project::ItemId(id)).map(|t| t.language.clone());
+                let named = params.get("stream").is_some() || params.get("channels").is_some();
+                let sound = filmcraft_engine::project::Sound::new(
+                    params["stream"].as_u64().unwrap_or(0) as usize,
+                    params["channels"].as_array().map(|a| a.iter().filter_map(|c| c.as_u64().and_then(|c| u16::try_from(c).ok())).collect()).unwrap_or_default(),
+                );
+                let item = filmcraft_engine::project::ItemId(id);
+                let p = &self.session.project;
+                // (no sound named – the source view: the first stream's, else the item's main transcript, whichever
+                // sound that one was heard in)
+                let t = p.transcript_for(item, &sound).or_else(|| if named { None } else { p.transcripts.get(&item) });
+                let words: Vec<Value> = t.map(|t| t.words.iter().map(|w| json!({"text": w.text, "start": w.start.0, "end": w.end.0})).collect()).unwrap_or_default();
+                let language = t.map(|t| t.language.clone());
                 return json!({"ok": true, "result": {"words": words, "language": language}}).to_string();
             }
             "klipp.setLabel" => {
@@ -318,31 +328,42 @@ impl Bridge {
                 // same file that lie end to end on a track (a take already cut by text). The engine's own command takes
                 // every stretch without words for a pause – the pictures between two interviews, the montage before the
                 // first line – and removed them with the silence.
+                // Several sources at once (A15-F27): each source's takes are looked through on their own (`tracks`:
+                // only those audio tracks' sources), and a pause goes only where every other source is silent too –
+                // split around another speaker's words, never cutting into them.
                 use filmcraft_edit::transcript as tx;
                 let min = filmcraft_engine::time::Tick::from_seconds_f64(params["minSeconds"].as_f64().unwrap_or(1.0));
                 let keep = filmcraft_engine::time::Tick::from_seconds_f64(params["keepSeconds"].as_f64().unwrap_or(0.15));
+                let shown: Option<Vec<u64>> = params["tracks"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect());
                 let words = filmcraft_engine::transcript::sequence_words(&self.session);
                 let rate = self.session.sequence_rate();
                 let frame = rate.frame_duration();
                 let mut ranges = Vec::new();
                 if let Some(q) = self.session.active_sequence() {
                     let span = |w: &tx::SeqWord| q.audio_tracks.get(w.track).and_then(|t| t.items.iter().find(|it| it.id == w.clip)).map(|it| (it.start, it.end()));
-                    let mut run: Vec<tx::SeqWord> = Vec::new();
-                    for w in &words {
-                        let same_take = run.last().is_some_and(|a| {
-                            a.track == w.track && a.item == w.item && (a.clip == w.clip || match (span(a), span(w)) {
+                    for group in tx::by_source(&words) {
+                        if shown.as_ref().is_some_and(|ids| !ids.contains(&words[group[0]].track_id.0)) {
+                            continue;
+                        }
+                        let others: Vec<&tx::SeqWord> = {
+                            let mine: std::collections::HashSet<usize> = group.iter().copied().collect();
+                            words.iter().enumerate().filter(|(i, _)| !mine.contains(i)).map(|(_, w)| w).collect()
+                        };
+                        for pair in group.windows(2) {
+                            let (a, w) = (&words[pair[0]], &words[pair[1]]);
+                            let same_take = a.clip == w.clip || match (span(a), span(w)) {
                                 (Some((_, end)), Some((start, _))) => start >= end && start - end < frame,
                                 _ => false,
-                            })
-                        });
-                        if !same_take {
-                            ranges.extend(tx::find_pauses(&run, min, keep, rate));
-                            run.clear();
+                            };
+                            if same_take && w.start > a.end {
+                                let gap = filmcraft_engine::time::TimeRange::from_bounds(a.end, w.start);
+                                ranges.extend(tx::pause_without(gap, others.iter().copied(), min, keep, rate));
+                            }
                         }
-                        run.push(w.clone());
                     }
-                    ranges.extend(tx::find_pauses(&run, min, keep, rate));
                 }
+                // (the same pause found in two sources – a clip heard on two tracks – is one)
+                let ranges = tx::merge_ranges(ranges);
                 let n = ranges.len();
                 if n == 0 {
                     return json!({"ok": true, "result": {"removed": 0, "seconds": 0.0}}).to_string();
@@ -444,7 +465,11 @@ impl Bridge {
             seq["targeted"] = json!(t.targeted.iter().map(|i| i.0).collect::<Vec<_>>());
             // the transcript's words on the timeline, only when a caption track marks the spoken word
             if q.caption_tracks.iter().any(|t| t.name.contains(";klipp:word=")) {
+                // (a word heard through two clips at once – one file on two tracks, or its streams reading one
+                // transcript – is one word on screen)
+                let mut seen = std::collections::HashSet::new();
                 seq["words"] = json!(filmcraft_engine::transcript::sequence_words(s).iter()
+                    .filter(|w| seen.insert((w.item, w.index, w.start, w.end)))
                     .map(|w| json!({"text": w.text, "start": secs(w.start), "end": secs(w.end)})).collect::<Vec<_>>());
             }
             // nested sequences that the clips point to (for playback, which flattens them)
@@ -722,7 +747,8 @@ fn collect_items(p: &Project, entries: &[BinEntry], out: &mut Vec<Value>, s: &Se
                         "bin": bin,
                         "offline": mc.offline,
                         // words in the item's transcript (0 = none) – the media library shows which files have text
-                        "words": p.transcripts.get(id).map(|t| t.words.len()).unwrap_or(0),
+                        // (all of its sounds' transcripts: a camera file's second microphone too)
+                        "words": p.all_transcripts().filter(|(i, _, _)| i == id).map(|(_, _, t)| t.words.len()).sum::<usize>(),
                     }));
                 }
             }
@@ -1333,3 +1359,5 @@ mod jni_track {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transcript_tests;

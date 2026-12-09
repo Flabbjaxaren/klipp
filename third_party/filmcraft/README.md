@@ -17,7 +17,44 @@ gets these; `cargo tree -d` lists no second copy. The other FilmCraft crates sti
   are written out – the same versions, edition, license and lints; the vendored crates are path dependencies of
   each other, the other FilmCraft crates git dependencies at the same commit.
 
-No source file is changed.
+### Every source keeps its words (Klipp's review finding A15-F27)
+
+The sequence transcript let the top audio track's transcribed clips claim their time range and dropped every other
+source's words there: music with sung words on A1 hid the dialogue under it, one speaker hid the other, and a camera
+file's second microphone (another audio stream of the same media item) had no transcript of its own.
+
+- `project/src/transcript.rs`, `project/src/lib.rs`: a transcript can be stored for one **sound** of a media item
+  (`Sound`: audio stream and channels, as a clip's `audio_stream` / `source_channels`). New field
+  `Project::transcript_sounds` (item → `TranscriptSounds`: the sound of the item's main transcript in
+  `Project::transcripts`, and the other sounds' transcripts). `Project::transcript_for(item, sound)`,
+  `set_transcript`, `remove_transcripts`, `all_transcripts`, `has_transcripts`, `transcripts_mut`. An item without an
+  entry (every project from before, and a transcript stored without a sound) has its one transcript read for every
+  clip, as before. `max_id` counts the new map. No schema step: files without the field load unchanged, a file
+  without sounds is written byte for byte as before, and older builds reading a newer file see each item's main
+  transcript. `Transcript` itself is unchanged (crates that build it with a struct literal still compile).
+- `edit/src/transcript.rs`: `sequence_words` keeps the words of every source, sorted by time, then track (then clip
+  and index), and reads each clip's transcript through `TranscriptLookup` (the project: by item and sound; the old
+  per-item map still works). `SeqWord` gains `track_id`, `sound`, `reversed` (and `Default`, `mid`, `key`, `source`).
+  A reversed clip's words are listed where they are heard, last word first, flagged (they used to be dropped); disabled
+  clips and frame holds still give none. New: `find_keys` / `selection_range` (a selection by word identity – clip and
+  index – from the earliest start to the latest end, widened to frames), `words_cut` (what a cut of a range on the cut
+  tracks takes: every word whose middle lies in it), `by_source`, `source_filler_ranges` (fillers matched within one
+  source, never where another source's word that isn't removed too is spoken), `pause_without` (one source's pause
+  split around other sources' words). `find_pauses` counts the latest end so far (a long word of another source spans
+  the words after it); `word_at` finds a word under a longer one; `word_range` runs to the latest end. The coverage
+  claim (`Coverage`) is gone.
+- `engine/src/transcript.rs`: `transcript.inspect` lists every source's words with `index`, `track`, `trackId`,
+  `stream`, `channels`, `reversed`, and every stored transcript (with its sound) in `items`. `transcript.set` and
+  `transcript.delete` take `stream` / `channels` (that sound only). `transcript.select` / `extract` / `lift` take
+  `words: [{clip, index}]` (picked by identity) besides `from` / `to`; extract and lift return the words they cut
+  (`words`). `transcript.removeFillers` takes `tracks` (audio track ids to look through) and never cuts into another
+  source's word. Generate stores a transcript without a sound (the item's, for every clip); automatic transcription
+  also skips items with sound transcripts; rename speaker covers every sound's transcript.
+- `engine/src/project_tools.rs`: a project subset keeps its items' sound transcripts.
+
+Tests: `project` (sounds and old files), `edit` (several sources, two streams, identity selections, fillers, pauses;
+the test that asserted the claim now asserts that both tracks keep their words) – both run on their own
+(`cargo test` in `third_party/filmcraft/project` or `edit`) – and the bridge's `rust/src/transcript_tests.rs`.
 
 ## Updating FilmCraft
 

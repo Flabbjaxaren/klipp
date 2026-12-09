@@ -115,19 +115,32 @@ fn speed_scales_word_times() {
     assert_eq!((w[3].start, w[3].end), (s(0.6), s(0.85)));
 }
 
+/// Klipp (A15-F27): a dialogue clip on two tracks is heard twice, so its words are listed twice, each with its own
+/// clip and track (FilmCraft kept the top track's and dropped the other's); a disabled clip is silent; a reversed
+/// clip's words are listed backwards, flagged.
 #[test]
-fn duplicate_tracks_read_once_and_disabled_or_reversed_clips_are_silent() {
+fn every_track_keeps_its_words_disabled_clips_are_silent_reversed_ones_backwards() {
     let mut q = whole();
     q.audio_tracks[1].items.push(clip(101, 0.0, 10.0, 0.0));
     let w = sequence_words(&q, &transcripts());
-    assert_eq!(w.len(), 20);
-    assert!(w.iter().all(|x| x.track == 0));
+    assert_eq!(w.len(), 40);
+    assert_eq!(w.iter().filter(|x| x.track == 1 && x.clip == ClipId(101)).count(), 20);
+    assert_eq!(w.iter().filter(|x| x.track_id == q.audio_tracks[1].id).count(), 20);
+    // the same word on both tracks: A1's first
+    assert_eq!((w[0].track, w[1].track), (0, 1));
+    assert_eq!((w[0].index, w[1].index), (0, 0));
     q.audio_tracks[0].items[0].enabled = false;
     let w = sequence_words(&q, &transcripts());
     assert_eq!(w.len(), 20);
     assert!(w.iter().all(|x| x.track == 1));
     q.audio_tracks[1].items[0].reverse = true;
-    assert!(sequence_words(&q, &transcripts()).is_empty());
+    let w = sequence_words(&q, &transcripts());
+    assert_eq!(w.len(), 20);
+    assert!(w.iter().all(|x| x.reversed));
+    assert_eq!(w[0].index, 19, "heard backwards: the last word first");
+    // "Welcome" (media 0.50–0.90) is heard at 9.10–9.50
+    let welcome = w.iter().find(|x| x.index == 0).unwrap();
+    assert_eq!((welcome.start, welcome.end), (s(9.1), s(9.5)));
 }
 
 #[test]
@@ -292,26 +305,12 @@ fn captions_never_overlap_with_dense_words() {
             track: 0,
             speaker: if i % 3 == 0 { Some("A".into()) } else { Some("B".into()) },
             confidence: 1.0,
+            ..Default::default()
         })
         .collect();
     let rules = CaptionRules { gap_frames: 1, ..Default::default() };
     let b = caption_blocks(&words, &rules, R);
     check_blocks(&b, &rules);
-}
-
-/// Higher-track coverage merges into sorted disjoint ranges and answers like the ranges it was
-/// built from (a binary search, not a scan of every clip per word).
-#[test]
-fn coverage_merges_ranges_and_matches_a_linear_scan() {
-    let r = |a: i64, b: i64| TimeRange::from_bounds(Tick(a), Tick(b));
-    let ranges = [r(10, 20), r(15, 30), r(30, 35), r(50, 60), r(70, 70), r(90, 80), r(-5, 0)];
-    let mut c = Coverage::default();
-    c.add(ranges[..3].to_vec());
-    c.add(ranges[3..].to_vec());
-    assert_eq!(c.0, vec![(Tick(-5), Tick(0)), (Tick(10), Tick(35)), (Tick(50), Tick(60))]);
-    for t in -10..100 {
-        assert_eq!(c.contains(Tick(t)), ranges.iter().any(|x| x.contains(Tick(t))), "t = {t}");
-    }
 }
 
 fn sw(text: &str, i: usize) -> SeqWord {
@@ -325,6 +324,7 @@ fn sw(text: &str, i: usize) -> SeqWord {
         track: 0,
         speaker: None,
         confidence: 1.0,
+        ..Default::default()
     }
 }
 
@@ -362,4 +362,144 @@ fn a_long_repeated_prefix_does_not_make_search_quadratic() {
     let query = format!("{}b", "a ".repeat(5_000));
     // (a quadratic search would need ~10^8 comparisons here; the result is the check, not a clock)
     assert!(search(&words, &query).is_empty());
+}
+
+// ---------------------------------------------------------------- Klipp, A15-F27: several sources at once
+
+const SONG: ItemId = ItemId(2);
+const OTHER: ItemId = ItemId(3);
+
+fn said(words: &[(&str, f64, f64)]) -> Arc<Transcript> {
+    let mut t = Transcript { language: "en".into(), ..Default::default() };
+    t.words = words.iter().map(|(x, a, b)| filmcraft_project::Word::new(*x, s(*a), s(*b))).collect();
+    t.normalize();
+    Arc::new(t)
+}
+
+fn clip_of(item: ItemId, id: u64, start: f64, dur: f64, src_in: f64) -> TrackItem {
+    TrackItem { item, ..clip(id, start, dur, src_in) }
+}
+
+/// Music with sung words on A1 and the interview on A2, at the same time: both keep their words, each word tied to its
+/// clip, track, item and index; words of both that start together are both there (A1's first).
+#[test]
+fn music_and_dialogue_at_once_both_keep_their_words() {
+    let mut q = seq();
+    q.audio_tracks[0].items.push(clip_of(SONG, 200, 0.0, 10.0, 0.0));
+    q.audio_tracks[1].items.push(clip(100, 0.0, 10.0, 0.0));
+    let mut t = transcripts();
+    // "la" starts with "Welcome" (0.50 s)
+    t.insert(SONG, said(&[("la", 0.5, 0.7), ("love", 3.0, 3.4)]));
+    let w = sequence_words(&q, &t);
+    assert_eq!(w.len(), 22);
+    assert_eq!(texts(&w)[..2], ["la", "Welcome"]);
+    assert_eq!((w[0].track, w[0].clip, w[0].item, w[0].index), (0, ClipId(200), SONG, 0));
+    assert_eq!((w[1].track, w[1].clip, w[1].item, w[1].index), (1, ClipId(100), MEDIA, 0));
+    assert_eq!(w.iter().filter(|x| x.item == MEDIA).count(), 20, "the dialogue under the music keeps every word");
+    assert_eq!(by_source(&w).len(), 2);
+    assert!(w.iter().all(|x| x.sound == Sound::default() && !x.reversed));
+}
+
+/// Two clips of one file play its two streams: each reads the transcript of the stream it plays (the project's
+/// transcripts told apart by sound), with the same word times.
+#[test]
+fn clips_of_one_file_read_the_transcript_of_the_sound_they_play() {
+    let mut p = Project::new("t");
+    p.set_transcript(MEDIA, Some(Sound::new(1, vec![])), said(&[("left", 1.0, 1.4), ("mic", 2.0, 2.4)]));
+    p.set_transcript(MEDIA, Some(Sound::new(2, vec![])), said(&[("right", 1.0, 1.4), ("side", 2.0, 2.4)]));
+    let mut q = seq();
+    let mut a = clip(100, 0.0, 5.0, 0.0);
+    a.audio_stream = 1;
+    let mut b = clip(101, 0.0, 5.0, 0.0);
+    b.audio_stream = 2;
+    q.audio_tracks[0].items.push(a);
+    q.audio_tracks[1].items.push(b);
+    let w = sequence_words(&q, &p);
+    assert_eq!(texts(&w), ["left", "right", "mic", "side"]);
+    assert_eq!(w.iter().map(|x| x.sound.stream).collect::<Vec<_>>(), [1, 2, 1, 2]);
+    // the map of one transcript per item reads the same for both (the FilmCraft way)
+    assert_eq!(sequence_words(&q, &p.transcripts).len(), 4);
+    assert_eq!(texts(&sequence_words(&q, &p.transcripts))[..2], ["left", "left"]);
+    // a clip of the first stream has no transcript of its own: no words, not another stream's
+    q.audio_tracks[0].items.push(clip(102, 6.0, 2.0, 0.0));
+    assert_eq!(sequence_words(&q, &p).len(), 4);
+}
+
+/// Picked by identity (clip, index), not by time: of two words that start together the picked one sets the range,
+/// widened to frames; the cut takes every word whose middle lies in it on the tracks that are cut.
+#[test]
+fn a_selection_by_identity_sets_the_range_and_says_every_word_it_cuts() {
+    let mut q = seq();
+    q.audio_tracks[0].items.push(clip_of(SONG, 200, 0.0, 10.0, 0.0));
+    q.audio_tracks[1].items.push(clip_of(OTHER, 300, 0.0, 10.0, 0.0));
+    let mut t = Transcripts::new();
+    t.insert(SONG, said(&[("Hello", 1.0, 1.4), ("there", 2.0, 2.4)]));
+    t.insert(OTHER, said(&[("Goodbye", 1.0, 1.79), ("now", 1.82, 2.1)]));
+    let w = sequence_words(&q, &t);
+    let goodbye = find_keys(&w, &[(ClipId(300), 0)]).unwrap();
+    let r = selection_range(&w, &goodbye, R).unwrap();
+    assert_eq!((r.start, r.end()), (s(1.0), s(1.8)));
+    let hello = find_keys(&w, &[(ClipId(200), 0)]).unwrap();
+    let r2 = selection_range(&w, &hello, R).unwrap();
+    assert_eq!((r2.start, r2.end()), (s(1.0), s(1.4)));
+    // both tracks cut: "Hello" and "Goodbye" go ("now" has its middle after 1.8 s); A1 left alone: only "Goodbye"
+    let cut = |ix: Vec<usize>| ix.into_iter().map(|i| w[i].text.as_str()).collect::<Vec<_>>();
+    assert_eq!(cut(words_cut(&w, r, |_| true)), ["Hello", "Goodbye"]);
+    assert_eq!(cut(words_cut(&w, r, |t| t == 1)), ["Goodbye"]);
+    // a word no longer there: no selection
+    assert!(find_keys(&w, &[(ClipId(300), 7)]).is_none());
+    // a selection over both sources: from the earliest start to the latest end
+    let both = find_keys(&w, &[(ClipId(300), 1), (ClipId(200), 1)]).unwrap();
+    let r3 = selection_range(&w, &both, R).unwrap();
+    assert_eq!((r3.start, r3.end()), (s(1.8), s(2.4)));
+}
+
+/// Fillers are matched within one source and never removed where another source speaks over them; a word heard on
+/// two tracks is one word (its filler goes on both).
+#[test]
+fn fillers_are_found_per_source_and_never_cut_another_speaker() {
+    let mut q = seq();
+    q.audio_tracks[0].items.push(clip_of(SONG, 200, 0.0, 10.0, 0.0));
+    q.audio_tracks[1].items.push(clip_of(OTHER, 300, 0.0, 10.0, 0.0));
+    let mut t = Transcripts::new();
+    t.insert(SONG, said(&[("Well", 0.5, 0.9), ("um", 1.0, 1.3), ("then", 1.4, 1.8), ("uh", 3.0, 3.3), ("you", 4.0, 4.2)]));
+    t.insert(OTHER, said(&[("Right", 1.1, 1.5), ("know", 4.3, 4.5)]));
+    let w = sequence_words(&q, &t);
+    let fillers: Vec<String> = ["um", "uh", "you know"].iter().map(|x| x.to_string()).collect();
+    // "um" is talked over by "Right": stays; "uh" goes; "you" (A1) + "know" (A2) are not one phrase
+    let r = source_filler_ranges(&w, &fillers, |_| true, R);
+    assert_eq!(r.iter().map(|x| (x.start, x.end())).collect::<Vec<_>>(), [(s(3.0), s(3.28))]);
+    // only A2's fillers looked for: none
+    assert!(source_filler_ranges(&w, &fillers, |x| x.track == 1, R).is_empty());
+    // the same clip on both tracks: its fillers go, once each
+    let mut q2 = seq();
+    q2.audio_tracks[0].items.push(clip_of(SONG, 200, 0.0, 10.0, 0.0));
+    q2.audio_tracks[1].items.push(clip_of(SONG, 201, 0.0, 10.0, 0.0));
+    let w2 = sequence_words(&q2, &t);
+    assert_eq!(source_filler_ranges(&w2, &fillers, |_| true, R).len(), 2);
+    // and with only A1 looked at, A2's copy of each goes with it
+    assert_eq!(source_filler_ranges(&w2, &fillers, |x| x.track == 0, R).len(), 2);
+}
+
+/// A pause is where every source is silent: the latest end so far counts (a long word of another source spans the
+/// words after it), and one source's pause is split around another's words.
+#[test]
+fn pauses_are_where_every_source_is_silent() {
+    let mut q = seq();
+    q.audio_tracks[0].items.push(clip_of(SONG, 200, 0.0, 10.0, 0.0));
+    q.audio_tracks[1].items.push(clip_of(OTHER, 300, 0.0, 10.0, 0.0));
+    let mut t = Transcripts::new();
+    t.insert(SONG, said(&[("then", 1.4, 1.8), ("go.", 6.0, 6.4)]));
+    t.insert(OTHER, said(&[("mmmmm", 1.0, 5.0)]));
+    let w = sequence_words(&q, &t);
+    // all words: silent only from 5.0 to 6.0
+    let p = find_pauses(&w, s(0.8), s(0.15), R);
+    assert_eq!(p.iter().map(|x| (x.start, x.end())).collect::<Vec<_>>(), [(s(5.16), s(5.84))]);
+    // A1's own pause 1.8–6.0 without A2's word: the same piece
+    let others: Vec<&SeqWord> = w.iter().filter(|x| x.track == 1).collect();
+    let p2 = pause_without(TimeRange::from_bounds(s(1.8), s(6.0)), others, s(0.8), s(0.15), R);
+    assert_eq!(p2, p);
+    // the word being spoken at 3 s is A2's long one
+    assert_eq!(word_at(&w, s(3.0)).map(|i| w[i].text.as_str()), Some("mmmmm"));
+    assert_eq!(word_at(&w, s(5.5)), None);
 }

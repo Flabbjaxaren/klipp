@@ -2,7 +2,18 @@
 //!
 //! Transcripts belong to media items (`Project::transcripts`, media time); the sequence transcript
 //! is derived from them ([`filmcraft_edit::transcript::sequence_words`]). Words of the sequence
-//! transcript are addressed by index (`from`, `to`, inclusive), as `transcript.inspect` lists them.
+//! transcript are addressed by index (`from`, `to`, inclusive), as `transcript.inspect` lists them,
+//! or by identity (`words: [{clip, index}]`).
+//!
+//! Klipp (A15-F27): the sequence transcript keeps the words of every source where clips on several
+//! tracks play at once, and each word in `transcript.inspect` says where it is heard (clip, track,
+//! track id, item, stream, channels, its index in that transcript, reversed). A transcript can be
+//! stored for one sound of an item (`transcript.set` with `stream` / `channels`: a camera's second
+//! microphone, one channel of a stream); clips read the transcript of the sound they play. A text
+//! cut of picked words (`transcript.extract` / `lift` with `words`) cuts the picked words' range,
+//! widened to frames, on the tracks the edit reaches (targeted or sync-locked, not locked) – the
+//! words of every source whose middle lies in it go with them; the result lists those words.
+//! Filler and pause removal never cut into another source's words.
 //!
 //! Speech recognition goes through a [`Transcriber`]: [`Session::transcriber`] when a host or a
 //! test installed one, else the Whisper model named by `model` from `<data dir>/models` (needs the
@@ -16,7 +27,7 @@ use serde_json::{Value, json};
 
 use filmcraft_edit as edit;
 use filmcraft_edit::transcript::{self as tx, CaptionRules, SeqWord};
-use filmcraft_project::{CaptionFormat, CaptionTrack, ClipId, ItemId, ItemKind, Project, TrackId, Transcript};
+use filmcraft_project::{CaptionFormat, CaptionTrack, ClipId, ItemId, ItemKind, Project, Sound, TrackId, Transcript};
 use filmcraft_speech::{Options, SpeechError, Transcriber};
 use filmcraft_time::{TICKS_PER_SECOND, Tick, TimeRange};
 
@@ -40,10 +51,11 @@ pub fn speech_available() -> bool {
     filmcraft_speech::available()
 }
 
-/// The words of the active sequence's transcript.
+/// The words of the active sequence's transcript: every source's, each clip reading the
+/// transcript of the sound it plays.
 pub fn sequence_words(s: &Session) -> Vec<SeqWord> {
     match s.active_sequence() {
-        Some(q) => tx::sequence_words(q, &s.project.transcripts),
+        Some(q) => tx::sequence_words(q, &*s.project),
         None => Vec::new(),
     }
 }
@@ -54,7 +66,34 @@ fn has_transcript(s: &Session) -> std::result::Result<(), String> {
 }
 
 fn has_transcripts(s: &Session) -> std::result::Result<(), String> {
-    if s.project.transcripts.is_empty() { Err("there are no transcripts".into()) } else { Ok(()) }
+    if s.project.has_transcripts() { Ok(()) } else { Err("there are no transcripts".into()) }
+}
+
+/// The sound named by `stream` / `channels` (None when neither is given).
+fn sound_p(p: &Value, cmd: &str) -> Result<Option<Sound>> {
+    let stream = p.get("stream");
+    let channels = p.get("channels");
+    if stream.is_none() && channels.is_none() {
+        return Ok(None);
+    }
+    let stream = match stream {
+        None => 0,
+        Some(v) => v.as_u64().ok_or_else(|| bad(cmd, "`stream` must be a stream number"))? as usize,
+    };
+    let channels = match channels {
+        None => Vec::new(),
+        Some(v) => v
+            .as_array()
+            .and_then(|a| a.iter().map(|c| c.as_u64().and_then(|c| u16::try_from(c).ok())).collect::<Option<Vec<u16>>>())
+            .ok_or_else(|| bad(cmd, "`channels` must be a list of channel numbers"))?,
+    };
+    Ok(Some(Sound::new(stream, channels)))
+}
+
+/// The audio tracks `tracks` names (track ids; absent = every track), as a test on a word.
+fn tracks_p(p: &Value) -> impl Fn(&SeqWord) -> bool {
+    let ids: Option<Vec<TrackId>> = p.get("tracks").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(TrackId).collect());
+    move |w: &SeqWord| ids.as_ref().is_none_or(|ids| ids.contains(&w.track_id))
 }
 
 /// Why speech-to-text can't run in this build (no installed transcriber, built without `whisper`).
@@ -181,8 +220,9 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
         .map(|(i, t)| json!({"item": i.0, "words": t.words.len(), "speakers": t.speakers.len(), "language": t.language, "source": t.source}))
         .collect();
     s.edit("Transcribe", move |pr, _| {
+        // (the file's first stream, all of it: the item's transcript for every clip)
         for (i, t) in done {
-            pr.transcripts.insert(i, Arc::new(t));
+            pr.set_transcript(i, None, Arc::new(t));
         }
         Ok(())
     })?;
@@ -203,7 +243,7 @@ pub(crate) fn auto_transcribe_sequence_clips(s: &mut Session, before: &Project) 
     let items: BTreeSet<_> = audio_placements(&s.project)
         .filter(|placement| !old.contains(placement))
         .filter_map(|(_, _, item)| s.project.resolve_media(item))
-        .filter(|(root, media, _)| media.info.has_audio() && !s.project.transcripts.contains_key(root))
+        .filter(|(root, media, _)| media.info.has_audio() && !s.project.transcripts.contains_key(root) && !s.project.transcript_sounds.contains_key(root))
         .map(|(root, _, _)| root.0)
         .collect();
     if items.is_empty() {
@@ -228,26 +268,33 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     }
     t.normalize();
     t.check().map_err(|e| bad("transcript.set", e))?;
+    // `stream` / `channels`: the sound the words were heard in (none: the item's transcript for every clip)
+    let sound = sound_p(p, "transcript.set")?;
     let n = t.words.len();
+    let named = sound.clone();
     s.edit("Set Transcript", move |pr, _| {
-        pr.transcripts.insert(item, Arc::new(t));
+        pr.set_transcript(item, sound, Arc::new(t));
         Ok(())
     })?;
-    Ok(json!({"item": item.0, "words": n}))
+    Ok(json!({"item": item.0, "words": n, "stream": named.as_ref().map(|s| s.stream), "channels": named.map(|s| s.channels)}))
 }
 
 fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let items: Vec<ItemId> = match ids_p(p, "items").or_else(|| u64_p(p, "item").map(|i| vec![ItemId(i)])) {
         Some(v) => v.into_iter().filter_map(|i| media_item(s, i)).collect(),
-        None => s.project.transcripts.keys().copied().collect(),
+        None => s.project.all_transcripts().map(|(i, _, _)| i).collect::<BTreeSet<_>>().into_iter().collect(),
     };
-    let n = items.iter().filter(|i| s.project.transcripts.contains_key(i)).count();
-    if n == 0 {
+    // `stream` / `channels`: only that sound's transcript (the item's others stay). An item whose sounds were not told
+    // apart is told apart by it even with nothing to delete: that sound no longer reads the item's one transcript.
+    let sound = sound_p(p, "transcript.delete")?;
+    let mut probe = (*s.project).clone();
+    let n: usize = items.iter().map(|&i| probe.remove_transcripts(i, sound.as_ref())).sum();
+    if n == 0 && probe.transcript_sounds == s.project.transcript_sounds {
         return Err(EngineError::Other("no transcript to delete".into()));
     }
     s.edit("Delete Transcript", move |pr, _| {
         for i in items {
-            pr.transcripts.remove(&i);
+            pr.remove_transcripts(i, sound.as_ref());
         }
         Ok(())
     })?;
@@ -255,7 +302,11 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn word_json(i: usize, w: &SeqWord) -> Value {
-    json!({"i": i, "text": w.text, "start": w.start.0, "end": w.end.0, "speaker": w.speaker, "clip": w.clip.0, "item": w.item.0, "confidence": w.confidence})
+    json!({
+        "i": i, "text": w.text, "start": w.start.0, "end": w.end.0, "speaker": w.speaker, "clip": w.clip.0, "item": w.item.0, "confidence": w.confidence,
+        // where it is heard: its index in the transcript the clip reads, the audio track (index and id), the sound
+        "index": w.index, "track": w.track, "trackId": w.track_id.0, "stream": w.sound.stream, "channels": w.sound.channels, "reversed": w.reversed,
+    })
 }
 
 fn inspect(s: &mut Session, p: &Value) -> Result<Value> {
@@ -285,7 +336,12 @@ fn inspect(s: &mut Session, p: &Value) -> Result<Value> {
         "paragraphs": paras,
         "speakers": speakers,
         "current": current,
-        "items": s.project.transcripts.iter().map(|(i, t)| json!({"item": i.0, "words": t.words.len(), "language": t.language, "source": t.source, "speakers": t.speakers.iter().map(|k| &k.name).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+        // every stored transcript; `stream`/`channels` null: not told apart by sound (read for every clip of the item)
+        "items": s.project.all_transcripts().map(|(i, sound, t)| json!({
+            "item": i.0, "words": t.words.len(), "language": t.language, "source": t.source,
+            "speakers": t.speakers.iter().map(|k| &k.name).collect::<Vec<_>>(),
+            "stream": sound.map(|s| s.stream), "channels": sound.map(|s| &s.channels),
+        })).collect::<Vec<_>>(),
     }))
 }
 
@@ -299,16 +355,36 @@ fn search(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"matches": hits}))
 }
 
-/// Timeline range of the words `from..=to` (frame-snapped outward).
+/// Timeline range of the picked words (frame-snapped outward): `words` – each by identity,
+/// `{"clip": id, "index": n}` as `transcript.inspect` lists it (of several words that start at the
+/// same time, the one meant) – or the indices `from..=to`.
 fn range_p(s: &Session, p: &Value, cmd: &str) -> Result<TimeRange> {
     let words = sequence_words(s);
-    let from = u64_p(p, "from").ok_or_else(|| bad(cmd, "`from` (word index) is required"))? as usize;
+    if let Some(picked) = p.get("words") {
+        let keys: Vec<(ClipId, usize)> = picked
+            .as_array()
+            .and_then(|a| a.iter().map(|w| Some((ClipId(w.get("clip")?.as_u64()?), w.get("index")?.as_u64()? as usize))).collect::<Option<Vec<_>>>())
+            .filter(|k| !k.is_empty())
+            .ok_or_else(|| bad(cmd, "`words` must be a list of {\"clip\": id, \"index\": n}"))?;
+        let found = tx::find_keys(&words, &keys).ok_or_else(|| bad(cmd, "a picked word is no longer in the transcript (inspect it again)"))?;
+        return tx::selection_range(&words, &found, s.sequence_rate()).ok_or_else(|| bad(cmd, "no words picked"));
+    }
+    let from = u64_p(p, "from").ok_or_else(|| bad(cmd, "`from` (word index) or `words` is required"))? as usize;
     let to = u64_p(p, "to").map(|n| n as usize).unwrap_or(from);
     tx::word_range(&words, from, to, s.sequence_rate()).ok_or_else(|| bad(cmd, format!("word index out of range (the transcript has {} words)", words.len())))
 }
 
 fn range_json(r: TimeRange) -> Value {
     json!({"start": r.start.0, "end": r.end().0})
+}
+
+/// The words a cut of `r` takes away (see [`tx::words_cut`]), on the audio tracks the edit with the
+/// targeted tracks `tg` reaches: not locked, and targeted (an extract: or sync-locked).
+fn words_cut_json(s: &Session, r: TimeRange, tg: &[TrackId], extract: bool) -> Value {
+    let Some(q) = s.active_sequence() else { return json!([]) };
+    let words = sequence_words(s);
+    let cut = |t: usize| q.audio_tracks.get(t).is_some_and(|t| !t.locked && (tg.contains(&t.id) || (extract && t.sync_lock)));
+    json!(tx::words_cut(&words, r, cut).into_iter().map(|i| json!({"clip": words[i].clip.0, "index": words[i].index, "track": words[i].track, "text": words[i].text})).collect::<Vec<_>>())
 }
 
 fn select(s: &mut Session, p: &Value) -> Result<Value> {
@@ -327,6 +403,7 @@ fn extract_or_lift(s: &mut Session, p: &Value, extract: bool) -> Result<Value> {
     let cmd = if extract { "transcript.extract" } else { "transcript.lift" };
     let r = range_p(s, p, cmd)?;
     let tg = s.targeting().targeted;
+    let cut = words_cut_json(s, r, &tg, extract);
     s.edit_sequence(if extract { "Extract Text" } else { "Lift Text" }, |q, ctx, _| {
         if extract {
             edit::extract(q, &tg, r, ctx);
@@ -338,7 +415,9 @@ fn extract_or_lift(s: &mut Session, p: &Value, extract: bool) -> Result<Value> {
         Ok(())
     })?;
     s.set_playhead(r.start);
-    Ok(range_json(r))
+    let mut out = range_json(r);
+    out["words"] = cut;
+    Ok(out)
 }
 
 fn rename_speaker(s: &mut Session, p: &Value) -> Result<Value> {
@@ -353,25 +432,28 @@ fn rename_speaker(s: &mut Session, p: &Value) -> Result<Value> {
     if index.is_some() && item.is_none() {
         return Err(bad("transcript.renameSpeaker", "a speaker index needs `item`"));
     }
-    let mut n = 0;
-    let mut next = s.project.transcripts.clone();
-    for (i, t) in next.iter_mut() {
-        if item.is_some_and(|x| x != *i) {
-            continue;
-        }
-        let tt = Arc::make_mut(t);
-        for (k, sp) in tt.speakers.iter_mut().enumerate() {
-            if old_name.as_ref().is_some_and(|o| *o == sp.name) || index == Some(k) {
-                sp.name = name.clone();
-                n += 1;
+    // (every transcript of the item: each sound's)
+    let rename = |pr: &mut Project| {
+        let mut n = 0;
+        pr.transcripts_mut(|i, tt| {
+            if item.is_some_and(|x| x != i) {
+                return;
             }
-        }
-    }
+            for (k, sp) in tt.speakers.iter_mut().enumerate() {
+                if old_name.as_ref().is_some_and(|o| *o == sp.name) || index == Some(k) {
+                    sp.name = name.clone();
+                    n += 1;
+                }
+            }
+        });
+        n
+    };
+    let n = rename(&mut (*s.project).clone());
     if n == 0 {
         return Err(EngineError::Other("no such speaker".into()));
     }
     s.edit("Rename Speaker", move |pr, _| {
-        pr.transcripts = next;
+        rename(pr);
         Ok(())
     })?;
     Ok(json!({"renamed": n}))
@@ -394,14 +476,15 @@ fn remove_pauses(s: &mut Session, p: &Value) -> Result<Value> {
     remove_ranges(s, "Remove Pauses", ranges)
 }
 
+/// Filler words of each source (`tracks`: only those audio tracks' words are looked through), never
+/// where another source speaks over them ([`tx::source_filler_ranges`]).
 fn remove_fillers(s: &mut Session, p: &Value) -> Result<Value> {
     let words = sequence_words(s);
     let fillers: Vec<String> = match p.get("fillers").and_then(Value::as_array) {
         Some(a) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
         None => tx::DEFAULT_FILLERS.iter().map(|f| f.to_string()).collect(),
     };
-    let hits = tx::find_fillers(&words, &fillers);
-    let ranges = tx::filler_ranges(&words, &hits, s.sequence_rate());
+    let ranges = tx::source_filler_ranges(&words, &fillers, tracks_p(p), s.sequence_rate());
     remove_ranges(s, "Remove Filler Words", ranges)
 }
 

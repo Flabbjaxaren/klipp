@@ -787,6 +787,7 @@ pub fn project_subset(p: &Project, keep: &BTreeSet<ItemId>) -> Project {
     out.items.retain(|id, _| keep.contains(id));
     prune(&mut out.root, keep);
     out.transcripts.retain(|id, _| keep.contains(id));
+    out.transcript_sounds.retain(|id, _| keep.contains(id));
     out.narrations.retain(|id, _| keep.contains(id));
     // a source graphic holds its item's text and metadata: it leaves with that item only
     out.source_graphics.retain(|id, _| keep.contains(id));

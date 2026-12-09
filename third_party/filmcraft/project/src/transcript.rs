@@ -8,9 +8,158 @@
 //! Speakers are numbered per transcript (`Word::speaker` indexes [`Transcript::speakers`]); the
 //! Text panel shows and renames them by name, so two clips whose speakers share a name read as one
 //! speaker in the sequence transcript.
+//!
+//! **Sounds** (Klipp): one media file can hold several sounds – audio streams (a camera's second
+//! microphone), or channels of a stream that clips play apart – and clips of one item that play
+//! different sounds speak different words. A transcript can name the [`Sound`] it was heard in
+//! ([`Project::set_transcript`]); [`Project::transcript_for`] gives a clip the transcript of the
+//! sound it plays. An item whose sounds are not told apart (every project made before, and a
+//! transcript stored without a sound) has its one transcript read for every clip, as before. The
+//! sounds are kept in [`Project::transcript_sounds`], a field older files don't have: they load
+//! unchanged, and older builds reading a newer file see each item's main transcript.
+
+use std::sync::Arc;
 
 use filmcraft_time::{Tick, TimeRange};
 use serde::{Deserialize, Serialize};
+
+use crate::{ItemId, Project, TrackItem};
+
+/// A sound of a media item: one of its audio streams (0 = the primary one) and the channels of it
+/// that a clip plays (empty = the stream as a clip plays it by default) – `TrackItem::audio_stream`
+/// and `TrackItem::source_channels`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sound {
+    #[serde(skip_serializing_if = "is_zero")]
+    pub stream: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<u16>,
+}
+
+fn is_zero(v: &usize) -> bool {
+    *v == 0
+}
+
+impl Sound {
+    pub fn new(stream: usize, channels: Vec<u16>) -> Self {
+        Self { stream, channels }
+    }
+
+    /// The sound a clip plays.
+    pub fn of_clip(clip: &TrackItem) -> Self {
+        Self { stream: clip.audio_stream, channels: clip.source_channels.clone() }
+    }
+
+    /// The primary stream as clips play it by default.
+    pub fn is_default(&self) -> bool {
+        self.stream == 0 && self.channels.is_empty()
+    }
+}
+
+/// A transcript of one of an item's sounds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SoundTranscript {
+    pub sound: Sound,
+    pub transcript: Arc<Transcript>,
+}
+
+/// How an item's transcripts are told apart by sound (`Project::transcript_sounds`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TranscriptSounds {
+    /// The sound the item's transcript in `Project::transcripts` was heard in.
+    pub main: Sound,
+    /// Transcripts of the item's other sounds (never `main`, each sound once).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<SoundTranscript>,
+}
+
+impl Project {
+    /// The transcript a clip of `item` that plays `sound` reads: the one heard in that sound; for an
+    /// item whose sounds are not told apart, its one transcript, whatever the clip plays.
+    pub fn transcript_for(&self, item: ItemId, sound: &Sound) -> Option<&Arc<Transcript>> {
+        match self.transcript_sounds.get(&item) {
+            None => self.transcripts.get(&item),
+            Some(s) if s.main == *sound => self.transcripts.get(&item),
+            Some(s) => s.others.iter().find(|o| o.sound == *sound).map(|o| &o.transcript),
+        }
+    }
+
+    /// Store `t` as the transcript of `item`'s `sound`, replacing the one of the same sound. Without
+    /// a sound it is the item's transcript for every clip: the item's other sounds' transcripts go.
+    /// The first transcript stored with a sound for an item that has one without takes that one as
+    /// the primary stream's (what every transcript made before sounds were told apart listened to).
+    pub fn set_transcript(&mut self, item: ItemId, sound: Option<Sound>, t: Arc<Transcript>) {
+        let Some(sound) = sound else {
+            self.transcript_sounds.remove(&item);
+            self.transcripts.insert(item, t);
+            return;
+        };
+        let main_free = !self.transcripts.contains_key(&item);
+        let s = self.transcript_sounds.entry(item).or_insert_with(|| TranscriptSounds {
+            main: if main_free { sound.clone() } else { Sound::default() },
+            others: Vec::new(),
+        });
+        if s.main == sound {
+            self.transcripts.insert(item, t);
+        } else if let Some(o) = s.others.iter_mut().find(|o| o.sound == sound) {
+            o.transcript = t;
+        } else {
+            s.others.push(SoundTranscript { sound, transcript: t });
+            s.others.sort_by(|a, b| a.sound.cmp(&b.sound));
+        }
+    }
+
+    /// Remove `item`'s transcripts: of one sound, or (None) all of them. Returns how many went.
+    pub fn remove_transcripts(&mut self, item: ItemId, sound: Option<&Sound>) -> usize {
+        let Some(sound) = sound else {
+            let n = usize::from(self.transcripts.remove(&item).is_some());
+            return n + self.transcript_sounds.remove(&item).map_or(0, |s| s.others.len());
+        };
+        if !self.transcripts.contains_key(&item) && !self.transcript_sounds.contains_key(&item) {
+            return 0;
+        }
+        // (an item whose sounds were not told apart: its transcript is the primary stream's from now on)
+        let s = self.transcript_sounds.entry(item).or_default();
+        let n = if s.main == *sound {
+            usize::from(self.transcripts.remove(&item).is_some())
+        } else {
+            let before = s.others.len();
+            s.others.retain(|o| o.sound != *sound);
+            before - s.others.len()
+        };
+        // an item left without transcripts needs no sounds told apart
+        if !self.transcripts.contains_key(&item) && self.transcript_sounds.get(&item).is_some_and(|s| s.others.is_empty()) {
+            self.transcript_sounds.remove(&item);
+        }
+        n
+    }
+
+    /// Every transcript with its item and sound (None: not told apart), the main ones first.
+    pub fn all_transcripts(&self) -> impl Iterator<Item = (ItemId, Option<&Sound>, &Arc<Transcript>)> + '_ {
+        let main = self.transcripts.iter().map(|(i, t)| (*i, self.transcript_sounds.get(i).map(|s| &s.main), t));
+        let others = self.transcript_sounds.iter().flat_map(|(i, s)| s.others.iter().map(move |o| (*i, Some(&o.sound), &o.transcript)));
+        main.chain(others)
+    }
+
+    /// Whether the project has any transcript.
+    pub fn has_transcripts(&self) -> bool {
+        !self.transcripts.is_empty() || self.transcript_sounds.values().any(|s| !s.others.is_empty())
+    }
+
+    /// Change every transcript (copy-on-write: the undo history keeps the old ones).
+    pub fn transcripts_mut(&mut self, mut f: impl FnMut(ItemId, &mut Transcript)) {
+        for (i, t) in self.transcripts.iter_mut() {
+            f(*i, Arc::make_mut(t));
+        }
+        for (i, s) in self.transcript_sounds.iter_mut() {
+            for o in &mut s.others {
+                f(*i, Arc::make_mut(&mut o.transcript));
+            }
+        }
+    }
+}
 
 /// One transcribed word.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -216,5 +365,78 @@ mod tests {
         assert_eq!(t.words[0].normalized(), "um");
         assert_eq!(t.words[1].normalized(), "don't");
         assert_eq!(t.text(), "Um, Don't! go");
+    }
+
+    fn one(text: &str) -> Arc<Transcript> {
+        Arc::new(Transcript { words: vec![w(text, 0, 10)], ..Default::default() })
+    }
+
+    fn heard(p: &Project, item: ItemId, sound: &Sound) -> Option<String> {
+        p.transcript_for(item, sound).map(|t| t.words[0].text.clone())
+    }
+
+    /// Klipp (A15-F27): two clips of one file that play two of its streams read their own words; an item whose sounds
+    /// are not told apart reads its one transcript for every clip.
+    #[test]
+    fn sounds_of_one_item_keep_their_own_transcripts() {
+        let mut p = Project::new("t");
+        let item = ItemId(7);
+        let (s0, s1, s2) = (Sound::default(), Sound::new(1, vec![]), Sound::new(2, vec![]));
+        let left = Sound::new(0, vec![0]);
+        // not told apart: one transcript, read whatever the clip plays
+        p.set_transcript(item, None, one("all"));
+        assert!(p.transcript_sounds.is_empty());
+        for s in [&s0, &s1, &left] {
+            assert_eq!(heard(&p, item, s).as_deref(), Some("all"));
+        }
+        // a second stream's transcript: the older one becomes the first stream's
+        p.set_transcript(item, Some(s1.clone()), one("lav"));
+        assert_eq!(heard(&p, item, &s0).as_deref(), Some("all"));
+        assert_eq!(heard(&p, item, &s1).as_deref(), Some("lav"));
+        assert_eq!(heard(&p, item, &s2), None, "a sound nobody listened to has no words");
+        assert_eq!(heard(&p, item, &left), None, "nor has one channel of the first stream");
+        p.set_transcript(item, Some(s0.clone()), one("camera"));
+        p.set_transcript(item, Some(left.clone()), one("left"));
+        p.set_transcript(item, Some(s1.clone()), one("lav 2"));
+        assert_eq!((heard(&p, item, &s0), heard(&p, item, &s1), heard(&p, item, &left)), (Some("camera".into()), Some("lav 2".into()), Some("left".into())));
+        assert_eq!(p.all_transcripts().count(), 3);
+        assert_eq!(p.transcript_sounds[&item].others.len(), 2, "each sound once");
+        // removing one sound leaves the others
+        assert_eq!(p.remove_transcripts(item, Some(&s1)), 1);
+        assert_eq!(heard(&p, item, &s1), None);
+        assert_eq!(heard(&p, item, &s0).as_deref(), Some("camera"));
+        // without a sound: the item's one transcript again, for every clip
+        p.set_transcript(item, None, one("whole"));
+        assert_eq!(heard(&p, item, &left).as_deref(), Some("whole"));
+        assert!(p.transcript_sounds.is_empty());
+        assert_eq!(p.remove_transcripts(item, None), 1);
+        assert!(!p.has_transcripts());
+        // a sound stored first is the item's main transcript (an older build reads it for every clip)
+        p.set_transcript(item, Some(s2.clone()), one("third"));
+        assert_eq!(p.transcripts[&item].words[0].text, "third");
+        assert_eq!(heard(&p, item, &s0), None);
+        assert_eq!(p.remove_transcripts(item, Some(&s2)), 1);
+        assert!(!p.has_transcripts() && p.transcript_sounds.is_empty());
+        assert_eq!(p.remove_transcripts(ItemId(99), Some(&s1)), 0);
+        assert!(p.transcript_sounds.is_empty(), "nothing made for an item without transcripts");
+    }
+
+    /// A project file from before sounds were told apart has no `transcript_sounds`, and a file without sounds is
+    /// written exactly as before; the sounds survive a save and a load.
+    #[test]
+    fn sounds_are_kept_in_the_file_and_old_files_load() {
+        let mut p = Project::new("t");
+        p.set_transcript(ItemId(3), None, one("old"));
+        let old = serde_json::to_value(&p).unwrap();
+        assert!(old.get("transcript_sounds").is_none(), "{old}");
+        let back: Project = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(back.transcript_for(ItemId(3), &Sound::new(1, vec![1])).unwrap().words[0].text, "old");
+        p.set_transcript(ItemId(3), Some(Sound::new(1, vec![0, 1])), one("lav"));
+        let new = serde_json::to_value(&p).unwrap();
+        assert_eq!(new["transcript_sounds"]["3"]["others"][0]["sound"], serde_json::json!({"stream": 1, "channels": [0, 1]}), "{new}");
+        let back: Project = serde_json::from_value(new).unwrap();
+        assert_eq!(back, p);
+        assert_eq!(back.transcript_for(ItemId(3), &Sound::new(1, vec![0, 1])).unwrap().words[0].text, "lav");
+        assert!(back.max_id() >= 3);
     }
 }
