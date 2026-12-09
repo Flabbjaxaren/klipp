@@ -28,6 +28,12 @@ import java.io.File
  *
  * Only playback uses these; the export and the pre-rendering take the image as before. Made in the background, one at a
  * time; [revision] rises when one is ready (playback then rebuilds).
+ *
+ * A freeze frame's picture (FrameHolds: the chain's values in 16 bits, A15-F23) is read in floating point and made into
+ * 10-bit HEVC with the headroom mapping (as a proxy, see [Headroom]: the file ends in .h.mp4 and playback brings the
+ * values back) – the super-whites and sub-blacks the moving clip has stay, at the proxy's precision. A phone that can't
+ * encode 10-bit HEVC makes none: the freeze frame then plays as the picture itself. A project picture (Stills: an 8-bit
+ * JPEG or PNG) is made as before.
  */
 object HoldVideos {
     private const val FPS = 30
@@ -54,8 +60,11 @@ object HoldVideos {
 
     fun lengthFor(sec: Double): Double? = LENGTHS.firstOrNull { it >= sec + 0.5 }
 
-    private fun outFor(still: File, length: Double, short: Int): File =
-        File(still.parentFile, "${still.nameWithoutExtension}_v${length.toInt()}s_$short.mp4")
+    internal fun outFor(still: File, length: Double, short: Int): File =
+        File(still.parentFile, "${still.nameWithoutExtension}_v${length.toInt()}s_$short" + if (isHold(still)) "_10${Headroom.SUFFIX}" else ".mp4")
+
+    /** A freeze frame's picture (FrameHolds), not a project picture. */
+    private fun isHold(still: File): Boolean = still.name.startsWith(FrameHolds.PREFIX) && still.parentFile?.name == "holds"
 
     /**
      * The size the video is made at: the preview's short side, never above the image's. The preview at full resolution
@@ -104,17 +113,23 @@ object HoldVideos {
     private fun start(c: Context, job: Job) {
         val tmp = File(job.out.path + ".tmp")
         tmp.delete()
+        val hold = isHold(job.still)
+        // a freeze frame's values: 10 bits or none (an 8-bit video would cut the values the picture keeps)
+        val ten = if (hold) VideoPipeline.tenBitProfile(MimeTypes.VIDEO_H265) ?: error("no 10-bit HEVC encoder: the freeze frame plays as its picture") else null
         // a still: the bitrate only buys the keyframes' quality, the frames between cost nothing
         val bitrate = (16_000_000.0 * (job.short / 1080.0) * (job.short / 1080.0)).toInt().coerceAtLeast(2_000_000)
+        val vs = VideoEncoderSettings.Builder().setBitrate(bitrate).setiFrameIntervalSeconds(1f)
+        if (ten != null) vs.setEncodingProfileLevel(ten.first, ten.second)
         val enc = DefaultEncoderFactory.Builder(c)
-            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).setiFrameIntervalSeconds(1f).build())
-            .setEnableFallback(true)
+            .setRequestedVideoEncoderSettings(vs.build())
+            .setEnableFallback(ten == null)
             .build()
         val item = EditedMediaItem.Builder(
             MediaItem.Builder().setUri(Uri.fromFile(job.still)).setImageDurationMs(Math.round(job.length * 1000)).build(),
         )
             .setFrameRate(FPS)
-            .setEffects(androidx.media3.transformer.Effects(emptyList(), listOf(androidx.media3.effect.Presentation.createForShortSide(job.short))))
+            .setEffects(androidx.media3.transformer.Effects(emptyList(), listOfNotNull(androidx.media3.effect.Presentation.createForShortSide(job.short),
+                if (hold) Headroom.encodeEffect() else null)))
             .build()
         val comp = Composition.Builder(EditedMediaItemSequence.Builder(setOf(androidx.media3.common.C.TRACK_TYPE_VIDEO)).addItem(item).build()).build()
         fun done(ok: Boolean) {
@@ -125,9 +140,12 @@ object HoldVideos {
             next(c)
         }
         val t = Transformer.Builder(c)
-            .setVideoMimeType(MimeTypes.VIDEO_H264)
+            // (the freeze frame's picture read in floating point, see HoldDecoders)
+            .setAssetLoaderFactory(Perf.assetLoaderFactory(c))
+            .setVideoMimeType(if (ten != null) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264)
             .setEncoderFactory(enc)
-            .setVideoFrameProcessorFactory(VideoPipeline.processorFactory(false))
+            // floating point in the chain; 10-bit: RGBA_1010102 into the encoder
+            .setVideoFrameProcessorFactory(VideoPipeline.processorFactory(ten != null))
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) = done(true)
                 override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {

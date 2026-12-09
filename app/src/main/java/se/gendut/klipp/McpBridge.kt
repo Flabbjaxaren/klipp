@@ -891,8 +891,10 @@ object McpBridge {
         },
         if (!BuildConfig.TEST_HOOKS) null else Tool("film_test", "Test build only (TEST_HOOKS): op=unscaled with on=true plays the film unscaled (as before N1: reference 0) " +
             "and rebuilds the player; on=false back to normal. op=preview with short sets the preview size for this session only (0 = full). " +
-            "op=proxies with on turns proxies on/off for this session only. op=late with clip and delay_ms forgets the clip's source size and gives it back after the delay.",
-            JSONObject().put("op", prop("string", "unscaled | preview | proxies | late")).put("on", prop("boolean", "")).put("short", prop("number", "")).put("clip", prop("number", "op=late"))
+            "op=proxies with on turns proxies on/off for this session only. op=late with clip and delay_ms forgets the clip's source size and gives it back after the delay. " +
+            "op=holds: the freeze frames' pictures (16-bit, how many full/quick) and the values' range of the latest one a player read (below 0 / above 1 = kept); " +
+            "with clip (a freeze-frame clip): its picture's header (flags chain/tone-mapped/proxy/grabber, size) and value range.",
+            JSONObject().put("op", prop("string", "unscaled | preview | proxies | late | holds")).put("on", prop("boolean", "")).put("short", prop("number", "")).put("clip", prop("number", "op=late"))
                 .put("delay_ms", prop("number", "op=late")), listOf("op")) { a ->
             when (a.getString("op")) {
                 "unscaled" -> {
@@ -917,7 +919,26 @@ object McpBridge {
                     Thread({ Thread.sleep(a.optLong("delay_ms", 4000)); se.gendut.klipp.engine.SourceSizes.probed(u, m.width, m.height) }, "late-size").start()
                     texts("size of ${u.lastPathSegment} forgotten; back in ${a.optLong("delay_ms", 4000)} ms")
                 }
-                else -> error("op is unscaled, preview, proxies or late")
+                // A15-F23: what the freeze frames hold (device check: a clip with super-whites frozen → hi above 1)
+                "holds" -> {
+                    val out = JSONObject().put("summary", se.gendut.klipp.engine.FrameHolds.describe().trim())
+                    if (a.has("clip")) {
+                        val c = ctl()
+                        val cl = c.snapshot.sequence?.video?.flatMap { it.clips }?.firstOrNull { it.id == a.getLong("clip") } ?: error("no such clip")
+                        val sec = cl.hold ?: error("not a freeze frame")
+                        val u = c.uriOf(cl.item) ?: error("no file")
+                        val full = se.gendut.klipp.engine.FrameHolds.fullFile(u, sec)
+                        val f = full ?: se.gendut.klipp.engine.FrameHolds.file(u, sec) ?: error("no picture yet")
+                        val info = f.inputStream().use { se.gendut.klipp.engine.HoldImage.info(it) } ?: error("not a 16-bit freeze frame: ${f.name}")
+                        val range = f.inputStream().buffered().use { se.gendut.klipp.engine.HoldImage.decode(it, factor = 4) }?.range()
+                        out.put("file", f.name).put("full", full != null).put("width", info.width).put("height", info.height)
+                            .put("chain", info.has(se.gendut.klipp.engine.HoldImage.FROM_CHAIN)).put("toneMapped", info.has(se.gendut.klipp.engine.HoldImage.TONE_MAPPED))
+                            .put("proxy", info.has(se.gendut.klipp.engine.HoldImage.FROM_PROXY)).put("grabber", info.has(se.gendut.klipp.engine.HoldImage.FROM_GRABBER))
+                            .put("lo", range?.first?.toDouble() ?: JSONObject.NULL).put("hi", range?.second?.toDouble() ?: JSONObject.NULL)
+                    }
+                    texts(out.toString())
+                }
+                else -> error("op is unscaled, preview, proxies, late or holds")
             }
         }) }
 

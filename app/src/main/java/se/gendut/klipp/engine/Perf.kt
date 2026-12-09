@@ -119,7 +119,8 @@ object Perf {
     fun assetLoaderFactory(context: Context): androidx.media3.transformer.AssetLoader.Factory {
         val app = context.applicationContext
         val decoders = androidx.media3.transformer.DefaultDecoderFactory.Builder(app).build()
-        val images = androidx.media3.transformer.DefaultAssetLoaderFactory(app, decoders, androidx.media3.common.util.Clock.DEFAULT, null)
+        // pictures: freeze frames read in floating point, the chain's own values (see HoldDecoders); others as Media3 reads them
+        val images = androidx.media3.transformer.DefaultAssetLoaderFactory(app, HoldDecoders.loader(app))
         return androidx.media3.transformer.AssetLoader.Factory { item, looper, listener, settings ->
             if (item.mediaItem.localConfiguration?.imageDurationMs?.let { it != androidx.media3.common.C.TIME_UNSET } == true) {
                 images.createAssetLoader(item, looper, listener, settings)

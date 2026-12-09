@@ -330,6 +330,11 @@ object CompositionBuilder {
         oneRenderer: Boolean = false,
         /** The HLG export: the grades' OpenDRT renders Rec.2100 HLG (see [ClipGrade.hlgReady]). */
         hlg: Boolean = false,
+        /**
+         * The export and the pre-render: a freeze frame only from its picture taken from the original at full size
+         * (FrameHolds.fullFile, made by their await) – never the quick one from the proxy that stands in for it in playback.
+         */
+        fullStills: Boolean = false,
     ): EditedMediaItemSequence? {
         val previewDownscale = outW > 0 && outH > 0
         val fw = if (previewDownscale) outW else plan.width
@@ -372,7 +377,7 @@ object CompositionBuilder {
             val holdSrc = seg.src as? SegSrc.Still
             // a picture in the project (Stills): the image itself, as a freeze frame is shown, whatever part of it plays
             val picture = (originalUriOf(seg.src.item) ?: uri).takeIf { Stills.isStillFile(it) }?.path?.let(::File)
-            val still = picture ?: holdSrc?.let { st -> FrameHolds.file(originalUriOf(st.item) ?: uri, st.sec) }
+            val still = picture ?: holdSrc?.let { st -> (originalUriOf(st.item) ?: uri).let { u -> if (fullStills) FrameHolds.fullFile(u, st.sec) else FrameHolds.file(u, st.sec) } }
             if (holdSrc != null && still == null) continue
             // live playback with one renderer: the freeze frame as a short video, read on into by the same renderer (see
             // HoldVideos); made in the background – the image until it is there. Not next to HDR (the video is SDR).
@@ -474,10 +479,10 @@ object CompositionBuilder {
             val maskFx = layer?.let { LayerFxEffect(it, liveId, LayerFxEffect.MASK, if (upper) LayerFxEffect.STRAIGHT else LayerFxEffect.FLATTEN, clock, slotClock) }
             // (the fill after the downscale – it only resizes – and before everything that depends on the time)
             // a file stored with headroom (proxy, cache, reversed clip): its values back first (see Headroom)
-            // (only where that file is what plays: a freeze frame plays its image or the short video made of it – values as
-            // they are; with the proxy's fix on top it had 16 % more contrast in the preview, the lens's own vignetting
-            // showed more than in the clip around it)
-            val headroomFix = if (still != null) null else Headroom.decodeFor(itemUri)
+            // (only where that file is what plays: a freeze frame's picture plays its values as they are – with the proxy's
+            // fix on top it had 16 % more contrast in the preview, the lens's own vignetting showed more than in the clip
+            // around it; the short video made of it has the headroom mapping, see HoldVideos)
+            val headroomFix = headroomOf(holdVideo, still != null, itemUri)
             // one renderer across the items (LiveCuts): the item's frames from its keyframe on reach the chain – those
             // before its start are dropped first, before any work is done on them
             val preroll = if (oneRenderer && (still == null || holdVideo != null)) PrerollDrop(Math.round((seg.start - plan.origin) * 1e6)) else null
@@ -641,6 +646,27 @@ object CompositionBuilder {
             .any { VideoPipeline.bitDepth(context, it) >= 10 }
     }
 
+    /**
+     * Does the timeline show a still – a freeze frame (also a transition's padding where a file runs out) or a project
+     * picture? Those are SDR images: an HDR export can't carry them (A15-F23, see ExportPlan.Kind.HDR_STILLS).
+     */
+    fun anyStills(s: Snapshot, uriOf: (Long) -> Uri?): Boolean {
+        val q = s.playable().sequence ?: return false
+        if (q.video.flatMap { it.clips }.any { it.text == null && Stills.isStillFile(uriOf(it.item)) }) return true
+        return FrameHolds.holdsOf(s.playable(), uriOf).isNotEmpty()
+    }
+
+    /**
+     * The headroom's values back first where the played file has them (see Headroom): a clip's proxy, cache or reversed
+     * file – and a freeze frame's video (10-bit, with the mapping, see HoldVideos). A freeze frame's picture or a project
+     * picture plays its values as they are.
+     */
+    internal fun headroomOf(holdVideo: File?, still: Boolean, itemUri: Uri): androidx.media3.common.Effect? = when {
+        holdVideo != null -> Headroom.decodeFor(Uri.fromFile(holdVideo))
+        still -> null
+        else -> Headroom.decodeFor(itemUri)
+    }
+
     /** Is there HDR material among the video clips? [probe] = probe files not yet probed (not on the main thread). */
     fun anyHdr(context: Context, s: Snapshot, probe: Boolean = false, uriOf: (Long) -> Uri?): Boolean {
         val q = s.playable().sequence ?: return false
@@ -782,7 +808,7 @@ object CompositionBuilder {
         val (pw, ph) = if (plan == null || outShort <= 0) 0 to 0 else previewSize(plan.width, plan.height, outShort)
         // the size the effects compute at (the downscale before them): the preview's, also when the frames are larger
         val (ew, eh) = if (plan == null || previewShort <= 0) 0 to 0 else previewSize(plan.width, plan.height, previewShort)
-        plan?.layers?.forEach { l -> layerSequence(l, plan, videoUriOf, mdVideo, multi, clipTime, grades, liveGrades, nodeCache, uriOf, md, pw, ph, workW = ew, workH = eh, fps =  output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps, fillSlots = output != null, realStarts = realStarts, oneRenderer = output == null && LiveCuts.oneRenderer, hlg = output?.hlg == true)?.let { seqs += it } }
+        plan?.layers?.forEach { l -> layerSequence(l, plan, videoUriOf, mdVideo, multi, clipTime, grades, liveGrades, nodeCache, uriOf, md, pw, ph, workW = ew, workH = eh, fps =  output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps, fillSlots = output != null, realStarts = realStarts, oneRenderer = output == null && LiveCuts.oneRenderer, hlg = output?.hlg == true, fullStills = output != null)?.let { seqs += it } }
         // text without a picture (titles only, the picture track hidden or its clips disabled, captions): a black base of
         // the timeline's size and length for the titles and captions to be drawn on – they are effects on the picture's
         // chain, and without a picture sequence there was none: the export failed ("the timeline is empty") or, with
@@ -1337,6 +1363,8 @@ class ProgramPlayback(private val context: Context) {
             .setAudioSink(MeterSink(androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context).setAudioTrackProvider(ProgramTracks).build()))
             // the program view: 10-bit surface (RGBA_1010102) when the setting is on; the chain computes in floating point (VideoPipeline)
             .setGlObjectsProvider(TenBitGlObjectsProvider(VideoPipeline.displayTenBit))
+            // freeze frames read in floating point, the chain's own values (see HoldDecoders); other pictures as Media3 reads them
+            .setImageDecoderFactory(HoldDecoders.ImageFactory(context))
             // (F68: the continuous mix's `klippmix://` item; Media3's own default for everything else)
             .setMediaSourceFactory(se.gendut.klipp.engine.mix.MixSourceFactory(context))
             .build().also { it.addListener(listener); it.volume = if (recordingMute) 0f else liveGain; it.setVideoFrameMetadataListener(frameMetadata) }
@@ -1887,7 +1915,9 @@ object Exporter {
         val anyTen = withContext(Dispatchers.IO) { CompositionBuilder.anyTenBit(context, s, uriOf) }
         // what is made: the same plan the export dialog showed (HDR or SDR, 8 or 10 bits, the codec for the size)
         val q0 = s.sequence
-        val plan = ExportPlan.resolve(settings, q0?.width ?: 1920, q0?.height ?: 1080, s.fps, anyHdr, anyTen, graded = false, caps = PhoneEncoders, hlgReady = settings.hlg)
+        // (a freeze frame or picture is SDR: never passed off as HDR – the dialog says so too, see ExportPlan.Kind.HDR_STILLS)
+        val stills = withContext(Dispatchers.IO) { CompositionBuilder.anyStills(s, uriOf) }
+        val plan = ExportPlan.resolve(settings, q0?.width ?: 1920, q0?.height ?: 1080, s.fps, anyHdr, anyTen, graded = false, caps = PhoneEncoders, hlgReady = settings.hlg, stills = stills)
         plan.errors.firstOrNull()?.let { return Result.failure(IllegalStateException(se.gendut.klipp.exportIssueText(it, plan))) }
         if (plan.warnings.isNotEmpty()) se.gendut.klipp.CrashReport.note("export plan: ${plan.warnings.joinToString { it.kind.name }} → ${plan.effective.codec}${if (plan.tenBit) " 10-bit" else ""}")
         if (plan.hlg) {

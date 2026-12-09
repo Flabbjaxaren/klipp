@@ -505,6 +505,7 @@ private fun KlippAppContent(
         val inUse = gradesInUse(controller.snapshot, gs.grades)
         val graded = inUse.any { !it.isNeutral } || !lookOf(grade).isNeutral
         val anyHdr = remember(controller.revision) { se.gendut.klipp.engine.CompositionBuilder.anyHdr(context, controller.snapshot) { controller.uriOf(it) } }
+        val stills = remember(controller.revision) { anyHdr && se.gendut.klipp.engine.CompositionBuilder.anyStills(controller.snapshot) { controller.uriOf(it) } }
         // 10-bit sources (Auto bit depth follows them) – read from the files, off the main thread
         val anyTen by androidx.compose.runtime.produceState<Boolean?>(null, controller.revision) {
             value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -518,8 +519,14 @@ private fun KlippAppContent(
             defaultName = remember { "Klipp_" + java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.ROOT).format(java.util.Date()) },
             seqW = q?.width ?: 1920, seqH = q?.height ?: 1080, projectFps = controller.snapshot.fps, seconds = q?.duration ?: 0.0,
             hdrPossible = anyHdr && se.gendut.klipp.engine.EncoderCaps.hdrSupported,
-            // grading is done in SDR (8 bits, gamma) – in an HDR signal it would look wrong
-            hdrBlocked = if (graded) stringResource(R.string.app_hdr_blocked) else null,
+            // grading is done in SDR (8 bits, gamma) – in an HDR signal it would look wrong; a freeze frame or picture is an
+            // SDR image (an HDR clip's freeze frame tone-mapped) and is never passed off as HDR (A15-F23)
+            hdrBlocked = when {
+                graded -> stringResource(R.string.app_hdr_blocked)
+                stills -> stringResource(R.string.app_hdr_blocked_stills)
+                else -> null
+            },
+            hdrStills = !graded && stills,
             anyTenBit = anyTen,
             hlgReady = hlgReadyOf(inUse, lookOf(grade)),
             hlgWhyNot = hlgWhyNot(inUse, lookOf(grade)),

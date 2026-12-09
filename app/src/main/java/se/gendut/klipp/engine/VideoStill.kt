@@ -40,12 +40,19 @@ import java.util.concurrent.TimeUnit
  * The result is an RGBA_F16 bitmap in extended sRGB: the chain's code values as they are, below 0 and above 1 included.
  * Only for SDR files on a phone whose chain carries such values (floating point on, YUV sampling passed its check);
  * otherwise null and the caller takes MediaMetadataRetriever's still.
+ *
+ * Freeze frames ([FrameHolds]) take the frame itself ([grabFrame]: the 16-bit values, never a bitmap of them) on every
+ * phone and for HDR clips too (tone-mapped as the preview and an SDR export tone-map them): whatever the chain carries
+ * on the phone, the freeze frame then carries the same.
  */
 @OptIn(UnstableApi::class)
 object VideoStill {
-    /** The code values the read covers (16 bits over this range). */
-    private const val LO = -0.5f
-    private const val HI = 1.5f
+    /**
+     * The code values the read covers (16 bits over this range) – the freeze frames' range ([HoldImage]): wide enough for
+     * the colours a file's YUV gives outside 0..1 (a saturated red's R ≈ 1.8, its G and B below −0.2).
+     */
+    private const val LO = HoldImage.LO
+    private const val HI = HoldImage.HI
     private const val WAIT_MS = 5000L
 
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -58,11 +65,31 @@ object VideoStill {
      * The frame at [sec] of [uri], fitted within [box]×[box] pixels (never enlarged). Blocks the calling thread (never the
      * main thread) until it is read; null if the chain failed or took too long.
      */
-    fun grab(context: Context, uri: Uri, sec: Double, box: Int, waitMs: Long = WAIT_MS): Bitmap? {
+    fun grab(context: Context, uri: Uri, sec: Double, box: Int, waitMs: Long = WAIT_MS): Bitmap? =
+        grabFrame(context, uri, sec, box, waitMs)?.let { toBitmap(it.hi, it.lo, it.width, it.height) }
+
+    /**
+     * A frame as the read gives it: each value's 16 bits over [LO]..[HI] as two byte planes (high and low byte, RGBA,
+     * OpenGL's rows bottom up). [sample] gives the values top row first.
+     */
+    class Frame(val width: Int, val height: Int, val hi: ByteBuffer, val lo: ByteBuffer) {
+        /** Channel [c]'s 16-bit sample at [x], [y] (top row first) – [HoldImage]'s sample for the same value. */
+        fun sample(x: Int, y: Int, c: Int): Int {
+            val i = ((height - 1 - y) * width + x) * 4 + c
+            return ((hi.get(i).toInt() and 255) shl 8) or (lo.get(i).toInt() and 255)
+        }
+    }
+
+    /**
+     * [grab] without the bitmap: the frame's 16-bit values ([Frame]). [hdrMode]: how an HDR file is brought to SDR
+     * (Composition.HDR_MODE_*, as the preview and an SDR export do it); KEEP_HDR for SDR files.
+     */
+    fun grabFrame(context: Context, uri: Uri, sec: Double, box: Int, waitMs: Long = WAIT_MS,
+                  hdrMode: Int = androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR): Frame? {
         check(Looper.myLooper() != Looper.getMainLooper())
         val app = context.applicationContext
         val latch = CountDownLatch(1)
-        var result: Bitmap? = null
+        var result: Frame? = null
         var transformer: Transformer? = null
         // (a file of its own: a freeze frame and the colour page's still may be read at the same time)
         val out = File.createTempFile("still", ".mp4", File(app.cacheDir, "videostill").apply { mkdirs() })
@@ -95,7 +122,8 @@ object VideoStill {
                     })
                     .build()
                 transformer = t
-                t.start(Composition.Builder(EditedMediaItemSequence.Builder(setOf(androidx.media3.common.C.TRACK_TYPE_VIDEO)).addItem(item).build()).build(), out.absolutePath)
+                t.start(Composition.Builder(EditedMediaItemSequence.Builder(setOf(androidx.media3.common.C.TRACK_TYPE_VIDEO)).addItem(item).build())
+                    .setHdrMode(hdrMode).build(), out.absolutePath)
             }.onFailure { se.gendut.klipp.CrashReport.note("video still: ${it.message}"); latch.countDown() }
         }
         val done = latch.await(waitMs, TimeUnit.MILLISECONDS)
@@ -105,11 +133,11 @@ object VideoStill {
         return result
     }
 
-    /** Reads the first frame it gets (fitted within [box]) into a floating-point bitmap; passes every frame on unchanged. */
-    private class Capture(private val box: Int, private val onRead: (Bitmap?) -> Unit) : GlEffect {
+    /** Reads the first frame it gets (fitted within [box]) as 16-bit values ([Frame]); passes every frame on unchanged. */
+    private class Capture(private val box: Int, private val onRead: (Frame?) -> Unit) : GlEffect {
         override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(box, onRead, useHdr)
 
-        private class Program(private val box: Int, private val onRead: (Bitmap?) -> Unit, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
+        private class Program(private val box: Int, private val onRead: (Frame?) -> Unit, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
             private val copy = program(COPY)
             // built before any use() (see GlProgram build is current)
             private val encode = program(ENCODE)
@@ -141,9 +169,9 @@ object VideoStill {
 
             /**
              * The frame at the output size into an 8-bit buffer twice – the high and the low byte of each value's 16 bits
-             * over [LO]..[HI] (readable on every GPU, unlike floating-point buffers) – then put together as half floats.
+             * over [LO]..[HI] (readable on every GPU, unlike floating-point buffers).
              */
-            private fun read(tex: Int): Bitmap {
+            private fun read(tex: Int): Frame {
                 val k = minOf(1.0, box.toDouble() / maxOf(w, h))
                 val ow = maxOf(1, Math.round(w * k).toInt()); val oh = maxOf(1, Math.round(h * k).toInt())
                 val prevFbo = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, prevFbo, 0)
@@ -174,7 +202,7 @@ object VideoStill {
                 GLES20.glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3])
                 GLES20.glDeleteFramebuffers(1, f, 0)
                 GLES20.glDeleteTextures(1, t, 0)
-                return toBitmap(bytes[0], bytes[1], ow, oh)
+                return Frame(ow, oh, bytes[0], bytes[1])
             }
 
             override fun release() {

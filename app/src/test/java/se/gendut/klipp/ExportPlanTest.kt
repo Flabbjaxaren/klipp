@@ -122,6 +122,19 @@ class ExportPlanTest {
         assertEquals(Kind.HDR_TO_SDR, plan(s, Fake(mapOf(H264 to 2160)), anyHdr = true).warnings.single().kind)
     }
 
+    /**
+     * A15-F23: a freeze frame (an HDR clip's is tone-mapped to SDR) or a picture is never passed off as HDR – an HDR
+     * export with one is made SDR and says why (Media3 refused the SDR picture in an HDR file mid-export).
+     */
+    @Test fun hdrWithAFreezeFrameOrAPictureIsMadeSdrAndSaysWhy() {
+        val s = ExportSettings(hdr = true, height = 1080)
+        val caps = Fake(mapOf(H264 to 2160, HEVC to 2160), hdr = Support.YES)
+        val p = ExportPlan.resolve(s, 3840, 2160, 30.0, true, false, false, caps, stills = true)
+        assertFalse(p.hdr)
+        assertEquals(Kind.HDR_STILLS, p.warnings.single().kind)
+        assertTrue(ExportPlan.resolve(s, 3840, 2160, 30.0, true, false, false, caps, stills = false).hdr)
+    }
+
     @Test fun hlgFromOpenDrtOnlyWhenTheGradeEndsInIt() {
         val s = ExportSettings(hlg = true, height = 1080, codec = H264)
         val caps = Fake(mapOf(H264 to 2160, HEVC to 2160), hdr = Support.YES)

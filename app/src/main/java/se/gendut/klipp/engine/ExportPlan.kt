@@ -103,6 +103,11 @@ data class ExportPlan(
         HDR_TO_SDR,
         /** HDR wanted, but grading is done in SDR: the file is SDR. */
         HDR_GRADED,
+        /**
+         * HDR wanted, but the timeline has a freeze frame or a picture: those are SDR (an HDR clip's freeze frame is
+         * tone-mapped, see FrameHolds) and are never passed off as HDR – the file is SDR.
+         */
+        HDR_STILLS,
         /** HLG from OpenDRT wanted, but not every graded clip ends in OpenDRT (or the phone can't encode HDR): SDR. */
         HLG_NOT_READY,
         /** Dolby Vision wanted, the phone has no Dolby Vision encoder: the HDR file is plain HEVC. */
@@ -119,6 +124,8 @@ data class ExportPlan(
             anyHdr: Boolean, anyTenBit: Boolean?, graded: Boolean, caps: EncoderInfo,
             /** Every graded clip ends in OpenDRT and nothing else colors (see [ClipGrade.hlgReady]). */
             hlgReady: Boolean = false,
+            /** The timeline shows a freeze frame or a picture (SDR images, see [Kind.HDR_STILLS]). */
+            stills: Boolean = false,
         ): ExportPlan {
             val errors = ArrayList<Issue>()
             val warnings = ArrayList<Issue>()
@@ -141,6 +148,7 @@ data class ExportPlan(
             if (s.hdr && anyHdr) {
                 when {
                     graded -> warnings += Issue(Kind.HDR_GRADED)
+                    stills -> warnings += Issue(Kind.HDR_STILLS)
                     caps.hdr == Support.NO -> warnings += Issue(Kind.HDR_TO_SDR)
                     else -> hdr = true
                 }

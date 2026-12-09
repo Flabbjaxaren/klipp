@@ -79,10 +79,12 @@ fun ExportOptions(
      * project"), so Mono shows as chosen and Stereo can't be picked. The settings themselves are left as they are.
      */
     projectMono: Boolean = false,
+    /** [hdrBlocked] is because the timeline has a freeze frame or a picture (not a grade, see ExportPlan.Kind.HDR_STILLS). */
+    hdrStills: Boolean = false,
     onChange: (ExportSettings) -> Unit,
 ) {
     // the same plan the export itself follows: what is made, what is refused, what to know
-    fun planOf(x: ExportSettings) = se.gendut.klipp.engine.ExportPlan.resolve(x, seqW, seqH, projectFps, hdrPossible, anyTenBit, hdrBlocked != null, caps, hlgReady)
+    fun planOf(x: ExportSettings) = se.gendut.klipp.engine.ExportPlan.resolve(x, seqW, seqH, projectFps, hdrPossible, anyTenBit, hdrBlocked != null && !hdrStills, caps, hlgReady, stills = hdrStills)
     val plan = planOf(s)
     val (ow, oh) = s.outputSize(seqW, seqH)
     val outFps = s.outputFps(projectFps)
@@ -306,6 +308,8 @@ fun ExportDialog(
     hlgSdrNote: String? = null,
     /** The project is Mono (see [ExportOptions]). */
     projectMono: Boolean = false,
+    /** HDR is blocked by a freeze frame or a picture (see [ExportOptions]). */
+    hdrStills: Boolean = false,
     onDismiss: () -> Unit,
     /** Simple mode's *Save and share*: the same export, then the phone's share sheet for the file (null: not offered). */
     onShare: ((ExportSettings, String) -> Unit)? = null,
@@ -314,7 +318,7 @@ fun ExportDialog(
     val simple = LocalSimple.current
     var s by remember { mutableStateOf(initial) }
     var name by remember { mutableStateOf(defaultName) }
-    val plan = se.gendut.klipp.engine.ExportPlan.resolve(s, seqW, seqH, projectFps, hdrPossible, anyTenBit, hdrBlocked != null, caps, hlgReady)
+    val plan = se.gendut.klipp.engine.ExportPlan.resolve(s, seqW, seqH, projectFps, hdrPossible, anyTenBit, hdrBlocked != null && !hdrStills, caps, hlgReady, stills = hdrStills)
     val ow = plan.width
     val oh = plan.height
     // the estimate and the summary are for what is actually made (the codec may have been swapped)
@@ -341,7 +345,7 @@ fun ExportDialog(
                             if (s.exportDate) 1 else 0, { s = s.copy(exportDate = it == 1) },
                             Modifier.weight(1f), height = 40.dp, tag = { if (it == 0) "exp:dateFirst" else "exp:dateNow" })
                     }
-                    ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, hlgSdrNote, projectMono) { s = it }
+                    ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, hlgSdrNote, projectMono, hdrStills) { s = it }
                 }
                 Text(
                     "${ow}×$oh · ${stringResource(R.string.exportui_fps_value, fpsLabel(plan.fps))} · ${codecName(plan.effective.codec)}" +
@@ -399,6 +403,7 @@ fun exportIssueText(i: se.gendut.klipp.engine.ExportPlan.Issue, plan: se.gendut.
         se.gendut.klipp.engine.ExportPlan.Kind.TEN_BIT_NONE -> Str.t(R.string.exportplan_ten_none)
         se.gendut.klipp.engine.ExportPlan.Kind.HDR_TO_SDR -> Str.t(R.string.exportplan_hdr_sdr)
         se.gendut.klipp.engine.ExportPlan.Kind.HDR_GRADED -> Str.t(R.string.app_hdr_blocked)
+        se.gendut.klipp.engine.ExportPlan.Kind.HDR_STILLS -> Str.t(R.string.app_hdr_blocked_stills)
         se.gendut.klipp.engine.ExportPlan.Kind.HLG_NOT_READY -> Str.t(R.string.exportplan_hlg_not_ready)
         se.gendut.klipp.engine.ExportPlan.Kind.DV_NONE -> Str.t(R.string.exportplan_dv_none)
     }

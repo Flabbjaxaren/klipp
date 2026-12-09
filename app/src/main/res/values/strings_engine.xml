@@ -37,4 +37,5 @@
     <string name="fxcurves_band_low_shelf">Low shelf</string>
     <string name="fxcurves_band_high_shelf">High shelf</string>
     <string name="fxcurves_band_n">Band %1$d</string>
+    <string name="holds_original_failed">A freeze frame couldn\'t be taken from the original file (%1$s at %2$.2f s). The export never uses the preview\'s lower-quality picture in its place.</string>
 </resources>
