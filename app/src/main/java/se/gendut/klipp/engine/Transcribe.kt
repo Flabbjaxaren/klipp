@@ -660,12 +660,14 @@ object AutoCaptions {
     fun start(context: Context, controller: ProjectController, model: SpeechModel, language: String, track: Int) {
         if (running) return
         val q = controller.snapshot.sequence ?: run { message = Str.t(R.string.transcribe_no_sequence); return }
-        val clips = q.audio.getOrNull(track)?.clips.orEmpty().filter { it.duration > 0.2 && it.item > 0 }.sortedBy { it.start }
+        val trackId = q.audio.getOrNull(track)?.id
+        val clips = captionable(q.audio.getOrNull(track)?.clips.orEmpty())
         if (clips.isEmpty()) { message = Str.t(R.string.transcribe_no_audio, track + 1); return }
         // (the project load the clips are of: the captions and transcripts are stored only in it)
         val epoch = controller.projectEpoch
         captions(context, clips, object : CaptionProject {
             override fun sameLoad() = controller.projectEpoch == epoch
+            override fun clips() = controller.snapshot.sequence?.audio?.firstOrNull { it.id == trackId }?.clips.orEmpty()
             override suspend fun words(item: Long) = controller.mediaWords(item)
             override suspend fun import(srt: File) = controller.importCaptionFile(srt, Str.t(R.string.transcribe_track_name), epoch)
             override suspend fun transcribe(run: Run, items: List<Long>, then: suspend () -> String): String {
@@ -683,6 +685,8 @@ object AutoCaptions {
     internal interface CaptionProject {
         /** Still the project load the clips are of (another project opened: nothing read or made is kept). */
         fun sameLoad(): Boolean
+        /** The track's clips as they are now (null: as asked). */
+        fun clips(): List<ClipSnap>? = null
         /** A media item's stored word transcript (empty: none yet). */
         suspend fun words(item: Long): List<SpeechLine>
         /** The captions file imported as the auto captions track; false = not kept (another project load). */
@@ -701,15 +705,26 @@ object AutoCaptions {
     internal fun captions(context: Context, clips: List<ClipSnap>, project: CaptionProject) {
         if (running) return
         message = null
+        val asked = captionable(clips)
         launchRun {
-            val known = clips.map { it.item }.distinct().associateWith { project.words(it) }
+            val known = asked.map { it.item }.distinct().associateWith { project.words(it) }
             // (another project was opened while they were read: what was read is that project's)
             if (!project.sameLoad()) throw NotKept()
             val missing = known.filterValues { it.isEmpty() }.keys.toList()
-            if (missing.isEmpty()) captionsFrom(context, clips, known, this, project::import)
-            else project.transcribe(this, missing) { captionsFrom(context, clips, known + missing.associateWith { project.words(it) }, this, project::import) }
+            // the words are placed by the clips as they are when the captions are made – one moved, trimmed, sped up or
+            // turned off while it was listened to gets them where it plays now (the alpha.15 review's F09: the clips as
+            // they were at the tap; recognition can take minutes, and editing goes on meanwhile)
+            fun now() = project.clips()?.let { captionable(it) } ?: asked
+            if (missing.isEmpty()) captionsFrom(context, now(), known, this, project::import)
+            else project.transcribe(this, missing) { captionsFrom(context, now(), known + missing.associateWith { project.words(it) }, this, project::import) }
         }
     }
+
+    /**
+     * The clips whose speech is captioned: on, long enough, of a media item – in timeline order. (A turned-off clip's
+     * speech was captioned and exported; the transcript's own choice already left it out – the alpha.15 review's F26.)
+     */
+    private fun captionable(clips: List<ClipSnap>) = clips.filter { it.enabled && it.duration > 0.2 && it.item > 0 }.sortedBy { it.start }
 
     /** A media item to transcribe as it was when the job was asked for: its file and length. */
     private class Source(val item: Long, val uri: android.net.Uri?, val duration: Double)

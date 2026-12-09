@@ -122,4 +122,37 @@ class AutoCaptionsRunTest {
         assertTrue("the message tells the captions were made, not Canceled: ${AutoCaptions.message}",
             AutoCaptions.message != Str.t(R.string.transcribe_canceled) && AutoCaptions.message.orEmpty().startsWith("1 "))
     }
+
+    /** A project whose clips are read again when the captions are made ([now]); the captions file it was given. */
+    private inner class Moving(var now: List<ClipSnap>) : AutoCaptions.CaptionProject {
+        var srt = ""
+        override fun sameLoad() = true
+        override fun clips() = now
+        override suspend fun words(item: Long) = heard
+        override suspend fun import(srt: File): Boolean { this.srt = srt.readText(); return true }
+        override suspend fun transcribe(run: AutoCaptions.Run, items: List<Long>, then: suspend () -> String): String = error("all transcripts exist")
+    }
+
+    /**
+     * The alpha.15 review's F09: a clip moved (or trimmed, or its speed changed) while it was listened to got its captions
+     * at its old place – they were mapped with the clips as they were at the tap.
+     */
+    @Test
+    fun theCaptionsFollowAClipMovedMeanwhile() {
+        val p = Moving(clips)
+        AutoCaptions.captions(ctx, clips, p.also { it.now = listOf(clips[0].copy(start = 10.0)) })
+        pump { !AutoCaptions.running }
+        assertTrue(p.srt, p.srt.contains("00:00:10,500"))
+    }
+
+    /** F26: a disabled clip's speech is not captioned (the transcript's own choice of clips already left it out). */
+    @Test
+    fun aDisabledClipIsNotCaptioned() {
+        val two = listOf(clips[0], ClipSnap(2, 8, "b", 5.0, 4.0, 0.0, 1.0, null, enabled = false))
+        val p = Moving(two)
+        AutoCaptions.captions(ctx, two, p)
+        pump { !AutoCaptions.running }
+        assertTrue(p.srt, p.srt.contains("00:00:00,500"))
+        assertTrue("the disabled clip at 5 s has no captions: ${p.srt}", !p.srt.contains("00:00:05,"))
+    }
 }
