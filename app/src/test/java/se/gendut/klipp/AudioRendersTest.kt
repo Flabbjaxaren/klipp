@@ -105,4 +105,19 @@ class AudioRendersTest {
         assertEquals(listOf("hard_limiter"), pieces.first { it.clip == orig.id }.trackAfx!!.map { it.id })
         assertNull(pieces.first { it.clip == t.clips[0].id }.trackAfx)
     }
+
+    /**
+     * The alpha.15 review's F33: a render that failed (a file offline for a moment, storage full, a busy decoder) is tried
+     * again by the next export – it was never tried again in the process, so the export kept the live (weaker) effect.
+     */
+    @Test fun aFailedRenderIsTriedAgainByTheNextExport() {
+        val c = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val s = snap()
+        val gone = android.net.Uri.fromFile(File(c.cacheDir, "not-there.wav"))
+        val before = AudioRenders.attempts.get()
+        kotlinx.coroutines.runBlocking { AudioRenders.await(c, s) { gone } }
+        assertEquals("the first export tries it", before + 1, AudioRenders.attempts.get())
+        kotlinx.coroutines.runBlocking { AudioRenders.await(c, s) { gone } }
+        assertEquals("the next export tries it again", before + 2, AudioRenders.attempts.get())
+    }
 }

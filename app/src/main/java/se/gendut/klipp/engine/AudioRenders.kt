@@ -74,6 +74,14 @@ object AudioRenders {
     private val ready = CopyOnWriteArrayList<Rendition>()
     private val queued = ConcurrentHashMap<String, Unit>()
     private val failed = ConcurrentHashMap<String, String>()
+    /**
+     * When each [failed] job failed: the preview tries one again after [RETRY_MS], an export always once more – a failure
+     * can pass (a file offline for a moment, storage full, a busy decoder), and was kept for the whole process (the
+     * alpha.15 review's F33: the export then played the effect live, the weaker way, without a word).
+     */
+    private val failedAt = ConcurrentHashMap<String, Long>()
+    private const val RETRY_MS = 60_000L
+    private fun mayTry(key: String) = failedAt[key]?.let { android.os.SystemClock.elapsedRealtime() - it >= RETRY_MS } ?: true
     /** Item → file (set by [ensure]; [rewrite] only has the clips). */
     private val itemUris = ConcurrentHashMap<Long, String>()
     /** Clip → source, for the clips that play some channels or another stream of their file (see [Job.picks]). */
@@ -213,7 +221,7 @@ object AudioRenders {
             val jobs = runCatching { jobsOf(app, s, uriOf) }.getOrDefault(emptyList())
             wanted = jobs.mapNotNull { it.second?.key }.toSet()
             val keys = jobs.associate { (clip, j) -> clip to (j?.key ?: READY) }
-            val fresh = jobs.mapNotNull { it.second }.distinctBy { it.key }.filter { !failed.containsKey(it.key) && queued.putIfAbsent(it.key, Unit) == null }
+            val fresh = jobs.mapNotNull { it.second }.distinctBy { it.key }.filter { mayTry(it.key) && queued.putIfAbsent(it.key, Unit) == null }
             main.post {
                 clipJobs.keys.retainAll(keys.keys)
                 clipJobs.putAll(keys)
@@ -243,7 +251,7 @@ object AudioRenders {
                     dir(app)
                     for (j in jobsOf(app, s, uriOf).mapNotNull { it.second }.distinctBy { it.key }) {
                         if (stop.get()) break
-                        if (failed.containsKey(j.key)) continue
+                        // a failed one is tried once more (the export would otherwise play the effect live)
                         queued[j.key] = Unit
                         run(app, j, force = true)
                     }
@@ -265,6 +273,8 @@ object AudioRenders {
         try {
             if (!force && j.key !in wanted) { main.post { progress.remove(j.key) }; return }
             if (covering(j.src, j.chain, j.a, j.b) != null) return
+            attempts.incrementAndGet()
+            failed.remove(j.key)
             se.gendut.klipp.CrashReport.note("afx render: ${j.uri.lastPathSegment} ${"%.1f".format(j.a)}–${"%.1f".format(j.b)} s")
             main.post { progress[j.key] = 0.02f }
             if (!out.exists()) {
@@ -288,10 +298,12 @@ object AudioRenders {
             MediaProbe.probe(c, Uri.fromFile(out))
             trim(d)
             save(d)
+            failedAt.remove(j.key)
             main.post { progress.remove(j.key); revision++ }
         } catch (e: Throwable) {
             val m = e.message ?: e.javaClass.simpleName
             failed[j.key] = m
+            failedAt[j.key] = android.os.SystemClock.elapsedRealtime()
             out.delete()
             se.gendut.klipp.CrashReport.note("afx render error: $m")
             main.post { progress[j.key] = FAILED }
@@ -379,6 +391,9 @@ object AudioRenders {
         add(Rendition(uri, a, b, chain, file, id))
         return id
     }
+
+    /** Renders started (for tests). */
+    internal val attempts = java.util.concurrent.atomic.AtomicInteger()
 
     internal fun clearForTest() { synchronized(ready) { ready.clear() }; itemUris.clear(); clipSources.clear() }
 
