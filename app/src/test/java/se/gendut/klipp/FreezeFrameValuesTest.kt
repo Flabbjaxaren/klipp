@@ -1,6 +1,8 @@
 package se.gendut.klipp
 
 import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.effect.KlippYuv
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -9,10 +11,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import se.gendut.klipp.engine.Curve
 import se.gendut.klipp.engine.FrameHolds
+import se.gendut.klipp.engine.GradeNode
 import se.gendut.klipp.engine.HoldBitmaps
 import se.gendut.klipp.engine.HoldImage
 import se.gendut.klipp.engine.VideoStill
+import se.gendut.klipp.engine.Wheel
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -46,7 +51,25 @@ class FreezeFrameValuesTest {
         px += floatArrayOf(1.787f, -0.21f, -0.787f) // Y 235, Cr 240, Cb 16 – a red past the RGB cube
         px += floatArrayOf(-0.787f, 0.33f, 1.93f)   // a blue past it
         px += floatArrayOf(0.95f, 1.12f, -0.4f)
+        // the chain's YUV read at the ends of the code range (KlippYuv, unclamped): Y and Cb at their tops give the
+        // brightest blue (BT.709 8-bit 2.14, BT.2020 10-bit 2.17), both at 0 the darkest (−1.13, −1.15) – outside −1..2
+        for ((space, depth) in listOf(C.COLOR_SPACE_BT709 to 8, C.COLOR_SPACE_BT2020 to 10, C.COLOR_SPACE_BT601 to 8)) {
+            val top = if (depth > 8) 1023 else 255
+            val mid = if (depth > 8) 512 else 128
+            px += yuv(space, depth, top, top, mid)
+            px += yuv(space, depth, 0, 0, mid)
+            px += yuv(space, depth, top, 0, top)
+            px += yuv(space, depth, 0, top, 0)
+        }
         return px
+    }
+
+    /** The chain's value for limited-range codes [y], [cb], [cr] of a [depth]-bit file in [space] ([KlippYuv], as the GPU samples them). */
+    private fun yuv(space: Int, depth: Int, y: Int, cb: Int, cr: Int): FloatArray {
+        val (m, o) = KlippYuv.transform(space, C.COLOR_RANGE_LIMITED, depth).let { it[0] to it[1] }
+        fun s(code: Int) = if (depth > 8) code * 64f / 65535f else code / 255f
+        val v = floatArrayOf(s(y) - o[0], s(cb) - o[1], s(cr) - o[2])
+        return FloatArray(3) { r -> m[r] * v[0] + m[3 + r] * v[1] + m[6 + r] * v[2] }
     }
 
     private val w = 64
@@ -86,24 +109,101 @@ class FreezeFrameValuesTest {
         return Math.pow(2.0, (e - 10).toDouble()).toFloat()
     }
 
+    /**
+     * How far the still may be from the moving frame's [m]: one step of the half float, or near 0 the storage's own half
+     * step (16 bits over −1.5..2.5: 0.00003 – a thirty-seventh of a 10-bit step) and the half float's rounding after it;
+     * an 8-bit picture is up to 0.00196 off, a clamped one loses everything past its ends.
+     */
+    private fun tolerance(m: Float) = maxOf(halfStep(m) * 1.01f, (HoldImage.HI - HoldImage.LO) / 2 / 65535 + halfStep(m) / 2 + 1e-6f)
+
+    /** The still as the player reads it: the stored picture of [px] read back into the bitmap the chain uploads. */
+    private fun stillOf(px: List<FloatArray>, name: String): android.graphics.Bitmap {
+        val out = File(org.robolectric.RuntimeEnvironment.getApplication().cacheDir, name)
+        FrameHolds.storeChain(frameOf(px), out)
+        return HoldBitmaps.read(out.readBytes())!!
+    }
+
+    /**
+     * The bitmap's own half floats, RGB of pixel [k] – what GLUtils uploads into the RGBA16F texture. (Not getColor: a
+     * colour read through the bitmap's colour space is clamped to extended sRGB's range, −0.799..2.399; the upload is not.)
+     */
+    private fun halves(bmp: android.graphics.Bitmap): (Int) -> FloatArray {
+        val b = ByteBuffer.allocateDirect(bmp.byteCount).order(ByteOrder.nativeOrder())
+        bmp.copyPixelsToBuffer(b)
+        return { k -> FloatArray(3) { c -> HoldImage.fromHalf(b.getShort((k / w) * bmp.rowBytes + (k % w) * 8 + c * 2)) } }
+    }
+
+    /**
+     * What a difference of at most [tol] in each of the input's channels can become through [g] at [m]: per channel the
+     * larger move of the output when that one channel moves by its tolerance either way, summed – the grade's own slope
+     * over exactly that width (a gamma's or a curve's kink included).
+     */
+    private fun spread(g: (FloatArray) -> FloatArray, m: FloatArray, tol: FloatArray): FloatArray {
+        val at = g(m)
+        val out = FloatArray(3)
+        for (c in 0 until 3) {
+            val up = g(m.copyOf().also { it[c] += tol[c] }); val down = g(m.copyOf().also { it[c] -= tol[c] })
+            for (r in 0 until 3) out[r] += maxOf(kotlin.math.abs(up[r] - at[r]), kotlin.math.abs(at[r] - down[r]))
+        }
+        return out
+    }
+
+    /**
+     * The same grade on both – a real node (GradeNode's own math, the shader's reference): lift, a gamma that bends the
+     * mid-tones (and holds what is under black at 0), more contrast, more saturation (it mixes the channels), a gain and an
+     * S-curve. The still's graded values are the moving frame's to within what the stored difference can become through
+     * the grade: its slope at that value (each channel's, measured on both sides) times the tolerance before it. A
+     * value the store cut (−1..2 cut 2.17 and −1.15) or an 8-bit picture is far outside that.
+     */
+    @Test fun afterTheSameNodeGradeTheStillIsTheMovingFrame() {
+        val px = knownPixels()
+        val stillAt = halves(stillOf(px, "graded.png"))
+        val node = GradeNode(1, lift = Wheel(0.05f, 0f, -0.03f), gamma = Wheel(-0.1f, 0.15f, 0.25f), gain = Wheel(0f, 0f, -0.15f),
+            contrast = 1.35f, sat = 1.4f, curveY = Curve(listOf(0f to 0f, 0.25f to 0.18f, 0.75f to 0.84f, 1f to 1f)))
+        val p = node.params()
+        fun graded(rgb: FloatArray) = rgb.copyOf().also { GradeNode.apply(p, it) }
+        var worst = 0f
+        // (an 8-bit picture of the same values, not even clamped: 1/255 steps through the same grade)
+        var worst8 = 0f
+        var checked = 0
+        for ((k, raw) in px.withIndex()) {
+            val still = stillAt(k)
+            val moving = FloatArray(3) { moving(raw[it]) }
+            for (c in 0 until 3) assertEquals("pixel $k ${raw.toList()} channel $c before the grade", moving[c], still[c], tolerance(moving[c]))
+            val gm = graded(moving); val gs = graded(still)
+            val g8 = graded(FloatArray(3) { Math.round(moving[it] * 255f) / 255f })
+            for (r in 0 until 3) worst8 = maxOf(worst8, kotlin.math.abs(gm[r] - g8[r]))
+            // what each channel's difference before the grade can become after it
+            val bound = spread(::graded, moving, FloatArray(3) { tolerance(moving[it]) })
+            for (r in 0 until 3) {
+                assertEquals("pixel $k ${raw.toList()} channel $r after the grade", gm[r], gs[r], bound[r] * 1.5f + 2e-6f)
+                worst = maxOf(worst, kotlin.math.abs(gm[r] - gs[r]))
+                checked++
+            }
+        }
+        assertTrue(checked > 1000)
+        // far below what an 8-bit picture gives through this grade
+        assertTrue("worst difference after the grade $worst (8-bit: $worst8)", worst * 8 < worst8)
+    }
+
     @Test fun theStillCarriesTheMovingFramesValuesBeforeAndAfterTheGrade() {
         val px = knownPixels()
         val out = File(org.robolectric.RuntimeEnvironment.getApplication().cacheDir, "known.png")
         FrameHolds.storeChain(frameOf(px), out)
         val bmp = HoldBitmaps.read(out.readBytes())
         assertNotNull(bmp)
+        val stillAt = halves(bmp!!)
         var worst = 0f
         for ((k, p) in px.withIndex()) {
-            val color = bmp!!.getColor(k % w, k / w)
-            val still = floatArrayOf(color.red(), color.green(), color.blue())
+            val still = stillAt(k)
             for (c in 0 until 3) {
                 val m = moving(p[c])
-                // one step of the half float, or near 0 the storage's own half step (16 bits over −1..2: 0.000023 –
-                // a fiftieth of a 10-bit step); an 8-bit picture is up to 0.00196 off
-                val tol = maxOf(halfStep(m) * 1.01f, 1.5f / 65535 + 1e-6f)
+                val tol = tolerance(m)
                 assertEquals("pixel $k channel $c (${p[c]}) before the grade", m, still[c], tol)
-                // the grade's slope is below 0.62 over this range: the same tolerance holds after it
-                assertEquals("pixel $k channel $c (${p[c]}) after the grade", grade(m), grade(still[c]), tol)
+                // after it: what the grade makes of that tolerance at this value (its slope over that width – steep
+                // just above its kink at −0.05)
+                val after = maxOf(kotlin.math.abs(grade(m + tol) - grade(m)), kotlin.math.abs(grade(m) - grade(m - tol)))
+                assertEquals("pixel $k channel $c (${p[c]}) after the grade", grade(m), grade(still[c]), after * 1.01f + 1e-7f)
                 worst = maxOf(worst, kotlin.math.abs(m - still[c]))
             }
         }
@@ -111,11 +211,46 @@ class FreezeFrameValuesTest {
         assertTrue("worst difference $worst", worst < 1f / 1020)
     }
 
+    /**
+     * Alpha (a freeze frame of video is opaque – the chain's read writes 1 – but the reader is the one for any such
+     * picture): the halves are premultiplied, as an Android bitmap holds them and GLUtils uploads them; read through the
+     * bitmap the colour is the straight one again, and the preview's downscale averages colour times alpha (an opaque
+     * white beside a transparent black is a half-transparent white, not a grey). A video frame stays opaque.
+     */
+    @Test fun alphaIsPremultipliedAsTheBitmapHoldsItAndVideoIsOpaque() {
+        val out = java.io.ByteArrayOutputStream()
+        // row 0: (0.8, a 0.5), (2.2, a 1); row 1: white opaque, black transparent
+        HoldImage.write(out, HoldImage.Info(2, 2)) { y, dst ->
+            val px = if (y == 0) listOf(floatArrayOf(0.8f, 0.8f, 0.8f, 0.5f), floatArrayOf(2.2f, -1.2f, 0.5f, 1f))
+                else listOf(floatArrayOf(1f, 1f, 1f, 1f), floatArrayOf(0f, 0f, 0f, 0f))
+            for (x in 0 until 2) for (c in 0 until 4) dst[x * 4 + c] = if (c == 3) Math.round(px[x][3] * 65535f) else HoldImage.sample(px[x][c])
+        }
+        val bytes = out.toByteArray()
+        val b = HoldBitmaps.read(bytes)!!
+        assertTrue(b.isPremultiplied)
+        val raw = halves(b)
+        assertEquals("premultiplied in the bitmap's memory", 0.4f, raw(0)[0], 0.001f)
+        assertEquals(0.8f, b.getColor(0, 0).red(), 0.002f)
+        assertEquals(0.5f, b.getColor(0, 0).alpha(), 0.001f)
+        assertEquals("opaque: as it is, past 1 and under 0 too", 2.2f, raw(1)[0], 0.002f)
+        assertEquals(-1.2f, raw(1)[1], 0.002f)
+        // the preview's downscale: the bottom row's two pixels into one
+        val d = HoldImage.decode(bytes, factor = 2)!!
+        // (rows 0 and 1, columns 0 and 1 → one pixel: Σ colour·alpha / 4, Σ alpha / 4)
+        assertEquals((0.8f * 0.5f + 2.2f + 1f + 0f) / 4, d.at(0, 0, 0), 0.002f)
+        assertEquals((0.5f + 1f + 1f + 0f) / 4, d.at(0, 0, 3), 0.001f)
+        // a video frame as the chain's read stores it: alpha 1 everywhere
+        val f = File(org.robolectric.RuntimeEnvironment.getApplication().cacheDir, "opaque.png")
+        FrameHolds.storeChain(frameOf(knownPixels()), f)
+        val v = HoldImage.decode(f.readBytes())!!
+        for (y in 0 until v.height) for (x in 0 until v.width) assertEquals(1f, v.at(x, y, 3), 0f)
+    }
+
     @Test fun theStoredPictureSaysWhatItHolds() {
         val out = File(org.robolectric.RuntimeEnvironment.getApplication().cacheDir, "info.png")
         FrameHolds.storeChain(frameOf(knownPixels()), out, HoldImage.FROM_CHAIN or HoldImage.TONE_MAPPED, toneMap = 2)
         val info = out.inputStream().use { HoldImage.info(it) }
-        assertNotNull("the picture's own header (16-bit values over −1..2)", info)
+        assertNotNull("the picture's own header (16-bit values over −1.5..2.5)", info)
         assertEquals(HoldImage.LO, info!!.lo, 0f)
         assertEquals(HoldImage.HI, info.hi, 0f)
         assertTrue(info.has(HoldImage.TONE_MAPPED))

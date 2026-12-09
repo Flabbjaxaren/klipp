@@ -1,18 +1,81 @@
 package se.gendut.klipp
 
+import androidx.media3.common.C
+import androidx.media3.effect.KlippYuv
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import se.gendut.klipp.engine.Headroom
 import se.gendut.klipp.engine.HoldImage
 import java.io.ByteArrayOutputStream
 
 /**
- * A15-F23: the freeze frame's picture format on its own (plain JVM): 16 bits over −1..2, a header of its own, half floats
- * as the GPU rounds them, and a box downscale for the preview.
+ * A15-F23: the freeze frame's picture format on its own (plain JVM): 16 bits over −1.5..2.5 (every value the chain's read
+ * gives), a header of its own, half floats as the GPU rounds them, and a box downscale for the preview.
  */
 class HoldImageTest {
+    private val step = (HoldImage.HI - HoldImage.LO) / 65535
+
+    /**
+     * The lowest and highest value the chain's YUV read gives ([KlippYuv]: the file's own matrix, unclamped) over every
+     * code of 8- and 10-bit video, limited and full range, BT.601/709/2020 – linear, so the corners of the code cube.
+     */
+    private fun yuvExtremes(): Pair<Float, Float> {
+        var lo = Float.MAX_VALUE; var hi = -Float.MAX_VALUE
+        for (space in listOf(C.COLOR_SPACE_BT601, C.COLOR_SPACE_BT709, C.COLOR_SPACE_BT2020))
+            for (range in listOf(C.COLOR_RANGE_LIMITED, C.COLOR_RANGE_FULL))
+                for (depth in listOf(8, 10)) {
+                    val (m, o) = KlippYuv.transform(space, range, depth).let { it[0] to it[1] }
+                    val top = if (depth > 8) 1023 else 255
+                    // the sampled value as the GPU returns it: 8-bit code / 255, 10-bit (P010) code · 64 / 65535
+                    fun s(code: Int) = if (depth > 8) code * 64f / 65535f else code / 255f
+                    for (y in listOf(0, top)) for (cb in listOf(0, top)) for (cr in listOf(0, top)) {
+                        val v = floatArrayOf(s(y) - o[0], s(cb) - o[1], s(cr) - o[2])
+                        for (r in 0 until 3) {
+                            // (column-major: column k holds what Y, Cb, Cr give each of R, G, B)
+                            val c = m[r] * v[0] + m[3 + r] * v[1] + m[6 + r] * v[2]
+                            lo = minOf(lo, c); hi = maxOf(hi, c)
+                        }
+                    }
+                }
+        return lo to hi
+    }
+
+    /**
+     * Every value the chain can hand the freeze frame's read is inside the stored range (it was −1..2: a bright saturated
+     * blue – BT.709 Y 255, Cb 255 → B 2.14; BT.2020 2.17 – and the darkest one, −1.15, were cut). A file kept with
+     * headroom (proxy, reversed clip) gives the same codes back ×1.16 − 0.07: inside too.
+     */
+    @Test fun theRangeHoldsEveryValueTheChainsYuvReadGives() {
+        val (lo, hi) = yuvExtremes()
+        assertEquals("the computed extremes (BT.2020, 10-bit limited range)", -1.148f, lo, 0.002f)
+        assertEquals(2.168f, hi, 0.002f)
+        val hLo = lo * (Headroom.HI - Headroom.LO) + Headroom.LO
+        val hHi = hi * (Headroom.HI - Headroom.LO) + Headroom.LO
+        for (v in listOf(lo, hi, hLo, hHi)) {
+            assertTrue("$v inside ${HoldImage.LO}..${HoldImage.HI}", v >= HoldImage.LO && v <= HoldImage.HI)
+            assertEquals("$v comes back", v, HoldImage.value(HoldImage.sample(v)), step / 2 + 1e-6f)
+        }
+        // and the step stays far below a 10-bit one (1/876)
+        assertTrue(step < 1f / 876 / 10)
+    }
+
+    /** A picture stored over another range (version 3: −1..2) is read by its own header, not by today's range. */
+    @Test fun aPictureStoredOverAnotherRangeIsReadByItsHeader() {
+        val w = 6; val h = 2
+        val oldLo = -1f; val oldHi = 2f
+        val f = { x: Int, y: Int, c: Int -> -0.95f + (x * 3 + y * 7 + c) / 11f }
+        val out = ByteArrayOutputStream()
+        HoldImage.write(out, HoldImage.Info(w, h, HoldImage.FROM_CHAIN, lo = oldLo, hi = oldHi)) { y, dst ->
+            for (x in 0 until w) for (c in 0 until 4) dst[x * 4 + c] = if (c == 3) 65535 else HoldImage.sample(f(x, y, c), oldLo, oldHi)
+        }
+        val d = HoldImage.decode(out.toByteArray())!!
+        assertEquals(oldLo, d.info.lo, 0f); assertEquals(oldHi, d.info.hi, 0f)
+        for (y in 0 until h) for (x in 0 until w) for (c in 0 until 3)
+            assertEquals("$x,$y,$c", HoldImage.asTexture(f(x, y, c)), d.at(x, y, c), 1.1f / 1024)
+    }
     private fun write(w: Int, h: Int, flags: Int = HoldImage.FROM_CHAIN, value: (x: Int, y: Int, c: Int) -> Float): ByteArray {
         val out = ByteArrayOutputStream()
         HoldImage.write(out, HoldImage.Info(w, h, flags)) { y, dst ->
@@ -41,13 +104,14 @@ class HoldImageTest {
     }
 
     @Test fun valuesOutsideBlackAndWhiteKeepSixteenBitSteps() {
-        val step = 3f / 65535
-        for (v in listOf(-1f, -0.787f, -0.07f, 0f, 0.0011415f, 0.5f, 1f, 1.09f, 1.787f, 2f)) {
+        for (v in listOf(-1.4f, -1.148f, -1f, -0.787f, -0.07f, 0f, 0.0011415f, 0.5f, 1f, 1.09f, 1.787f, 2f, 2.168f, 2.45f)) {
             assertEquals("$v", v, HoldImage.value(HoldImage.sample(v)), step / 2 + 1e-6f)
         }
         // beyond the range: its ends (not wrapped)
         assertEquals(0, HoldImage.sample(-3f))
         assertEquals(65535, HoldImage.sample(5f))
+        assertEquals(HoldImage.LO, HoldImage.value(0), 0f)
+        assertEquals(HoldImage.HI, HoldImage.value(65535), 0f)
     }
 
     @Test fun aPictureComesBackWithItsHeaderAndValues() {

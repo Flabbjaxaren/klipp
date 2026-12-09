@@ -12,8 +12,8 @@ import java.util.zip.Inflater
 /**
  * A freeze frame's picture on disk (see [FrameHolds]): the video chain's own code values, as the moving clip carries them
  * through the effects – 16 bits per value over [LO]..[HI], so a camera's super-whites and sub-blacks and the colours a
- * file's YUV gives outside 0..1 (saturated reds and blues reach about −0.9 and 1.9) are kept, at far finer steps than
- * 10-bit video (3/65535 ≈ 0.00005 against 1/876). The container is a 16-bit RGBA PNG with a private chunk ([CHUNK]) that
+ * file's YUV gives outside 0..1 (down to −1.15 and up to 2.17, see [LO]) are kept, at far finer steps than 10-bit video
+ * (4/65535 ≈ 0.00006 against 1/876). The container is a 16-bit RGBA PNG with a private chunk ([CHUNK]) that
  * holds the mapping and where the values came from; whatever shows it reads it with [decode] – never as an ordinary
  * image, which would see the mapped values (a washed-out picture) – into half floats: the bitmap the chain uploads as a
  * floating-point texture then holds the same values, at the same precision, as the chain's own textures (RGBA16F) hold
@@ -22,9 +22,17 @@ import java.util.zip.Inflater
  * Plain JVM code (no Android classes): the tests run the encoding and decoding as they are.
  */
 object HoldImage {
-    /** The code values the 16 bits cover. */
-    const val LO = -1f
-    const val HI = 2f
+    /**
+     * The code values the 16 bits cover: every value the freeze frame's read can be given (A15-F23). The chain samples a
+     * file's YUV unclamped ([androidx.media3.effect.KlippYuv]): over every code of 8- and 10-bit video, limited or full
+     * range, BT.601/709/2020, that is −1.148 (Y and Cb at 0, BT.2020: −0.073 − 1.881 · 0.571) to 2.168 (both at their
+     * top: 1.095 + 1.881 · 0.570; BT.709 2.14). A file kept with headroom ([Headroom]: a proxy, a reversed clip) gives
+     * them back ×1.16 − 0.07 – at the very worst −1.40 to 2.45. Version 3 ([FrameHolds.VERSION]) stored −1..2 and cut
+     * the brightest saturated blues and the darkest; a picture's header says its own range ([Info]), so one stored over
+     * another range is read right.
+     */
+    const val LO = -1.5f
+    const val HI = 2.5f
 
     /** The private chunk (ancillary, private, not safe to copy: an editor that changes the picture must drop it). */
     const val CHUNK = "klFH"

@@ -48,8 +48,8 @@ import java.util.concurrent.TimeUnit
 @OptIn(UnstableApi::class)
 object VideoStill {
     /**
-     * The code values the read covers (16 bits over this range) – the freeze frames' range ([HoldImage]): wide enough for
-     * the colours a file's YUV gives outside 0..1 (a saturated red's R ≈ 1.8, its G and B below −0.2).
+     * The code values the read covers (16 bits over this range) – the freeze frames' range ([HoldImage.LO]): every value
+     * a file's YUV gives outside 0..1 (a saturated red's R ≈ 1.8, its G and B below −0.2; Y and Cb at their tops 2.17).
      */
     private const val LO = HoldImage.LO
     private const val HI = HoldImage.HI

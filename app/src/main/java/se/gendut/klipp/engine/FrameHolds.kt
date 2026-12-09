@@ -22,7 +22,7 @@ import java.security.MessageDigest
  *
  * The picture holds the frame as the moving clip reaches the effects (A15-F23): taken through the video chain playback
  * and the export use ([VideoStill]: the file's own YUV matrix, unclamped, floating point – also an HDR clip's, tone-mapped
- * as the preview and an SDR export tone-map it) and stored with 16 bits per value over −1..2 ([HoldImage]): super-whites,
+ * as the preview and an SDR export tone-map it) and stored with 16 bits per value over −1.5..2.5 ([HoldImage]): super-whites,
  * sub-blacks and saturated colours outside 0..1 are kept, at finer steps than 10-bit video. The players read it back
  * into half floats ([HoldDecoders]), the same values at the same precision as the chain's textures hold the moving
  * frame's. Android's frame grabber (8 bits, clamped) only where the chain gives no frame, and the picture says so.
@@ -45,11 +45,12 @@ object FrameHolds {
     private const val MAX_SIDE = 4096
 
     /**
-     * The pictures' version, in their names: 3 = the chain's values in 16 bits ([HoldImage]). Pictures of earlier versions
-     * (8-bit PNG, made from a clamped copy) and their videos are deleted when the app starts ([clean]) and made again
-     * when a timeline needs them.
+     * The pictures' version, in their names: 3 = the chain's values in 16 bits over −1..2, 4 = over −1.5..2.5 (every
+     * value the chain's read gives, see [HoldImage.LO]; 3 cut the brightest saturated blues). Pictures of earlier versions
+     * (8-bit PNG made from a clamped copy, or a range that cut values) and their videos are deleted when the app starts
+     * ([clean]) and made again when a timeline needs them.
      */
-    internal const val VERSION = 3
+    internal const val VERSION = 4
     internal const val PREFIX = "h${VERSION}_"
     private const val PART = ".part"
 
