@@ -1,0 +1,3163 @@
+{
+  "cases": [
+    {
+      "after": {
+        "fps": 25.0,
+        "sequence": {
+          "audio": [
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 11,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 7,
+              "locked": true,
+              "muted": false,
+              "name": "Audio 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "duration": 1.0,
+                  "enabled": true,
+                  "id": 12,
+                  "item": 2,
+                  "link": null,
+                  "name": "klipp_b.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 8.2,
+                  "enabled": true,
+                  "id": 25,
+                  "item": 2,
+                  "link": null,
+                  "name": "klipp_b.mp4",
+                  "reverse": false,
+                  "sourceIn": 1.8,
+                  "speed": 1.0,
+                  "start": 1.0
+                }
+              ],
+              "enabled": true,
+              "id": 8,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "duration": 1.0,
+                  "enabled": true,
+                  "id": 13,
+                  "item": 3,
+                  "link": null,
+                  "name": "klipp_c.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 8.2,
+                  "enabled": true,
+                  "id": 27,
+                  "item": 3,
+                  "link": null,
+                  "name": "klipp_c.mp4",
+                  "reverse": false,
+                  "sourceIn": 1.8,
+                  "speed": 1.0,
+                  "start": 1.0
+                }
+              ],
+              "enabled": true,
+              "id": 9,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "audioTarget": 7,
+          "captionTracks": [
+            {
+              "captionIds": [],
+              "count": 0,
+              "enabled": false,
+              "id": 20,
+              "locked": false,
+              "name": "Subtitle",
+              "syncLock": true
+            },
+            {
+              "captionIds": [
+                16,
+                18,
+                19
+              ],
+              "count": 3,
+              "enabled": true,
+              "id": 15,
+              "locked": false,
+              "name": "Subtitle",
+              "syncLock": true
+            }
+          ],
+          "captions": [
+            {
+              "duration": 0.6,
+              "id": 16,
+              "start": 0.2,
+              "text": "Before",
+              "track": 15
+            },
+            {
+              "duration": 0.6,
+              "id": 18,
+              "start": 1.0,
+              "text": "Hello there",
+              "track": 15
+            },
+            {
+              "duration": 1.0,
+              "id": 19,
+              "start": 2.2,
+              "text": "Later",
+              "track": 15
+            }
+          ],
+          "duration": 10.0,
+          "hiddenCaptions": [],
+          "targeted": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "video": [
+            {
+              "clips": [
+                {
+                  "duration": 1.0,
+                  "enabled": true,
+                  "id": 14,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 8.2,
+                  "enabled": true,
+                  "id": 23,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 1.8,
+                  "speed": 1.0,
+                  "start": 1.0
+                }
+              ],
+              "enabled": true,
+              "id": 4,
+              "locked": false,
+              "muted": false,
+              "name": "Video 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 5,
+              "locked": false,
+              "muted": false,
+              "name": "Video 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 6,
+              "locked": false,
+              "muted": false,
+              "name": "Video 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "videoTarget": 4
+        }
+      },
+      "before": {
+        "fps": 25.0,
+        "sequence": {
+          "audio": [
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 11,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 7,
+              "locked": true,
+              "muted": false,
+              "name": "Audio 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 12,
+                  "item": 2,
+                  "link": null,
+                  "name": "klipp_b.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 8,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 13,
+                  "item": 3,
+                  "link": null,
+                  "name": "klipp_c.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 9,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "audioTarget": 7,
+          "captionTracks": [
+            {
+              "captionIds": [
+                21
+              ],
+              "count": 1,
+              "enabled": false,
+              "id": 20,
+              "locked": false,
+              "name": "Subtitle",
+              "syncLock": true
+            },
+            {
+              "captionIds": [
+                16,
+                17,
+                18,
+                19
+              ],
+              "count": 4,
+              "enabled": true,
+              "id": 15,
+              "locked": false,
+              "name": "Subtitle",
+              "syncLock": true
+            }
+          ],
+          "captions": [
+            {
+              "duration": 0.6,
+              "id": 16,
+              "start": 0.2,
+              "text": "Before",
+              "track": 15
+            },
+            {
+              "duration": 0.48,
+              "id": 17,
+              "start": 1.08,
+              "text": "Goodbye",
+              "track": 15
+            },
+            {
+              "duration": 0.8,
+              "id": 18,
+              "start": 1.6,
+              "text": "Hello there",
+              "track": 15
+            },
+            {
+              "duration": 1.0,
+              "id": 19,
+              "start": 3.0,
+              "text": "Later",
+              "track": 15
+            }
+          ],
+          "duration": 10.0,
+          "hiddenCaptions": [
+            {
+              "duration": 0.4,
+              "id": 21,
+              "start": 1.2,
+              "text": "Hidden",
+              "track": 20
+            }
+          ],
+          "targeted": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "video": [
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 14,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 4,
+              "locked": false,
+              "muted": false,
+              "name": "Video 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 5,
+              "locked": false,
+              "muted": false,
+              "name": "Video 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 6,
+              "locked": false,
+              "muted": false,
+              "name": "Video 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "videoTarget": 4
+        }
+      },
+      "name": "music locked, a hidden caption track",
+      "picked": [
+        {
+          "clip": 13,
+          "index": 0
+        }
+      ],
+      "result": {
+        "end": 457228800000,
+        "start": 254016000000,
+        "words": [
+          {
+            "clip": 12,
+            "index": 0,
+            "text": "Hello",
+            "track": 1
+          },
+          {
+            "clip": 13,
+            "index": 0,
+            "text": "Goodbye",
+            "track": 2
+          }
+        ]
+      },
+      "words": [
+        {
+          "channels": [],
+          "clip": 11,
+          "confidence": 1.0,
+          "end": 304819200000,
+          "i": 0,
+          "index": 0,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "la",
+          "track": 0,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 355622400000,
+          "i": 1,
+          "index": 0,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "Hello",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 454688640000,
+          "i": 2,
+          "index": 0,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "Goodbye",
+          "track": 2,
+          "trackId": 9
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 609638400000,
+          "i": 3,
+          "index": 1,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 508032000000,
+          "stream": 0,
+          "text": "there",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 736646400000,
+          "i": 4,
+          "index": 1,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 660441600000,
+          "stream": 0,
+          "text": "now",
+          "track": 2,
+          "trackId": 9
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 889056000000,
+          "i": 5,
+          "index": 2,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 762048000000,
+          "stream": 0,
+          "text": "friend.",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 11,
+          "confidence": 1.0,
+          "end": 1727308800000,
+          "i": 6,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1524096000000,
+          "stream": 0,
+          "text": "love",
+          "track": 0,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 1676505600000,
+          "i": 7,
+          "index": 2,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 1574899200000,
+          "stream": 0,
+          "text": "pal.",
+          "track": 2,
+          "trackId": 9
+        }
+      ],
+      "wordsAfter": [
+        {
+          "channels": [],
+          "clip": 11,
+          "confidence": 1.0,
+          "end": 304819200000,
+          "i": 0,
+          "index": 0,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "la",
+          "track": 0,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 25,
+          "confidence": 1.0,
+          "end": 406425600000,
+          "i": 1,
+          "index": 1,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 304819200000,
+          "stream": 0,
+          "text": "there",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 27,
+          "confidence": 1.0,
+          "end": 533433600000,
+          "i": 2,
+          "index": 1,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 457228800000,
+          "stream": 0,
+          "text": "now",
+          "track": 2,
+          "trackId": 9
+        },
+        {
+          "channels": [],
+          "clip": 25,
+          "confidence": 1.0,
+          "end": 685843200000,
+          "i": 3,
+          "index": 2,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 558835200000,
+          "stream": 0,
+          "text": "friend.",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 27,
+          "confidence": 1.0,
+          "end": 1473292800000,
+          "i": 4,
+          "index": 2,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 1371686400000,
+          "stream": 0,
+          "text": "pal.",
+          "track": 2,
+          "trackId": 9
+        },
+        {
+          "channels": [],
+          "clip": 11,
+          "confidence": 1.0,
+          "end": 1727308800000,
+          "i": 5,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1524096000000,
+          "stream": 0,
+          "text": "love",
+          "track": 0,
+          "trackId": 7
+        }
+      ]
+    },
+    {
+      "after": {
+        "fps": 25.0,
+        "sequence": {
+          "audio": [
+            {
+              "clips": [
+                {
+                  "duration": 1.0,
+                  "enabled": true,
+                  "id": 11,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 8.2,
+                  "enabled": true,
+                  "id": 20,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 1.8,
+                  "speed": 1.0,
+                  "start": 1.0
+                }
+              ],
+              "enabled": true,
+              "id": 7,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "duration": 1.0,
+                  "enabled": true,
+                  "id": 12,
+                  "item": 2,
+                  "link": null,
+                  "name": "klipp_b.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 8.2,
+                  "enabled": true,
+                  "id": 22,
+                  "item": 2,
+                  "link": null,
+                  "name": "klipp_b.mp4",
+                  "reverse": false,
+                  "sourceIn": 1.8,
+                  "speed": 1.0,
+                  "start": 1.0
+                }
+              ],
+              "enabled": true,
+              "id": 8,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 13,
+                  "item": 3,
+                  "link": null,
+                  "name": "klipp_c.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 9,
+              "locked": true,
+              "muted": false,
+              "name": "Audio 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "audioTarget": 7,
+          "captionTracks": [
+            {
+              "captionIds": [
+                16
+              ],
+              "count": 1,
+              "enabled": true,
+              "id": 15,
+              "locked": true,
+              "name": "Subtitle",
+              "syncLock": true
+            }
+          ],
+          "captions": [
+            {
+              "duration": 0.4,
+              "id": 16,
+              "start": 1.2,
+              "text": "Kept",
+              "track": 15
+            }
+          ],
+          "duration": 10.0,
+          "hiddenCaptions": [],
+          "targeted": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "video": [
+            {
+              "clips": [
+                {
+                  "duration": 1.0,
+                  "enabled": true,
+                  "id": 14,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 8.2,
+                  "enabled": true,
+                  "id": 18,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 1.8,
+                  "speed": 1.0,
+                  "start": 1.0
+                }
+              ],
+              "enabled": true,
+              "id": 4,
+              "locked": false,
+              "muted": false,
+              "name": "Video 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 5,
+              "locked": false,
+              "muted": false,
+              "name": "Video 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 6,
+              "locked": false,
+              "muted": false,
+              "name": "Video 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "videoTarget": 4
+        }
+      },
+      "before": {
+        "fps": 25.0,
+        "sequence": {
+          "audio": [
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 11,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 7,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 12,
+                  "item": 2,
+                  "link": null,
+                  "name": "klipp_b.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 8,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 13,
+                  "item": 3,
+                  "link": null,
+                  "name": "klipp_c.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 9,
+              "locked": true,
+              "muted": false,
+              "name": "Audio 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "audioTarget": 7,
+          "captionTracks": [
+            {
+              "captionIds": [
+                16
+              ],
+              "count": 1,
+              "enabled": true,
+              "id": 15,
+              "locked": true,
+              "name": "Subtitle",
+              "syncLock": true
+            }
+          ],
+          "captions": [
+            {
+              "duration": 0.4,
+              "id": 16,
+              "start": 1.2,
+              "text": "Kept",
+              "track": 15
+            }
+          ],
+          "duration": 10.0,
+          "hiddenCaptions": [],
+          "targeted": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "video": [
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 14,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 4,
+              "locked": false,
+              "muted": false,
+              "name": "Video 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 5,
+              "locked": false,
+              "muted": false,
+              "name": "Video 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 6,
+              "locked": false,
+              "muted": false,
+              "name": "Video 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "videoTarget": 4
+        }
+      },
+      "name": "the picked word's track locked",
+      "picked": [
+        {
+          "clip": 13,
+          "index": 0
+        }
+      ],
+      "result": {
+        "end": 457228800000,
+        "start": 254016000000,
+        "words": [
+          {
+            "clip": 11,
+            "index": 0,
+            "text": "la",
+            "track": 0
+          },
+          {
+            "clip": 12,
+            "index": 0,
+            "text": "Hello",
+            "track": 1
+          }
+        ]
+      },
+      "words": [
+        {
+          "channels": [],
+          "clip": 11,
+          "confidence": 1.0,
+          "end": 304819200000,
+          "i": 0,
+          "index": 0,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "la",
+          "track": 0,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 355622400000,
+          "i": 1,
+          "index": 0,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "Hello",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 454688640000,
+          "i": 2,
+          "index": 0,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "Goodbye",
+          "track": 2,
+          "trackId": 9
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 609638400000,
+          "i": 3,
+          "index": 1,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 508032000000,
+          "stream": 0,
+          "text": "there",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 736646400000,
+          "i": 4,
+          "index": 1,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 660441600000,
+          "stream": 0,
+          "text": "now",
+          "track": 2,
+          "trackId": 9
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 889056000000,
+          "i": 5,
+          "index": 2,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 762048000000,
+          "stream": 0,
+          "text": "friend.",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 11,
+          "confidence": 1.0,
+          "end": 1727308800000,
+          "i": 6,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1524096000000,
+          "stream": 0,
+          "text": "love",
+          "track": 0,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 1676505600000,
+          "i": 7,
+          "index": 2,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 1574899200000,
+          "stream": 0,
+          "text": "pal.",
+          "track": 2,
+          "trackId": 9
+        }
+      ],
+      "wordsAfter": [
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 454688640000,
+          "i": 0,
+          "index": 0,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "Goodbye",
+          "track": 2,
+          "trackId": 9
+        },
+        {
+          "channels": [],
+          "clip": 22,
+          "confidence": 1.0,
+          "end": 406425600000,
+          "i": 1,
+          "index": 1,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 304819200000,
+          "stream": 0,
+          "text": "there",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 22,
+          "confidence": 1.0,
+          "end": 685843200000,
+          "i": 2,
+          "index": 2,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 558835200000,
+          "stream": 0,
+          "text": "friend.",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 736646400000,
+          "i": 3,
+          "index": 1,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 660441600000,
+          "stream": 0,
+          "text": "now",
+          "track": 2,
+          "trackId": 9
+        },
+        {
+          "channels": [],
+          "clip": 20,
+          "confidence": 1.0,
+          "end": 1524096000000,
+          "i": 4,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1320883200000,
+          "stream": 0,
+          "text": "love",
+          "track": 0,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 1676505600000,
+          "i": 5,
+          "index": 2,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 1574899200000,
+          "stream": 0,
+          "text": "pal.",
+          "track": 2,
+          "trackId": 9
+        }
+      ]
+    },
+    {
+      "after": {
+        "fps": 25.0,
+        "sequence": {
+          "audio": [
+            {
+              "clips": [
+                {
+                  "duration": 1.0,
+                  "enabled": true,
+                  "id": 11,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 7.6,
+                  "enabled": true,
+                  "id": 18,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 2.4,
+                  "speed": 1.0,
+                  "start": 1.0
+                }
+              ],
+              "enabled": true,
+              "id": 7,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 12,
+                  "item": 2,
+                  "link": null,
+                  "name": "klipp_b.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 8,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 2",
+              "solo": false,
+              "syncLock": false
+            },
+            {
+              "clips": [
+                {
+                  "duration": 1.0,
+                  "enabled": true,
+                  "id": 13,
+                  "item": 3,
+                  "link": null,
+                  "name": "klipp_c.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 7.6,
+                  "enabled": true,
+                  "id": 20,
+                  "item": 3,
+                  "link": null,
+                  "name": "klipp_c.mp4",
+                  "reverse": false,
+                  "sourceIn": 2.4,
+                  "speed": 1.0,
+                  "start": 1.0
+                }
+              ],
+              "enabled": true,
+              "id": 9,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "audioTarget": 7,
+          "captionTracks": [],
+          "captions": [],
+          "duration": 10.0,
+          "hiddenCaptions": [],
+          "targeted": [
+            4,
+            5,
+            6,
+            7,
+            9
+          ],
+          "video": [
+            {
+              "clips": [
+                {
+                  "duration": 1.0,
+                  "enabled": true,
+                  "id": 14,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 7.6,
+                  "enabled": true,
+                  "id": 16,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 2.4,
+                  "speed": 1.0,
+                  "start": 1.0
+                }
+              ],
+              "enabled": true,
+              "id": 4,
+              "locked": false,
+              "muted": false,
+              "name": "Video 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 5,
+              "locked": false,
+              "muted": false,
+              "name": "Video 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 6,
+              "locked": false,
+              "muted": false,
+              "name": "Video 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "videoTarget": 4
+        }
+      },
+      "before": {
+        "fps": 25.0,
+        "sequence": {
+          "audio": [
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 11,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 7,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 12,
+                  "item": 2,
+                  "link": null,
+                  "name": "klipp_b.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 8,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 2",
+              "solo": false,
+              "syncLock": false
+            },
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 13,
+                  "item": 3,
+                  "link": null,
+                  "name": "klipp_c.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 9,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "audioTarget": 7,
+          "captionTracks": [],
+          "captions": [],
+          "duration": 10.0,
+          "hiddenCaptions": [],
+          "targeted": [
+            4,
+            5,
+            6,
+            7,
+            9
+          ],
+          "video": [
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 14,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 4,
+              "locked": false,
+              "muted": false,
+              "name": "Video 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 5,
+              "locked": false,
+              "muted": false,
+              "name": "Video 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 6,
+              "locked": false,
+              "muted": false,
+              "name": "Video 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "videoTarget": 4
+        }
+      },
+      "name": "the picked words' track not cut",
+      "picked": [
+        {
+          "clip": 12,
+          "index": 0
+        },
+        {
+          "clip": 12,
+          "index": 1
+        }
+      ],
+      "result": {
+        "end": 609638400000,
+        "start": 254016000000,
+        "words": [
+          {
+            "clip": 11,
+            "index": 0,
+            "text": "la",
+            "track": 0
+          },
+          {
+            "clip": 13,
+            "index": 0,
+            "text": "Goodbye",
+            "track": 2
+          }
+        ]
+      },
+      "words": [
+        {
+          "channels": [],
+          "clip": 11,
+          "confidence": 1.0,
+          "end": 304819200000,
+          "i": 0,
+          "index": 0,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "la",
+          "track": 0,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 355622400000,
+          "i": 1,
+          "index": 0,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "Hello",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 454688640000,
+          "i": 2,
+          "index": 0,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "Goodbye",
+          "track": 2,
+          "trackId": 9
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 609638400000,
+          "i": 3,
+          "index": 1,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 508032000000,
+          "stream": 0,
+          "text": "there",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 736646400000,
+          "i": 4,
+          "index": 1,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 660441600000,
+          "stream": 0,
+          "text": "now",
+          "track": 2,
+          "trackId": 9
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 889056000000,
+          "i": 5,
+          "index": 2,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 762048000000,
+          "stream": 0,
+          "text": "friend.",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 11,
+          "confidence": 1.0,
+          "end": 1727308800000,
+          "i": 6,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1524096000000,
+          "stream": 0,
+          "text": "love",
+          "track": 0,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 1676505600000,
+          "i": 7,
+          "index": 2,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 1574899200000,
+          "stream": 0,
+          "text": "pal.",
+          "track": 2,
+          "trackId": 9
+        }
+      ],
+      "wordsAfter": [
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 355622400000,
+          "i": 0,
+          "index": 0,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "Hello",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 20,
+          "confidence": 1.0,
+          "end": 381024000000,
+          "i": 1,
+          "index": 1,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 304819200000,
+          "stream": 0,
+          "text": "now",
+          "track": 2,
+          "trackId": 9
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 609638400000,
+          "i": 2,
+          "index": 1,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 508032000000,
+          "stream": 0,
+          "text": "there",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 889056000000,
+          "i": 3,
+          "index": 2,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 762048000000,
+          "stream": 0,
+          "text": "friend.",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 18,
+          "confidence": 1.0,
+          "end": 1371686400000,
+          "i": 4,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1168473600000,
+          "stream": 0,
+          "text": "love",
+          "track": 0,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 20,
+          "confidence": 1.0,
+          "end": 1320883200000,
+          "i": 5,
+          "index": 2,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 1219276800000,
+          "stream": 0,
+          "text": "pal.",
+          "track": 2,
+          "trackId": 9
+        }
+      ]
+    },
+    {
+      "after": {
+        "fps": 25.0,
+        "sequence": {
+          "audio": [
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 9,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_b.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 4.0,
+                  "enabled": true,
+                  "id": 10,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_b.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 10.0
+                },
+                {
+                  "duration": 5.6,
+                  "enabled": true,
+                  "id": 12,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_b.mp4",
+                  "reverse": false,
+                  "sourceIn": 4.4,
+                  "speed": 1.0,
+                  "start": 14.0
+                }
+              ],
+              "enabled": true,
+              "id": 5,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 6,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 7,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "audioTarget": 5,
+          "captionTracks": [],
+          "captions": [],
+          "duration": 19.6,
+          "hiddenCaptions": [],
+          "targeted": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "video": [
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 2,
+              "locked": false,
+              "muted": false,
+              "name": "Video 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 3,
+              "locked": false,
+              "muted": false,
+              "name": "Video 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 4,
+              "locked": false,
+              "muted": false,
+              "name": "Video 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "videoTarget": 2
+        }
+      },
+      "before": {
+        "fps": 25.0,
+        "sequence": {
+          "audio": [
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 9,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_b.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 10,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_b.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 10.0
+                }
+              ],
+              "enabled": true,
+              "id": 5,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 6,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 7,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "audioTarget": 5,
+          "captionTracks": [],
+          "captions": [],
+          "duration": 20.0,
+          "hiddenCaptions": [],
+          "targeted": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "video": [
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 2,
+              "locked": false,
+              "muted": false,
+              "name": "Video 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 3,
+              "locked": false,
+              "muted": false,
+              "name": "Video 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 4,
+              "locked": false,
+              "muted": false,
+              "name": "Video 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "videoTarget": 2
+        }
+      },
+      "name": "one file twice on a track",
+      "picked": [
+        {
+          "clip": 10,
+          "index": 3
+        }
+      ],
+      "result": {
+        "end": 3657830400000,
+        "start": 3556224000000,
+        "words": [
+          {
+            "clip": 10,
+            "index": 3,
+            "text": "w3",
+            "track": 0
+          }
+        ]
+      },
+      "words": [
+        {
+          "channels": [],
+          "clip": 9,
+          "confidence": 1.0,
+          "end": 355622400000,
+          "i": 0,
+          "index": 0,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "w0",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 9,
+          "confidence": 1.0,
+          "end": 609638400000,
+          "i": 1,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 508032000000,
+          "stream": 0,
+          "text": "w1",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 9,
+          "confidence": 1.0,
+          "end": 863654400000,
+          "i": 2,
+          "index": 2,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 762048000000,
+          "stream": 0,
+          "text": "w2",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 9,
+          "confidence": 1.0,
+          "end": 1117670400000,
+          "i": 3,
+          "index": 3,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1016064000000,
+          "stream": 0,
+          "text": "w3",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 9,
+          "confidence": 1.0,
+          "end": 1371686400000,
+          "i": 4,
+          "index": 4,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1270080000000,
+          "stream": 0,
+          "text": "w4",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 9,
+          "confidence": 1.0,
+          "end": 1625702400000,
+          "i": 5,
+          "index": 5,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1524096000000,
+          "stream": 0,
+          "text": "w5",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 9,
+          "confidence": 1.0,
+          "end": 1879718400000,
+          "i": 6,
+          "index": 6,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1778112000000,
+          "stream": 0,
+          "text": "w6",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 9,
+          "confidence": 1.0,
+          "end": 2133734400000,
+          "i": 7,
+          "index": 7,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 2032128000000,
+          "stream": 0,
+          "text": "w7",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 10,
+          "confidence": 1.0,
+          "end": 2895782400000,
+          "i": 8,
+          "index": 0,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 2794176000000,
+          "stream": 0,
+          "text": "w0",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 10,
+          "confidence": 1.0,
+          "end": 3149798400000,
+          "i": 9,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 3048192000000,
+          "stream": 0,
+          "text": "w1",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 10,
+          "confidence": 1.0,
+          "end": 3403814400000,
+          "i": 10,
+          "index": 2,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 3302208000000,
+          "stream": 0,
+          "text": "w2",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 10,
+          "confidence": 1.0,
+          "end": 3657830400000,
+          "i": 11,
+          "index": 3,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 3556224000000,
+          "stream": 0,
+          "text": "w3",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 10,
+          "confidence": 1.0,
+          "end": 3911846400000,
+          "i": 12,
+          "index": 4,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 3810240000000,
+          "stream": 0,
+          "text": "w4",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 10,
+          "confidence": 1.0,
+          "end": 4165862400000,
+          "i": 13,
+          "index": 5,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 4064256000000,
+          "stream": 0,
+          "text": "w5",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 10,
+          "confidence": 1.0,
+          "end": 4419878400000,
+          "i": 14,
+          "index": 6,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 4318272000000,
+          "stream": 0,
+          "text": "w6",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 10,
+          "confidence": 1.0,
+          "end": 4673894400000,
+          "i": 15,
+          "index": 7,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 4572288000000,
+          "stream": 0,
+          "text": "w7",
+          "track": 0,
+          "trackId": 5
+        }
+      ],
+      "wordsAfter": [
+        {
+          "channels": [],
+          "clip": 9,
+          "confidence": 1.0,
+          "end": 355622400000,
+          "i": 0,
+          "index": 0,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "w0",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 9,
+          "confidence": 1.0,
+          "end": 609638400000,
+          "i": 1,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 508032000000,
+          "stream": 0,
+          "text": "w1",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 9,
+          "confidence": 1.0,
+          "end": 863654400000,
+          "i": 2,
+          "index": 2,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 762048000000,
+          "stream": 0,
+          "text": "w2",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 9,
+          "confidence": 1.0,
+          "end": 1117670400000,
+          "i": 3,
+          "index": 3,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1016064000000,
+          "stream": 0,
+          "text": "w3",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 9,
+          "confidence": 1.0,
+          "end": 1371686400000,
+          "i": 4,
+          "index": 4,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1270080000000,
+          "stream": 0,
+          "text": "w4",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 9,
+          "confidence": 1.0,
+          "end": 1625702400000,
+          "i": 5,
+          "index": 5,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1524096000000,
+          "stream": 0,
+          "text": "w5",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 9,
+          "confidence": 1.0,
+          "end": 1879718400000,
+          "i": 6,
+          "index": 6,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1778112000000,
+          "stream": 0,
+          "text": "w6",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 9,
+          "confidence": 1.0,
+          "end": 2133734400000,
+          "i": 7,
+          "index": 7,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 2032128000000,
+          "stream": 0,
+          "text": "w7",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 10,
+          "confidence": 1.0,
+          "end": 2895782400000,
+          "i": 8,
+          "index": 0,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 2794176000000,
+          "stream": 0,
+          "text": "w0",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 10,
+          "confidence": 1.0,
+          "end": 3149798400000,
+          "i": 9,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 3048192000000,
+          "stream": 0,
+          "text": "w1",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 10,
+          "confidence": 1.0,
+          "end": 3403814400000,
+          "i": 10,
+          "index": 2,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 3302208000000,
+          "stream": 0,
+          "text": "w2",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 3810240000000,
+          "i": 11,
+          "index": 4,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 3708633600000,
+          "stream": 0,
+          "text": "w4",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 4064256000000,
+          "i": 12,
+          "index": 5,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 3962649600000,
+          "stream": 0,
+          "text": "w5",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 4318272000000,
+          "i": 13,
+          "index": 6,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 4216665600000,
+          "stream": 0,
+          "text": "w6",
+          "track": 0,
+          "trackId": 5
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 4572288000000,
+          "i": 14,
+          "index": 7,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 4470681600000,
+          "stream": 0,
+          "text": "w7",
+          "track": 0,
+          "trackId": 5
+        }
+      ]
+    },
+    {
+      "after": {
+        "fps": 25.0,
+        "sequence": {
+          "audio": [
+            {
+              "clips": [
+                {
+                  "duration": 2.6,
+                  "enabled": true,
+                  "id": 11,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 6.48,
+                  "enabled": true,
+                  "id": 18,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 3.52,
+                  "speed": 1.0,
+                  "start": 2.6
+                }
+              ],
+              "enabled": true,
+              "id": 7,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "duration": 2.6,
+                  "enabled": true,
+                  "id": 12,
+                  "item": 2,
+                  "link": null,
+                  "name": "klipp_b.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 6.48,
+                  "enabled": true,
+                  "id": 20,
+                  "item": 2,
+                  "link": null,
+                  "name": "klipp_b.mp4",
+                  "reverse": false,
+                  "sourceIn": 3.52,
+                  "speed": 1.0,
+                  "start": 2.6
+                }
+              ],
+              "enabled": true,
+              "id": 8,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "duration": 2.6,
+                  "enabled": true,
+                  "id": 13,
+                  "item": 3,
+                  "link": null,
+                  "name": "klipp_c.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 6.48,
+                  "enabled": true,
+                  "id": 22,
+                  "item": 3,
+                  "link": null,
+                  "name": "klipp_c.mp4",
+                  "reverse": false,
+                  "sourceIn": 3.52,
+                  "speed": 1.0,
+                  "start": 2.6
+                }
+              ],
+              "enabled": true,
+              "id": 9,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "audioTarget": 7,
+          "captionTracks": [],
+          "captions": [],
+          "duration": 9.08,
+          "hiddenCaptions": [],
+          "targeted": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "video": [
+            {
+              "clips": [
+                {
+                  "duration": 2.6,
+                  "enabled": true,
+                  "id": 14,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                },
+                {
+                  "duration": 6.48,
+                  "enabled": true,
+                  "id": 16,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 3.52,
+                  "speed": 1.0,
+                  "start": 2.6
+                }
+              ],
+              "enabled": true,
+              "id": 4,
+              "locked": false,
+              "muted": false,
+              "name": "Video 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 5,
+              "locked": false,
+              "muted": false,
+              "name": "Video 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 6,
+              "locked": false,
+              "muted": false,
+              "name": "Video 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "videoTarget": 4
+        }
+      },
+      "before": {
+        "fps": 25.0,
+        "sequence": {
+          "audio": [
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 11,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 7,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 12,
+                  "item": 2,
+                  "link": null,
+                  "name": "klipp_b.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 8,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 13,
+                  "item": 3,
+                  "link": null,
+                  "name": "klipp_c.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 9,
+              "locked": false,
+              "muted": false,
+              "name": "Audio 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "audioTarget": 7,
+          "captionTracks": [],
+          "captions": [],
+          "duration": 10.0,
+          "hiddenCaptions": [],
+          "targeted": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "video": [
+            {
+              "clips": [
+                {
+                  "duration": 10.0,
+                  "enabled": true,
+                  "id": 14,
+                  "item": 1,
+                  "link": null,
+                  "name": "klipp_a.mp4",
+                  "reverse": false,
+                  "sourceIn": 0.0,
+                  "speed": 1.0,
+                  "start": 0.0
+                }
+              ],
+              "enabled": true,
+              "id": 4,
+              "locked": false,
+              "muted": false,
+              "name": "Video 1",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 5,
+              "locked": false,
+              "muted": false,
+              "name": "Video 2",
+              "solo": false,
+              "syncLock": true
+            },
+            {
+              "clips": [],
+              "enabled": true,
+              "id": 6,
+              "locked": false,
+              "muted": false,
+              "name": "Video 3",
+              "solo": false,
+              "syncLock": true
+            }
+          ],
+          "videoTarget": 4
+        }
+      },
+      "name": "words of two speakers picked",
+      "picked": [
+        {
+          "clip": 13,
+          "index": 1
+        },
+        {
+          "clip": 12,
+          "index": 2
+        }
+      ],
+      "result": {
+        "end": 894136320000,
+        "start": 660441600000,
+        "words": [
+          {
+            "clip": 13,
+            "index": 1,
+            "text": "now",
+            "track": 2
+          },
+          {
+            "clip": 12,
+            "index": 2,
+            "text": "friend.",
+            "track": 1
+          }
+        ]
+      },
+      "words": [
+        {
+          "channels": [],
+          "clip": 11,
+          "confidence": 1.0,
+          "end": 304819200000,
+          "i": 0,
+          "index": 0,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "la",
+          "track": 0,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 355622400000,
+          "i": 1,
+          "index": 0,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "Hello",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 454688640000,
+          "i": 2,
+          "index": 0,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "Goodbye",
+          "track": 2,
+          "trackId": 9
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 609638400000,
+          "i": 3,
+          "index": 1,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 508032000000,
+          "stream": 0,
+          "text": "there",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 736646400000,
+          "i": 4,
+          "index": 1,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 660441600000,
+          "stream": 0,
+          "text": "now",
+          "track": 2,
+          "trackId": 9
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 889056000000,
+          "i": 5,
+          "index": 2,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 762048000000,
+          "stream": 0,
+          "text": "friend.",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 11,
+          "confidence": 1.0,
+          "end": 1727308800000,
+          "i": 6,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1524096000000,
+          "stream": 0,
+          "text": "love",
+          "track": 0,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 1676505600000,
+          "i": 7,
+          "index": 2,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 1574899200000,
+          "stream": 0,
+          "text": "pal.",
+          "track": 2,
+          "trackId": 9
+        }
+      ],
+      "wordsAfter": [
+        {
+          "channels": [],
+          "clip": 11,
+          "confidence": 1.0,
+          "end": 304819200000,
+          "i": 0,
+          "index": 0,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "la",
+          "track": 0,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 355622400000,
+          "i": 1,
+          "index": 0,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "Hello",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 13,
+          "confidence": 1.0,
+          "end": 454688640000,
+          "i": 2,
+          "index": 0,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 254016000000,
+          "stream": 0,
+          "text": "Goodbye",
+          "track": 2,
+          "trackId": 9
+        },
+        {
+          "channels": [],
+          "clip": 12,
+          "confidence": 1.0,
+          "end": 609638400000,
+          "i": 3,
+          "index": 1,
+          "item": 2,
+          "reversed": false,
+          "speaker": null,
+          "start": 508032000000,
+          "stream": 0,
+          "text": "there",
+          "track": 1,
+          "trackId": 8
+        },
+        {
+          "channels": [],
+          "clip": 18,
+          "confidence": 1.0,
+          "end": 1493614080000,
+          "i": 4,
+          "index": 1,
+          "item": 1,
+          "reversed": false,
+          "speaker": null,
+          "start": 1290401280000,
+          "stream": 0,
+          "text": "love",
+          "track": 0,
+          "trackId": 7
+        },
+        {
+          "channels": [],
+          "clip": 22,
+          "confidence": 1.0,
+          "end": 1442810880000,
+          "i": 5,
+          "index": 2,
+          "item": 3,
+          "reversed": false,
+          "speaker": null,
+          "start": 1341204480000,
+          "stream": 0,
+          "text": "pal.",
+          "track": 2,
+          "trackId": 9
+        }
+      ]
+    }
+  ]
+}

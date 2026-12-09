@@ -52,7 +52,8 @@ import se.gendut.klipp.engine.SpeechModels
  * The sequence's transcript as a view of the edit page (the timeline's other view): the speech on the audio tracks as
  * text, word by word, with the same picture and playhead. Tap a word = the playhead goes there; tap another = the words
  * between are selected; before they are deleted the view says what goes (the range, the tracks and clips, what moves
- * after it, the tracks left as they are, the captions whose text stays). Pauses and filler words can be removed in one go.
+ * after it, the tracks left as they are, the words of other sources that go and picked ones that stay, the captions that
+ * go, are shortened or stay). Pauses and filler words can be removed in one go.
  */
 @Composable
 fun TranscriptView(controller: ProjectController, state: EditorState, modifier: Modifier = Modifier) {
@@ -102,6 +103,7 @@ fun TranscriptView(controller: ProjectController, state: EditorState, modifier: 
                 onRedo = { redo = true },
                 Modifier.weight(1f),
                 targeted = controller.snapshot.sequence?.targeted,
+                captionTracksCut = controller.snapshot.sequence?.captionTracks?.filter { it.cutByExtract }?.mapTo(HashSet()) { it.id },
                 onSource = { id, shown -> controller.showTranscriptTrack(id, shown) },
             )
         }
@@ -135,6 +137,7 @@ internal fun TranscriptPicking(
     onDelete: (List<ProjectController.TxWord>) -> Unit, onPauses: () -> Unit, onFillers: () -> Unit, onRedo: () -> Unit,
     modifier: Modifier = Modifier,
     targeted: Set<Long>? = null,
+    captionTracksCut: Set<Long>? = null,
     onSource: (Long, Boolean) -> Unit = { _, _ -> },
 ) {
     var pick by remember { mutableStateOf<WordPick?>(null) }
@@ -155,6 +158,7 @@ internal fun TranscriptPicking(
         onPauses = onPauses, onFillers = onFillers, onRedo = onRedo,
         modifier = modifier,
         targeted = targeted,
+        captionTracksCut = captionTracksCut,
         onSource = { id, shown -> pick = null; onSource(id, shown) },
     )
 }
@@ -173,6 +177,8 @@ internal fun TranscriptWords(
     modifier: Modifier = Modifier,
     /** The engine's targeted tracks (ids): what a cut reaches, with the sync-locked ones. null: the target rows. */
     targeted: Set<Long>? = null,
+    /** The caption tracks (ids) a cut shortens: unlocked and sync-locked. null: all of them. */
+    captionTracksCut: Set<Long>? = null,
     /** A track's words shown or left out ([ProjectController.TxText.sources]). */
     onSource: (Long, Boolean) -> Unit = { _, _ -> },
 ) {
@@ -185,7 +191,10 @@ internal fun TranscriptWords(
             // what the delete does, in one line before it is done – all of it when tapped: the picked words' range on the
             // tracks it reaches, and the words of other sources it takes with them (A15-F27)
             val cut = transcriptCut(t.words.slice(sel), t.all, FRAME,
-                state.clips, state.trackStates, state.targetVideo, state.targetAudio, state.captions, state.tracks, targeted)
+                state.clips, state.trackStates, state.targetVideo, state.targetAudio, state.captions, state.tracks, targeted, captionTracksCut)
+            // none of the picked words would go (their tracks are locked, or neither targeted nor sync-locked): the delete
+            // would cut the other tracks only – not offered
+            val noneGo = cut.keptWords.size >= sel.count()
             var open by remember { mutableStateOf(false) }
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { haptics.tick(); open = !open }.padding(horizontal = 4.dp, vertical = 8.dp)
@@ -196,16 +205,19 @@ internal fun TranscriptWords(
                             // (more than three tracks: how many – the names are in the details)
                             if (cut.tracks.size > 3) pluralStringResource(R.plurals.transcript_sel_tracks, cut.tracks.size, cut.tracks.size) else cut.tracks.joinToString(" · ")) +
                             // words of other sources that go too, and where
-                            if (cut.tracks.isEmpty() || cut.otherWords.isEmpty()) ""
-                            else " · " + pluralStringResource(R.plurals.transcript_sel_others, cut.otherWords.size, cut.otherWords.size, cut.otherTracks.joinToString(" · ")),
-                        color = if (cut.tracks.isEmpty()) K.Error else K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            (if (cut.tracks.isEmpty() || cut.otherWords.isEmpty()) ""
+                            else " · " + pluralStringResource(R.plurals.transcript_sel_others, cut.otherWords.size, cut.otherWords.size, cut.otherTracks.joinToString(" · "))) +
+                            // picked words that stay: their track is not cut
+                            (if (cut.tracks.isEmpty() || cut.keptWords.isEmpty()) ""
+                            else " · " + pluralStringResource(R.plurals.transcript_sel_kept, cut.keptWords.size, cut.keptWords.size, cut.keptTracks.joinToString(" · "))),
+                        color = if (cut.tracks.isEmpty() || cut.keptWords.isNotEmpty()) K.Error else K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                     )
                     Icon(Ic.ChevronDown, null, tint = K.OnSurfaceVar, modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = if (open) 180f else 0f })
                 }
                 PillButton(pluralStringResource(R.plurals.transcript_delete_words, sel.count(), sel.count()), {
                     haptics.heavy(); onDelete(sel)
-                }, Modifier.testTag("tx:delete"), icon = Ic.Delete, enabled = cut.tracks.isNotEmpty())
+                }, Modifier.testTag("tx:delete"), icon = Ic.Delete, enabled = cut.tracks.isNotEmpty() && !noneGo)
                 RoundIcon(Ic.Close, stringResource(R.string.app_deselect), modifier = Modifier.size(40.dp).testTag("tx:deselect")) { onDeselect() }
             }
             if (open) TranscriptCutInfo(cut)
@@ -320,12 +332,19 @@ internal fun TranscriptCutInfo(cut: TranscriptCut) {
         if (cut.tracks.isNotEmpty() && cut.otherWords.isNotEmpty()) Text(stringResource(R.string.transcript_cut_others,
             cut.otherWords.take(OTHERS_SHOWN).joinToString(", ") { "${it.text} (${it.track})" } + if (cut.otherWords.size > OTHERS_SHOWN) " …" else ""),
             color = K.OnSurface, fontSize = 12.sp, modifier = Modifier.testTag("tx:cut:others"))
+        if (cut.tracks.isNotEmpty() && cut.keptWords.isNotEmpty()) Text(stringResource(R.string.transcript_cut_kept,
+            cut.keptWords.take(OTHERS_SHOWN).joinToString(", ") { "${it.text} (${it.track})" } + if (cut.keptWords.size > OTHERS_SHOWN) " …" else ""),
+            color = K.Error, fontSize = 12.sp, modifier = Modifier.testTag("tx:cut:kept"))
         if (cut.untouched.isNotEmpty()) Text(stringResource(R.string.transcript_cut_untouched, cut.untouched.joinToString(", ")), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.testTag("tx:cut:untouched"))
+        // the captions: wholly in the range they go, across its edge they are shortened (their text stays as it is), on a
+        // locked or not sync-locked caption track they stay where they are
+        if (cut.captionsGone > 0) Text(pluralStringResource(R.plurals.transcript_cut_captions_gone, cut.captionsGone, cut.captionsGone), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.testTag("tx:cut:captionsGone"))
         if (cut.captions > 0) Text(pluralStringResource(R.plurals.transcript_cut_captions, cut.captions, cut.captions), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.testTag("tx:cut:captions"))
+        if (cut.captionsKept > 0) Text(pluralStringResource(R.plurals.transcript_cut_captions_kept, cut.captionsKept, cut.captionsKept), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.testTag("tx:cut:captionsKept"))
     }
 }
 
-/** The other sources' words a cut takes that its details name (the rest is "…"). */
+/** The other sources' words a cut takes (and the picked ones it leaves) that its details name (the rest is "…"). */
 private const val OTHERS_SHOWN = 8
 
 /** The audio tracks whose words the view shows, for the removals; null: all of them (none left out). */

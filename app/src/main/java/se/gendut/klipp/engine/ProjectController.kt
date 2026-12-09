@@ -4780,6 +4780,16 @@ class ProjectController(
         val source get() = SourceKey(trackId, item, stream, channels)
         /** The same word heard through another clip at the same time (one file on two tracks, streams reading one transcript). */
         val twinKey get() = TwinKey(item, index, start, end, text)
+
+        companion object {
+            /** A word of transcript.inspect's list ([k]: its place there). */
+            fun of(o: JSONObject, k: Int) = TxWord(
+                o.optInt("i", k), o.optString("text"), o.optLong("start") / TICKS_PER_SECOND.toDouble(), o.optLong("end") / TICKS_PER_SECOND.toDouble(),
+                clip = o.optLong("clip"), index = o.optInt("index", k), item = o.optLong("item"), track = o.optInt("track"), trackId = o.optLong("trackId"),
+                stream = o.optInt("stream"), channels = o.optJSONArray("channels")?.let { a -> List(a.length()) { a.optInt(it) } }.orEmpty(),
+                reversed = o.optBoolean("reversed"),
+            )
+        }
     }
 
     data class SourceKey(val trackId: Long, val item: Long, val stream: Int, val channels: List<Int>)
@@ -4812,12 +4822,7 @@ class ProjectController(
     }
 
     /** A word of transcript.inspect's list ([k]: its place there). */
-    private fun txWordOf(o: JSONObject, k: Int) = TxWord(
-        o.optInt("i", k), o.optString("text"), o.optLong("start") / TICKS_PER_SECOND.toDouble(), o.optLong("end") / TICKS_PER_SECOND.toDouble(),
-        clip = o.optLong("clip"), index = o.optInt("index", k), item = o.optLong("item"), track = o.optInt("track"), trackId = o.optLong("trackId"),
-        stream = o.optInt("stream"), channels = o.optJSONArray("channels")?.let { a -> List(a.length()) { a.optInt(it) } }.orEmpty(),
-        reversed = o.optBoolean("reversed"),
-    )
+    private fun txWordOf(o: JSONObject, k: Int) = TxWord.of(o, k)
 
     /** The audio tracks (ids) whose words the transcript view leaves out, for this project load. */
     private var hiddenTx by mutableStateOf(0L to emptySet<Long>())

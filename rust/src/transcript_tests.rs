@@ -629,3 +629,132 @@ fn f27_undo_redo_and_reopen_restore_word_identities_exactly() {
     assert_eq!(keys_of(&r2), keys_of(&r));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The parts of the bridge's snapshot that the transcript view's summary reads (the app parses them with its own
+/// Snapshot.parse): the tracks with their locks and clips, the caption tracks and captions, the targeted tracks.
+fn summary_state(b: &Bridge) -> Value {
+    let s = snap(b);
+    let q = &s["sequence"];
+    let pick = |v: &Value, keys: &[&str]| -> Value {
+        Value::Object(keys.iter().filter_map(|k| v.get(*k).map(|x| (k.to_string(), x.clone()))).collect())
+    };
+    let tracks = |k: &str| -> Value {
+        q[k].as_array().unwrap().iter().map(|t| {
+            let mut o = pick(t, &["id", "name", "locked", "syncLock", "enabled", "muted", "solo"]);
+            o["clips"] = t["clips"].as_array().unwrap().iter()
+                .map(|c| pick(c, &["id", "item", "name", "start", "duration", "sourceIn", "speed", "reverse", "enabled", "link", "audioStream", "sourceChannels"]))
+                .collect();
+            o
+        }).collect()
+    };
+    let mut seq = pick(q, &["duration", "videoTarget", "audioTarget", "targeted", "captions", "hiddenCaptions"]);
+    seq["video"] = tracks("video");
+    seq["audio"] = tracks("audio");
+    seq["captionTracks"] = q["captionTracks"].as_array().unwrap().iter().map(|t| pick(t, &["id", "name", "enabled", "count", "captionIds", "locked", "syncLock"])).collect();
+    json!({"fps": s["fps"], "sequence": seq})
+}
+
+/// A text cut as the app makes it, with everything its summary is checked against: the state and words before, the
+/// picked words (by identity), the cut's own account, the state and words after.
+fn cut_case(b: &mut Bridge, name: &str, picked: &[(u64, u64)]) -> Value {
+    let before = summary_state(b);
+    let words = inspect(b);
+    let p: Vec<Value> = picked.iter().map(|(c, i)| json!({"clip": c, "index": i})).collect();
+    let r = ok(b, "transcript.extract", json!({"words": p}));
+    json!({"name": name, "before": before, "words": words, "picked": p, "result": r, "after": summary_state(b), "wordsAfter": inspect(b)})
+}
+
+/// Captions on a new caption track: (start s, duration s, text). Returns the track id.
+fn captions(b: &mut Bridge, list: &[(f64, f64, &str)]) -> u64 {
+    let t = ok(b, "captions.newTrack", json!({"format": "Subtitle"}))["track"].as_u64().unwrap();
+    for (s, d, text) in list {
+        ok(b, "captions.add", json!({"track": t, "seconds": s, "durationSeconds": d, "text": text}));
+    }
+    t
+}
+
+/// The transcript view says what a text cut does before it is made (TranscriptCut.kt); these cuts are what it is checked
+/// against. Each case – the engine's state before, every word, the picked words, the cut's own account and the state after
+/// – is kept in app/src/test/resources/f27_text_cuts.json, where the app's TranscriptCutEngineTest builds the summary from
+/// the state before, as the view does, and compares it with what the cut did: the range, every word that went (by
+/// identity), the picked words that stayed, the tracks cut, and the captions that went, were shortened or stayed.
+/// This test fails when the engine cuts differently from the file: write it again (KLIPP_WRITE_FIXTURES=1) and run the
+/// app test.
+#[test]
+fn f27_text_cuts_as_the_summary_says_them() {
+    let mut cases = Vec::new();
+    let speakers = |b: &mut Bridge| -> (u64, u64, u64) {
+        let (music, one, two) = three_sources(b);
+        // the music file's picture on V1 too (what a text cut does to the video track)
+        ok(b, "timeline.place", json!({"item": music, "track": "V1", "seconds": 0.0, "insert": false, "audio": false}));
+        set_words(b, music, None, &[("la", 1.0, 1.2), ("love", 6.0, 6.8)]);
+        set_words(b, one, None, &[("Hello", 1.0, 1.4), ("there", 2.0, 2.4), ("friend.", 3.0, 3.5)]);
+        set_words(b, two, None, &[("Goodbye", 1.0, 1.79), ("now", 2.6, 2.9), ("pal.", 6.2, 6.6)]);
+        (music, one, two)
+    };
+    let key = |b: &mut Bridge, text: &str| -> (u64, u64) {
+        let w = inspect(b).into_iter().find(|w| w["text"] == text).unwrap();
+        (w["clip"].as_u64().unwrap(), w["index"].as_u64().unwrap())
+    };
+    // 1. the music track locked; the other speaker's word goes with the picked one. Captions: one wholly in the range
+    //    (goes), one across its end (shortened), one after (moves), one before; a hidden caption track's caption in the range
+    {
+        let mut b = Bridge::new();
+        speakers(&mut b);
+        ok(&mut b, "timeline.setTrack", json!({"track": "A1", "locked": true}));
+        captions(&mut b, &[(0.2, 0.6, "Before"), (1.08, 0.48, "Goodbye"), (1.6, 0.8, "Hello there"), (3.0, 1.0, "Later")]);
+        let hidden = captions(&mut b, &[(1.2, 0.4, "Hidden")]);
+        ok(&mut b, "captions.setTrack", json!({"track": hidden, "enabled": false}));
+        let k = key(&mut b, "Goodbye");
+        cases.push(cut_case(&mut b, "music locked, a hidden caption track", &[k]));
+    }
+    // 2. the picked word's own track locked: its range is cut on the others, the picked word stays; a locked caption track
+    //    keeps its caption in the range
+    {
+        let mut b = Bridge::new();
+        speakers(&mut b);
+        ok(&mut b, "timeline.setTrack", json!({"track": "A3", "locked": true}));
+        let locked = captions(&mut b, &[(1.2, 0.4, "Kept")]);
+        ok(&mut b, "captions.setTrack", json!({"track": locked, "locked": true}));
+        let k = key(&mut b, "Goodbye");
+        cases.push(cut_case(&mut b, "the picked word's track locked", &[k]));
+    }
+    // 3. the picked word's track neither targeted nor sync-locked: left as it is; two words of one speaker picked
+    {
+        let mut b = Bridge::new();
+        speakers(&mut b);
+        ok(&mut b, "timeline.setTargeting", json!({"track": "A2", "targeted": false}));
+        ok(&mut b, "timeline.setTrack", json!({"track": "A2", "syncLock": false}));
+        let (h, t) = (key(&mut b, "Hello"), key(&mut b, "there"));
+        cases.push(cut_case(&mut b, "the picked words' track not cut", &[h, t]));
+    }
+    // 4. one file twice on one track, a word of the second clip picked; and words of two sources picked at once
+    {
+        let mut b = Bridge::new();
+        ok(&mut b, "file.import", json!({"paths": [media("klipp_b.mp4")]}));
+        ok(&mut b, "file.newSequence", json!({"width": 1280, "height": 720, "fps": 25.0}));
+        let item = snap(&b)["media"][0]["id"].as_u64().unwrap();
+        ok(&mut b, "timeline.place", json!({"item": item, "track": "A1", "seconds": 0.0, "insert": false, "video": false}));
+        let at = clips_on(&b, 0)[0].2;
+        ok(&mut b, "timeline.place", json!({"item": item, "track": "A1", "seconds": at, "insert": false, "video": false}));
+        set_words(&mut b, item, None, &refs(&eight()));
+        let second = clips_on(&b, 0)[1].0;
+        cases.push(cut_case(&mut b, "one file twice on a track", &[(second, 3)]));
+        let mut b = Bridge::new();
+        speakers(&mut b);
+        let (g, f) = (key(&mut b, "now"), key(&mut b, "friend."));
+        cases.push(cut_case(&mut b, "words of two speakers picked", &[g, f]));
+    }
+    // (each cut also did what its words say: every word it lists is gone, no other)
+    for c in &cases {
+        let words = c["words"].as_array().unwrap();
+        assert_eq!(gone(words, c["wordsAfter"].as_array().unwrap()), listed(&c["result"], words), "{}", c["name"]);
+    }
+    let doc = json!({"cases": cases});
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/test/resources/f27_text_cuts.json");
+    if std::env::var_os("KLIPP_WRITE_FIXTURES").is_some() {
+        std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
+    }
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("app/src/test/resources/f27_text_cuts.json (write it with KLIPP_WRITE_FIXTURES=1)")).unwrap();
+    assert!(kept == doc, "the engine's text cuts differ from app/src/test/resources/f27_text_cuts.json: write it again with KLIPP_WRITE_FIXTURES=1 and run the app's TranscriptCutEngineTest");
+}

@@ -37,8 +37,21 @@
         <item quantity="other">Klipps ur %1$s: %2$d klipp</item>
     </plurals>
     <plurals name="transcript_cut_captions">
-        <item quantity="one">%1$d undertext ligger i området – dess text ändras inte.</item>
-        <item quantity="other">%1$d undertexter ligger i området – deras text ändras inte.</item>
+        <item quantity="one">%1$d undertext går över områdets kant – den kortas, dess text ändras inte.</item>
+        <item quantity="other">%1$d undertexter går över områdets kant – de kortas, deras text ändras inte.</item>
+    </plurals>
+    <plurals name="transcript_cut_captions_gone">
+        <item quantity="one">%1$d undertext ligger helt i området – den tas bort.</item>
+        <item quantity="other">%1$d undertexter ligger helt i området – de tas bort.</item>
+    </plurals>
+    <plurals name="transcript_cut_captions_kept">
+        <item quantity="one">%1$d undertext i området ligger kvar (undertextspåret är låst eller inte synklåst).</item>
+        <item quantity="other">%1$d undertexter i området ligger kvar (undertextspåret är låst eller inte synklåst).</item>
+    </plurals>
+    <string name="transcript_cut_kept">Valda ord som blir kvar (spåret är låst, eller varken målspår eller synklåst): %1$s</string>
+    <plurals name="transcript_sel_kept">
+        <item quantity="one">%1$d valt blir kvar på %2$s</item>
+        <item quantity="other">%1$d valda blir kvar på %2$s</item>
     </plurals>
     <string name="transcript_remove_menu">Ta bort…</string>
     <string name="transcript_help">Så fungerar det</string>

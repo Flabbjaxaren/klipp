@@ -37,8 +37,21 @@
         <item quantity="other">Cut from %1$s: %2$d clips</item>
     </plurals>
     <plurals name="transcript_cut_captions">
-        <item quantity="one">%1$d caption lies in the range – its text is not changed.</item>
-        <item quantity="other">%1$d captions lie in the range – their text is not changed.</item>
+        <item quantity="one">%1$d caption runs across the range\'s edge – it is shortened, its text is not changed.</item>
+        <item quantity="other">%1$d captions run across the range\'s edge – they are shortened, their text is not changed.</item>
+    </plurals>
+    <plurals name="transcript_cut_captions_gone">
+        <item quantity="one">%1$d caption lies wholly in the range – it goes.</item>
+        <item quantity="other">%1$d captions lie wholly in the range – they go.</item>
+    </plurals>
+    <plurals name="transcript_cut_captions_kept">
+        <item quantity="one">%1$d caption in the range stays where it is (its caption track is locked or not sync-locked).</item>
+        <item quantity="other">%1$d captions in the range stay where they are (their caption track is locked or not sync-locked).</item>
+    </plurals>
+    <string name="transcript_cut_kept">Picked words that stay (their track is locked, or neither targeted nor sync-locked): %1$s</string>
+    <plurals name="transcript_sel_kept">
+        <item quantity="one">%1$d picked stays on %2$s</item>
+        <item quantity="other">%1$d picked stay on %2$s</item>
     </plurals>
     <string name="transcript_remove_menu">Remove…</string>
     <string name="transcript_help">How it works</string>

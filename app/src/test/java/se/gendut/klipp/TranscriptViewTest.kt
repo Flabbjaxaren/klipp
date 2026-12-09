@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -101,14 +103,18 @@ class TranscriptViewTest {
     }
 
     @Test fun theCutIsSaidBeforeItIsMade() {
-        val cut = TranscriptCut(3.0f, 4.52f, listOf("V1", "A1"), 2, true, listOf("V2"), 1)
+        val cut = TranscriptCut(3.0f, 4.52f, listOf("V1", "A1"), 2, true, listOf("V2"), 1, captionsGone = 2, captionsKept = 1,
+            keptWords = listOf(CutWord("hej", "A2")))
         rule.setContent { KlippTheme { Column(Modifier.background(K.Bg)) { TranscriptCutInfo(cut) } } }
         rule.waitForIdle()
         rule.onNodeWithTag("tx:cut:range").assertIsDisplayed()
         rule.onNodeWithText("Klipps ur V1, A1: 2 klipp").assertIsDisplayed()
         rule.onNodeWithText("Det som kommer efter flyttas 1,5 s tidigare på de spåren.", substring = false).assertExists()
         rule.onNodeWithText("Ändras inte: V2", substring = true).assertIsDisplayed()
-        rule.onNodeWithText("1 undertext ligger i området – dess text ändras inte.").assertIsDisplayed()
+        rule.onNodeWithText("1 undertext går över områdets kant – den kortas, dess text ändras inte.").assertIsDisplayed()
+        rule.onNodeWithText("2 undertexter ligger helt i området – de tas bort.").assertIsDisplayed()
+        rule.onNodeWithText("1 undertext i området ligger kvar (undertextspåret är låst eller inte synklåst).").assertIsDisplayed()
+        rule.onNodeWithText("Valda ord som blir kvar (spåret är låst, eller varken målspår eller synklåst): hej (A2)").assertIsDisplayed()
     }
 
     // ---- the words view: room for the text with the monitor open (a phone held upright showed one line of it) ----
@@ -224,6 +230,37 @@ class TranscriptViewTest {
         assertEquals(listOf(100L to false), shownOf)
         assertEquals(0, rule.onAllNodesWithText("Hello").fetchSemanticsNodes().size)
         rule.onNodeWithText("Goodbye").assertIsDisplayed()
+    }
+
+    /**
+     * A15-F27 review: a picked word on a track the cut doesn't reach (locked, or neither targeted nor sync-locked) stays –
+     * the summary says so, and when none of the picked words would go the delete is not offered (it would cut only the
+     * other tracks). (It said nothing of it and its button promised to delete the words.)
+     */
+    @Test fun pickedWordsOnATrackThatIsNotCutAreSaidToStay() {
+        fun w(text: String, s: Double, e: Double, track: Int, index: Int) =
+            se.gendut.klipp.engine.ProjectController.TxWord(0, text, s, e, clip = track + 1L, index = index, item = track + 1L, track = track, trackId = 100L + track)
+        val all = listOf(w("Hello", 1.0, 1.4, 0, 0), w("Goodbye", 1.0, 1.79, 1, 0), w("there", 2.0, 2.4, 0, 1), w("now", 2.6, 2.9, 1, 1))
+        // A1 (row 3) locked
+        val st = EditorState(listOf(Clip(1, "a", ClipKind.AUDIO, 3, 0f, 10f, 0f, 10f, 0), Clip(2, "b", ClipKind.AUDIO, 4, 0f, 10f, 0f, 10f, 0))).apply {
+            playhead = 0f; trackStates = List(6) { if (it == 3) TrackState(locked = true) else TrackState() }
+        }
+        rule.setContent {
+            KlippTheme {
+                Column(Modifier.fillMaxSize().background(K.Bg)) {
+                    TranscriptPicking(transcriptLayout(all), st, onDelete = {}, onPauses = {}, onFillers = {}, onRedo = {}, Modifier.height(400.dp))
+                }
+            }
+        }
+        rule.waitForIdle()
+        // A1's "Hello": it stays; A2's "Goodbye" in its range goes
+        rule.onNodeWithTag("tx:w0").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("0,4 s ur A2 · +1 ord på A2 · 1 valt blir kvar på A1").assertIsDisplayed()
+        rule.onNodeWithTag("tx:delete").assertIsNotEnabled()
+        // with A2's "Goodbye" picked too, one of the picked words goes: offered, and the summary still says what stays
+        rule.onNodeWithTag("tx:w2").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("1,4 s ur A2 · 2 valda blir kvar på A1").assertIsDisplayed()
+        rule.onNodeWithTag("tx:delete").assertIsEnabled()
     }
 
     /**

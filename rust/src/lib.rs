@@ -684,6 +684,8 @@ fn seq_json(q: &Sequence) -> Value {
             let st = &t.style;
             let hex = |c: [u8; 4]| format!("#{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3]);
             json!({"id": t.id.0, "name": t.name, "enabled": t.enabled, "count": t.captions.len(),
+                // (a text cut – an extract – shortens and removes the captions of the unlocked, sync-locked caption tracks)
+                "locked": t.locked, "syncLock": t.sync_lock,
                 "captionIds": t.captions.iter().map(|c| c.id.0).collect::<Vec<_>>(),
                 "style": {"font": st.font, "size": st.size, "color": hex(st.color), "background": st.background,
                     "backgroundColor": hex(st.background_color), "align": format!("{:?}", st.align).to_lowercase(),

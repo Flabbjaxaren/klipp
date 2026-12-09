@@ -39,8 +39,21 @@ class TranscriptCutTest {
         assertFalse(c.laterMoves)
     }
 
-    @Test fun captionsInTheRangeAreCountedNotPromised() {
-        val caps = listOf(UiCaption(1, 2.5f, 3.5f, "a"), UiCaption(2, 5f, 6f, "b"), UiCaption(3, 3.2f, 3.4f, "hidden", hidden = true))
-        assertEquals(1, transcriptCut(3f, 4f, f, clips, List(6) { TrackState() }, 2, 3, caps).captions)
+    /**
+     * The captions as the engine's extract treats them: on an unlocked, sync-locked caption track – shown or hidden – one
+     * wholly in the range goes and one across its edge is shortened (its text unchanged); a locked or not sync-locked caption
+     * track keeps its captions where they are. (The summary counted every shown caption in the range as one that keeps its
+     * text, and left out a hidden track's.)
+     */
+    @Test fun captionsInTheRangeGoAreShortenedOrStayAsTheEngineCutsThem() {
+        val caps = listOf(UiCaption(1, 2.5f, 3.5f, "a", track = 7), UiCaption(2, 5f, 6f, "b", track = 7), UiCaption(3, 3.2f, 3.4f, "hidden", track = 8, hidden = true),
+            UiCaption(4, 3.0f, 4.0f, "whole", track = 7), UiCaption(5, 3.5f, 3.8f, "locked", track = 9))
+        val c = transcriptCut(3f, 4f, f, clips, List(6) { TrackState() }, 2, 3, caps, captionTracksCut = setOf(7L, 8L))
+        assertEquals(1, c.captions)
+        assertEquals(2, c.captionsGone)
+        assertEquals(1, c.captionsKept)
+        // a bridge that doesn't say: every caption track is cut (the app makes no other)
+        val all = transcriptCut(3f, 4f, f, clips, List(6) { TrackState() }, 2, 3, caps)
+        assertEquals(listOf(1, 3, 0), listOf(all.captions, all.captionsGone, all.captionsKept))
     }
 }
