@@ -357,3 +357,275 @@ fn f27_an_old_project_without_sources_opens_with_its_words() {
     assert_eq!(ok(&mut b2, "klipp.transcriptOf", json!({"item": 1}))["words"].as_array().unwrap().len(), 2);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// ---- final review of A15-F27: the edge cases end to end ----
+
+/// A transcript for `item`'s sound named by `stream` / `channels` (as transcript.set takes them).
+fn set_sound_words(b: &mut Bridge, item: u64, sound: Value, words: &[(&str, f64, f64)]) {
+    let w: Vec<Value> = words.iter().map(|(t, a, e)| json!({"text": t, "start": tick(*a), "end": tick(*e)})).collect();
+    let mut p = json!({"item": item, "transcript": {"language": "en", "source": "whisper", "speakers": [], "words": w}});
+    for k in ["stream", "channels"] {
+        if let Some(v) = sound.get(k) {
+            p[k] = v.clone();
+        }
+    }
+    ok(b, "transcript.set", p);
+}
+
+/// Every word with all it says about where it is heard: (clip, index, item, track, trackId, stream, channels, start, end,
+/// reversed, text).
+fn full(words: &[Value]) -> Vec<Value> {
+    words.iter().map(|w| json!([w["clip"], w["index"], w["item"], w["track"], w["trackId"], w["stream"], w["channels"], w["start"], w["end"], w["reversed"], w["text"]])).collect()
+}
+
+/// The words a cut says it took, as (clip, index).
+fn keys_of(r: &Value) -> std::collections::BTreeSet<(u64, u64)> {
+    r["words"].as_array().unwrap().iter().map(|w| (w["clip"].as_u64().unwrap(), w["index"].as_u64().unwrap())).collect()
+}
+
+/// Where a word is heard, without its clip: track, item, stream, channels and index. (A cut that splits a clip hands the
+/// words after it to the new piece – another clip – so the words a cut took are told apart by this, and counted: one
+/// file twice on a track has every word twice.)
+fn heard(w: &Value) -> String {
+    json!([w["track"], w["item"], w["stream"], w["channels"], w["index"]]).to_string()
+}
+
+/// The words of `before` that are not in `after` ([heard], counted), sorted.
+fn gone(before: &[Value], after: &[Value]) -> Vec<String> {
+    let mut left: Vec<String> = after.iter().map(heard).collect();
+    let mut out = Vec::new();
+    for w in before {
+        let h = heard(w);
+        match left.iter().position(|x| *x == h) {
+            Some(i) => {
+                left.swap_remove(i);
+            }
+            None => out.push(h),
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The words a cut says it took ([heard], found by clip and index in the list before it), sorted.
+fn listed(r: &Value, before: &[Value]) -> Vec<String> {
+    let mut out: Vec<String> = r["words"].as_array().unwrap().iter()
+        .map(|x| heard(before.iter().find(|w| w["clip"] == x["clip"] && w["index"] == x["index"]).expect("a word the cut lists was in the list before it")))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Eight words of 0.4 s, `w0`–`w7`, one a second from 1 s.
+fn eight() -> Vec<(String, f64, f64)> {
+    (0..8).map(|k| (format!("w{k}"), 1.0 + k as f64, 1.4 + k as f64)).collect()
+}
+
+fn refs(w: &[(String, f64, f64)]) -> Vec<(&str, f64, f64)> {
+    w.iter().map(|(t, a, e)| (t.as_str(), *a, *e)).collect()
+}
+
+/// One file placed twice on the same track (two clips of one media item, end to end): both clips list the item's words,
+/// each with its own clip and the same indices; a word picked in the second clip cuts the second clip's range only – the
+/// first clip's word with the same index stays where it was – and the words after it in that clip move up.
+#[test]
+fn f27_one_file_twice_on_one_track_a_cut_takes_the_picked_clips_word() {
+    let mut b = Bridge::new();
+    ok(&mut b, "file.import", json!({"paths": [media("klipp_b.mp4")]}));
+    ok(&mut b, "file.newSequence", json!({"width": 1280, "height": 720, "fps": 25.0}));
+    let item = snap(&b)["media"][0]["id"].as_u64().unwrap();
+    ok(&mut b, "timeline.place", json!({"item": item, "track": "A1", "seconds": 0.0, "insert": false, "video": false}));
+    let at = clips_on(&b, 0)[0].2;
+    ok(&mut b, "timeline.place", json!({"item": item, "track": "A1", "seconds": at, "insert": false, "video": false}));
+    let cs = clips_on(&b, 0);
+    assert_eq!(cs.len(), 2, "{cs:?}");
+    set_words(&mut b, item, None, &refs(&eight()));
+    let before = inspect(&mut b);
+    assert_eq!(before.len(), 16, "{before:?}");
+    for &(c, s0, _) in &cs {
+        let mine: Vec<&Value> = before.iter().filter(|x| x["clip"] == c).collect();
+        assert_eq!(mine.iter().map(|x| x["index"].as_u64().unwrap()).collect::<Vec<_>>(), (0..8).collect::<Vec<_>>(), "{before:?}");
+        assert!(mine.iter().all(|x| x["track"] == 0 && x["item"] == item), "{mine:?}");
+        for (k, x) in mine.iter().enumerate() {
+            assert!((secs_of(&x["start"]) - (s0 + 1.0 + k as f64)).abs() < 1e-6, "{x}");
+        }
+    }
+    // the second clip's w3 (the first clip has a w3 with the same index): only the second clip's range goes
+    let r = ok(&mut b, "transcript.extract", json!({"words": [{"clip": cs[1].0, "index": 3}]}));
+    assert_eq!((r["start"].as_i64().unwrap(), r["end"].as_i64().unwrap()), (tick(at + 4.0), tick(at + 4.4)), "{r}");
+    assert_eq!(keys_of(&r), [(cs[1].0, 3)].into_iter().collect(), "{r}");
+    let after = inspect(&mut b);
+    assert_eq!(gone(&before, &after), listed(&r, &before));
+    // the first clip's words as they were
+    let first = |w: &[Value]| -> Vec<Value> { full(&w.iter().filter(|x| x["clip"] == cs[0].0).cloned().collect::<Vec<_>>()) };
+    assert_eq!(first(&after), first(&before));
+    // the second clip's w4–w7 (now in the piece after the cut) 0.4 s earlier, with their indices
+    let late: Vec<(u64, f64)> = after.iter().filter(|x| x["clip"] != cs[0].0 && x["index"].as_u64().unwrap() >= 4)
+        .map(|x| (x["index"].as_u64().unwrap(), secs_of(&x["start"]))).collect();
+    assert_eq!(late.len(), 4, "{after:?}");
+    for (k, s) in late {
+        assert!((s - (at + 1.0 + k as f64 - 0.4)).abs() < 1e-6, "w{k} at {s}");
+    }
+}
+
+/// Two clips of one file that play different channels of it (Modify ▸ Audio Channels on a clip): each reads the
+/// transcript of its own sound, and a cut picked in one of them names that clip's word.
+#[test]
+fn f27_two_clips_with_their_own_channels_read_their_own_words() {
+    let mut b = Bridge::new();
+    ok(&mut b, "file.import", json!({"paths": [media("klipp_b.mp4")]}));
+    ok(&mut b, "file.newSequence", json!({"width": 1280, "height": 720, "fps": 25.0}));
+    let item = snap(&b)["media"][0]["id"].as_u64().unwrap();
+    let have = snap(&b)["sequence"]["audio"].as_array().map(|a| a.len()).unwrap_or(0);
+    if have < 2 {
+        ok(&mut b, "sequence.addTracks", json!({"video": 0, "audio": 2 - have, "audioAfter": "last"}));
+    }
+    for t in ["A1", "A2"] {
+        ok(&mut b, "timeline.place", json!({"item": item, "track": t, "seconds": 0.0, "insert": false, "video": false}));
+    }
+    let a2 = clips_on(&b, 1)[0].0;
+    ok(&mut b, "timeline.select", json!({"clips": [a2], "linked": false}));
+    ok(&mut b, "clip.audioChannels", json!({"clips": [a2], "channels": [0]}));
+    assert_eq!(snap(&b)["sequence"]["audio"][1]["clips"][0]["sourceChannels"], json!([0]));
+    set_sound_words(&mut b, item, json!({"stream": 0}), &[("Room", 1.0, 1.4), ("tone", 2.0, 2.4)]);
+    set_sound_words(&mut b, item, json!({"channels": [0]}), &[("Left", 1.0, 1.4), ("only", 2.0, 2.4)]);
+    let w = inspect(&mut b);
+    assert_eq!(texts_on(&w, 0), ["Room", "tone"], "{w:?}");
+    assert_eq!(texts_on(&w, 1), ["Left", "only"], "{w:?}");
+    assert!(w.iter().filter(|x| x["track"] == 1).all(|x| x["channels"] == json!([0]) && x["stream"] == 0), "{w:?}");
+    assert!(w.iter().filter(|x| x["track"] == 0).all(|x| x["channels"] == json!([])), "{w:?}");
+    let of = |b: &mut Bridge, p: Value| -> Vec<String> {
+        ok(b, "klipp.transcriptOf", p)["words"].as_array().unwrap().iter().map(|w| w["text"].as_str().unwrap().to_string()).collect()
+    };
+    assert_eq!(of(&mut b, json!({"item": item, "channels": [0]})), ["Left", "only"]);
+    assert_eq!(of(&mut b, json!({"item": item})), ["Room", "tone"]);
+    // A1 locked; A2's "only" picked: that word goes, A1's "tone" at the same time stays
+    ok(&mut b, "timeline.setTrack", json!({"track": "A1", "locked": true}));
+    let only = w.iter().find(|x| x["text"] == "only").unwrap();
+    let r = ok(&mut b, "transcript.extract", json!({"words": [{"clip": only["clip"], "index": only["index"]}]}));
+    assert_eq!(keys_of(&r), [(a2, 1)].into_iter().collect(), "{r}");
+    let after = inspect(&mut b);
+    assert_eq!(texts_on(&after, 0), ["Room", "tone"]);
+    assert_eq!(texts_on(&after, 1), ["Left"]);
+}
+
+/// The same word at the very same time from several sources – three files, and two microphones of one file with
+/// identical transcripts: each is listed with its own identity, and a cut picked by identity takes exactly the words on
+/// the tracks it cuts (the locked track's twin stays), however alike they are.
+#[test]
+fn f27_identical_words_at_identical_times_are_told_apart_by_identity() {
+    let mut b = Bridge::new();
+    let (music, one, two) = three_sources(&mut b);
+    for i in [music, one, two] {
+        set_words(&mut b, i, None, &[("Hello", 1.0, 1.4), ("again", 2.0, 2.4)]);
+    }
+    let before = inspect(&mut b);
+    let hellos: Vec<&Value> = before.iter().filter(|x| x["text"] == "Hello").collect();
+    assert_eq!(hellos.iter().map(|x| (x["track"].as_u64().unwrap(), x["item"].as_u64().unwrap())).collect::<Vec<_>>(), [(0, music), (1, one), (2, two)]);
+    assert_eq!(hellos.iter().map(|x| x["clip"].as_u64().unwrap()).collect::<std::collections::BTreeSet<_>>().len(), 3, "three clips");
+    assert!(hellos.iter().all(|x| x["start"] == hellos[0]["start"] && x["end"] == hellos[0]["end"] && x["index"] == 0));
+    // A2 locked, A3's picked: A1's and A3's go (A1 is sync-locked), A2's stays
+    ok(&mut b, "timeline.setTrack", json!({"track": "A2", "locked": true}));
+    let r = ok(&mut b, "transcript.extract", json!({"words": [{"clip": hellos[2]["clip"], "index": 0}]}));
+    let after = inspect(&mut b);
+    let want: std::collections::BTreeSet<(u64, u64)> = [hellos[0], hellos[2]].iter().map(|x| (x["clip"].as_u64().unwrap(), 0)).collect();
+    assert_eq!(keys_of(&r), want, "{r}");
+    assert_eq!(gone(&before, &after), listed(&r, &before));
+    assert_eq!(texts_on(&after, 1), ["Hello", "again"]);
+    // two microphones of one file that heard the same words at the same times
+    let mut b = Bridge::new();
+    ok(&mut b, "file.import", json!({"paths": [media("three.mov")]}));
+    ok(&mut b, "file.newSequence", json!({"width": 1280, "height": 720, "fps": 25.0}));
+    ok(&mut b, "source.open", json!({"item": 1}));
+    ok(&mut b, "source.insert", json!({}));
+    for s in [1, 2] {
+        set_sound_words(&mut b, 1, json!({"stream": s}), &[("Hello", 1.0, 1.4), ("again", 2.0, 2.4)]);
+    }
+    let before = inspect(&mut b);
+    let hellos: Vec<&Value> = before.iter().filter(|x| x["text"] == "Hello").collect();
+    assert_eq!(hellos.iter().map(|x| (x["track"].as_u64().unwrap(), x["stream"].as_u64().unwrap())).collect::<Vec<_>>(), [(1, 1), (2, 2)], "{before:?}");
+    ok(&mut b, "timeline.setTrack", json!({"track": "A2", "locked": true}));
+    let r = ok(&mut b, "transcript.extract", json!({"words": [{"clip": hellos[1]["clip"], "index": 0}]}));
+    let after = inspect(&mut b);
+    assert_eq!(keys_of(&r), [(hellos[1]["clip"].as_u64().unwrap(), 0)].into_iter().collect(), "{r}");
+    assert_eq!(gone(&before, &after), listed(&r, &before));
+    assert_eq!(texts_on(&after, 1), ["Hello", "again"]);
+    assert_eq!(texts_on(&after, 2), ["again"]);
+}
+
+/// A split inside a word gives the word to the piece that holds its middle – once, never to both or neither – also at a
+/// speed that doesn't divide evenly; a cut picked there names the piece's word.
+#[test]
+fn f27_a_split_inside_a_word_gives_it_to_one_piece() {
+    let mut b = Bridge::new();
+    let (_, talk, _) = three_sources(&mut b);
+    set_words(&mut b, talk, None, &refs(&eight()));
+    let c = clips_on(&b, 1)[0].0;
+    // w2 is 3.0–3.4 s: split at 3.2 s (its middle) – the second piece holds it; at 4.12 s (inside w3, middle 4.2) too
+    ok(&mut b, "timeline.razor", json!({"time": tick(3.2), "clip": c}));
+    let c2 = clips_on(&b, 1).iter().find(|x| (x.1 - 3.2).abs() < 1e-6).unwrap().0;
+    ok(&mut b, "timeline.razor", json!({"time": tick(4.12), "clip": c2}));
+    let pieces = clips_on(&b, 1);
+    assert_eq!(pieces.len(), 3, "{pieces:?}");
+    let w: Vec<(u64, u64)> = inspect(&mut b).iter().filter(|x| x["track"] == 1).map(|x| (x["index"].as_u64().unwrap(), x["clip"].as_u64().unwrap())).collect();
+    let want: Vec<(u64, u64)> = (0..8).map(|k| (k, match k { 0 | 1 => pieces[0].0, 2 => pieces[1].0, _ => pieces[2].0 })).collect();
+    assert_eq!(w, want);
+    // the last piece at 150 %: each word once, in order, still its own index
+    ok(&mut b, "clip.speedDuration", json!({"clips": [pieces[2].0], "speed": 150}));
+    let w: Vec<u64> = inspect(&mut b).iter().filter(|x| x["track"] == 1).map(|x| x["index"].as_u64().unwrap()).collect();
+    assert_eq!(w, (0..8).collect::<Vec<_>>());
+    // w3 picked: the third piece's word, its range clamped to that piece (from the split at 4.12 s)
+    let before = inspect(&mut b);
+    let r = ok(&mut b, "transcript.extract", json!({"words": [{"clip": pieces[2].0, "index": 3}]}));
+    assert_eq!(r["start"].as_i64().unwrap(), tick(4.12), "{r}");
+    assert!(keys_of(&r).contains(&(pieces[2].0, 3)), "{r}");
+    assert!(keys_of(&r).iter().all(|k| k.0 != pieces[0].0 && k.0 != pieces[1].0), "the other pieces' words stay: {r}");
+    assert_eq!(gone(&before, &inspect(&mut b)), listed(&r, &before));
+}
+
+/// A text cut made as the app makes it (one undo group) and undone, redone, saved and opened again: every word comes back
+/// with exactly the identity it had – clip, index, item, track, sound, times, reversed – including the sounds' own
+/// transcripts of a file with several microphones, a split clip and a reversed one.
+#[test]
+fn f27_undo_redo_and_reopen_restore_word_identities_exactly() {
+    let mut b = Bridge::new();
+    ok(&mut b, "file.import", json!({"paths": [media("three.mov")]}));
+    ok(&mut b, "file.newSequence", json!({"width": 1280, "height": 720, "fps": 25.0}));
+    ok(&mut b, "source.open", json!({"item": 1}));
+    ok(&mut b, "source.insert", json!({}));
+    set_sound_words(&mut b, 1, json!({"stream": 0}), &[("Room", 1.0, 1.4), ("noise", 5.0, 5.4)]);
+    set_sound_words(&mut b, 1, json!({"stream": 1}), &refs(&eight()));
+    set_sound_words(&mut b, 1, json!({"stream": 2}), &[("Other", 1.2, 1.6), ("mic", 6.0, 6.4)]);
+    let a2 = clips_on(&b, 1)[0].0;
+    ok(&mut b, "timeline.razor", json!({"time": tick(4.8), "clip": a2}));
+    let a3 = clips_on(&b, 2)[0].0;
+    ok(&mut b, "clip.speedDuration", json!({"clips": [a3], "speed": 100, "reverse": true}));
+    let before = full(&inspect(&mut b));
+    assert!(before.iter().any(|w| w[9] == true), "a reversed word: {before:?}");
+    let transcripts = (b.session.project.transcripts.clone(), b.session.project.transcript_sounds.clone());
+    let w5 = inspect(&mut b).into_iter().find(|w| w["text"] == "w5").unwrap();
+    ok(&mut b, "klipp.beginGroup", json!({}));
+    let r = ok(&mut b, "transcript.extract", json!({"words": [{"clip": w5["clip"], "index": w5["index"]}]}));
+    ok(&mut b, "klipp.endGroup", json!({"label": "Delete text"}));
+    let after = full(&inspect(&mut b));
+    assert_ne!(after, before);
+    assert!(!keys_of(&r).is_empty());
+    ok(&mut b, "edit.undo", json!({}));
+    assert_eq!(full(&inspect(&mut b)), before, "undo");
+    ok(&mut b, "edit.redo", json!({}));
+    assert_eq!(full(&inspect(&mut b)), after, "redo");
+    ok(&mut b, "edit.undo", json!({}));
+    assert_eq!(full(&inspect(&mut b)), before, "undo again");
+    let dir = std::env::temp_dir().join(format!("klipp-f27-ids-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let proj = dir.join("ids.fcproj");
+    ok(&mut b, "file.save", json!({"path": proj.to_string_lossy()}));
+    let mut b2 = Bridge::new();
+    ok(&mut b2, "file.open", json!({"path": proj.to_string_lossy()}));
+    assert_eq!(full(&inspect(&mut b2)), before, "reopened");
+    assert_eq!((b2.session.project.transcripts.clone(), b2.session.project.transcript_sounds.clone()), transcripts, "every sound's transcript kept");
+    // the cut made again in the reopened project takes the same words
+    let r2 = ok(&mut b2, "transcript.extract", json!({"words": [{"clip": w5["clip"], "index": w5["index"]}]}));
+    assert_eq!(keys_of(&r2), keys_of(&r));
+    std::fs::remove_dir_all(&dir).ok();
+}
