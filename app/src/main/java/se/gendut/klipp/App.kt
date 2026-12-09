@@ -787,7 +787,7 @@ private fun KlippAppContent(
                     android.util.Log.w("Klipp", "pre-render failed", e)
                     se.gendut.klipp.engine.RenderCache.renderAll = false
                     se.gendut.klipp.engine.RenderCache.renderRange = null
-                    se.gendut.klipp.engine.RenderCache.failure = e.message ?: e.javaClass.simpleName
+                    se.gendut.klipp.engine.RenderCache.failure = se.gendut.klipp.engine.RenderCache.reasonOf(e)
                     toaster.show(Str.t(R.string.app_render_failed, e.message ?: e.javaClass.simpleName))
                 }
                 if (r.isSuccess) {

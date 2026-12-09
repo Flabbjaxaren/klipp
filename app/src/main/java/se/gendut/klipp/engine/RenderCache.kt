@@ -53,6 +53,12 @@ object RenderCache {
      */
     var failure by mutableStateOf<String?>(null)
 
+    /** A failure's reason as the monitor says it: the message without a codec's whole configuration dump, short. */
+    fun reasonOf(e: Throwable): String {
+        val m = (e.message ?: e.javaClass.simpleName).substringBefore(": CodecInfo{").substringBefore('\n').trim()
+        return if (m.length > 120) m.take(117) + "…" else m
+    }
+
     var waitingForProxy by mutableStateOf(false)
         private set
     /** A render waits for MotionCam develops to finish (it renders the developed files, once): the chip says so. */

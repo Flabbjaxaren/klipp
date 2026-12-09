@@ -41,4 +41,11 @@ class StackWaitNoteTest {
         rule.onNodeWithTag("stackFailed").assertDoesNotExist()
         rule.onNodeWithTag("stackWait").assertDoesNotExist()
     }
+
+    /** The reason is the codec's error, not its whole configuration (the Android 10 emulator's note ran to 600 characters). */
+    @Test fun theReasonIsShort() {
+        val e = IllegalStateException("Codec exception: CodecInfo{type=VideoEncoder, configurationFormat={bitrate=7500000, width=1280}, name=c2.android.avc.encoder}")
+        org.junit.Assert.assertEquals("Codec exception", RenderCache.reasonOf(e))
+        org.junit.Assert.assertTrue(RenderCache.reasonOf(IllegalStateException("x".repeat(400))).length <= 120)
+    }
 }
