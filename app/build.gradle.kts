@@ -251,6 +251,28 @@ val checkNativeLibs = tasks.register<CheckNativeLibs>("checkNativeLibs") {
 tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkNativeLibs) }
 
 /**
+ * Type checks against Android classes newer than the app's minimum, in code Klipp's own functions run
+ * (tools/api-casts/scan.py): Android 10 looks the class up before the value, and a value of an Android 13 class held as
+ * null crashed the app (test 436). Run on R8's output of every minified variant before it is packaged – a finding
+ * stops the APK and the bundle alike. (Not for an unshrunk build: no mapping, no R8 helpers.)
+ */
+fun apiCastScan(variant: String) = tasks.register<Exec>("apiCastScan$variant") {
+    group = "verification"
+    description = "Type checks against classes newer than API 29 reached from Klipp's code ($variant)"
+    dependsOn("minify${variant}WithR8")
+    val v = variant.replaceFirstChar { it.lowercase() }
+    val dex = layout.buildDirectory.dir("intermediates/dex/$v/minify${variant}WithR8").get().asFile
+    val map = layout.buildDirectory.file("outputs/mapping/$v/mapping.txt").get().asFile
+    val scan = rootProject.layout.projectDirectory.file("tools/api-casts/scan.py").asFile
+    onlyIf { map.exists() }
+    commandLine("python3", scan.path, dex.path, map.path, "--min", "29")
+}
+for (variant in listOf("DesignTest", "Release")) {
+    val scan = apiCastScan(variant)
+    tasks.matching { it.name == "package$variant" || it.name == "package${variant}Bundle" }.configureEach { dependsOn(scan) }
+}
+
+/**
  * MediaPipe Tasks sends usage statistics (the app's id and version, the task, its running times) to Google through the
  * Firebase transport libraries, from TasksStatsLoggerFactory.create. Klipp sends nothing: that call is rewritten in the
  * bytecode to MediaPipe's own TasksStatsDummyLogger.create (same arguments; every method a no-op), and the transport

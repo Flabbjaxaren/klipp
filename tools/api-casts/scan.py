@@ -10,8 +10,10 @@ finds every method with a check against a class newer than --min, the methods th
 their sources with R8's mapping. Callers in Klipp's own code (se.gendut.klipp) are reported: each must sit behind a
 version check, or the value must not be typed with the new class.
 
-  tools/api-casts/scan.py app/build/outputs/apk/designTest/app-designTest.apk \
-      app/build/outputs/mapping/designTest/mapping.txt [--min 29]
+  tools/api-casts/scan.py <app.apk | app.aab | R8's dex folder> <mapping.txt> [--min 29]
+
+The build runs it on every minified variant before packaging (app/build.gradle.kts, apiCastScan<Variant>), so a
+finding stops the APK and the bundle alike.
 
 A call right behind an SDK_INT comparison in the same method (within a few instructions) counts as guarded and is
 listed as such. Other callers reviewed as guarded (a version check before the value is read, or a catch around it) are listed in
@@ -75,9 +77,16 @@ def main():
     cls, meth = mapping(a.mapping)
     dexdump = os.path.join(newest(os.path.join(SDK, "build-tools"), r"\d"), "dexdump")
     with tempfile.TemporaryDirectory() as d:
-        with zipfile.ZipFile(a.apk) as z:
-            dexes = [n for n in z.namelist() if re.match(r"classes\d*\.dex$", n)]
-            for n in dexes: z.extract(n, d)
+        if os.path.isdir(a.apk):
+            # R8's output folder (the build runs the scan before packaging: an APK and a bundle alike)
+            dexes = [n for n in os.listdir(a.apk) if re.match(r"classes\d*\.dex$", n)]
+            d = a.apk
+        else:
+            with zipfile.ZipFile(a.apk) as z:
+                dexes = [n for n in z.namelist() if re.search(r"(^|/)classes\d*\.dex$", n)]
+                for n in dexes: z.extract(n, d)
+        if not dexes:
+            print("no classes*.dex in " + a.apk); sys.exit(2)
         checks = collections.defaultdict(set)  # (class, method) → newer classes checked
         calls = collections.defaultdict(set)   # callee (class, method) → callers (unguarded calls only)
         guarded = collections.defaultdict(set) # the same, for calls right behind an SDK_INT check
