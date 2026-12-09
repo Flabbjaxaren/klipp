@@ -21,9 +21,10 @@ object Peaks {
     const val FINE_RATE = 1000
     /**
      * The stored format: a new one makes every file be decoded again (the older files are removed). 3: named by a
-     * SHA-256 of the key ([CacheNames]) and starting with the key itself, checked when read.
+     * SHA-256 of the key ([CacheNames]) and starting with the key itself, checked when read. 4: 24- and 32-bit PCM read
+     * at their own scale (F16 – waveforms made of them before were noise).
      */
-    private const val VERSION = 3
+    private const val VERSION = 4
     /** The waveforms kept in memory (bytes, all levels; ~4.8 MB per hour of audio); the newest one is always kept. */
     private const val MEM_BYTES = 48L shl 20
 
@@ -154,7 +155,7 @@ object Peaks {
             val info = MediaCodec.BufferInfo()
             var inDone = false
             var outDone = false
-            var pcmFloat = false
+            var encoding = android.media.AudioFormat.ENCODING_PCM_16BIT
             // a decoder that never reaches the end (broken file) must not hold the lock forever: ~10 s without output
             var idle = 0
             while (!outDone && idle < 1000) {
@@ -172,14 +173,13 @@ object Peaks {
                 when {
                     o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val of = c.outputFormat
-                        pcmFloat = of.containsKey(MediaFormat.KEY_PCM_ENCODING) && of.getInteger(MediaFormat.KEY_PCM_ENCODING) == android.media.AudioFormat.ENCODING_PCM_FLOAT
+                        encoding = if (of.containsKey(MediaFormat.KEY_PCM_ENCODING)) of.getInteger(MediaFormat.KEY_PCM_ENCODING) else android.media.AudioFormat.ENCODING_PCM_16BIT
                         acc.reformat(of.getInteger(MediaFormat.KEY_SAMPLE_RATE), of.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
                     }
                     o >= 0 -> {
                         val buf = c.getOutputBuffer(o)!!.order(ByteOrder.nativeOrder())
                         buf.position(info.offset); buf.limit(info.offset + info.size)
-                        if (pcmFloat) { val fb = buf.asFloatBuffer(); val a = FloatArray(fb.remaining()); fb.get(a); acc.addFloat(info.presentationTimeUs, a) }
-                        else { val sb = buf.asShortBuffer(); val a = ShortArray(sb.remaining()); sb.get(a); acc.addShort(info.presentationTimeUs, a) }
+                        acc.addPcm(info.presentationTimeUs, buf.slice().order(ByteOrder.nativeOrder()), info.size, encoding)
                         c.releaseOutputBuffer(o, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outDone = true
                     }
@@ -221,6 +221,13 @@ class PeakAccumulator(private var rate: Int, private var channels: Int, durUs: L
             put(binOf(ptsUs, f), m / 32768f)
         }
     }
+
+    /**
+     * A decoder's output block of [size] bytes in [encoding] (8, 16, 24 packed, 32-bit integer or float): read at its own
+     * scale ([PcmSamples.floats]) – everything that wasn't float was read as 16-bit, and 24- and 32-bit PCM came out as
+     * noise (the alpha.15 review's F16).
+     */
+    fun addPcm(ptsUs: Long, b: java.nio.ByteBuffer, size: Int, encoding: Int) = addFloat(ptsUs, PcmSamples.floats(b, size, encoding))
 
     fun addFloat(ptsUs: Long, s: FloatArray) {
         val ch = channels.coerceAtLeast(1)
