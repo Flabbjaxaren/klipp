@@ -375,7 +375,7 @@ private fun KlippAppContent(
         androidx.compose.material3.AlertDialog(
             onDismissRequest = close,
             title = { Text(stringResource(when { n.saved -> R.string.app_export_saved_late_title; n.failure != null -> R.string.app_export_failed_title; else -> R.string.app_export_interrupted_title })) },
-            text = { androidx.compose.foundation.layout.Column { Text(if (n.failure != null) stringResource(R.string.app_export_failed, n.failure) else if (n.saved) stringResource(R.string.app_export_saved_late, n.name, n.place ?: se.gendut.klipp.engine.ExportPlace.label(context)) else stringResource(R.string.app_export_interrupted, n.name))
+            text = { androidx.compose.foundation.layout.Column { Text(if (n.failure != null) stringResource(R.string.app_export_failed, se.gendut.klipp.engine.Reasons.short(n.failure)) else if (n.saved) stringResource(R.string.app_export_saved_late, n.name, n.place ?: se.gendut.klipp.engine.ExportPlace.label(context)) else stringResource(R.string.app_export_interrupted, n.name))
                 // a message (an action refused, an error) shows in the dialog, not behind it
                 MessageHost(inline = true)
             } },
@@ -467,7 +467,7 @@ private fun KlippAppContent(
                 } }
                 shareNext = false
             }
-            se.gendut.klipp.engine.ExportJobs.Phase.FAILED -> toaster.show(Str.t(R.string.app_export_failed, j.message ?: ""))
+            se.gendut.klipp.engine.ExportJobs.Phase.FAILED -> toaster.show(Str.t(R.string.app_export_failed, se.gendut.klipp.engine.Reasons.short(j.message ?: "")))
             se.gendut.klipp.engine.ExportJobs.Phase.CANCELLED -> toaster.show(Str.t(if (j.reason == se.gendut.klipp.engine.ExportJobs.Reason.TIMEOUT) R.string.app_export_time_limit else R.string.app_export_cancelled))
             else -> return@LaunchedEffect
         }

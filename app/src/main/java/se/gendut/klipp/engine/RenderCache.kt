@@ -54,10 +54,7 @@ object RenderCache {
     var failure by mutableStateOf<String?>(null)
 
     /** A failure's reason as the monitor says it: the message without a codec's whole configuration dump, short. */
-    fun reasonOf(e: Throwable): String {
-        val m = (e.message ?: e.javaClass.simpleName).substringBefore(": CodecInfo{").substringBefore('\n').trim()
-        return if (m.length > 120) m.take(117) + "…" else m
-    }
+    fun reasonOf(e: Throwable): String = Reasons.short(e.message ?: e.javaClass.simpleName)
 
     var waitingForProxy by mutableStateOf(false)
         private set
