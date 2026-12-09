@@ -112,6 +112,78 @@ class FrameHoldsTest {
         assertFalse(FrameHolds.fullFor(original, 1.0)!!.name.startsWith(v2))
     }
 
+    /**
+     * F08 with F23: another file behind the same address (a new generation, see SourceIds) – neither the export nor
+     * playback takes the old file's freeze frame. The export takes it again from the original (never from the proxy,
+     * whatever the proxy has meanwhile) and gets a picture of its own.
+     */
+    @Test fun anOlderFilesFreezeFrameIsNeverTheNewOnes() {
+        se.gendut.klipp.engine.SourceIds.resetForTest()
+        try {
+            var meta = 100L to 1L
+            se.gendut.klipp.engine.SourceIds.cheapForTest = { meta }
+            se.gendut.klipp.engine.SourceIds.validate(app, listOf(original), full = false)
+            val old = FrameHolds.fullFor(original, 1.0)!!
+            FrameHolds.storeChain(frame(), old)
+            FrameHolds.storeChain(frame(), FrameHolds.quickFor(original, 1.0)!!, HoldImage.FROM_CHAIN or HoldImage.FROM_PROXY)
+            assertEquals(old, FrameHolds.fullFile(original, 1.0))
+            // the file replaced under the same address: a new generation
+            meta = 200L to 2L
+            se.gendut.klipp.engine.SourceIds.validate(app, listOf(original), full = false)
+            assertEquals(2, se.gendut.klipp.engine.SourceIds.gen(original))
+            assertNull("the old file's picture is not the export's", FrameHolds.fullFile(original, 1.0))
+            assertNull("nor playback's (full or quick)", FrameHolds.file(original, 1.0))
+            // the export takes it again: from the original only
+            FrameHolds.proxyOf = { u -> if (u == original) proxy else null }
+            val asked = ArrayList<Uri>()
+            FrameHolds.taker = { _, uri, _, _, _ -> synchronized(asked) { asked += uri }; FrameHolds.pictureOf(frame()) }
+            kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(original to 1.0)) }
+            assertEquals(listOf(original), asked)
+            val now = FrameHolds.fullFile(original, 1.0)
+            assertNotNull(now)
+            assertNotEquals(old, now)
+        } finally {
+            se.gendut.klipp.engine.SourceIds.resetForTest()
+        }
+    }
+
+    /**
+     * HDR with a freeze frame (A15-F23, ExportPlan.Kind.HDR_STILLS): what the dialog shows is what the export runs – the
+     * same plan from the same function – and the settings it runs with have no HDR, HLG or Dolby Vision left in them, at
+     * the bit depth chosen (10 bits: HEVC Main10; 8: 8; Auto with 10-bit sources: 10). The file is then SDR (BT.709,
+     * the tone-mapped clips' and the stills' own), and the freeze frame – tone-mapped once, when it was taken – goes in
+     * as an SDR picture, which the export's tone mapping (HDR inputs only) leaves alone.
+     */
+    @Test fun hdrWithAFreezeFrameRunsTheSdrPlanItShows() {
+        val hevc = androidx.media3.common.MimeTypes.VIDEO_H265
+        val caps = object : se.gendut.klipp.engine.EncoderInfo {
+            override val codecs = listOf(androidx.media3.common.MimeTypes.VIDEO_H264, hevc)
+            override fun size(mime: String, w: Int, h: Int) = se.gendut.klipp.engine.Support.YES
+            override fun rate(mime: String, w: Int, h: Int, fps: Double) = se.gendut.klipp.engine.Support.YES
+            override fun tenBit(mime: String) = if (mime == hevc) se.gendut.klipp.engine.Support.YES else se.gendut.klipp.engine.Support.NO
+            override val hdr = se.gendut.klipp.engine.Support.YES
+            override val dolbyVision = se.gendut.klipp.engine.Support.YES
+        }
+        // (the export's call: the sources probed, hlgReady = the settings' HLG; the dialog's: HDR possible with an HDR
+        // encoder, its own HLG readiness – see ExportOptions)
+        fun plan(s: ExportSettings, anyTen: Boolean?, hlgReady: Boolean = s.hlg) = se.gendut.klipp.engine.ExportPlan.resolve(s, 3840, 2160, 30.0,
+            anyHdr = true, anyTenBit = anyTen, graded = false, caps = caps, hlgReady = hlgReady, stills = true)
+        for ((s, ten) in listOf(
+            ExportSettings(hdr = true, dolby = true, bitDepth = 10, codec = hevc) to true,
+            ExportSettings(hdr = true, bitDepth = 8) to false,
+            ExportSettings(hdr = true, bitDepth = 0) to true,
+        )) {
+            val p = plan(s, anyTen = true)
+            assertEquals("$s", listOf(se.gendut.klipp.engine.ExportPlan.Kind.HDR_STILLS), p.warnings.map { it.kind })
+            assertFalse(p.hdr); assertFalse(p.hlg)
+            assertFalse("no HDR left in what runs", p.effective.hdr || p.effective.hlg || p.effective.dolby)
+            assertEquals("$s", ten, p.tenBit)
+            if (ten) assertEquals(hevc, p.effective.codec)
+            // the dialog's call and the export's give the same
+            assertEquals(p, plan(s, anyTen = true, hlgReady = true))
+        }
+    }
+
     @Test fun aSaveThatFailsLeavesNothingBehind() {
         val out = FrameHolds.fullFor(original, 2.0)!!
         FrameHolds.taker = { _, _, _, _, _ -> error("the chain stopped") }
