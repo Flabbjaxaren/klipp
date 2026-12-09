@@ -345,6 +345,17 @@ fun ExportDialog(
                             if (s.exportDate) 1 else 0, { s = s.copy(exportDate = it == 1) },
                             Modifier.weight(1f), height = 40.dp, tag = { if (it == 0) "exp:dateFirst" else "exp:dateNow" })
                     }
+                    // the sources: copied and verified first (a file changed while the export runs can't reach it), or
+                    // read in place (no room for copies – said what that can't see)
+                    if (!simple) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(stringResource(R.string.exportui_sources), color = K.OnSurfaceVar, fontSize = 13.sp)
+                        ConnectedToggleGroup(listOf(stringResource(R.string.exportui_sources_copy), stringResource(R.string.exportui_sources_direct)),
+                            if (s.copySources) 0 else 1, { s = s.copy(copySources = it == 0) },
+                            Modifier.weight(1f), height = 40.dp, tag = { if (it == 0) "exp:srcCopy" else "exp:srcDirect" })
+                    }
+                    if (!simple && !s.copySources) Text(stringResource(R.string.exportui_sources_direct_note), color = K.OnSurfaceVar, fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("exp:srcDirectNote"))
                     ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, hlgSdrNote, projectMono, hdrStills) { s = it }
                 }
                 Text(

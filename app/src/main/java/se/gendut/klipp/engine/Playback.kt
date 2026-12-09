@@ -1847,10 +1847,14 @@ object Exporter {
     @Volatile private var sourcesCheck: (suspend () -> String?)? = null
 
     /** The user's files the timeline's clips read (a ProRes intermediate stands for its source file). */
-    private fun sourcesOf(s: Snapshot, uriOf: (Long) -> Uri?): List<Uri> {
+    private fun sourcesOf(s: Snapshot, uriOf: (Long) -> Uri?): List<Uri> =
+        readsOf(s, uriOf).map { ProRes.originalOf(it) ?: it }.distinct()
+
+    /** The files the export reads for [s]'s clips (a ProRes source's intermediate, not the source). */
+    private fun readsOf(s: Snapshot, uriOf: (Long) -> Uri?): List<Uri> {
         val q = s.sequence ?: return emptyList()
         return (q.video + q.audio).flatMap { it.clips }.filter { it.enabled && it.item > 0 }.flatMap { listOfNotNull(it.item, it.layoutItem) }
-            .distinct().mapNotNull { uriOf(it) }.map { ProRes.originalOf(it) ?: it }.distinct()
+            .distinct().mapNotNull { uriOf(it) }.distinct()
     }
 
     private suspend fun exportWith(
@@ -1867,7 +1871,24 @@ object Exporter {
         // its transcript and analyses are being dropped – the export of this snapshot would use what was made of the old
         // file: it stops, said; exported again it takes the project as it now is)
         val known = sources.associateWith { SourceIds.gen(it) }
-        val gens = try {
+        // Copy first (the default, ExportSources): every source copied into the app's own folder, verified against its
+        // accepted identity, and only the copies read from here on – by the encoding and by everything made for it
+        // (freeze frames, reversed files, stand-ins, rendered effects, the mix). A source changed while the file is made
+        // can't reach it, also one changed and put back with its size and change time restored.
+        val frozen: ExportSources.Frozen? = if (!settings.copySources) null else try {
+            ExportJobs.checking(0)
+            // (a ProRes source is read through its intermediate – Klipp's own file, made for the source's generation:
+            // the source itself isn't copied, only a change of it still being dealt with stops the export)
+            sources.firstOrNull { SourceIds.beingHandled(it) }?.let { u -> return Result.failure(SourceChangedException(Str.t(R.string.playback_source_changed_before, SourceIds.nameOf(u)))) }
+            val reads = readsOf(s, uriOf)
+            ExportSources.freeze(context, reads, known + reads.associateWith { SourceIds.gen(it) }, "job" + System.nanoTime()) { ExportJobs.checking(it) }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (e: Throwable) { return Result.failure(e)
+        } finally { ExportJobs.checking(null) }
+        // Read in place (chosen when there's no room for copies): the sources hashed in full first, their size and change
+        // time watched while the file is made, and hashed again before it is published. What this can't see: a file
+        // changed and put back with its old change time forced (the export dialog says so).
+        val gens = if (frozen != null) known else try {
             ExportJobs.checking(0)
             var done = 0
             val got = HashMap<Uri, Int>()
@@ -1880,14 +1901,12 @@ object Exporter {
             }
             got
         } finally { ExportJobs.checking(null) }
-        // while the file is made: the sources' size and change time looked at every two seconds (a file written
-        // meanwhile – also one changed and changed back – changes its time), and their whole content hashed again once
-        // it is made, before it is published. What this can't see: a file changed and put back with its old change time
-        // forced – the export reads the sources in place, it doesn't copy them.
-        val watch = SourceWatch(context, gens.keys)
-        // (stopped however the export ends – an error before the file is made too)
+        val watch = if (frozen != null) null else SourceWatch(context, gens.keys)
+        // the export's addresses: the copies where there are copies
+        val xUriOf: (Long) -> Uri? = frozen?.uriOf(uriOf) ?: uriOf
+        // (stopped and deleted however the export ends – an error before the file is made too)
         try {
-            sourcesCheck = {
+            if (watch != null) sourcesCheck = {
                 watch.stop()
                 watch.changed()?.let { u -> Str.t(R.string.playback_source_changed_during, SourceIds.nameOf(u)) }
                     ?: SourceIds.afterExport(context, gens)?.let { (u, unreadable) ->
@@ -1895,35 +1914,35 @@ object Exporter {
                     }
             }
             // the freeze frames must exist (otherwise they became gaps in the file)
-            runCatching { FrameHolds.await(context, FrameHolds.holdsOf(s, uriOf)) }.onFailure { return Result.failure(it) }
+            runCatching { FrameHolds.await(context, FrameHolds.holdsOf(s, xUriOf)) }.onFailure { return Result.failure(it) }
             // the reversed clips' files likewise (otherwise they played forwards in the file)
-            runCatching { Reversals.await(context, s, uriOf) }.onFailure { return Result.failure(it) }
+            runCatching { Reversals.await(context, s, xUriOf) }.onFailure { return Result.failure(it) }
             // audio clips of a file's second, third … stream: their stand-ins (otherwise they played the first stream; one
             // that can't be made fails the export with the stream named, instead of a file with that sound missing)
-            runCatching { AudioStreams.await(context, s, uriOf, master, settings.audio) }.onFailure { return Result.failure(it) }
+            runCatching { AudioStreams.await(context, s, xUriOf, master, settings.audio) }.onFailure { return Result.failure(it) }
             // the rendered sound effects likewise (one that can't be made plays live)
-            runCatching { AudioRenders.await(context, s, uriOf) }
+            runCatching { AudioRenders.await(context, s, xUriOf) }
             // the clips' first frame times in the originals (their in points on their own frames, see FrameSnap)
-            runCatching { FrameSnap.await(context, s, uriOf) }
+            runCatching { FrameSnap.await(context, s, xUriOf) }
             // (F68, test builds: the sound mixed by the continuous core, once for every attempt below; a failure fails the
             // export – a project it can't play is exported the old way, the reason noted)
             val mix = if (!se.gendut.klipp.engine.mix.ContinuousAudio.export || !settings.audio) null else try {
                 se.gendut.klipp.engine.mix.ContinuousExport.render(
-                    context, s, uriOf, master, s.sequence?.sampleRate?.takeIf { it > 0 } ?: 48000, note = { se.gendut.klipp.CrashReport.note(it) },
+                    context, s, xUriOf, master, s.sequence?.sampleRate?.takeIf { it > 0 } ?: 48000, note = { se.gendut.klipp.CrashReport.note(it) },
                     // (the dialog says it: the sound is mixed first, how far)
                     progress = { ExportJobs.mixing(Math.round(it * 100)) },
                     boostDb = boostDb,
                 )
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { return Result.failure(e) }
             try {
-                return exportAttempts(context, s, uriOf, name, look, master, grades, fx, settings, side, onProgress, mix)
+                return exportAttempts(context, s, xUriOf, name, look, master, grades, fx, settings, side, onProgress, mix)
             } finally {
                 se.gendut.klipp.engine.mix.ContinuousExport.discard(mix)
                 sourcesCheck = null
             }
-    
         } finally {
-            watch.stop()
+            watch?.stop()
+            frozen?.release()
         }
     }
 

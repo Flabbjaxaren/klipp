@@ -468,4 +468,8 @@
     <string name="scope_act_left">Move left</string>
     <string name="scope_act_right">Move right</string>
     <string name="realmode_export_checking">Checking the source files … %1$d %%</string>
+    <string name="exportui_sources">Sources</string>
+    <string name="exportui_sources_copy">Copy first</string>
+    <string name="exportui_sources_direct">Read in place</string>
+    <string name="exportui_sources_direct_note">Read in place: a source changed while the file is made is found by its size, time and content – one put back with its old time is not. Copy first is safe.</string>
 </resources>

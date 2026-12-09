@@ -56,10 +56,16 @@ data class ExportSettings(
      */
     val exportDate: Boolean = false,
     val dolby: Boolean = false,
+    /**
+     * The sources copied (and verified) before the file is made, and only the copies read ([ExportSources]): a source
+     * changed meanwhile can't reach the file. false = read in place (no room for copies): a change is found by size,
+     * change time and the content's hash before publishing, but one put back with its old change time is not.
+     */
+    val copySources: Boolean = true,
 ) {
     fun toJson(): JSONObject = JSONObject().put("h", height).put("fps", fps).put("codec", codec).put("mbps", bitrateMbps.toDouble())
         .put("cbr", cbr).put("key", keyframeSec.toDouble()).put("high", highProfile).put("hdr", hdr)
-        .put("audio", audio).put("akbps", audioKbps).put("sr", sampleRate).put("mono", mono).put("bits", bitDepth).put("hlg", hlg).put("now", exportDate).put("dv", dolby)
+        .put("audio", audio).put("akbps", audioKbps).put("sr", sampleRate).put("mono", mono).put("bits", bitDepth).put("hlg", hlg).put("now", exportDate).put("dv", dolby).put("copy", copySources)
 
     /** Output frame size for a [w]×[h] project (even dimensions, as encoders require). */
     fun outputSize(w: Int, h: Int): Pair<Int, Int> {
@@ -106,6 +112,7 @@ data class ExportSettings(
                 o.optBoolean("hlg", false),
                 exportDate = o.optBoolean("now", false),
                 dolby = o.optBoolean("dv", false),
+                copySources = o.optBoolean("copy", true),
             )
         }
 

@@ -134,8 +134,10 @@ object ChannelLayouts {
      * The layout of [uri]'s stream [stream] of [count] channels as known now: the user's, the file's, else assumed. null
      * for mono and stereo (nothing to fold).
      */
-    fun of(uri: Uri, stream: Int, count: Int): ChannelLayout? {
+    fun of(uri0: Uri, stream: Int, count: Int): ChannelLayout? {
         if (count <= 2) return null
+        // (an export's copy of a source: what was chosen and learned for the source holds for it – ExportSources)
+        val uri = ExportSources.originalOf(uri0) ?: uri0
         val k = key(uri, stream)
         users[k]?.takeIf { it.count == count }?.let { return it }
         files[k]?.takeIf { it.count == count }?.let { return it }

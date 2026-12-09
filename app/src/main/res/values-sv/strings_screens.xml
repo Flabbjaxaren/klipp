@@ -468,4 +468,8 @@
     <string name="scope_act_left">Flytta vänster</string>
     <string name="scope_act_right">Flytta höger</string>
     <string name="realmode_export_checking">Kontrollerar källfilerna … %1$d %%</string>
+    <string name="exportui_sources">Källorna</string>
+    <string name="exportui_sources_copy">Kopiera först</string>
+    <string name="exportui_sources_direct">Läs på plats</string>
+    <string name="exportui_sources_direct_note">Läs på plats: en källa som ändras medan filen görs upptäcks på storlek, tid och innehåll – inte en som läggs tillbaka med sin gamla tid. Kopiera först är säkert.</string>
 </resources>

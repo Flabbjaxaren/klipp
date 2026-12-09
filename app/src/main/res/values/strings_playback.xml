@@ -70,4 +70,8 @@
     <string name="playback_source_changed_during">%1$s changed while it was exported – the file wasn\'t saved; export again</string>
     <string name="playback_source_changed_before">%1$s changed when the export began – the project now follows the new file; export again</string>
     <string name="playback_source_unreadable_after">%1$s couldn\'t be read after the export to check it was unchanged – the file wasn\'t saved; export again</string>
+    <string name="export_sources_no_space">Not enough space to copy the sources before the export (needs %1$s, %2$s free) – free some space, or choose Read in place under Sources</string>
+    <string name="export_sources_no_space_during">The space ran out while %1$s was copied for the export – free some space and export again</string>
+    <string name="export_sources_unstable">%1$s kept changing while it was copied for the export – the export stopped; export again when nothing writes the file</string>
+    <string name="export_sources_unreadable_copy">The copy of %1$s couldn\'t be kept – the export stopped</string>
 </resources>

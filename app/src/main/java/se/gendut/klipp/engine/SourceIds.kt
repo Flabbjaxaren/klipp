@@ -207,14 +207,7 @@ object SourceIds {
         worker.execute {
             try {
                 val h = hash(c, u, stop)
-                if (h != null) {
-                    val was = records[k]
-                    when {
-                        was == null -> { records[k] = Record(-1, -1, h, 1); save() }
-                        was.sha256 == null -> { records[k] = was.copy(sha256 = h); save() }
-                        was.sha256 != h -> changed(u, was.copy(sha256 = h, gen = was.gen + 1))
-                    }
-                }
+                if (h != null) adopt(u, h)
                 if (h != null) hashedAt[k] = android.os.SystemClock.elapsedRealtime()
                 done.complete(h != null)
             } catch (e: Throwable) {
@@ -291,8 +284,23 @@ object SourceIds {
         return out
     }
 
-    /** A source's name for messages (its last path part). */
-    fun nameOf(u: Uri): String = u.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: u.toString()
+    /** The content hash [h] read from [u] (in full, twice alike when the export copies it): its generation now. */
+    private fun adopt(u: Uri, h: String): Int {
+        val k = u.toString()
+        val was = records[k]
+        return when {
+            was == null -> { records[k] = Record(-1, -1, h, 1); save(); 1 }
+            was.sha256 == null -> { records[k] = was.copy(sha256 = h); save(); was.gen }
+            was.sha256 != h -> { changed(u, was.copy(sha256 = h, gen = was.gen + 1)); was.gen + 1 }
+            else -> was.gen
+        }
+    }
+
+    /** [ExportSources]: [u]'s whole content read as [h] (twice alike) – its generation now (a new one if it changed). */
+    fun accept(c: Context, u: Uri, h: String): Int { load(c); return synchronized(this) { adopt(u, h) } }
+
+    /** A source's name for messages (its last path part; an export's copy is named as its original). */
+    fun nameOf(u: Uri): String = ExportSources.originalOf(u)?.let { return nameOf(it) } ?: u.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: u.toString()
 
     // ------------------------------------------------------------------ on disk
 
