@@ -1,0 +1,68 @@
+# Vendored from FilmCraft 72831a4dc2ad79f43235bf0c175c9a58afdd67f0 (crates/engine), see ../README.md. The original's
+# workspace keys are written out: the vendored filmcraft-project and filmcraft-edit are paths, the other FilmCraft
+# crates are git dependencies at the same commit. (Built through rust/, whose [patch] puts the vendored crates in
+# place of the git ones for every FilmCraft crate that uses them.)
+[package]
+name = "filmcraft-engine"
+description = "FilmCraft engine façade: session, command registry, history, media pool"
+version = "0.17.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.95"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+cognitive_complexity = "deny"
+too_many_arguments = "deny"
+wildcard_imports = "deny"
+dbg_macro = "warn"
+todo = "warn"
+needless_range_loop = "allow"
+type_complexity = "allow"
+
+[features]
+default = []
+# Speech-to-text with Whisper (candle, CPU). Off by default and in wasm builds.
+whisper = ["filmcraft-speech/whisper"]
+# Speech-model downloads over HTTPS.
+speech-download = ["filmcraft-speech/download"]
+# Natural voices for Text to Speech: Kokoro-82M on candle (CPU) and their download.
+neural-voices = ["filmcraft-tts/kokoro", "speech-download"]
+
+[dependencies]
+filmcraft-time = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-geom = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-color = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-frame = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-media = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-codecs = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-project = { path = "../project", version = "0.17.0" }
+filmcraft-edit = { path = "../edit", version = "0.17.0" }
+filmcraft-render = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-scopes = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-text = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-audio-dsp = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-export = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-mxf = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-format = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-interchange = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-captions = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-speech = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-tts = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+thiserror = "2"
+log = "0.4"
+roxmltree = "0.21"
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+craft-docpath = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "c5a1cbfb5f9049f9270955caffb5bee5997aebf7" }
+web-time = "1"
+
+[dev-dependencies]
+filmcraft-testkit = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+filmcraft-audio-dsp = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0", features = ["test-util"] }
+filmcraft-dng = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0", features = ["writer"] }
+filmcraft-isobmff = { git = "https://github.com/storytold/filmcraft", rev = "72831a4dc2ad79f43235bf0c175c9a58afdd67f0" }
+image = { version = "0.25", default-features = false, features = ["png", "gif"] }

@@ -593,7 +593,6 @@ dependencies = [
 [[package]]
 name = "filmcraft-edit"
 version = "0.17.0"
-source = "git+https://github.com/storytold/filmcraft?rev=72831a4dc2ad79f43235bf0c175c9a58afdd67f0#72831a4dc2ad79f43235bf0c175c9a58afdd67f0"
 dependencies = [
  "filmcraft-project",
  "filmcraft-time",
@@ -603,7 +602,6 @@ dependencies = [
 [[package]]
 name = "filmcraft-engine"
 version = "0.17.0"
-source = "git+https://github.com/storytold/filmcraft?rev=72831a4dc2ad79f43235bf0c175c9a58afdd67f0#72831a4dc2ad79f43235bf0c175c9a58afdd67f0"
 dependencies = [
  "chrono",
  "craft-docpath",
@@ -843,7 +841,6 @@ source = "git+https://github.com/storytold/filmcraft?rev=72831a4dc2ad79f43235bf0
 [[package]]
 name = "filmcraft-project"
 version = "0.17.0"
-source = "git+https://github.com/storytold/filmcraft?rev=72831a4dc2ad79f43235bf0c175c9a58afdd67f0#72831a4dc2ad79f43235bf0c175c9a58afdd67f0"
 dependencies = [
  "filmcraft-color",
  "filmcraft-geom",

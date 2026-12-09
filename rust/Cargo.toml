@@ -29,6 +29,14 @@ tract-pulse = "=0.21.4"
 tract-hir = "=0.21.4"
 jni = { version = "0.21", default-features = false }
 
+# FilmCraft crates Klipp changes, vendored in third_party/filmcraft from the same commit (what was changed and why:
+# third_party/filmcraft/README.md). The patch puts them in place of the git crates for every FilmCraft crate that uses
+# them, so the build has one copy of each (check with `cargo tree -d`).
+[patch."https://github.com/storytold/filmcraft"]
+filmcraft-project = { path = "../third_party/filmcraft/project" }
+filmcraft-edit = { path = "../third_party/filmcraft/edit" }
+filmcraft-engine = { path = "../third_party/filmcraft/engine" }
+
 [profile.release]
 opt-level = 3
 # the whole engine is optimized as one unit (faster DSP and decoding on the phone's cores; longer build)

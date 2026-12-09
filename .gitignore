@@ -11,6 +11,9 @@ local.properties
 
 # Rust
 rust/target/
+# the vendored FilmCraft crates built on their own (cargo test in third_party/filmcraft/<crate>)
+third_party/filmcraft/*/target/
+third_party/filmcraft/*/Cargo.lock
 
 # The built engine bridge (libklipp_bridge.so): built from rust/ with cargo-ndk (see README), CI builds it too
 app/src/main/jniLibs/
