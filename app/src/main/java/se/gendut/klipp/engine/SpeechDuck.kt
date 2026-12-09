@@ -1,7 +1,6 @@
 package se.gendut.klipp.engine
 
 import kotlin.math.max
-import kotlin.math.min
 
 /**
  * Ducking from the words (pure, testable): with a transcript, the music is lowered where words are spoken – not
@@ -55,17 +54,32 @@ object SpeechDuck {
         return p.last().second
     }
 
-    /** Words that are speech: spoken while some clip on another track than the music plays (not the music's own lyrics). */
-    fun speechOnly(words: List<Pair<Double, Double>>, others: List<Pair<Double, Double>>): List<Pair<Double, Double>> =
-        words.filter { (a, b) -> others.any { (s, e) -> min(b, e) - max(a, s) > 0.02 } }
+    /**
+     * A word of the sequence transcript as ducking sees it: its timeline seconds and where it is heard – the audio track
+     * (engine index, 0 = A1), the clip, and whether that clip plays backwards. Every source keeps its words in the
+     * engine's list (A15-F27), so a word is judged by where it is heard, never by what else plays at that time.
+     */
+    data class HeardWord(val start: Double, val end: Double, val track: Int, val clip: Long, val reversed: Boolean = false)
 
     /**
-     * The words that are speech, from (start, end, the clip it was heard in): never a word of the music track's own clips
-     * ([music]) – a lyric video's captions give the music a transcript, and its words counted wherever another track made
-     * a sound under them (the alpha.15 review's F27) – and the rest only where a clip on another track plays ([others]).
+     * The words the music on audio track [music] is lowered under: words heard on another audio track that plays
+     * ([plays]: as playback decides it – CompositionBuilder.trackPlays: not muted, not left out by another track's solo,
+     * not silent), in a clip that is on ([enabled]), and heard forwards (speech played backwards has no words to make
+     * room for). Never the music track's own words – a lyric video's captions give the music a transcript (the alpha.15
+     * review's F27: they were counted wherever another track made a sound under them, and the dialogue's words under the
+     * music were dropped by the engine).
      */
-    fun speechWords(heard: List<Triple<Double, Double, Long>>, music: Set<Long>, others: List<Pair<Double, Double>>): List<Pair<Double, Double>> =
-        speechOnly(heard.filter { it.third !in music }.map { it.first to it.second }, others)
+    fun duckWords(words: List<HeardWord>, music: Int, plays: (Int) -> Boolean, enabled: (Long) -> Boolean): List<Pair<Double, Double>> =
+        words.filter { it.track != music && it.track >= 0 && !it.reversed && plays(it.track) && enabled(it.clip) && it.end > it.start }
+            .map { it.start to it.end }
+
+    /** [duckWords] in the sequence [q] as it plays: its tracks as [CompositionBuilder.trackPlays] plays them, its clips that are on. */
+    fun duckWords(words: List<HeardWord>, q: SequenceSnap, music: Int): List<Pair<Double, Double>> {
+        val anySolo = q.audio.any { it.solo }
+        val plays = q.audio.map { CompositionBuilder.trackPlays(it, anySolo, 1f) }
+        val on = q.audio.flatMap { it.clips }.associate { it.id to it.enabled }
+        return duckWords(words, music, { plays.getOrElse(it) { false } }, { on[it] == true })
+    }
 
     /** The level a clip is ducked from: its own, or with volume keys on it (an earlier ducking) the highest of them. */
     fun baseLevel(level: Double, keys: List<Double>): Double = keys.maxOrNull() ?: level

@@ -24,24 +24,46 @@ class SpeechDuckTest {
         assertTrue(k.first().second < 0.0 && k.first().second > -10.0)
     }
 
-    @Test fun lyricsInTheMusicAreNotSpeech() {
-        // words only where another track plays count
-        val w = SpeechDuck.speechOnly(listOf(1.0 to 1.5, 8.0 to 8.5), listOf(0.0 to 5.0))
-        assertEquals(listOf(1.0 to 1.5), w)
+    /**
+     * The alpha.15 review's F27: a word is speech by where it is heard – the track and clip each word carries, now that
+     * the engine keeps every source's words. The music track's own words (a lyric video's captions gave the music a
+     * transcript) are never speech, whatever plays under them; the dialogue's words under the music all count.
+     */
+    @Test fun theMusicTracksOwnWordsAreNeverSpeechAndTheDialogueUnderItAlwaysIs() {
+        // A1 (0) the music with its sung words, A2 (1) the dialogue, at the same times – words starting together too
+        val heard = listOf(
+            SpeechDuck.HeardWord(1.0, 1.5, track = 0, clip = 1), SpeechDuck.HeardWord(1.0, 1.4, track = 1, clip = 7),
+            SpeechDuck.HeardWord(2.0, 2.5, track = 1, clip = 7), SpeechDuck.HeardWord(8.0, 8.5, track = 0, clip = 2),
+        )
+        val w = SpeechDuck.duckWords(heard, music = 0, plays = { true }, enabled = { true })
+        assertEquals(listOf(1.0 to 1.4, 2.0 to 2.5), w)
+        // with the music on A2, A1's words are the speech
+        assertEquals(listOf(1.0 to 1.5, 8.0 to 8.5), SpeechDuck.duckWords(heard, music = 1, plays = { true }, enabled = { true }))
     }
 
     /**
-     * The alpha.15 review's F27: a word is speech by the clip it was heard in – the music track's own words (a lyric video's
-     * captions gave the music a transcript) were counted wherever another track made a sound under them, and the
-     * dialogue's words dropped where the music track claimed the range.
+     * Only words heard as playback plays them count (CompositionBuilder.trackPlays): not a muted track's, not those of a
+     * track left out by another's solo, not a turned-off clip's, not a reversed clip's (no words to make room for).
      */
-    @Test fun theMusicTracksOwnWordsAreNotSpeechWhateverPlaysUnderThem() {
-        // (start, end, the clip it was heard in): 1 and 2 are the music's clips, 7 the dialogue's
-        val heard = listOf(Triple(1.0, 1.5, 1L), Triple(2.0, 2.5, 7L), Triple(8.0, 8.5, 2L))
-        val w = SpeechDuck.speechWords(heard, music = setOf(1L, 2L), others = listOf(0.0 to 10.0))
-        assertEquals(listOf(2.0 to 2.5), w)
-        // a word of no known clip is judged by what plays under it, as before
-        assertEquals(listOf(3.0 to 3.4), SpeechDuck.speechWords(listOf(Triple(3.0, 3.4, 0L), Triple(12.0, 12.4, 0L)), emptySet(), listOf(0.0 to 10.0)))
+    @Test fun onlyWordsOfTracksThatPlayAndClipsThatAreOnCount() {
+        fun clip(id: Long, on: Boolean = true) = se.gendut.klipp.engine.ClipSnap(id, id, "c$id", 0.0, 10.0, 0.0, 1.0, null, enabled = on)
+        fun track(id: Long, c: se.gendut.klipp.engine.ClipSnap, muted: Boolean = false, solo: Boolean = false) =
+            se.gendut.klipp.engine.TrackSnap(id, "A$id", false, muted, listOf(c), solo = solo)
+        // A1 music (clip 1), A2 speaker one (clip 2), A3 speaker two (clip 3): one word each at 1 s, and A3 reversed at 3 s
+        val heard = listOf(
+            SpeechDuck.HeardWord(1.0, 1.4, 0, 1), SpeechDuck.HeardWord(1.0, 1.4, 1, 2), SpeechDuck.HeardWord(1.0, 1.4, 2, 3),
+            SpeechDuck.HeardWord(3.0, 3.4, 2, 3, reversed = true),
+        )
+        fun q(a2Muted: Boolean = false, a3Solo: Boolean = false, a3On: Boolean = true) = se.gendut.klipp.engine.SequenceSnap(1920, 1080, 10.0, emptyList(),
+            listOf(track(1, clip(1)), track(2, clip(2), muted = a2Muted), track(3, clip(3, a3On), solo = a3Solo)))
+        // both speakers (the same time, two sources: both kept), never the music, never the reversed word
+        assertEquals(listOf(1.0 to 1.4, 1.0 to 1.4), SpeechDuck.duckWords(heard, q(), music = 0))
+        // A2 muted: only A3
+        assertEquals(1, SpeechDuck.duckWords(heard, q(a2Muted = true), music = 0).size)
+        // A3 solo: A2 is left out, A3 counts
+        assertEquals(1, SpeechDuck.duckWords(heard, q(a3Solo = true), music = 0).size)
+        // A3's clip off and A2 muted: nothing to duck for
+        assertEquals(emptyList<Pair<Double, Double>>(), SpeechDuck.duckWords(heard, q(a2Muted = true, a3On = false), music = 0))
     }
 
     /** A narration made in the app has no transcript: its clip counts as spoken, start to end – a sound effect doesn't. */

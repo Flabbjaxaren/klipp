@@ -26,7 +26,7 @@
     <string name="edit_view_timeline">Tidslinje</string>
     <string name="edit_view_transcript">Transkription</string>
     <string name="transcript_make_captions">Skapa undertexter</string>
-    <string name="transcript_bulk_scope">Pauser (tystnader inom en tagning) och utfyllnadsord tas bort på alla olåsta spår, och luckorna stängs.</string>
+    <string name="transcript_bulk_scope">Pauser (tystnader inom en tagning) och utfyllnadsord på de visade spåren tas bort på alla olåsta spår, och luckorna stängs – aldrig där ord på ett annat spår sägs.</string>
     <string name="transcript_cut_range">Tas bort: %1$s – %2$s (%3$s s)</string>
     <string name="transcript_cut_nothing">Inget spår är målspår eller synklåst – inget skulle tas bort. Tryck på ett spårhuvud i tidslinjen för att göra det till målspår.</string>
     <string name="transcript_cut_later_moves">Det som kommer efter flyttas %1$s s tidigare på de spåren.</string>
@@ -48,4 +48,10 @@
         <item quantity="one">%1$d spår</item>
         <item quantity="other">%1$d spår</item>
     </plurals>
+    <plurals name="transcript_sel_others">
+        <item quantity="one">+%1$d ord på %2$s</item>
+        <item quantity="other">+%1$d ord på %2$s</item>
+    </plurals>
+    <string name="transcript_cut_others">Andra källors ord i området försvinner också: %1$s</string>
+    <string name="transcript_sources">Ord från</string>
 </resources>

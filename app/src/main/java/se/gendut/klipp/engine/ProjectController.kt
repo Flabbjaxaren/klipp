@@ -3573,17 +3573,16 @@ class ProjectController(
         val beside = q.audio.withIndex().filter { (i, t) -> i != track && CompositionBuilder.trackPlays(t, anySolo, 1f) }.map { it.value }
         if (beside.none { t -> t.clips.any { it.enabled } })
             return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_speech)))
-        // with a transcript: lowered under the words (SpeechDuck), not under every sound on the other tracks
-        val others = beside.flatMap { t -> t.clips.filter { it.enabled }.map { it.start to it.start + it.duration } }
-        val heard = engine.tryExec("transcript.inspect").getOrNull()?.optJSONArray("words")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty()
-        val words = heard.map { Triple(it.optLong("start") / TICKS_PER_SECOND.toDouble(), it.optLong("end") / TICKS_PER_SECOND.toDouble(), it.optLong("clip")) }
-        // (a word heard in one of the music track's own clips is never speech)
-        val spoken = SpeechDuck.speechWords(words, q.audio[track].clips.mapTo(HashSet()) { it.id }, others)
+        // with a transcript: lowered under the words (SpeechDuck), not under every sound on the other tracks. Every source
+        // keeps its words (A15-F27), each with the track and clip it is heard in: the words of the tracks beside the music
+        // that play, in clips that are on – never the music track's own (a lyric transcript), and not by time overlap
+        val heard = engine.tryExec("transcript.inspect").getOrNull()?.optJSONArray("words")?.let { a -> (0 until a.length()).map { txWordOf(a.getJSONObject(it), it) } }.orEmpty()
+        val spoken = SpeechDuck.duckWords(heard.map { SpeechDuck.HeardWord(it.start, it.end, it.track, it.clip, it.reversed) }, q, track)
         if (spoken.size >= 3) {
             // and the voices made in the app that have no transcript: a text read aloud, a recorded voice-over
             val voices = SpeechDuck.voices(
                 beside.flatMap { t -> t.clips.filter { it.enabled }.map { Triple(it.item, it.start, it.start + it.duration) } },
-                heard.mapTo(HashSet()) { it.optLong("item") },
+                heard.mapTo(HashSet()) { it.item },
             ) { item -> uris[item]?.path?.let { p -> p.contains("/files/speech/") || p.contains("/files/voiceover/") } == true }
             val regions = SpeechDuck.regions(spoken + voices)
             var n = 0
@@ -4721,47 +4720,96 @@ class ProjectController(
 
     // ------------------------------------------------------------------ text-based editing (the engine's transcript.*)
 
-    /** A word of the sequence transcript: its index (what transcript.extract takes), text and timeline seconds. */
-    data class TxWord(val i: Int, val text: String, val start: Double, val end: Double)
+    /**
+     * A word of the sequence transcript: its index in the list (what transcript.extract's from/to take), text and timeline
+     * seconds – and where it is heard (A15-F27: every source keeps its words where clips on several tracks play at once):
+     * its [clip] and its [index] in the transcript that clip reads (together the word's identity – what a cut names), the
+     * media [item], the audio [track] (engine index, 0 = A1) and its [trackId], the [stream] and [channels] the clip plays,
+     * and whether the clip plays backwards ([reversed]).
+     */
+    data class TxWord(
+        val i: Int, val text: String, val start: Double, val end: Double,
+        val clip: Long = 0, val index: Int = i, val item: Long = 0, val track: Int = 0, val trackId: Long = 0,
+        val stream: Int = 0, val channels: List<Int> = emptyList(), val reversed: Boolean = false,
+    ) {
+        val mid get() = (start + end) / 2
+        /** The word picked: its clip and its index there (unique in a sequence). */
+        val key get() = clip to index
+        /** The source it is heard from: one track's clips of one sound of one media item. */
+        val source get() = SourceKey(trackId, item, stream, channels)
+        /** The same word heard through another clip at the same time (one file on two tracks, streams reading one transcript). */
+        val twinKey get() = TwinKey(item, index, start, end, text)
+    }
+
+    data class SourceKey(val trackId: Long, val item: Long, val stream: Int, val channels: List<Int>)
+    data class TwinKey(val item: Long, val index: Int, val start: Double, val end: Double, val text: String)
 
     /** Increases when a transcript changed (the transcript view re-reads the words). */
     var transcriptRevision by mutableIntStateOf(0)
         private set
 
-    /** The media items the audio tracks' (enabled) clips use – what a transcript is made for. */
-    fun speechItems(): List<Long> = snapshot.sequence?.audio.orEmpty().flatMap { t -> t.clips.filter { it.enabled && it.item > 0 } }.map { it.item }.distinct()
+    /**
+     * The sounds the audio tracks' (enabled) clips play – each gets a transcript of its own (a camera file's two
+     * microphones on A1 and A2 speak different words).
+     */
+    fun speechSounds(): List<SpeechSource> = snapshot.sequence?.audio.orEmpty().flatMap { t -> t.clips.filter { it.enabled && it.item > 0 } }.map { SpeechSource.of(it) }.distinct()
 
-    /** The sequence transcript: words in timeline order and paragraphs (word index ranges split at pauses). */
-    data class TxText(val words: List<TxWord>, val paragraphs: List<IntRange>)
+    /**
+     * The sequence transcript as the view shows it: the shown sources' words in reading order (each source's paragraphs,
+     * by time), the paragraphs (index ranges into [words]), and [all] the words of every source – what a cut can take.
+     */
+    data class TxText(val words: List<TxWord>, val paragraphs: List<IntRange>, val all: List<TxWord> = words, val sources: List<TxSource> = emptyList())
 
-    /** The words of the sequence transcript (empty without transcripts). */
-    suspend fun transcriptWords(): TxText = editLock.withLock {
-        val r = engine.tryExec("transcript.inspect").getOrNull() ?: return@withLock TxText(emptyList(), emptyList())
+    /** An audio track that has words in the transcript: shown in the view or not (the view's choice, not the project's). */
+    data class TxSource(val trackId: Long, val track: Int, val words: Int, val shown: Boolean)
+
+    /** The words of the sequence transcript, every source's (empty without transcripts). */
+    suspend fun transcriptWords(): List<TxWord> = editLock.withLock {
+        val r = engine.tryExec("transcript.inspect").getOrNull() ?: return@withLock emptyList()
         val a = r.optJSONArray("words") ?: JSONArray()
-        val words = (0 until a.length()).map { k ->
-            val o = a.getJSONObject(k)
-            TxWord(o.optInt("i", k), o.optString("text"), o.optLong("start") / TICKS_PER_SECOND.toDouble(), o.optLong("end") / TICKS_PER_SECOND.toDouble())
-        }
-        val p = r.optJSONArray("paragraphs") ?: JSONArray()
-        val paras = (0 until p.length()).map { k -> p.getJSONObject(k).let { it.optInt("from")..it.optInt("to") } }.filter { !it.isEmpty() && it.last < words.size }
-        TxText(words, paras.ifEmpty { if (words.isEmpty()) emptyList() else listOf(words.indices) })
+        (0 until a.length()).map { k -> txWordOf(a.getJSONObject(k), k) }
+    }
+
+    /** A word of transcript.inspect's list ([k]: its place there). */
+    private fun txWordOf(o: JSONObject, k: Int) = TxWord(
+        o.optInt("i", k), o.optString("text"), o.optLong("start") / TICKS_PER_SECOND.toDouble(), o.optLong("end") / TICKS_PER_SECOND.toDouble(),
+        clip = o.optLong("clip"), index = o.optInt("index", k), item = o.optLong("item"), track = o.optInt("track"), trackId = o.optLong("trackId"),
+        stream = o.optInt("stream"), channels = o.optJSONArray("channels")?.let { a -> List(a.length()) { a.optInt(it) } }.orEmpty(),
+        reversed = o.optBoolean("reversed"),
+    )
+
+    /** The audio tracks (ids) whose words the transcript view leaves out, for this project load. */
+    private var hiddenTx by mutableStateOf(0L to emptySet<Long>())
+    val hiddenTranscriptTracks: Set<Long> get() = hiddenTx.takeIf { it.first == projectEpoch }?.second.orEmpty()
+
+    /** Show or leave out the words of audio track [trackId] in the transcript view (the words stay stored). */
+    fun showTranscriptTrack(trackId: Long, shown: Boolean) {
+        val now = hiddenTranscriptTracks
+        hiddenTx = projectEpoch to (if (shown) now - trackId else now + trackId)
     }
 
     /**
-     * Store a media item's transcript: words as (text, media start s, media end s). Replaces an earlier one. [epoch] and
-     * [file]: the project load and the item's file the words were heard in – stored only if the item is still that
-     * ([mayStoreTranscript]). False = not stored.
+     * Store a transcript of media item [item]'s sound [sound] (its audio stream and channels – what a clip plays; null:
+     * the item's one transcript for every clip): words as (text, media start s, media end s). Replaces an earlier one of
+     * that sound. [epoch] and [file]: the project load and the item's file the words were heard in – stored only if the
+     * item is still that ([mayStoreTranscript]). False = not stored.
      */
-    suspend fun setTranscript(item: Long, language: String, words: List<SpeechLine>, epoch: Long? = null, file: Uri? = null): Boolean = editLock.withLock {
+    suspend fun setTranscript(item: Long, language: String, words: List<SpeechLine>, epoch: Long? = null, file: Uri? = null, sound: SpeechSource? = null): Boolean = editLock.withLock {
         if (!mayStoreTranscript(item, epoch, file)) return@withLock false
         val arr = JSONArray()
         for (w in words) arr.put(JSONObject().put("text", w.text).put("start", secToTicks(w.start)).put("end", secToTicks(maxOf(w.end, w.start))))
         val tr = JSONObject().put("language", language).put("source", "whisper").put("speakers", JSONArray()).put("words", arr)
-        se.gendut.klipp.CrashReport.note("text edit: transcript for item $item, ${words.size} words")
-        engine.tryExec("transcript.set", JSONObject().put("item", item).put("transcript", tr)).onFailure { onMessage(friendly(it.message)) }
+        se.gendut.klipp.CrashReport.note("text edit: transcript for item $item stream ${sound?.stream}, ${words.size} words")
+        engine.tryExec("transcript.set", soundParams(JSONObject().put("item", item).put("transcript", tr), sound)).onFailure { onMessage(friendly(it.message)) }
         refresh()
         transcriptRevision++
         true
+    }
+
+    /** [p] with the sound's stream and channels (as transcript.set / delete / klipp.transcriptOf take them). */
+    private fun soundParams(p: JSONObject, sound: SpeechSource?): JSONObject {
+        if (sound != null) p.put("stream", sound.stream).put("channels", JSONArray(sound.channels))
+        return p
     }
 
     /**
@@ -4772,27 +4820,41 @@ class ProjectController(
     private fun mayStoreTranscript(item: Long, epoch: Long?, file: Uri?): Boolean =
         se.gendut.klipp.AnalysisGuard.sameLoad(epoch, projectEpoch) && (file == null || se.gendut.klipp.AnalysisGuard.sameFile(file, uriOf(item)))
 
-    /** One media item's transcript: words with media seconds (empty without a transcript). */
-    suspend fun mediaWords(item: Long): List<SpeechLine> = editLock.withLock {
-        val a = engine.tryExec("klipp.transcriptOf", JSONObject().put("item", item)).getOrNull()?.optJSONArray("words") ?: return@withLock emptyList()
+    /**
+     * One media item's transcript: words with media seconds (empty without a transcript) – of the sound [sound] (a clip's
+     * stream and channels, as that clip reads it); null: the one the source view shows (the first stream's, else the
+     * item's main transcript).
+     */
+    suspend fun mediaWords(item: Long, sound: SpeechSource? = null): List<SpeechLine> = editLock.withLock {
+        val a = engine.tryExec("klipp.transcriptOf", soundParams(JSONObject().put("item", item), sound)).getOrNull()?.optJSONArray("words") ?: return@withLock emptyList()
         (0 until a.length()).map { k ->
             val o = a.getJSONObject(k)
             SpeechLine(o.optLong("start") / TICKS_PER_SECOND.toDouble(), o.optLong("end") / TICKS_PER_SECOND.toDouble(), o.optString("text"))
         }
     }
 
-    /** Remove a media item's transcript (a new run found no speech in it). [epoch], [file]: as [setTranscript]. */
-    suspend fun deleteTranscript(item: Long, epoch: Long? = null, file: Uri? = null): Boolean = editLock.withLock {
+    /**
+     * Remove a media item's transcript of [sound] (a new run found no speech in it; null: all of the item's).
+     * [epoch], [file]: as [setTranscript].
+     */
+    suspend fun deleteTranscript(item: Long, epoch: Long? = null, file: Uri? = null, sound: SpeechSource? = null): Boolean = editLock.withLock {
         if (!mayStoreTranscript(item, epoch, file)) return@withLock false
-        if (engine.tryExec("transcript.delete", JSONObject().put("items", JSONArray().put(item))).isSuccess) { refresh(); transcriptRevision++ }
+        if (engine.tryExec("transcript.delete", soundParams(JSONObject().put("items", JSONArray().put(item)), sound)).isSuccess) { refresh(); transcriptRevision++ }
         true
     }
 
-    /** Remove words [from]..[to] (indices) from the timeline and close the gap on all synced tracks – one undo step. */
-    fun extractWords(from: Int, to: Int) = scope.launch { editLock.withLock {
-        se.gendut.klipp.CrashReport.note("text edit: extract words $from..$to")
+    /**
+     * Remove the picked [words] from the timeline and close the gap – one undo step. The words are named by identity
+     * (clip + index), so of several sources speaking at once the one picked sets the range; the range (their earliest
+     * start to their latest end, widened to frames) is cut on every unlocked track that is targeted or sync-locked, so
+     * every word there whose middle lies in it goes too – what the transcript view's summary says ([se.gendut.klipp.transcriptCut]).
+     */
+    fun extractWords(words: List<TxWord>) = scope.launch { editLock.withLock {
+        if (words.isEmpty()) return@withLock
+        se.gendut.klipp.CrashReport.note("text edit: extract ${words.size} words")
+        val picked = JSONArray().apply { for (w in words) put(JSONObject().put("clip", w.clip).put("index", w.index)) }
         group(Str.t(R.string.projectcontroller_undo_delete_text)) {
-            engine.tryExec("transcript.extract", JSONObject().put("from", from).put("to", to)).onFailure { onMessage(friendly(it.message)) }
+            engine.tryExec("transcript.extract", JSONObject().put("words", picked)).onFailure { onMessage(friendly(it.message)) }
             sweepSlivers()
         }
         refresh()
@@ -4803,12 +4865,23 @@ class ProjectController(
     /**
      * Remove the pauses between words (longer than [minSec], keeping [keepSec] on each side) – within a take: between
      * words of one clip, or of pieces of the same file lying end to end (the bridge's own command; the engine's takes
-     * every stretch without words, and removed the pictures between two interviews with it).
+     * every stretch without words, and removed the pictures between two interviews with it). [tracks]: the audio tracks
+     * (ids) whose takes are looked through (null: all); a pause goes only where no other track's words are spoken.
      */
-    fun removePauses(minSec: Double, keepSec: Double) = transcriptCut("klipp.removePauses", JSONObject().put("minSeconds", minSec).put("keepSeconds", keepSec), R.string.projectcontroller_undo_remove_pauses)
+    fun removePauses(minSec: Double, keepSec: Double, tracks: Collection<Long>? = null) =
+        transcriptCut("klipp.removePauses", withTracks(JSONObject().put("minSeconds", minSec).put("keepSeconds", keepSec), tracks), R.string.projectcontroller_undo_remove_pauses)
 
-    /** Remove filler words ("eh", "öh", "um" …). */
-    fun removeFillers() = transcriptCut("transcript.removeFillers", JSONObject().put("fillers", JSONArray(FILLERS)), R.string.projectcontroller_undo_remove_fillers)
+    /**
+     * Remove filler words ("eh", "öh", "um" …) of [tracks] (ids; null: all) – never one another track's words are
+     * spoken over (the engine leaves it).
+     */
+    fun removeFillers(tracks: Collection<Long>? = null) =
+        transcriptCut("transcript.removeFillers", withTracks(JSONObject().put("fillers", JSONArray(FILLERS)), tracks), R.string.projectcontroller_undo_remove_fillers)
+
+    private fun withTracks(p: JSONObject, tracks: Collection<Long>?): JSONObject {
+        if (tracks != null) p.put("tracks", JSONArray(tracks.toList()))
+        return p
+    }
 
     private fun transcriptCut(cmd: String, p: JSONObject, label: Int) = scope.launch { editLock.withLock {
         var removed = 0

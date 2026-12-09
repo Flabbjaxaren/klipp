@@ -59,9 +59,12 @@ fun TranscriptView(controller: ProjectController, state: EditorState, modifier: 
     val haptics = rememberHaptics()
     val ctx = LocalContext.current
     val ac = AutoCaptions
-    var text by remember { mutableStateOf<ProjectController.TxText?>(null) }
+    var all by remember { mutableStateOf<List<ProjectController.TxWord>?>(null) }
     // re-read after every change of the timeline or the transcripts (deleted words, undo …)
-    LaunchedEffect(controller.revision, controller.transcriptRevision) { text = controller.transcriptWords() }
+    LaunchedEffect(controller.revision, controller.transcriptRevision) { all = controller.transcriptWords() }
+    // every source's words are stored; the view shows the tracks not left out (A15-F27)
+    val hidden = controller.hiddenTranscriptTracks
+    val text = remember(all, hidden) { all?.let { transcriptLayout(it, hidden) } }
     /** The selection: the word tapped first and the one tapped last (indices into the words). */
     var anchor by remember { mutableStateOf<Int?>(null) }
     var end by remember { mutableStateOf<Int?>(null) }
@@ -76,7 +79,7 @@ fun TranscriptView(controller: ProjectController, state: EditorState, modifier: 
             Text(ac.phase, color = K.OnSurface, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             androidx.compose.material3.LinearProgressIndicator(progress = { busy }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), color = K.Primary)
             PillButton(stringResource(R.string.titleui_cancel), { ac.cancel() }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), icon = Ic.Close, filled = false)
-        } else if (t == null || t.words.isEmpty() || redo) Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+        } else if (t == null || t.all.isEmpty() || redo) Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
             // no transcript yet (or listen again, e.g. in another language): pick a language and quality and listen
             // (scrolls, and ends clear of the dock that lies over the page's bottom)
             val pick = rememberSpeechPick()
@@ -105,13 +108,17 @@ fun TranscriptView(controller: ProjectController, state: EditorState, modifier: 
                 onDeselect = { anchor = null; end = null },
                 onDelete = { r ->
                     state.playing = false
-                    controller.extractWords(t.words[r.first].i, t.words[r.last].i)
+                    // the picked words by identity: of two sources speaking at once, the one picked sets the range
+                    controller.extractWords(t.words.slice(r))
                     anchor = null; end = null
                 },
-                onPauses = { state.playing = false; controller.removePauses(PAUSE_MIN, PAUSE_KEEP) },
-                onFillers = { state.playing = false; controller.removeFillers() },
+                // (the shown tracks' takes and fillers; null: every track is shown)
+                onPauses = { state.playing = false; controller.removePauses(PAUSE_MIN, PAUSE_KEEP, shownTracks(t)) },
+                onFillers = { state.playing = false; controller.removeFillers(shownTracks(t)) },
                 onRedo = { redo = true },
                 Modifier.weight(1f),
+                targeted = controller.snapshot.sequence?.targeted,
+                onSource = { id, shown -> anchor = null; end = null; controller.showTranscriptTrack(id, shown) },
             )
         }
         ac.message?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("tx:msg")) }
@@ -130,6 +137,10 @@ internal fun TranscriptWords(
     onWord: (Int) -> Unit, onDeselect: () -> Unit, onDelete: (IntRange) -> Unit,
     onPauses: () -> Unit, onFillers: () -> Unit, onRedo: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The engine's targeted tracks (ids): what a cut reaches, with the sync-locked ones. null: the target rows. */
+    targeted: Set<Long>? = null,
+    /** A track's words shown or left out ([ProjectController.TxText.sources]). */
+    onSource: (Long, Boolean) -> Unit = { _, _ -> },
 ) {
     val haptics = rememberHaptics()
     val ctx = LocalContext.current
@@ -137,9 +148,10 @@ internal fun TranscriptWords(
     var showHint by remember { mutableStateOf(false) }
     Column(modifier.fillMaxWidth()) {
         if (sel != null) {
-            // what the delete does, in one line before it is done – all of it when tapped
-            val cut = transcriptCut(t.words[sel.first].start.toFloat(), t.words[sel.last].end.toFloat(), FRAME,
-                state.clips, state.trackStates, state.targetVideo, state.targetAudio, state.captions, state.tracks)
+            // what the delete does, in one line before it is done – all of it when tapped: the picked words' range on the
+            // tracks it reaches, and the words of other sources it takes with them (A15-F27)
+            val cut = transcriptCut(t.words.slice(sel), t.all, FRAME,
+                state.clips, state.trackStates, state.targetVideo, state.targetAudio, state.captions, state.tracks, targeted)
             var open by remember { mutableStateOf(false) }
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { haptics.tick(); open = !open }.padding(horizontal = 4.dp, vertical = 8.dp)
@@ -148,7 +160,10 @@ internal fun TranscriptWords(
                         if (cut.tracks.isEmpty()) stringResource(R.string.transcript_sel_nothing)
                         else stringResource(R.string.transcript_sel_summary, "%.1f".format(cut.length),
                             // (more than three tracks: how many – the names are in the details)
-                            if (cut.tracks.size > 3) pluralStringResource(R.plurals.transcript_sel_tracks, cut.tracks.size, cut.tracks.size) else cut.tracks.joinToString(" · ")),
+                            if (cut.tracks.size > 3) pluralStringResource(R.plurals.transcript_sel_tracks, cut.tracks.size, cut.tracks.size) else cut.tracks.joinToString(" · ")) +
+                            // words of other sources that go too, and where
+                            if (cut.tracks.isEmpty() || cut.otherWords.isEmpty()) ""
+                            else " · " + pluralStringResource(R.plurals.transcript_sel_others, cut.otherWords.size, cut.otherWords.size, cut.otherTracks.joinToString(" · ")),
                         color = if (cut.tracks.isEmpty()) K.Error else K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                     )
@@ -185,15 +200,22 @@ internal fun TranscriptWords(
         }
         if (!hintSeen || showHint)
             Text(stringResource(R.string.transcript_hint), color = K.Outline, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(horizontal = 16.dp).testTag("tx:hint"))
+        // several tracks with words (music with sung words, two speakers, a camera's two microphones): which are shown –
+        // the words of all of them stay stored, and a cut still says what it takes of a track left out
+        if (t.sources.size > 1) FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp).testTag("tx:sources"),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(R.string.transcript_sources), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterVertically))
+            for (s in t.sources) {
+                val name = state.tracks.firstOrNull { it.id == s.trackId }?.name ?: "A${s.track + 1}"
+                ToggleChip(name, s.shown, { haptics.tick(); onSource(s.trackId, !s.shown) }, Modifier.testTag("tx:source:$name"))
+            }
+        }
 
         val list = rememberLazyListState()
-        // the word being spoken at the playhead
+        // the word being spoken at the playhead (the text is in reading order – each source's paragraphs – not in time
+        // order, and several sources can speak at once: the first one found)
         val now = state.playhead.toDouble()
-        val current = remember(t, now) {
-            var lo = 0; var hi = t.words.lastIndex; var found = -1
-            while (lo <= hi) { val m = (lo + hi) / 2; val w = t.words[m]; if (now < w.start) hi = m - 1 else if (now >= w.end) lo = m + 1 else { found = m; break } }
-            found
-        }
+        val current = remember(t, now) { t.words.indexOfFirst { now >= it.start && now < it.end } }
         // following the spoken word: off when the text is dragged by hand (scrolling by code is no drag), on again when a
         // word is tapped
         var follow by remember { mutableStateOf(true) }
@@ -261,10 +283,20 @@ internal fun TranscriptCutInfo(cut: TranscriptCut) {
         else Text(pluralStringResource(R.plurals.transcript_cut_tracks, cut.clips, cut.tracks.joinToString(", "), cut.clips), color = K.OnSurface, fontSize = 12.sp, modifier = Modifier.testTag("tx:cut:tracks"))
         if (cut.tracks.isNotEmpty()) Text(if (cut.laterMoves) stringResource(R.string.transcript_cut_later_moves, "%.1f".format(cut.length)) else stringResource(R.string.transcript_cut_nothing_after),
             color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.testTag("tx:cut:later"))
+        if (cut.tracks.isNotEmpty() && cut.otherWords.isNotEmpty()) Text(stringResource(R.string.transcript_cut_others,
+            cut.otherWords.take(OTHERS_SHOWN).joinToString(", ") { "${it.text} (${it.track})" } + if (cut.otherWords.size > OTHERS_SHOWN) " …" else ""),
+            color = K.OnSurface, fontSize = 12.sp, modifier = Modifier.testTag("tx:cut:others"))
         if (cut.untouched.isNotEmpty()) Text(stringResource(R.string.transcript_cut_untouched, cut.untouched.joinToString(", ")), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.testTag("tx:cut:untouched"))
         if (cut.captions > 0) Text(pluralStringResource(R.plurals.transcript_cut_captions, cut.captions, cut.captions), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.testTag("tx:cut:captions"))
     }
 }
+
+/** The other sources' words a cut takes that its details name (the rest is "…"). */
+private const val OTHERS_SHOWN = 8
+
+/** The audio tracks whose words the view shows, for the removals; null: all of them (none left out). */
+private fun shownTracks(t: ProjectController.TxText): List<Long>? =
+    if (t.sources.all { it.shown }) null else t.sources.filter { it.shown }.map { it.trackId }
 
 /** Pauses longer than this (s) are removed … */
 private const val PAUSE_MIN = 0.8

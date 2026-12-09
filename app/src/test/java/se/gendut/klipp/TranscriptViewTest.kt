@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -185,6 +186,44 @@ class TranscriptViewTest {
         rule.onNodeWithTag("tx:w$shown").performClick(); rule.waitForIdle()
         rule.runOnUiThread { st.playhead = 2 * 0.4f + 0.1f }; rule.waitForIdle()
         assertTrue("word 2 in view again", inView(2))
+    }
+
+    /**
+     * A15-F27: two speakers at once (A1, A2) – both keep their words, each as its own paragraph; the summary of a picked
+     * word says the other speaker's word that goes with it, the details name it; a track can be left out of the view.
+     */
+    @Test fun twoSpeakersAtOnceTheSummarySaysWhatGoesOfTheOther() {
+        fun w(text: String, s: Double, e: Double, track: Int, index: Int) =
+            se.gendut.klipp.engine.ProjectController.TxWord(0, text, s, e, clip = track + 1L, index = index, item = track + 1L, track = track, trackId = 100L + track)
+        val all = listOf(w("Hello", 1.0, 1.4, 0, 0), w("Goodbye", 1.0, 1.79, 1, 0), w("there", 2.0, 2.4, 0, 1), w("now", 2.6, 2.9, 1, 1))
+        // the speakers' clips on A1 and A2 (rows 3 and 4), all sync-locked
+        val st = EditorState(listOf(Clip(1, "a", ClipKind.AUDIO, 3, 0f, 10f, 0f, 10f, 0), Clip(2, "b", ClipKind.AUDIO, 4, 0f, 10f, 0f, 10f, 0))).apply { playhead = 0f }
+        var hidden by androidx.compose.runtime.mutableStateOf(emptySet<Long>())
+        val shownOf = mutableListOf<Pair<Long, Boolean>>()
+        rule.setContent {
+            KlippTheme {
+                var anchor by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Int?>(null) }
+                val t = transcriptLayout(all, hidden)
+                Column(Modifier.fillMaxSize().background(K.Bg)) {
+                    TranscriptWords(t, st, anchor?.let { it..it }, onWord = { anchor = it }, onDeselect = { anchor = null },
+                        onDelete = {}, onPauses = {}, onFillers = {}, onRedo = {}, Modifier.height(400.dp),
+                        onSource = { id, shown -> shownOf += id to shown; hidden = if (shown) hidden - id else hidden + id })
+                }
+            }
+        }
+        rule.waitForIdle()
+        // reading order: A1's paragraph, then A2's
+        assertEquals("Goodbye", rule.onNodeWithTag("tx:w2").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].first().text)
+        rule.onNodeWithTag("tx:w2").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("0,8 s ur A1 · A2 · +1 ord på A1").assertIsDisplayed()
+        rule.onNodeWithTag("tx:sel:summary").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Andra källors ord i området försvinner också: Hello (A1)").assertIsDisplayed()
+        // A1 left out of the view: its words aren't shown, the chips say so
+        rule.onNodeWithTag("tx:deselect").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("tx:source:A1").performClick(); rule.waitForIdle()
+        assertEquals(listOf(100L to false), shownOf)
+        assertEquals(0, rule.onAllNodesWithText("Hello").fetchSemanticsNodes().size)
+        rule.onNodeWithText("Goodbye").assertIsDisplayed()
     }
 
     @Test fun theHintGoesOnceAWordIsTappedAndTheBulbBringsItBack() {

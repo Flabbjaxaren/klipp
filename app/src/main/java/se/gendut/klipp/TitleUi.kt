@@ -695,8 +695,9 @@ private fun AutoCaptionsCard(controller: se.gendut.klipp.engine.ProjectControlle
         val downloaded = remember(model, ac.modelRevision, ac.running) { se.gendut.klipp.engine.SpeechModels.ready(ctx, model) }
         // the track's files already transcribed (text-based editing): the captions are made from that, no model needed
         val transcribed by androidx.compose.runtime.produceState(false, track, controller.revision, controller.transcriptRevision) {
-            val items = tracks.getOrNull(track)?.clips.orEmpty().map { it.item }.filter { it > 0 }.distinct()
-            value = items.isNotEmpty() && items.all { controller.mediaWords(it).isNotEmpty() }
+            // (each sound the track's clips play: a file's second microphone has words of its own)
+            val sounds = tracks.getOrNull(track)?.clips.orEmpty().filter { it.item > 0 }.map { se.gendut.klipp.engine.SpeechSource.of(it) }.distinct()
+            value = sounds.isNotEmpty() && sounds.all { controller.mediaWords(it.item, it).isNotEmpty() }
         }
         val ready = downloaded || transcribed
         if (tracks.size > 1) {

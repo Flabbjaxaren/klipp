@@ -454,6 +454,11 @@ data class SequenceSnap(
      * or "Adaptive". A bridge or snapshot without it is Stereo.
      */
     val mix: String = "Stereo",
+    /**
+     * The engine's targeted tracks (ids, video and audio): an extract cuts every unlocked track that is targeted or
+     * sync-locked (what a text cut says before it is made, [se.gendut.klipp.transcriptCut]). null: not known.
+     */
+    val targeted: Set<Long>? = null,
 ) {
     /** A Mono project: the program plays both sides the same and the export makes one channel (see CompositionBuilder). */
     val mono get() = mix == "Mono"
@@ -687,6 +692,7 @@ data class Snapshot(
                             CaptionStyle.fromJson(c.optJSONObject("style")).withWordsOf(c.optString("name")))
                     },
                     words = q.optJSONArray("words").list { w -> SpeechLine(w.optDouble("start"), w.optDouble("end"), w.optString("text")) },
+                    targeted = q.optJSONArray("targeted")?.let { a -> (0 until a.length()).mapTo(HashSet()) { a.optLong(it) } },
                 )
             }
             return Snapshot(
