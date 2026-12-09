@@ -630,7 +630,7 @@ private fun KlippAppContent(
                 clearKf = { i -> c.clearTrackKeyframes(i) },
                 measure = { c.measureLoudness() },
                 measureMix = { master, boost -> c.measureMix(master, boost) },
-                audioKey = { c.projectEpoch to c.snapshot.sequence?.audio },
+                audioKey = { loudnessKey(c.projectEpoch, c.snapshot.sequence, c::uriOf) },
                 voiceOver = voice,
                 duck = { t, db -> c.autoDuck(t, db) },
                 unduck = { t -> c.removeDucking(t) },

@@ -117,6 +117,8 @@
     <string name="panels_normalize_done">Normalization %1$+.1f dB → %2$.1f LUFS</string>
     <string name="panels_normalize_limiter">Normalized to %1$.1f LUFS – a limiter on the mix takes the highest peaks down by up to %2$.1f dB</string>
     <string name="panels_normalize_remove">Remove normalization</string>
+    <string name="panels_normalize_changed">The sound changed while it was measured – nothing was changed, measure again</string>
+    <string name="panels_normalize_short">Normalized to %1$.1f LUFS – short of the target %2$.0f: a limiter on the mix takes the highest peaks down by up to %3$.1f dB</string>
     <string name="panels_target">Target</string>
     <string name="panels_volume_automation">Volume automation</string>
     <string name="panels_automation_hint">◆ adds a keyframe at the playhead with the fader\'s value (or removes the one already there). With keyframes the fader follows them, and dragging it writes a new keyframe.</string>
