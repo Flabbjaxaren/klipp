@@ -21,8 +21,9 @@ use std::f32::consts::PI;
 /// Effects that are rendered (the rest of a rack plays live).
 pub const RENDERED: [&str; 2] = ["denoise", "speech_enhance"];
 
-/// Bumped when rendered files come out differently (Kotlin keys its files with it).
-pub const VERSION: u32 = 3;
+/// Bumped when rendered files come out differently (Kotlin keys its files with it). 4: float in and out, nothing
+/// clipped on the way (the alpha.15 review's F14).
+pub const VERSION: u32 = 4;
 
 // ------------------------------------------------------------------ FFT
 
@@ -756,6 +757,8 @@ pub struct Offline {
     /// Output still to throw away (the stages' latency).
     drop: usize,
     planar: [Vec<f32>; 2],
+    /// The noise reduction's input gain ([`Offline::headroom`]; 1 = as it is).
+    denoise_gain: f32,
     /// Frames put in (not counting the tail's zeros) and given out.
     frames_in: u64,
     frames_out: u64,
@@ -787,7 +790,14 @@ impl Offline {
             return None;
         }
         let lat = stages.iter().map(Stage::latency).sum();
-        Some(Offline { stages, ch: channels.clamp(1, 2), drop: lat, planar: [Vec::new(), Vec::new()], frames_in: 0, frames_out: 0 })
+        Some(Offline { stages, ch: channels.clamp(1, 2), drop: lat, planar: [Vec::new(), Vec::new()], denoise_gain: 1.0, frames_in: 0, frames_out: 0 })
+    }
+
+    /// The range's peak, before [`learn`]: past full scale, the noise reduction takes its input scaled down by it and
+    /// gives its output back scaled up by it – its model is made for sound within ±1, and the sound around it keeps its
+    /// headroom (F14). The other stages take the sound as it is.
+    pub fn headroom(&mut self, peak: f32) {
+        self.denoise_gain = if peak.is_finite() && peak > 1.0 { 1.0 / peak } else { 1.0 };
     }
 
     fn split(&mut self, x: &[f32]) -> usize {
@@ -806,9 +816,14 @@ impl Offline {
     /// Pass 1: the whole range, interleaved.
     pub fn learn(&mut self, x: &[f32]) {
         self.split(x);
+        let g = self.denoise_gain;
         let [a, b] = &self.planar;
         for s in &mut self.stages {
             match s {
+                Stage::Denoise(d) if g != 1.0 => {
+                    let (sa, sb): (Vec<f32>, Vec<f32>) = (a.iter().map(|v| v * g).collect(), b.iter().map(|v| v * g).collect());
+                    d.learn([&sa, &sb])
+                }
                 Stage::Denoise(d) => d.learn([a, b]),
                 Stage::Voice(v) => v.learn([a, b]),
                 Stage::Engine(_) => {}
@@ -824,11 +839,17 @@ impl Offline {
 
     fn run(&mut self, x: &[f32]) -> Vec<f32> {
         let n = self.split(x);
+        let g = self.denoise_gain;
         {
             let [a, b] = &mut self.planar;
             for s in &mut self.stages {
                 match s {
                     Stage::Engine(d) => d.process(&mut [&mut a[..n], &mut b[..n]]),
+                    Stage::Denoise(d) if g != 1.0 => {
+                        for v in a[..n].iter_mut().chain(b[..n].iter_mut()) { *v *= g; }
+                        d.process([&mut a[..n], &mut b[..n]]);
+                        for v in a[..n].iter_mut().chain(b[..n].iter_mut()) { *v /= g; }
+                    }
                     Stage::Denoise(d) => d.process([&mut a[..n], &mut b[..n]]),
                     Stage::Voice(v) => v.process([&mut a[..n], &mut b[..n]]),
                 }
@@ -881,7 +902,9 @@ fn set_progress(job: i64, v: f32) {
     }
 }
 
-/// Renders `raw` (16-bit little-endian PCM, interleaved) through `chain` into the WAV file `out` (16 bits).
+/// Renders `raw` (32-bit float little-endian PCM, interleaved) through `chain` into the WAV file `out` (32-bit float).
+/// Nothing is clipped on the way: a 5.1 fold's correlated channels can pass full scale, and a later volume must be able
+/// to take them down undistorted (the alpha.15 review's F14 – the raw input, the effects and the file were 16 bits).
 /// Progress under `job` ([`progress_of`]): learning to 0.3, processing to 1.
 pub fn render_raw(chain: &serde_json::Value, raw: &str, rate: u32, channels: usize, out: &str, job: i64) -> Result<(), String> {
     use std::io::{Read, Write};
@@ -891,7 +914,8 @@ pub fn render_raw(chain: &serde_json::Value, raw: &str, rate: u32, channels: usi
     }
     let mut fx = Offline::new(chain, rate, ch).ok_or("no rendered effects")?;
     let total = std::fs::metadata(raw).map_err(|e| e.to_string())?.len().max(1);
-    let block = 8192 * 2 * ch;
+    let frame = 4 * ch;
+    let block = 8192 * frame;
     let read_pass = |f: &mut dyn FnMut(&[f32], u64)| -> Result<(), String> {
         let mut r = std::io::BufReader::new(std::fs::File::open(raw).map_err(|e| e.to_string())?);
         let mut buf = vec![0u8; block];
@@ -905,42 +929,57 @@ pub fn render_raw(chain: &serde_json::Value, raw: &str, rate: u32, channels: usi
                 }
                 got += k;
             }
-            let got = got / (2 * ch) * (2 * ch);
+            let got = got / frame * frame;
             if got == 0 {
                 break;
             }
-            let x: Vec<f32> = buf[..got].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+            let x: Vec<f32> = buf[..got].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
             done += got as u64;
             f(&x, done);
         }
         Ok(())
     };
     set_progress(job, 0.0);
+    // the range's peak first (the noise reduction's model takes sound within full scale: Offline::headroom)
+    let mut peak = 0f32;
+    read_pass(&mut |x, _| {
+        for v in x {
+            if v.is_finite() {
+                peak = peak.max(v.abs());
+            }
+        }
+    })?;
+    fx.headroom(peak);
     read_pass(&mut |x, done| {
         fx.learn(x);
         set_progress(job, 0.3 * done as f32 / total as f32);
     })?;
+    let data = total / frame as u64 * frame as u64;
+    if data > u32::MAX as u64 - 36 {
+        return Err("the range is longer than a WAV file holds".into());
+    }
     let tmp = format!("{out}.part");
     let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp).map_err(|e| e.to_string())?);
-    let data = (total / (2 * ch as u64)) * 2 * ch as u64;
-    let fb = 2 * ch as u32;
+    let fb = frame as u32;
     let mut h = Vec::with_capacity(44);
     h.extend_from_slice(b"RIFF");
     h.extend_from_slice(&((36 + data) as u32).to_le_bytes());
     h.extend_from_slice(b"WAVEfmt ");
     h.extend_from_slice(&16u32.to_le_bytes());
-    h.extend_from_slice(&1u16.to_le_bytes());
+    // IEEE float, 32 bits
+    h.extend_from_slice(&3u16.to_le_bytes());
     h.extend_from_slice(&(ch as u16).to_le_bytes());
     h.extend_from_slice(&rate.to_le_bytes());
     h.extend_from_slice(&(rate * fb).to_le_bytes());
     h.extend_from_slice(&(fb as u16).to_le_bytes());
-    h.extend_from_slice(&16u16.to_le_bytes());
+    h.extend_from_slice(&32u16.to_le_bytes());
     h.extend_from_slice(b"data");
     h.extend_from_slice(&(data as u32).to_le_bytes());
     w.write_all(&h).map_err(|e| e.to_string())?;
     let mut err: Option<String> = None;
     let mut put = |y: &[f32], w: &mut std::io::BufWriter<std::fs::File>| {
-        let bytes: Vec<u8> = y.iter().flat_map(|v| ((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes()).collect();
+        // (a sample that isn't a number – never expected – is written as silence rather than spreading)
+        let bytes: Vec<u8> = y.iter().flat_map(|v| (if v.is_finite() { *v } else { 0.0 }).to_le_bytes()).collect();
         if let Err(e) = w.write_all(&bytes) {
             err.get_or_insert(e.to_string());
         }

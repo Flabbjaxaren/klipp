@@ -443,11 +443,12 @@ object Reversals {
         }
     }
 
-    /** [decodePcm] for others (the rendered sound effects). */
-    internal fun decodePcmRange(c: Context, uri: Uri, a: Double, b: Double, raw: File): Pair<Int, Int> = decodePcm(c, Job(uri, a, b), raw)
+    /** [decodePcm] for others (the rendered sound effects): [float32] – 32-bit float samples, nothing clipped (F14). */
+    internal fun decodePcmRange(c: Context, uri: Uri, a: Double, b: Double, raw: File, float32: Boolean = false): Pair<Int, Int> =
+        decodePcm(c, Job(uri, a, b), raw, float32)
 
-    /** Decode [a, b) of the job's audio stream to raw 16-bit PCM in [raw]; returns (sample rate, channels). */
-    private fun decodePcm(c: Context, j: Job, raw: File): Pair<Int, Int> {
+    /** Decode [a, b) of the job's audio stream to raw 16-bit (or [float32]) PCM in [raw]; returns (sample rate, channels). */
+    private fun decodePcm(c: Context, j: Job, raw: File, float32: Boolean = false): Pair<Int, Int> {
         // (Android's extractor, or the player's for what Android doesn't read – AC-3 in Matroska)
         val ex = AudioExtractor.open(c, j.uri)
         var dec: MediaCodec? = null
@@ -480,7 +481,7 @@ object Reversals {
                 override fun advance() { ex.advance() }
             }
             return raw.outputStream().buffered(1 shl 16).use { os ->
-                drainPcm(io, src, a, b, fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE), fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT), os)
+                drainPcm(io, src, a, b, fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE), fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT), os, float32 = float32)
             }
         } finally {
             runCatching { dec?.stop() }; runCatching { dec?.release() }
@@ -514,6 +515,11 @@ object Reversals {
     internal fun drainPcm(
         codec: PcmDecoder, ex: PcmSource, a: Long, b: Long, rate0: Int, channels0: Int, os: java.io.OutputStream,
         now: () -> Long = System::nanoTime, stallNs: Long = STALL_NS,
+        /**
+         * 32-bit float out (little-endian) – the rendered effects' input: nothing clipped, values past full scale kept
+         * (the alpha.15 review's F14); else 16 bits (a reversed file: the source's own samples).
+         */
+        float32: Boolean = false,
     ): Pair<Int, Int> {
         var rate = rate0
         var channels = channels0
@@ -548,20 +554,25 @@ object Reversals {
             val ob = codec.outputBuffer(o)
             if (info.size > 0) {
                 ob.position(info.offset); ob.limit(info.offset + info.size)
+                val pcm: ByteArray = if (float32) {
+                    val o = ByteBuffer.allocate(if (float) info.size else info.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+                    if (float) { val fb = ob.order(ByteOrder.nativeOrder()).asFloatBuffer(); while (fb.hasRemaining()) o.putFloat(fb.get()) }
+                    else { val sb = ob.order(ByteOrder.nativeOrder()).asShortBuffer(); while (sb.hasRemaining()) o.putFloat(sb.get() / 32768f) }
+                    o.array()
                 // 16 bits out (float is rescaled)
-                val pcm: ByteArray = if (float) {
+                } else if (float) {
                     val fb = ob.order(ByteOrder.nativeOrder()).asFloatBuffer()
                     val s = ByteArray(fb.remaining() * 2)
                     var k = 0
                     while (fb.hasRemaining()) { val v = (fb.get().coerceIn(-1f, 1f) * 32767f).toInt(); s[k++] = v.toByte(); s[k++] = (v shr 8).toByte() }
                     s
                 } else ByteArray(info.size).also { ob.get(it) }
-                placer.put(info.presentationTimeUs, rate, 2 * channels, pcm)
+                placer.put(info.presentationTimeUs, rate, (if (float32) 4 else 2) * channels, pcm)
             }
             codec.releaseOutputBuffer(o)
             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
         }
-        placer.finish(rate, 2 * channels)
+        placer.finish(rate, (if (float32) 4 else 2) * channels)
         return rate to channels
     }
 

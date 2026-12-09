@@ -39,17 +39,22 @@ class DownmixTest {
         assertArrayEquals(floatArrayOf(0.2f + 0.1f * h, -0.2f + 0.1f * h), Downmix.toStereo(src, 6, 1, 1), 1e-6f)
     }
 
-    @Test fun rawSixteenBitIsFoldedDownAndClipped() {
+    /**
+     * The alpha.15 review's F14: the rendered effects' raw input (32-bit float) is folded down without clipping – a 5.1's
+     * correlated channels pass full scale (a row of 1 + 0.71 + 0.71), and a later volume takes them down undistorted.
+     * It was 16 bits and clamped.
+     */
+    @Test fun rawFloatIsFoldedDownWithoutClipping() {
         val f = File.createTempFile("downmix", ".raw")
-        fun s16(v: Int) = byteArrayOf(v.toByte(), (v shr 8).toByte())
-        // frame 1: centre 10000; frame 2: everything loud – clipped
-        f.writeBytes(listOf(0, 0, 10000, 5000, 0, 0, 30000, 30000, 30000, 0, 30000, 30000).flatMap { s16(it).toList() }.toByteArray())
+        fun frame(vararg v: Float) = v.flatMap { x -> java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat(x).array().toList() }
+        // frame 1: the centre alone; frame 2: FL, FC and BL loud together
+        f.writeBytes((frame(0f, 0f, 0.3f, 0.9f, 0f, 0f) + frame(0.5f, 0f, 0.5f, 0f, 0.5f, 0f)).toByteArray())
         Downmix.rawToStereo(f, 6)
-        val b = f.readBytes()
-        fun at(i: Int) = ((b[2 * i + 1].toInt() shl 8) or (b[2 * i].toInt() and 0xff)).toShort().toInt()
-        assertEquals(8, b.size)
-        assertEquals((10000 * h).toInt(), at(0)); assertEquals((10000 * h).toInt(), at(1))
-        assertEquals(32767, at(2)); assertEquals(32767, at(3))
+        val b = java.nio.ByteBuffer.wrap(f.readBytes()).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(2 * 2 * 4, b.remaining())
+        assertEquals(0.3f * h, b.getFloat(0), 1e-6f); assertEquals(0.3f * h, b.getFloat(4), 1e-6f)
+        assertEquals("past full scale, kept", 0.5f + 0.5f * h + 0.5f * h, b.getFloat(8), 1e-6f)
+        assertEquals(0.5f * h, b.getFloat(12), 1e-6f)
         f.delete()
     }
 }

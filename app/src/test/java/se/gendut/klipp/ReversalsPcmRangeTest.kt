@@ -118,6 +118,37 @@ class ReversalsPcmRangeTest {
         assertEquals(0.toShort(), at(pcm, 1.6))
     }
 
+    /**
+     * The alpha.15 review's F14: the rendered effects' range is decoded to 32-bit float – a decoder's float output past
+     * full scale is kept (it was clamped to 16 bits), and 16-bit output is converted, not rounded again.
+     */
+    @Test fun aFloatRangeKeepsValuesPastFullScale() {
+        val dec = object : Reversals.PcmDecoder by Blocks(listOf(0L to ShortArray(100))) {
+            override fun outputFormat() = Triple(RATE, 1, true)
+            override fun outputBuffer(index: Int): ByteBuffer {
+                val b = ByteBuffer.allocate(100 * 4).order(ByteOrder.nativeOrder())
+                repeat(100) { b.putFloat(if (it % 2 == 0) 1.5f else -0.25f) }
+                b.flip(); return b
+            }
+            private var step = 0
+            // (the decoder says its float format first, then one block of 100 frames)
+            override fun dequeueOutputBuffer(info: MediaCodec.BufferInfo, timeoutUs: Long): Int = when (step++) {
+                0 -> MediaCodec.INFO_OUTPUT_FORMAT_CHANGED
+                1 -> { info.set(0, 400, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); 0 }
+                else -> MediaCodec.INFO_TRY_AGAIN_LATER
+            }
+        }
+        val os = ByteArrayOutputStream()
+        Reversals.drainPcm(dec, NoSamples, 0, 100_000, RATE, 1, os, float32 = true)
+        val f = ByteBuffer.wrap(os.toByteArray()).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals("a float a frame", 100 * 4, f.remaining())
+        assertEquals(1.5f, f.getFloat(0), 0f); assertEquals(-0.25f, f.getFloat(4), 0f)
+        // 16-bit output, as float
+        val os16 = ByteArrayOutputStream()
+        Reversals.drainPcm(Blocks(listOf(0L to ShortArray(100) { 16384 })), NoSamples, 0, 100_000, RATE, 1, os16, float32 = true)
+        assertEquals(0.5f, ByteBuffer.wrap(os16.toByteArray()).order(ByteOrder.LITTLE_ENDIAN).getFloat(0), 0f)
+    }
+
     @Test fun aBlockAFrameLateIsWrittenStraightOn() {
         // the pts round to a frame later than the end of what is written: no stray silence frame
         val blocks = listOf(0L to ShortArray(100) { 1000 }, 101_000L to ShortArray(100) { 1000 })

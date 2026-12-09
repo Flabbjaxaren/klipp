@@ -99,7 +99,8 @@ object AudioRenders {
         val v = runCatching { Engine.nativeAfxVersion() }.getOrDefault(0)
         // the app's part of the version: the decoded range keeps the source's time ([Reversals.RangePlacer], since 2),
         // and blocks whose times are a few ms off follow straight on (since 3), but not the first one (since 4)
-        val name = "afx-v$v-d4"
+        // (5: the decoded range and the rendered file are 32-bit float, nothing clipped – F14)
+        val name = "afx-v$v-d5"
         // files from an earlier version come out differently: away with them
         c.filesDir.listFiles()?.filter { it.isDirectory && it.name.startsWith("afx-v") && it.name != name }?.forEach { it.deleteRecursively() }
         File(c.filesDir, name).apply { mkdirs() }.also { dir = it; load(it) }
@@ -278,12 +279,14 @@ object AudioRenders {
             se.gendut.klipp.CrashReport.note("afx render: ${j.uri.lastPathSegment} ${"%.1f".format(j.a)}–${"%.1f".format(j.b)} s")
             main.post { progress[j.key] = 0.02f }
             if (!out.exists()) {
-                val (rate, all) = Reversals.decodePcmRange(c, j.uri, j.a, j.b, raw)
+                // (the bridge must take float input: one older than its version 4 would read it as 16 bits)
+                if (runCatching { Engine.nativeAfxVersion() }.getOrDefault(0) < 4) error("the engine bridge is older than the app's rendered effects")
+                val (rate, all) = Reversals.decodePcmRange(c, j.uri, j.a, j.b, raw, float32 = true)
                 // just the clip's channels (the renderer takes mono or stereo; a whole stream of more channels folded down)
                 val channels = when {
                     // (more than two picked: that stream of several, folded down – F04)
-                    j.picks.size > 2 -> { pickChannels(raw, all, j.picks); Downmix.rawToStereo(raw, j.picks.size); 2 }
-                    j.picks.isNotEmpty() -> { pickChannels(raw, all, j.picks); j.picks.size }
+                    j.picks.size > 2 -> { pickChannels(raw, all, j.picks, 4); Downmix.rawToStereo(raw, j.picks.size); 2 }
+                    j.picks.isNotEmpty() -> { pickChannels(raw, all, j.picks, 4); j.picks.size }
                     all > 2 -> { Downmix.rawToStereo(raw, all); 2 }
                     else -> all
                 }
@@ -316,12 +319,12 @@ object AudioRenders {
         }
     }
 
-    /** Keeps only [picks] of raw 16-bit PCM with [channels] channels, in place (the file is rewritten). */
-    internal fun pickChannels(raw: File, channels: Int, picks: List<Int>) {
+    /** Keeps only [picks] of raw PCM ([sampleBytes] a sample: 2 = 16-bit, 4 = float) with [channels] channels, in place. */
+    internal fun pickChannels(raw: File, channels: Int, picks: List<Int>, sampleBytes: Int = 2) {
         val tmp = File(raw.path + ".pick")
-        val inFrame = 2 * channels
-        val outFrame = 2 * picks.size
-        val at = picks.map { it.coerceIn(0, channels - 1) * 2 }
+        val inFrame = sampleBytes * channels
+        val outFrame = sampleBytes * picks.size
+        val at = picks.map { it.coerceIn(0, channels - 1) * sampleBytes }
         raw.inputStream().buffered(1 shl 16).use { ins ->
             tmp.outputStream().buffered(1 shl 16).use { os ->
                 val f = ByteArray(inFrame)
@@ -330,7 +333,7 @@ object AudioRenders {
                     var n = 0
                     while (n < inFrame) { val r = ins.read(f, n, inFrame - n); if (r < 0) break; n += r }
                     if (n < inFrame) break
-                    for ((k, b) in at.withIndex()) { o[2 * k] = f[b]; o[2 * k + 1] = f[b + 1] }
+                    for ((k, b) in at.withIndex()) System.arraycopy(f, b, o, sampleBytes * k, sampleBytes)
                     os.write(o)
                 }
             }

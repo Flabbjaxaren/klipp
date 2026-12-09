@@ -197,7 +197,7 @@ class Engine {
         @JvmStatic external fun nativeFxProcess(fx: Long, data: FloatArray, len: Int, channels: Int, rate: Int)
         @JvmStatic external fun nativeFxProcessDirect(fx: Long, buf: java.nio.ByteBuffer, offset: Int, frames: Int, channels: Int, float: Boolean, rate: Int): Boolean
         @JvmStatic external fun nativeMeasureWav(path: String): String
-        /** Rendered sound effects (rust/src/offline.rs): raw 16-bit PCM → 16-bit WAV. null = done, else the error. */
+        /** Rendered sound effects (rust/src/offline.rs, version 4+): raw 32-bit float PCM → 32-bit float WAV. null = done, else the error. */
         @JvmStatic external fun nativeAfxRender(json: String, raw: String, rate: Int, channels: Int, out: String, job: Long): String?
         @JvmStatic external fun nativeAfxProgress(job: Long): Float
         @JvmStatic external fun nativeAfxVersion(): Int

@@ -103,25 +103,24 @@ object Downmix {
 
     /** 16-bit little-endian interleaved PCM of [n] channels in [raw], rewritten as stereo (clipped to 16 bit). */
     fun rawToStereo(raw: java.io.File, n: Int) {
+        // 32-bit float in and out (the rendered effects' input): nothing clipped – a 5.1's correlated channels pass full
+        // scale, and a later volume must take them down undistorted (the alpha.15 review's F14: 16 bits, clamped)
         val g = matrix(n)
         val tmp = java.io.File(raw.path + ".mix")
-        val inFrame = 2 * n
+        val inFrame = 4 * n
         raw.inputStream().buffered(1 shl 16).use { ins ->
             tmp.outputStream().buffered(1 shl 16).use { os ->
                 val f = ByteArray(inFrame)
-                val o = ByteArray(4)
+                val fb = java.nio.ByteBuffer.wrap(f).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                val o = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
                 while (true) {
                     var k = 0
                     while (k < inFrame) { val r = ins.read(f, k, inFrame - k); if (r < 0) break; k += r }
                     if (k < inFrame) break
                     var l = 0f; var r = 0f
-                    for (c in 0 until n) {
-                        val s = ((f[2 * c + 1].toInt() shl 8) or (f[2 * c].toInt() and 0xff)).toShort().toFloat()
-                        l += s * g[c * 2]; r += s * g[c * 2 + 1]
-                    }
-                    val li = l.toInt().coerceIn(-32768, 32767); val ri = r.toInt().coerceIn(-32768, 32767)
-                    o[0] = li.toByte(); o[1] = (li shr 8).toByte(); o[2] = ri.toByte(); o[3] = (ri shr 8).toByte()
-                    os.write(o)
+                    for (c in 0 until n) { val s = fb.getFloat(4 * c); l += s * g[c * 2]; r += s * g[c * 2 + 1] }
+                    o.clear(); o.putFloat(l).putFloat(r)
+                    os.write(o.array())
                 }
             }
         }

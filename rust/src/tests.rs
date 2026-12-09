@@ -1607,6 +1607,8 @@ fn offline_run(chain: Value, x: &[f32]) -> Vec<f32> {
 /// At another rate than the model's (44.1 kHz) the rendered noise reduction uses Klipp's own cleaning.
 fn offline_run_at(chain: Value, x: &[f32], rate: u32) -> Vec<f32> {
     let mut fx = offline::Offline::new(&chain, rate, 2).unwrap();
+    // (as render_raw: the range's peak first)
+    fx.headroom(x.iter().fold(0f32, |m, v| m.max(v.abs())));
     for b in x.chunks(5000 * 2) {
         fx.learn(b);
     }
@@ -1658,15 +1660,68 @@ fn rendered_file_is_a_wav_of_the_same_length() {
     std::fs::create_dir_all(&dir).unwrap();
     let raw = dir.join("in.raw");
     let x = hiss(48_000, 0.1, 9);
-    std::fs::write(&raw, x.iter().flat_map(|v| ((v * 32767.0) as i16).to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+    std::fs::write(&raw, x.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
     let out = dir.join("out.wav");
     let chain = json!([{"i": 0, "id": "speech_enhance", "on": true, "p": {}}]);
     offline::render_raw(&chain, raw.to_str().unwrap(), 48_000, 2, out.to_str().unwrap(), 7).unwrap();
     let w = std::fs::read(&out).unwrap();
     assert_eq!(&w[0..4], b"RIFF");
-    assert_eq!(w.len() - 44, x.len() * 2);
+    // a float WAV: 32-bit samples, format 3
+    assert_eq!(u16::from_le_bytes([w[20], w[21]]), 3);
+    assert_eq!(w.len() - 44, x.len() * 4);
     assert_eq!(offline::progress_of(7), 1.0);
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Reads a float WAV `render_raw` wrote (44-byte header, f32 samples).
+fn read_float_wav(p: &std::path::Path) -> Vec<f32> {
+    let w = std::fs::read(p).unwrap();
+    assert_eq!(u16::from_le_bytes([w[20], w[21]]), 3, "a float WAV");
+    w[44..].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
+}
+
+/// The alpha.15 review's F14: the rendered effects keep the sound's headroom – a 5.1 fold's correlated channels go past
+/// full scale (a row of 1 + 0.71 + 0.71), and the raw input, the effects and the file kept 16 bits: clipped before any
+/// later volume could lower it. Read as float, written as float: a later −8 dB gives the waveform back undistorted.
+#[test]
+fn rendered_effects_keep_values_past_full_scale() {
+    let dir = std::env::temp_dir().join(format!("klipp_afx_hr_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let raw = dir.join("in.raw");
+    // a 440 Hz tone at 2.2 (past full scale), both channels
+    let x: Vec<f32> = (0..48_000 * 2).map(|i| 2.2 * ((i / 2) as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin()).collect();
+    std::fs::write(&raw, x.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+    let out = dir.join("out.wav");
+    // an effect that leaves the level as it is (a flat EQ)
+    let chain = json!([{"i": 0, "id": "parametric_eq", "on": true, "p": {}}]);
+    offline::render_raw(&chain, raw.to_str().unwrap(), 48_000, 2, out.to_str().unwrap(), 8).unwrap();
+    let y = read_float_wav(&out);
+    assert_eq!(y.len(), x.len());
+    let peak = y[4800..].iter().fold(0f32, |m, v| m.max(v.abs()));
+    assert!(peak > 2.0, "the peak past full scale is kept: {peak}");
+    // turned down by 8 dB afterwards: no flat tops – the tone's own shape (its peak and rms ratio ≈ √2)
+    let low: Vec<f32> = y[4800..].iter().map(|v| v * 0.398).collect();
+    let crest = low.iter().fold(0f32, |m, v| m.max(v.abs())) / 10f32.powf(rms_db(&low) / 20.0);
+    assert!((crest - std::f32::consts::SQRT_2).abs() < 0.05, "a sine's crest factor, not a clipped one: {crest}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// F14: the noise reduction's model gets its input within full scale – a range whose peak is past it is scaled down by
+/// its peak going in and up by it coming out, exactly (the model is never fed sound it wasn't made for, and nothing is
+/// clipped).
+#[test]
+fn noise_reduction_takes_loud_input_scaled_and_gives_it_back() {
+    let chain = json!([{"i": 0, "id": "denoise", "on": true, "p": {"amount": 40.0}}]);
+    // hiss and a tone, peak 1.8
+    let x: Vec<f32> = hiss(48_000, 0.3, 11).iter().enumerate()
+        .map(|(i, h)| h + 1.5 * ((i / 2) as f32 * 300.0 * std::f32::consts::TAU / 48_000.0).sin()).collect();
+    let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
+    assert!(peak > 1.5);
+    let loud = offline_run(chain.clone(), &x);
+    let within: Vec<f32> = x.iter().map(|v| v * (1.0 / peak)).collect();
+    let scaled = offline_run(chain, &within);
+    let worst = loud.iter().zip(&scaled).map(|(a, b)| (a - b * peak).abs()).fold(0f32, f32::max);
+    assert!(worst < 1e-4, "loud = peak × (loud / peak): off by {worst}");
 }
 
 /// Scale-invariant SDR (dB) of the first channel of `est` against `clean`.
