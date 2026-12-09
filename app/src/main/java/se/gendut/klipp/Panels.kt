@@ -701,10 +701,11 @@ internal fun VoiceOverCard(vo: VoiceOverUi) {
     if (vo.phase == 0 && left.isNotEmpty()) {
         Text(pluralStringResource(R.plurals.panels_left_takes, left.size, left.size), color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("voLeft"))
+        val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
         for (f in left) key(f.path) {
             var sure by remember { mutableStateOf(false) }
             Row(Modifier.padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(f.lastModified())),
+                Text(java.text.SimpleDateFormat("d MMM HH:mm", locale).format(java.util.Date(f.lastModified())),
                     color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.weight(1f))
                 SpringChip(stringResource(R.string.panels_left_place), false, { haptics.confirm(); vo.placeLeft(f); left = left - f }, Modifier.testTag("voLeft:place"))
                 SpringChip(stringResource(if (sure) R.string.panels_left_drop_sure else R.string.panels_left_drop), sure, {
