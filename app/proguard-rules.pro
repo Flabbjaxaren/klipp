@@ -36,3 +36,15 @@
 -keep class se.gendut.klipp.engine.CrawImport { native <methods>; }
 # MotionCam .mcraw (libklipp_mcraw): mcraw_jni.cpp's functions are found by class and method name
 -keep class se.gendut.klipp.engine.Mcraw { native <methods>; }
+
+# R8 merges classes and widens their fields to Object, casting back where they are read. A cast to a class the phone
+# doesn't have throws even for null: android.media.metrics.LogSessionId is Android 12+, and Media3's transformer held it
+# in such a field – Klipp crashed at start on Android 10 and 11 (found while checking the alpha.15 review's F32 on an
+# API 30 emulator). Fields holding classes newer than Klipp's lowest Android keep their type, so nothing is cast.
+-keepclassmembers,allowobfuscation,allowshrinking class * {
+    android.media.metrics.** *;
+    android.graphics.Gainmap *;
+    android.window.** *;
+    android.os.PerformanceHintManager *;
+    android.os.PerformanceHintManager$Session *;
+}
