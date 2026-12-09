@@ -4651,26 +4651,15 @@ class ProjectController(
     suspend fun importCaptionFile(f: java.io.File, name: String, epoch: Long? = null): Boolean = editLock.withLock {
         // (made in another project load – auto captions finished after another project was opened: not imported there)
         if (!se.gendut.klipp.AnalysisGuard.sameLoad(epoch, projectEpoch)) return@withLock false
-        group(Str.t(R.string.projectcontroller_undo_auto_captions)) {
-            if (snapshot.sequence == null) engine.exec("file.newSequence", newSeqParams())
-            // the previous run's track is replaced: its lines and the track itself go (an emptied track was left behind
-            // before, one more "Auto captions" per run) – its style, Klipp's settings and visibility carry over
-            val prev = snapshot.sequence?.captionTracks.orEmpty().filter { CaptionStyle.shownName(it.name) == name }
-            val old = prev.flatMap { it.captionIds }
-            if (old.isNotEmpty()) engine.exec("captions.delete", JSONObject().put("captions", JSONArray().apply { old.forEach { put(it) } }))
-            for (t in prev) engine.exec("captions.deleteTrack", JSONObject().put("track", t.id))
-            val r = engine.exec("captions.import", JSONObject().put("path", f.absolutePath).put("name", name))
-            prev.firstOrNull()?.let { was ->
-                val id = r.optLong("track")
-                val st = was.style
-                engine.exec("captions.setStyle", JSONObject().put("track", id).put("font", st.font).put("size", st.size.toDouble())
-                    .put("color", CaptionStyle.hex(st.color)).put("background", st.background).put("backgroundColor", CaptionStyle.hex(st.backgroundColor))
-                    .put("align", st.align).put("anchor", st.anchor).put("margin", st.margin.toDouble()).put("lineSpacing", st.lineSpacing.toDouble())
-                    .put("outline", st.outline.toDouble()).put("outlineColor", CaptionStyle.hex(st.outlineColor)))
-                engine.exec("captions.setTrack", JSONObject().put("track", id).put("name", was.name).put("enabled", was.enabled))
+        // (the snapshot read again however it ends: a failed step left it stale)
+        try {
+            group(Str.t(R.string.projectcontroller_undo_auto_captions)) {
+                if (snapshot.sequence == null) engine.exec("file.newSequence", newSeqParams())
+                CaptionReplace.run(snapshot.sequence?.captionTracks.orEmpty().filter { CaptionStyle.shownName(it.name) == name }, f.absolutePath, name) { id, p -> engine.exec(id, p) }
             }
+        } finally {
+            refresh()
         }
-        refresh()
         true
     }
 
