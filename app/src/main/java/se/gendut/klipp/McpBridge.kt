@@ -893,8 +893,10 @@ object McpBridge {
             "and rebuilds the player; on=false back to normal. op=preview with short sets the preview size for this session only (0 = full). " +
             "op=proxies with on turns proxies on/off for this session only. op=late with clip and delay_ms forgets the clip's source size and gives it back after the delay. " +
             "op=holds: the freeze frames' pictures (16-bit, how many full/quick) and the values' range of the latest one a player read (below 0 / above 1 = kept); " +
-            "with clip (a freeze-frame clip): its picture's header (flags chain/tone-mapped/proxy/grabber, size) and value range.",
-            JSONObject().put("op", prop("string", "unscaled | preview | proxies | late | holds")).put("on", prop("boolean", "")).put("short", prop("number", "")).put("clip", prop("number", "op=late"))
+            "with clip (a freeze-frame clip): its picture's header (flags chain/tone-mapped/proxy/grabber, size) and value range. " +
+            "op=look: where the timeline's look is applied in the preview (path NONE/MAIN/SCREEN/RENDERED, the program stack's tag, API level, the GPU path), " +
+            "the stretches with an upper layer and those still waiting for their render (RENDERED: shown only rendered).",
+            JSONObject().put("op", prop("string", "unscaled | preview | proxies | late | holds | look")).put("on", prop("boolean", "")).put("short", prop("number", "")).put("clip", prop("number", "op=late"))
                 .put("delay_ms", prop("number", "op=late")), listOf("op")) { a ->
             when (a.getString("op")) {
                 "unscaled" -> {
@@ -938,7 +940,26 @@ object McpBridge {
                     }
                     texts(out.toString())
                 }
-                else -> error("op is unscaled, preview, proxies, late or holds")
+                // A15-F32: the look's order in the preview (device check on API 29–32: RENDERED, upper layers without a look)
+                "look" -> {
+                    val c = ctl()
+                    val snap = c.snapshot
+                    val grades = gradesOf?.invoke().orEmpty()
+                    val path = se.gendut.klipp.engine.LookOrder.shown
+                    val cuts = se.gendut.klipp.engine.CompositionBuilder.previewPlan(snap, c::uriOf, transitions = false)
+                    val chunks = se.gendut.klipp.engine.CompositionBuilder.previewPlan(snap, c::uriOf)
+                        ?.let { p -> se.gendut.klipp.engine.RenderCache.chunks(p, { id -> grades[id] }, c::uriOf, snap.fps, se.gendut.klipp.engine.VideoPipeline.renderShortFor(p.width, p.height)) }.orEmpty()
+                    val windows = se.gendut.klipp.engine.RenderCache.transitionWindows(snap)
+                    fun spans(l: List<ClosedFloatingPointRange<Double>>) = org.json.JSONArray(l.map { "%.3f–%.3f".format(java.util.Locale.ROOT, it.start, it.endInclusive) })
+                    texts(JSONObject().put("sdk", android.os.Build.VERSION.SDK_INT)
+                        .put("gpuSupported", se.gendut.klipp.engine.GpuGrade.supported).put("gpuBroken", se.gendut.klipp.engine.GpuGrade.broken)
+                        .put("path", path.name).put("tag", se.gendut.klipp.engine.LookOrder.tag(path)).put("describe", se.gendut.klipp.engine.LookOrder.describe(path))
+                        .put("upperLayersLook", "none").put("stackOnlyRendered", se.gendut.klipp.engine.LookOrder.stackOnlyRendered(path))
+                        .put("stacked", spans(cuts?.let { se.gendut.klipp.engine.RenderCache.stackWindows(it) }.orEmpty()))
+                        .put("waiting", spans(cuts?.let { se.gendut.klipp.engine.RenderCache.waitingStacks(it, chunks, windows, snap.fps) }.orEmpty()))
+                        .toString())
+                }
+                else -> error("op is unscaled, preview, proxies, late, holds or look")
             }
         }) }
 

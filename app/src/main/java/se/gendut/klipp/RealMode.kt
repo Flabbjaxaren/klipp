@@ -263,9 +263,9 @@ fun ProgramMonitor(
                 // the composition always outputs the sequence format (each clip is fitted in Playback), the box has the same shape.
                 // Zoomed: a TextureView – a SurfaceView's image can't be scaled or clipped with the layout.
                 // (placing corners: a TextureView too, so the magnifier sees the picture – it can't read a SurfaceView)
-                val wholeLook = rememberWholeLook(controller, playback, state, gs)
-                val texture = usesBlendModes() || zoom.zoomed || state.pinEdit != null || wholeLook
-                ProgramStack(controller, playback, state, gs, texture, wholeLook) {
+                val lookPath = rememberLookPath(controller, playback, state, gs)
+                val texture = usesBlendModes() || zoom.zoomed || state.pinEdit != null || lookPath == se.gendut.klipp.engine.LookPath.SCREEN
+                ProgramStack(controller, playback, state, gs, texture, lookPath) {
                 // a new surface (SurfaceView ⇄ TextureView) stays black while standing still (a redraw isn't enough): reload
                 var lastTexture by remember { mutableStateOf(texture) }
                 LaunchedEffect(texture) {
@@ -1129,35 +1129,42 @@ fun usesBlendModes(): Boolean = LocalGradeState.current?.grades?.values?.any { i
  * can only be placed on top.
  */
 /**
- * Should the timeline's look be drawn over the whole stacked picture (as the export does) rather than on each player?
- * Only when there is something stacked (an upper layer or a dissolve – otherwise each player's look is the same thing)
- * and the GPU path exists (Android 13+). The main player is rebuilt without its look when this changes.
+ * Where the timeline's look is applied in the preview (A15-F32, see [se.gendut.klipp.engine.LookOrder]): always in the
+ * export's order – after the layers are composed. Android 13+ with the GPU path draws it as one screen effect over the
+ * whole stack when something is stacked (an upper layer or a dissolve); elsewhere the main player applies it once and the
+ * stacked parts play only from their render. The main player is rebuilt with or without its look when this changes.
  */
 @Composable
-fun rememberWholeLook(controller: se.gendut.klipp.engine.ProjectController, playback: ProgramPlayback, state: EditorState, gs: GradeState?): Boolean {
+fun rememberLookPath(controller: se.gendut.klipp.engine.ProjectController, playback: ProgramPlayback, state: EditorState, gs: GradeState?): se.gendut.klipp.engine.LookPath {
     val plan = rememberPreviewPlan(controller, state, { gs?.grades?.get(it) }, gs?.revision)
-    val whole = android.os.Build.VERSION.SDK_INT >= 33 && se.gendut.klipp.engine.GpuGrade.supported && !se.gendut.klipp.engine.GpuGrade.broken &&
-        !playback.look.isNeutral && plan?.needsCompositor == true
-    LaunchedEffect(whole) {
-        if (playback.lookOnScreen != whole) { playback.lookOnScreen = whole; playback.refresh(state.playhead.toDouble()) }
+    val path = se.gendut.klipp.engine.LookOrder.current(playback.look.isNeutral, stacked = plan?.needsCompositor == true)
+    val onScreen = path == se.gendut.klipp.engine.LookPath.SCREEN
+    LaunchedEffect(path) {
+        se.gendut.klipp.engine.LookOrder.shown = path
+        if (playback.lookPath != path) {
+            android.util.Log.i("KlippLook", "look path: $path (${se.gendut.klipp.engine.LookOrder.describe(path)}), API ${android.os.Build.VERSION.SDK_INT}")
+            playback.lookPath = path
+        }
+        if (playback.lookOnScreen != onScreen) { playback.lookOnScreen = onScreen; playback.refresh(state.playhead.toDouble()) }
     }
-    return whole
+    return path
 }
 
 /**
- * The program picture: the main player, then the upper layers (V2/V3, dissolves), then titles and captions. With
- * [wholeLook] the timeline's look is one effect over the main player and the upper layers together – a dissolve or a
- * see-through layer then looks as in the export – and the titles stay outside it, as they are drawn after the look
- * there. [between]: drawn over the main player, below the upper layers.
+ * The program picture: the main player, then the upper layers (V2/V3, dissolves), then titles and captions. The
+ * timeline's look always comes after the layers' composition, as in the export ([path], see [rememberLookPath]): with
+ * [se.gendut.klipp.engine.LookPath.SCREEN] one effect over the main player and the upper layers together, titles and the
+ * matte outside it (drawn after the look there); otherwise the main player's own look over what it plays, the upper layers
+ * without one – on [se.gendut.klipp.engine.LookPath.RENDERED] only from their pre-rendered composite. [between]: drawn
+ * over the main player, below the upper layers.
  */
 @Composable
 fun ProgramStack(
     controller: se.gendut.klipp.engine.ProjectController, playback: ProgramPlayback, state: EditorState, gs: GradeState?,
-    texture: Boolean, wholeLook: Boolean, between: @Composable () -> Unit = {},
+    texture: Boolean, path: se.gendut.klipp.engine.LookPath, between: @Composable () -> Unit = {},
 ) {
-    val effect = if (wholeLook && android.os.Build.VERSION.SDK_INT >= 33)
-        remember(playback.look) { se.gendut.klipp.engine.GpuGrade.lookRenderEffect(playback.look).asComposeRenderEffect() } else null
-    Box(Modifier.fillMaxSize().graphicsLayer { renderEffect = effect }.testTag(if (wholeLook) "wholeLook" else "programStack")) {
+    val screen = path == se.gendut.klipp.engine.LookPath.SCREEN
+    LookStack(path, playback.look) {
         // back from the background: the standing picture is drawn anew (see AppLife)
         val starts = AppLife.starts
         LaunchedEffect(starts) {
@@ -1169,12 +1176,26 @@ fun ProgramStack(
         }
         ProgramSurface(playback.player, texture, Modifier.fillMaxSize().redrawOnResize(playback, state))
         between()
-        // V2/V3, cross dissolves (and titles and captions, unless the look is drawn over the picture: see UpperLayers)
+        // V2/V3, cross dissolves (and titles and captions, unless the look is drawn over the picture: see UpperLayers) –
+        // never with a look of their own
         UpperLayers(controller, state, playback.player, gradeOf = { gs?.grades?.get(it) },
-            look = if (wholeLook) se.gendut.klipp.engine.Look.NONE else playback.look, gradesKey = gs?.revision, titles = !wholeLook)
+            look = se.gendut.klipp.engine.LookOrder.layerLook(path, playback.look),
+            handoffLook = se.gendut.klipp.engine.LookOrder.handoffLook(path, playback.look),
+            gradesKey = gs?.revision, titles = !screen, stackOnlyRendered = se.gendut.klipp.engine.LookOrder.stackOnlyRendered(path))
     }
     // (the matte outside the look, as in the export: its bars stay black)
-    if (wholeLook) { MatteOverlay(state); ProgramTitles(controller, state, { gs?.grades?.get(it) }, gs?.revision) }
+    if (screen) { MatteOverlay(state); ProgramTitles(controller, state, { gs?.grades?.get(it) }, gs?.revision) }
+}
+
+/**
+ * The stack the look goes over: with [se.gendut.klipp.engine.LookPath.SCREEN] the look as one screen effect over
+ * [content] (Android 13+); its test tag says the path ([se.gendut.klipp.engine.LookOrder.tag]).
+ */
+@Composable
+fun LookStack(path: se.gendut.klipp.engine.LookPath, look: se.gendut.klipp.engine.Look, content: @Composable () -> Unit) {
+    val effect = if (path == se.gendut.klipp.engine.LookPath.SCREEN && android.os.Build.VERSION.SDK_INT >= 33)
+        remember(look) { se.gendut.klipp.engine.GpuGrade.lookRenderEffect(look).asComposeRenderEffect() } else null
+    Box(Modifier.fillMaxSize().graphicsLayer { renderEffect = effect }.testTag(se.gendut.klipp.engine.LookOrder.tag(path))) { content() }
 }
 
 @OptIn(UnstableApi::class)

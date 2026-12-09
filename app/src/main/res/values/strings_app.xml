@@ -62,6 +62,7 @@
     <string name="app_export_failed_title">Export failed</string>
     <string name="app_try_again">Try again</string>
     <string name="app_hdr_blocked">The clips are color graded – grading happens in SDR, so the export will be SDR for correct colors.</string>
+    <string name="upperlayers_wait_render">The layers show here once rendered – the look goes over the whole picture, as in the export</string>
     <string name="app_hdr_blocked_stills">The timeline has a freeze frame or a picture – those are SDR (an HDR clip\'s freeze frame is tone-mapped), so the export will be SDR.</string>
     <string name="app_mic_failed">Couldn\'t start the microphone: %1$s</string>
     <string name="app_nothing_recorded">Nothing was recorded</string>

@@ -727,7 +727,9 @@ private fun KlippAppContent(
                 se.gendut.klipp.engine.RenderCache.cleared, se.gendut.klipp.engine.RenderCache.halted, se.gendut.klipp.engine.RenderCache.auto,
                 se.gendut.klipp.engine.VideoPipeline.previewShort, se.gendut.klipp.engine.VideoPipeline.renderFull, se.gendut.klipp.engine.FrameSnap.revision, se.gendut.klipp.engine.RenderCache.hold,
                 // a proxy finished (or was made again in another format): the chunks from it have other keys and are rendered again
-                se.gendut.klipp.engine.Proxies.revision)
+                se.gendut.klipp.engine.Proxies.revision,
+                // the look over stacked layers without the screen effect: the stacked parts are needed rendered (A15-F32)
+                se.gendut.klipp.engine.LookOrder.rendersStack(playback?.look))
         }.debounce(1200).collectLatest {
             val snap = controller.snapshot
             val grades = HashMap(gs.grades)
@@ -739,7 +741,10 @@ private fun KlippAppContent(
             // every transition between two clips: playback shows it only pre-rendered (a cut until then, see
             // RenderCache.playPlan) – they come first, the one nearest the playhead first; so do the spans where more video
             // layers overlap than live playback carries (RenderCache.LIVE_UPPER_LAYERS: until rendered, the top ones are left out)
-            val windows = se.gendut.klipp.engine.RenderCache.transitionWindows(snap) + se.gendut.klipp.engine.RenderCache.overloadWindows(snap, controller::uriOf)
+            // and, when the look can't be drawn over the whole stack on the screen (LookPath.RENDERED, A15-F32), every stretch
+            // with an upper layer: shown only from its render (until then without the upper layers, said on the monitor)
+            val windows = se.gendut.klipp.engine.RenderCache.transitionWindows(snap) + se.gendut.klipp.engine.RenderCache.overloadWindows(snap, controller::uriOf) +
+                (if (se.gendut.klipp.engine.LookOrder.rendersStack(playback?.look)) se.gendut.klipp.engine.RenderCache.stackWindows(snap, controller::uriOf) else emptyList())
             val all = se.gendut.klipp.engine.RenderCache.renderAll
             val range = se.gendut.klipp.engine.RenderCache.renderRange
             fun asked(c: se.gendut.klipp.engine.RenderCache.Chunk) = all && (range == null || (c.a < range.endInclusive - 1e-6 && c.b > range.start + 1e-6))
@@ -2007,8 +2012,8 @@ private fun FullViewer(
             when {
                 isSource -> FitPlayerSurface(source.player, Modifier.fillMaxSize())
                 controller != null && playback != null -> {
-                    val wholeLook = rememberWholeLook(controller, playback, state, gs)
-                    ProgramStack(controller, playback, state, gs, usesBlendModes() || wholeLook, wholeLook)
+                    val lookPath = rememberLookPath(controller, playback, state, gs)
+                    ProgramStack(controller, playback, state, gs, usesBlendModes() || lookPath == se.gendut.klipp.engine.LookPath.SCREEN, lookPath)
                     LaunchedEffect(Unit) { playback.onSurfaceAttached(state.playhead.toDouble()) }
                 }
                 else -> Monitor(state, grade, title, Modifier.fillMaxSize())

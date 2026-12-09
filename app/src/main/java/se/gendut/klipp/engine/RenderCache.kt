@@ -460,8 +460,32 @@ object RenderCache {
      * whole – all chunks over its window ready – otherwise it stays a cut (half of one rendered and the other half a cut
      * would jump). The main player and the upper layers both play this, so they always agree.
      */
-    fun playPlan(cuts: LayerPlan, chunks: List<Chunk>, windows: List<ClosedFloatingPointRange<Double>>, fps: Double = 0.0, ready: (Chunk) -> Boolean = ::isReady): LayerPlan =
-        liveLanes(substituteReady(cuts, playable(chunks, windows, ready), fps))
+    fun playPlan(cuts: LayerPlan, chunks: List<Chunk>, windows: List<ClosedFloatingPointRange<Double>>, fps: Double = 0.0, ready: (Chunk) -> Boolean = ::isReady,
+                 /**
+                  * The look over stacked layers without the screen effect (A15-F32, LookPath.RENDERED): upper layers only from
+                  * their pre-rendered composite. What would still play live waits for its render (its stretches are rendered
+                  * ahead like transitions, see [stackWindows]) – never shown with a look of its own.
+                  */
+                 stackOnlyRendered: Boolean = false): LayerPlan {
+        val sub = substituteReady(cuts, playable(chunks, windows, ready), fps)
+        if (!stackOnlyRendered || sub.layers.size <= 1) return liveLanes(sub)
+        val base = sub.layers.last()
+        return sub.copy(layers = listOf(base), blackFades = base.segs.mapNotNull { it.ramp }.distinct())
+    }
+
+    /**
+     * The stretches of [plan] (playback's plan before substitution, transitions as cuts) with an upper layer: on the
+     * RENDERED look path they are rendered ahead, always (also when rendering is stopped), as transitions are.
+     */
+    fun stackWindows(plan: LayerPlan): List<ClosedFloatingPointRange<Double>> = overloadWindows(plan, 0)
+
+    /** [stackWindows] for a snapshot (playback's plan, transitions as cuts). */
+    fun stackWindows(s: Snapshot, uriOf: (Long) -> Uri?): List<ClosedFloatingPointRange<Double>> =
+        runCatching { CompositionBuilder.previewPlan(s, uriOf, transitions = false)?.let { stackWindows(it) } }.getOrNull().orEmpty()
+
+    /** On the RENDERED look path: the stretches whose upper layers still wait for their render (the monitor says so). */
+    fun waitingStacks(cuts: LayerPlan, chunks: List<Chunk>, windows: List<ClosedFloatingPointRange<Double>>, fps: Double = 0.0, ready: (Chunk) -> Boolean = ::isReady): List<ClosedFloatingPointRange<Double>> =
+        stackWindows(substituteReady(cuts, playable(chunks, windows, ready), fps))
 
     /**
      * How many upper video layers (all but the bottom one) live playback carries at once. Each is its own player and

@@ -62,6 +62,7 @@
     <string name="app_export_failed_title">Exporten misslyckades</string>
     <string name="app_try_again">Försök igen</string>
     <string name="app_hdr_blocked">Klippen är färgkorrigerade – färgningen görs i SDR, så exporten blir SDR för rätt färger.</string>
+    <string name="upperlayers_wait_render">Lagren visas här när de är renderade – looken läggs över hela bilden, som i exporten</string>
     <string name="app_hdr_blocked_stills">Tidslinjen har en frysbild eller en bild – de är SDR (ett HDR-klipps frysbild är tonmappad), så exporten blir SDR.</string>
     <string name="app_mic_failed">Mikrofonen kunde inte startas: %1$s</string>
     <string name="app_nothing_recorded">Inget spelades in</string>

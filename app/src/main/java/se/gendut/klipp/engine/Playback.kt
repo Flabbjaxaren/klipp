@@ -1302,7 +1302,7 @@ class ProgramPlayback(private val context: Context) {
 
     fun diagnostics(): String = buildString {
         append("path: bottom layer in the player; upper layers, titles and captions drawn by the app\n")
-        append("look: ").append(when { look.isNeutral -> "none"; lookOnScreen -> "on the whole picture (screen effect, as the export)"; else -> "in each player" }).append('\n')
+        append("look: ").append(if (look.isNeutral) "none" else LookOrder.describe(lookPath)).append(" [").append(LookOrder.tag(lookPath)).append("]\n")
         append("frames on screen: %d shown, %d dropped late, %d shown late instead\n".format(
             androidx.media3.effect.KlippPrecision.framesShown, androidx.media3.effect.KlippPrecision.framesLate, androidx.media3.effect.KlippPrecision.framesRescued))
         append("player: ").append(when (player.playbackState) { 1 -> "idle"; 2 -> "buffering"; 3 -> "ready"; else -> "ended" })
@@ -1328,6 +1328,8 @@ class ProgramPlayback(private val context: Context) {
      * GpuGrade.lookRenderEffect) – then the main player is built without it, as the upper layers are.
      */
     var lookOnScreen: Boolean by androidx.compose.runtime.mutableStateOf(false)
+    /** Where the look is applied (A15-F32, see LookOrder): for the playback summary and the bridge. */
+    var lookPath: LookPath by androidx.compose.runtime.mutableStateOf(LookPath.NONE)
     /** The look the main player itself applies. */
     val playerLook: Look get() = if (lookOnScreen) Look.NONE else look
     var master: Float = 1f
