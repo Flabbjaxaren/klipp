@@ -82,7 +82,8 @@ object FrameHolds {
      * changed makes it again). Not yet the file's own version (A15-F08: a file replaced under the same address).
      */
     internal fun key(uri: Uri, sec: Double, toneMap: Int? = toneOf(uri)): String =
-        MessageDigest.getInstance("SHA-1").digest(("v$VERSION|$uri@${Math.round(sec * 1000)}" + (toneMap?.let { "|tm$it" } ?: "")).toByteArray())
+        // (with the source's generation, F08: a freeze frame of an older file is never shown for the new one)
+        MessageDigest.getInstance("SHA-1").digest(("v$VERSION|$uri|${SourceIds.tag(uri)}@${Math.round(sec * 1000)}" + (toneMap?.let { "|tm$it" } ?: "")).toByteArray())
             .joinToString("") { "%02x".format(it) }
 
     /** The tone mapping an HDR clip's picture is made with (null: SDR, or not known yet). */
