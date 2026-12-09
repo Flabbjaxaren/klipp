@@ -192,10 +192,12 @@ object McrawConvert {
             var soundMs = 0L
             // (the sound is in the file only when its track was added and its samples written – the summary says so)
             var soundMuxed = false
+            // (set when the develop no longer waits for the sound: its encoder stops at the next round)
+            val soundStop = java.util.concurrent.atomic.AtomicBoolean(false)
             val soundThread = Thread {
                 runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
                 val ts = System.nanoTime()
-                sound = runCatching { encodeAudio(lib, h, info.optInt("audioRate"), info.optInt("audioChannels"), t0ns) { soundFormat.complete(it) } }
+                sound = runCatching { encodeAudio(lib, h, info.optInt("audioRate"), info.optInt("audioChannels"), t0ns, { soundStop.get() }) { soundFormat.complete(it) } }
                     .onFailure { line("sound: failed – $it") }.getOrNull()
                 soundFormat.complete(null)
                 soundMs = (System.nanoTime() - ts) / 1_000_000
@@ -352,9 +354,13 @@ object McrawConvert {
                 line("end of stream: ${ms(System.nanoTime() - tEnd)} ms")
                 codec.stop(); codec.release(); openCodec = null
                 val tJoin = System.nanoTime()
-                soundThread.join()
-                line("sound: encoded in $soundMs ms beside the frames (waited ${ms(System.nanoTime() - tJoin)} ms at the end)")
-                val snd = sound
+                // at most SOUND_WAIT_S: the sound not done by then is left out (the summary says "no sound") – the join
+                // had no limit, and a stalled sound encoder held the develop for good (A15-F19)
+                soundThread.join(SOUND_WAIT_S * 1000L)
+                val soundDone = !soundThread.isAlive
+                if (!soundDone) { soundStop.set(true); line("sound: not done after $SOUND_WAIT_S s – the video without it") }
+                else line("sound: encoded in $soundMs ms beside the frames (waited ${ms(System.nanoTime() - tJoin)} ms at the end)")
+                val snd = if (soundDone) sound else null
                 if (snd != null) line("sound: ${snd.samples.size} AAC frames, starts at ${"%.3f".format(snd.offsetUs / 1e6)} s")
                 if (snd != null && audioTrack >= 0 && track >= 0) { for ((data, bi) in snd.samples) muxer.writeSampleData(audioTrack, ByteBuffer.wrap(data), bi); soundMuxed = snd.samples.isNotEmpty() }
                 else if (snd != null) line("sound: encoded but not in the file (no track for it)")
@@ -366,6 +372,7 @@ object McrawConvert {
                 openMuxer?.let { m -> runCatching { m.release() } }
                 stop.set(true)
                 readers.forEach { it.interrupt() }; readers.forEach { it.join(2000) }
+                soundStop.set(true)
                 soundThread.join(30_000) // it reads the file's handle, closed after this
                 outPfd.close()
             }
@@ -427,7 +434,7 @@ object McrawConvert {
      * first frame is left out; when the clocks don't match (more than 2 s apart) it starts with the picture. Null when
      * the file has none.
      */
-    private fun encodeAudio(lib: RawLib, h: Long, rate: Int, channels: Int, t0ns: Long, onFormat: (MediaFormat) -> Unit = {}): Sound? {
+    private fun encodeAudio(lib: RawLib, h: Long, rate: Int, channels: Int, t0ns: Long, cancelled: () -> Boolean = { false }, onFormat: (MediaFormat) -> Unit = {}): Sound? {
         if (rate <= 0 || channels <= 0) return null
         val (pcm, startNs) = lib.audio(h) ?: return null
         var offsetUs = (startNs - t0ns) / 1000
@@ -447,36 +454,35 @@ object McrawConvert {
         val out = ArrayList<Pair<ByteArray, MediaCodec.BufferInfo>>()
         var outFormat: MediaFormat? = null
         var pos = first
-        var inputDone = false
         val bi = MediaCodec.BufferInfo()
         try {
-            while (true) {
-                if (!inputDone) {
-                    val ii = codec.dequeueInputBuffer(10_000)
-                    if (ii >= 0) {
-                        val ib = codec.getInputBuffer(ii)!!.order(ByteOrder.LITTLE_ENDIAN)
-                        val n = minOf(frames - pos, ib.capacity() / (2 * channels))
-                        val pts = offsetUs + (pos - first).toLong() * 1_000_000 / rate
-                        if (n <= 0) {
-                            codec.queueInputBuffer(ii, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true
-                        } else {
-                            ib.clear(); ib.asShortBuffer().put(pcm, pos * channels, n * channels)
-                            codec.queueInputBuffer(ii, 0, n * channels * 2, pts, 0); pos += n
-                        }
+            // (an encoder that stops answering, or the develop giving up on the sound, ends it with an error, A15-F19)
+            CodecLoop.run(
+                dequeueIn = { codec.dequeueInputBuffer(10_000) },
+                input = { ii ->
+                    val ib = codec.getInputBuffer(ii)!!.order(ByteOrder.LITTLE_ENDIAN)
+                    val n = minOf(frames - pos, ib.capacity() / (2 * channels))
+                    val pts = offsetUs + (pos - first).toLong() * 1_000_000 / rate
+                    if (n <= 0) {
+                        codec.queueInputBuffer(ii, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM); true
+                    } else {
+                        ib.clear(); ib.asShortBuffer().put(pcm, pos * channels, n * channels)
+                        codec.queueInputBuffer(ii, 0, n * channels * 2, pts, 0); pos += n; false
                     }
-                }
-                val oi = codec.dequeueOutputBuffer(bi, 10_000)
-                if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { outFormat = codec.outputFormat; onFormat(codec.outputFormat) }
-                else if (oi >= 0) {
+                },
+                dequeueOut = { codec.dequeueOutputBuffer(bi, 10_000) },
+                output = { oi ->
                     if (bi.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && bi.size > 0) {
                         val ob = codec.getOutputBuffer(oi)!!
                         val data = ByteArray(bi.size); ob.position(bi.offset); ob.get(data)
                         out += data to MediaCodec.BufferInfo().apply { set(0, bi.size, bi.presentationTimeUs, bi.flags) }
                     }
                     codec.releaseOutputBuffer(oi, false)
-                    if (bi.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
-                }
-            }
+                    bi.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                },
+                onFormat = { outFormat = codec.outputFormat; onFormat(codec.outputFormat) },
+                cancelled = cancelled,
+            )
         } finally { codec.stop(); codec.release() }
         return outFormat?.let { Sound(it, out, offsetUs) }
     }
