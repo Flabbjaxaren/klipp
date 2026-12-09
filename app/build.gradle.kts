@@ -19,6 +19,8 @@ val releaseKey: Properties? = run {
  * changes the commit doesn't have (such a build's source is not exactly the linked one).
  */
 // the instrumented audio tests against the test package (see testBuildType)
+/** Klipp's MediaPipe build (tools/mediapipe/build.sh), relative to the repository root. */
+val MEDIAPIPE_AAR = "third_party/mediapipe/out/mediapipe-tasks-klipp.aar"
 val instrumentDesignTest = providers.gradleProperty("klipp.instrument").orNull == "designTest"
 val gitCommit: String = run {
     fun git(vararg a: String) = runCatching {
@@ -169,9 +171,17 @@ dependencies {
     implementation("androidx.media3:media3-inspector:$media3")
     // on-device models (exact word edges): ONNX Runtime, MIT
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
-    // face following: MediaPipe Face Landmarker (Apache-2.0). Without Google's usage logging: its transport libraries
-    // are left out, and the task runner's stats logger is replaced by MediaPipe's own no-op one (NoTaskStats below)
-    implementation("com.google.mediapipe:tasks-vision:1.2.3") { exclude(group = "com.google.android.datatransport") }
+    // face following and follow person: MediaPipe Tasks (Face Landmarker, Object Detector; Apache-2.0), built by Klipp
+    // from MediaPipe's public source (tools/mediapipe/build.sh → third_party/mediapipe/out/, not in the repository): its
+    // classes and its JNI library, CPU inference, without MediaPipe's usage logging (the public build's default). Its
+    // Java dependencies at the versions MediaPipe's build uses; protobuf's runtime matches the protoc its messages were
+    // generated with (protobuf 31.1 → protobuf-javalite 4.31.1)
+    implementation(files(rootProject.file(MEDIAPIPE_AAR)))
+    implementation("com.google.flogger:flogger:0.6")
+    implementation("com.google.flogger:flogger-system-backend:0.6")
+    implementation("com.google.guava:guava:27.0.1-android")
+    implementation("androidx.annotation:annotation:1.1.0")
+    implementation("com.google.protobuf:protobuf-javalite:4.31.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     testImplementation(bom)
@@ -251,6 +261,32 @@ val checkNativeLibs = tasks.register<CheckNativeLibs>("checkNativeLibs") {
 tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkNativeLibs) }
 
 /**
+ * MediaPipe, built by Klipp from public source (tools/mediapipe/build.sh): every variant compiles against it, so every
+ * build stops here when it is missing, and a release when it is older than the script, its patches or Klipp's targets.
+ */
+abstract class CheckMediaPipe : DefaultTask() {
+    @get:Internal abstract val aar: RegularFileProperty
+    @get:Internal abstract val sources: ConfigurableFileCollection
+    @get:Input abstract val release: Property<Boolean>
+    @TaskAction fun check() {
+        val f = aar.get().asFile
+        if (!f.isFile) throw GradleException("Missing ${f.name} – build it first: tools/mediapipe/build.sh (see tools/mediapipe/README.md)")
+        if (release.get()) {
+            val newer = sources.asFileTree.files.filter { it.isFile && it.lastModified() > f.lastModified() }
+            if (newer.isNotEmpty()) throw GradleException("${f.name} is older than ${newer.first().name} – run tools/mediapipe/build.sh again before a release")
+        }
+    }
+}
+for (release in listOf(false, true)) {
+    val check = tasks.register<CheckMediaPipe>(if (release) "checkMediaPipeRelease" else "checkMediaPipe") {
+        aar.set(rootProject.layout.projectDirectory.file(MEDIAPIPE_AAR))
+        sources.from(rootProject.layout.projectDirectory.dir("tools/mediapipe"))
+        this.release.set(release)
+    }
+    tasks.matching { it.name == (if (release) "preReleaseBuild" else "preBuild") }.configureEach { dependsOn(check) }
+}
+
+/**
  * Type checks against Android classes newer than the app's minimum, in code Klipp's own functions run
  * (tools/api-casts/scan.py): Android 10 looks the class up before the value, and a value of an Android 13 class held as
  * null crashed the app (test 436). Run on R8's output of every minified variant before it is packaged – a finding
@@ -272,32 +308,8 @@ for (variant in listOf("DesignTest", "Release")) {
     tasks.matching { it.name == "package$variant" || it.name == "package${variant}Bundle" }.configureEach { dependsOn(scan) }
 }
 
-/**
- * MediaPipe Tasks sends usage statistics (the app's id and version, the task, its running times) to Google through the
- * Firebase transport libraries, from TasksStatsLoggerFactory.create. Klipp sends nothing: that call is rewritten in the
- * bytecode to MediaPipe's own TasksStatsDummyLogger.create (same arguments; every method a no-op), and the transport
- * libraries are not in the app at all (excluded in the dependencies above).
- */
-abstract class NoTaskStats : com.android.build.api.instrumentation.AsmClassVisitorFactory<com.android.build.api.instrumentation.InstrumentationParameters.None> {
-    override fun isInstrumentable(classData: com.android.build.api.instrumentation.ClassData) =
-        classData.className == "com.google.mediapipe.tasks.core.logging.TasksStatsLoggerFactory"
-    override fun createClassVisitor(classContext: com.android.build.api.instrumentation.ClassContext, nextClassVisitor: org.objectweb.asm.ClassVisitor) =
-        object : org.objectweb.asm.ClassVisitor(org.objectweb.asm.Opcodes.ASM9, nextClassVisitor) {
-            override fun visitMethod(access: Int, name: String?, descriptor: String?, signature: String?, exceptions: Array<out String>?): org.objectweb.asm.MethodVisitor =
-                object : org.objectweb.asm.MethodVisitor(org.objectweb.asm.Opcodes.ASM9, super.visitMethod(access, name, descriptor, signature, exceptions)) {
-                    override fun visitMethodInsn(opcode: Int, owner: String?, name: String?, descriptor: String?, isInterface: Boolean) {
-                        val pkg = "com/google/mediapipe/tasks/core/logging/"
-                        if (opcode == org.objectweb.asm.Opcodes.INVOKESTATIC && owner == pkg + "TasksStatsProtoLogger" && name == "create")
-                            super.visitMethodInsn(opcode, pkg + "TasksStatsDummyLogger", name, descriptor!!.replace("TasksStatsProtoLogger;", "TasksStatsDummyLogger;"), isInterface)
-                        else super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
-                    }
-                }
-        }
-}
-
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(licenseAssets, LicenseAssets::output)
-        variant.instrumentation.transformClassesWith(NoTaskStats::class.java, com.android.build.api.instrumentation.InstrumentationScope.ALL) {}
     }
 }

@@ -29,3 +29,6 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+# Klipp's MediaPipe build (tools/mediapipe/build.sh)
+third_party/mediapipe/out/

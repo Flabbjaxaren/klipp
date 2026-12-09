@@ -16,16 +16,14 @@
 # ONNX Runtime (exact word edges): its native code finds the Java classes and constructors by name
 -keep class ai.onnxruntime.** { *; }
 
-# MediaPipe (face following): its native library finds Java classes, fields and methods by name (packets, the graph's
-# callbacks, the tasks' option and result classes), and protobuf lite reads the generated messages' fields by name.
-# The usage-statistics transport (com.google.android.datatransport) is left out on purpose (app/build.gradle.kts):
-# only MediaPipe's RemoteLoggingClient refers to it, and nothing creates that.
+# MediaPipe (face following; Klipp's own build from public source, tools/mediapipe): its native library finds Java
+# classes, fields and methods by name (packets, the graph's callbacks, the tasks' option and result classes), and
+# protobuf lite reads the generated messages' fields by name. The build holds no usage-logging classes.
 -keep class com.google.mediapipe.** { *; }
 # MediaPipe's graph logs through Flogger, which finds the calling class by walking the stack past its own classes by
 # name: renamed, it found no caller ("no caller found on the stack") and no MediaPipe task could be created
 -keep class com.google.common.flogger.** { *; }
 -keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite { <fields>; }
--dontwarn com.google.android.datatransport.**
 # Referenced but not in the app, and never used by face following: LiteRT-LM (an optional dependency of the image
 # embedder), AutoValue's annotations, and two framework protos (graph profiler and templates)
 -dontwarn com.google.ai.edge.litertlm.**
