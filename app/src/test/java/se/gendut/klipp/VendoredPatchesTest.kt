@@ -1,0 +1,33 @@
+package se.gendut.klipp
+
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * Patches in the vendored Media3 effect module (third_party/media3-effect, KLIPP.md) that a Media3 upgrade must carry
+ * over: each is checked in the source, so an upgrade that drops one fails here instead of in a user's export.
+ */
+class VendoredPatchesTest {
+    private fun src(name: String): String {
+        val dir = listOf("../third_party/media3-effect/src/main/java/androidx/media3/effect", "third_party/media3-effect/src/main/java/androidx/media3/effect")
+            .map(::File).first { it.isDirectory }
+        return File(dir, name).readText()
+    }
+
+    /**
+     * Texture unit 0 is made active again after every pass and every composite: the passes of a composition share one GL
+     * context, and a unit left active by a LUT pass lost the next layer's frames from the export (2026-12-09).
+     */
+    @Test fun textureUnitZeroIsActiveAgainAfterEveryPass() {
+        val base = src("BaseGlShaderProgram.java")
+        val draw = base.indexOf("drawFrame(inputTexture.texId, presentationTimeUs);")
+        assertTrue("BaseGlShaderProgram draws", draw > 0)
+        val after = base.substring(draw, draw + 400)
+        assertTrue("unit 0 after the pass", after.contains("KlippPrecision.restoreTextureUnit") && after.contains("glActiveTexture(GLES20.GL_TEXTURE0)"))
+        val comp = src("DefaultCompositorGlProgram.java")
+        val end = comp.indexOf("GLES20.glDisable(GLES20.GL_BLEND);\n    // Klipp: unit 0 active again")
+        assertTrue("unit 0 after the composite", end > 0)
+        assertTrue(src("KlippPrecision.java").contains("public static volatile boolean restoreTextureUnit = true;"))
+    }
+}

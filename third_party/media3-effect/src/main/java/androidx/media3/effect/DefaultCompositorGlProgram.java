@@ -113,6 +113,10 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     }
 
     GLES20.glDisable(GLES20.GL_BLEND);
+    // Klipp: unit 0 active again (a blend mode samples the image so far on unit 1; see KlippPrecision)
+    if (KlippPrecision.restoreTextureUnit) {
+      GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+    }
     GlUtil.checkGlError();
   }
 

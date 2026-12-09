@@ -20,6 +20,7 @@
  */
 package androidx.media3.effect;
 
+import android.opengl.GLES20;
 import androidx.annotation.CallSuper;
 import androidx.media3.common.C;
 import androidx.media3.common.GlObjectsProvider;
@@ -180,6 +181,10 @@ public abstract class BaseGlShaderProgram implements GlShaderProgram {
         GlUtil.clearFocusedBuffers();
       }
       drawFrame(inputTexture.texId, presentationTimeUs);
+      // Klipp: unit 0 active again – the passes of a composition share one GL context (see KlippPrecision)
+      if (KlippPrecision.restoreTextureUnit) {
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+      }
       inputListener.onInputFrameProcessed(inputTexture);
       outputListener.onOutputFrameAvailable(outputTexture, presentationTimeUs);
     } catch (VideoFrameProcessingException | GlUtil.GlException e) {

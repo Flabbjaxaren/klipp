@@ -39,6 +39,14 @@ public final class KlippPrecision {
   public static volatile boolean highPrecision = true;
 
   /**
+   * Texture unit 0 made active again after every shader pass and composite. The video graph of a composition with
+   * several layers runs all its passes in one GL context: a pass that samples on unit 1 or above (a LUT, a grade's
+   * curves, motion blur) left that unit active, and the next layer's frames were lost from the composite (found with a
+   * timeline look over two layers: the upper layer was in the first 5 frames only). Off only for A/B tests.
+   */
+  public static volatile boolean restoreTextureUnit = true;
+
+  /**
    * SDR video sampled as YUV with the file's own matrix, unclamped ({@link KlippYuv}); set by the app once the phone
    * has passed its check. A factory's GlObjectsProvider implementing {@link KlippYuv.Choice} decides for itself.
    */

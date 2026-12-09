@@ -70,3 +70,13 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
 The resources (`res/raw`, shaders) and the manifest come from the AAR file of the same version.
 
 To update: unpack `media3-effect-<version>-sources.jar` and the AAR's `res/` here and redo the changes above.
+
+## Texture unit 0 after every pass (2026-12-09)
+
+`KlippPrecision.restoreTextureUnit` (default on): `BaseGlShaderProgram` makes texture unit 0 active again after each
+`drawFrame`, and `DefaultCompositorGlProgram.drawFrame` after its composite. A composition with several layers runs
+all its passes (the inputs' effects, the compositor, the finishing effects) in one GL context; a pass that samples on
+unit 1 or above (Klipp's look and grade LUTs, a grade's curves, motion blur, a blend mode's copy of the image so far)
+left that unit active, and the next layer's frames went missing from the composite – with a timeline look over two
+layers, the upper layer was in the first 5 frames only (Android 12 and 14 emulators; A/B with the bridge's
+`film_test op=lookunit`). Guarded by `VendoredPatchesTest`.

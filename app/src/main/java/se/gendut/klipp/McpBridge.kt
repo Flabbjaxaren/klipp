@@ -896,7 +896,7 @@ object McpBridge {
             "with clip (a freeze-frame clip): its picture's header (flags chain/tone-mapped/proxy/grabber, size) and value range. " +
             "op=look: where the timeline's look is applied in the preview (path NONE/MAIN/SCREEN/RENDERED, the program stack's tag, API level, the GPU path), " +
             "the stretches with an upper layer and those still waiting for their render (RENDERED: shown only rendered).",
-            JSONObject().put("op", prop("string", "unscaled | preview | proxies | late | holds | look")).put("on", prop("boolean", "")).put("short", prop("number", "")).put("clip", prop("number", "op=late"))
+            JSONObject().put("op", prop("string", "unscaled | preview | proxies | late | holds | look | lookunit")).put("on", prop("boolean", "")).put("short", prop("number", "")).put("clip", prop("number", "op=late"))
                 .put("delay_ms", prop("number", "op=late")), listOf("op")) { a ->
             when (a.getString("op")) {
                 "unscaled" -> {
@@ -941,6 +941,9 @@ object McpBridge {
                     texts(out.toString())
                 }
                 // A15-F32: the look's order in the preview (device check on API 29–32: RENDERED, upper layers without a look)
+                // (A/B: whether the look's pass sets texture unit 0 active again after its draw – the video graph's inputs,
+                // compositor and finishing passes share one GL context)
+                "lookunit" -> { androidx.media3.effect.KlippPrecision.restoreTextureUnit = a.optBoolean("on", true); texts("restoreUnit=${androidx.media3.effect.KlippPrecision.restoreTextureUnit}") }
                 "look" -> {
                     val c = ctl()
                     val snap = c.snapshot

@@ -569,7 +569,7 @@ object LutStore {
         for (uri in uris) {
             val display = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                 if (c.moveToFirst()) c.getString(0) else null
-            } ?: "LUT"
+            } ?: uri.takeIf { it.scheme == "file" }?.lastPathSegment ?: "LUT"
             if (display.endsWith(".zip", true)) {
                 val zipGroup = clean(display.substringBeforeLast('.'))
                 runCatching {
@@ -797,6 +797,7 @@ void main() {
  */
 @OptIn(UnstableApi::class)
 class LookEffect(val look: Look) : GlEffect {
+
     /** The look's uniform values – the look is fixed for the effect, so they are computed once, not every frame. */
     internal val params = LookParams.of(look)
     /** The LUT's share as a uniform (0..1). */
@@ -858,6 +859,9 @@ class LookEffect(val look: Look) : GlEffect {
                 program.setFloatUniform("uMix", lutMix)
                 program.bindAttributesAndUniforms()
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                // (the video graph's inputs, compositor and finishing passes share one GL context: the LUT's unit 1 is
+                // not left active for them – also when this pass runs outside BaseGlShaderProgram's queue)
+                if (androidx.media3.effect.KlippPrecision.restoreTextureUnit) GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
                 GlUtil.checkGlError()
             } catch (e: Exception) {
                 throw VideoFrameProcessingException(e, presentationTimeUs)
