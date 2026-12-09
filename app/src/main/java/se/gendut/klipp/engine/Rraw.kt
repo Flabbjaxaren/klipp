@@ -27,6 +27,7 @@ internal object Rraw : RawLib {
     @JvmStatic private external fun nativeMetas(h: Long): DoubleArray?
     @JvmStatic private external fun nativeDecodeTo(h: Long, index: Int, out: ByteBuffer): String?
     @JvmStatic private external fun nativeAudio(h: Long, t0: LongArray): ShortArray?
+    @JvmStatic private external fun nativeAudioBlocks(h: Long): LongArray?
 
     /** What an open file is: the info JSON (MotionCam's keys), its frames' times and the per-frame levels. */
     private class Open(val info: String, val times: LongArray, val cfa: String, val metas: DoubleArray, val neutral: JSONArray)
@@ -125,7 +126,11 @@ internal object Rraw : RawLib {
     override fun audio(h: Long): Pair<ShortArray, Long>? {
         val t0 = LongArray(1)
         val pcm = runCatching { nativeAudio(h, t0) }.getOrNull() ?: return null
-        return if (pcm.isEmpty()) null else pcm to t0[0]
+        if (pcm.isEmpty()) return null
+        // the AUDI blocks where their times put them (a block the recorder dropped leaves its silence, A15-F18)
+        val info = open[h]?.info?.let { JSONObject(it) } ?: return pcm to t0[0]
+        val blocks = runCatching { nativeAudioBlocks(h) }.getOrNull() ?: return pcm to t0[0]
+        return RawSound.place(pcm, blocks, info.optInt("audioRate"), info.optInt("audioChannels")) to t0[0]
     }
 
     /** A picker card's preview (the middle frame, each 2×2 block one pixel, white balance and a plain gamma) and what the clip is. */

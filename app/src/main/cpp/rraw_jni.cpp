@@ -183,7 +183,23 @@ Java_se_gendut_klipp_engine_Rraw_nativeDecodeTo(JNIEnv* env, jclass, jlong h, ji
     } catch (const std::exception& e) { return env->NewStringUTF(e.what()); }
 }
 
-// All the sound, interleaved 16-bit; [t0] gets the first block's time (ns, the frames' clock).
+// Each AUDI block's time (ns, the frames' clock) and sample count (all channels), in pairs: Kotlin puts the blocks of
+// nativeAudio where their times say (RawSound).
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_se_gendut_klipp_engine_Rraw_nativeAudioBlocks(JNIEnv* env, jclass, jlong h) {
+    try {
+        Handle& s = handle(h);
+        std::vector<jlong> v;
+        v.reserve(s.audio.size() * 2);
+        for (const Rec& r : s.audio) { v.push_back(jlong(r.ts)); v.push_back(jlong((r.bytes & ~1u) / 2)); }
+        jlongArray a = env->NewLongArray(jsize(v.size()));
+        if (a) env->SetLongArrayRegion(a, 0, jsize(v.size()), v.data());
+        return a;
+    } catch (const std::exception& e) { fail(env, e); return nullptr; }
+}
+
+// All the sound, interleaved 16-bit, the blocks end to end (placed by their times in Kotlin, see nativeAudioBlocks);
+// [t0] gets the first block's time (ns, the frames' clock).
 extern "C" JNIEXPORT jshortArray JNICALL
 Java_se_gendut_klipp_engine_Rraw_nativeAudio(JNIEnv* env, jclass, jlong h, jlongArray t0) {
     try {

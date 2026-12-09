@@ -25,6 +25,7 @@ object Mcraw {
     @JvmStatic private external fun nativeLoadAudio(h: Long): Long
     @JvmStatic private external fun nativeAudioStart(h: Long): Long
     @JvmStatic private external fun nativeAudioCopy(h: Long, out: ShortArray)
+    @JvmStatic private external fun nativeAudioBlocks(h: Long): LongArray?
 
     /** An open .mcraw: its handle, closed with the file descriptor it came from. */
     internal class Source(val h: Long, private val pfd: android.os.ParcelFileDescriptor) : AutoCloseable {
@@ -46,7 +47,13 @@ object Mcraw {
         if (n <= 0 || n > Int.MAX_VALUE) return null
         val out = ShortArray(n.toInt())
         nativeAudioCopy(h, out)
-        return out to nativeAudioStart(h)
+        // the chunks where their times put them (a chunk the recorder dropped leaves its silence, A15-F18)
+        val placed = runCatching {
+            val blocks = nativeAudioBlocks(h) ?: return@runCatching out
+            val info = JSONObject(nativeInfo(h))
+            RawSound.place(out, blocks, info.optInt("audioRate"), info.optInt("audioChannels"))
+        }.getOrDefault(out)
+        return placed to nativeAudioStart(h)
     }
 
     /** Container metadata, the frame timestamps (ns) and the first frame's metadata, as one JSON object. */
