@@ -411,9 +411,17 @@ object ProjectPackage {
         }
     }
 
-    /** A file name without directories or odd characters (kept readable). */
-    fun safeName(name: String): String =
-        name.substringAfterLast('/').substringAfterLast('\\').replace(Regex("[^A-Za-z0-9._ ()åäöÅÄÖ-]"), "_").trimStart('.').take(120)
+    /**
+     * A file name without directories or odd characters (kept readable), at most 120 characters: a longer name is cut in
+     * its stem, so its extension stays (the engine picks the reader for some sound formats by it).
+     */
+    fun safeName(name: String): String {
+        val s = name.substringAfterLast('/').substringAfterLast('\\').replace(Regex("[^A-Za-z0-9._ ()åäöÅÄÖ-]"), "_").trimStart('.')
+        if (s.length <= 120) return s
+        val dot = s.lastIndexOf('.')
+        val ext = if (dot > 0 && s.length - dot <= 9) s.substring(dot) else ""
+        return s.take(120 - ext.length) + ext
+    }
 
     /** The side file for the unpacked project: media links point to the unpacked files ([media], as URIs). */
     fun relinked(side: JSONObject, media: Map<Long, String>): JSONObject = relink(JSONObject(side.toString()), media)

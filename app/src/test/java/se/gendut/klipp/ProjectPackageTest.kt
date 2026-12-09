@@ -93,6 +93,22 @@ class ProjectPackageTest {
         assertEquals("Klipp.klipp", ProjectPackageName.of("  "))
     }
 
+    /** A long file name is cut in its stem: the extension (which picks the reader for some sound formats) stays. */
+    @Test fun aLongMediaNameKeepsItsExtension() {
+        val long = "a".repeat(116) + ".mp3"
+        val longer = "b".repeat(200) + ".flac"
+        val bytes = pkg(listOf(
+            ProjectPackage.Media(7, long) { ByteArrayInputStream(ByteArray(100)) },
+            ProjectPackage.Media(12, longer) { ByteArrayInputStream(ByteArray(100)) },
+        ))
+        val u = ProjectPackage.read(ByteArrayInputStream(bytes), tmp.newFolder("long"))
+        assertTrue(u.media.getValue(7).name, u.media.getValue(7).name.endsWith(".mp3"))
+        assertTrue(u.media.getValue(12).name, u.media.getValue(12).name.endsWith(".flac"))
+        assertTrue(u.media.getValue(12).name.length <= 120)
+        assertEquals("short.mov", ProjectPackage.safeName("short.mov"))
+        assertEquals(120, ProjectPackage.safeName("c".repeat(300)).length)
+    }
+
     private fun pkg(media: List<ProjectPackage.Media>): ByteArray =
         ByteArrayOutputStream().also { ProjectPackage.write(it, "PROJECT".toByteArray(), side, null, media, "0.18.52") }.toByteArray()
 
