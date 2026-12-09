@@ -672,7 +672,7 @@ object AutoCaptions {
             override suspend fun import(srt: File) = controller.importCaptionFile(srt, Str.t(R.string.transcribe_track_name), epoch)
             override suspend fun transcribe(run: Run, items: List<Long>, then: suspend () -> String): String {
                 if (!Whisper.available) return Str.t(R.string.transcribe_unavailable)
-                val sources = sourcesOf(controller, items)
+                val sources = sourcesOf(controller, items, trackId)
                 return run.speech(context, model, language, words = true) { recognize ->
                     transcribeWords(context, controller, model, language, sources, epoch, recognize)
                     then()
@@ -726,15 +726,49 @@ object AutoCaptions {
      */
     private fun captionable(clips: List<ClipSnap>) = clips.filter { it.enabled && it.duration > 0.2 && it.item > 0 }.sortedBy { it.start }
 
-    /** A media item to transcribe as it was when the job was asked for: its file and length. */
-    private class Source(val item: Long, val uri: android.net.Uri?, val duration: Double)
+    /**
+     * A media item to transcribe as it was when the job was asked for: its file and length, and the sound its clip plays
+     * – the stream and channels ([layout]: the file whose streams the clip counts, if not [uri]).
+     */
+    private class Source(val item: Long, val uri: android.net.Uri?, val duration: Double,
+                         val layout: android.net.Uri? = null, val stream: Int = 0, val channels: List<Int> = emptyList())
 
     /**
-     * The items' files and lengths, read when the job is asked for (not as each is reached: by then another project
-     * could be open, whose items have the same numbers).
+     * The clip whose sound an item's transcript is made of: one on [track] first (auto captions of that track), then any
+     * that is on, then any. A camera file's other microphone, a film's chosen stream – the transcript and the text-based
+     * cuts follow what the clip plays (the alpha.15 review's F05: the file's first stream was listened to, all of it).
      */
-    private fun sourcesOf(controller: ProjectController, items: List<Long>): List<Source> =
-        items.map { id -> Source(id, controller.uriOf(id), controller.snapshot.media.firstOrNull { it.id == id }?.duration ?: 0.0) }
+    internal fun speechClipOf(q: SequenceSnap?, item: Long, track: Long? = null): ClipSnap? {
+        val all = q?.audio.orEmpty().flatMap { t -> t.clips.filter { it.item == item }.map { t.id to it } }
+        return (all.firstOrNull { it.first == track && it.second.enabled } ?: all.firstOrNull { it.second.enabled } ?: all.firstOrNull())?.second
+    }
+
+    /**
+     * The items' files, lengths and sound, read when the job is asked for (not as each is reached: by then another
+     * project could be open, whose items have the same numbers).
+     */
+    private fun sourcesOf(controller: ProjectController, items: List<Long>, track: Long? = null): List<Source> {
+        val q = controller.snapshot.sequence
+        return items.map { id ->
+            val c = speechClipOf(q, id, track)
+            Source(id, controller.uriOf(id), controller.snapshot.media.firstOrNull { it.id == id }?.duration ?: 0.0,
+                c?.layoutItem?.let { controller.uriOf(it) }, c?.audioStream ?: 0, c?.sourceChannels.orEmpty())
+        }
+    }
+
+    /**
+     * What [src]'s clip plays ([AudioChannels.played]); a stream's stand-in still being made is asked for and waited on
+     * (at most five minutes). null: not to be had.
+     */
+    private suspend fun pickOf(context: Context, src: Source, s: Snapshot, uriOf: (Long) -> android.net.Uri?): AudioChannels.Pick? {
+        val file = src.uri ?: return null
+        fun now() = AudioChannels.played(file, src.layout ?: file, src.stream, src.channels)
+        now()?.let { return it }
+        AudioStreams.ensure(context, s, uriOf)
+        repeat(600) { kotlinx.coroutines.delay(500); now()?.let { return it } }
+        se.gendut.klipp.CrashReport.note("transcribe: no sound for item ${src.item} stream ${src.stream}")
+        return null
+    }
 
     /** A result could not be stored: the project or the item changed while the job ran (see [se.gendut.klipp.AnalysisGuard]). */
     private class NotKept : Exception()
@@ -802,9 +836,13 @@ object AutoCaptions {
         val align = lang == WordAligner.LANGUAGE && WordAligner.enabled(context) && WordAligner.ready(context)
         var aligner: WordAligner.Session? = null
         try {
+        // (the snapshot and files the job was asked for, to make a stream's stand-in)
+        val asked = controller.snapshot
+        val askedUris = items.associate { it.item to it.uri }
         for ((i, src) in items.withIndex()) {
             val item = src.item
             val uri = src.uri ?: continue
+            val pick = pickOf(context, src, asked) { askedUris[it] ?: controller.uriOf(it) } ?: continue
             val len = src.duration
             val words = ArrayList<SpeechLine>()
             var a = 0.0
@@ -812,7 +850,7 @@ object AutoCaptions {
                 currentCoroutineContext().ensureActive()
                 val b = minOf(len, a + 300.0)
                 phase = Str.t(R.string.transcribe_listening, i + 1, items.size)
-                val pcm = SpeechAudio.decode(context, uri, a, b)
+                val pcm = SpeechAudio.decode(context, pick.uri, a, b, picks = pick.picks)
                 if (pcm.size > SpeechAudio.RATE / 4) {
                     val base = done
                     val part = b - a

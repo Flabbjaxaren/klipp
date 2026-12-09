@@ -155,4 +155,19 @@ class AutoCaptionsRunTest {
         assertTrue(p.srt, p.srt.contains("00:00:00,500"))
         assertTrue("the disabled clip at 5 s has no captions: ${p.srt}", !p.srt.contains("00:00:05,"))
     }
+
+    /**
+     * The alpha.15 review's F05: an item's transcript is made of the sound its clip plays – a camera file's second
+     * microphone (stream 1) on A2 – not the file's first stream; the captioned track's clip first, a turned-off one last.
+     */
+    @Test
+    fun theTranscriptListensToTheSoundTheClipPlays() {
+        fun clip(id: Long, stream: Int, on: Boolean) = ClipSnap(id, 7, "cam", 0.0, 4.0, 0.0, 1.0, null, enabled = on, audioStream = stream, sourceChannels = listOf(0))
+        val a1 = se.gendut.klipp.engine.TrackSnap(1, "A1", false, false, listOf(clip(11, 0, false)))
+        val a2 = se.gendut.klipp.engine.TrackSnap(2, "A2", false, false, listOf(clip(12, 1, true)))
+        val q = se.gendut.klipp.engine.SequenceSnap(1920, 1080, 4.0, emptyList(), listOf(a1, a2))
+        assertEquals("the clip that is on", 1, AutoCaptions.speechClipOf(q, 7)!!.audioStream)
+        assertEquals("the captioned track's", 12L, AutoCaptions.speechClipOf(q, 7, track = 2)!!.id)
+        assertEquals(null, AutoCaptions.speechClipOf(q, 8))
+    }
 }
