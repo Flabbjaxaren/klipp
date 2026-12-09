@@ -40,4 +40,14 @@ class StorageUseTest {
         val w = StorageUse.warning(1, StorageUse.Use(0, 0, 0, 0, 0, 0, 3_000_000_000))!!
         assertTrue(w, w.contains("dina projekt och media 3,0"))
     }
+
+    /** The alpha.15 review's F37: rendered audio effects (afx-v…) are made again – not "your projects and media". */
+    @Test fun renderedAudioEffectsAreMadeAgainNotKept() {
+        val c = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val before = StorageUse.use(c)
+        java.io.File(c.filesDir, "afx-v7-d4/x.wav").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(1000)) }
+        val u = StorageUse.use(c)
+        assertEquals("not kept", before.kept, u.kept)
+        assertEquals("made again", before.other + 1000, u.other)
+    }
 }

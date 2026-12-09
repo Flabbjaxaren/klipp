@@ -12,7 +12,7 @@ import java.io.File
  */
 object StorageUse {
     /**
-     * [proxies], [cache], [renders] and [other] (freeze frames, reversed clips, ProRes intermediates, motion analyses, the
+     * [proxies], [cache], [renders] and [other] (freeze frames, reversed clips, ProRes intermediates, motion analyses, rendered audio effects, the
      * app's temporary files) are made again when needed; [mcraw] are MotionCam develops (made again from their RAW video);
      * [kept] is everything else of the app's – the projects, their own media (an imported package's, pictures, CRAW
      * develops), voice-overs, speech, LUTs, fonts, sound packs: the user's, never cleared (the alpha.14 review's B13: these
@@ -25,16 +25,21 @@ object StorageUse {
     /** The app's folders that hold only what is made again (counted as proxies, cache, renders, other or MotionCam). */
     private val REMADE = setOf("proxies", "nodecache", "render", "holds", "reversed", "prores", "flow", "mcraw")
 
+    /** Rendered audio effects ([AudioRenders]: "afx-v<version>-d4") – made again, counted as other (the alpha.15 review's F37). */
+    private fun remade(f: File) = f.name in REMADE || f.name.startsWith("afx-v")
+
     /** Blocking (reads the folders). */
     fun use(c: Context): Use {
         fun size(f: File) = f.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
         fun dirSize(name: String) = size(File(c.filesDir, name))
         // (every folder counted once: the made-again ones by name, the rest of the app's files as kept)
-        val kept = c.filesDir.listFiles().orEmpty().filter { it.name !in REMADE }.sumOf { size(it) }
+        val files = c.filesDir.listFiles().orEmpty()
+        val kept = files.filter { !remade(it) }.sumOf { size(it) }
+        val audioFx = files.filter { it.name.startsWith("afx-v") }.sumOf { size(it) }
         val remadeLeft = dirSize("proxies") - Proxies.size(c) + dirSize("nodecache") - NodeCache.size(c) + dirSize("render") - RenderCache.bytes()
         return Use(
             Proxies.size(c), NodeCache.size(c), RenderCache.bytes(),
-            dirSize("holds") + dirSize("reversed") + dirSize("prores") + dirSize("flow") + remadeLeft.coerceAtLeast(0) + size(c.cacheDir),
+            dirSize("holds") + dirSize("reversed") + dirSize("prores") + dirSize("flow") + audioFx + remadeLeft.coerceAtLeast(0) + size(c.cacheDir),
             dirSize("mcraw"),
             runCatching { android.os.StatFs(c.filesDir.path).availableBytes }.getOrDefault(0L),
             kept,
