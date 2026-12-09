@@ -390,9 +390,11 @@ struct Dng {
         } else {
             const uint32_t tw = uint32_t(t.num1(raw, 322, 0)), th = uint32_t(t.num1(raw, 323, 0));
             const auto offs = t.nums(raw, 324), lens = t.nums(raw, 325);
-            if (!tw || !th) throw std::runtime_error("DNG: bad tiles");
-            const uint32_t across = (width + tw - 1) / tw, down = (height + th - 1) / th;
-            if (offs.size() < size_t(across) * down || lens.size() != offs.size()) throw std::runtime_error("DNG: missing tiles");
+            // the same limits as the lossless JPEG tiles: a tile 0xFFFFFFF0 wide wrapped the tile count to 0 (a picture
+            // of nothing, said decoded) after asking for a row buffer of 8 GB (A15-F21)
+            if (!tw || !th || tw > 65536 || th > 65536) throw std::runtime_error("DNG: bad tiles");
+            const uint64_t across = (uint64_t(width) + tw - 1) / tw, down = (uint64_t(height) + th - 1) / th;
+            if (offs.size() < across * down || lens.size() != offs.size()) throw std::runtime_error("DNG: missing tiles");
             const size_t tileRow = (size_t(tw) * bits + 7) / 8;
             std::vector<uint16_t> row(tw);
             for (uint32_t ty = 0; ty < down; ++ty) for (uint32_t tx = 0; tx < across; ++tx) {

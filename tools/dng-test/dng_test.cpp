@@ -188,6 +188,16 @@ int main() {
         Writer::put32(f, e + 4, 1u << 30);
         expectRefused("StripOffsets with 2^30 values in a small file", f, 8, 8);
     }
+    // A15-F21: an uncompressed tile 0xFFFFFFF0 wide (the tile count wrapped to 0 and a row buffer of 8 GB was asked for)
+    {
+        Writer t = base(8, 8);
+        t.add(322, 4, {0xFFFFFFF0u});
+        t.add(323, 4, {8});
+        t.add(324, 4, {0});
+        t.add(325, 4, {128});
+        std::vector<uint8_t> data(128, 0);
+        expectRefused("TileWidth 0xFFFFFFF0", t.build(data, {324}), 8, 8);
+    }
     std::printf(failed ? "%d failed\n" : "all passed\n", failed);
     return failed ? 1 : 0;
 }
