@@ -70,7 +70,7 @@
     <string name="playback_source_changed_during">%1$s ändrades medan den exporterades – filen sparades inte; exportera igen</string>
     <string name="playback_source_changed_before">%1$s hade ändrats när exporten började – projektet följer nu den nya filen; exportera igen</string>
     <string name="playback_source_unreadable_after">%1$s gick inte att läsa efter exporten för att se att den var oförändrad – filen sparades inte; exportera igen</string>
-    <string name="export_sources_no_space">Det finns inte plats att kopiera källorna före exporten (behöver %1$s, %2$s ledigt) – frigör utrymme eller välj Läs på plats under Källorna</string>
+    <string name="export_sources_no_space">Det finns inte plats att kopiera källorna före exporten (behöver %1$s, %2$s ledigt) – frigör utrymme eller välj På plats under Källorna</string>
     <string name="export_sources_no_space_during">Utrymmet tog slut medan %1$s kopierades för exporten – frigör utrymme och exportera igen</string>
     <string name="export_sources_unstable">%1$s ändrades hela tiden medan den kopierades för exporten – exporten stoppades; exportera igen när inget skriver filen</string>
     <string name="export_sources_unreadable_copy">Kopian av %1$s kunde inte sparas – exporten stoppades</string>
