@@ -131,14 +131,17 @@ fun UpperLayers(
  * and is never put on each layer instead.
  */
 @Composable
-private fun StackWaitNote(waiting: List<ClosedFloatingPointRange<Double>>, state: EditorState) {
+internal fun StackWaitNote(waiting: List<ClosedFloatingPointRange<Double>>, state: EditorState) {
     val show by remember(waiting) {
         androidx.compose.runtime.derivedStateOf { val t = state.playhead.toDouble(); waiting.any { t >= it.start - 1e-6 && t < it.endInclusive - 1e-6 } }
     }
     if (!show) return
-    Box(Modifier.fillMaxSize().testTag("stackWait"), contentAlignment = Alignment.TopCenter) {
+    // (the render failed: said – the layers won't show here until something changes and it is tried again)
+    val failed = se.gendut.klipp.engine.RenderCache.failure
+    Box(Modifier.fillMaxSize().testTag(if (failed != null) "stackFailed" else "stackWait"), contentAlignment = Alignment.TopCenter) {
         androidx.compose.material3.Text(
-            androidx.compose.ui.res.stringResource(R.string.upperlayers_wait_render),
+            if (failed != null) androidx.compose.ui.res.stringResource(R.string.upperlayers_render_failed, failed)
+            else androidx.compose.ui.res.stringResource(R.string.upperlayers_wait_render),
             color = androidx.compose.ui.graphics.Color.White, fontSize = 11.sp,
             modifier = Modifier.padding(6.dp)
                 .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.65f), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))

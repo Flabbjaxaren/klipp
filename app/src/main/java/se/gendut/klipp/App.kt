@@ -775,6 +775,7 @@ private fun KlippAppContent(
             }
             // not while playing (rendering takes decoders and power from the picture); scrubbing, zooming and editing go on beside it
             rendering = renderScope.launch {
+                se.gendut.klipp.engine.RenderCache.failure = null
                 val r = se.gendut.klipp.engine.RenderCache.render(context, snap, controller::uriOf, grades, todo, canWork = { !state.playing && !se.gendut.klipp.engine.BackgroundWork.exporting }) {
                     se.gendut.klipp.engine.RenderCache.states = chunks.map { se.gendut.klipp.engine.RenderCache.ChunkState(it.a, it.b, se.gendut.klipp.engine.RenderCache.isReady(it), it.heavy || se.gendut.klipp.engine.RenderCache.isSlow(it)) }
                     // into playback only once it's stopped (a rebuild during playback stutters)
@@ -786,6 +787,7 @@ private fun KlippAppContent(
                     android.util.Log.w("Klipp", "pre-render failed", e)
                     se.gendut.klipp.engine.RenderCache.renderAll = false
                     se.gendut.klipp.engine.RenderCache.renderRange = null
+                    se.gendut.klipp.engine.RenderCache.failure = e.message ?: e.javaClass.simpleName
                     toaster.show(Str.t(R.string.app_render_failed, e.message ?: e.javaClass.simpleName))
                 }
                 if (r.isSuccess) {

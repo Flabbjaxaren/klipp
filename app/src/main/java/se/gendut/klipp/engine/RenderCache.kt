@@ -47,6 +47,12 @@ object RenderCache {
         private set
 
     /** A render waits for a clip's proxy (see [proxyPending]): the render chip says so instead of 0 %. */
+    /**
+     * Why the latest render failed (null: it didn't, or a new one has begun). The monitor says it where stacked layers
+     * wait for their render (Android 10–12): otherwise it kept saying they would show once rendered.
+     */
+    var failure by mutableStateOf<String?>(null)
+
     var waitingForProxy by mutableStateOf(false)
         private set
     /** A render waits for MotionCam develops to finish (it renders the developed files, once): the chip says so. */

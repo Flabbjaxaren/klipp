@@ -224,4 +224,5 @@
     <string name="app_unsaved_changes">Osparade ändringar</string>
     <string name="app_voice_track_locked">A%1$d är låst – lås upp det eller välj ett annat spår</string>
     <string name="app_voice_over_sound">A%1$d har ljud efter spelhuvudet: tagningen läggs över det – välj ett ledigt spår för att behålla det</string>
+    <string name="upperlayers_render_failed">Lagren kunde inte renderas för förhandsvisningen (%1$s) – här syns bara det nedersta lagret. Exporten gör hela bilden själv.</string>
 </resources>

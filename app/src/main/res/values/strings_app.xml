@@ -224,4 +224,5 @@
     <string name="app_unsaved_changes">Unsaved changes</string>
     <string name="app_voice_track_locked">A%1$d is locked – unlock it or pick another track</string>
     <string name="app_voice_over_sound">A%1$d has sound after the playhead: the take goes over it – pick a free track to keep it</string>
+    <string name="upperlayers_render_failed">The layers couldn\'t be rendered for the preview (%1$s) – only the bottom layer shows here. The export makes the whole picture itself.</string>
 </resources>
