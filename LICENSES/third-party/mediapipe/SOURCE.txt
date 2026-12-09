@@ -3,8 +3,15 @@ MediaPipe in Klipp (face following: windows, masks and titles that follow a face
 1. MediaPipe Tasks Vision and Tasks Core 1.2.3 (com.google.mediapipe:tasks-vision, :tasks-core from Google Maven) –
    © The MediaPipe Authors (Google LLC), Apache License 2.0 (LICENSES/texts/Apache-2.0.txt). The Java classes are in
    classes*.dex; the native library lib/arm64-v8a/libmediapipe_tasks_jni.so (TensorFlow Lite, XNNPACK, Abseil,
-   OpenCV parts and the other components NOTICE lists) is in the APK unchanged. NOTICE in this folder is the
-   META-INF/NOTICE of both AARs (byte-identical), unchanged.
+   OpenCV parts and the other components NOTICE lists) is in the APK with its code and data unchanged (the build's
+   strip step rewrites only its section-name table). NOTICE in this folder is the META-INF/NOTICE of both AARs
+   (byte-identical), unchanged.
+
+   Source: Google builds these libraries from its internal source tree. The Java classes' source is public in
+   MediaPipe's repository (github.com/google-ai-edge/mediapipe, tag v1.2.3), apart from the usage-logging classes;
+   the native library's complete source is not public – part of its code is in no public source and the revisions of
+   the rest are unknown. Klipp's source package carries the public tag as the nearest counterpart and says so
+   (SOURCE-GAPS.md; docs/mediapipe-provenance.md in Klipp's repository).
 
    Changed by Klipp, in the build (app/build.gradle.kts, NoTaskStats): MediaPipe Tasks sends usage statistics to
    Google (the privacy notice at the top of NOTICE). Klipp sends none: the one call that creates the statistics logger

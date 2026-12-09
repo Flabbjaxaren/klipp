@@ -9,11 +9,19 @@
 # Needs: git, cargo, python3, network access (crates and Maven source jars are fetched). Writes
 # <output dir>/klipp-<version>-source.tar.gz and its .sha256. Never includes keys or local settings: the archive is
 # built from `git archive` of a committed ref, plus downloaded third-party source.
+#
+# Two commits are recorded: SOURCE_COMMIT – <git ref>, the app's source (what the APK was built from) – and
+# PACKAGER_COMMIT – the commit of this script and its lists (upstream-sources.json, BUILDING-FROM-SOURCE.md), which may
+# be newer: a package can be made again for the same release with a corrected packager. The packager must be committed.
+# Known gaps (code in the APK whose complete source isn't available, upstream-sources.json "gap_doc") are written to
+# SOURCE-GAPS.md, and the packaging stops on them unless KLIPP_ACCEPT_SOURCE_GAPS=1 says they are known and accepted.
 set -euo pipefail
 REF=${1:?git ref}
 OUTDIR=${2:?output dir}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 COMMIT=$(git -C "$ROOT" rev-parse "$REF^{commit}")
+PACKAGER=$(git -C "$ROOT" rev-parse HEAD)
+[ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no -- tools/source-release docs)" ] || { echo "the packager (tools/source-release, docs) has uncommitted changes – commit it first, its commit is recorded" >&2; exit 1; }
 VERSION=$(git -C "$ROOT" show "$COMMIT:app/build.gradle.kts" | sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' | head -1)
 NAME="klipp-$VERSION-source"
 WORK=$(mktemp -d)
@@ -25,6 +33,7 @@ PKG="$WORK/$NAME"
 echo "== repository at $COMMIT ($VERSION)"
 git -C "$ROOT" archive --format=tar --prefix="$NAME/" "$COMMIT" | tar -x -C "$WORK"
 echo "$COMMIT" > "$PKG/SOURCE_COMMIT"
+echo "$PACKAGER" > "$PKG/PACKAGER_COMMIT"
 
 echo "== Rust crates (cargo vendor)"
 mkdir -p "$PKG/rust/.cargo"
@@ -74,9 +83,9 @@ EOF
 echo "== Maven libraries' source jars (releaseRuntimeClasspath)"
 # the dependency list is resolved from the archived build files, so it matches the release
 (cd "$PKG" && ./gradlew -q --no-daemon :app:dependencies --configuration releaseRuntimeClasspath) > "$WORK/deps.txt"
-python3 - "$WORK/deps.txt" "$PKG/third_party-sources/maven" "$PKG" <<'EOF'
+python3 - "$WORK/deps.txt" "$PKG/third_party-sources/maven" "$ROOT" "$PKG" <<'EOF'
 import hashlib, json, os, re, subprocess, sys
-deps, out, root = sys.argv[1], sys.argv[2], sys.argv[3]
+deps, out, root, pkg = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 os.makedirs(out, exist_ok=True)
 coords = set()
 for line in open(deps):
@@ -118,6 +127,7 @@ upstream = json.load(open(os.path.join(root, "tools/source-release/upstream-sour
 updir = os.path.join(os.path.dirname(out), "upstream")
 fetched = {}
 unexplained = []
+gaps = []
 
 def why(coord):
     """What an artifact without a source jar is – told apart: no code at all (a BOM, an empty jar), or code that is
@@ -154,17 +164,34 @@ def why(coord):
             unexplained.append(coord)
             return f"NOT EXPLAINED: {u['file']} has SHA-256 {got}, expected {u['sha256']}"
         fetched[u["file"]] = got
+    if u.get("gap_doc"):
+        gaps.append((coord, u))
+        return (f"CODE IN THE APK – SOURCE INCOMPLETE ({classes} classes, {natives} native libraries; no source jar, and the complete "
+                f"source of this binary is not available – see SOURCE-GAPS.md). Nearest public counterpart, NOT the verified source: "
+                f"third_party-sources/upstream/{u['file']} (SHA-256 {u['sha256']}) = {u['source']}. {u['note']}")
     return (f"CODE IN THE APK ({classes} classes, {natives} native libraries; the publisher puts out no source jar) – its source: "
             f"third_party-sources/upstream/{u['file']} (SHA-256 {u['sha256']}) = {u['source']}. {u['note']}")
 
 with open(os.path.join(out, "MISSING.txt"), "w") as f:
     f.write("Maven artifacts on the release runtime classpath without a published source jar, told apart:\n"
             "  NO CODE – nothing of the artifact is in the APK, so there is no source to give;\n"
-            "  CODE IN THE APK – the artifact's code ships in the APK; its source is included from upstream (third_party-sources/upstream/).\n"
-            "Being listed here is no proof the package is complete: every line must say one of the two (the packaging stops otherwise).\n\n")
+            "  CODE IN THE APK – the artifact's code ships in the APK; its source is included from upstream (third_party-sources/upstream/);\n"
+            "  CODE IN THE APK – SOURCE INCOMPLETE – its code ships in the APK but its complete source is not available (SOURCE-GAPS.md).\n"
+            "Every line must say one of the three (the packaging stops otherwise).\n\n")
     f.write("".join(f"{m}: {why(m)}\n" for m in missing))
 if unexplained:
     print("Maven artifacts without an explained source:", ", ".join(unexplained)); sys.exit(1)
+if gaps:
+    with open(os.path.join(pkg, "SOURCE-GAPS.md"), "w") as f:
+        f.write("# Known gaps in this Corresponding Source\n\nThis package is NOT complete. The parts below ship in the APK, but "
+                "their complete source is not available to Klipp; what is known about them, and the nearest public source "
+                "included, follows.\n\n")
+        f.write("".join(f"- `{c}`: {u['gap']}\n" for c, u in gaps) + "\n")
+        for doc in sorted({u["gap_doc"] for _, u in gaps}):
+            f.write("---\n\n" + open(os.path.join(root, doc)).read() + "\n")
+    print("SOURCE INCOMPLETE:", ", ".join(c for c, _ in gaps), "– see SOURCE-GAPS.md")
+    if os.environ.get("KLIPP_ACCEPT_SOURCE_GAPS") != "1":
+        print("stopped: known source gaps; set KLIPP_ACCEPT_SOURCE_GAPS=1 only to make a package that says it is incomplete"); sys.exit(2)
 print(f"{len(coords) - len(missing)} source jars, {len(missing)} without (see MISSING.txt)")
 EOF
 

@@ -107,7 +107,7 @@ def maven(deps_file):
             "component": name,
             "version": version,
             "kind": "maven",
-            "origin": "Google Maven" if name.startswith(("androidx.", "com.google.android")) else "Maven Central",
+            "origin": "Google Maven" if name.startswith(("androidx.", "com.google.android", "com.google.mediapipe")) else "Maven Central",
             "homepage": r.get("homepage"),
             "license": r["license"],
             "evidence": r["evidence"],

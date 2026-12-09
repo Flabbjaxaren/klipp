@@ -1,11 +1,15 @@
 # Building Klipp from this source package
 
-This archive is the Corresponding Source of one Klipp release: the repository at the commit in `SOURCE_COMMIT`
+This archive is the Corresponding Source of one Klipp release – **except the known gaps in `SOURCE-GAPS.md`, when
+that file is present** – the repository at the commit in `SOURCE_COMMIT`
 (including Klipp's modified copies of three FilmCraft crates in `third_party/filmcraft/`), the source of every other
 Rust crate linked into `libklipp_bridge.so` (`rust/vendor/`, with `rust/.cargo/config.toml` pointing Cargo at it), the
 source jars of the Maven libraries in the APK (`third_party-sources/maven/`), the upstream source of Maven libraries
 whose publisher puts out no source jar (`third_party-sources/upstream/`), and FFmpeg's release tarball for the ProRes
 import (`third_party-sources/ffmpeg/`, LGPL-2.1-or-later).
+`SOURCE_COMMIT` is the app's source – the commit the APK was built from. `PACKAGER_COMMIT` is the commit of the tool
+that made this archive (`tools/source-release/`); it can be newer when the archive was made again with a corrected
+packager, and only the files the packager adds (this file, `SOURCE-GAPS.md`, `third_party-sources/`) come from it.
 Klipp is free software under the GNU GPL v3 (`LICENSE`); third-party parts keep their own licenses
 (`THIRD_PARTY.md`, `LICENSES/`).
 
@@ -65,14 +69,17 @@ Klipp is free software under the GNU GPL v3 (`LICENSE`); third-party parts keep 
 ## Maven libraries without a source jar
 
 `third_party-sources/maven/MISSING.txt` lists the libraries on the APK's runtime classpath that have no published
-source jar, each marked one of two ways:
+source jar, each marked one of three ways:
 
 - **NO CODE** – bills of materials (version numbers only) and empty jars: nothing of them is in the APK.
 - **CODE IN THE APK** – code that ships in the APK although its publisher puts out no source jar. Its source is in
-  `third_party-sources/upstream/`, pinned by SHA-256 in `tools/source-release/upstream-sources.json`. In this release:
-  MediaPipe Tasks (`tasks-core`, `tasks-vision` 1.2.3) – `mediapipe-1.2.3.tar.gz`, MediaPipe's repository at tag
-  v1.2.3. MediaPipe builds its libraries with Bazel; the external dependencies its `WORKSPACE` names (TensorFlow Lite,
-  XNNPACK, Abseil and others) are fetched by Bazel from their own projects and are not included here.
+  `third_party-sources/upstream/`, pinned by SHA-256 in `tools/source-release/upstream-sources.json`.
+- **CODE IN THE APK – SOURCE INCOMPLETE** – code that ships in the APK whose complete source is not available. In
+  this release: MediaPipe Tasks (`tasks-core`, `tasks-vision` 1.2.3). Its native library is Google's build from
+  Google's internal tree; part of that code is in no public source and the revisions of the rest are unknown.
+  `third_party-sources/upstream/mediapipe-1.2.3.tar.gz` (MediaPipe's public tag v1.2.3) is only the nearest public
+  counterpart, not the verified source, and the MediaPipe library cannot be rebuilt from this package.
+  `SOURCE-GAPS.md` has the details.
 
 Building the APK itself needs none of these sources: Gradle downloads the libraries' published binaries (step 3).
 
