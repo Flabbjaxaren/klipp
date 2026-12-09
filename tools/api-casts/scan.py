@@ -19,7 +19,7 @@ A call right behind an SDK_INT comparison in the same method (within a few instr
 listed as such. Other callers reviewed as guarded (a version check before the value is read, or a catch around it) are listed in
 reviewed.txt next to this file: "<caller> <class>" per line. Exit status 1 when another caller in Klipp's code is found.
 """
-import argparse, collections, os, re, subprocess, sys, tempfile, xml.etree.ElementTree as ET, zipfile
+import argparse, collections, fnmatch, os, re, subprocess, sys, tempfile, xml.etree.ElementTree as ET, zipfile
 
 SDK = os.path.expanduser(os.environ.get("ANDROID_HOME", "~/Library/Android/sdk"))
 
@@ -59,11 +59,17 @@ def mapping(path):
             if m:
                 cur = (m.group(1), m.group(2)); cls[m.group(1)] = m.group(2)
             continue
-        m = re.match(r"\s+(?:[\d:]+:)?(\S+) (\S+)\((.*?)\)(?::\d+(?::\d+)?)? -> (\S+)", line)
+        m = re.match(r"\s+((?:\d+:\d+:)?)(\S+) (\S+)\((.*?)\)(?::\d+(?::\d+)?)? -> (\S+)", line)
         if m and cur:
-            rows.append((cur, m.group(1), m.group(2), m.group(3), m.group(4)))
+            rows.append((cur, m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)))
+    # an R8 line range lists its inlined frames first and the method the code lives in last: only that one names it
+    outer = []
+    for i, r in enumerate(rows):
+        nxt = rows[i + 1] if i + 1 < len(rows) else None
+        if not r[1] or not nxt or nxt[0] != r[0] or nxt[1] != r[1] or nxt[5] != r[5]:
+            outer.append(r)
     meth = collections.defaultdict(set)
-    for (orig_c, obf_c), ret, name, params, obf_m in rows:
+    for (orig_c, obf_c), _, ret, name, params, obf_m in outer:
         sig = "(" + "".join(desc(x.strip(), cls) for x in params.split(",") if x.strip()) + ")" + desc(ret, cls)
         meth[(obf_c, obf_m, sig)].add(name if "." in name else orig_c + "." + name)
     return {v: k for k, v in cls.items()}, meth
@@ -90,6 +96,7 @@ def main():
         checks = collections.defaultdict(set)  # (class, method) → newer classes checked
         calls = collections.defaultdict(set)   # callee (class, method) → callers (unguarded calls only)
         guarded = collections.defaultdict(set) # the same, for calls right behind an SDK_INT check
+        sizes = {}                              # instructions per method
         for n in dexes:
             p = subprocess.run([dexdump, "-d", os.path.join(d, n)], capture_output=True, text=True, errors="replace")
             cur = m_name = None
@@ -97,6 +104,7 @@ def main():
             for line in p.stdout.splitlines():
                 if "|" in line and ": " in line.split("|", 1)[1][:8]:
                     recent = (recent + [line.split("|", 1)[1]])[-8:]
+                    sizes[(cur, m_name)] = sizes.get((cur, m_name), 0) + 1
                 if line.startswith("  Class descriptor"):
                     cur = line.split("'")[1][1:-1]
                 m = re.match(r"\s+name\s+: '([^']+)'", line)
@@ -119,24 +127,35 @@ def main():
             line = line.split("#", 1)[0].strip()
             if line: reviewed.add(tuple(line.split()[:2]))
     bad = 0
+    byname = collections.defaultdict(set)
+    for (oc, on, _), names in meth.items(): byname[(oc, on)] |= names
     def orig(c, mth):
+        """The original methods behind [c].[mth]: by signature, else by name in that class. A method R8 lists no
+        original for was made or moved by R8 (an API outline, merged library code): its origin is unknown ([]) – the
+        class's own name says nothing about it once R8 has merged classes."""
         name, sig = mth if isinstance(mth, tuple) else (mth, "")
-        return sorted(meth.get((c.replace("/", "."), name, sig), set())) or [cls.get(c.replace("/", "."), c) + "." + name]
+        k = c.replace("/", ".")
+        return sorted(meth.get((k, name, sig), set())) or sorted(byname.get((k, name), set()))
     for (c, mth), what in sorted(checks.items()):
         where = orig(c, mth)
         # Klipp's own code, or R8's cast helpers (outlines) – whose callers decide whether the check runs; a library's
         # own methods guard themselves
-        own = [w for w in where if w.startswith("se.gendut.klipp") or "$$ExternalSyntheticApiModelOutline" in w]
+        # (a method without an original that does little but the check: one of R8's cast helpers)
+        # (any method that does little but the check is one of R8's cast helpers, whatever name its class carries:
+        # R8 places its helpers in merged classes – its callers decide)
+        if sizes.get((c, mth), 99) <= 4: where = ["<R8 cast helper>"]
+        own = [w for w in where if w.startswith("se.gendut.klipp") or "$$ExternalSyntheticApiModelOutline" in w or w == "<R8 cast helper>"]
         callers = sorted({x for cc, mm in calls.get((c, mth), ()) for x in orig(cc, mm)})
         newer = {w.split(" (")[0] for w in what}
-        own_callers = [x for x in callers if x.startswith("se.gendut.klipp") and not all((x, k) in reviewed or ("*", k) in reviewed for k in newer)]
+        def ok(x, k): return any(r[1] == k and (r[0] == "*" or fnmatch.fnmatchcase(x, r[0])) for r in reviewed)
+        own_callers = [x for x in callers if x.startswith("se.gendut.klipp") and not all(ok(x, k) for k in newer)]
         behind = sorted({x for cc, mm in guarded.get((c, mth), ()) for x in orig(cc, mm) if x.startswith("se.gendut.klipp")})
         if own and behind and not own_callers:
             print(f"(guarded) {', '.join(sorted(what))} from {', '.join(behind[:3])}")
-        if own and (own_callers or not (callers or behind)):
+        if own and own_callers:
             bad += 1
             print(f"{c}.{mth[0] if isinstance(mth, tuple) else mth}: {', '.join(sorted(what))}")
-            print(f"   is {', '.join(where[:3])}")
+            print(f"   is {', '.join(where[:3]) or 'not named by the mapping'}")
             for x in (own_callers or callers)[:6]: print(f"   called from {x}")
     print(f"{bad} type check(s) against classes newer than API {a.min} in or called from Klipp's code")
     sys.exit(1 if bad else 0)
