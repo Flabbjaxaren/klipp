@@ -803,7 +803,9 @@ private fun LayerVideo(
         repaintLayer()
     }
     val density = LocalDensity.current
-    val blurShader = remember { if (android.os.Build.VERSION.SDK_INT >= 33) android.graphics.RuntimeShader(TRANSITION_BLUR) else null }
+    // (held as Any: a value typed RuntimeShader – an Android 13 class – was type-checked even when null, and Android 10
+    // looks the class up before the null check: the layer crashed the app as soon as two video tracks overlapped)
+    val blurShader: Any? = remember { if (android.os.Build.VERSION.SDK_INT >= 33) TransitionBlurApi33.shader() else null }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val boxW = constraints.maxWidth.toFloat()
         val boxH = constraints.maxHeight.toFloat()
@@ -842,7 +844,7 @@ private fun LayerVideo(
                         val m = g.mask
                         if (m != null) { shape = TransitionMaskShape(m, boxW, boxH); clip = true } else clip = false
                         if ((shaded || g.blurX > 0f || g.blurZoom > 0f) && blurShader != null && android.os.Build.VERSION.SDK_INT >= 33)
-                            renderEffect = transitionBlur(blurShader, size.width, size.height, g.blurX, g.blurZoom, if (shaded) g.dx else 0f, g.mirror, g.soft)
+                            renderEffect = transitionBlur(blurShader as android.graphics.RuntimeShader, size.width, size.height, g.blurX, g.blurZoom, if (shaded) g.dx else 0f, g.mirror, g.soft)
                     } else clip = false
                 }
         ) {
@@ -1547,6 +1549,12 @@ half4 main(float2 p0) {
   return sum;
 }
 """
+
+/** The transition blur's shader, made only on Android 13 and later (no RuntimeShader in code older phones run). */
+@androidx.annotation.RequiresApi(33)
+private object TransitionBlurApi33 {
+    fun shader(): Any = android.graphics.RuntimeShader(TRANSITION_BLUR)
+}
 
 @androidx.annotation.RequiresApi(33)
 private fun transitionBlur(shader: android.graphics.RuntimeShader, w: Float, h: Float, blurX: Float, blurZoom: Float, dx: Float, mirror: Boolean, soft: Float): androidx.compose.ui.graphics.RenderEffect {

@@ -1,0 +1,18 @@
+# Callers in Klipp's code of type checks against Android classes newer than API 29, reviewed as guarded.
+# <caller, as R8's mapping names it> <the newer class>   # why it is safe
+se.gendut.klipp.engine.Perf$Boost$tick$1.run android.os.PerformanceHintManager$Session   # runs only with a manager (API 31+); in runCatching
+se.gendut.klipp.engine.Perf$Boost$tick$1.run android.os.PerformanceHintManager           # same
+se.gendut.klipp.engine.Perf$Boost.close android.os.PerformanceHintManager$Session        # SDK_INT >= 31, in runCatching
+se.gendut.klipp.engine.Perf$Boost.close android.os.PerformanceHintManager
+se.gendut.klipp.engine.Perf$Boost.refresh android.os.PerformanceHintManager$Session      # reached only from the tick (API 31+); in runCatching
+se.gendut.klipp.engine.Perf$Boost.refresh android.os.PerformanceHintManager
+se.gendut.klipp.engine.Perf$Boost.<init> android.os.PerformanceHintManager               # inside SDK_INT >= 31
+se.gendut.klipp.engine.Perf$Boost.<init> android.os.PerformanceHintManager$Session
+se.gendut.klipp.engine.Perf$Hint.report android.os.PerformanceHintManager$Session        # SDK_INT < 31 returns first; in runCatching
+se.gendut.klipp.engine.Perf$Hint.report android.os.PerformanceHintManager
+se.gendut.klipp.CrashReport.takePending android.app.ApplicationExitInfo                  # SDK_INT < 30 returns first
+se.gendut.klipp.engine.GpuGrade$Impl.apply android.graphics.RuntimeShader                # GpuGrade.Impl is @RequiresApi(33), made only there
+se.gendut.klipp.engine.GpuGrade$Impl.f android.graphics.RuntimeShader
+# "*": any caller – the check sits in a library's own branch of a class R8 merged with Klipp's lambdas (the merged
+# method switches on the class id first; Klipp's lambdas never reach that branch)
+* android.view.ScrollCaptureSession   # Compose's scroll capture (API 31), checked in test 436's da.q: packed-switch first
