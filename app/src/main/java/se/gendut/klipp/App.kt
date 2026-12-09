@@ -920,6 +920,8 @@ private fun KlippAppContent(
         fun applyMaster() { playback?.master = mixMaster(mix); playback?.masterBoostDb = mix.normBoostDb; playback?.refresh(state.playhead.toDouble()); controller.requestSave() }
         fun restoreMaster(v: MasterValues) { masterMark[0] = v; mix.normDb = v.norm; mix.normBoostDb = v.boost; scope.launch { mix.gains[AudioMix.MASTER].snapTo(v.fader); applyMaster() } }
         masterMark[0] = MasterValues.of(mix)
+        // Mute/Solo: the flags alone (F03)
+        mix.onFlags = { i -> if (i != AudioMix.MASTER) controller.setAudioTrack(i, null, mix.mute[i], mix.solo[i]) }
         mix.onCommit = { i ->
             if (i == AudioMix.MASTER) {
                 applyMaster()

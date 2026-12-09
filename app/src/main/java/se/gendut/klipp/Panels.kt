@@ -114,6 +114,11 @@ class AudioMix {
     /** Called when a strip has finished changing (fader released, mute/solo) – index 0 = A1, 1 = A2 …, [MASTER] = mix. */
     var onCommit: (Int) -> Unit = {}
     /**
+     * Called when a track's Mute or Solo changed: the flags alone – the level isn't written with them (the alpha.15
+     * review's F03: a track above the fader's top, +2.5 dB, was lowered to it by pressing Mute).
+     */
+    var onFlags: (Int) -> Unit = {}
+    /**
      * Mix normalization (dB), set by the loudness measurement; applied on top of the master fader. The raise that keeps
      * the mix's true peaks under −1 dBTP – what every sound path plays.
      */
@@ -870,8 +875,8 @@ private fun ChannelStrip(name: String, i: Int, mix: AudioMix, scope: CoroutineSc
         Spacer(Modifier.height(6.dp))
         if (!isMix) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                ToggleSquare("M", mix.mute[i]) { mix.mute[i] = !mix.mute[i]; mix.onCommit(i) }
-                ToggleSquare("S", mix.solo[i]) { mix.solo[i] = !mix.solo[i]; mix.onCommit(i) }
+                ToggleSquare("M", mix.mute[i]) { mix.mute[i] = !mix.mute[i]; mix.onFlags(i) }
+                ToggleSquare("S", mix.solo[i]) { mix.solo[i] = !mix.solo[i]; mix.onFlags(i) }
             }
         } else Box(Modifier.height(28.dp), contentAlignment = Alignment.Center) {
             // the normalization on top of the fader (set and removed under Loudness)

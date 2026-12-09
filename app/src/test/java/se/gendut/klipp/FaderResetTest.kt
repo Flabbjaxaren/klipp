@@ -77,4 +77,23 @@ class FaderResetTest {
         assertTrue(mix.mute[0])
         mute.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
     }
+
+    /**
+     * The alpha.15 review's F03: Mute and Solo wrote the fader's level back with the flags – a track above the fader's
+     * top (+2.5 dB, set by the agent bridge or a project edited by hand) was lowered by pressing Mute. They send the
+     * flags alone now.
+     */
+    @Test fun muteAndSoloSendOnlyTheFlags() {
+        val mix = AudioMix()
+        val commits = mutableListOf<Int>(); val flags = mutableListOf<Int>()
+        mix.onCommit = { commits += it }; mix.onFlags = { flags += it }
+        rule.setContent { KlippTheme { AudioPanel(mix, EditorState()) } }
+        rule.waitForIdle()
+        rule.onAllNodesWithText("M")[0].performScrollTo().performClick()
+        rule.onAllNodesWithText("S")[0].performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals("no level written", emptyList<Int>(), commits)
+        assertEquals(listOf(0, 0), flags)
+        assertTrue(mix.mute[0] && mix.solo[0])
+    }
 }
