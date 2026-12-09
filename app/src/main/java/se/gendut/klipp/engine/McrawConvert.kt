@@ -393,14 +393,14 @@ object McrawConvert {
                 val snd = sound?.await(SOUND_WAIT_S * 1000L)
                 when {
                     sound == null -> Unit
-                    !sound.done -> line("sound: not done after $SOUND_WAIT_S s – the video without it")
+                    !sound.inTime -> line("sound: not done after $SOUND_WAIT_S s – the video without it")
                     sound.failure != null -> line("sound: failed – ${sound.failure}")
                     else -> line("sound: encoded in ${sound.ms} ms beside the frames (waited ${ms(System.nanoTime() - tJoin)} ms at the end)")
                 }
                 if (snd != null) line("sound: ${snd.samples.size} AAC frames, starts at ${"%.3f".format(snd.offsetUs / 1e6)} s")
                 if (snd != null && audioTrack >= 0 && track >= 0) { for ((data, bi) in snd.samples) muxer.writeSampleData(audioTrack, ByteBuffer.wrap(data), bi); soundMuxed = snd.samples.isNotEmpty() }
                 else if (snd != null) line("sound: encoded but not in the file (no track for it)")
-                soundLost = sound?.let { soundLoss(muxed = soundMuxed, done = it.done, failure = it.failure, encoded = snd != null, tracked = audioTrack >= 0) }
+                soundLost = sound?.let { soundLoss(muxed = soundMuxed, done = it.inTime, failure = it.failure, encoded = snd != null, tracked = audioTrack >= 0) }
                 if (track >= 0) muxer.stop()
                 muxer.release(); openMuxer = null
             } finally {

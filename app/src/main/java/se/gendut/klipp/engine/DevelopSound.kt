@@ -55,17 +55,26 @@ internal class DevelopSound<F : Any, S : Any>(
     /** The sound's format, waited for at most [seconds]; null: none (no sound, an error) or not given in time. */
     fun format(seconds: Long): F? = runCatching { format.get(seconds, TimeUnit.SECONDS) }.getOrNull()
 
-    /** The sound has ended (with a sound, with none, or with an error). */
+    /** The sound has ended (with a sound, with none, or with an error) – maybe only after the develop gave up on it. */
     val done: Boolean get() = sound.isDone
 
     /**
-     * The sound, waited for at most [ms]; null when there is none or it isn't [done] by then – it is then told to stop and
+     * The sound ended within [await]'s wait – what the develop goes by. (Not [done]: a sound that ends a moment after the
+     * wait ran out is done by the time it is asked, but its result was never taken – it is a sound not ready in time,
+     * not a source without sound.)
+     */
+    @Volatile var inTime = false
+        private set
+
+    /**
+     * The sound, waited for at most [ms]; null when there is none or it doesn't end by then – it is then told to stop and
      * ends by itself, letting what is its own go.
      */
     fun await(ms: Long): S? {
-        val s = runCatching { sound.get(ms, TimeUnit.MILLISECONDS) }.getOrNull()
-        if (!sound.isDone) stop()
-        return s
+        val s = runCatching { sound.get(ms, TimeUnit.MILLISECONDS) }
+        if (s.isFailure) { stop(); return null }
+        inTime = true
+        return s.getOrNull()
     }
 
     /** The develop is done with the sound (it ended, or was given up on): a sound still running stops at its next round. */

@@ -15,6 +15,7 @@ import org.robolectric.annotation.Config
 import se.gendut.klipp.engine.CodecLoop
 import se.gendut.klipp.engine.DevelopSound
 import se.gendut.klipp.engine.McrawConvert
+import se.gendut.klipp.engine.McrawConvert.SoundLoss
 import se.gendut.klipp.engine.Mcraw
 import se.gendut.klipp.engine.RawLib
 import se.gendut.klipp.engine.RawSource
@@ -151,6 +152,27 @@ class DevelopSoundTest {
         assertNull(sound.failure)
         assertTrue(sound.join(5_000))
         assertTrue(hs.open.isEmpty())
+    }
+
+    /**
+     * A sound that ends a moment after the develop's wait ran out: done when the develop looks, but not in time – the file
+     * is without it because it was slow (not a source without sound, as reading [DevelopSound.done] then would say).
+     */
+    @Test(timeout = 30_000) fun aSoundThatEndsJustAfterTheWaitWasNotInTime() {
+        val hs = Handles()
+        val go = java.util.concurrent.CountDownLatch(1)
+        val sound = DevelopSound<String, String>("sound-test", { hs.source() }) { _, _, _ -> go.await(); null }.start()
+        assertNull(sound.await(50))
+        go.countDown()
+        assertTrue(sound.join(5_000))
+        assertTrue(sound.done)
+        assertFalse(sound.inTime)
+        assertEquals(SoundLoss(SoundLoss.SLOW), McrawConvert.soundLoss(muxed = false, done = sound.inTime, failure = sound.failure, encoded = false, tracked = true))
+        // one that ends in time and has none: no loss
+        val none = DevelopSound<String, String>("sound-test", { hs.source() }) { _, _, _ -> null }.start()
+        assertNull(none.await(5_000))
+        assertTrue(none.inTime)
+        assertNull(McrawConvert.soundLoss(muxed = false, done = none.inTime, failure = none.failure, encoded = false, tracked = true))
     }
 
     /** A source that can't be opened for its sound: an error the develop can name, not a hang. */
