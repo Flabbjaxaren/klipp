@@ -1,0 +1,17 @@
+{
+ "_about": "Maven artifacts whose code is in the APK but whose publisher puts out no -sources.jar: where their source is, pinned by SHA-256. make_source_package.sh downloads each file into third_party-sources/upstream/ and stops if the checksum differs. Reviewed by hand; an artifact with code that isn't listed here stops the packaging.",
+ "com.google.mediapipe:tasks-core:1.2.3": {
+  "file": "mediapipe-1.2.3.tar.gz",
+  "url": "https://codeload.github.com/google-ai-edge/mediapipe/tar.gz/refs/tags/v1.2.3",
+  "sha256": "f61f5e5f1cd291489d20410e83f635e02066e2adf7e2a68e062d0e3c2d5316b5",
+  "source": "github.com/google-ai-edge/mediapipe, tag v1.2.3 (commit 1b9800ed7baddd397b888eaaaf0c841fe0358241), Apache-2.0",
+  "note": "MediaPipe builds its AARs with Bazel from this repository: the Java classes under mediapipe/tasks/java/, libmediapipe_tasks_jni.so from mediapipe/tasks/ and the external dependencies its WORKSPACE names (TensorFlow Lite, XNNPACK, Abseil and others, fetched by Bazel – not included)."
+ },
+ "com.google.mediapipe:tasks-vision:1.2.3": {
+  "file": "mediapipe-1.2.3.tar.gz",
+  "url": "https://codeload.github.com/google-ai-edge/mediapipe/tar.gz/refs/tags/v1.2.3",
+  "sha256": "f61f5e5f1cd291489d20410e83f635e02066e2adf7e2a68e062d0e3c2d5316b5",
+  "source": "github.com/google-ai-edge/mediapipe, tag v1.2.3 (commit 1b9800ed7baddd397b888eaaaf0c841fe0358241), Apache-2.0",
+  "note": "The vision tasks' Java classes are under mediapipe/tasks/java/com/google/mediapipe/tasks/vision/ in the same repository and tag."
+ }
+}

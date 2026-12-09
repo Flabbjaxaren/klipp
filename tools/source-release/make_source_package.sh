@@ -74,9 +74,9 @@ EOF
 echo "== Maven libraries' source jars (releaseRuntimeClasspath)"
 # the dependency list is resolved from the archived build files, so it matches the release
 (cd "$PKG" && ./gradlew -q --no-daemon :app:dependencies --configuration releaseRuntimeClasspath) > "$WORK/deps.txt"
-python3 - "$WORK/deps.txt" "$PKG/third_party-sources/maven" <<'EOF'
-import os, re, subprocess, sys
-deps, out = sys.argv[1], sys.argv[2]
+python3 - "$WORK/deps.txt" "$PKG/third_party-sources/maven" "$PKG" <<'EOF'
+import hashlib, json, os, re, subprocess, sys
+deps, out, root = sys.argv[1], sys.argv[2], sys.argv[3]
 os.makedirs(out, exist_ok=True)
 coords = set()
 for line in open(deps):
@@ -97,26 +97,74 @@ for g, a, v in sorted(coords):
             os.remove(dst)
     else:
         missing.append(f"{g}:{a}:{v}")
+def artifact(base, g, a, v, ext, dst):
+    """Downloads one artifact file; True only when it was found (a 404 is no file, never 'no classes')."""
+    return subprocess.run(["curl", "-sfL", "-m", "180", "-o", dst, f"{base}/{g.replace('.', '/')}/{a}/{v}/{a}-{v}.{ext}"]).returncode == 0
+
+def code_in(path, aar):
+    """(classes, native libraries) in a jar, or in an AAR's classes.jar and jni/."""
+    names = subprocess.run(["unzip", "-Z1", path], capture_output=True, text=True).stdout.split()
+    if not aar:
+        return sum(n.endswith(".class") for n in names), 0
+    natives = sum(n.startswith("jni/") and n.endswith(".so") for n in names)
+    inner = path + ".classes.jar"
+    with open(inner, "wb") as f:
+        subprocess.run(["unzip", "-p", path, "classes.jar"], stdout=f)
+    classes = subprocess.run(["unzip", "-Z1", inner], capture_output=True, text=True).stdout.count(".class")
+    os.remove(inner)
+    return classes, natives
+
+upstream = json.load(open(os.path.join(root, "tools/source-release/upstream-sources.json")))
+updir = os.path.join(os.path.dirname(out), "upstream")
+fetched = {}
+unexplained = []
+
 def why(coord):
-    # what an artifact without a source jar is: a BOM (a POM of versions, no jar) or a jar without classes
+    """What an artifact without a source jar is – told apart: no code at all (a BOM, an empty jar), or code that is
+    in the APK, whose source must then come from upstream-sources.json (fetched and checked here)."""
     g, a, v = coord.split(":")
-    base = None
+    base = pom = None
     for b in ("https://dl.google.com/dl/android/maven2", "https://repo1.maven.org/maven2"):
         p = subprocess.run(["curl", "-sfL", "-m", "60", f"{b}/{g.replace('.', '/')}/{a}/{v}/{a}-{v}.pom"], capture_output=True, text=True)
         if p.returncode == 0:
             base, pom = b, p.stdout; break
     if base is None:
-        return "NOT EXPLAINED: no POM found – check by hand"
-    if "<packaging>pom</packaging>" in pom:
-        return "bill of materials (packaging pom): version numbers only, no code – nothing of it is in the APK"
-    jar = os.path.join(out, ".probe.jar")
-    subprocess.run(["curl", "-sfL", "-m", "120", "-o", jar, f"{base}/{g.replace('.', '/')}/{a}/{v}/{a}-{v}.jar"])
-    classes = subprocess.run(["unzip", "-l", jar], capture_output=True, text=True).stdout.count(".class")
-    os.remove(jar) if os.path.exists(jar) else None
-    return "jar without classes (only META-INF) – nothing of it is in the APK" if classes == 0 else f"NOT EXPLAINED: {classes} classes but no source jar"
+        unexplained.append(coord); return "NOT EXPLAINED: no POM found"
+    pk = re.search(r"<packaging>([^<]+)</packaging>", pom)
+    packaging = pk.group(1).strip() if pk else "jar"
+    if packaging == "pom":
+        return "NO CODE – bill of materials (packaging pom): version numbers only; nothing of it is in the APK"
+    probe = os.path.join(out, ".probe." + ("aar" if packaging == "aar" else "jar"))
+    if not artifact(base, g, a, v, "aar" if packaging == "aar" else "jar", probe):
+        unexplained.append(coord); return f"NOT EXPLAINED: its {packaging} could not be downloaded to look inside"
+    classes, natives = code_in(probe, packaging == "aar")
+    os.remove(probe)
+    if classes == 0 and natives == 0:
+        return f"NO CODE – {packaging} without classes or native libraries (only META-INF); nothing of it is in the APK"
+    u = upstream.get(coord)
+    if not u:
+        unexplained.append(coord)
+        return f"NOT EXPLAINED: {classes} classes, {natives} native libraries in the APK and no source jar – add its source to tools/source-release/upstream-sources.json"
+    dst = os.path.join(updir, u["file"])
+    if u["file"] not in fetched:
+        os.makedirs(updir, exist_ok=True)
+        subprocess.run(["curl", "-sfL", "-m", "900", "-o", dst, u["url"]], check=True)
+        got = hashlib.sha256(open(dst, "rb").read()).hexdigest()
+        if got != u["sha256"]:
+            unexplained.append(coord)
+            return f"NOT EXPLAINED: {u['file']} has SHA-256 {got}, expected {u['sha256']}"
+        fetched[u["file"]] = got
+    return (f"CODE IN THE APK ({classes} classes, {natives} native libraries; the publisher puts out no source jar) – its source: "
+            f"third_party-sources/upstream/{u['file']} (SHA-256 {u['sha256']}) = {u['source']}. {u['note']}")
+
 with open(os.path.join(out, "MISSING.txt"), "w") as f:
-    f.write("Maven artifacts on the release runtime classpath without a published source jar, and why none is needed:\n\n")
+    f.write("Maven artifacts on the release runtime classpath without a published source jar, told apart:\n"
+            "  NO CODE – nothing of the artifact is in the APK, so there is no source to give;\n"
+            "  CODE IN THE APK – the artifact's code ships in the APK; its source is included from upstream (third_party-sources/upstream/).\n"
+            "Being listed here is no proof the package is complete: every line must say one of the two (the packaging stops otherwise).\n\n")
     f.write("".join(f"{m}: {why(m)}\n" for m in missing))
+if unexplained:
+    print("Maven artifacts without an explained source:", ", ".join(unexplained)); sys.exit(1)
 print(f"{len(coords) - len(missing)} source jars, {len(missing)} without (see MISSING.txt)")
 EOF
 

@@ -1,9 +1,11 @@
 # Building Klipp from this source package
 
-This archive is the Corresponding Source of one Klipp release: the repository at the commit in `SOURCE_COMMIT`,
-the source of every Rust crate linked into `libklipp_bridge.so` (`rust/vendor/`, with `rust/.cargo/config.toml`
-pointing Cargo at it), the source jars of the Maven libraries in the APK (`third_party-sources/maven/`), and FFmpeg's
-release tarball for the ProRes import (`third_party-sources/ffmpeg/`, LGPL-2.1-or-later).
+This archive is the Corresponding Source of one Klipp release: the repository at the commit in `SOURCE_COMMIT`
+(including Klipp's modified copies of three FilmCraft crates in `third_party/filmcraft/`), the source of every other
+Rust crate linked into `libklipp_bridge.so` (`rust/vendor/`, with `rust/.cargo/config.toml` pointing Cargo at it), the
+source jars of the Maven libraries in the APK (`third_party-sources/maven/`), the upstream source of Maven libraries
+whose publisher puts out no source jar (`third_party-sources/upstream/`), and FFmpeg's release tarball for the ProRes
+import (`third_party-sources/ffmpeg/`, LGPL-2.1-or-later).
 Klipp is free software under the GNU GPL v3 (`LICENSE`); third-party parts keep their own licenses
 (`THIRD_PARTY.md`, `LICENSES/`).
 
@@ -43,6 +45,36 @@ Klipp is free software under the GNU GPL v3 (`LICENSE`); third-party parts keep 
    ```
 
    The APK is `app/build/outputs/apk/release/app-release.apk`.
+
+## Where the Rust bridge's source comes from
+
+- **`third_party/filmcraft/project`, `edit` and `engine`** – Klipp's modified copies of the FilmCraft crates
+  `filmcraft-project`, `filmcraft-edit` and `filmcraft-engine`, taken from FilmCraft's pinned commit (72831a4) and
+  changed by Klipp. `rust/Cargo.toml` has a `[patch."https://github.com/storytold/filmcraft"]` section that makes Cargo
+  build these three from `third_party/filmcraft/` instead of the pinned upstream ones. The changes are listed in
+  `third_party/filmcraft/README.md` and marked in each changed file. To change the engine, edit them there.
+- **`rust/vendor/`** – every other crate, unmodified: crates.io crates as published and the git crates (the other
+  `filmcraft-*` crates, DeepFilterNet, craft-libs) at the commits pinned in `rust/Cargo.lock`. `rust/.cargo/config.toml`
+  replaces crates.io and those git sources with `vendor/`, so `--offline` needs no network; the `[patch]` crates are
+  plain paths in the archive and need nothing downloaded either. The git dependencies' whole repositories, at the
+  same commits, are in `third_party-sources/git/` (license files, NOTICE, assets).
+- To check that everything resolves without a network: `cd rust && cargo metadata --offline --locked
+  --format-version 1` – it lists `filmcraft-project`, `-edit` and `-engine` with manifests under
+  `third_party/filmcraft/`, and every other crate under `rust/vendor/`.
+
+## Maven libraries without a source jar
+
+`third_party-sources/maven/MISSING.txt` lists the libraries on the APK's runtime classpath that have no published
+source jar, each marked one of two ways:
+
+- **NO CODE** – bills of materials (version numbers only) and empty jars: nothing of them is in the APK.
+- **CODE IN THE APK** – code that ships in the APK although its publisher puts out no source jar. Its source is in
+  `third_party-sources/upstream/`, pinned by SHA-256 in `tools/source-release/upstream-sources.json`. In this release:
+  MediaPipe Tasks (`tasks-core`, `tasks-vision` 1.2.3) – `mediapipe-1.2.3.tar.gz`, MediaPipe's repository at tag
+  v1.2.3. MediaPipe builds its libraries with Bazel; the external dependencies its `WORKSPACE` names (TensorFlow Lite,
+  XNNPACK, Abseil and others) are fetched by Bazel from their own projects and are not included here.
+
+Building the APK itself needs none of these sources: Gradle downloads the libraries' published binaries (step 3).
 
 ## Signing
 

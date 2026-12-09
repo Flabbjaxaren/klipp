@@ -3344,6 +3344,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/adler2-2.0.1/LICENSE-0BSD",
     "LICENSES/third-party/rust/adler2-2.0.1/LICENSE-APACHE",
@@ -3363,6 +3364,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/ahash-0.8.12/LICENSE-APACHE",
     "LICENSES/third-party/rust/ahash-0.8.12/LICENSE-MIT"
@@ -3384,6 +3386,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/aho-corasick-1.1.5/COPYING",
     "LICENSES/third-party/rust/aho-corasick-1.1.5/LICENSE-MIT",
@@ -3407,6 +3410,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/anyhow-1.0.104/LICENSE-APACHE",
     "LICENSES/third-party/rust/anyhow-1.0.104/LICENSE-MIT"
@@ -3425,6 +3429,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -3443,6 +3448,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/arrayvec-0.7.8/LICENSE-APACHE",
     "LICENSES/third-party/rust/arrayvec-0.7.8/LICENSE-MIT"
@@ -3461,6 +3467,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -3479,6 +3486,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/bit-set-0.5.3/LICENSE-APACHE",
     "LICENSES/third-party/rust/bit-set-0.5.3/LICENSE-MIT"
@@ -3499,6 +3507,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/bit-vec-0.6.3/LICENSE-APACHE",
     "LICENSES/third-party/rust/bit-vec-0.6.3/LICENSE-MIT"
@@ -3519,6 +3528,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/bitflags-1.3.2/LICENSE-APACHE",
     "LICENSES/third-party/rust/bitflags-1.3.2/LICENSE-MIT"
@@ -3539,6 +3549,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/bitflags-2.13.2/LICENSE-APACHE",
     "LICENSES/third-party/rust/bitflags-2.13.2/LICENSE-MIT"
@@ -3557,6 +3568,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/block-buffer-0.10.4/LICENSE-APACHE",
     "LICENSES/third-party/rust/block-buffer-0.10.4/LICENSE-MIT"
@@ -3580,6 +3592,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/bytemuck-1.25.2/LICENSE-APACHE",
     "LICENSES/third-party/rust/bytemuck-1.25.2/LICENSE-MIT",
@@ -3599,6 +3612,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -3617,6 +3631,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/byteorder-1.5.0/COPYING",
     "LICENSES/third-party/rust/byteorder-1.5.0/LICENSE-MIT",
@@ -3639,6 +3654,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/byteorder-lite-0.1.0/LICENSE-MIT",
     "LICENSES/third-party/rust/byteorder-lite-0.1.0/UNLICENSE"
@@ -3660,6 +3676,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/bytes-1.12.1/LICENSE"
    ]
@@ -3677,6 +3694,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -3692,6 +3710,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/cesu8-1.1.0/COPYRIGHT-RUST.txt"
    ]
@@ -3709,6 +3728,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/cfg-if-1.0.5/LICENSE-APACHE",
     "LICENSES/third-party/rust/cfg-if-1.0.5/LICENSE-MIT"
@@ -3730,6 +3750,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/chrono-0.4.45/LICENSE.txt"
    ]
@@ -3747,6 +3768,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/color_quant-1.1.0/LICENSE"
    ]
@@ -3769,6 +3791,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/combine-4.6.9/LICENSE"
    ]
@@ -3786,6 +3809,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/const-random-0.1.18/LICENSE-APACHE",
     "LICENSES/third-party/rust/const-random-0.1.18/LICENSE-MIT"
@@ -3804,6 +3828,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -3819,6 +3844,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/cpufeatures-0.2.17/LICENSE-APACHE",
     "LICENSES/third-party/rust/cpufeatures-0.2.17/LICENSE-MIT"
@@ -3837,6 +3863,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/craft-libs/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/craft-docpath-0.1.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/craft-docpath-0.1.0/LICENSE-MIT",
@@ -3860,6 +3887,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/craft-libs/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/craft-media-0.1.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/craft-media-0.1.0/LICENSE-MIT",
@@ -3882,6 +3910,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/crc32fast-1.5.2/LICENSE-APACHE",
     "LICENSES/third-party/rust/crc32fast-1.5.2/LICENSE-MIT"
@@ -3903,6 +3932,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/crossbeam-channel-0.5.17/LICENSE-APACHE",
     "LICENSES/third-party/rust/crossbeam-channel-0.5.17/LICENSE-MIT",
@@ -3925,6 +3955,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/crossbeam-deque-0.8.8/LICENSE-APACHE",
     "LICENSES/third-party/rust/crossbeam-deque-0.8.8/LICENSE-MIT"
@@ -3946,6 +3977,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/crossbeam-epoch-0.9.21/LICENSE-APACHE",
     "LICENSES/third-party/rust/crossbeam-epoch-0.9.21/LICENSE-MIT"
@@ -3967,6 +3999,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/crossbeam-utils-0.8.23/LICENSE-APACHE",
     "LICENSES/third-party/rust/crossbeam-utils-0.8.23/LICENSE-MIT"
@@ -3988,6 +4021,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -4005,6 +4039,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/crypto-common-0.1.7/LICENSE-APACHE",
     "LICENSES/third-party/rust/crypto-common-0.1.7/LICENSE-MIT"
@@ -4028,6 +4063,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "DeepFilterNet (libDF), MIT OR Apache-2.0 for the code and the DeepFilterNet3 model it compiles in (models/DeepFilterNet3_onnx.tar.gz, feature default-model) – the repository's LICENSE, LICENSE-APACHE and LICENSE-MIT state this and are shipped. Unmodified, pinned commit 7b14b895; inference via tract 0.21.4 (MIT OR Apache-2.0).",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/deep_filter-0.5.7-pre/LICENSE",
     "LICENSES/third-party/rust/deep_filter-0.5.7-pre/LICENSE-APACHE",
@@ -4049,6 +4085,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -4067,6 +4104,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -4088,6 +4126,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/digest-0.10.7/LICENSE-APACHE",
     "LICENSES/third-party/rust/digest-0.10.7/LICENSE-MIT"
@@ -4106,6 +4145,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -4123,6 +4163,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/dlv-list-0.5.2/LICENSE-APACHE",
     "LICENSES/third-party/rust/dlv-list-0.5.2/LICENSE-MIT"
@@ -4141,6 +4182,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -4159,6 +4201,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/downcast-rs-1.2.1/LICENSE-APACHE",
     "LICENSES/third-party/rust/downcast-rs-1.2.1/LICENSE-MIT"
@@ -4177,6 +4220,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/dyn-clone-1.0.20/LICENSE-APACHE",
     "LICENSES/third-party/rust/dyn-clone-1.0.20/LICENSE-MIT"
@@ -4198,6 +4242,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/either-1.19.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/either-1.19.0/LICENSE-MIT"
@@ -4219,6 +4264,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "(Apache-2.0 OR MIT) AND BSD-3-Clause: the BSD-3-Clause part covers the WHATWG index data (LICENSE-WHATWG); COPYRIGHT explains the combination. All four files are shipped.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/encoding_rs-0.8.42/COPYRIGHT",
     "LICENSES/third-party/rust/encoding_rs-0.8.42/LICENSE-APACHE",
@@ -4241,6 +4287,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/errno-0.3.14/LICENSE-APACHE",
     "LICENSES/third-party/rust/errno-0.3.14/LICENSE-MIT"
@@ -4259,6 +4306,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/extended-0.1.0/LICENSE.txt"
    ]
@@ -4280,6 +4328,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/fastrand-2.5.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/fastrand-2.5.0/LICENSE-MIT"
@@ -4298,6 +4347,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/fax-0.2.7/LICENSE"
    ]
@@ -4315,6 +4365,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/fdeflate-0.3.7/LICENSE-APACHE",
     "LICENSES/third-party/rust/fdeflate-0.3.7/LICENSE-MIT"
@@ -4333,6 +4384,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filetime-0.2.30/LICENSE-APACHE",
     "LICENSES/third-party/rust/filetime-0.2.30/LICENSE-MIT"
@@ -4353,6 +4405,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-aac-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-aac-0.17.0/LICENSE-MIT",
@@ -4372,6 +4425,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-ac3-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-ac3-0.17.0/LICENSE-MIT",
@@ -4394,6 +4448,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-apv-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-apv-0.17.0/LICENSE-MIT",
@@ -4413,6 +4468,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-audio-dsp-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-audio-dsp-0.17.0/LICENSE-MIT",
@@ -4435,6 +4491,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-av1-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-av1-0.17.0/LICENSE-MIT",
@@ -4454,6 +4511,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-avi-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-avi-0.17.0/LICENSE-MIT",
@@ -4473,6 +4531,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-bitstream-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-bitstream-0.17.0/LICENSE-MIT",
@@ -4492,6 +4551,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-captions-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-captions-0.17.0/LICENSE-MIT",
@@ -4511,6 +4571,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-cfb-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-cfb-0.17.0/LICENSE-MIT",
@@ -4530,6 +4591,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-codecs-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-codecs-0.17.0/LICENSE-MIT",
@@ -4549,6 +4611,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-color-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-color-0.17.0/LICENSE-MIT",
@@ -4571,6 +4634,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-dng-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-dng-0.17.0/LICENSE-MIT",
@@ -4593,6 +4657,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-dnx-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-dnx-0.17.0/LICENSE-MIT",
@@ -4604,7 +4669,7 @@
    "component": "filmcraft-edit",
    "version": "0.17.0",
    "kind": "rust-crate",
-   "origin": "rust/ (this repository)",
+   "origin": "third_party/filmcraft/edit (this repository)",
    "repository": "",
    "license": "MIT OR Apache-2.0",
    "features": [],
@@ -4612,6 +4677,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – vendored in third_party/filmcraft from FilmCraft's commit 72831a4 with Klipp's changes (every source keeps its transcript words, A15-F27; listed in third_party/filmcraft/README.md); the repository's license files and NOTICE lie beside the crate and are shipped unchanged.",
+   "changes": "Modified by Klipp: vendored in third_party/filmcraft/edit from FilmCraft's commit 72831a4 and built through rust/Cargo.toml [patch] – every source keeps its transcript words (A15-F27); each changed file carries a Klipp notice, and the changes are listed in third_party/filmcraft/README.md.",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-edit-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-edit-0.17.0/LICENSE-MIT",
@@ -4623,7 +4689,7 @@
    "component": "filmcraft-engine",
    "version": "0.17.0",
    "kind": "rust-crate",
-   "origin": "rust/ (this repository)",
+   "origin": "third_party/filmcraft/engine (this repository)",
    "repository": "",
    "license": "MIT OR Apache-2.0",
    "features": [
@@ -4633,6 +4699,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – vendored in third_party/filmcraft from FilmCraft's commit 72831a4 with Klipp's changes (every source keeps its transcript words, A15-F27; listed in third_party/filmcraft/README.md); the repository's license files and NOTICE lie beside the crate and are shipped unchanged.",
+   "changes": "Modified by Klipp: vendored in third_party/filmcraft/engine from FilmCraft's commit 72831a4 and built through rust/Cargo.toml [patch] – every source keeps its transcript words (A15-F27) and transcript.forget drops a replaced file's words from the history; each changed file carries a Klipp notice, and the changes are listed in third_party/filmcraft/README.md.",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-engine-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-engine-0.17.0/LICENSE-MIT",
@@ -4652,6 +4719,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-export-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-export-0.17.0/LICENSE-MIT",
@@ -4671,6 +4739,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-flac-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-flac-0.17.0/LICENSE-MIT",
@@ -4690,6 +4759,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-format-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-format-0.17.0/LICENSE-MIT",
@@ -4709,6 +4779,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-frame-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-frame-0.17.0/LICENSE-MIT",
@@ -4728,6 +4799,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-geom-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-geom-0.17.0/LICENSE-MIT",
@@ -4750,6 +4822,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-h264-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-h264-0.17.0/LICENSE-MIT",
@@ -4772,6 +4845,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-h264enc-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-h264enc-0.17.0/LICENSE-MIT",
@@ -4794,6 +4868,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-hevc-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-hevc-0.17.0/LICENSE-MIT",
@@ -4813,6 +4888,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-interchange-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-interchange-0.17.0/LICENSE-MIT",
@@ -4832,6 +4908,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-isobmff-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-isobmff-0.17.0/LICENSE-MIT",
@@ -4851,6 +4928,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-matroska-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-matroska-0.17.0/LICENSE-MIT",
@@ -4870,6 +4948,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-media-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-media-0.17.0/LICENSE-MIT",
@@ -4889,6 +4968,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-mp3enc-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-mp3enc-0.17.0/LICENSE-MIT",
@@ -4908,6 +4988,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-mpa-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-mpa-0.17.0/LICENSE-MIT",
@@ -4930,6 +5011,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-mpeg2v-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-mpeg2v-0.17.0/LICENSE-MIT",
@@ -4949,6 +5031,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-mpegts-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-mpegts-0.17.0/LICENSE-MIT",
@@ -4968,6 +5051,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-mxf-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-mxf-0.17.0/LICENSE-MIT",
@@ -4987,6 +5071,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-ogg-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-ogg-0.17.0/LICENSE-MIT",
@@ -5006,6 +5091,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-opus-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-opus-0.17.0/LICENSE-MIT",
@@ -5017,7 +5103,7 @@
    "component": "filmcraft-project",
    "version": "0.17.0",
    "kind": "rust-crate",
-   "origin": "rust/ (this repository)",
+   "origin": "third_party/filmcraft/project (this repository)",
    "repository": "",
    "license": "MIT OR Apache-2.0",
    "features": [],
@@ -5025,6 +5111,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – vendored in third_party/filmcraft from FilmCraft's commit 72831a4 with Klipp's changes (every source keeps its transcript words, A15-F27; listed in third_party/filmcraft/README.md); the repository's license files and NOTICE lie beside the crate and are shipped unchanged.",
+   "changes": "Modified by Klipp: vendored in third_party/filmcraft/project from FilmCraft's commit 72831a4 and built through rust/Cargo.toml [patch] – every source keeps its transcript words (A15-F27); each changed file carries a Klipp notice, and the changes are listed in third_party/filmcraft/README.md.",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-project-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-project-0.17.0/LICENSE-MIT",
@@ -5047,6 +5134,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-prores-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-prores-0.17.0/LICENSE-MIT",
@@ -5066,6 +5154,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-render-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-render-0.17.0/LICENSE-MIT",
@@ -5085,6 +5174,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-scopes-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-scopes-0.17.0/LICENSE-MIT",
@@ -5106,6 +5196,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-speech-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-speech-0.17.0/LICENSE-MIT",
@@ -5125,6 +5216,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit. Embeds seven unmodified OFL-1.1 fonts (see the component 'FilmCraft engine fonts').",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-text-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-text-0.17.0/LICENSE-MIT",
@@ -5144,6 +5236,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-time-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-time-0.17.0/LICENSE-MIT",
@@ -5165,6 +5258,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-tts-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-tts-0.17.0/LICENSE-MIT",
@@ -5184,6 +5278,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-vp8-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-vp8-0.17.0/LICENSE-MIT",
@@ -5206,6 +5301,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MIT OR Apache-2.0 – the license files and NOTICE are at the repository root (copied to LICENSES/third-party/filmcraft/). Unmodified, pinned commit.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/filmcraft-vp9-0.17.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/filmcraft-vp9-0.17.0/LICENSE-MIT",
@@ -5225,6 +5321,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -5246,6 +5343,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/flate2-1.1.10/LICENSE-APACHE",
     "LICENSES/third-party/rust/flate2-1.1.10/LICENSE-MIT"
@@ -5267,6 +5365,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/font-types-0.12.7/LICENSE-APACHE",
     "LICENSES/third-party/rust/font-types-0.12.7/LICENSE-MIT"
@@ -5288,6 +5387,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/form_urlencoded-1.2.2/LICENSE-APACHE",
     "LICENSES/third-party/rust/form_urlencoded-1.2.2/LICENSE-MIT"
@@ -5308,6 +5408,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/generic-array-0.14.7/LICENSE"
    ]
@@ -5327,6 +5428,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/getrandom-0.2.17/LICENSE-APACHE",
     "LICENSES/third-party/rust/getrandom-0.2.17/LICENSE-MIT"
@@ -5345,6 +5447,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/getrandom-0.4.3/LICENSE-APACHE",
     "LICENSES/third-party/rust/getrandom-0.4.3/LICENSE-MIT"
@@ -5368,6 +5471,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/gif-0.14.2/LICENSE-APACHE",
     "LICENSES/third-party/rust/gif-0.14.2/LICENSE-MIT"
@@ -5391,6 +5495,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/half-2.7.1/LICENSE-APACHE",
     "LICENSES/third-party/rust/half-2.7.1/LICENSE-MIT"
@@ -5411,6 +5516,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/harfrust-0.12.0/LICENSE"
    ]
@@ -5431,6 +5537,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/hashbrown-0.14.5/LICENSE-APACHE",
     "LICENSES/third-party/rust/hashbrown-0.14.5/LICENSE-MIT"
@@ -5449,6 +5556,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/icu_collections-2.4.0/LICENSE"
    ]
@@ -5468,6 +5576,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/icu_locale_core-2.4.0/LICENSE"
    ]
@@ -5487,6 +5596,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/icu_normalizer-2.4.0/LICENSE"
    ]
@@ -5504,6 +5614,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/icu_normalizer_data-2.4.0/LICENSE"
    ]
@@ -5523,6 +5634,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/icu_properties-2.4.0/LICENSE"
    ]
@@ -5540,6 +5652,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/icu_properties_data-2.4.0/LICENSE"
    ]
@@ -5559,6 +5672,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/icu_provider-2.4.0/LICENSE"
    ]
@@ -5580,6 +5694,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/idna-1.1.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/idna-1.1.0/LICENSE-MIT"
@@ -5600,6 +5715,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/idna_adapter-1.2.2/LICENSE-APACHE",
     "LICENSES/third-party/rust/idna_adapter-1.2.2/LICENSE-MIT"
@@ -5625,6 +5741,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/image-0.25.10/LICENSE-APACHE",
     "LICENSES/third-party/rust/image-0.25.10/LICENSE-MIT"
@@ -5643,6 +5760,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/image-webp-0.2.4/LICENSE-APACHE",
     "LICENSES/third-party/rust/image-webp-0.2.4/LICENSE-MIT"
@@ -5663,6 +5781,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -5682,6 +5801,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/itertools-0.12.1/LICENSE-APACHE",
     "LICENSES/third-party/rust/itertools-0.12.1/LICENSE-MIT"
@@ -5704,6 +5824,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -5719,6 +5840,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/itoa-1.0.18/LICENSE-APACHE",
     "LICENSES/third-party/rust/itoa-1.0.18/LICENSE-MIT"
@@ -5737,6 +5859,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/jni-0.21.1/LICENSE-APACHE",
     "LICENSES/third-party/rust/jni-0.21.1/LICENSE-MIT"
@@ -5757,6 +5880,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/jni-sys-0.3.1/LICENSE-APACHE",
     "LICENSES/third-party/rust/jni-sys-0.3.1/LICENSE-MIT"
@@ -5775,6 +5899,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/jni-sys-0.4.1/LICENSE-APACHE",
     "LICENSES/third-party/rust/jni-sys-0.4.1/LICENSE-MIT"
@@ -5793,6 +5918,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -5813,6 +5939,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -5828,6 +5955,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/lazy_static-1.5.1/LICENSE-APACHE",
     "LICENSES/third-party/rust/lazy_static-1.5.1/LICENSE-MIT"
@@ -5849,6 +5977,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/libc-0.2.191/LICENSE-APACHE",
     "LICENSES/third-party/rust/libc-0.2.191/LICENSE-MIT"
@@ -5870,6 +5999,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/libm-0.2.16/LICENSE.txt"
    ]
@@ -5894,6 +6024,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/linux-raw-sys-0.12.1/COPYRIGHT",
     "LICENSES/third-party/rust/linux-raw-sys-0.12.1/LICENSE-APACHE",
@@ -5918,6 +6049,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -5937,6 +6069,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -5952,6 +6085,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -5970,6 +6104,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -5985,6 +6120,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/litemap-0.8.3/LICENSE"
    ]
@@ -6005,6 +6141,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/log-0.4.34/LICENSE-APACHE",
     "LICENSES/third-party/rust/log-0.4.34/LICENSE-MIT"
@@ -6023,6 +6160,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/maplit-1.0.2/LICENSE-APACHE",
     "LICENSES/third-party/rust/maplit-1.0.2/LICENSE-MIT"
@@ -6044,6 +6182,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/matrixmultiply-0.3.11/LICENSE-APACHE",
     "LICENSES/third-party/rust/matrixmultiply-0.3.11/LICENSE-MIT"
@@ -6066,6 +6205,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/memchr-2.8.3/COPYING",
     "LICENSES/third-party/rust/memchr-2.8.3/LICENSE-MIT",
@@ -6085,6 +6225,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/memmap2-0.9.12/LICENSE-APACHE",
     "LICENSES/third-party/rust/memmap2-0.9.12/LICENSE-MIT"
@@ -6105,6 +6246,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/minimal-lexical-0.2.1/LICENSE-APACHE",
     "LICENSES/third-party/rust/minimal-lexical-0.2.1/LICENSE-MIT",
@@ -6129,6 +6271,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/miniz_oxide-0.8.9/LICENSE",
     "LICENSES/third-party/rust/miniz_oxide-0.8.9/LICENSE-APACHE.md",
@@ -6154,6 +6297,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/miniz_oxide-0.9.1/LICENSE",
     "LICENSES/third-party/rust/miniz_oxide-0.9.1/LICENSE-APACHE.md",
@@ -6189,6 +6333,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/moxcms-0.8.1/LICENSE-APACHE.md",
     "LICENSES/third-party/rust/moxcms-0.8.1/LICENSE.md"
@@ -6207,6 +6352,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -6226,6 +6372,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/ndarray-0.15.6/LICENSE-APACHE",
     "LICENSES/third-party/rust/ndarray-0.15.6/LICENSE-MIT"
@@ -6248,6 +6395,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/nom-7.1.3/LICENSE"
    ]
@@ -6269,6 +6417,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/num-complex-0.4.6/LICENSE-APACHE",
     "LICENSES/third-party/rust/num-complex-0.4.6/LICENSE-MIT"
@@ -6287,6 +6436,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -6305,6 +6455,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/num-integer-0.1.47/LICENSE-APACHE",
     "LICENSES/third-party/rust/num-integer-0.1.47/LICENSE-MIT"
@@ -6328,6 +6479,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/num-traits-0.2.19/LICENSE-APACHE",
     "LICENSES/third-party/rust/num-traits-0.2.19/LICENSE-MIT"
@@ -6351,6 +6503,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/once_cell-1.21.4/LICENSE-APACHE",
     "LICENSES/third-party/rust/once_cell-1.21.4/LICENSE-MIT"
@@ -6372,6 +6525,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/ordered-multimap-0.7.3/LICENSE"
    ]
@@ -6389,6 +6543,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -6408,6 +6563,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/percent-encoding-2.3.2/LICENSE-APACHE",
     "LICENSES/third-party/rust/percent-encoding-2.3.2/LICENSE-MIT"
@@ -6430,6 +6586,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -6448,6 +6605,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -6465,6 +6623,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -6482,6 +6641,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -6497,6 +6657,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -6512,6 +6673,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/png-0.18.1/LICENSE-APACHE",
     "LICENSES/third-party/rust/png-0.18.1/LICENSE-MIT"
@@ -6532,6 +6694,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/potential_utf-0.1.6/LICENSE"
    ]
@@ -6549,6 +6712,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -6567,6 +6731,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/ppv-lite86-0.2.21/LICENSE-APACHE",
     "LICENSES/third-party/rust/ppv-lite86-0.2.21/LICENSE-MIT"
@@ -6585,6 +6750,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/primal-check-0.3.4/LICENSE-APACHE",
     "LICENSES/third-party/rust/primal-check-0.3.4/LICENSE-MIT"
@@ -6606,6 +6772,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -6625,6 +6792,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/prost-0.11.9/LICENSE"
    ]
@@ -6642,6 +6810,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -6657,6 +6826,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/pxfm-0.1.30/LICENSE-APACHE.md",
     "LICENSES/third-party/rust/pxfm-0.1.30/LICENSE.md"
@@ -6675,6 +6845,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/quick-error-2.0.1/LICENSE-APACHE",
     "LICENSES/third-party/rust/quick-error-2.0.1/LICENSE-MIT"
@@ -6696,6 +6867,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -6720,6 +6892,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/rand-0.8.8/COPYRIGHT",
     "LICENSES/third-party/rust/rand-0.8.8/LICENSE-APACHE",
@@ -6741,6 +6914,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/rand_chacha-0.3.1/COPYRIGHT",
     "LICENSES/third-party/rust/rand_chacha-0.3.1/LICENSE-APACHE",
@@ -6764,6 +6938,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/rand_core-0.6.4/COPYRIGHT",
     "LICENSES/third-party/rust/rand_core-0.6.4/LICENSE-APACHE",
@@ -6787,6 +6962,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/rand_distr-0.4.3/COPYRIGHT",
     "LICENSES/third-party/rust/rand_distr-0.4.3/LICENSE-APACHE",
@@ -6806,6 +6982,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/rawpointer-0.2.1/LICENSE-APACHE",
     "LICENSES/third-party/rust/rawpointer-0.2.1/LICENSE-MIT"
@@ -6824,6 +7001,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/rayon-1.12.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/rayon-1.12.0/LICENSE-MIT"
@@ -6842,6 +7020,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/rayon-core-1.13.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/rayon-core-1.13.0/LICENSE-MIT"
@@ -6863,6 +7042,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/read-fonts-0.41.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/read-fonts-0.41.0/LICENSE-MIT"
@@ -6883,6 +7063,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/realfft-3.5.1/LICENSE"
    ]
@@ -6918,6 +7099,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/regex-1.13.2/LICENSE-APACHE",
     "LICENSES/third-party/rust/regex-1.13.2/LICENSE-MIT"
@@ -6959,6 +7141,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/regex-automata-0.4.19/LICENSE-APACHE",
     "LICENSES/third-party/rust/regex-automata-0.4.19/LICENSE-MIT"
@@ -6988,6 +7171,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/regex-syntax-0.8.12/LICENSE-APACHE",
     "LICENSES/third-party/rust/regex-syntax-0.8.12/LICENSE-MIT"
@@ -7010,6 +7194,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/roxmltree-0.21.1/LICENSE-APACHE",
     "LICENSES/third-party/rust/roxmltree-0.21.1/LICENSE-MIT"
@@ -7028,6 +7213,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/rubato-0.14.1/LICENSE.txt"
    ]
@@ -7047,6 +7233,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/rust-ini-0.21.3/LICENSE"
    ]
@@ -7069,6 +7256,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/rustfft-6.4.1/LICENSE-APACHE",
     "LICENSES/third-party/rust/rustfft-6.4.1/LICENSE-MIT"
@@ -7092,6 +7280,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/rustix-1.1.5/COPYRIGHT",
     "LICENSES/third-party/rust/rustix-1.1.5/LICENSE-APACHE",
@@ -7112,6 +7301,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7127,6 +7317,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/same-file-1.0.6/COPYING",
     "LICENSES/third-party/rust/same-file-1.0.6/LICENSE-MIT",
@@ -7150,6 +7341,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/scan_fmt-0.2.6/LICENSE"
    ]
@@ -7167,6 +7359,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/scopeguard-1.2.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/scopeguard-1.2.0/LICENSE-MIT"
@@ -7192,6 +7385,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/serde-1.0.229/LICENSE-APACHE",
     "LICENSES/third-party/rust/serde-1.0.229/LICENSE-MIT"
@@ -7215,6 +7409,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/serde_core-1.0.229/LICENSE-APACHE",
     "LICENSES/third-party/rust/serde_core-1.0.229/LICENSE-MIT"
@@ -7235,6 +7430,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7253,6 +7449,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/serde_json-1.0.154/LICENSE-APACHE",
     "LICENSES/third-party/rust/serde_json-1.0.154/LICENSE-MIT"
@@ -7274,6 +7471,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/sha2-0.10.9/LICENSE-APACHE",
     "LICENSES/third-party/rust/sha2-0.10.9/LICENSE-MIT"
@@ -7295,6 +7493,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7314,6 +7513,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/simd-adler32-0.3.10/LICENSE.md"
    ]
@@ -7334,6 +7534,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/simdutf8-0.1.5/LICENSE-Apache",
     "LICENSES/third-party/rust/simdutf8-0.1.5/LICENSE-MIT"
@@ -7354,6 +7555,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/skrifa-0.44.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/skrifa-0.44.0/LICENSE-MIT"
@@ -7374,6 +7576,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/smallvec-1.16.3/LICENSE-APACHE",
     "LICENSES/third-party/rust/smallvec-1.16.3/LICENSE-MIT"
@@ -7392,6 +7595,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/stable_deref_trait-1.2.1/LICENSE-APACHE",
     "LICENSES/third-party/rust/stable_deref_trait-1.2.1/LICENSE-MIT"
@@ -7410,6 +7614,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7425,6 +7630,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/strength_reduce-0.2.4/LICENSE-APACHE",
     "LICENSES/third-party/rust/strength_reduce-0.2.4/LICENSE-MIT"
@@ -7450,6 +7656,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/string-interner-0.15.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/string-interner-0.15.0/LICENSE-MIT"
@@ -7490,6 +7697,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MPL-2.0. The published crate has no license file; each source file carries the MPL-2.0 notice (Copyright (c) The Project Symphonia Developers). The MPL-2.0 text is LICENSES/texts/MPL-2.0.txt. Its source: crates.io (symphonia 0.5.5) and Klipp's source package (rust/vendor) – MPL-2.0 §3.2(a). Unmodified.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7505,6 +7713,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MPL-2.0. The published crate has no license file; each source file carries the MPL-2.0 notice (Copyright (c) The Project Symphonia Developers). The MPL-2.0 text is LICENSES/texts/MPL-2.0.txt. Its source: crates.io (symphonia 0.5.5) and Klipp's source package (rust/vendor) – MPL-2.0 §3.2(a). Unmodified.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7524,6 +7733,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MPL-2.0. The published crate has no license file; each source file carries the MPL-2.0 notice (Copyright (c) The Project Symphonia Developers). The MPL-2.0 text is LICENSES/texts/MPL-2.0.txt. Its source: crates.io (symphonia 0.5.5) and Klipp's source package (rust/vendor) – MPL-2.0 §3.2(a). Unmodified.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7539,6 +7749,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MPL-2.0. The published crate has no license file; each source file carries the MPL-2.0 notice (Copyright (c) The Project Symphonia Developers). The MPL-2.0 text is LICENSES/texts/MPL-2.0.txt. Its source: crates.io (symphonia 0.5.5) and Klipp's source package (rust/vendor) – MPL-2.0 §3.2(a). Unmodified.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7554,6 +7765,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MPL-2.0. The published crate has no license file; each source file carries the MPL-2.0 notice (Copyright (c) The Project Symphonia Developers). The MPL-2.0 text is LICENSES/texts/MPL-2.0.txt. Its source: crates.io (symphonia 0.5.5) and Klipp's source package (rust/vendor) – MPL-2.0 §3.2(a). Unmodified.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7569,6 +7781,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MPL-2.0. The published crate has no license file; each source file carries the MPL-2.0 notice (Copyright (c) The Project Symphonia Developers). The MPL-2.0 text is LICENSES/texts/MPL-2.0.txt. Its source: crates.io (symphonia 0.5.5) and Klipp's source package (rust/vendor) – MPL-2.0 §3.2(a). Unmodified.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7584,6 +7797,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MPL-2.0. The published crate has no license file; each source file carries the MPL-2.0 notice (Copyright (c) The Project Symphonia Developers). The MPL-2.0 text is LICENSES/texts/MPL-2.0.txt. Its source: crates.io (symphonia 0.5.5) and Klipp's source package (rust/vendor) – MPL-2.0 §3.2(a). Unmodified.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7601,6 +7815,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MPL-2.0. The published crate has no license file; each source file carries the MPL-2.0 notice (Copyright (c) The Project Symphonia Developers). The MPL-2.0 text is LICENSES/texts/MPL-2.0.txt. Its source: crates.io (symphonia 0.5.5) and Klipp's source package (rust/vendor) – MPL-2.0 §3.2(a). Unmodified.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7616,6 +7831,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MPL-2.0. The published crate has no license file; each source file carries the MPL-2.0 notice (Copyright (c) The Project Symphonia Developers). The MPL-2.0 text is LICENSES/texts/MPL-2.0.txt. Its source: crates.io (symphonia 0.5.5) and Klipp's source package (rust/vendor) – MPL-2.0 §3.2(a). Unmodified.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7631,6 +7847,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MPL-2.0. The published crate has no license file; each source file carries the MPL-2.0 notice (Copyright (c) The Project Symphonia Developers). The MPL-2.0 text is LICENSES/texts/MPL-2.0.txt. Its source: crates.io (symphonia 0.5.5) and Klipp's source package (rust/vendor) – MPL-2.0 §3.2(a). Unmodified.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7649,6 +7866,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MPL-2.0. The published crate has no license file; each source file carries the MPL-2.0 notice (Copyright (c) The Project Symphonia Developers). The MPL-2.0 text is LICENSES/texts/MPL-2.0.txt. Its source: crates.io (symphonia 0.5.5) and Klipp's source package (rust/vendor) – MPL-2.0 §3.2(a). Unmodified.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7664,6 +7882,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MPL-2.0. The published crate has no license file; each source file carries the MPL-2.0 notice (Copyright (c) The Project Symphonia Developers). The MPL-2.0 text is LICENSES/texts/MPL-2.0.txt. Its source: crates.io (symphonia 0.5.5) and Klipp's source package (rust/vendor) – MPL-2.0 §3.2(a). Unmodified.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7679,6 +7898,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "MPL-2.0. The published crate has no license file; each source file carries the MPL-2.0 notice (Copyright (c) The Project Symphonia Developers). The MPL-2.0 text is LICENSES/texts/MPL-2.0.txt. Its source: crates.io (symphonia 0.5.5) and Klipp's source package (rust/vendor) – MPL-2.0 §3.2(a). Unmodified.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7703,6 +7923,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7726,6 +7947,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7753,6 +7975,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7771,6 +7994,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7789,6 +8013,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/tar-0.4.46/LICENSE-APACHE",
     "LICENSES/third-party/rust/tar-0.4.46/LICENSE-MIT"
@@ -7810,6 +8035,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/tempfile-3.27.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/tempfile-3.27.0/LICENSE-MIT"
@@ -7828,6 +8054,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/thiserror-1.0.69/LICENSE-APACHE",
     "LICENSES/third-party/rust/thiserror-1.0.69/LICENSE-MIT"
@@ -7849,6 +8076,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/thiserror-2.0.21/LICENSE-APACHE",
     "LICENSES/third-party/rust/thiserror-2.0.21/LICENSE-MIT"
@@ -7867,6 +8095,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7882,6 +8111,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7903,6 +8133,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/tiff-0.11.3/LICENSE"
    ]
@@ -7927,6 +8158,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7942,6 +8174,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7960,6 +8193,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7978,6 +8212,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -7995,6 +8230,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/tinystr-0.8.5/LICENSE"
    ]
@@ -8015,6 +8251,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -8032,6 +8269,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/tract-core-0.21.4/LICENSE",
     "LICENSES/third-party/rust/tract-core-0.21.4/LICENSE-APACHE",
@@ -8051,6 +8289,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/tract-data-0.21.4/LICENSE",
     "LICENSES/third-party/rust/tract-data-0.21.4/LICENSE-APACHE",
@@ -8070,6 +8309,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/tract-hir-0.21.4/LICENSE",
     "LICENSES/third-party/rust/tract-hir-0.21.4/LICENSE-APACHE",
@@ -8091,6 +8331,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/tract-linalg-0.21.4/LICENSE",
     "LICENSES/third-party/rust/tract-linalg-0.21.4/LICENSE-APACHE",
@@ -8113,6 +8354,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/tract-nnef-0.21.4/LICENSE",
     "LICENSES/third-party/rust/tract-nnef-0.21.4/LICENSE-APACHE",
@@ -8134,6 +8376,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/tract-onnx-0.21.4/LICENSE",
     "LICENSES/third-party/rust/tract-onnx-0.21.4/LICENSE-APACHE",
@@ -8155,6 +8398,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/tract-onnx-opl-0.21.4/LICENSE",
     "LICENSES/third-party/rust/tract-onnx-opl-0.21.4/LICENSE-APACHE",
@@ -8174,6 +8418,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/tract-pulse-0.21.4/LICENSE",
     "LICENSES/third-party/rust/tract-pulse-0.21.4/LICENSE-APACHE",
@@ -8193,6 +8438,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/tract-pulse-opl-0.21.4/LICENSE",
     "LICENSES/third-party/rust/tract-pulse-opl-0.21.4/LICENSE-APACHE",
@@ -8212,6 +8458,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/transpose-0.2.3/LICENSE-APACHE",
     "LICENSES/third-party/rust/transpose-0.2.3/LICENSE-MIT"
@@ -8230,6 +8477,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/typenum-1.20.1/LICENSE",
     "LICENSES/third-party/rust/typenum-1.20.1/LICENSE-APACHE",
@@ -8251,6 +8499,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -8270,6 +8519,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/unicode-bidi-0.3.18/COPYRIGHT",
     "LICENSES/third-party/rust/unicode-bidi-0.3.18/LICENSE-APACHE",
@@ -8289,6 +8539,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -8304,6 +8555,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "Apache-2.0. Its tables are generated from the Unicode Character Database (UAX #14); the Unicode license (Unicode-3.0) is included with the ICU crates.",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/unicode-linebreak-0.1.5/LICENSE"
    ]
@@ -8324,6 +8576,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -8339,6 +8592,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/unicode-segmentation-1.13.3/COPYRIGHT",
     "LICENSES/third-party/rust/unicode-segmentation-1.13.3/LICENSE-APACHE",
@@ -8361,6 +8615,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/url-2.5.8/LICENSE-APACHE",
     "LICENSES/third-party/rust/url-2.5.8/LICENSE-MIT"
@@ -8379,6 +8634,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/utf8_iter-1.1.0/COPYRIGHT",
     "LICENSES/third-party/rust/utf8_iter-1.1.0/LICENSE-APACHE",
@@ -8398,6 +8654,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/utf_types-1.0.0/COPYRIGHT",
     "LICENSES/third-party/rust/utf_types-1.0.0/LICENSE-APACHE",
@@ -8417,6 +8674,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -8432,6 +8690,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/walkdir-2.5.0/COPYING",
     "LICENSES/third-party/rust/walkdir-2.5.0/LICENSE-MIT",
@@ -8451,6 +8710,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/web-time-1.1.0/LICENSE-APACHE",
     "LICENSES/third-party/rust/web-time-1.1.0/LICENSE-MIT"
@@ -8473,6 +8733,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/weezl-0.1.12/LICENSE-APACHE",
     "LICENSES/third-party/rust/weezl-0.1.12/LICENSE-MIT"
@@ -8491,6 +8752,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/writeable-0.6.4/LICENSE"
    ]
@@ -8511,6 +8773,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/xattr-1.6.1/LICENSE-APACHE",
     "LICENSES/third-party/rust/xattr-1.6.1/LICENSE-MIT"
@@ -8532,6 +8795,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/yoke-0.8.4/LICENSE"
    ]
@@ -8549,6 +8813,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -8568,6 +8833,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/zerocopy-0.8.63/LICENSE-APACHE",
     "LICENSES/third-party/rust/zerocopy-0.8.63/LICENSE-BSD",
@@ -8587,6 +8853,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -8604,6 +8871,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/zerofrom-0.1.8/LICENSE"
    ]
@@ -8621,6 +8889,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -8639,6 +8908,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/zerotrie-0.2.5/LICENSE"
    ]
@@ -8659,6 +8929,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/zerovec-0.11.9/LICENSE"
    ]
@@ -8676,6 +8947,7 @@
    "distributed": false,
    "status": "verified",
    "notes": "Build-time only: not part of the APK.",
+   "changes": "None",
    "notices": []
   },
   {
@@ -8694,6 +8966,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/zlib-rs-0.6.8/LICENSE"
    ]
@@ -8711,6 +8984,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/zmij-1.0.23/LICENSE-MIT"
    ]
@@ -8730,6 +9004,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/zune-core-0.5.3/LICENSE-APACHE",
     "LICENSES/third-party/rust/zune-core-0.5.3/LICENSE-MIT",
@@ -8754,6 +9029,7 @@
    "distributed": true,
    "status": "verified",
    "notes": "",
+   "changes": "None",
    "notices": [
     "LICENSES/third-party/rust/zune-jpeg-0.5.15/LICENSE-APACHE",
     "LICENSES/third-party/rust/zune-jpeg-0.5.15/LICENSE-MIT",

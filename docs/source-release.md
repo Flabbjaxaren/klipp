@@ -33,9 +33,11 @@ is made from `git archive` of the tag plus downloaded third-party source, never 
 | Part | In the package | Why |
 |---|---|---|
 | Klipp's code, build scripts (Gradle, Cargo, CMake), vendored Media3 and whisper.cpp | the repository at the tag | the work itself and "the scripts used to control its compilation" (§1) |
-| Rust crates linked into `libklipp_bridge.so` (FilmCraft, craft-libs, Symphonia …) | `rust/vendor/` | statically linked into the binary; also satisfies MPL-2.0 for Symphonia |
+| FilmCraft's `filmcraft-project`, `-edit` and `-engine`, modified by Klipp | the repository at the tag, `third_party/filmcraft/` (built through `[patch]` in `rust/Cargo.toml`; changes listed in its README) | statically linked into the binary; Klipp's modified source |
+| Every other Rust crate linked into `libklipp_bridge.so` (FilmCraft, craft-libs, Symphonia …) | `rust/vendor/` | statically linked into the binary; also satisfies MPL-2.0 for Symphonia |
 | Git dependencies' whole repositories (FilmCraft, craft-libs) at the pinned commits | `third_party-sources/git/` | their license files, NOTICE and the files their crates include from outside the crate folder |
 | Maven libraries in the dex (AndroidX, Compose, Kotlin, Guava …) | source jars, `third_party-sources/maven/` | bundled in the APK; their source is also public on Google Maven / Maven Central |
+| Maven libraries whose publisher puts out no source jar (MediaPipe Tasks) | the upstream repository at the matching tag, `third_party-sources/upstream/` (pinned in `tools/source-release/upstream-sources.json`); `third_party-sources/maven/MISSING.txt` marks each library without a source jar NO CODE or CODE IN THE APK, and the packaging stops on any it can't explain | bundled in the APK. MediaPipe's own Bazel dependencies (TensorFlow Lite, XNNPACK, Abseil …) are named in its `WORKSPACE`, not included |
 | FFmpeg in `libklipp_prores.so` (LGPL-2.1-or-later, statically linked) | the release tarball, `third_party-sources/ffmpeg/`, plus `tools/ffmpeg/build.sh` in the repository | LGPL-2.1 §6: the library's source and what is needed to relink it with a modified FFmpeg (docs/licensing.md) |
 | `libc++_shared.so` (NDK) | not included – the NDK version is named | arguably a System Library of the compiler (GPL-3.0 §1). Edge case: see `docs/licensing-open-questions.md`. Its source is LLVM's, public |
 | Assets (fonts, spektrafilm tables, Silero VAD) | in the repository | not covered by the GPL (own licenses), shipped as they are |

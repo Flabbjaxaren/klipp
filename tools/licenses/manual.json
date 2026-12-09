@@ -1656,11 +1656,13 @@
   },
   "filmcraft-edit": {
    "status": "verified",
-   "notes": "MIT OR Apache-2.0 – vendored in third_party/filmcraft from FilmCraft's commit 72831a4 with Klipp's changes (every source keeps its transcript words, A15-F27; listed in third_party/filmcraft/README.md); the repository's license files and NOTICE lie beside the crate and are shipped unchanged."
+   "notes": "MIT OR Apache-2.0 – vendored in third_party/filmcraft from FilmCraft's commit 72831a4 with Klipp's changes (every source keeps its transcript words, A15-F27; listed in third_party/filmcraft/README.md); the repository's license files and NOTICE lie beside the crate and are shipped unchanged.",
+   "changes": "Modified by Klipp: vendored in third_party/filmcraft/edit from FilmCraft's commit 72831a4 and built through rust/Cargo.toml [patch] – every source keeps its transcript words (A15-F27); each changed file carries a Klipp notice, and the changes are listed in third_party/filmcraft/README.md."
   },
   "filmcraft-engine": {
    "status": "verified",
-   "notes": "MIT OR Apache-2.0 – vendored in third_party/filmcraft from FilmCraft's commit 72831a4 with Klipp's changes (every source keeps its transcript words, A15-F27; listed in third_party/filmcraft/README.md); the repository's license files and NOTICE lie beside the crate and are shipped unchanged."
+   "notes": "MIT OR Apache-2.0 – vendored in third_party/filmcraft from FilmCraft's commit 72831a4 with Klipp's changes (every source keeps its transcript words, A15-F27; listed in third_party/filmcraft/README.md); the repository's license files and NOTICE lie beside the crate and are shipped unchanged.",
+   "changes": "Modified by Klipp: vendored in third_party/filmcraft/engine from FilmCraft's commit 72831a4 and built through rust/Cargo.toml [patch] – every source keeps its transcript words (A15-F27) and transcript.forget drops a replaced file's words from the history; each changed file carries a Klipp notice, and the changes are listed in third_party/filmcraft/README.md."
   },
   "filmcraft-export": {
    "status": "verified",
@@ -1740,7 +1742,8 @@
   },
   "filmcraft-project": {
    "status": "verified",
-   "notes": "MIT OR Apache-2.0 – vendored in third_party/filmcraft from FilmCraft's commit 72831a4 with Klipp's changes (every source keeps its transcript words, A15-F27; listed in third_party/filmcraft/README.md); the repository's license files and NOTICE lie beside the crate and are shipped unchanged."
+   "notes": "MIT OR Apache-2.0 – vendored in third_party/filmcraft from FilmCraft's commit 72831a4 with Klipp's changes (every source keeps its transcript words, A15-F27; listed in third_party/filmcraft/README.md); the repository's license files and NOTICE lie beside the crate and are shipped unchanged.",
+   "changes": "Modified by Klipp: vendored in third_party/filmcraft/project from FilmCraft's commit 72831a4 and built through rust/Cargo.toml [patch] – every source keeps its transcript words (A15-F27); each changed file carries a Klipp notice, and the changes are listed in third_party/filmcraft/README.md."
   },
   "filmcraft-prores": {
    "status": "verified",

@@ -71,7 +71,8 @@ def cargo():
             "version": p["version"],
             "kind": "rust-crate",
             "origin": (f"https://crates.io/crates/{p['name']}/{p['version']}" if src.startswith("registry+")
-                       else src.split("+", 1)[-1] if src != "path" else "rust/ (this repository)"),
+                       else src.split("+", 1)[-1] if src != "path" else f"{os.path.relpath(d, ROOT)} (this repository)"),
+            "_path": src == "path",
             "repository": p.get("repository") or "",
             "license": p.get("license") or "",
             "features": nodes[pid]["features"],
@@ -229,6 +230,15 @@ def ffmpeg_problems(entries):
     return []
 
 
+def rust_changes(c, overrides):
+    """What Klipp changed in a crate. A crate from crates.io or a pinned git commit is built as published ("None"); a
+    crate built from this repository (vendored and patched in, rust/Cargo.toml [patch]) must say what was changed in
+    tools/licenses/manual.json rust_notes.<name>.changes – None when it doesn't (and the check fails)."""
+    if not c.get("_path"):
+        return "None"
+    return overrides.get(c["component"], {}).get("changes")
+
+
 def rust_status(c, overrides):
     o = overrides.get(c["component"], {})
     if not c["distributed"]:
@@ -256,12 +266,15 @@ def main():
         key = f"{c['component']}@{c['version']}"
         if c["distributed"] and reviewed_crates.get(key) != c["license"]:
             problems.append(f"Rust crate not reviewed (tools/licenses/manual.json rust_reviewed): {key} ({c['license']})")
+        if c["distributed"] and not rust_changes(c, man.get("rust_notes", {})):
+            problems.append(f"Rust crate built from this repository without its changes stated (tools/licenses/manual.json rust_notes.{c['component']}.changes): {key}")
     if mode == "build":
         write_rust_texts(crates)
         ship_notices(man["entries"])
         for c in crates:
             c["status"], c["notes"] = rust_status(c, man.get("rust_notes", {}))
-            for k in ("_dir", "_license_files"):
+            c["changes"] = rust_changes(c, man.get("rust_notes", {})) or ""
+            for k in ("_dir", "_license_files", "_path"):
                 c.pop(k, None)
         for c in crates:
             c["notices"] = c.pop("license_files", [])
