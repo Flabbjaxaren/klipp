@@ -54,6 +54,7 @@
     <string name="playback_create_file_failed">Kunde inte skapa filen</string>
     <string name="playback_write_file_failed">Kunde inte skriva filen</string>
     <string name="playback_place_unreachable">%1$s gick inte att nå – sparad i Filmer/Klipp i stället</string>
+    <string name="playback_made_8bit">gjord i 8 bitar – 10-bitarskodaren misslyckades</string>
     <!-- ProRes import (engine/ProRes.kt) -->
     <string name="prores_converting">%1$s konverteras från ProRes – telefonen kan inte spela ProRes som den är</string>
     <string name="prores_ready">%1$s är konverterad och klar att redigera</string>

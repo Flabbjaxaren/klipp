@@ -1,0 +1,55 @@
+package se.gendut.klipp
+
+import androidx.media3.common.MimeTypes
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import se.gendut.klipp.engine.ExportAttempts
+import se.gendut.klipp.engine.ExportSettings
+
+/** A15-F31: what the export tries again after a failure – and what it tells about it. */
+class ExportAttemptsTest {
+    /**
+     * The plan's settings for a 10-bit SDR file: HEVC Main10, with H.264 and HLG asked for (HLG refused: not every clip
+     * ready) – the 8-bit attempt was made with what was asked for, HLG on again.
+     */
+    private val plan = ExportSettings(codec = MimeTypes.VIDEO_H265, bitDepth = 10)
+
+    private fun attempts(anyHdr: Boolean, once: (ExportAttempts.Attempt) -> Result<String>): Pair<ExportAttempts.Outcome<String>, List<ExportAttempts.Attempt>> {
+        val tried = mutableListOf<ExportAttempts.Attempt>()
+        val o = runBlocking { ExportAttempts.run(plan, tenBit = true, anyHdr = anyHdr) { a -> tried += a; once(a) } }
+        return o to tried
+    }
+
+    @Test fun aFailed10BitEncodeIsMadeIn8BitWithThePlansSettingsAndSaidSo() {
+        val (o, tried) = attempts(anyHdr = false) { a -> if (a.tenBit) Result.failure(IllegalStateException("encoder")) else Result.success("file") }
+        assertEquals("file", o.result.getOrNull())
+        assertTrue("the receipt is told", o.eightBit)
+        assertEquals(2, tried.size)
+        assertFalse(tried[1].tenBit)
+        assertFalse("the refused HLG stays off", tried[1].settings.hlg)
+        assertEquals("the plan's codec", MimeTypes.VIDEO_H265, tried[1].settings.codec)
+    }
+
+    @Test fun aFailedSaveIsNotEncodedAgain() {
+        // the file was made; only the copy where it goes failed: no re-encode (in 8-bit) for it, its own error said
+        val (o, tried) = attempts(anyHdr = true) { Result.failure(ExportAttempts.SaveFailed(java.io.IOException("the card is full"))) }
+        assertEquals(1, tried.size)
+        assertTrue(o.result.exceptionOrNull() is java.io.IOException)
+        assertFalse(o.eightBit)
+    }
+
+    @Test fun aWorking10BitExportIsNot8Bit() {
+        val (o, tried) = attempts(anyHdr = true) { Result.success("file") }
+        assertEquals(1, tried.size)
+        assertFalse(o.eightBit)
+    }
+
+    @Test fun aCancelIsNotTriedAgain() {
+        val (o, tried) = attempts(anyHdr = true) { Result.failure(kotlinx.coroutines.CancellationException("stopped")) }
+        assertEquals(1, tried.size)
+        assertTrue(o.result.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+    }
+}

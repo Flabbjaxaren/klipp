@@ -1862,26 +1862,24 @@ object Exporter {
             // HLG from the grades' OpenDRT: the chain stays SDR (log footage in, HLG code values out of the last node)
             // into a 10-bit surface; only the encoder and the file are told BT.2020 / HLG (see HlgEncoders)
             se.gendut.klipp.CrashReport.note("export: HLG from OpenDRT")
-            return exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), plan.effective, true, side, onProgress, mix)
+            return ExportAttempts.saved(exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), plan.effective, true, side, onProgress, mix))
         }
         if (plan.hdr) {
-            return exportOnce(context, s, uriOf, name, look, master, grades, fx, androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR, plan.effective, false, side, onProgress, mix)
+            return ExportAttempts.saved(exportOnce(context, s, uriOf, name, look, master, grades, fx, androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR, plan.effective, false, side, onProgress, mix))
         }
-        val tenBit = plan.tenBit
-        val st = plan.effective
-        var r = exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), st, tenBit, side, onProgress, mix)
-        // the HDR tone mapping did not work on the phone: the other path
-        if (r.isFailure && anyHdr && r.exceptionOrNull() !is kotlinx.coroutines.CancellationException) {
-            fx.free(fx.takeAll())
-            r = exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(true, true), st, tenBit, side, onProgress, mix)
+        // the plan's settings; the HDR tone mapping that did not work on the phone: the other path; 10-bit that failed
+        // (the encoder's input): once more in 8-bit with the plan's settings – said in the receipt (see ExportAttempts)
+        var last: Result<Uri>? = null
+        val o = ExportAttempts.run(plan.effective, plan.tenBit, anyHdr) { a ->
+            last?.let { r ->
+                if (plan.tenBit && !a.tenBit) se.gendut.klipp.CrashReport.note("10-bit export failed (${r.exceptionOrNull()?.message}) – 8-bit")
+                fx.free(fx.takeAll())
+            }
+            exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, a.hdrFallback), a.settings, a.tenBit, side, onProgress, mix)
+                .also { last = it }
         }
-        // 10-bit failed (the encoder's input): once more in 8-bit with the chosen format
-        if (r.isFailure && tenBit && r.exceptionOrNull() !is kotlinx.coroutines.CancellationException) {
-            se.gendut.klipp.CrashReport.note("10-bit export failed (${r.exceptionOrNull()?.message}) – 8-bit")
-            fx.free(fx.takeAll())
-            r = exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), settings.copy(hdr = false), false, side, onProgress, mix)
-        }
-        return r
+        if (o.eightBit) lastResult = listOfNotNull(lastResult, Str.t(R.string.playback_made_8bit)).joinToString(" · ")
+        return o.result
     }
 
     private suspend fun exportOnce(
@@ -2020,6 +2018,10 @@ object Exporter {
                     if (tree != null) lastResult = listOfNotNull(lastResult, Str.t(R.string.playback_place_unreachable, ExportPlace.label(context, tree))).joinToString(" · ")
                     saveToMovies(context, out, name) { job?.isActive == false }
                 }
+            }.let { r ->
+                // (a failure here is the save's: the file was made – it is not encoded again, see ExportAttempts)
+                val e = r.exceptionOrNull()
+                if (e == null || e is kotlinx.coroutines.CancellationException) r else Result.failure(ExportAttempts.SaveFailed(e))
             }
         }
     }
