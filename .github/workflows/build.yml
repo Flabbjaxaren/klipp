@@ -43,6 +43,7 @@ jobs:
           path: |
             tools/ffmpeg/build/ffmpeg-*.tar.xz
             tools/ffmpeg/build/android-arm64
+            tools/ffmpeg/build/host
           key: ffmpeg-${{ hashFiles('tools/ffmpeg/build.sh') }}
       - name: Build the ProRes import library
         run: |
@@ -77,8 +78,22 @@ jobs:
         run: |
           ./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath > "$RUNNER_TEMP/release-deps.txt"
           python3 tools/licenses/inventory.py check --gradle-deps "$RUNNER_TEMP/release-deps.txt"
+      # the ProRes test media (tools/ffmpeg/test-media.txt): a full ffmpeg writes eight, the host tool the ninth (the
+      # intermediate's four-channel PCM). All nine are required from here on: a missing one fails this step, the test
+      # task and the tests (instead of skipping them), and the folder is an input of the test task
+      - name: ProRes test media
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg nasm
+          tools/ffmpeg/build.sh --host
+          KLIPP_REQUIRE_TEST_MEDIA=1 tools/ffmpeg/make_test_media.sh "$RUNNER_TEMP/promedia"
+          echo "KLIPP_PRORES_MEDIA=$RUNNER_TEMP/promedia" >> "$GITHUB_ENV"
+          echo "KLIPP_REQUIRE_TEST_MEDIA=1" >> "$GITHUB_ENV"
       - name: Unit tests
         run: ./gradlew testDebugUnitTest
+      # every test counted: run, passed, skipped (with the reason) – skipped tests are listed, not hidden
+      - name: Test counts
+        if: always()
+        run: python3 tools/release/test_counts.py app/build/test-results/testDebugUnitTest
       - name: Lint and release build
         run: ./gradlew lintRelease assembleRelease
       - uses: actions/upload-artifact@v7

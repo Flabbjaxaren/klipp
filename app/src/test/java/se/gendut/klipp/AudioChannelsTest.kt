@@ -11,7 +11,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -271,10 +270,7 @@ class AudioChannelsTest {
      * own MP4 extractor – the reader playback and export use. The file: tools/ffmpeg/bench --mux (KLIPP_PRORES_MEDIA).
      */
     @Test fun media3ReadsTheIntermediatesFourChannelPcm() {
-        val dir = System.getenv("KLIPP_PRORES_MEDIA")
-        assumeTrue("KLIPP_PRORES_MEDIA not set", dir != null)
-        val f = File(dir!!, "inter_4ch_check.mov")
-        assumeTrue(f.isFile)
+        val f = TestMedia.prores("inter_4ch_check.mov")
         val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         val ex = androidx.media3.inspector.MediaExtractorCompat(androidx.media3.extractor.DefaultExtractorsFactory(), androidx.media3.datasource.DefaultDataSource.Factory(ctx))
         try {

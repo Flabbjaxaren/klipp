@@ -4,6 +4,9 @@
 #
 #   tools/ffmpeg/make_test_media.sh [out dir]     (default: tools/ffmpeg/build/media, git-ignored)
 #
+# The files are listed in tools/ffmpeg/test-media.txt. With KLIPP_REQUIRE_TEST_MEDIA=1 (CI, tools/release/verify.sh)
+# the script fails unless all of them were written – the last needs the host tool, tools/ffmpeg/build.sh --host.
+#
 # Shapes after real camera files: a Panasonic S5II-style ProRes 422 DCI 4K 25p clip with four separate mono 24-bit
 # big-endian PCM tracks, colour tagged BT.709 and the true curve (V-Log) only in the
 # com.panasonic.SemiPro.metadata.xml key; plus the other ProRes flavours, audio layouts, a damaged file and a stand-in
@@ -81,11 +84,23 @@ $FF -f lavfi -i "$(pic 1920x1080 25)" -f lavfi -i "$(tone 440)" -map 0 -map 1 -c
 
 echo "== 9. an intermediate as the phone writes it (four microphone tracks → one four-channel PCM track), for the"
 echo "      unit test that Media3 reads it (AudioChannelsTest, KLIPP_PRORES_MEDIA) – needs tools/ffmpeg/build.sh --host"
-if [ -x "$HERE/build/bench" ]; then
+BENCH=${KLIPP_FFMPEG_WORK:-$HERE/build}/bench
+if [ -x "$BENCH" ]; then
   $FF -i "$OUT/p422_dci4k25_4mono_vlog.mov" -an -vf scale=640:-2 -c:v libx265 -preset ultrafast \
     -x265-params aud=1:bframes=0:log-level=error -f hevc "$OUT/.standin.hevc"
-  "$HERE/build/bench" "$OUT/p422_dci4k25_4mono_vlog.mov" --mux "$OUT/inter_4ch_check.mov" "$OUT/.standin.hevc" > /dev/null 2>&1
+  "$BENCH" "$OUT/p422_dci4k25_4mono_vlog.mov" --mux "$OUT/inter_4ch_check.mov" "$OUT/.standin.hevc" > /dev/null
   rm -f "$OUT/.standin.hevc"
+else
+  echo "   (no host tool at $BENCH: not written)"
 fi
 
 ls -l "$OUT"
+missing=""
+while read -r name; do
+  case "$name" in ''|'#'*) continue ;; esac
+  [ -s "$OUT/$name" ] || missing="$missing $name"
+done < "$HERE/test-media.txt"
+if [ -n "$missing" ]; then
+  echo "missing:$missing" >&2
+  [ "${KLIPP_REQUIRE_TEST_MEDIA:-0}" = 1 ] && exit 1
+fi

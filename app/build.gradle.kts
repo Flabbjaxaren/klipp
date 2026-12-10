@@ -144,6 +144,28 @@ android {
         unitTests.all {
             it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
             it.maxHeapSize = "3g"
+            // The generated ProRes test media (tools/ffmpeg/make_test_media.sh; the names in tools/ffmpeg/test-media.txt):
+            // the folder's files and whether they are required are inputs of the test task, so a run without them is never
+            // taken for a run with them. Required (KLIPP_REQUIRE_TEST_MEDIA=1: CI, tools/release/verify.sh), a missing
+            // folder or file stops the task before a test runs – the tests themselves fail too (TestMedia).
+            val media = providers.environmentVariable("KLIPP_PRORES_MEDIA").orNull
+            val required = providers.environmentVariable("KLIPP_REQUIRE_TEST_MEDIA").orNull == "1"
+            it.inputs.property("klippTestMediaRequired", required)
+            if (media != null && file(media).isDirectory) {
+                it.inputs.dir(media).withPropertyName("klippProResMedia").withPathSensitivity(PathSensitivity.RELATIVE)
+            } else {
+                it.inputs.property("klippProResMedia", "none")
+            }
+            if (required) {
+                val names = rootProject.file("tools/ffmpeg/test-media.txt").readLines().map { l -> l.trim() }
+                    .filter { l -> l.isNotEmpty() && !l.startsWith("#") }
+                val missing = if (media == null) names else names.filter { n -> !File(media, n).let { f -> f.isFile && f.length() > 0 } }
+                it.doFirst {
+                    if (missing.isNotEmpty()) throw GradleException(
+                        "KLIPP_REQUIRE_TEST_MEDIA=1 but test media missing (KLIPP_PRORES_MEDIA=$media): ${missing.joinToString()}" +
+                            " – tools/ffmpeg/build.sh --host, then tools/ffmpeg/make_test_media.sh")
+                }
+            }
         }
     }
 }

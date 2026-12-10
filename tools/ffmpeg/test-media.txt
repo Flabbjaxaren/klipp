@@ -1,0 +1,12 @@
+# The ProRes test files tools/ffmpeg/make_test_media.sh writes – all nine are required where KLIPP_REQUIRE_TEST_MEDIA=1
+# (CI, tools/release/verify.sh): the script, the unit-test task (app/build.gradle.kts) and the tests (TestMedia) stop on
+# a missing one instead of skipping. One name per line; the last needs the host tool (tools/ffmpeg/build.sh --host).
+p422_dci4k25_4mono_vlog.mov
+p422hq_uhd2398_2mono.mov
+p422lt_1080p2997_stereo_hlg.mov
+p4444_1080p24_alpha_mono.mov
+p422proxy_720p50_noaudio.mov
+p422_1080p25_6mono.mov
+p422_damaged.mov
+p422_1080p25_in_mp4.mp4
+inter_4ch_check.mov

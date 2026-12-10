@@ -8,7 +8,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -138,19 +137,36 @@ class ProResTest {
         assertNull(CameraLog.of(Uri.parse("content://other")))
     }
 
-    /** The generated sample (tools/ffmpeg/make_test_media.sh) when its folder is given: KLIPP_PRORES_MEDIA. */
+    /** The generated sample (tools/ffmpeg/make_test_media.sh) when its folder is given: KLIPP_PRORES_MEDIA ([TestMedia]). */
     @Test fun theGeneratedPanasonicStyleSampleIsFound() {
-        val dir = System.getenv("KLIPP_PRORES_MEDIA")
-        assumeTrue("KLIPP_PRORES_MEDIA not set", dir != null)
-        val f = File(dir!!, "p422_dci4k25_4mono_vlog.mov")
-        assumeTrue(f.isFile)
-        val info = RandomAccessFile(f, "r").use { QtBoxes.of(it.channel) }!!
+        val info = RandomAccessFile(TestMedia.prores("p422_dci4k25_4mono_vlog.mov"), "r").use { QtBoxes.of(it.channel) }!!
         assertEquals(listOf("apcn"), info.video)
         assertEquals(4, info.audio.size)
         assertEquals(OpenDrt.Input.VLOG, CameraLog.detect(info.texts))
-        val hq = RandomAccessFile(File(dir, "p422hq_uhd2398_2mono.mov"), "r").use { QtBoxes.of(it.channel) }!!
+        val hq = RandomAccessFile(TestMedia.prores("p422hq_uhd2398_2mono.mov"), "r").use { QtBoxes.of(it.channel) }!!
         assertEquals(listOf("apch"), hq.video)
         assertNull(CameraLog.detect(hq.texts))
+    }
+
+    /**
+     * Every generated file is there and is what its name says – each ProRes flavour, its sound tracks, the damaged one
+     * (its boxes intact, its pictures not) and the four-channel intermediate – read with the import's own box reader.
+     */
+    @Test fun everyGeneratedFileIsThereAndAsNamed() {
+        val want = mapOf(
+            "p422_dci4k25_4mono_vlog.mov" to ("apcn" to 4), "p422hq_uhd2398_2mono.mov" to ("apch" to 2),
+            "p422lt_1080p2997_stereo_hlg.mov" to ("apcs" to 1), "p4444_1080p24_alpha_mono.mov" to ("ap4h" to 1),
+            "p422proxy_720p50_noaudio.mov" to ("apco" to 0), "p422_1080p25_6mono.mov" to ("apcn" to 6),
+            "p422_damaged.mov" to ("apcn" to 6), "p422_1080p25_in_mp4.mp4" to ("apcn" to 1),
+        )
+        assertEquals("the list and this test name the same files", TestMedia.names.toSet(), want.keys + "inter_4ch_check.mov")
+        for ((name, w) in want) {
+            val info = RandomAccessFile(TestMedia.prores(name), "r").use { QtBoxes.of(it.channel) }
+            assertEquals("$name picture", listOf(w.first), info!!.video)
+            assertEquals("$name sound tracks", w.second, info.audio.size)
+        }
+        val inter = RandomAccessFile(TestMedia.prores("inter_4ch_check.mov"), "r").use { QtBoxes.of(it.channel) }!!
+        assertEquals("the intermediate: one PCM track", 1, inter.audio.size)
     }
 
     // ------------------------------------------------------------------ picture
