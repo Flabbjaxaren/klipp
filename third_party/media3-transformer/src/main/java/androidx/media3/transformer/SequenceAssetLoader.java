@@ -124,6 +124,10 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
   // Accessed when switching asset loader.
   private volatile boolean released;
 
+  // Klipp: the way from this sequence's asset loaders to its sample consumers (closeConsumers).
+  private final Object consumerLock = new Object();
+  private boolean consumersClosed; // guarded by consumerLock
+
   private volatile long currentAssetDurationUs;
   private volatile long currentAssetDurationAfterEffectsAppliedUs;
   private volatile long maxSequenceDurationUs;
@@ -201,6 +205,26 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
   public ImmutableList<ExportResult.ProcessedInput> getProcessedInputs() {
     addCurrentProcessedInput();
     return processedInputsBuilder.build();
+  }
+
+  /**
+   * Klipp: closes the way from this sequence's asset loaders to its sample consumers. {@link
+   * TransformerInternal} calls it at the end of an export (completed, failed or cancelled) before it
+   * releases the sample exporters – and with them the consumers, such as the audio graph's inputs –
+   * which it does before it releases the asset loaders, so a video decoder's frames held by the video
+   * exporter are let go first. In that interval an asset loader's own thread (an ExoPlayer playback
+   * thread) can still be feeding its consumer. When this returns no asset loader thread is inside a
+   * consumer and none will enter one: every per-sample call through a {@link SampleConsumerWrapper}
+   * answers "not now" (no input buffer, not queued, try again later, no frame registered), which the
+   * asset loaders handle by trying again later – until they are released right after. Before, a late
+   * call reached a released {@code AudioGraphInput} and threw an {@link IllegalStateException} on
+   * the asset loader's thread: logged there as a second "Playback error" after the export had already
+   * ended with its first error, at every cancel and after every failure.
+   */
+  public void closeConsumers() {
+    synchronized (consumerLock) {
+      consumersClosed = true;
+    }
   }
 
   @Override
@@ -528,11 +552,19 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     @Nullable
     @Override
     public DecoderInputBuffer getInputBuffer() {
-      return sampleConsumer.getInputBuffer();
+      synchronized (consumerLock) {
+        return consumersClosed ? null : sampleConsumer.getInputBuffer();
+      }
     }
 
     @Override
     public boolean queueInputBuffer() {
+      synchronized (consumerLock) {
+        return !consumersClosed && queueInputBufferToConsumer();
+      }
+    }
+
+    private boolean queueInputBufferToConsumer() {
       DecoderInputBuffer inputBuffer = checkNotNull(sampleConsumer.getInputBuffer());
       long globalTimestampUs = totalDurationUs + inputBuffer.timeUs;
       if (isLooping && (globalTimestampUs >= maxSequenceDurationUs || audioLoopingEnded)) {
@@ -574,6 +606,15 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     @Override
     public @InputResult int queueInputBitmap(
         Bitmap inputBitmap, TimestampIterator timestampIterator) {
+      synchronized (consumerLock) {
+        return consumersClosed
+            ? INPUT_RESULT_TRY_AGAIN_LATER
+            : queueInputBitmapToConsumer(inputBitmap, timestampIterator);
+      }
+    }
+
+    private @InputResult int queueInputBitmapToConsumer(
+        Bitmap inputBitmap, TimestampIterator timestampIterator) {
       if (isLooping) {
         long lastOffsetUs = C.TIME_UNSET;
         while (timestampIterator.hasNext()) {
@@ -612,6 +653,14 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 
     @Override
     public @InputResult int queueInputTexture(int texId, long presentationTimeUs) {
+      synchronized (consumerLock) {
+        return consumersClosed
+            ? INPUT_RESULT_TRY_AGAIN_LATER
+            : queueInputTextureToConsumer(texId, presentationTimeUs);
+      }
+    }
+
+    private @InputResult int queueInputTextureToConsumer(int texId, long presentationTimeUs) {
       long globalTimestampUs = totalDurationUs + presentationTimeUs;
       if (isLooping && globalTimestampUs >= maxSequenceDurationUs) {
         if (isMaxSequenceDurationUsFinal && !videoLoopingEnded) {
@@ -631,11 +680,19 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 
     @Override
     public int getPendingVideoFrameCount() {
-      return sampleConsumer.getPendingVideoFrameCount();
+      synchronized (consumerLock) {
+        return consumersClosed ? 0 : sampleConsumer.getPendingVideoFrameCount();
+      }
     }
 
     @Override
     public boolean registerVideoFrame(long presentationTimeUs) {
+      synchronized (consumerLock) {
+        return !consumersClosed && registerVideoFrameWithConsumer(presentationTimeUs);
+      }
+    }
+
+    private boolean registerVideoFrameWithConsumer(long presentationTimeUs) {
       long globalTimestampUs = totalDurationUs + presentationTimeUs;
       if (isLooping && globalTimestampUs >= maxSequenceDurationUs) {
         if (isMaxSequenceDurationUsFinal && !videoLoopingEnded) {
@@ -650,6 +707,14 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 
     @Override
     public void signalEndOfVideoInput() {
+      synchronized (consumerLock) {
+        if (!consumersClosed) {
+          signalEndOfVideoInputToConsumer();
+        }
+      }
+    }
+
+    private void signalEndOfVideoInputToConsumer() {
       nonEndedTrackCount.decrementAndGet();
       boolean videoEnded = isLooping ? videoLoopingEnded : isLastMediaItemInSequence();
       if (videoEnded) {

@@ -453,6 +453,11 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
               + "] ["
               + MediaLibraryInfo.registeredModules()
               + "]");
+      // Klipp: the asset loaders' threads stop reaching the sample consumers before these are
+      // released below, ahead of the asset loaders (SequenceAssetLoader.closeConsumers).
+      for (int i = 0; i < sequenceAssetLoaders.size(); i++) {
+        sequenceAssetLoaders.get(i).closeConsumers();
+      }
       // VideoSampleExporter can hold buffers from the asset loader's decoder in a surface texture,
       // so we release the VideoSampleExporter first to avoid releasing the codec while its buffers
       // are pending processing.

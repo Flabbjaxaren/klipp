@@ -61,3 +61,13 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
   full range, transfer unspecified) is SDR with its own matrix and range instead of BT.709 limited – sampled as BT.709
   limited, full-range BT.2020 YUV came out with contrast and saturation ×1.17 (measured against the source). Its
   output is BT.709 limited like other SDR.
+- `SequenceAssetLoader.java` (new `closeConsumers`, `SampleConsumerWrapper`), `TransformerInternal.endInternal`: at the
+  end of an export (failed, cancelled or completed) the way from the asset loaders to the sample consumers is closed,
+  under a lock, before the sample exporters are released. Media3 releases the exporters before the asset loaders (so a
+  video decoder's frames held by the video exporter are let go first), and in between an asset loader's own playback
+  thread kept feeding its consumer: a late call reached a released `AudioGraphInput` and threw an
+  `IllegalStateException` on that thread, logged there as a second "Playback error" after the export had already ended
+  with its first error – at every cancel, and after every failure (a misleading trail: the first error was reported to
+  the app all along). After the close every per-sample call through the wrapper answers "not now" (no input buffer,
+  not queued, try again later), which the asset loaders handle until they are released right after.
+  `TransformerShutdownTest` (app tests): an injected first error and a cancel, each followed by late calls.
