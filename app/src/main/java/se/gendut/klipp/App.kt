@@ -247,6 +247,9 @@ private fun KlippAppContent(
     var tool by remember { mutableStateOf(Tool.SELECT) }
     // (the editor's edits read it: Position mode overwrites and leaves gap clips)
     LaunchedEffect(tool, state.magnetic) { state.positionMode = state.magnetic && tool == Tool.POSITION }
+    // face analysis hit a GPU failure and runs again on the CPU (FaceCompute): said briefly, once each time
+    val faceFallbacks = se.gendut.klipp.engine.FaceCompute.fallbacks
+    LaunchedEffect(faceFallbacks) { if (faceFallbacks > 0) toaster.show(Str.t(R.string.face_gpu_fallback)) }
     var fingers by remember { mutableIntStateOf(0) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val playback = remember(controller) { controller?.let { se.gendut.klipp.engine.ProgramPlayback(context) } }

@@ -38,4 +38,5 @@
     <string name="fxcurves_band_high_shelf">Hög hylla</string>
     <string name="fxcurves_band_n">Band %1$d</string>
     <string name="holds_original_failed">En frysbild kunde inte tas från originalfilen (%1$s vid %2$.2f s). Exporten använder aldrig förhandsvisningens enklare bild i stället.</string>
+    <string name="face_gpu_fallback">Ansiktsanalys: GPU:n fallerade – körs om på CPU:n</string>
 </resources>

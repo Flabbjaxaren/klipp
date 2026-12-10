@@ -95,8 +95,15 @@ class FacePicture(
  * detector only finds faces that fill a good part of its picture). A wide search – a second landmarker, IMAGE mode, on
  * tiles over the region – runs at the start and every few frames while the face is missing.
  * The same as the prototype tools/face-eval/mp_source.py. One instance per tracking thread; not thread-safe.
+ *
+ * [gpu]: on the GPU (MediaPipe's own GL context) – a failure there is thrown as [FaceCompute.GpuFailure], so the
+ * analysis can be run again on the CPU ([WindowTracker.track]); on the CPU, failures are thrown as they are. [stats]
+ * counts the landmarkers made, the calls and their time.
  */
-class FaceLandmarks(context: Context, private val w: Int, private val h: Int) : AutoCloseable {
+class FaceLandmarks(
+    context: Context, private val w: Int, private val h: Int,
+    private val gpu: Boolean = false, private val stats: FaceCompute.Run? = null,
+) : AutoCloseable {
     companion object {
         private const val TAG = "FaceLandmarks"
         const val MODEL = "face_landmarker.task"
@@ -120,8 +127,8 @@ class FaceLandmarks(context: Context, private val w: Int, private val h: Int) : 
         }
 
         /**
-         * Whether MediaPipe runs on this phone (its native library loads and the model opens) – tried once; when it
-         * doesn't, face following falls back to YuNet in the engine (rust/src/face.rs).
+         * Whether MediaPipe runs on this phone (its native library loads and the model opens, on the CPU) – tried once;
+         * when it doesn't, face following falls back to YuNet in the engine (rust/src/face.rs).
          */
         fun available(context: Context): Boolean = works ?: synchronized(this) {
             works ?: runCatching { FaceLandmarks(context, 64, 64).close(); true }
@@ -151,15 +158,41 @@ class FaceLandmarks(context: Context, private val w: Int, private val h: Int) : 
 
     private fun options(context: Context, mode: RunningMode, faces: Int) = FaceLandmarker.FaceLandmarkerOptions.builder()
         // one copy of the model for all; each landmarker gets its own view of it (position and limit)
-        .setBaseOptions(BaseOptions.builder().setModelAssetBuffer(model(context).duplicate()).setDelegate(Delegate.CPU).build())
+        .setBaseOptions(BaseOptions.builder().setModelAssetBuffer(model(context).duplicate()).setDelegate(if (gpu) Delegate.GPU else Delegate.CPU).build())
         .setRunningMode(mode).setNumFaces(faces)
         .setMinFaceDetectionConfidence(MIN_DETECTION).setMinFacePresenceConfidence(MIN_PRESENCE).setMinTrackingConfidence(MIN_TRACKING)
         .setOutputFaceBlendshapes(false).setOutputFacialTransformationMatrixes(false)
         .build()
 
-    private val video = FaceLandmarker.createFromOptions(context, options(context, RunningMode.VIDEO, NUM_FACES))
+    private fun create(context: Context, mode: RunningMode, faces: Int): FaceLandmarker {
+        val t = System.nanoTime()
+        try {
+            if (FaceCompute.injected(gpu, "init", 0)) error("injected GPU fault (test)")
+            return FaceLandmarker.createFromOptions(context, options(context, mode, faces)).also {
+                stats?.landmarkers?.incrementAndGet(); stats?.initNs?.addAndGet(System.nanoTime() - t)
+            }
+        } catch (e: Exception) {
+            throw if (gpu) FaceCompute.GpuFailure("init", e) else e
+        }
+    }
+
+    /** A landmarker call, timed; on the GPU a failure is a [FaceCompute.GpuFailure]. */
+    private inline fun <T> call(f: () -> T): T {
+        val n = stats?.calls?.incrementAndGet() ?: 0
+        val t = System.nanoTime()
+        try {
+            if (FaceCompute.injected(gpu, "run", n)) error("injected GPU fault (test)")
+            return f()
+        } catch (e: Exception) {
+            throw if (gpu) FaceCompute.GpuFailure("run", e) else e
+        } finally {
+            stats?.callNs?.addAndGet(System.nanoTime() - t)
+        }
+    }
+
+    private val video = create(context, RunningMode.VIDEO, NUM_FACES)
     private val image = try {
-        FaceLandmarker.createFromOptions(context, options(context, RunningMode.IMAGE, 4))
+        create(context, RunningMode.IMAGE, 4)
     } catch (e: Throwable) {
         video.close(); throw e
     }
@@ -193,7 +226,8 @@ class FaceLandmarks(context: Context, private val w: Int, private val h: Int) : 
 
     /** The faces for [FaceFollow.Follower.step] in this frame, looking where [req] says. */
     fun look(pic: FacePicture, req: FaceFollow.Request): List<FaceFollow.Obs> {
-        val r = video.detectForVideo(picture(pic, req.cx, req.cy, req.side), ts)
+        val img = picture(pic, req.cx, req.cy, req.side)
+        val r = call { video.detectForVideo(img, ts) }
         ts += 33
         val found = faces(r, req.cx, req.cy, req.side).toMutableList()
         req.search?.let { s ->
@@ -211,7 +245,8 @@ class FaceLandmarks(context: Context, private val w: Int, private val h: Int) : 
         val rw = x1 - x0; val rh = y1 - y0
         if (rw <= 1 || rh <= 1) return found
         for (side in tiles(rw, rh)) for (c in tileCentres(x0, y0, rw, rh, side)) {
-            val res = image.detect(picture(pic, c[0], c[1], side))
+            val img = picture(pic, c[0], c[1], side)
+            val res = call { image.detect(img) }
             for (o in faces(res, c[0], c[1], side))
                 if (found.all { f -> hypot(o.cx - f.cx, o.cy - f.cy) > 0.5 * max(o.size, f.size) }) found += o
         }
@@ -220,8 +255,8 @@ class FaceLandmarks(context: Context, private val w: Int, private val h: Int) : 
 }
 
 /** The face follower for one tracking direction: MediaPipe for the faces, [FaceFollow.Follower] for which one. */
-class MpFaceTracker(context: Context, val w: Int, val h: Int, win: Window) : AutoCloseable {
-    private val lm = FaceLandmarks(context, w, h)
+class MpFaceTracker(context: Context, val w: Int, val h: Int, win: Window, gpu: Boolean = false, stats: FaceCompute.Run? = null) : AutoCloseable {
+    private val lm = FaceLandmarks(context, w, h, gpu, stats)
     private val follower = FaceFollow.Follower(w, h, win.cx.toDouble() * w, win.cy.toDouble() * h, max(win.rx * w, win.ry * h).toDouble())
 
     /** The chosen face in this frame, or null. */

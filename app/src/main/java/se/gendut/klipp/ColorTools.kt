@@ -636,7 +636,7 @@ object TrackService {
                     onSample = { smp ->
                         samples += smp
                         if (smp.t >= ref) fwd.set(smp.t) else bwd.set(smp.t)
-                    }, forwardOnly = old != null)
+                    }, onRestart = { samples.clear(); fwd.set(null); bwd.set(null) }, forwardOnly = old != null)
                 // continue from here: the tracking before the playhead stays, the rest is replaced (aligned where they meet)
                 val track = old?.replaceFrom(fresh) ?: fresh
                 ticker.cancel()

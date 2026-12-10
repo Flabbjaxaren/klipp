@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import kotlin.math.roundToInt
+import se.gendut.klipp.engine.FaceCompute
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -357,6 +359,7 @@ fun SettingsScreen(onClose: () -> Unit, onCenterDefault: (Boolean) -> Unit = {},
                 Opt(1, stringResource(R.string.settings_tonemap_codec), stringResource(R.string.settings_tonemap_codec_hint), enabled = android.os.Build.VERSION.SDK_INT >= 33, key = "tmCodec"),
             ), vp.hdrToneMap, "set:toneMap") { vp.setHdrToneMap(ctx, it) }
             Text(stringResource(R.string.settings_ten_bit_note), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            FaceComputeRows(ctx)
 
                 }
                 3 -> PanelCard(Modifier.padding(top = 8.dp)) {
@@ -596,4 +599,37 @@ private fun McrawStorageRow(ctx: android.content.Context) {
         dismissButton = { FlatTextButton(onClick = { ask = false }) { Text(stringResource(R.string.app_cancel)) } },
         containerColor = K.SurfaceHigh,
     )
+}
+
+/**
+ * Where face analysis runs (engine/FaceCompute.kt): Automatic – the GPU first, the CPU if it fails – or the CPU; and
+ * what the last face analysis used, and why the GPU is off on this phone if it failed.
+ */
+@Composable
+private fun FaceComputeRows(ctx: android.content.Context) {
+    val fc = FaceCompute
+    DropField(stringResource(R.string.settings_face_compute), listOf(
+        Opt(FaceCompute.Mode.AUTO, stringResource(R.string.settings_face_auto), stringResource(R.string.settings_face_auto_hint), key = "faceAuto"),
+        Opt(FaceCompute.Mode.CPU, stringResource(R.string.settings_face_cpu), stringResource(R.string.settings_face_cpu_hint), key = "faceCpu"),
+    ), fc.mode, "set:faceCompute") { fc.setMode(ctx, it) }
+    val failure = fc.gpuFailure
+    val last = fc.last
+    val lines = listOfNotNull(
+        stringResource(R.string.settings_face_note),
+        if (fc.mode == FaceCompute.Mode.AUTO && failure != null) stringResource(R.string.settings_face_gpu_off, failure) else null,
+        last?.takeIf { it.outcome == "done" && it.frames > 0 }?.let { r ->
+            val path = when {
+                r.path == FaceCompute.Path.GPU -> stringResource(R.string.settings_face_path_gpu)
+                r.path == FaceCompute.Path.YUNET -> stringResource(R.string.settings_face_path_yunet)
+                r.fellBack != null -> stringResource(R.string.settings_face_path_cpu_fallback)
+                else -> stringResource(R.string.settings_face_path_cpu)
+            }
+            stringResource(R.string.settings_face_last, path, r.frames, if (r.calls > 0) (r.callMs / r.frames).roundToInt() else 0)
+        },
+    )
+    Text(lines.joinToString("\n"), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("set:faceInfo"))
+    if (fc.mode == FaceCompute.Mode.AUTO && failure != null)
+        FlatTextButton(onClick = { fc.setMode(ctx, FaceCompute.Mode.AUTO) }, modifier = Modifier.padding(start = 8.dp).testTag("set:faceRetry")) {
+            Text(stringResource(R.string.settings_face_retry))
+        }
 }

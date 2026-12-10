@@ -750,8 +750,11 @@ object McpBridge {
             "of what they do when the project changes meanwhile. op=reframe (clip: auto reframe), op=follow_look (clip, at: the persons at that " +
             "time, as the sheet opens), op=follow (the person chosen first, as Follow), op=window (clip, node: track the node's window – turned on " +
             "if off), op=mask (clip: track the layer mask – a default mask if none), op=pin (clip: the video under; title: track the title's corner " +
-            "pin – a default pin if none), op=title (at, seconds: a title added, its id), op=status (each analysis: target, progress, message).",
-            JSONObject().put("op", prop("string", "reframe | follow_look | follow | window | mask | pin | title | status")).put("clip", prop("number", "clip id"))
+            "pin – a default pin if none), op=title (at, seconds: a title added, its id), op=status (each analysis: target, progress, message; " +
+            "face: where the last face analysis ran and what it cost), op=cancel (stops every analysis), op=compute (mode: auto | cpu – the setting, " +
+            "which also forgets a GPU failure; fault: init | run:N | none – a GPU fault injected into the next face analyses).",
+            JSONObject().put("op", prop("string", "reframe | follow_look | follow | window | mask | pin | title | status | cancel | compute")).put("clip", prop("number", "clip id"))
+                .put("mode", prop("string", "compute: auto | cpu")).put("fault", prop("string", "compute: init | run:N | none"))
                 .put("title", prop("number", "pin: title clip id")).put("node", prop("number", "window: node id")).put("at", prop("number", "s"))
                 .put("seconds", prop("number", "title length")), listOf("op")) { a ->
             val ctx = activity ?: error("no activity")
@@ -789,7 +792,13 @@ object McpBridge {
                     return@Tool texts(JSONObject().put("title", done.get(10, java.util.concurrent.TimeUnit.SECONDS)).toString())
                 }
                 "status" -> Unit
-                else -> error("op: reframe, follow_look, follow, window, mask, pin, title, status")
+                "cancel" -> onMain { AutoReframe.cancel(); FollowPerson.cancel(); TrackService.cancel(); MaskTrackService.cancel(); PinTrackService.cancel() }
+                "compute" -> {
+                    val fc = se.gendut.klipp.engine.FaceCompute
+                    a.optString("mode").takeIf { it.isNotEmpty() }?.let { m -> onMain { fc.setMode(ctx, if (m == "cpu") se.gendut.klipp.engine.FaceCompute.Mode.CPU else se.gendut.klipp.engine.FaceCompute.Mode.AUTO) } }
+                    a.optString("fault").takeIf { it.isNotEmpty() }?.let { f -> fc.fault = f.takeIf { it != "none" } }
+                }
+                else -> error("op: reframe, follow_look, follow, window, mask, pin, title, status, cancel, compute")
             }
             texts(onMain {
                 fun o(target: Any?, progress: Float?, message: String?) = JSONObject().put("target", target?.toString() ?: JSONObject.NULL)
@@ -801,6 +810,14 @@ object McpBridge {
                     .put("pin", o(PinTrackService.target, PinTrackService.progress, PinTrackService.message))
                     // the open project's corner pins: tracked or not (a result landing in the wrong project shows here)
                     .put("pins", JSONObject().also { o -> gs.pins.forEach { (t, pin) -> o.put(t.toString(), pin.track != null) } })
+                    .put("face", se.gendut.klipp.engine.FaceCompute.let { fc ->
+                        JSONObject().put("mode", fc.mode.key).put("gpuFailure", fc.gpuFailure ?: JSONObject.NULL).put("fault", fc.fault ?: JSONObject.NULL)
+                            .put("fallbacks", fc.fallbacks).put("last", fc.last?.let { r ->
+                                JSONObject().put("path", r.path.name).put("fellBack", r.fellBack ?: JSONObject.NULL).put("initMs", r.initMs)
+                                    .put("landmarkers", r.landmarkers).put("calls", r.calls).put("callMs", r.callMs).put("frames", r.frames)
+                                    .put("ms", r.ms).put("outcome", r.outcome)
+                            } ?: JSONObject.NULL)
+                    })
             }.toString())
         },
         if (!BuildConfig.TEST_HOOKS) null else Tool("audio_timing", "Test build only (TEST_HOOKS): checks the audio stream's timing at path as the " +

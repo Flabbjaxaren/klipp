@@ -93,7 +93,7 @@ object MaskTrackService {
                     onSample = { smp ->
                         samples += smp
                         if (smp.t >= ref) fwd.set(smp.t) else bwd.set(smp.t)
-                    })
+                    }, onRestart = { samples.clear(); fwd.set(null); bwd.set(null) })
                 ticker.cancel()
                 // (another project's clip with the same number, or another clip under it after an Undo: not this one's track)
                 if (!gs.stillSame(session, c)) { message = Str.t(R.string.analysis_not_kept); return@launch }

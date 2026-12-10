@@ -51,6 +51,11 @@ object WindowTracker {
         context: Context, uri: Uri, ref: Double, lo: Double, hi: Double, win: Window, onProgress: (Float) -> Unit,
         /** Every tracked frame (from the tracking threads), to show progress. */
         onSample: (Sample) -> Unit = {},
+        /**
+         * The samples so far are void: face following failed on the GPU and starts again from the beginning on the CPU
+         * (see [FaceCompute]) – whatever was gathered from [onSample] is dropped, so nothing mixes the two runs.
+         */
+        onRestart: () -> Unit = {},
         /** Only forward from [ref] (continue tracking after a correction). */
         forwardOnly: Boolean = false,
         /** Follow a face ([faces], the setting, by default); corner pins follow surfaces, so always points. */
@@ -70,13 +75,19 @@ object WindowTracker {
             fwdPool.close(); bwdPool.close()
             throw e
         }
+        val t0 = System.nanoTime()
         if (mediaPipe) try {
-            val fwd = async(fwdPool) { forwardFaces(context, file, ref, hi, win, onSample) { t -> done[0] = t - ref; report() } }
-            val bwd = async(bwdPool) { if (!forwardOnly && ref - lo > 0.02) backwardFaces(context, file, ref, lo, win, onSample) { t -> done[1] = ref - t; report() } else null }
-            val f = fwd.await()
-            val b = bwd.await()
-            onProgress(1f)
-            return@coroutineScope withContext(Dispatchers.Default) { merge(faceSamples((b?.steps?.asReversed() ?: emptyList()) + f.steps, ref, f.w, f.h)) }
+            // both directions, on the GPU or the CPU; a failure in one stops the other (this scope)
+            suspend fun followFaces(gpu: Boolean, stats: FaceCompute.Run): WindowTrack = coroutineScope {
+                done[0] = 0.0; done[1] = 0.0
+                val fwd = async(fwdPool) { forwardFaces(context, file, ref, hi, win, gpu, stats, onSample) { t -> done[0] = t - ref; report() } }
+                val bwd = async(bwdPool) { if (!forwardOnly && ref - lo > 0.02) backwardFaces(context, file, ref, lo, win, gpu, stats, onSample) { t -> done[1] = ref - t; report() } else null }
+                val f = fwd.await()
+                val b = bwd.await()
+                onProgress(1f)
+                withContext(Dispatchers.Default) { merge(faceSamples((b?.steps?.asReversed() ?: emptyList()) + f.steps, ref, f.w, f.h)) }
+            }
+            return@coroutineScope FaceCompute.gpuFirst(context, onRestart) { gpu, stats -> followFaces(gpu, stats) }
         } finally {
             fwdPool.close(); bwdPool.close()
         }
@@ -87,6 +98,8 @@ object WindowTracker {
             val b = bwd.await()
             onProgress(1f)
             withContext(Dispatchers.Default) { merge(if (face) FaceSmooth.apply(b.asReversed() + f) else b.asReversed() + f) }
+                // (faces without MediaPipe: YuNet in the engine – told in the diagnostics too)
+                .also { if (face) FaceCompute.report(FaceCompute.Run(FaceCompute.Path.YUNET).also { it.frames.set(b.size + f.size) }, null, t0, "done") }
         } finally {
             fwdPool.close(); bwdPool.close()
         }
@@ -354,7 +367,7 @@ object WindowTracker {
         }
     }
 
-    private suspend fun forwardFaces(context: Context, uri: Uri, ref: Double, hi: Double, win: Window, onSample: (Sample) -> Unit, progress: (Double) -> Unit): FaceSteps {
+    private suspend fun forwardFaces(context: Context, uri: Uri, ref: Double, hi: Double, win: Window, gpu: Boolean, stats: FaceCompute.Run, onSample: (Sample) -> Unit, progress: (Double) -> Unit): FaceSteps {
         val v = open(context, uri)
         try {
             val out = ArrayList<Pair<Double, FaceFollow.Obs?>>()
@@ -364,9 +377,10 @@ object WindowTracker {
             try {
                 decode(v, ref, hi) { t, img ->
                     val p = img.planes[0]
-                    val tr = tracker ?: FacePicture.workSize(img.width, img.height, v.rotation).let { (w, h) -> MpFaceTracker(context, w, h, win) }.also { tracker = it; live = FaceLive(it.w, it.h) }
+                    val tr = tracker ?: FacePicture.workSize(img.width, img.height, v.rotation).let { (w, h) -> MpFaceTracker(context, w, h, win, gpu, stats) }.also { tracker = it; live = FaceLive(it.w, it.h) }
                     val pic = FacePicture(p.buffer, p.buffer.position(), p.rowStride, p.pixelStride, img.width, img.height, v.rotation, tr.w, tr.h)
                     val o = hint.run { tr.frame(pic) }
+                    stats.frames.incrementAndGet()
                     out += t to o
                     onSample(live!!.sample(t, o))
                     progress(t)
@@ -385,7 +399,7 @@ object WindowTracker {
      * Backward, as [backward]: chunks are decoded forward, their luma stored at the analysed size (at most
      * [FaceLandmarks.WORK] on the long side, ~0.9 MB a frame – so a chunk is about 30 frames) and followed in reverse.
      */
-    private suspend fun backwardFaces(context: Context, uri: Uri, ref: Double, lo: Double, win: Window, onSample: (Sample) -> Unit, progress: (Double) -> Unit): FaceSteps {
+    private suspend fun backwardFaces(context: Context, uri: Uri, ref: Double, lo: Double, win: Window, gpu: Boolean, stats: FaceCompute.Run, onSample: (Sample) -> Unit, progress: (Double) -> Unit): FaceSteps {
         val v = open(context, uri)
         try {
             val out = ArrayList<Pair<Double, FaceFollow.Obs?>>()
@@ -417,12 +431,13 @@ object WindowTracker {
                     if (frames.isEmpty()) break
                     val (sw, sh) = store!!
                     val (w, h) = work!!
-                    val tr = tracker ?: MpFaceTracker(context, w, h, win).also { tracker = it; live = FaceLive(w, h) }
+                    val tr = tracker ?: MpFaceTracker(context, w, h, win, gpu, stats).also { tracker = it; live = FaceLive(w, h) }
                     val buf = direct ?: ByteBuffer.allocateDirect(sw * sh).order(ByteOrder.nativeOrder()).also { direct = it }
                     for ((t, px) in frames.asReversed()) {
                         currentCoroutineContext().ensureActive()
                         buf.clear(); buf.put(px); buf.flip()
                         val o = hint.run { tr.frame(FacePicture(buf, 0, sw, 1, sw, sh, v.rotation, w, h)) }
+                        stats.frames.incrementAndGet()
                         out += t to o
                         onSample(live!!.sample(t, o))
                         progress(t)

@@ -62,7 +62,7 @@ object AutoReframe {
                             for (i in 0 until 5) { x += pts[2 * i]; y += pts[2 * i + 1] }
                             centers += Triple(s.t, x / 5, y / 5)
                         }
-                    }, forwardOnly = true, face = true)
+                    }, onRestart = { centers.clear() }, forwardOnly = true, face = true)
                 val q = controller.snapshot.sequence ?: return@launch
                 val plan = Reframe.plan(centers.toList(), aspect, q.width, q.height, c::keyTimeAt)
                     ?: error(Str.t(R.string.reframe_no_face))
