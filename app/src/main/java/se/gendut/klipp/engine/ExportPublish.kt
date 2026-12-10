@@ -33,21 +33,30 @@ import java.io.OutputStream
  * published the file stays, whatever comes after. A process killed before 6 leaves a pending entry or an unconfirmed
  * document, which the next start removes ([ExportGuard.interrupted]); killed after 6, the export is reported saved.
  *
- * What syncing can confirm: a MediaStore entry and a document on the phone's or a card's storage are files – fsync
- * returns once the data are on the storage device, and a failure there (EIO, ENOSPC, …) fails the save. A document
- * provider can hand over a pipe instead (a cloud folder, a provider that streams): a pipe can't be synced, and its being
- * closed only means the provider has taken the stream – not that the bytes are stored, let alone durably. There the
- * check in 5 (the length and tracks the provider reports back) is all that can be confirmed, and the save says so in
- * the trace. A file whose filesystem doesn't support syncing (EINVAL, ENOTSUP, ENOSYS) is treated like a pipe – it is
- * not a failure, or such folders couldn't be used at all.
+ * What the steps confirm, and what not. Klipp writes through the descriptor the destination hands it; fstat says what
+ * kind of descriptor that is – how the bytes are taken, not where the file ends up (a local provider may hand over a
+ * pipe, a cloud provider a regular file of its own):
+ * - a regular file ([Sync.SYNCED]): fsync on it returned without error. For Movies/Klipp and a folder on the phone's or
+ *   its card's storage that means the data reached that storage. Behind another provider's descriptor it is the
+ *   acknowledgement of the filesystem or provider behind it – whether and where the provider keeps further copies
+ *   (an upload) is not confirmed. A failure (EIO, ENOSPC, …) fails the save.
+ * - not a regular file – a pipe or a socket ([Sync.NOT_A_FILE]): it can't be synced; the write and the close succeeding
+ *   only means the provider took every byte.
+ * - a regular file whose filesystem doesn't support syncing (EINVAL, ENOTSUP, ENOSYS – [Sync.UNSUPPORTED]): not a
+ *   failure, or such folders couldn't be used at all; written and closed is what is known.
+ * In every case step 5 then reads the destination back through the provider (its length where told, a video with
+ * tracks). The physical durability of any storage behind the provider is never confirmed by Klipp. The trace says which
+ * case it was.
  */
 internal object ExportPublish {
-    /** What step 3 could confirm. */
+    /** What step 3 could confirm (see the class comment). */
     enum class Sync {
-        /** fsync returned: the data are on the storage device. */
+        /** A regular file: fsync on its descriptor returned without error. */
         SYNCED,
-        /** A pipe, or a file whose filesystem doesn't sync: only the provider's own report (step 5) is known. */
-        NOT_SUPPORTED,
+        /** A pipe or a socket: can't be synced – written and closed is what is known. */
+        NOT_A_FILE,
+        /** A regular file whose filesystem doesn't support fsync (EINVAL, ENOTSUP, ENOSYS): written and closed is what is known. */
+        UNSUPPORTED,
     }
 
     /** The destination's writable side. It owns its descriptor: [close] closes it, once; [sync] only while open. */
@@ -66,6 +75,8 @@ internal object ExportPublish {
         fun publish()
         /** Removes the job's own new entry or document – before [publish] only. */
         fun discard()
+        /** A document from a provider (a chosen folder), not Movies: what lies behind its descriptor isn't Klipp's to see. */
+        val provider: Boolean get() = false
     }
 
     /** The steps as they happen (tests). */
@@ -92,10 +103,7 @@ internal object ExportPublish {
             ExportLatch.atPublished()
             runCatching { ExportGuard.published(context) }.onFailure { se.gendut.klipp.CrashReport.note("export: published mark not written: ${it.message}") }
             step("noted")
-            se.gendut.klipp.CrashReport.note(
-                if (sync == Sync.SYNCED) "export: saved, synced to storage"
-                else "export: saved – the destination can't be synced (a pipe or a filesystem without sync); its length and tracks were checked",
-            )
+            se.gendut.klipp.CrashReport.note(confirmed(sync, target.provider))
             return sync
         } catch (e: Exception) {
             if (!published) runCatching { target.discard() }.onFailure { se.gendut.klipp.CrashReport.note("export: unsaved file not removed: ${it.message}") }
@@ -104,6 +112,14 @@ internal object ExportPublish {
             file.delete()
         }
     }
+
+    /** What the trace says a save confirmed – nothing more (see the class comment). */
+    internal fun confirmed(sync: Sync, provider: Boolean): String =
+        "export: saved – written, " + when (sync) {
+            Sync.SYNCED -> "fsync returned, closed"
+            Sync.NOT_A_FILE -> "closed (a pipe or socket: no fsync possible)"
+            Sync.UNSUPPORTED -> "closed (fsync not supported by that filesystem)"
+        } + ", read back (length, tracks)" + if (provider) "; storage behind the provider's descriptor not confirmed" else ""
 
     /** Steps 1–4 on [out], which this owns from here: written, flushed, synced while open, closed once. */
     internal fun write(out: Out, file: File, length: Long, cancelled: () -> Boolean): Sync {
@@ -131,18 +147,18 @@ internal object ExportPublish {
         override fun close() = s.close()
     }
 
-    /** Syncs [fd] if it is a file (fstat); a pipe or socket, or a filesystem without sync, is [Sync.NOT_SUPPORTED]. */
+    /** Syncs [fd] if it is a regular file (fstat): [Sync.SYNCED]; a pipe or socket is [Sync.NOT_A_FILE], a filesystem without fsync [Sync.UNSUPPORTED]. */
     fun syncFd(fd: FileDescriptor): Sync {
         val regular = try {
             OsConstants.S_ISREG(Os.fstat(fd).st_mode)
         } catch (e: ErrnoException) {
             throw IOException(Str.t(R.string.playback_sync_failed, e.message ?: "fstat"), e)
         }
-        if (!regular) return Sync.NOT_SUPPORTED
+        if (!regular) return Sync.NOT_A_FILE
         return try {
             Os.fsync(fd); Sync.SYNCED
         } catch (e: ErrnoException) {
-            if (unsupported(e.errno)) Sync.NOT_SUPPORTED else throw IOException(Str.t(R.string.playback_sync_failed, e.message ?: "fsync"), e)
+            if (unsupported(e.errno)) Sync.UNSUPPORTED else throw IOException(Str.t(R.string.playback_sync_failed, e.message ?: "fsync"), e)
         }
     }
 
@@ -175,5 +191,6 @@ internal object ExportPublish {
         override fun verify(length: Long) = Exporter.verifyCopy(context, uri, length)
         override fun publish() = Unit
         override fun discard() { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
+        override val provider get() = true
     }
 }

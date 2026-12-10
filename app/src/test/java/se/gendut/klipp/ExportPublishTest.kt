@@ -26,7 +26,7 @@ import java.io.OutputStream
  * checked where it lies and published – in that order ([ExportPublish]). Through the real save with destinations of
  * the tests' own: every step recorded, failures and cancels at each step, the process dying at each boundary (an Error
  * no cleanup catches, then the next start's [ExportGuard.interrupted]), and a document provider that hands over a file
- * or a pipe that can't be synced. (The real descriptor's fstat/fsync can't run here – Robolectric doesn't emulate them –
+ * (or a filesystem without fsync) that can't be synced – and what the trace then says it confirmed. (The real descriptor's fstat/fsync can't run here – Robolectric doesn't emulate them –
  * so the device check is the export's trace: "export: saved, synced to storage".)
  */
 @RunWith(RobolectricTestRunner::class)
@@ -211,7 +211,11 @@ class ExportPublishTest {
         assertFalse("a published file is never removed", removed)
     }
 
-    /** A document provider that hands over a file (synced) and one that hands over a pipe (can't be synced): both saved. */
+    /**
+     * A document provider that hands over a regular file (synced), a pipe or socket, or a file on a filesystem without
+     * fsync (neither can be synced): all saved, each checked after the close, and the trace says what was confirmed –
+     * never more (a pipe is how the bytes are taken, not where the file is stored).
+     */
     @Test fun aFolderWithAFileOrAPipeIsSaved() {
         for (kind in ExportPublish.Sync.entries) {
             log.clear()
@@ -229,5 +233,16 @@ class ExportPublishTest {
         assertNotEquals("the platform's errno values are there", OsConstants.EINVAL, OsConstants.EIO)
         for (e in listOf(OsConstants.EINVAL, OsConstants.ENOTSUP, OsConstants.EOPNOTSUPP, OsConstants.ENOSYS)) assertTrue("$e", ExportPublish.unsupported(e))
         for (e in listOf(OsConstants.EIO, OsConstants.ENOSPC, OsConstants.EDQUOT, OsConstants.EBADF, OsConstants.EROFS)) assertFalse("$e", ExportPublish.unsupported(e))
+    }
+
+    @Test fun theTraceSaysWhatWasConfirmedAndNoMore() {
+        assertEquals("export: saved – written, fsync returned, closed, read back (length, tracks)",
+            ExportPublish.confirmed(ExportPublish.Sync.SYNCED, provider = false))
+        assertEquals("export: saved – written, closed (a pipe or socket: no fsync possible), read back (length, tracks); storage behind the provider's descriptor not confirmed",
+            ExportPublish.confirmed(ExportPublish.Sync.NOT_A_FILE, provider = true))
+        assertEquals("export: saved – written, closed (fsync not supported by that filesystem), read back (length, tracks); storage behind the provider's descriptor not confirmed",
+            ExportPublish.confirmed(ExportPublish.Sync.UNSUPPORTED, provider = true))
+        // a synced document from a provider: fsync on its descriptor – still nothing claimed about storage behind it
+        assertTrue(ExportPublish.confirmed(ExportPublish.Sync.SYNCED, provider = true).endsWith("not confirmed"))
     }
 }
