@@ -752,7 +752,8 @@ object McpBridge {
             "if off), op=mask (clip: track the layer mask – a default mask if none), op=pin (clip: the video under; title: track the title's corner " +
             "pin – a default pin if none), op=title (at, seconds: a title added, its id), op=status (each analysis: target, progress, message; " +
             "face: where the last face analysis ran and what it cost), op=cancel (stops every analysis), op=compute (mode: auto | cpu – the setting, " +
-            "which also forgets a GPU failure; fault: init | run:N | none – a GPU fault injected into the next face analyses).",
+            "which also forgets a GPU failure; fault: init | run:N | none – a GPU fault injected into the next face analyses; faces: window and " +
+            "mask tracking follow faces, for this run of the app; dump: frame numbers whose luma is saved; trace: log each followed frame).",
             JSONObject().put("op", prop("string", "reframe | follow_look | follow | window | mask | pin | title | status | cancel | compute")).put("clip", prop("number", "clip id"))
                 .put("mode", prop("string", "compute: auto | cpu")).put("fault", prop("string", "compute: init | run:N | none"))
                 .put("title", prop("number", "pin: title clip id")).put("node", prop("number", "window: node id")).put("at", prop("number", "s"))
@@ -798,6 +799,8 @@ object McpBridge {
                     a.optString("mode").takeIf { it.isNotEmpty() }?.let { m -> onMain { fc.setMode(ctx, if (m == "cpu") se.gendut.klipp.engine.FaceCompute.Mode.CPU else se.gendut.klipp.engine.FaceCompute.Mode.AUTO) } }
                     a.optString("fault").takeIf { it.isNotEmpty() }?.let { f -> fc.fault = f.takeIf { it != "none" } }
                     if (a.has("trace")) fc.trace = a.optBoolean("trace")
+                    // window and mask tracking follow faces (the setting "Follow: Face", for this run of the app only)
+                    if (a.has("faces")) onMain { se.gendut.klipp.engine.WindowTracker.faces = a.optBoolean("faces") }
                     if (a.has("dump")) fc.dump = a.optString("dump").split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
                 }
                 else -> error("op: reframe, follow_look, follow, window, mask, pin, title, status, cancel, compute")
