@@ -285,7 +285,7 @@ for line in open(listing):
         sys.exit(f"repository cache: {h} doesn't match its content")
     # the whole entry: the archive and Bazel's canonical-id markers (id-…), without which an http_archive that has
     # no canonical_id of its own (its URLs then are its id) misses the cache
-    shutil.copytree(os.path.dirname(f), os.path.join(dst, "content_addressable", "sha256", h))
+    shutil.copytree(os.path.dirname(f), os.path.join(dst, "content_addressable", "sha256", h), dirs_exist_ok=True)
     n += 1; size += os.path.getsize(f)
 print(f"repository cache: {n} archives, {size / 1e6:.0f} MB, each checked against its SHA-256")
 EOF
