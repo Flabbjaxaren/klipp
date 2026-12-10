@@ -129,4 +129,23 @@ class FaceFalseStartTest {
         for (i in 71..120) assertTrue("frame $i", at(picks[i - 1], a.x, a.y))
         assertEquals(0, (40..70).count { picks[it - 1] != null })
     }
+
+    /**
+     * Recorded on the phone (tos_sdr10 on the CPU): a still face at (598, 148), size 35, whose landmarks jumped 21 px
+     * down for one frame (598, 169). The jump gave the face a velocity, the prediction ran down the picture, the face –
+     * still at 148 – fell outside the gate the next frame and became another face's track for good: 34 of 240 frames
+     * found where the GPU found 146. The gate now also measures from where the face was last seen.
+     */
+    @Test fun oneOutlyingSightingDoesNotLoseTheFace() {
+        val face = Face(598.0, 148.0, 35.0)
+        val picks = follow(1280, 534, doubleArrayOf(640.0, 267.0, 640.0), 200, scene = { i ->
+            when {
+                i < 31 -> emptyList()
+                i == 44 -> listOf(Face(598.0, 169.0, 32.0))
+                else -> listOf(face)
+            }
+        })
+        val after = (45..200).count { at(picks[it - 1], face.x, face.y) }
+        assertEquals("found after the outlier: $after of 156", 156, after)
+    }
 }

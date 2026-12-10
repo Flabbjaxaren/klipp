@@ -105,6 +105,7 @@ class Track:
 
     def __init__(self, o):
         self.cx, self.cy, self.size = o.cx, o.cy, o.size
+        self.sx, self.sy = o.cx, o.cy  # where it was last seen
         self.vx = self.vy = 0.0
         self.missed = 0
         self.hits = 1  # frames it was seen in (the first included)
@@ -119,8 +120,9 @@ class Track:
         return self.cy + self.vy
 
     def cost(self, o):
-        """Matching cost, or None outside the gate."""
-        d = math.hypot(o.cx - self.px(), o.cy - self.py()) / self.size
+        """Matching cost, or None outside the gate. The distance is the nearer of two guesses: where the velocity puts
+        the face, and where it was last seen (one outlying sighting gave a velocity the face didn't have)."""
+        d = min(math.hypot(o.cx - self.px(), o.cy - self.py()), math.hypot(o.cx - self.sx, o.cy - self.sy)) / self.size
         r = abs(math.log(o.size / self.size))
         if d > min(GATE_D0 + GATE_D1 * self.missed, GATE_DMAX) or r > GATE_SIZE:
             return None
@@ -131,6 +133,7 @@ class Track:
         self.vx = self.vx * VEL_KEEP + (o.cx - self.cx) / n * (1 - VEL_KEEP)
         self.vy = self.vy * VEL_KEEP + (o.cy - self.cy) / n * (1 - VEL_KEEP)
         self.cx, self.cy, self.size = o.cx, o.cy, o.size
+        self.sx, self.sy = o.cx, o.cy
         self.missed = 0
         self.hits += 1
 

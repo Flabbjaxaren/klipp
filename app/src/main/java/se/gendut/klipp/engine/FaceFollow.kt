@@ -99,6 +99,8 @@ object FaceFollow {
 
     class Track(o: Obs) {
         var cx = o.cx; var cy = o.cy; var size = o.size
+        /** Where it was last seen (the prediction moves on from there while it is missed). */
+        var sx = o.cx; var sy = o.cy
         var vx = 0.0; var vy = 0.0
         var missed = 0
         /** Frames it was seen in (the first included). */
@@ -107,9 +109,14 @@ object FaceFollow {
         fun px() = cx + vx
         fun py() = cy + vy
 
-        /** Matching cost, or null outside the gate. */
+        /**
+         * Matching cost, or null outside the gate. The distance is the nearer of two guesses: where the velocity puts the
+         * face, and where it was last seen – one outlying sighting (the landmarks jumping to the chin for a frame) gave
+         * the face a velocity it didn't have, the prediction ran off, and the face, still where it was, fell outside the
+         * gate and became another face's track for good.
+         */
         fun cost(o: Obs): Double? {
-            val d = hypot(o.cx - px(), o.cy - py()) / size
+            val d = min(hypot(o.cx - px(), o.cy - py()), hypot(o.cx - sx, o.cy - sy)) / size
             val r = abs(ln(o.size / size))
             if (d > min(GATE_D0 + GATE_D1 * missed, GATE_DMAX) || r > GATE_SIZE) return null
             return d + SIZE_WEIGHT * r
@@ -120,6 +127,7 @@ object FaceFollow {
             vx = vx * VEL_KEEP + (o.cx - cx) / n * (1 - VEL_KEEP)
             vy = vy * VEL_KEEP + (o.cy - cy) / n * (1 - VEL_KEEP)
             cx = o.cx; cy = o.cy; size = o.size
+            sx = o.cx; sy = o.cy
             missed = 0
             hits++
         }
