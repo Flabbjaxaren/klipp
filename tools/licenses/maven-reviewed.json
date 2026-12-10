@@ -328,7 +328,8 @@
   "version": "1.0.1",
   "license": "Apache-2.0",
   "evidence": "POM <licenses>",
-  "homepage": "https://developer.android.com/jetpack/androidx/releases/graphics#1.0.1"
+  "homepage": "https://developer.android.com/jetpack/androidx/releases/graphics#1.0.1",
+  "included_in": "classes*.dex; lib/arm64-v8a/libandroidx.graphics.path.so (C++ source: third_party/androidx-graphics-path)"
  },
  "androidx.interpolator:interpolator": {
   "version": "1.0.0",
@@ -660,9 +661,9 @@
   ]
  },
  "com.google.protobuf:protobuf-javalite": {
-  "version": "4.26.1",
+  "version": "4.31.1",
   "license": "BSD-3-Clause",
-  "evidence": "POM <licenses> (parent POM protobuf-parent 4.26.1); LICENSE of protocolbuffers/protobuf v26.1",
+  "evidence": "POM <licenses> (parent POM protobuf-parent 4.31.1: BSD-3-Clause); LICENSE of protocolbuffers/protobuf v31.1 (identical to the shipped text)",
   "homepage": "https://github.com/protocolbuffers/protobuf",
   "notices": [
    "LICENSES/third-party/maven/protobuf-javalite-LICENSE.txt"
@@ -671,8 +672,14 @@
  "com.microsoft.onnxruntime:onnxruntime-android": {
   "version": "1.32.0",
   "license": "MIT",
-  "evidence": "POM <licenses>; native library notices in ThirdPartyNotices.txt of the ONNX Runtime repository",
-  "homepage": "https://github.com/microsoft/onnxruntime"
+  "evidence": "POM <licenses>; LICENSE and ThirdPartyNotices.txt from the ONNX Runtime source at the commit the library names (fab30a46491a, tag v1.32.0)",
+  "homepage": "https://github.com/microsoft/onnxruntime",
+  "notices": [
+   "LICENSES/third-party/onnxruntime/LICENSE",
+   "LICENSES/third-party/onnxruntime/ThirdPartyNotices.txt",
+   "LICENSES/third-party/onnxruntime/SOURCE.txt"
+  ],
+  "included_in": "classes*.dex; lib/arm64-v8a/libonnxruntime.so, libonnxruntime4j_jni.so"
  },
  "org.checkerframework:checker-compat-qual": {
   "version": "2.5.3",

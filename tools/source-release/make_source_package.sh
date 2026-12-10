@@ -4,7 +4,12 @@
 # libraries in the APK, FFmpeg's release tarball (libklipp_prores.so), the build scripts, and instructions. See
 # docs/source-release.md.
 #
-#   tools/source-release/make_source_package.sh <git ref, e.g. v0.20.0-beta.1> <output dir>
+#   tools/source-release/make_source_package.sh <git ref, e.g. v0.20.0-beta.1> <output dir> <the release's APK>
+#
+# Three archives: <name>.tar.gz (the repository and the sources above), <name>-mediapipe.tar.gz (the inputs of Klipp's
+# MediaPipe build – tools/mediapipe – for an offline build) and <name>-onnxruntime.tar.gz (ONNX Runtime's C/C++
+# source and the dependency archives it compiles in). Every native library in the APK must have its source named in
+# tools/source-release/native-sources.json (NATIVE-LIBRARIES.txt in the package), or the packaging stops.
 #
 # Needs: git, cargo, python3, network access (crates and Maven source jars are fetched). Writes
 # <output dir>/klipp-<version>-source.tar.gz and its .sha256. Never includes keys or local settings: the archive is
@@ -18,6 +23,7 @@
 set -euo pipefail
 REF=${1:?git ref}
 OUTDIR=${2:?output dir}
+APK=$(cd "$(dirname "${3:?the release APK}")" && pwd)/$(basename "$3")
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 COMMIT=$(git -C "$ROOT" rev-parse "$REF^{commit}")
 PACKAGER=$(git -C "$ROOT" rev-parse HEAD)
@@ -213,10 +219,133 @@ if [ -f "$PKG/tools/ffmpeg/build.sh" ]; then
   echo "$FF_TAR  (sha256 $FF_SHA)"
 fi
 
+echo "== native libraries in the APK, each with its source"
+python3 - "$APK" "$ROOT" "$PKG" "$NAME" <<'EOF'
+import hashlib, json, os, struct, sys, zipfile
+apk, root, pkg, name = sys.argv[1:5]
+table = json.load(open(os.path.join(root, "tools/source-release/native-sources.json")))
+z = zipfile.ZipFile(apk)
+libs = sorted(n for n in z.namelist() if n.startswith("lib/") and n.endswith(".so"))
+
+def load_end(b):
+    """End of the ELF's loaded segments (code and data); what follows – symbols, section names – the APK build's
+    stripping may rewrite."""
+    phoff, = struct.unpack_from("<Q", b, 0x20); phentsize, phnum = struct.unpack_from("<HH", b, 0x36)
+    end = 0
+    for i in range(phnum):
+        o = phoff + i * phentsize
+        if struct.unpack_from("<I", b, o)[0] == 1:  # PT_LOAD
+            off, = struct.unpack_from("<Q", b, o + 8); filesz, = struct.unpack_from("<Q", b, o + 32)
+            end = max(end, off + filesz)
+    return end
+
+lines, unknown = [], []
+for n in libs:
+    base, b = os.path.basename(n), z.read(n)
+    e = table.get(base)
+    if not e:
+        unknown.append(n); continue
+    extra = ""
+    if e.get("check") == "mediapipe":
+        built = zipfile.ZipFile(os.path.join(root, "third_party/mediapipe/out/mediapipe-tasks-klipp.aar")).read("jni/arm64-v8a/libmediapipe_tasks_jni.so")
+        k = load_end(built)
+        if k == 0 or b[:k] != built[:k]:
+            sys.exit(f"{n} is not the library tools/mediapipe built (third_party/mediapipe/out): build the APK from it")
+        extra = (f"\n  = tools/mediapipe's build (sha256 {hashlib.sha256(built).hexdigest()}): identical in its loaded segments "
+                 f"(the first {k} bytes); the APK build's stripping rewrote only what follows them")
+    lines.append(f"{n}  sha256 {hashlib.sha256(b).hexdigest()}\n  {e['kind']}: {e['source'].replace('<package>', name)}{extra}\n")
+if unknown:
+    sys.exit("native libraries without a known source – add them to tools/source-release/native-sources.json: " + ", ".join(unknown))
+open(os.path.join(pkg, "NATIVE-LIBRARIES.txt"), "w").write(
+    "The native libraries in the APK, and where each one's source is in this Corresponding Source:\n\n" + "\n".join(lines))
+print(f"{len(libs)} native libraries, each with its source")
+EOF
+
+sha() { (command -v sha256sum >/dev/null && sha256sum "$1" || shasum -a 256 "$1") | cut -d' ' -f1; }
+
+echo "== Klipp's MediaPipe build: its inputs ($NAME-mediapipe.tar.gz)"
+MP_OUT=$ROOT/third_party/mediapipe/out
+MP_CACHE=${KLIPP_MP_CACHE:-$ROOT/third_party/mediapipe/work/repocache}
+MP_DL=${KLIPP_MP_DL:-$ROOT/third_party/mediapipe/work/dl}
+MPKG=$WORK/$NAME-mediapipe
+mkdir -p "$MPKG"
+for f in BUILD-INFO.txt linked-repositories.txt external-repositories.txt repository-cache.txt; do cp "$MP_OUT/$f" "$MPKG/"; done
+MP_VERSION=$(sed -n 's/^MP_VERSION=//p' "$PKG/tools/mediapipe/build.sh")
+MP_SHA=$(sed -n 's/^MP_SHA=//p' "$PKG/tools/mediapipe/build.sh")
+cp "$MP_DL/mediapipe-$MP_VERSION.tar.gz" "$MPKG/"
+[ "$(sha "$MPKG/mediapipe-$MP_VERSION.tar.gz")" = "$MP_SHA" ] || { echo "MediaPipe tarball: wrong SHA-256" >&2; exit 1; }
+python3 - "$MP_CACHE" "$MPKG/repocache" "$MPKG/repository-cache.txt" <<'EOF'
+import hashlib, os, shutil, sys
+src, dst, listing = sys.argv[1:4]
+n = size = 0
+for line in open(listing):
+    h, _ = line.split()
+    f = os.path.join(src, "content_addressable", "sha256", h, "file")
+    if hashlib.sha256(open(f, "rb").read()).hexdigest() != h:
+        sys.exit(f"repository cache: {h} doesn't match its content")
+    d = os.path.join(dst, "content_addressable", "sha256", h)
+    os.makedirs(d, exist_ok=True); shutil.copyfile(f, os.path.join(d, "file"))
+    n += 1; size += os.path.getsize(f)
+print(f"repository cache: {n} archives, {size / 1e6:.0f} MB, each checked against its SHA-256")
+EOF
+cat > "$MPKG/README.txt" <<TXT
+The inputs of Klipp's MediaPipe build (libmediapipe_tasks_jni.so and MediaPipe's classes in the APK), for
+$NAME.tar.gz. The build script, Klipp's patches and Bazel's module lock are in that package's tools/mediapipe/.
+
+  mediapipe-$MP_VERSION.tar.gz   MediaPipe's tag v$MP_VERSION as GitHub serves it (SHA-256 $MP_SHA)
+  repocache/                 Bazel's repository cache: every archive the release's build fetched, each named by its
+                             SHA-256 (repository-cache.txt) – TensorFlow Lite, XNNPACK, Abseil, protobuf, OpenCV,
+                             FlatBuffers, Eigen and the rest, and Bazel's own rules, JDK and Python
+  BUILD-INFO.txt             the release build's record: versions, flags, patches, the JNI library's and AAR's SHA-256
+  linked-repositories.txt    what was linked into the JNI library, by repository (from the linker's own input list)
+  external-repositories.txt  every repository the build used (also build tools)
+
+Offline build (Bazel 7.7.0 from github.com/bazelbuild/bazel/releases, by the SHA-256 in build.sh; Android SDK and NDK as
+tools/mediapipe/README.md says):
+  KLIPP_MP_DL=<a folder with mediapipe-$MP_VERSION.tar.gz and the Bazel binary> KLIPP_MP_CACHE=<this folder>/repocache \\
+  KLIPP_MP_OFFLINE=1 tools/mediapipe/build.sh
+TXT
+tar -C "$WORK" -czf "$OUTDIR/$NAME-mediapipe.tar.gz" "$NAME-mediapipe"
+rm -rf "$MPKG"
+MP_PKG_SHA=$(sha "$OUTDIR/$NAME-mediapipe.tar.gz")
+
+echo "== ONNX Runtime's source ($NAME-onnxruntime.tar.gz)"
+OPKG=$WORK/$NAME-onnxruntime
+ORT_DL=${KLIPP_ORT_DL:-$ROOT/tools/source-release/cache/onnxruntime}
+mkdir -p "$OPKG" "$ORT_DL"
+python3 - "$ROOT/tools/source-release/onnxruntime-sources.json" "$ORT_DL" "$OPKG" <<'EOF'
+import hashlib, json, os, shutil, subprocess, sys
+lst, dl, out = sys.argv[1:4]
+spec = json.load(open(lst))
+with open(os.path.join(out, "SOURCES.txt"), "w") as idx:
+    idx.write(spec["_about"] + "\n\n")
+    for e in spec["files"]:
+        f = os.path.join(dl, e["file"])
+        if not os.path.exists(f):
+            subprocess.run(["curl", "-sfL", "--retry", "3", "-o", f, e["url"]], check=True)
+        got = hashlib.sha256(open(f, "rb").read()).hexdigest()
+        if got != e["sha256"]:
+            sys.exit(f"{e['file']}: SHA-256 {got}, expected {e['sha256']}")
+        shutil.copyfile(f, os.path.join(out, e["file"]))
+        idx.write(f"{e['file']}  sha256 {e['sha256']}\n  {e['name']} – {e['url']}\n  {e['role']}\n\n")
+print(f"{len(spec['files'])} archives, each checked against its SHA-256")
+EOF
+tar -C "$WORK" -czf "$OUTDIR/$NAME-onnxruntime.tar.gz" "$NAME-onnxruntime"
+rm -rf "$OPKG"
+ORT_PKG_SHA=$(sha "$OUTDIR/$NAME-onnxruntime.tar.gz")
+
+cat > "$PKG/SOURCE-ARCHIVES.txt" <<TXT
+This Corresponding Source is three archives:
+  $NAME.tar.gz              this one – the repository at SOURCE_COMMIT and the sources it names
+  $NAME-mediapipe.tar.gz    SHA-256 $MP_PKG_SHA – the inputs of Klipp's MediaPipe build (tools/mediapipe)
+  $NAME-onnxruntime.tar.gz  SHA-256 $ORT_PKG_SHA – ONNX Runtime's C/C++ source and the archives it compiles in
+NATIVE-LIBRARIES.txt says where each native library's source is.
+TXT
+
 echo "== instructions"
 cp "$ROOT/tools/source-release/BUILDING-FROM-SOURCE.md" "$PKG/BUILDING-FROM-SOURCE.md"
 
 tar -C "$WORK" -czf "$OUTDIR/$NAME.tar.gz" "$NAME"
-(cd "$OUTDIR" && shasum -a 256 "$NAME.tar.gz" > "$NAME.tar.gz.sha256")
+(cd "$OUTDIR" && shasum -a 256 "$NAME.tar.gz" "$NAME-mediapipe.tar.gz" "$NAME-onnxruntime.tar.gz" > "$NAME.tar.gz.sha256")
 echo "== $OUTDIR/$NAME.tar.gz"
 cat "$OUTDIR/$NAME.tar.gz.sha256"

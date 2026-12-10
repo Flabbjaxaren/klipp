@@ -1,0 +1,20 @@
+--- a/mediapipe/framework/formats/BUILD	2026-11-12 00:13:49
++++ b/mediapipe/framework/formats/BUILD	2026-12-10 09:42:38
+@@ -204,6 +204,7 @@
+         "//mediapipe/framework/port:ret_check",
+         "@com_google_absl//absl/functional:any_invocable",
+         "@com_google_absl//absl/log:absl_check",
++        "@com_google_absl//absl/log:absl_log",
+         "@com_google_absl//absl/status",
+         "@com_google_absl//absl/status:status_macros",
+         "@com_google_absl//absl/status:statusor",
+--- a/mediapipe/framework/formats/hardware_buffer_android.cc	2026-11-12 00:13:49
++++ b/mediapipe/framework/formats/hardware_buffer_android.cc	2026-12-10 09:42:38
+@@ -24,6 +24,7 @@
+ #include <optional>
+ 
+ #include "absl/log/absl_check.h"        // from @com_google_absl
++#include "absl/log/absl_log.h"          // from @com_google_absl
+ #include "absl/status/status.h"         // from @com_google_absl
+ #include "absl/status/status_macros.h"  // from @com_google_absl
+ #include "absl/status/statusor.h"       // from @com_google_absl

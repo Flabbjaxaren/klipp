@@ -1,0 +1,53 @@
+--- a/mediapipe/tasks/java/com/google/mediapipe/tasks/klipp/BUILD	1970-01-01 01:00:00
++++ b/mediapipe/tasks/java/com/google/mediapipe/tasks/klipp/BUILD	2026-12-10 09:42:38
+@@ -0,0 +1,31 @@
++# Klipp: the MediaPipe Tasks JNI library with only what Klipp uses – Face Landmarker and Object Detector on the CPU.
++# Same library name as Google's (the tasks' Java calls System.loadLibrary("mediapipe_tasks_jni")). Compared with the
++# tag's //mediapipe/tasks/java/com/google/mediapipe/tasks/core:mediapipe_tasks_jni it leaves out the text, audio and
++# other vision graphs and inference_calculator_litert (the tasks run TFLite + XNNPACK on the CPU, useLiteRt = false).
++load("//mediapipe/tasks/java/com/google/mediapipe/tasks:mediapipe_tasks_aar.bzl", "mediapipe_jni_binary")
++
++package(default_visibility = ["//visibility:public"])
++
++mediapipe_jni_binary(
++    name = "mediapipe_tasks_jni",
++    deps = [
++        "//mediapipe/calculators/core:flow_limiter_calculator",
++        "//mediapipe/java/com/google/mediapipe/framework/jni:mediapipe_framework_jni",
++        "//mediapipe/tasks/cc/vision/face_landmarker:face_landmarker_graph",
++        "//mediapipe/tasks/cc/vision/object_detector:object_detector_graph",
++        "//mediapipe/tasks/java/com/google/mediapipe/tasks/core/jni:base_options_utils_jni",
++        "//mediapipe/tasks/java/com/google/mediapipe/tasks/core/jni:model_resources_cache_jni",
++    ],
++)
++
++load(":klipp_jars.bzl", "mediapipe_runtime_jars")
++
++# The Java side of the same two tasks: MediaPipe's class jars (framework, tasks core, vision core, Face Landmarker,
++# Object Detector and their generated proto-lite messages), compiled from this repository's source.
++mediapipe_runtime_jars(
++    name = "mediapipe_java_jars",
++    deps = [
++        "//mediapipe/tasks/java/com/google/mediapipe/tasks/vision:facelandmarker",
++        "//mediapipe/tasks/java/com/google/mediapipe/tasks/vision:objectdetector",
++    ],
++)
+--- a/mediapipe/tasks/java/com/google/mediapipe/tasks/klipp/klipp_jars.bzl	1970-01-01 01:00:00
++++ b/mediapipe/tasks/java/com/google/mediapipe/tasks/klipp/klipp_jars.bzl	2026-12-10 09:42:38
+@@ -0,0 +1,16 @@
++"""Klipp: the class jars, compiled from this repository's own source, that the given Java targets need at run time."""
++
++def _mediapipe_runtime_jars_impl(ctx):
++    jars = []
++    for dep in ctx.attr.deps:
++        for f in dep[JavaInfo].transitive_runtime_jars.to_list():
++            # only jars built from MediaPipe's own packages; third-party libraries (Guava, Flogger, protobuf's runtime,
++            # androidx) come to the app from their own published artifacts
++            if f.owner.workspace_name == "" and f.owner.package.startswith("mediapipe/"):
++                jars.append(f)
++    return [DefaultInfo(files = depset(jars))]
++
++mediapipe_runtime_jars = rule(
++    implementation = _mediapipe_runtime_jars_impl,
++    attrs = {"deps": attr.label_list(providers = [JavaInfo])},
++)

@@ -1,0 +1,14 @@
+{
+ "_about": "Every native library in the APK (lib/<abi>/*.so) and where its source is in the Corresponding Source. make_source_package.sh lists the APK's libraries and stops on one that isn't here, so a library added by a dependency can't ship without its source being looked for. Reviewed by hand.",
+ "libklipp_bridge.so": {"kind": "built by Klipp", "source": "rust/ – Klipp's engine bridge; every crate it links in rust/vendor/, its git dependencies' repositories in third_party-sources/git/; built with cargo ndk (BUILDING-FROM-SOURCE.md)"},
+ "libklipp_prores.so": {"kind": "built by Klipp", "source": "FFmpeg's release tarball in third_party-sources/ffmpeg/ and tools/ffmpeg/build.sh (Klipp's wrapper in tools/ffmpeg/); LGPL-2.1-or-later, relinkable"},
+ "libklipp_whisper.so": {"kind": "built by Klipp", "source": "app/src/main/cpp/ (CMakeLists.txt, built by Gradle) and third_party/whisper.cpp/"},
+ "libklipp_craw.so": {"kind": "built by Klipp", "source": "app/src/main/cpp/ (CMakeLists.txt, built by Gradle) and third_party/craw/, third_party/lj92/"},
+ "libklipp_mcraw.so": {"kind": "built by Klipp", "source": "app/src/main/cpp/ (CMakeLists.txt, built by Gradle) and third_party/motioncam-decoder/"},
+ "libklipp_raw.so": {"kind": "built by Klipp", "source": "app/src/main/cpp/ (CMakeLists.txt, built by Gradle)"},
+ "libmediapipe_tasks_jni.so": {"kind": "built by Klipp", "source": "tools/mediapipe/ (build script, patches, module lock) and <package>-mediapipe.tar.gz: MediaPipe's tag v1.2.3 and every archive its Bazel build fetched, by SHA-256 (offline build: tools/mediapipe/README.md)", "check": "mediapipe"},
+ "libonnxruntime.so": {"kind": "prebuilt (Microsoft, public NDK r28c)", "source": "<package>-onnxruntime.tar.gz: ONNX Runtime at commit fab30a46491a (tag v1.32.0) and the dependency archives its Android build compiles in (tools/source-release/onnxruntime-sources.json)"},
+ "libonnxruntime4j_jni.so": {"kind": "prebuilt (Microsoft, public NDK r28c)", "source": "<package>-onnxruntime.tar.gz: ONNX Runtime's java/src/main/native at the same commit"},
+ "libandroidx.graphics.path.so": {"kind": "prebuilt (AndroidX, public NDK r25c)", "source": "third_party/androidx-graphics-path/ – androidx.graphics:graphics-path 1.0.1's C++ source (AndroidX commit 794e3806700833665f48f56f7dd3581642a6057f; see its README.md)"},
+ "libc++_shared.so": {"kind": "the compiler's runtime library", "source": "the Android NDK r29's LLVM libc++ (byte-identical to the NDK's copy after the build's stripping); a System Library of the compiler in GPL-3.0's sense, its source at android.googlesource.com/toolchain/llvm-project – LICENSES/third-party/libc++/ (docs/licensing-open-questions.md)"}
+}

@@ -1,0 +1,27 @@
+--- a/MODULE.bazel
++++ b/MODULE.bazel
+@@ -23,6 +23,10 @@
+ bazel_dep(name = "rules_java", version = "7.10.0")
+ single_version_override(
+     module_name = "rules_java",
++    # Klipp: rules_java 7.10.0's local JDK toolchain names @rules_java//tools/jdk, a package that release doesn't have
++    # (the type is in //toolchains); same version, label corrected.
++    patch_strip = 1,
++    patches = ["//third_party:klipp_rules_java_7.10.0_local_jdk_label.diff"],
+     version = "7.10.0",
+ )
+ 
+--- a/third_party/klipp_rules_java_7.10.0_local_jdk_label.diff	1970-01-01 01:00:00
++++ b/third_party/klipp_rules_java_7.10.0_local_jdk_label.diff	2026-12-10 09:42:38
+@@ -0,0 +1,11 @@
++--- a/toolchains/local_java_repository.bzl
+++++ b/toolchains/local_java_repository.bzl
++@@ -268,7 +268,7 @@
++ toolchain(
++    name = "bootstrap_runtime_toolchain_definition",
++    target_settings = [":localjdk_setting"],
++-   toolchain_type = "@rules_java//tools/jdk:bootstrap_runtime_toolchain_type",
+++   toolchain_type = "@rules_java//toolchains:bootstrap_runtime_toolchain_type",
++    toolchain = ":jdk",
++ )
++ '''

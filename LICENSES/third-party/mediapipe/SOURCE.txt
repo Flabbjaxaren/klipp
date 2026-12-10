@@ -1,24 +1,23 @@
 MediaPipe in Klipp (face following: windows, masks and titles that follow a face, auto reframe; follow person)
 
-1. MediaPipe Tasks Vision and Tasks Core 1.2.3 (com.google.mediapipe:tasks-vision, :tasks-core from Google Maven) –
-   © The MediaPipe Authors (Google LLC), Apache License 2.0 (LICENSES/texts/Apache-2.0.txt). The Java classes are in
-   classes*.dex; the native library lib/arm64-v8a/libmediapipe_tasks_jni.so (TensorFlow Lite, XNNPACK, Abseil,
-   OpenCV parts and the other components NOTICE lists) is in the APK with its code and data unchanged (the build's
-   strip step rewrites only its section-name table). NOTICE in this folder is the META-INF/NOTICE of both AARs
-   (byte-identical), unchanged.
+1. MediaPipe 1.2.3 – the Face Landmarker and Object Detector tasks, built by Klipp from MediaPipe's public source:
+   the tag v1.2.3 (github.com/google-ai-edge/mediapipe, commit 1b9800ed7baddd397b888eaaaf0c841fe0358241) with the
+   archives its build pins, by tools/mediapipe/build.sh – © The MediaPipe Authors (Google LLC), Apache License 2.0
+   (LICENSES/texts/Apache-2.0.txt). The Java classes (framework, tasks core, vision core, the two tasks and their
+   generated protocol buffer messages) are in classes*.dex; the JNI library lib/arm64-v8a/libmediapipe_tasks_jni.so
+   holds only these two tasks' graphs with TensorFlow Lite (XNNPACK on the CPU, the GPU delegate for face following on
+   the GPU first), OpenCV core/imgproc built from source, and the other components NOTICE in this folder lists with
+   their license texts (what the linker put in).
 
-   Source: Google built these libraries with its internal toolchain. The Java classes' source is public in
-   MediaPipe's repository (github.com/google-ai-edge/mediapipe, tag v1.2.3), except the usage-logging classes, for
-   which we found none. For the native library we have not been able to identify and provide sufficiently
-   corresponding source: for part of its code we found no public source, and the revisions of the rest are unknown.
-   Klipp's source package carries the public tag as the nearest counterpart and says so (SOURCE-GAPS.md;
-   docs/mediapipe-provenance.md in Klipp's repository).
+   Changed by Klipp: only the build – six patches (tools/mediapipe/patches: SDK and NDK repositories, a rules_java
+   label, a missing include, OpenCV from source for Android, the vision target's JNI library, Klipp's own targets).
+   MediaPipe's own code is unchanged. Usage statistics: the tag's build generates TasksStatsLoggerFactory returning
+   MediaPipe's no-op TasksStatsDummyLogger; Google's logging client and its messages are not in the tag, so not in
+   Klipp's build – Klipp sends nothing.
 
-   Changed by Klipp, in the build (app/build.gradle.kts, NoTaskStats): MediaPipe Tasks sends usage statistics to
-   Google (the privacy notice at the top of NOTICE). Klipp sends none: the one call that creates the statistics logger
-   (TasksStatsLoggerFactory.create → TasksStatsProtoLogger.create) is rewritten in the bytecode to MediaPipe's own
-   no-op TasksStatsDummyLogger.create, and the Firebase transport libraries that would send them
-   (com.google.android.datatransport:*) are not in the app. Nothing else in MediaPipe is changed.
+   Source: tools/mediapipe (in Klipp's repository) and the source package's MediaPipe archive (the tag and every
+   archive its Bazel build fetched, by SHA-256; an offline rebuild). Up to 0.23.0-alpha.15 Klipp shipped Google's
+   prebuilt AARs instead (docs/mediapipe-provenance.md).
 
 2. Face Landmarker model bundle, assets/face_landmarker.task (bundled in the APK) – © Google LLC, Apache License 2.0
    (the model cards: MediaPipe BlazeFace (short range), MediaPipe Face Mesh V2, Blendshape V2). From

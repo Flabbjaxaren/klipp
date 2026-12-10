@@ -3,7 +3,7 @@
 Klipp's license inventory: what the release APK contains or downloads, with versions, origins, licenses and notices.
 
     python3 tools/licenses/inventory.py build  [--gradle-deps FILE]   # writes LICENSES/inventory.json + LICENSES/third-party/rust
-    python3 tools/licenses/inventory.py check  [--gradle-deps FILE]   # CI: fails on a component or asset without a reviewed entry
+    python3 tools/licenses/inventory.py check  [--gradle-deps FILE] [--apk APK]   # CI: fails on a component, asset or native library without a reviewed entry
 
 Sources (one inventory for the repository and the app's license screen, so the two never drift apart):
   * Rust: `cargo metadata --filter-platform aarch64-linux-android` from rust/ – the crates linked into
@@ -111,7 +111,7 @@ def maven(deps_file):
             "homepage": r.get("homepage"),
             "license": r["license"],
             "evidence": r["evidence"],
-            "included_in": "classes*.dex / resources" if r.get("distributed", True) else "not distributed – " + r["evidence"],
+            "included_in": r.get("included_in", "classes*.dex / resources") if r.get("distributed", True) else "not distributed – " + r["evidence"],
             "distributed": r.get("distributed", True),
             "notices": r.get("notices") or (["LICENSES/texts/Apache-2.0.txt"] if r["license"] == "Apache-2.0" else []),
             "status": "verified",
@@ -253,6 +253,7 @@ def rust_status(c, overrides):
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "check"
     deps = sys.argv[sys.argv.index("--gradle-deps") + 1] if "--gradle-deps" in sys.argv else None
+    apk = sys.argv[sys.argv.index("--apk") + 1] if "--apk" in sys.argv else None
     crates = cargo()
     man = manual()
     problems = []
@@ -290,14 +291,32 @@ def main():
               f"({len(man['entries'])} reviewed by hand, {len(mav)} Maven, {len(crates)} Rust)")
     if mode == "check":
         problems += verbatim_problems(crates)
+        if apk:
+            # every native library in the APK is claimed by a reviewed component (a dependency's prebuilt .so, too)
+            import zipfile
+            claimed = " ".join(str(e.get("included_in", "")) for e in man["entries"] + mav + crates)
+            for n in sorted(x for x in zipfile.ZipFile(apk).namelist() if x.startswith("lib/") and x.endswith(".so")):
+                if os.path.basename(n) not in claimed:
+                    problems.append(f"Native library in the APK without a reviewed component naming it (included_in): {n}")
         problems += ffmpeg_problems(man["entries"])
         # the generated inventory must match what was reviewed (run `inventory.py build` after changing manual.json)
         try:
             shipped = json.load(open(os.path.join(OUT, "inventory.json")))
-            ids = {e["id"] + "@" + str(e.get("version")) for e in shipped["components"]}
+            by_id = {e["id"]: e for e in shipped["components"]}
             for e in man["entries"]:
-                if e["id"] + "@" + str(e.get("version")) not in ids:
+                # every field as reviewed – not only the id and version (a changed license, origin, status or notice
+                # list must reach the app's license screen too)
+                s = by_id.get(e["id"])
+                # (notices outside LICENSES/ and the assets ship as copies under LICENSES/repo/ – ship_notices)
+                want = dict(e, notices=[n if n.startswith(("LICENSES/", "app/src/main/assets/")) else "LICENSES/repo/" + n
+                                        for n in e.get("notices", [])]) if "notices" in e else e
+                if s is None or any(s.get(k) != v for k, v in want.items()):
                     problems.append(f"LICENSES/inventory.json is out of date: {e['id']} (run inventory.py build)")
+            if deps:
+                for e in mav:
+                    s = by_id.get(e["id"])
+                    if s is None or any(s.get(k) != v for k, v in e.items()):
+                        problems.append(f"LICENSES/inventory.json is out of date: {e['id']} (run inventory.py build)")
             problems += missing_notices(shipped["components"])
         except FileNotFoundError:
             problems.append("LICENSES/inventory.json is missing (run inventory.py build)")

@@ -364,22 +364,22 @@
   },
   {
    "id": "mediapipe",
-   "component": "MediaPipe Tasks (Vision, Core) – face following",
-   "version": "1.2.3",
+   "component": "MediaPipe Tasks (Face Landmarker, Object Detector) – Klipp's own build",
+   "version": "1.2.3 (tag v1.2.3, commit 1b9800ed7bad), built by tools/mediapipe/build.sh",
    "kind": "library",
    "category": "code",
-   "origin": "https://github.com/google-ai-edge/mediapipe · Google Maven com.google.mediapipe:tasks-vision, :tasks-core",
-   "license": "Apache-2.0",
+   "origin": "https://github.com/google-ai-edge/mediapipe (tag v1.2.3) · tools/mediapipe (build script, patches) · third_party/mediapipe/out/mediapipe-tasks-klipp.aar",
+   "license": "Apache-2.0 (MediaPipe; the compiled-in components keep theirs – NOTICE)",
    "copyright": "© The MediaPipe Authors (Google LLC)",
    "notices": [
     "LICENSES/texts/Apache-2.0.txt",
     "LICENSES/third-party/mediapipe/NOTICE",
     "LICENSES/third-party/mediapipe/SOURCE.txt"
    ],
-   "changes": "Usage statistics to Google switched off in the build: TasksStatsLoggerFactory.create calls MediaPipe's no-op TasksStatsDummyLogger instead of TasksStatsProtoLogger (bytecode rewrite, app/build.gradle.kts NoTaskStats), and the Firebase transport libraries are excluded. Otherwise unchanged.",
+   "changes": "Built by Klipp from the public tag with six patches (tools/mediapipe/patches: SDK/NDK repositories, a rules_java label, a missing ABSL_LOG include, OpenCV from source for Android, the vision target's JNI library, Klipp's own targets with only the Face Landmarker and Object Detector). MediaPipe's own code is unchanged; no usage logging is in the build (the tag generates the no-op logger).",
    "included_in": "classes*.dex; lib/arm64-v8a/libmediapipe_tasks_jni.so",
    "status": "verified",
-   "notes": "NOTICE is the AARs' META-INF/NOTICE (identical in tasks-vision and tasks-core 1.2.3), unchanged: the notices of TensorFlow Lite, XNNPACK, Abseil and the other parts compiled into the native library. Its privacy notice (usage metrics) does not apply to Klipp – see SOURCE.txt. Source: a known gap – the native library was built by Google with its internal toolchain (google3 compiler and linker); we have not been able to identify and provide sufficiently corresponding source for it: for part of its code we found no public source, and the revisions of the rest are unknown (docs/mediapipe-provenance.md). In the APK its code and data are byte-identical to the AAR's (the build's strip step rewrites only the section-name table)."
+   "notes": "NOTICE lists every component compiled into libmediapipe_tasks_jni.so and MediaPipe's classes (from the linker's input list: TensorFlow Lite/LiteRT, XNNPACK, ruy, gemmlowp, Abseil, protobuf, FlatBuffers, cpuinfo, pthreadpool, FP16, FXdiv, Eigen, glog, farmhash, fft2d, zlib, OpenCV core/imgproc with carotene, the OpenCL and Vulkan headers of the GPU delegate) with its license text. Source: tools/mediapipe and the source package's MediaPipe archive (the tag and every archive the build fetched, by SHA-256). Up to 0.23.0-alpha.15 Klipp shipped Google's prebuilt AARs instead (docs/mediapipe-provenance.md)."
   },
   {
    "id": "ui-icons",

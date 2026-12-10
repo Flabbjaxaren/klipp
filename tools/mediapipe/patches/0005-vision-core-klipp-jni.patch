@@ -1,0 +1,12 @@
+--- a/mediapipe/tasks/java/com/google/mediapipe/tasks/vision/BUILD	2026-11-12 00:13:49
++++ b/mediapipe/tasks/java/com/google/mediapipe/tasks/vision/BUILD	2026-12-10 09:42:38
+@@ -23,7 +23,8 @@
+     exports = [
+         ":core_java",
+         "//mediapipe/tasks/java/com/google/mediapipe/tasks/core",
+-        "//mediapipe/tasks/java/com/google/mediapipe/tasks/core:libmediapipe_tasks_jni_lib",
++        # Klipp: its own JNI library (Face Landmarker + Object Detector) instead of the one with every task
++        "//mediapipe/tasks/java/com/google/mediapipe/tasks/klipp:libmediapipe_tasks_jni_lib",
+     ],
+ )
+ 

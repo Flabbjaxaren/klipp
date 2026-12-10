@@ -1,21 +1,3 @@
 {
- "_about": "Maven artifacts whose code is in the APK but whose publisher puts out no -sources.jar: where their source is, pinned by SHA-256. make_source_package.sh downloads each file into third_party-sources/upstream/ and stops if the checksum differs. Reviewed by hand; an artifact with code that isn't listed here stops the packaging. An entry with gap_doc is a KNOWN GAP: the file is only the nearest public counterpart, not the verified source of the binary; the packager marks it SOURCE INCOMPLETE, writes SOURCE-GAPS.md and stops unless KLIPP_ACCEPT_SOURCE_GAPS=1.",
- "com.google.mediapipe:tasks-core:1.2.3": {
-  "file": "mediapipe-1.2.3.tar.gz",
-  "url": "https://codeload.github.com/google-ai-edge/mediapipe/tar.gz/refs/tags/v1.2.3",
-  "sha256": "f61f5e5f1cd291489d20410e83f635e02066e2adf7e2a68e062d0e3c2d5316b5",
-  "source": "github.com/google-ai-edge/mediapipe, tag v1.2.3 (commit 1b9800ed7baddd397b888eaaaf0c841fe0358241), Apache-2.0",
-  "note": "The public tag holds the Java classes' source (824 of the AAR's 884 classes) and the public part of the native library's MediaPipe code; its WORKSPACE/MODULE.bazel describe the public build, not Google's.",
-  "gap": "libmediapipe_tasks_jni.so was built by Google with its internal toolchain (google3 compiler and linker). We have not been able to identify and provide sufficiently corresponding source material: for 86 of its logged source files and 60 of tasks-core's Java classes (usage logging) we found no public source, the revisions of the parts we found (Abseil head, OpenCV 5.x, ML Drift, …) are unknown, and we have no way to rebuild it from the public material.",
-  "gap_doc": "docs/mediapipe-provenance.md"
- },
- "com.google.mediapipe:tasks-vision:1.2.3": {
-  "file": "mediapipe-1.2.3.tar.gz",
-  "url": "https://codeload.github.com/google-ai-edge/mediapipe/tar.gz/refs/tags/v1.2.3",
-  "sha256": "f61f5e5f1cd291489d20410e83f635e02066e2adf7e2a68e062d0e3c2d5316b5",
-  "source": "github.com/google-ai-edge/mediapipe, tag v1.2.3 (commit 1b9800ed7baddd397b888eaaaf0c841fe0358241), Apache-2.0",
-  "note": "All 132 classes have their source under mediapipe/tasks/java/com/google/mediapipe/tasks/vision/ in the tag (from .java or AutoValue); built by Google, so the revision is not proven.",
-  "gap": "Java only (no native library); its source is public in the tag, but the AAR was built by Google from its internal tree, so that the tag is its exact source is not proven; its native code is in tasks-core's library.",
-  "gap_doc": "docs/mediapipe-provenance.md"
- }
+ "_about": "Maven artifacts whose code is in the APK but whose publisher puts out no -sources.jar: where their source is, pinned by SHA-256. make_source_package.sh downloads each file into third_party-sources/upstream/ and stops if the checksum differs. Reviewed by hand; an artifact with code that isn't listed here stops the packaging. An entry with gap_doc is a KNOWN GAP: the file is only the nearest public counterpart, not the verified source of the binary; the packager marks it SOURCE INCOMPLETE, writes SOURCE-GAPS.md and stops unless KLIPP_ACCEPT_SOURCE_GAPS=1."
 }

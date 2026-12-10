@@ -1,0 +1,19 @@
+--- a/WORKSPACE
++++ b/WORKSPACE
+@@ -924,4 +924,16 @@
+ )
+ """,
+     path = ".",
++)
++
++# --- Klipp: Android SDK and NDK, as the tag's setup_android_sdk_and_ndk.sh adds them (paths from ANDROID_HOME and
++# ANDROID_NDK_HOME; NDK r28c 28.2.13676358, see tools/mediapipe/build.sh) ---
++android_sdk_repository(
++    name = "androidsdk",
++    # pinned to what the first build used (the highest installed would be taken otherwise)
++    api_level = 36,
++    build_tools_version = "37.0.0",
+ )
++android_ndk_repository(name = "androidndk", api_level = 29)
++bind(name = "android/crosstool", actual = "@androidndk//:toolchain")
++register_toolchains("@androidsdk//:all", "@androidndk//:all")

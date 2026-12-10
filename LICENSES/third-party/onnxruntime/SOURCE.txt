@@ -1,0 +1,15 @@
+ONNX Runtime 1.32.0 in Klipp (exact word edges in transcripts, beat markers)
+
+com.microsoft.onnxruntime:onnxruntime-android 1.32.0 (Maven Central) – © Microsoft Corporation, MIT License (LICENSE
+in this folder), with the third-party components ThirdPartyNotices.txt in this folder lists (both from the ONNX
+Runtime source at the commit the library names, fab30a46491a40f5e4c968b80e8a59acbbb91b53 = tag v1.32.0). The Java
+classes are in classes*.dex; lib/arm64-v8a/libonnxruntime.so and libonnxruntime4j_jni.so are Microsoft's builds,
+unchanged (public NDK r28c).
+
+Telemetry: the library holds Microsoft's 1DS usage telemetry. Klipp keeps it off: the package's start-up provider
+(ai.onnxruntime.TelemetryInitializer, the only code that creates its HTTP client) is removed from the app's manifest,
+and Klipp turns telemetry off on every use (engine/Ort.kt). Klipp sends nothing.
+
+Source: the published source jar has only the Java classes. The source package's ONNX Runtime archive holds ONNX
+Runtime at that commit (its C/C++ source, the JNI library's java/src/main/native and the build scripts) and every
+dependency archive its Android build compiles in (tools/source-release/onnxruntime-sources.json, by SHA-256).
