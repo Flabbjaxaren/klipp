@@ -13,7 +13,9 @@ stays on the CPU. The build itself: `tools/mediapipe/README.md`.
 | Follow person | Object Detector, EfficientDet-Lite0 int8 (`engine/PersonDetector.kt`) | CPU – on the TensorFlow Lite GPU delegate the tested model found no persons in any test clip (cause not investigated) |
 
 Nothing else moves: decoding stays in the phone's hardware decoder, point tracking and YuNet stay in the engine (Rust),
-the follower logic (`FaceFollow`) is unchanged.
+the follower logic (`FaceFollow`) is the same – except that a face chosen from the window must now be seen three
+times before it counts (a single false first detection locked the follower for the rest of the clip; on the CPU and
+the GPU alike – `FaceFalseStartTest`).
 
 ## Choosing the path (`FaceCompute`)
 

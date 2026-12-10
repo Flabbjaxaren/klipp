@@ -34,6 +34,11 @@ OTHER_LIFE = 45  # frames another face's track is kept unseen
 VEL_KEEP = 0.5  # velocity update: old * keep + new * (1 - keep)
 VEL_DAMP = 0.8  # velocity of a missed track, per frame
 
+# Choosing the face: a face chosen from the window is the chosen face for good once seen CONFIRM_HITS times; unseen for
+# TENTATIVE_HOLD frames before that, it was a false start – let go, its frames withdrawn, looked for in the window again
+CONFIRM_HITS = 3
+TENTATIVE_HOLD = 4
+
 # Where to look
 CROP_K = 3.2  # crop side in face sizes
 CROP_GROW = 0.25  # per frame missed
@@ -102,6 +107,10 @@ class Track:
         self.cx, self.cy, self.size = o.cx, o.cy, o.size
         self.vx = self.vy = 0.0
         self.missed = 0
+        self.hits = 1  # frames it was seen in (the first included)
+
+    def confirmed(self):
+        return self.hits >= CONFIRM_HITS
 
     def px(self):
         return self.cx + self.vx
@@ -123,6 +132,7 @@ class Track:
         self.vy = self.vy * VEL_KEEP + (o.cy - self.cy) / n * (1 - VEL_KEEP)
         self.cx, self.cy, self.size = o.cx, o.cy, o.size
         self.missed = 0
+        self.hits += 1
 
     def miss(self):
         self.missed += 1
@@ -156,6 +166,9 @@ class Follower:
         self.target = None
         self.others = []
         self.frame = 0
+        self.tentative = []  # frames the chosen face was given for while it wasn't confirmed yet
+        # after a step: frames (numbered from 1) whose face was withdrawn in it – a false start
+        self.withdrawn = []
 
     def acquire(self, faces):
         wx, wy, wr = self.want
@@ -169,10 +182,12 @@ class Follower:
     def step(self, faces):
         """The faces found in this frame → the chosen face (or None when it isn't found)."""
         self.frame += 1
+        self.withdrawn = []
         if self.target is None:
             pick = self.acquire(faces)
             if pick is not None:
                 self.target = Track(pick)
+                self.tentative = [self.frame]
             for o in faces:
                 if o is not pick:
                     self.others.append(Track(o))
@@ -201,7 +216,20 @@ class Follower:
         for oi, o in enumerate(faces):
             if oi not in used_o:
                 self.others.append(Track(o))
-        return faces[match[0]] if 0 in match else None
+        pick = faces[match[0]] if 0 in match else None
+        tg = tracks[0]
+        if self.tentative:
+            if tg.confirmed():
+                self.tentative = []
+            elif pick is not None:
+                self.tentative.append(self.frame)
+            elif tg.missed >= TENTATIVE_HOLD:
+                # a false start: let it go, withdraw its frames and look in the window again, as at the start
+                self.withdrawn = self.tentative
+                self.tentative = []
+                self.target = None
+                self.others = []
+        return pick
 
     def request(self):
         """Where to look in the next frame."""

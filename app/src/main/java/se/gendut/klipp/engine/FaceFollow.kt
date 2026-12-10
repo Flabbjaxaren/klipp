@@ -23,6 +23,12 @@ import kotlin.math.sqrt
  *    is hidden. A lost face is predicted for a moment and its search window grows; it is taken again only by a face
  *    that fits its position and size. It also says where to look in the next frame ([Request]: a crop around the
  *    predicted face, and when to search wider).
+ *    A face chosen from the window is the chosen face for good only once it has been seen [CONFIRM_HITS] times; one
+ *    that goes unseen for [TENTATIVE_HOLD] frames before that was a false start (a single false detection – a
+ *    texture, a face-like shadow – in a wide search): it is let go, the frames it was given for are withdrawn
+ *    ([Follower.withdrawn]) and the face is looked for in the window again. A confirmed face is never exchanged for a
+ *    face elsewhere – without the face's appearance that would be another person as often as the same one (a shot and
+ *    its reverse shot).
  * 3. [smooth]: One Euro filter (Casiez et al. 2012), forwards and then backwards over the found frames – no lag (the
  *    track is computed offline), little smoothing while the face moves fast, much while it is still.
  */
@@ -44,6 +50,10 @@ object FaceFollow {
     const val OTHER_LIFE = 45 // frames another face's track is kept unseen
     const val VEL_KEEP = 0.5 // velocity update: old * keep + new * (1 - keep)
     const val VEL_DAMP = 0.8 // velocity of a missed track, per frame
+
+    // Choosing the face (see the class comment)
+    const val CONFIRM_HITS = 3 // sightings before a face chosen from the window is the chosen face for good
+    const val TENTATIVE_HOLD = 4 // frames a chosen face not yet confirmed may go unseen before it is let go
 
     // Where to look
     const val CROP_K = 3.2 // crop side in face sizes
@@ -91,6 +101,9 @@ object FaceFollow {
         var cx = o.cx; var cy = o.cy; var size = o.size
         var vx = 0.0; var vy = 0.0
         var missed = 0
+        /** Frames it was seen in (the first included). */
+        var hits = 1
+        val confirmed get() = hits >= CONFIRM_HITS
         fun px() = cx + vx
         fun py() = cy + vy
 
@@ -108,6 +121,7 @@ object FaceFollow {
             vy = vy * VEL_KEEP + (o.cy - cy) / n * (1 - VEL_KEEP)
             cx = o.cx; cy = o.cy; size = o.size
             missed = 0
+            hits++
         }
 
         fun miss() {
@@ -133,6 +147,15 @@ object FaceFollow {
             private set
         private var others = ArrayList<Track>()
         private var frame = 0
+        /** The frames the chosen face was given for while it wasn't confirmed yet. */
+        private val tentative = ArrayList<Int>()
+
+        /**
+         * After a [step]: frames (numbered from 1 by [step]) whose face was withdrawn in it – a chosen face let go before
+         * it was confirmed (a false start). The caller drops what it kept for them. Empty after most steps.
+         */
+        var withdrawn: IntArray = IntArray(0)
+            private set
 
         private fun acquire(faces: List<Obs>): Obs? {
             var best: Obs? = null
@@ -147,10 +170,11 @@ object FaceFollow {
         /** The faces found in this frame → the chosen face (or null when it isn't found). */
         fun step(faces: List<Obs>): Obs? {
             frame++
+            if (withdrawn.isNotEmpty()) withdrawn = IntArray(0)
             val tg = target
             if (tg == null) {
                 val pick = acquire(faces)
-                if (pick != null) target = Track(pick)
+                if (pick != null) { target = Track(pick); tentative.clear(); tentative += frame }
                 for (o in faces) if (o !== pick) others.add(Track(o))
                 return pick
             }
@@ -167,7 +191,19 @@ object FaceFollow {
             for ((ti, t) in tracks.withIndex()) match[ti]?.let { t.hit(faces[it]) } ?: t.miss()
             others = others.filterTo(ArrayList()) { it.missed <= OTHER_LIFE }
             for ((oi, o) in faces.withIndex()) if (oi !in usedO) others.add(Track(o))
-            return match[0]?.let { faces[it] }
+            val pick = match[0]?.let { faces[it] }
+            if (tentative.isNotEmpty()) {
+                if (tg.confirmed) tentative.clear()
+                else if (pick != null) tentative += frame
+                else if (tg.missed >= TENTATIVE_HOLD) {
+                    // a false start: let it go, withdraw its frames and look in the window again, as at the start
+                    withdrawn = tentative.toIntArray()
+                    tentative.clear()
+                    target = null
+                    others.clear()
+                }
+            }
+            return pick
         }
 
         /** Where to look in the next frame. */

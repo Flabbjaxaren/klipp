@@ -391,6 +391,7 @@ object WindowTracker {
                     val o = hint.run { tr.frame(pic) }
                     stats.frames.incrementAndGet(); if (o != null) stats.found.incrementAndGet()
                     out += t to o
+                    if (withdraw(out, tr.withdrawn, stats)) live = FaceLive(tr.w, tr.h)
                     onSample(live!!.sample(t, o))
                     progress(t)
                 }
@@ -402,6 +403,18 @@ object WindowTracker {
         } finally {
             v.ex.release()
         }
+    }
+
+    /**
+     * A false start ([MpFaceTracker.withdrawn]): the face kept for those frames (numbered from 1 in the order the tracker
+     * was given them – [out]'s order) was not the chosen one; dropped, and not counted as found. Whether anything was.
+     */
+    private fun withdraw(out: ArrayList<Pair<Double, FaceFollow.Obs?>>, frames: IntArray, stats: FaceCompute.Run): Boolean {
+        for (f in frames) {
+            val (t, o) = out[f - 1]
+            if (o != null) { out[f - 1] = t to null; stats.found.decrementAndGet() }
+        }
+        return frames.isNotEmpty()
     }
 
     /**
@@ -448,6 +461,7 @@ object WindowTracker {
                         val o = hint.run { tr.frame(FacePicture(buf, 0, sw, 1, sw, sh, v.rotation, w, h)) }
                         stats.frames.incrementAndGet(); if (o != null) stats.found.incrementAndGet()
                         out += t to o
+                        if (withdraw(out, tr.withdrawn, stats)) live = FaceLive(w, h)
                         onSample(live!!.sample(t, o))
                         progress(t)
                     }
