@@ -33,7 +33,8 @@ echo "$(ls "$KLIPP_PRORES_MEDIA" | wc -l | tr -d ' ') files in $KLIPP_PRORES_MED
 
 echo "== 3. JVM unit tests"
 rm -rf app/build/test-results/testDebugUnitTest   # no earlier run's results can be counted for this one
-./gradlew -q testDebugUnitTest --rerun 2>&1 | grep -v "^w:" | tail -8 || true
+# (a failing test fails the task: the counts below decide, from the results of this run only)
+./gradlew -q testDebugUnitTest --rerun > "$TMP/unit.log" 2>&1 || { grep -v "^w:" "$TMP/unit.log" | tail -8 || true; }
 python3 tools/release/test_counts.py app/build/test-results/testDebugUnitTest
 
 echo "== 4. Rust tests (engine bridge)"
@@ -65,11 +66,15 @@ print(f"Rust tests: {p + f + i} in all, {p} passed, {f} failed, {i} ignored")
 sys.exit(1 if f or p == 0 else 0)' || { grep -E 'FAILED|panicked|error(\[|:)' "$TMP/rust.log" | head -20; exit 1; }
 
 echo "== 5. lint and the release APK (with the API-cast gate)"
-./gradlew -q lintRelease 2>&1 | grep -v "^w:" | tail -5 || true
+rm -f app/build/reports/lint-results-release.xml
+./gradlew -q lintRelease > "$TMP/lint.log" 2>&1 || { grep -v "^w:" "$TMP/lint.log" | tail -8 || true; }
 E=$(grep -c 'severity="Error"' app/build/reports/lint-results-release.xml || true)
 echo "lint errors: $E"; [ "$E" = 0 ]
-./gradlew -q assembleRelease 2>&1 | grep -v "^w:" | tail -5
 APK=app/build/outputs/apk/release/app-release.apk
+rm -f "$APK"
+# (Gradle's own exit status decides; -q prints only warnings, which are left out here)
+./gradlew -q assembleRelease > "$TMP/assemble.log" 2>&1 || { grep -v "^w:" "$TMP/assemble.log" | tail -20; exit 1; }
+grep -E "type check|apiCast" "$TMP/assemble.log" || true
 ls -la "$APK"; shasum -a 256 "$APK"
 
 echo "== 6. no builder paths in the APK"
