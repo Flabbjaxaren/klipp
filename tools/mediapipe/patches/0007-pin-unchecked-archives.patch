@@ -1,0 +1,31 @@
+--- a/MODULE.bazel
++++ b/MODULE.bazel
+@@ -56,6 +56,8 @@
+ bazel_dep(name = "abseil-cpp", repo_name = "com_google_absl")
+ archive_override(
+     module_name = "abseil-cpp",
++    # Klipp: pinned (the tag gives no checksum, so Bazel could neither check nor cache the archive)
++    integrity = "sha256-bhruU1RzQUFkv4Pk68QCQN7HGkcB+KZC2QbpW+oa6gw=",
+     strip_prefix = "abseil-cpp-20260526.0",
+     urls = ["https://github.com/abseil/abseil-cpp/releases/download/20260526.0/abseil-cpp-20260526.0.tar.gz"],
+ )
+@@ -67,6 +69,8 @@
+ bazel_dep(name = "protobuf", repo_name = "com_google_protobuf")
+ archive_override(
+     module_name = "protobuf",
++    # Klipp: pinned, as above
++    integrity = "sha256-bgm7yVC6YMOnswKAIQzSha+NfY7V4KbtEBxyr/IujYg=",
+     strip_prefix = "protobuf-6.31.1",
+     urls = ["https://github.com/protocolbuffers/protobuf/archive/refs/tags/v6.31.1.zip"],
+ )
+--- a/WORKSPACE
++++ b/WORKSPACE
+@@ -527,6 +527,8 @@
+ http_archive(
+     name = "opencv",
+     build_file_content = all_content,
++    # Klipp: pinned (the tag gives no checksum)
++    sha256 = "b2171af5be6b26f7a06b1229948bbb2bdaa74fcf5cd097e0af6378fce50a6eb9",
+     strip_prefix = "opencv-4.10.0",
+     urls = ["https://github.com/opencv/opencv/archive/4.10.0.tar.gz"],
+ )

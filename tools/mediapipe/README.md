@@ -49,6 +49,9 @@ Flags: `--config=android_arm64 -c opt --define OPENCV=android_source --repo_env=
    JNI library with only `face_landmarker_graph`, `object_detector_graph`, the framework's JNI, the tasks core's JNI
    and `flow_limiter_calculator`; and a rule that gathers the class jars of MediaPipe's own packages that the Face
    Landmarker and Object Detector need at run time.
+7. `0007-pin-unchecked-archives.patch` – three archives the tag fetches without a checksum (Abseil and protobuf
+   through `archive_override`, OpenCV 4.10.0 through `http_archive`) pinned by SHA-256: unchecked, Bazel could neither
+   verify them nor keep them in its repository cache, so no offline build was possible.
 
 The script stops when the unpacked tag holds any prebuilt binary (`.so`, `.a`, `.aar`, `.jar`, `.o`, `.dylib`; the
 one exception, an example app's `gradle-wrapper.jar`, is not used): MediaPipe's `mediapipe_jni_binary` would take a
