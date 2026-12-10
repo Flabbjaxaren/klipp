@@ -280,7 +280,8 @@ abstract class CheckMediaPipe : DefaultTask() {
 for (release in listOf(false, true)) {
     val check = tasks.register<CheckMediaPipe>(if (release) "checkMediaPipeRelease" else "checkMediaPipe") {
         aar.set(rootProject.layout.projectDirectory.file(MEDIAPIPE_AAR))
-        sources.from(rootProject.layout.projectDirectory.dir("tools/mediapipe"))
+        // what the build is made from (the script, its patches, the module lock, the packager) – not its README
+        sources.from(rootProject.layout.projectDirectory.dir("tools/mediapipe").asFileTree.matching { exclude("**/*.md") })
         this.release.set(release)
     }
     tasks.matching { it.name == (if (release) "preReleaseBuild" else "preBuild") }.configureEach { dependsOn(check) }
