@@ -172,4 +172,13 @@ class FaceComputeTest {
         assertFalse("never on the CPU", FaceCompute.injected(false, "run", 3))
         assertFalse(FaceCompute.injected(true, "run", 2))
     }
+
+    @Test fun theReasonShownIsShort() {
+        val long = "internal: CalculatorGraph::Run() failed: \nCalculator::Process() for node \"" + "x".repeat(300) +
+            "\" failed: [GL_INVALID_ENUM]: An unacceptable value is specified for an enumerated argument.: glGetBufferParameteri64v in external/litert/tflite/delegates/gpu/gl/gl_buffer.cc:51"
+        val r = FaceCompute.reason(FaceCompute.GpuFailure("run", RuntimeException(long)))
+        assertTrue(r, r.startsWith("GPU run: [GL_INVALID_ENUM]"))
+        assertTrue(r.length <= 120)
+        assertEquals("GPU init: delegate error", FaceCompute.reason(gpuFails("init").let { FaceCompute.GpuFailure("init", RuntimeException("delegate error")) }))
+    }
 }

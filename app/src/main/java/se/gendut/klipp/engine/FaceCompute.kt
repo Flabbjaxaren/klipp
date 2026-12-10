@@ -81,8 +81,19 @@ object FaceCompute {
     /** Whether the next face analysis tries the GPU first. */
     fun gpuFirst(): Boolean = mode == Mode.AUTO && gpuFailure == null
 
+    /**
+     * A failure's reason, short, for the settings line and the report: the stage and the error's core (MediaPipe's
+     * messages name whole graph nodes – the core is what follows "failed: ["). The whole error goes to the log.
+     */
+    internal fun reason(e: GpuFailure): String {
+        val m = (e.cause?.message ?: e.cause?.javaClass?.simpleName ?: "").replace(Regex("\\s+"), " ").trim()
+        val core = m.indexOf("failed: [").takeIf { it >= 0 }?.let { m.substring(it + 8) } ?: m
+        val s = "GPU ${e.stage}: $core"
+        return if (s.length > 120) s.take(119) + "…" else s
+    }
+
     internal fun gpuFailed(c: Context, e: GpuFailure) {
-        val why = e.message ?: "GPU"
+        val why = reason(e)
         Log.w(TAG, "face analysis: GPU failed, running it again on the CPU", e)
         gpuFailure = why
         prefs(c).edit().putString(KEY_FAILED, "${stamp()}|$why").apply()
@@ -141,7 +152,7 @@ object FaceCompute {
                     report(stats, null, t0, "cancelled"); throw ce
                 }
                 gpuFailed(c, e)
-                fellBack = e.message
+                fellBack = reason(e)
                 onRestart()
             } catch (e: Throwable) {
                 report(stats, null, t0, outcome(e))
