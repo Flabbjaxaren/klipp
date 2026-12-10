@@ -472,6 +472,7 @@
     <string name="exportplan_dv_none">This phone has no Dolby Vision encoder – exporting HEVC.</string>
     <string name="playback_copy_not_whole">The saved file isn\'t whole (%1$d of %2$d bytes) – it was removed</string>
     <string name="playback_copy_unreadable">The saved file can\'t be read as a video – it was removed</string>
+    <string name="playback_sync_failed">The file couldn\'t be written safely to storage (%1$s) – nothing was saved</string>
     <string name="scope_float_desc">Scope: drag to move, drag its corner to size it, double tap to put it back</string>
     <string name="scope_act_back">Put the scope back over the picture</string>
     <string name="scope_act_larger">Larger</string>

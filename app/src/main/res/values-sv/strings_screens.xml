@@ -472,6 +472,7 @@
     <string name="exportplan_dv_none">Telefonen har ingen Dolby Vision-kodare – exporterar HEVC.</string>
     <string name="playback_copy_not_whole">Den sparade filen blev inte hel (%1$d av %2$d byte) – den togs bort</string>
     <string name="playback_copy_unreadable">Den sparade filen går inte att läsa som video – den togs bort</string>
+    <string name="playback_sync_failed">Filen kunde inte skrivas säkert till lagringen (%1$s) – inget sparades</string>
     <string name="scope_float_desc">Scope: dra för att flytta, dra i hörnet för storleken, dubbeltryck för att lägga tillbaka</string>
     <string name="scope_act_back">Lägg tillbaka scopet över bilden</string>
     <string name="scope_act_larger">Större</string>

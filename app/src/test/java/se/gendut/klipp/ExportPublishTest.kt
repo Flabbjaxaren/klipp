@@ -1,0 +1,233 @@
+package se.gendut.klipp
+
+import android.net.Uri
+import android.system.OsConstants
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import se.gendut.klipp.engine.ExportGuard
+import se.gendut.klipp.engine.ExportPublish
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.OutputStream
+
+/**
+ * An export's file counts as saved only once it is written, flushed, synced through its still open descriptor, closed,
+ * checked where it lies and published – in that order ([ExportPublish]). Through the real save with destinations of
+ * the tests' own: every step recorded, failures and cancels at each step, the process dying at each boundary (an Error
+ * no cleanup catches, then the next start's [ExportGuard.interrupted]), and a document provider that hands over a file
+ * or a pipe that can't be synced. (The real descriptor's fstat/fsync can't run here – Robolectric doesn't emulate them –
+ * so the device check is the export's trace: "export: saved, synced to storage".)
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ExportPublishTest {
+    private val c = RuntimeEnvironment.getApplication()
+    private val log = mutableListOf<String>()
+
+    @Before fun setUp() {
+        Str.init(c)
+        ExportGuard.end(c)
+        ExportPublish.steps = { log += "step $it" }
+    }
+
+    @After fun tearDown() {
+        ExportPublish.steps = null
+        ExportGuard.end(c)
+    }
+
+    /** The process dying here: nothing catches it, as nothing runs after a kill. */
+    private class ProcessDeath : Error("process killed")
+
+    private fun export(bytes: Int = 300_000) = File.createTempFile("export_", ".mp4", c.cacheDir).apply { writeBytes(ByteArray(bytes) { (it * 7).toByte() }) }
+
+    /** A destination's writable side: records writes, flush, sync and close (and what failed). */
+    private inner class FakeOut(val sync: ExportPublish.Sync = ExportPublish.Sync.SYNCED, val failSync: Boolean = false, val failClose: Boolean = false,
+                                val onSync: () -> Unit = {}) : ExportPublish.Out {
+        val data = ByteArrayOutputStream()
+        var closes = 0
+        var open = true
+        override val stream: OutputStream = object : OutputStream() {
+            var wrote = false
+            override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                check(open) { "written after close" }
+                if (!wrote) { wrote = true; log += "write" }
+                data.write(b, off, len)
+            }
+            override fun flush() { log += "flush" }
+        }
+        override fun sync(): ExportPublish.Sync {
+            check(open) { "synced after close" }
+            log += "sync"; onSync()
+            if (failSync) throw IOException("EIO (Input/output error)")
+            return sync
+        }
+        override fun close() {
+            closes++; log += "close"
+            open = false
+            if (failClose) throw IOException("close failed: the provider reported an error")
+        }
+    }
+
+    /** Where the file goes: verify, publish and discard recorded; [published] is what the next start would find. */
+    private inner class FakeTarget(val out: FakeOut, val failVerify: Boolean = false, val onPublish: () -> Unit = {}) : ExportPublish.Target {
+        override val uri: Uri = Uri.parse("content://media/external/video/media/77")
+        var published = false
+        var discarded = false
+        override fun open() = out
+        override fun verify(length: Long) {
+            log += "verify (closed: ${!out.open}, ${out.data.size()} of $length bytes)"
+            if (failVerify) error("The saved file isn't whole")
+        }
+        override fun publish() {
+            log += "publish (verified before: ${log.any { it.startsWith("verify") }}, noted before: ${ExportGuard.isPublished(c)})"
+            published = true
+            onPublish()
+        }
+        override fun discard() { log += "discard"; discarded = true }
+    }
+
+    @Test fun theOrderIsWriteFlushSyncCloseVerifyPublishNote() {
+        val f = export()
+        val out = FakeOut()
+        val t = FakeTarget(out)
+        ExportGuard.begin(c, "Ordning")
+        val r = ExportPublish.save(c, t, f) { false }
+        log += "saved (noted: ${ExportGuard.isPublished(c)})"
+        assertEquals(ExportPublish.Sync.SYNCED, r)
+        assertEquals(listOf(
+            // (the copy flushes once halfway, for the test build's latch)
+            "write", "flush", "step written", "flush", "step flushed", "sync", "step synced synced", "close", "step closed",
+            "verify (closed: true, 300000 of 300000 bytes)", "step verified",
+            "publish (verified before: true, noted before: false)", "step published", "step noted", "saved (noted: true)",
+        ), log)
+        assertEquals("closed once", 1, out.closes)
+        assertFalse("the export's temporary file goes", f.exists())
+        assertEquals(t.uri, ExportGuard.file(c))
+    }
+
+    @Test fun aSyncFailureStopsThePublishingAndRemovesOnlyTheJobsFile() {
+        val f = export()
+        val out = FakeOut(failSync = true)
+        val t = FakeTarget(out)
+        ExportGuard.begin(c, "Synkfel")
+        try { ExportPublish.save(c, t, f) { false }; fail("saved despite the sync failure") } catch (e: IOException) { assertTrue(e.message!!.contains("EIO")) }
+        assertFalse(t.published); assertTrue(t.discarded)
+        assertEquals("closed once, after the failed sync", 1, out.closes)
+        assertFalse(log.any { it.startsWith("verify") || it.startsWith("publish") })
+        assertFalse(ExportGuard.isPublished(c))
+        assertFalse(f.exists())
+    }
+
+    @Test fun aCloseFailureStopsThePublishing() {
+        val f = export()
+        val out = FakeOut(failClose = true)
+        val t = FakeTarget(out)
+        ExportGuard.begin(c, "Stängfel")
+        try { ExportPublish.save(c, t, f) { false }; fail("saved despite the close failure") } catch (e: IOException) { assertTrue(e.message!!.contains("close")) }
+        assertEquals("not closed twice", 1, out.closes)
+        assertFalse(t.published); assertTrue(t.discarded)
+        assertFalse(log.any { it.startsWith("verify") || it.startsWith("publish") })
+        assertFalse(ExportGuard.isPublished(c))
+    }
+
+    @Test fun aFailedCheckStopsThePublishing() {
+        val t = FakeTarget(FakeOut(), failVerify = true)
+        ExportGuard.begin(c, "Kontrollfel")
+        try { ExportPublish.save(c, t, export()) { false }; fail() } catch (_: IllegalStateException) {}
+        assertFalse(t.published); assertTrue(t.discarded); assertFalse(ExportGuard.isPublished(c))
+    }
+
+    @Test fun aCancelInTheCopyOrBeforePublishingIsNotSaved() {
+        for (late in listOf(false, true)) {
+            log.clear()
+            var cancel = !late
+            // late: the cancel comes while the data are synced – after the copy, before publishing
+            val out = FakeOut(onSync = { cancel = true })
+            val t = FakeTarget(out)
+            ExportGuard.begin(c, "Avbruten")
+            try { ExportPublish.save(c, t, export()) { cancel }; fail("saved despite the cancel (late=$late)") } catch (_: java.util.concurrent.CancellationException) {}
+            assertFalse(t.published); assertTrue(t.discarded); assertFalse(ExportGuard.isPublished(c))
+            assertEquals(1, out.closes)
+            ExportGuard.end(c)
+        }
+    }
+
+    @Test fun aCancelAfterPublishingKeepsTheFile() {
+        var cancel = false
+        val t = FakeTarget(FakeOut(), onPublish = { cancel = true })
+        ExportGuard.begin(c, "Sen avbrytning")
+        ExportPublish.save(c, t, export()) { cancel }
+        assertTrue(t.published); assertFalse("a published export is never removed", t.discarded)
+        assertTrue(ExportGuard.isPublished(c))
+    }
+
+    /** MediaStore as the next start sees it: the entry pending (true) or published (false); deletions recorded. */
+    private class Entries(val uri: Uri, var pending: Boolean?) : ExportGuard.Entries {
+        val deleted = mutableListOf<Uri>()
+        override fun pending(c: android.content.Context, uri: Uri) = if (uri == this.uri) pending else null
+        override fun ownPending(c: android.content.Context, before: Long) = emptyList<Uri>()
+        override fun delete(c: android.content.Context, uri: Uri) { deleted += uri; pending = null }
+    }
+
+    /** The process killed at [where]: what the next start says, and whether it removed the file. */
+    private fun dieAt(where: String): Pair<ExportGuard.Notice?, Boolean> {
+        log.clear()
+        val out = FakeOut(onSync = { if (where == "sync") throw ProcessDeath() })
+        val t = FakeTarget(out, onPublish = { if (where == "published") throw ProcessDeath() })
+        ExportPublish.steps = { s -> log += "step $s"; if ((where == "written" && s == "written") || (where == "closed" && s == "closed") || (where == "verified" && s == "verified")) throw ProcessDeath() }
+        ExportGuard.begin(c, "Dog vid $where")
+        try { ExportPublish.save(c, t, export()) { false }; fail("not killed at $where") } catch (_: ProcessDeath) {}
+        assertFalse("a death runs no cleanup", t.discarded)
+        // the next start: the entry as the death left it
+        val e = Entries(t.uri, pending = !t.published)
+        val real = ExportGuard.entries
+        ExportGuard.entries = e
+        return try { ExportGuard.interrupted(c) to e.deleted.isNotEmpty() } finally { ExportGuard.entries = real; ExportPublish.steps = { log += "step $it" } }
+    }
+
+    @Test fun theProcessDyingBeforePublishingLeavesNoFileAndNoSavedNotice() {
+        for (where in listOf("written", "sync", "closed", "verified")) {
+            val (n, removed) = dieAt(where)
+            assertEquals(where, false, n?.saved)
+            assertTrue("the half or unconfirmed entry is removed ($where)", removed)
+        }
+    }
+
+    @Test fun theProcessDyingRightAfterPublishingIsSavedAndKept() {
+        val (n, removed) = dieAt("published")
+        assertEquals(true, n?.saved)
+        assertFalse("a published file is never removed", removed)
+    }
+
+    /** A document provider that hands over a file (synced) and one that hands over a pipe (can't be synced): both saved. */
+    @Test fun aFolderWithAFileOrAPipeIsSaved() {
+        for (kind in ExportPublish.Sync.entries) {
+            log.clear()
+            val t = FakeTarget(FakeOut(sync = kind))
+            ExportGuard.begin(c, "Mapp $kind")
+            assertEquals(kind, ExportPublish.save(c, t, export()) { false })
+            assertTrue(t.published); assertTrue(ExportGuard.isPublished(c))
+            assertTrue("verified after the close also without a sync", log.indexOf("close") < log.indexOfFirst { it.startsWith("verify") })
+            ExportGuard.end(c)
+        }
+    }
+
+    /** fsync's "can't be synced" errors are told apart from its failures. */
+    @Test fun unsupportedSyncIsNotAFailure() {
+        assertNotEquals("the platform's errno values are there", OsConstants.EINVAL, OsConstants.EIO)
+        for (e in listOf(OsConstants.EINVAL, OsConstants.ENOTSUP, OsConstants.EOPNOTSUPP, OsConstants.ENOSYS)) assertTrue("$e", ExportPublish.unsupported(e))
+        for (e in listOf(OsConstants.EIO, OsConstants.ENOSPC, OsConstants.EDQUOT, OsConstants.EBADF, OsConstants.EROFS)) assertFalse("$e", ExportPublish.unsupported(e))
+    }
+}

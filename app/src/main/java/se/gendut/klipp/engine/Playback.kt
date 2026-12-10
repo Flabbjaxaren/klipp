@@ -2140,9 +2140,8 @@ object Exporter {
             ?: error(Str.t(R.string.playback_create_file_failed))
     }
 
-    /** [file] → the new document [uri] in the chosen folder; a half file is removed (as from Movies). */
     /** Throws unless the file at [uri] is [length] bytes (where the provider tells) and opens with its tracks. */
-    private fun verifyCopy(context: Context, uri: Uri, length: Long) {
+    internal fun verifyCopy(context: Context, uri: Uri, length: Long) {
         val got = runCatching { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: -1L
         check(got < 0 || got == length) { Str.t(R.string.playback_copy_not_whole, got, length) }
         val tracks = runCatching {
@@ -2152,23 +2151,14 @@ object Exporter {
         check(tracks > 0) { Str.t(R.string.playback_copy_unreadable) }
     }
 
+    /**
+     * [file] → the new document [uri] in the chosen folder: written, synced where it is a file, closed, checked where it
+     * lies before it counts (a cloud folder or an SD card can take a stream and keep less of it: its length, and that it
+     * opens as a video with its tracks – the alpha.14 review's F05); removed if it doesn't get that far
+     * ([ExportPublish]).
+     */
     private fun saveToFolder(context: Context, uri: Uri, file: File, cancelled: () -> Boolean): Uri {
-        val resolver = context.contentResolver
-        // recorded before a byte is written: if the process dies in the copy, the next start removes the half file
-        ExportGuard.writing(context, uri)
-        try {
-            (resolver.openOutputStream(uri, "wt") ?: error(Str.t(R.string.playback_write_file_failed))).use { o -> file.inputStream().use { copyFile(it, o, file.length(), cancelled) } }
-            // the copy checked where it lies before it counts (a cloud folder or an SD card can take a stream and keep less
-            // of it): its length, and that it opens as a video with its tracks (the alpha.14 review's F05)
-            verifyCopy(context, uri, file.length())
-            ExportLatch.atPublished()
-            ExportGuard.published(context)
-        } catch (e: Exception) {
-            runCatching { android.provider.DocumentsContract.deleteDocument(resolver, uri) }
-            throw e
-        } finally {
-            file.delete()
-        }
+        ExportPublish.save(context, ExportPublish.Folder(context, uri), file, cancelled)
         return uri
     }
 
@@ -2256,7 +2246,7 @@ object Exporter {
         return Str.t(R.string.playback_export_size_mismatch, ew, eh)
     }
 
-    /** [file] → Movies/Klipp as [name] (pending until whole); [cancelled] is asked during the copy, never after publishing. */
+    /** [file] → Movies/Klipp as [name] (pending until written, synced, closed and checked); [cancelled] is asked during the copy and before publishing, never after ([ExportPublish]). */
     private fun saveToMovies(context: Context, file: File, name: String, cancelled: () -> Boolean): Uri {
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, "$name.mp4")
@@ -2266,25 +2256,12 @@ object Exporter {
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
         }
-        val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: error(Str.t(R.string.playback_create_file_failed))
-        // recorded before a byte is written: if the process dies in the copy, the next start removes the half file
-        ExportGuard.writing(context, uri)
-        try {
-            (resolver.openOutputStream(uri) ?: error(Str.t(R.string.playback_write_file_failed))).use { o -> file.inputStream().use { copyFile(it, o, file.length(), cancelled) } }
-            if (Build.VERSION.SDK_INT >= 29) {
-                values.clear(); values.put(MediaStore.Video.Media.IS_PENDING, 0)
-                if (resolver.update(uri, values, null, null) < 1) error(Str.t(R.string.playback_write_file_failed))
-            }
-            ExportLatch.atPublished()
-            ExportGuard.published(context)
-        } catch (e: Exception) {
-            // no half-written (pending) file left in Movies
-            runCatching { resolver.delete(uri, null, null) }
-            throw e
-        } finally {
-            file.delete()
-        }
+        val uri = try {
+            context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: error(Str.t(R.string.playback_create_file_failed))
+        } catch (e: Exception) { file.delete(); throw e }
+        // written, synced, closed, checked, then published (IS_PENDING=0); a pending entry left by a cancel, an error
+        // or a death before that is removed – no half file in Movies ([ExportPublish])
+        ExportPublish.save(context, ExportPublish.Movies(context, uri), file, cancelled)
         return uri
     }
 
