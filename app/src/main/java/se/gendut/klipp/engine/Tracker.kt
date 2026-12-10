@@ -62,6 +62,7 @@ object WindowTracker {
         face: Boolean = faces,
     ): WindowTrack = coroutineScope {
         val file = Proxies.videoUri(uri)
+        if (se.gendut.klipp.BuildConfig.TEST_HOOKS && face) android.util.Log.i("WindowTracker", "faces from " + if (file == uri) "the source" else "its proxy")
         val total = (if (forwardOnly) hi - ref else hi - lo).coerceAtLeast(1e-3)
         val done = DoubleArray(2)
         fun report() = onProgress(((done[0] + done[1]) / total).toFloat().coerceIn(0f, 1f))
@@ -152,6 +153,7 @@ object WindowTracker {
             v.ex.seekTo((from * 1e6).toLong().coerceAtLeast(0), MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
             val info = MediaCodec.BufferInfo()
             var inputDone = false
+            var logged = false
             val half = 0.5 / frameRate(v.format)
             while (true) {
                 currentCoroutineContext().ensureActive()
@@ -176,6 +178,12 @@ object WindowTracker {
                     val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                     if (info.size > 0 && pts >= from - half && pts <= to + half) {
                         val img = codec.getOutputImage(o)
+                        if (se.gendut.klipp.BuildConfig.TEST_HOOKS && !logged && img != null) {
+                            logged = true
+                            val p0 = img.planes[0]
+                            android.util.Log.i("WindowTracker", "decode ${codec.name}: format ${img.format} ${img.width}x${img.height} crop ${img.cropRect} " +
+                                "luma rowStride ${p0.rowStride} pixelStride ${p0.pixelStride} rotation ${v.rotation} out ${codec.outputFormat}")
+                        }
                         try { if (img != null) onFrame(pts, img) } finally { img?.close() }
                     }
                     codec.releaseOutputBuffer(o, false)
@@ -379,8 +387,9 @@ object WindowTracker {
                     val p = img.planes[0]
                     val tr = tracker ?: FacePicture.workSize(img.width, img.height, v.rotation).let { (w, h) -> MpFaceTracker(context, w, h, win, gpu, stats) }.also { tracker = it; live = FaceLive(it.w, it.h) }
                     val pic = FacePicture(p.buffer, p.buffer.position(), p.rowStride, p.pixelStride, img.width, img.height, v.rotation, tr.w, tr.h)
+                    if (se.gendut.klipp.BuildConfig.TEST_HOOKS && stats.frames.get() in FaceCompute.dump) dumpLuma(context, img, stats.frames.get())
                     val o = hint.run { tr.frame(pic) }
-                    stats.frames.incrementAndGet()
+                    stats.frames.incrementAndGet(); if (o != null) stats.found.incrementAndGet()
                     out += t to o
                     onSample(live!!.sample(t, o))
                     progress(t)
@@ -437,7 +446,7 @@ object WindowTracker {
                         currentCoroutineContext().ensureActive()
                         buf.clear(); buf.put(px); buf.flip()
                         val o = hint.run { tr.frame(FacePicture(buf, 0, sw, 1, sw, sh, v.rotation, w, h)) }
-                        stats.frames.incrementAndGet()
+                        stats.frames.incrementAndGet(); if (o != null) stats.found.incrementAndGet()
                         out += t to o
                         onSample(live!!.sample(t, o))
                         progress(t)
@@ -469,6 +478,19 @@ object WindowTracker {
         val r = sm.minBy { abs(it.t - ref) }
         return sm.mapIndexed { i, s ->
             Sample(s.t, ((s.cx - r.cx) / w).toFloat(), ((s.cy - r.cy) / h).toFloat(), (s.size / r.size).toFloat(), 1f, found[i].second!!.pts, (s.angle - r.angle).toFloat())
+        }
+    }
+
+    /** Test builds: the first analysed frame's luma plane as it is read, to files/diag/luma-<w>x<h>.pgm. */
+    private fun dumpLuma(context: Context, img: Image, n: Int) {
+        runCatching {
+            val p = img.planes[0]; val b = p.buffer; val base = b.position()
+            val out = ByteArray(img.width * img.height)
+            for (y in 0 until img.height) for (x in 0 until img.width) out[y * img.width + x] = b.get(base + y * p.rowStride + x * p.pixelStride)
+            val dir = java.io.File(context.getExternalFilesDir(null), "diag").apply { mkdirs() }
+            java.io.File(dir, "luma-${System.currentTimeMillis()}-f$n-${img.width}x${img.height}.pgm").outputStream().use { o ->
+                o.write("P5\n${img.width} ${img.height}\n255\n".toByteArray()); o.write(out)
+            }
         }
     }
 

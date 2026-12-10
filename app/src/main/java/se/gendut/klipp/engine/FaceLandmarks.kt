@@ -260,7 +260,15 @@ class MpFaceTracker(context: Context, val w: Int, val h: Int, win: Window, gpu: 
     private val follower = FaceFollow.Follower(w, h, win.cx.toDouble() * w, win.cy.toDouble() * h, max(win.rx * w, win.ry * h).toDouble())
 
     /** The chosen face in this frame, or null. */
-    fun frame(pic: FacePicture): FaceFollow.Obs? = follower.step(lm.look(pic, follower.request()))
+    fun frame(pic: FacePicture): FaceFollow.Obs? {
+        val req = follower.request()
+        val seen = lm.look(pic, req)
+        val o = follower.step(seen)
+        if (se.gendut.klipp.BuildConfig.TEST_HOOKS && FaceCompute.trace)
+            android.util.Log.i("FaceTrace", "req ${"%.0f".format(req.cx)},${"%.0f".format(req.cy)} side ${"%.0f".format(req.side)} search ${req.search != null} seen ${seen.size} " +
+                seen.joinToString(" ") { "(${"%.0f".format(it.cx)},${"%.0f".format(it.cy)} ${"%.0f".format(it.size)})" } + " -> ${o?.let { "%.0f,%.0f".format(it.cx, it.cy) }}")
+        return o
+    }
 
     override fun close() = lm.close()
 }

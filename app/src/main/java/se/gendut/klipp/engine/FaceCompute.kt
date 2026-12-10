@@ -101,6 +101,8 @@ object FaceCompute {
         val calls: Int,
         val callMs: Double,
         val frames: Int,
+        /** Frames where the followed face was found. */
+        val found: Int,
         /** The whole analysis (decoding, following, a GPU attempt before a fallback). */
         val ms: Double,
         /** done | cancelled | failed */
@@ -116,6 +118,7 @@ object FaceCompute {
         val calls = AtomicInteger()
         val callNs = AtomicLong()
         val frames = AtomicInteger()
+        val found = AtomicInteger()
     }
 
     /**
@@ -159,7 +162,7 @@ object FaceCompute {
 
     internal fun report(run: Run, fellBack: String?, t0: Long, outcome: String) {
         last = Report(run.path, fellBack, run.initNs.get() / 1e6, run.landmarkers.get(), run.calls.get(), run.callNs.get() / 1e6,
-            run.frames.get(), (System.nanoTime() - t0) / 1e6, outcome)
+            run.frames.get(), run.found.get(), (System.nanoTime() - t0) / 1e6, outcome)
     }
 
     /** For the bug report: the setting and what the last analysis used. */
@@ -171,6 +174,12 @@ object FaceCompute {
      * GPU landmarker fails) or "run:N" (the Nth GPU call of an analysis fails).
      */
     @Volatile var fault: String? = null
+
+    /** Test builds only: the analysed frames (forward, counted from 0) whose luma WindowTracker dumps. */
+    @Volatile var dump: Set<Int> = emptySet()
+
+    /** Test builds only: log each followed frame (FaceTrace). */
+    @Volatile var trace = false
 
     internal fun injected(gpu: Boolean, stage: String, call: Int): Boolean {
         if (!BuildConfig.TEST_HOOKS || !gpu) return false

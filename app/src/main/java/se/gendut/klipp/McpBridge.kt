@@ -797,6 +797,8 @@ object McpBridge {
                     val fc = se.gendut.klipp.engine.FaceCompute
                     a.optString("mode").takeIf { it.isNotEmpty() }?.let { m -> onMain { fc.setMode(ctx, if (m == "cpu") se.gendut.klipp.engine.FaceCompute.Mode.CPU else se.gendut.klipp.engine.FaceCompute.Mode.AUTO) } }
                     a.optString("fault").takeIf { it.isNotEmpty() }?.let { f -> fc.fault = f.takeIf { it != "none" } }
+                    if (a.has("trace")) fc.trace = a.optBoolean("trace")
+                    if (a.has("dump")) fc.dump = a.optString("dump").split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
                 }
                 else -> error("op: reframe, follow_look, follow, window, mask, pin, title, status, cancel, compute")
             }
@@ -814,7 +816,7 @@ object McpBridge {
                         JSONObject().put("mode", fc.mode.key).put("gpuFailure", fc.gpuFailure ?: JSONObject.NULL).put("fault", fc.fault ?: JSONObject.NULL)
                             .put("fallbacks", fc.fallbacks).put("last", fc.last?.let { r ->
                                 JSONObject().put("path", r.path.name).put("fellBack", r.fellBack ?: JSONObject.NULL).put("initMs", r.initMs)
-                                    .put("landmarkers", r.landmarkers).put("calls", r.calls).put("callMs", r.callMs).put("frames", r.frames)
+                                    .put("landmarkers", r.landmarkers).put("calls", r.calls).put("callMs", r.callMs).put("frames", r.frames).put("found", r.found)
                                     .put("ms", r.ms).put("outcome", r.outcome)
                             } ?: JSONObject.NULL)
                     })
