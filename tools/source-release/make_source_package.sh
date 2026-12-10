@@ -283,8 +283,9 @@ for line in open(listing):
     f = os.path.join(src, "content_addressable", "sha256", h, "file")
     if hashlib.sha256(open(f, "rb").read()).hexdigest() != h:
         sys.exit(f"repository cache: {h} doesn't match its content")
-    d = os.path.join(dst, "content_addressable", "sha256", h)
-    os.makedirs(d, exist_ok=True); shutil.copyfile(f, os.path.join(d, "file"))
+    # the whole entry: the archive and Bazel's canonical-id markers (id-…), without which an http_archive that has
+    # no canonical_id of its own (its URLs then are its id) misses the cache
+    shutil.copytree(os.path.dirname(f), os.path.join(dst, "content_addressable", "sha256", h))
     n += 1; size += os.path.getsize(f)
 print(f"repository cache: {n} archives, {size / 1e6:.0f} MB, each checked against its SHA-256")
 EOF
