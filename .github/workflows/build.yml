@@ -48,6 +48,27 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
           tools/ffmpeg/build.sh
+      # Klipp's MediaPipe (face following, Follow person: third_party/mediapipe/out/mediapipe-tasks-klipp.aar, not in the
+      # repository) – built from MediaPipe's public tag by tools/mediapipe/build.sh (Bazel, NDK r28c). The AAR is cached
+      # per build script, patches and module lock; Bazel's repository cache (every archive by SHA-256) too
+      - uses: actions/cache@v4
+        id: mediapipe
+        with:
+          path: third_party/mediapipe/out
+          key: mediapipe-out-${{ runner.os }}-${{ hashFiles('tools/mediapipe/**', '!tools/mediapipe/**/*.md') }}
+      - uses: actions/cache@v4
+        if: steps.mediapipe.outputs.cache-hit != 'true'
+        with:
+          path: third_party/mediapipe/work/repocache
+          key: mediapipe-repocache-${{ hashFiles('tools/mediapipe/build.sh', 'tools/mediapipe/patches/**', 'tools/mediapipe/MODULE.bazel.lock') }}
+      - name: Build MediaPipe
+        if: steps.mediapipe.outputs.cache-hit != 'true'
+        run: |
+          sdkmanager --install "ndk;28.2.13676358" "platforms;android-36" "build-tools;37.0.0"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          # (the module lock was made on macOS: module extensions may resolve differently on Linux)
+          KLIPP_MP_LOCKFILE=update KLIPP_MP_JOBS=4 tools/mediapipe/build.sh
+          rm -rf third_party/mediapipe/work/bazel third_party/mediapipe/work/src
       # v5: Node 24 and MIT throughout (v6 moved its caching into a separately licensed, proprietary component)
       - uses: gradle/actions/setup-gradle@v5
       # every Rust crate in the bridge, every Maven library in the APK and every asset needs a reviewed license entry,
