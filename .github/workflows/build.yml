@@ -96,6 +96,10 @@ jobs:
         run: python3 tools/release/test_counts.py app/build/test-results/testDebugUnitTest
       - name: Lint and release build
         run: ./gradlew lintRelease assembleRelease
+      # the type-check gate checked itself on real R8 output of a small program: a known crash (test 436's) flagged, its
+      # guarded form passed, another R8 run's mapping refused (tools/api-casts/selftest.py)
+      - name: API-cast gate self-test
+        run: python3 tools/api-casts/selftest.py
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -15,6 +15,3 @@ se.gendut.klipp.engine.GpuGrade$Impl* android.graphics.RuntimeShader            
 # "*": any caller – the check sits in a library's own branch of a class R8 merged with Klipp's lambdas (the merged
 # method switches on the class id first; Klipp's lambdas never reach that branch)
 * android.view.ScrollCaptureSession   # Compose's scroll capture (API 31), checked in test 436's da.q: packed-switch first
-# (a caller may be a pattern: fnmatch) GradeNodeEffect is a GLSL effect and uses no RuntimeShader; R8 merges GpuGrade's
-# AGSL code (shader pools, BitmapShader – GpuGrade.Impl, made only on API 33+) into its class (checked in test 441's dex)
-se.gendut.klipp.engine.GradeNodeEffect.* android.graphics.RuntimeShader

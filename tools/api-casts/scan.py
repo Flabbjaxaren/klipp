@@ -15,6 +15,12 @@ version check, or the value must not be typed with the new class.
 The build runs it on every minified variant before packaging (app/build.gradle.kts, apiCastScan<Variant>), so a
 finding stops the APK and the bundle alike.
 
+The mapping must be the one R8 wrote with this dex: R8 stamps both with the same map id (the mapping's "# pg_map_id",
+the classes' source file "r8-map-id-<id>"). A mapping from another build – the copy in build/outputs/ is made only after
+packaging and was the previous build's – names other classes: the scan then reported callers that weren't (two false
+findings on a test build, 2026-12-10) and could have missed real ones. Another build's mapping, or one whose id the dex
+doesn't carry, stops the scan with exit status 2 instead.
+
 A call right behind an SDK_INT comparison in the same method (within a few instructions) counts as guarded and is
 listed as such. Other callers reviewed as guarded (a version check before the value is read, or a catch around it) are listed in
 reviewed.txt next to this file: "<caller> <class>" per line. Exit status 1 when another caller in Klipp's code is found.
@@ -75,6 +81,17 @@ def mapping(path):
     return {v: k for k, v in cls.items()}, meth
 
 
+def map_id(path):
+    """The mapping's own id (R8's "# pg_map_id" header line), or None."""
+    for line in open(path, errors="replace"):
+        if not line.startswith("#"):
+            break
+        m = re.match(r"#\s*pg_map_id:\s*([0-9a-f]+)", line)
+        if m:
+            return m.group(1)
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("apk"); ap.add_argument("mapping"); ap.add_argument("--min", type=int, default=29)
@@ -97,6 +114,7 @@ def main():
         calls = collections.defaultdict(set)   # callee (class, method) → callers (unguarded calls only)
         guarded = collections.defaultdict(set) # the same, for calls right behind an SDK_INT check
         sizes = {}                              # instructions per method
+        dex_ids = set()                         # the map ids R8 stamped on the classes (their source file)
         for n in dexes:
             p = subprocess.run([dexdump, "-d", os.path.join(d, n)], capture_output=True, text=True, errors="replace")
             cur = m_name = None
@@ -107,6 +125,8 @@ def main():
                     sizes[(cur, m_name)] = sizes.get((cur, m_name), 0) + 1
                 if line.startswith("  Class descriptor"):
                     cur = line.split("'")[1][1:-1]
+                m = re.search(r"source_file_idx\s*:\s*\d+ \(r8-map-id-([0-9a-f]+)", line)
+                if m: dex_ids.add(m.group(1))
                 m = re.match(r"\s+name\s+: '([^']+)'", line)
                 if m: m_name = m.group(1)
                 m = re.match(r"\s+type\s+: '(\([^']*)'", line)
@@ -120,6 +140,12 @@ def main():
                     sdk = any("Landroid/os/Build$VERSION;.SDK_INT" in x for x in back)
                     cmp = any(re.search(r": if-(lt|le|ge|gt)[z ]", x) for x in back)
                     (guarded if sdk and cmp else calls)[(m.group(1), (m.group(2), m.group(3)))].add((cur, m_name))
+    want = map_id(a.mapping)
+    if want is None or want not in dex_ids:
+        found = ", ".join(sorted(dex_ids)[:3]) or "none"
+        print(f"{a.mapping} is not the mapping R8 wrote with this dex (its pg_map_id {want or 'missing'}; the dex's "
+              f"map ids: {found}) – scan the mapping from the same R8 run")
+        sys.exit(2)
     reviewed = set()
     rv = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reviewed.txt")
     if os.path.exists(rv):

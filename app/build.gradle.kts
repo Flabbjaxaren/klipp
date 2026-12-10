@@ -320,10 +320,15 @@ fun apiCastScan(variant: String) = tasks.register<Exec>("apiCastScan$variant") {
     description = "Type checks against classes newer than API 29 reached from Klipp's code ($variant)"
     dependsOn("minify${variant}WithR8")
     val v = variant.replaceFirstChar { it.lowercase() }
+    // R8's own output of this run: the dex and the mapping it wrote with it. (Not build/outputs/mapping/: that copy is made
+    // after packaging – during a build it is the previous build's, and in a clean build it isn't there; the scan read
+    // it, reported two callers that weren't, and was skipped where it was missing. The scan now also stops when the
+    // mapping's map id isn't the dex's.)
     val dex = layout.buildDirectory.dir("intermediates/dex/$v/minify${variant}WithR8").get().asFile
-    val map = layout.buildDirectory.file("outputs/mapping/$v/mapping.txt").get().asFile
+    val map = layout.buildDirectory.file("intermediates/mapping/$v/minify${variant}WithR8/mapping.txt").get().asFile
     val scan = rootProject.layout.projectDirectory.file("tools/api-casts/scan.py").asFile
-    onlyIf { map.exists() }
+    inputs.dir(dex); inputs.file(map); inputs.file(scan)
+    inputs.file(rootProject.layout.projectDirectory.file("tools/api-casts/reviewed.txt"))
     commandLine("python3", scan.path, dex.path, map.path, "--min", "29")
 }
 for (variant in listOf("DesignTest", "Release")) {

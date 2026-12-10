@@ -8,7 +8,8 @@
 #   3. the JVM unit tests, forced to run, counted by tools/release/test_counts.py (in all, passed, failed, errors,
 #      skipped – each skipped test listed with its reason)
 #   4. the engine bridge's Rust tests with their generated media (as CI makes them), counted (passed, failed, ignored)
-#   5. lint (no errors) and the release APK – assembleRelease runs the API-cast gate (apiCastScanRelease)
+#   5. lint (no errors), the API-cast gate's self-test, and the release APK – assembleRelease runs the gate
+#      (apiCastScanRelease) on R8's output with the mapping of the same run; the APK is scanned once more afterwards
 #   6. no builder paths (/Users/, the checkout's own) in the APK
 #
 # Klipp's MediaPipe (tools/mediapipe/build.sh, a long Bazel build of its own) must be built in the checkout first.
@@ -65,16 +66,18 @@ for l in sys.stdin:
 print(f"Rust tests: {p + f + i} in all, {p} passed, {f} failed, {i} ignored")
 sys.exit(1 if f or p == 0 else 0)' || { grep -E 'FAILED|panicked|error(\[|:)' "$TMP/rust.log" | head -20; exit 1; }
 
-echo "== 5. lint and the release APK (with the API-cast gate)"
+echo "== 5. lint, the API-cast gate's self-test and the release APK (with the gate)"
 rm -f app/build/reports/lint-results-release.xml
 ./gradlew -q lintRelease > "$TMP/lint.log" 2>&1 || { grep -v "^w:" "$TMP/lint.log" | tail -8 || true; }
 E=$(grep -c 'severity="Error"' app/build/reports/lint-results-release.xml || true)
 echo "lint errors: $E"; [ "$E" = 0 ]
+python3 tools/api-casts/selftest.py
 APK=app/build/outputs/apk/release/app-release.apk
 rm -f "$APK"
 # (Gradle's own exit status decides; -q prints only warnings, which are left out here)
 ./gradlew -q assembleRelease > "$TMP/assemble.log" 2>&1 || { grep -v "^w:" "$TMP/assemble.log" | tail -20; exit 1; }
-grep -E "type check|apiCast" "$TMP/assemble.log" || true
+# (the gate ran inside the build on R8's dex; the APK itself, with the mapping R8 wrote, once more – it must pass)
+python3 tools/api-casts/scan.py "$APK" app/build/intermediates/mapping/release/minifyReleaseWithR8/mapping.txt --min 29 | grep -v "(guarded)"
 ls -la "$APK"; shasum -a 256 "$APK"
 
 echo "== 6. no builder paths in the APK"
