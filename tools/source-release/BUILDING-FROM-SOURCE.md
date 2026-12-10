@@ -6,10 +6,12 @@ that file is present** – the repository at the commit in `SOURCE_COMMIT`
 Rust crate linked into `libklipp_bridge.so` (`rust/vendor/`, with `rust/.cargo/config.toml` pointing Cargo at it), the
 source jars of the Maven libraries in the APK (`third_party-sources/maven/`), the upstream source of Maven libraries
 whose publisher puts out no source jar (`third_party-sources/upstream/`), and FFmpeg's release tarball for the ProRes
-import (`third_party-sources/ffmpeg/`, LGPL-2.1-or-later). Two more archives belong to it (`SOURCE-ARCHIVES.txt`, with
-their SHA-256): `…-mediapipe.tar.gz`, the inputs of Klipp's own MediaPipe build (face following, Follow person), and
-`…-onnxruntime.tar.gz`, ONNX Runtime's C/C++ source and the archives it compiles in. `NATIVE-LIBRARIES.txt` names the
-source of every native library in the APK.
+import (`third_party-sources/ffmpeg/`, LGPL-2.1-or-later). Two more archives belong to it, and all three are required
+(`SOURCE-ARCHIVES.txt`: their SHA-256 and source revisions, and what making the package checked): `…-mediapipe.tar.gz`,
+the inputs of Klipp's own MediaPipe build (face following, Follow person), and `…-onnxruntime.tar.gz`, ONNX Runtime's
+C/C++ source and the archives it compiles in. These instructions build from all three. `NATIVE-LIBRARIES.txt` names
+the source of every native library in the APK – a mapping from each library to its source, not a record that each one
+was rebuilt from it.
 `SOURCE_COMMIT` is the app's source – the commit the APK was built from. `PACKAGER_COMMIT` is the commit of the tool
 that made this archive (`tools/source-release/`); it can be newer when the archive was made again with a corrected
 packager, and only the files the packager adds (this file, `SOURCE-GAPS.md`, `third_party-sources/`) come from it.

@@ -38,6 +38,20 @@ the GPU alike – `FaceFalseStartTest`).
 - Test builds only (TEST_HOOKS): the bridge's `analysis` tool can set the path, inject a GPU fault at start or at the
   Nth call, cancel, dump analysed frames and trace the follower. None of it is reachable in a release build.
 
+## Telemetry – what is and isn't claimed
+
+The usage logging identified in Google's prebuilt MediaPipe library (the remote logging client, its protos and the
+library's native HTTP path – `docs/mediapipe-provenance.md`) is absent from Klipp's MediaPipe build: not in the
+build's dependency graph, not among the objects the linker took, not among the classes in the APK, not in the
+library's strings; the build's generated logger factory returns the no-op logger. That is a statement about the
+MediaPipe replacement, not about the whole APK: ONNX Runtime's telemetry code (Microsoft's 1DS) is still in the APK,
+kept off (`THIRD_PARTY.md`). Local log lines (Android's log) are not telemetry: they stay on the phone. In the tests no
+network traffic from the app was seen (the phone's per-app counters, an emulator's packet capture) – an observation of
+those runs, not a proof for every path.
+
+The GPU backend TensorFlow Lite's delegate picks (OpenCL or OpenGL ES) is not shown in the app: the delegate decides it
+inside the native library and the release build doesn't log it.
+
 ## Checks
 
 Results, measurements and the test devices: `Klipp-builds/mediapipe-own/` (outside the repository), summarised in the

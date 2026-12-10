@@ -22,7 +22,11 @@ the APK is distributed. This process makes that concrete for each release.
    `KLIPP_ACCEPT_SOURCE_GAPS=1` – a package with gaps is not a complete Corresponding Source and must say so.
    Every native library in the APK must have its source named in `tools/source-release/native-sources.json`
    (`NATIVE-LIBRARIES.txt` in the package), or the packaging stops; Klipp's MediaPipe library in the APK must be the one
-   `tools/mediapipe` built (`third_party/mediapipe/out`), identical in its loaded segments.
+   `tools/mediapipe` built (`third_party/mediapipe/out`), identical in its loaded segments. All three archives are
+   required parts; `SOURCE-ARCHIVES.txt` lists them with their SHA-256 and source revisions and says what the packaging
+   checked. A library's source being named is a mapping, not proof that the library was rebuilt from it: say in the
+   release which libraries were rebuilt from the package and compared (step 4), and which are prebuilt by others and
+   only mapped (ONNX Runtime, AndroidX graphics-path).
 4. **Check the package builds**: unpack it in an empty folder and follow `BUILDING-FROM-SOURCE.md` with your own
    (debug) key. Compare `lib/arm64-v8a/libklipp_bridge.so` in the result with the release APK's (same toolchain →
    expected byte-identical) and the version name/code. Record the result in the release's build folder.

@@ -335,12 +335,28 @@ tar -C "$WORK" -czf "$OUTDIR/$NAME-onnxruntime.tar.gz" "$NAME-onnxruntime"
 rm -rf "$OPKG"
 ORT_PKG_SHA=$(sha "$OUTDIR/$NAME-onnxruntime.tar.gz")
 
+MP_COMMIT=$(sed -n 's/^MP_COMMIT=\([0-9a-f]*\).*/\1/p' "$PKG/tools/mediapipe/build.sh")
+ORT_COMMIT=$(python3 -c 'import json,sys; print(next(e["file"][len("onnxruntime-"):-len(".tar.gz")] for e in json.load(open(sys.argv[1]))["files"] if e["file"].startswith("onnxruntime-")))' "$ROOT/tools/source-release/onnxruntime-sources.json")
 cat > "$PKG/SOURCE-ARCHIVES.txt" <<TXT
-This Corresponding Source is three archives:
-  $NAME.tar.gz              this one – the repository at SOURCE_COMMIT and the sources it names
-  $NAME-mediapipe.tar.gz    SHA-256 $MP_PKG_SHA – the inputs of Klipp's MediaPipe build (tools/mediapipe)
-  $NAME-onnxruntime.tar.gz  SHA-256 $ORT_PKG_SHA – ONNX Runtime's C/C++ source and the archives it compiles in
-NATIVE-LIBRARIES.txt says where each native library's source is.
+This Corresponding Source is three archives. All three are required: none of them is complete without the others.
+  $NAME.tar.gz              this one – the repository at SOURCE_COMMIT ($(cat "$PKG/SOURCE_COMMIT")) and the
+                            sources it names; its own SHA-256 is published beside it ($NAME.tar.gz.sha256 lists all three)
+  $NAME-mediapipe.tar.gz    SHA-256 $MP_PKG_SHA
+                            MediaPipe's tag v$MP_VERSION (commit $MP_COMMIT) and every archive its Bazel build
+                            fetched, by SHA-256 – the inputs of Klipp's MediaPipe build (tools/mediapipe)
+  $NAME-onnxruntime.tar.gz  SHA-256 $ORT_PKG_SHA
+                            ONNX Runtime at commit $ORT_COMMIT and the archives its Android build compiles in
+One set of instructions builds from them: BUILDING-FROM-SOURCE.md.
+
+What making this package checked, and what it didn't:
+- Every native library in the APK has its source named in NATIVE-LIBRARIES.txt (the packaging stops on one without).
+  That is a mapping from each library to its source – not a check that each library was rebuilt from it.
+- Klipp's MediaPipe library in the APK is the one tools/mediapipe built (identical in its loaded segments).
+- Every archive in the two companion archives matched its pinned SHA-256.
+- Not rebuilt and compared here: the libraries built by Klipp from this package (a build from it is the release's own
+  check, recorded with the release), and the prebuilt ONNX Runtime and AndroidX graphics-path libraries, whose
+  source is the revision the binary names (ONNX Runtime) or the last change of the source before the published
+  version (graphics-path, third_party/androidx-graphics-path/README.md).
 TXT
 
 echo "== instructions"
