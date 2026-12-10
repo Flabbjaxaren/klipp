@@ -42,7 +42,9 @@ Flags: `--config=android_arm64 -c opt --define OPENCV=android_source --repo_env=
    dependency.
 4. `0004-opencv-android-source.patch` – OpenCV for Android from source (the tag's own `@opencv` archive, 4.10.0) as
    static `core` and `imgproc` libraries, instead of OpenCV's prebuilt Android SDK (the tag's Android default). Its own
-   NEON HAL (`3rdparty/carotene`, in the archive) stays on; nothing is downloaded while configuring.
+   NEON HAL (`3rdparty/carotene`, in the archive) stays on; nothing is downloaded while configuring. Built with source
+   paths relative to its sandbox (`-ffile-prefix-map`) and without a timestamp, so no builder's folder or time ends up
+   in the library.
 5. `0005-vision-core-klipp-jni.patch` – the vision tasks' Java target exports Klipp's JNI library instead of the one
    with every task (that one also needs an audio dependency whose download no longer exists).
 6. `0006-klipp-targets.patch` – Klipp's targets, in `mediapipe/tasks/java/com/google/mediapipe/tasks/klipp/`: the
@@ -51,7 +53,9 @@ Flags: `--config=android_arm64 -c opt --define OPENCV=android_source --repo_env=
    Landmarker and Object Detector need at run time.
 7. `0007-pin-unchecked-archives.patch` – three archives the tag fetches without a checksum (Abseil and protobuf
    through `archive_override`, OpenCV 4.10.0 through `http_archive`) pinned by SHA-256: unchecked, Bazel could neither
-   verify them nor keep them in its repository cache, so no offline build was possible.
+   verify them nor keep them in its repository cache, so no offline build was possible. It also applies
+   `third_party/klipp_opencv_build_info.diff` to OpenCV's CMake script: OpenCV's build information (compiled into the
+   library) leaves out the sandbox's absolute path.
 
 The script stops when the unpacked tag holds any prebuilt binary (`.so`, `.a`, `.aar`, `.jar`, `.o`, `.dylib`; the
 one exception, an example app's `gradle-wrapper.jar`, is not used): MediaPipe's `mediapipe_jni_binary` would take a

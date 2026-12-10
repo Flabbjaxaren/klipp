@@ -20,12 +20,30 @@
  )
 --- a/WORKSPACE
 +++ b/WORKSPACE
-@@ -527,6 +527,8 @@
+@@ -527,6 +527,11 @@
  http_archive(
      name = "opencv",
      build_file_content = all_content,
 +    # Klipp: pinned (the tag gives no checksum)
 +    sha256 = "b2171af5be6b26f7a06b1229948bbb2bdaa74fcf5cd097e0af6378fce50a6eb9",
++    # Klipp: no absolute build paths in OpenCV's build information (reproducible builds)
++    patch_args = ["-p1"],
++    patches = ["@//third_party:klipp_opencv_build_info.diff"],
      strip_prefix = "opencv-4.10.0",
      urls = ["https://github.com/opencv/opencv/archive/4.10.0.tar.gz"],
  )
+--- a/third_party/klipp_opencv_build_info.diff	1970-01-01 01:00:00
++++ b/third_party/klipp_opencv_build_info.diff	2026-12-10 10:30:00
+@@ -0,0 +1,12 @@
++--- a/cmake/OpenCVUtils.cmake
+++++ b/cmake/OpenCVUtils.cmake
++@@ -948,6 +948,9 @@
++   string(REPLACE "\\" "\\\\" msg "${msg}")
++   string(REPLACE "\"" "\\\"" msg "${msg}")
++   string(REGEX REPLACE "^\n+|\n+$" "" msg "${msg}")
+++  # Klipp: no absolute build paths in the library's build information (the build folder is a sandbox under the
+++  # builder's own folders; reproducible builds)
+++  string(REGEX REPLACE "/[^ ]*/execroot/_main/" "" msg "${msg}")
++   if(msg MATCHES "\n")
++     message(WARNING "String to be inserted to version_string.inc has an unexpected line break: '${msg}'")
++     string(REPLACE "\n" "\\n" msg "${msg}")

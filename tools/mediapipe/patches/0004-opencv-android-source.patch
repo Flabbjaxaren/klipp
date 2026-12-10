@@ -1,22 +1,21 @@
---- a/third_party/BUILD	2026-11-12 00:13:49
-+++ b/third_party/BUILD	2026-12-10 09:42:38
-@@ -69,7 +69,16 @@
+--- a/third_party/BUILD
++++ b/third_party/BUILD
+@@ -67,6 +67,15 @@
+             "@com_github_glog_glog//:glog",
+         ],
      }),
- )
- 
++)
++
 +# Klipp: OpenCV built from source for Android (instead of OpenCV's prebuilt Android SDK) – see opencv_android_cmake.
- config_setting(
++config_setting(
 +    name = "opencv_android_source_build",
 +    define_values = {
 +        "OPENCV": "android_source",
 +    },
 +    visibility = ["//visibility:public"],
-+)
-+
-+config_setting(
-     name = "opencv_source_build",
-     define_values = {
-         "OPENCV": "source",
+ )
+ 
+ config_setting(
 @@ -125,6 +134,7 @@
      name = "opencv",
      actual = select({
@@ -25,7 +24,7 @@
          ":opencv_ios_sim_arm64_source_build": "@ios_opencv_source//:opencv",
          ":opencv_ios_arm64_source_build": "@ios_opencv_source//:opencv",
          ":opencv_ios_x86_64_source_build": "@ios_opencv_source//:opencv",
-@@ -368,4 +378,74 @@
+@@ -368,4 +378,78 @@
      name = "libc++_shared_lib",
      srcs = [":libc++_shared.so"],
      alwayslink = 1,
@@ -83,6 +82,10 @@
 +        "WITH_OPENEXR": "OFF",
 +        "WITH_PTHREADS_PF": "ON",
 +        "CV_ENABLE_INTRINSICS": "ON",
++        # reproducible, and no builder's folders in the library: source paths relative to the sandbox, no timestamp
++        "BUILD_INFO_SKIP_TIMESTAMP": "ON",
++        "CMAKE_C_FLAGS": "-ffile-prefix-map=$$EXT_BUILD_ROOT$$=.",
++        "CMAKE_CXX_FLAGS": "-ffile-prefix-map=$$EXT_BUILD_ROOT$$=.",
 +        "ENABLE_CCACHE": "OFF",
 +        "OPENCV_INCLUDE_INSTALL_PATH": "include",
 +        "OPENCV_LIB_INSTALL_PATH": "lib",
