@@ -161,8 +161,12 @@ object FaceCompute {
     }
 
     internal fun report(run: Run, fellBack: String?, t0: Long, outcome: String) {
-        last = Report(run.path, fellBack, run.initNs.get() / 1e6, run.landmarkers.get(), run.calls.get(), run.callNs.get() / 1e6,
+        val r = Report(run.path, fellBack, run.initNs.get() / 1e6, run.landmarkers.get(), run.calls.get(), run.callNs.get() / 1e6,
             run.frames.get(), run.found.get(), (System.nanoTime() - t0) / 1e6, outcome)
+        last = r
+        // (local diagnostics only: one line per face analysis)
+        Log.i(TAG, "face analysis $outcome on ${r.summary()}: ${r.frames} frames (face in ${r.found}), ${r.landmarkers} landmarkers " +
+            "made in ${r.initMs.toInt()} ms, ${r.calls} calls ${r.callMs.toInt()} ms, ${r.ms.toInt()} ms in all")
     }
 
     /** For the bug report: the setting and what the last analysis used. */
