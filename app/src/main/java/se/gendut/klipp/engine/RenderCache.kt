@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import se.gendut.klipp.engine.QtMeta.setSource
 
 /**
  * Pre-render (as in other editing programs): the timeline is split into chunks at every edge (clips, transitions,
@@ -816,7 +817,7 @@ object RenderCache {
         val untilFileUs = Math.round((c.sourceIn + ((slotEndUs - clipStartUs) / 1e6) * speed) * 1e6)
         val ex = android.media.MediaExtractor()
         try {
-            ex.setDataSource(context, uri, null)
+            ex.setSource(context, uri)
             val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true } ?: return null
             ex.selectTrack(track)
             val times = java.util.TreeSet<Long>()

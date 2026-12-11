@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 import se.gendut.klipp.R
 import se.gendut.klipp.Str
+import se.gendut.klipp.engine.QtMeta.setSource
 
 /**
  * Reverse (the engine's reverse). Media3 cannot play backwards, so the clip's source range is turned into a file that
@@ -289,7 +290,7 @@ object Reversals {
         }
         val ex = MediaExtractor()
         try {
-            ex.setDataSource(c, uri, null)
+            ex.setSource(c, uri)
             for (i in 0 until ex.trackCount) if (ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true) return i
             return null
         } finally { ex.release() }

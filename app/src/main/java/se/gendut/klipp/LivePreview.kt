@@ -49,6 +49,7 @@ import se.gendut.klipp.engine.placementOf
 import se.gendut.klipp.engine.at
 import kotlin.math.min
 import kotlin.math.roundToInt
+import se.gendut.klipp.engine.QtMeta.setSource
 
 /**
  * Still frames from the video for preview and scrubbing. The decoders (MediaMetadataRetriever) are reused
@@ -171,7 +172,7 @@ object Frames {
         // if opening fails the object is released (otherwise a native object leaked on every scrub step on a broken file)
         val x = extractors[uri] ?: android.media.MediaExtractor().also { e ->
             try {
-                e.setDataSource(context, uri, null)
+                e.setSource(context, uri)
                 val v = (0 until e.trackCount).firstOrNull { e.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true }
                     ?: error("no video track")
                 e.selectTrack(v)
@@ -210,7 +211,7 @@ object Frames {
                 val k = if (fast) "$uri@k${(at * 1000).roundToInt()}" else key(uri, sec, true)
                 synchronized(cache) { cache[k] }?.let { return@runCatching at to it }
                 val r = retrievers[uri] ?: MediaMetadataRetriever().also { m ->
-                    try { m.setDataSource(context, uri) } catch (t: Throwable) { m.release(); throw t }
+                    try { m.setSource(context, uri) } catch (t: Throwable) { m.release(); throw t }
                     retrievers[uri] = m
                 }
                 val us = (at * 1_000_000).toLong()

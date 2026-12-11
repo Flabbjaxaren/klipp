@@ -2,6 +2,7 @@ package se.gendut.klipp.engine
 
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+import se.gendut.klipp.engine.QtMeta.setSource
 
 /**
  * Preview playback only – work that never reaches the screen is skipped (export is not affected; its effects have no
@@ -102,7 +103,7 @@ object Occlusion {
                     }
                     val r = android.media.MediaMetadataRetriever()
                     try {
-                        r.setDataSource(context, uri)
+                        r.setSource(context, uri)
                         val w = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
                         val h = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
                         val rot = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0

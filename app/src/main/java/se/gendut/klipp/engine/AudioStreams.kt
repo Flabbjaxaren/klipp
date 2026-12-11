@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import se.gendut.klipp.R
 import se.gendut.klipp.Str
+import se.gendut.klipp.engine.QtMeta.setSource
 
 /**
  * A file's audio streams (Android's extractor: each audio track's channel count, in file order – the engine's
@@ -98,7 +99,7 @@ object AudioStreams {
         val r = runCatching {
             val ex = MediaExtractor()
             try {
-                ex.setDataSource(context, uri, null)
+                ex.setSource(context, uri)
                 val formats = (0 until ex.trackCount).map { ex.getTrackFormat(it) }.filter { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
                 formats.map { f -> if (f.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2 }.also { n ->
                     // (a stream's layout, when its format names it; else its decoder is asked in the background – F15)
@@ -931,7 +932,7 @@ object AudioStreams {
     /** What a stand-in is decoded from: the player's extractor (Media3's) or the device's (Android's), one interface. */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private class Src(c: Context, uri: Uri, player: Boolean) {
-        private val a: MediaExtractor? = if (player) null else MediaExtractor().also { e -> try { e.setDataSource(c, uri, null) } catch (t: Throwable) { e.release(); throw t } }
+        private val a: MediaExtractor? = if (player) null else MediaExtractor().also { e -> try { e.setSource(c, uri) } catch (t: Throwable) { e.release(); throw t } }
         private val m = if (!player) null else androidx.media3.inspector.MediaExtractorCompat(androidx.media3.extractor.DefaultExtractorsFactory(),
             androidx.media3.datasource.DefaultDataSource.Factory(c)).also { e -> try { e.setDataSource(uri, 0) } catch (t: Throwable) { e.release(); throw t } }
         val trackCount: Int get() = a?.trackCount ?: m!!.trackCount

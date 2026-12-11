@@ -32,6 +32,7 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import se.gendut.klipp.R
 import se.gendut.klipp.Str
+import se.gendut.klipp.engine.QtMeta.setSource
 
 /** Color correction for the whole sequence (values −1..1, 0 = neutral). */
 data class Look(
@@ -2093,7 +2094,7 @@ object Exporter {
     private fun recordedAt(context: Context, uri: Uri): Long? {
         val r = android.media.MediaMetadataRetriever()
         return try {
-            r.setDataSource(context, uri)
+            r.setSource(context, uri)
             val d = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DATE) ?: return null
             // "yyyyMMddTHHmmss.SSSZ" (sometimes without the milliseconds); 1904 and 1970 = no date
             val digits = d.filter { it.isDigit() }
@@ -2146,7 +2147,7 @@ object Exporter {
         check(got < 0 || got == length) { Str.t(R.string.playback_copy_not_whole, got, length) }
         val tracks = runCatching {
             val ex = android.media.MediaExtractor()
-            try { ex.setDataSource(context, uri, null); ex.trackCount } finally { ex.release() }
+            try { ex.setSource(context, uri); ex.trackCount } finally { ex.release() }
         }.getOrDefault(0)
         check(tracks > 0) { Str.t(R.string.playback_copy_unreadable) }
     }

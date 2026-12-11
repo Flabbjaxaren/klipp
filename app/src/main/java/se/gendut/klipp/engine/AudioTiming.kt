@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import se.gendut.klipp.engine.QtMeta.setSource
 
 /**
  * Whether a file's audio stream plays in time when it is played by its sample count. Media3 places a file's audio by
@@ -299,7 +300,7 @@ object AudioTiming {
 
     private fun android(context: Context, uri: Uri): Reader {
         val ex = MediaExtractor()
-        try { ex.setDataSource(context, uri, null) } catch (e: Exception) { ex.release(); throw CantOpen("the file can't be opened (${e.message ?: e.javaClass.simpleName})") }
+        try { ex.setSource(context, uri) } catch (e: Exception) { ex.release(); throw CantOpen("the file can't be opened (${e.message ?: e.javaClass.simpleName})") }
         return object : Reader {
             override val trackCount get() = ex.trackCount
             override fun format(i: Int) = ex.getTrackFormat(i)

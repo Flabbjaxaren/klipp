@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import se.gendut.klipp.engine.QtMeta.setSource
 
 /**
  * A video clip's in point on its file's own frames: the in point the timeline has (a split at the playhead, a trim) lies
@@ -102,7 +103,7 @@ object FrameSnap {
     fun firstFrameUs(context: Context, uri: Uri, inUs: Long): Long? {
         val ex = android.media.MediaExtractor()
         try {
-            ex.setDataSource(context, uri, null)
+            ex.setSource(context, uri)
             val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true } ?: return null
             ex.selectTrack(track)
             val from = (inUs - LEAD_US).coerceAtLeast(0L)

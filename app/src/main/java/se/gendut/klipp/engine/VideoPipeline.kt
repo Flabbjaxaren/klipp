@@ -23,6 +23,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.DefaultGlObjectsProvider
 import androidx.media3.effect.DefaultVideoFrameProcessor
 import androidx.media3.effect.KlippPrecision
+import se.gendut.klipp.engine.QtMeta.setSource
 
 /**
  * The video chain: precision, bit depth and the display surface.
@@ -139,7 +140,7 @@ object VideoPipeline {
         val d = runCatching {
             val ex = MediaExtractor()
             try {
-                ex.setDataSource(context, uri, null)
+                ex.setSource(context, uri)
                 val f = (0 until ex.trackCount).map { ex.getTrackFormat(it) }.firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
                 f?.let { depthOf(it) } ?: 8
             } finally {

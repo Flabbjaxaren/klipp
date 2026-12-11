@@ -101,6 +101,7 @@ import se.gendut.klipp.engine.ProgramPlayback
 import se.gendut.klipp.engine.ProjectController
 import se.gendut.klipp.engine.SourcePlayback
 import kotlin.math.abs
+import se.gendut.klipp.engine.QtMeta.setSource
 
 // ------------------------------------------------------------------ thumbnails
 
@@ -134,7 +135,7 @@ object Thumbs {
             runCatching {
                 val r = retrievers.getOrPut(uri) {
                     // if setDataSource fails the retriever is released right away (otherwise it leaks)
-                    MediaMetadataRetriever().also { m -> try { m.setDataSource(context, uri) } catch (e: Exception) { m.release(); throw e } }
+                    MediaMetadataRetriever().also { m -> try { m.setSource(context, uri) } catch (e: Exception) { m.release(); throw e } }
                 }
                 val us = (atSec * 1_000_000).toLong()
                 // scaled down directly in the decoder (no full-resolution image in the app's memory)

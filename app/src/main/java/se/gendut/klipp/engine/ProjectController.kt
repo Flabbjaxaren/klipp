@@ -35,6 +35,7 @@ import se.gendut.klipp.trackRows
 import se.gendut.klipp.v1Row
 import se.gendut.klipp.videoRow
 import kotlin.math.abs
+import se.gendut.klipp.engine.QtMeta.setSource
 
 /**
  * Connects the UI to the FilmCraft engine. The engine owns the project; the UI gets snapshots and
@@ -707,7 +708,7 @@ class ProjectController(
             runCatching {
                 val x = android.media.MediaExtractor()
                 try {
-                    x.setDataSource(context, u, null)
+                    x.setSource(context, u)
                     (0 until x.trackCount).map { x.getTrackFormat(it) }
                         .firstOrNull { it.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true && it.containsKey(android.media.MediaFormat.KEY_FRAME_RATE) }
                         ?.let { f -> runCatching { f.getInteger(android.media.MediaFormat.KEY_FRAME_RATE).toDouble() }.getOrElse { f.getFloat(android.media.MediaFormat.KEY_FRAME_RATE).toDouble() } }
@@ -2207,7 +2208,7 @@ class ProjectController(
         val made = runCatching {
             val r = android.media.MediaMetadataRetriever()
             try {
-                r.setDataSource(context, uri)
+                r.setSource(context, uri)
                 val us = ((c.sourceIn + 0.5) * 1_000_000).toLong()
                 val b = (if (android.os.Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 480)
                 else r.getFrameAtTime(us)) ?: return@runCatching false
@@ -3295,7 +3296,7 @@ class ProjectController(
         val video = runCatching {
             val m = android.media.MediaMetadataRetriever()
             try {
-                m.setDataSource(context, u)
+                m.setSource(context, u)
                 val w = m.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
                 val h = m.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
                 val rot = m.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0

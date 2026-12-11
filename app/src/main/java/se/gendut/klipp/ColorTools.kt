@@ -80,6 +80,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import se.gendut.klipp.engine.QtMeta.setSource
 
 // ------------------------------------------------------------------ node LUT
 
@@ -1225,7 +1226,7 @@ object StabService {
     internal fun aspectOf(ctx: Context, uri: android.net.Uri): Float? = runCatching {
         val r = android.media.MediaMetadataRetriever()
         try {
-            r.setDataSource(ctx, uri)
+            r.setSource(ctx, uri)
             val w = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toFloat()
             val h = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toFloat()
             val rot = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0

@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
+import se.gendut.klipp.engine.QtMeta.setSource
 
 /**
  * A file's samples for the app's own audio reading (waveforms, reversed sound, rendered effects): Android's extractor,
@@ -40,7 +41,7 @@ class AudioExtractor private constructor(
          */
         fun open(c: Context, uri: Uri): AudioExtractor {
             val a = MediaExtractor()
-            val opened = try { a.setDataSource(c, uri, null); null } catch (t: Throwable) { t }
+            val opened = try { a.setSource(c, uri); null } catch (t: Throwable) { t }
             if (opened == null && hasAudio(a.trackCount) { a.getTrackFormat(it).getString(MediaFormat.KEY_MIME) }) return AudioExtractor(a, null)
             val m = runCatching {
                 androidx.media3.inspector.MediaExtractorCompat(

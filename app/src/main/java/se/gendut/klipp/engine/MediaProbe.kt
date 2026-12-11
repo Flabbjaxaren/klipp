@@ -5,6 +5,7 @@ import android.media.MediaFormat
 import android.net.Uri
 import androidx.media3.inspector.MediaExtractorCompat
 import java.util.concurrent.ConcurrentHashMap
+import se.gendut.klipp.engine.QtMeta.setSource
 
 /**
  * File durations and start times according to Media3 – the same file reader that playback and export use.
@@ -128,7 +129,7 @@ object MediaProbe {
     private fun measuredRate(context: Context, uri: Uri): Double? = runCatching {
         val ex = android.media.MediaExtractor()
         try {
-            ex.setDataSource(context, uri, null)
+            ex.setSource(context, uri)
             val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true } ?: return@runCatching null
             ex.selectTrack(track)
             val times = ArrayList<Long>()

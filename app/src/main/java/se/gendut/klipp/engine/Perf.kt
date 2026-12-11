@@ -14,6 +14,7 @@ import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.common.C
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import se.gendut.klipp.engine.QtMeta.setSource
 
 /**
  * Performance for the phone's (Snapdragon) hardware: how the players buffer, when late frames are dropped
@@ -184,7 +185,7 @@ object Perf {
         val r = runCatching {
             val ex = MediaExtractor()
             try {
-                ex.setDataSource(context, uri, null)
+                ex.setSource(context, uri)
                 val f = (0 until ex.trackCount).map { ex.getTrackFormat(it) }.firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
                     ?: return@runCatching false
                 hdrFormat(f)
@@ -216,7 +217,7 @@ object Perf {
         val r = runCatching {
             val ex = MediaExtractor()
             try {
-                ex.setDataSource(context, uri, null)
+                ex.setSource(context, uri)
                 val f = (0 until ex.trackCount).map { ex.getTrackFormat(it) }.firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
                     ?: return@runCatching null
                 val mime = f.getString(MediaFormat.KEY_MIME) ?: ""

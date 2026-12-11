@@ -15,6 +15,7 @@ import se.gendut.klipp.R
 import se.gendut.klipp.Str
 import java.io.File
 import java.security.MessageDigest
+import se.gendut.klipp.engine.QtMeta.setSource
 
 /**
  * Freeze frames (the engine's frame hold): the held frame as a picture on disk. Media3 cannot stop a video, so playback
@@ -314,7 +315,7 @@ object FrameHolds {
         se.gendut.klipp.CrashReport.note("freeze frame: no frame from the video chain for ${uri.lastPathSegment} at $sec s – Android's frame grabber (8 bits)")
         val r = MediaMetadataRetriever()
         try {
-            r.setDataSource(c, uri)
+            r.setSource(c, uri)
             var bmp = Headroom.fix(uri, r.getFrameAtTime((sec * 1_000_000).toLong(), MediaMetadataRetriever.OPTION_CLOSEST)) ?: error("no frame at $sec s")
             val longest = maxOf(bmp.width, bmp.height)
             if (longest > side) {

@@ -13,6 +13,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import se.gendut.klipp.engine.QtMeta.setSource
 
 /**
  * A folder of DNGs as a RAW video – PhotonCamera's raw video ("DNG (folder)": the frames RAW_00001.dng … in a hidden
@@ -215,7 +216,7 @@ internal object DngSeq : RawLib {
     private fun soundFormat(ctx: Context, uri: Uri): Pair<Int, Int> = runCatching {
         val ex = MediaExtractor()
         try {
-            ex.setDataSource(ctx, uri, null)
+            ex.setSource(ctx, uri)
             val i = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: return@runCatching 0 to 0
             val f = ex.getTrackFormat(i)
             f.getInteger(MediaFormat.KEY_SAMPLE_RATE) to f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
@@ -237,7 +238,7 @@ internal object DngSeq : RawLib {
         val ex = MediaExtractor()
         var codec: MediaCodec? = null
         try {
-            ex.setDataSource(s.ctx, uri, null)
+            ex.setSource(s.ctx, uri)
             val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: return null
             ex.selectTrack(track)
             val fmt = ex.getTrackFormat(track)
