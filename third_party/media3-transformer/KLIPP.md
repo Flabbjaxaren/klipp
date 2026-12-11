@@ -7,6 +7,11 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
 
 ## Changes
 
+- `MuxerWrapper.addTrackFormat`: a QuickTime (`mdta`) metadata entry with an empty value is not passed to the muxer
+  (`isEmptyMdtaEntry`). Media3 copies a source's metadata into what it writes; Blackmagic Camera leaves its project,
+  title and director fields empty, and Android's own MP4 reader (MediaExtractor, MediaMetadataRetriever, the media
+  scanner) refuses a whole file with such an entry – an export or proxy of a timeline beginning with such a clip had no
+  length and no picture in the gallery and other apps (issue #21's export side). `KlippMuxerMetadataTest` in the app.
 - `ExoPlayerAssetLoader.getProgress`: an item shorter than a millisecond reports progress 0. Media3 computed the
   percentage over the duration in whole milliseconds and divided by zero – the export failed with "Unexpected runtime
   error". A render's pre-roll can begin in a clip's last fraction of a frame where its file ends (a transition whose

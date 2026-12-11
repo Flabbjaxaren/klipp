@@ -485,7 +485,15 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 
     if (format.metadata != null) {
       for (int i = 0; i < format.metadata.length(); i++) {
-        muxer.addMetadataEntry(format.metadata.get(i));
+        Metadata.Entry entry = format.metadata.get(i);
+        // Klipp: a QuickTime metadata entry with an empty value is left out. Android's own MP4 reader (MediaExtractor,
+        // MediaMetadataRetriever, the media scanner) refuses a whole file with one, and Blackmagic Camera leaves its
+        // project, title and director fields empty: copied on, an export or proxy of its clip had no length or
+        // picture for the gallery and every other app.
+        if (isEmptyMdtaEntry(entry)) {
+          continue;
+        }
+        muxer.addMetadataEntry(entry);
       }
     }
 
@@ -794,5 +802,11 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
               /* multiplier= */ C.BITS_PER_BYTE * C.MICROS_PER_SECOND,
               /* divisor= */ endTimeUs - startTimeUs);
     }
+  }
+
+  /** Klipp: whether [entry] is a QuickTime ({@code mdta}) metadata entry without a value (see {@link #addTrackFormat}). */
+  public static boolean isEmptyMdtaEntry(Metadata.Entry entry) {
+    return entry instanceof androidx.media3.container.MdtaMetadataEntry
+        && ((androidx.media3.container.MdtaMetadataEntry) entry).value.length == 0;
   }
 }
