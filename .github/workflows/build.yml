@@ -71,6 +71,8 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           # (the module lock was made on macOS: module extensions may resolve differently on Linux)
           KLIPP_MP_LOCKFILE=update KLIPP_MP_JOBS=4 tools/mediapipe/build.sh
+          # (Bazel leaves its output base read-only: make it writable before removing it for disk space)
+          chmod -R u+w third_party/mediapipe/work/bazel third_party/mediapipe/work/src
           rm -rf third_party/mediapipe/work/bazel third_party/mediapipe/work/src
       # v5: Node 24 and MIT throughout (v6 moved its caching into a separately licensed, proprietary component)
       - uses: gradle/actions/setup-gradle@v5
