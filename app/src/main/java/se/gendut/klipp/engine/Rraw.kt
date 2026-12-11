@@ -14,7 +14,9 @@ import java.util.concurrent.ConcurrentHashMap
  * one file with the sound and each frame's levels and white balance, instead of a folder of DNGs. Read by
  * src/main/cpp/rraw_jni.cpp and developed on the GPU like MotionCam RAW (McrawConvert): the header's colour matrices
  * and CFA, each frame's own black, white and as-shot neutral (its META record), the turn the phone was held at.
- * The file has no lens shading maps (none are applied).
+ * The lens shading maps newer Rawr builds write into their META records are applied as MotionCam's are (#22: placed by
+ * the header's "shadingMapArea" and "area"); a file without them develops as before (its vignetting stays). Map reading
+ * after Klipp Lab, by utalpt.
  */
 internal object Rraw : RawLib {
     private val loadError: Throwable? = runCatching { System.loadLibrary("klipp_raw") }.exceptionOrNull()
@@ -28,9 +30,22 @@ internal object Rraw : RawLib {
     @JvmStatic private external fun nativeDecodeTo(h: Long, index: Int, out: ByteBuffer): String?
     @JvmStatic private external fun nativeAudio(h: Long, t0: LongArray): ShortArray?
     @JvmStatic private external fun nativeAudioBlocks(h: Long): LongArray?
+    @JvmStatic private external fun nativeShadingTimes(h: Long): LongArray?
+    @JvmStatic private external fun nativeShadingMap(h: Long, index: Int): FloatArray?
 
-    /** What an open file is: the info JSON (MotionCam's keys), its frames' times and the per-frame levels. */
-    private class Open(val info: String, val times: LongArray, val cfa: String, val metas: DoubleArray, val neutral: JSONArray)
+    /**
+     * A lens shading map as the develop takes it (MotionCam's keys): [json] four channel arrays R, G even, G odd, B, row by
+     * row, [cols] × [rows] points; from the META record at [time].
+     */
+    private class Shading(val time: Long, val json: JSONArray, val cols: Int, val rows: Int)
+
+    /**
+     * What an open file is: the info JSON (MotionCam's keys), its frames' times and the per-frame levels; its lens shading
+     * maps, and where the stored frame lies in the area they cover ([origin], pixels; [span] that area's size – null: the
+     * whole frame).
+     */
+    private class Open(val info: String, val times: LongArray, val cfa: String, val metas: DoubleArray, val neutral: JSONArray,
+                       val shading: List<Shading> = emptyList(), val origin: JSONArray? = null, val span: JSONArray? = null)
     private val open = ConcurrentHashMap<Long, Open>()
 
     override val heavyFrames get() = true
@@ -67,6 +82,15 @@ internal object Rraw : RawLib {
                     "forwardMatrix2" to "forwardMatrix2", "calibration1" to "calibrationMatrix1", "calibration2" to "calibrationMatrix2"))
                 cam.optJSONArray(from)?.takeIf { it.length() == 9 }?.let { container.put(to, it) }
             val metas = nativeMetas(h) ?: DoubleArray(0)
+            val shading = runCatching {
+                val ts = nativeShadingTimes(h) ?: LongArray(0)
+                ts.indices.mapNotNull { i ->
+                    val g = nativeShadingMap(h, i) ?: return@mapNotNull null
+                    val cols = g[0].toInt(); val rows = g[1].toInt()
+                    Shading(ts[i], shadingJson(g, cols, rows), cols, rows)
+                }
+            }.getOrElse { android.util.Log.e("KlippRraw", "shading", it); emptyList() }
+            if (shading.isNotEmpty()) android.util.Log.i("KlippRraw", "lens shading: ${shading.size} map(s) ${shading[0].cols}×${shading[0].rows}")
             val neutral = metaFor(metas, times[0])?.let { JSONArray(listOf(metas[it + 6], metas[it + 7], metas[it + 8])) }
                 ?: head.optJSONArray("asShotNeutral") ?: JSONArray(listOf(1, 1, 1))
             val audio = head.optJSONObject("audio")
@@ -74,13 +98,33 @@ internal object Rraw : RawLib {
                 .put("firstFrame", JSONObject().put("width", fr[1]).put("height", fr[2]).put("asShotNeutral", neutral).put("orientation", 0))
                 .put("audioRate", audio?.optInt("rate", 0) ?: 0).put("audioChannels", audio?.optInt("channels", 0) ?: 0)
                 .put("rraw", JSONObject().put("fps", head.optInt("fps", 30)).put("device", head.optString("device")).put("mode", head.optString("videoMode")))
-            open[h] = Open(info.toString(), times, cfa, metas, neutral)
+            open[h] = Open(info.toString(), times, cfa, metas, neutral, shading, origin(head, cam), span(head, cam))
             return h
         } catch (e: Throwable) {
             android.util.Log.e("KlippRraw", "open", e)
             runCatching { nativeClose(h) }
             return 0
         }
+    }
+
+    /** The native map ([cols], [rows], then gains[rows][cols][4]) as the develop's four channel arrays. */
+    internal fun shadingJson(g: FloatArray, cols: Int, rows: Int): JSONArray =
+        JSONArray((0 until 4).map { c -> JSONArray((0 until cols * rows).map { k -> g[2 + k * 4 + c].toDouble() }) })
+
+    /**
+     * Where the stored frame lies in the area the maps cover: the header's "shadingMapArea" {x, y, width, height} (on the
+     * raw frame) and "area" {x, width, rows} (the stored frame inside it). Null without a map area.
+     */
+    internal fun origin(head: JSONObject, cam: JSONObject): JSONArray? {
+        val sm = head.optJSONObject("shadingMapArea") ?: cam.optJSONObject("shadingMapArea") ?: return null
+        val ar = head.optJSONObject("area") ?: cam.optJSONObject("area")
+        return JSONArray(listOf((ar?.optInt("x", 0) ?: 0) - sm.optInt("x", 0), -sm.optInt("y", 0)))
+    }
+
+    /** The size of the area the maps cover (see [origin]); null when the header gives none. */
+    internal fun span(head: JSONObject, cam: JSONObject): JSONArray? {
+        val sm = head.optJSONObject("shadingMapArea") ?: cam.optJSONObject("shadingMapArea") ?: return null
+        return sm.takeIf { it.optInt("width", 0) > 0 && it.optInt("height", 0) > 0 }?.let { JSONArray(listOf(it.optInt("width"), it.optInt("height"))) }
     }
 
     /** The META record (index into [metas], 10 values each) nearest the frame time [ts] (it may come before or after the frame). */
@@ -120,6 +164,13 @@ internal object Rraw : RawLib {
             m.put("iso", mm[i + 9].toInt())
         }
         if (!m.has("asShotNeutral")) m.put("asShotNeutral", o.neutral)
+        // the frame's lens shading map: the last one written up to its META (a short META keeps the last)
+        val at = metaFor(o.metas, o.times[index])?.let { o.metas[it].toLong() } ?: o.times[index]
+        (o.shading.lastOrNull { it.time <= at } ?: o.shading.firstOrNull())?.let { s ->
+            m.put("lensShadingMap", s.json).put("lensShadingMapWidth", s.cols).put("lensShadingMapHeight", s.rows)
+            o.origin?.let { m.put("lensShadingMapOrigin", it) }
+            o.span?.let { m.put("lensShadingMapSpan", it) }
+        }
         return m.toString()
     }
 

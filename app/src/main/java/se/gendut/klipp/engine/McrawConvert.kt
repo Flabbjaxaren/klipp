@@ -904,6 +904,10 @@ object McrawConvert {
                 GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, sw, sh, GLES30.GL_RGBA, GLES30.GL_FLOAT, data)
                 GLES30.glUniform1i(loc("useShade"), 1)
                 GLES30.glUniform2i(loc("grid"), sw, sh)
+                // a map over another area than the stored frame (Rawr's .rraw, #22): where the frame lies in it, its size
+                val so = meta.optJSONArray("lensShadingMapOrigin"); val ss = meta.optJSONArray("lensShadingMapSpan")
+                GLES30.glUniform2f(loc("shadeOrigin"), so?.optDouble(0, 0.0)?.toFloat() ?: 0f, so?.optDouble(1, 0.0)?.toFloat() ?: 0f)
+                GLES30.glUniform2f(loc("shadeSpan"), ss?.optDouble(0, 0.0)?.toFloat() ?: 0f, ss?.optDouble(1, 0.0)?.toFloat() ?: 0f)
             } else GLES30.glUniform1i(loc("useShade"), 0)
 
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
@@ -974,6 +978,8 @@ uniform ivec4 colorAt;
 uniform ivec4 shadeAt;
 uniform ivec2 size;   // the picture (rows from the top)
 uniform ivec2 full;   // the whole frame: the lens shading map covers it
+uniform vec2 shadeOrigin;   // the stored frame's place in the area the map covers (a .rraw's crop; 0: the frame's own)
+uniform vec2 shadeSpan;     // and that area's size (0: the whole frame)
 uniform ivec2 grid;
 uniform int useShade;
 uniform int draft;
@@ -995,7 +1001,8 @@ float atf(vec4 v, int i) { return i == 0 ? v.x : i == 1 ? v.y : i == 2 ? v.z : v
 // the lens shading gains of the four map channels at pixel p (bilinear on the grid); 1 without a map
 vec4 shading4(ivec2 p) {
     if (useShade == 0) return vec4(1.0);
-    vec2 g = (vec2(p) + 0.5) / vec2(full) * vec2(grid - 1);
+    vec2 sp = shadeSpan.x > 0.0 ? shadeSpan : vec2(full);
+    vec2 g = (vec2(p) + shadeOrigin + 0.5) / sp * vec2(grid - 1);
     ivec2 g0 = clamp(ivec2(floor(g)), ivec2(0), grid - 1);
     ivec2 g1 = min(g0 + 1, grid - 1);
     vec2 f = g - vec2(g0);
