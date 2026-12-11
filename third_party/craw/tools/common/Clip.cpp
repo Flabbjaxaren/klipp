@@ -377,7 +377,7 @@ std::string Clip::gcsv(const std::string& orientation) const {
     }
     if (gyro.empty()) return {};
     const json::Value meta = json::parseOrEmpty(reader_.metaJson());
-    // RawLens RAW takes before "imuAxes": "android" stored gyro mapped to its
+    // Takes from before "imuAxes": "android" stored gyro mapped to its
     // burst pipeline's camera frame (gyroMapperVersion 1) while accel stayed
     // in Android axes. Undo that mapping so both sensors share Android axes.
     if (meta["imuAxes"].str("") != "android" && meta["gyroMapperVersion"].num(0) == 1) {
@@ -498,7 +498,7 @@ std::vector<uint8_t> Clip::frameDng(size_t i, uint32_t padTo, unsigned threads) 
     }
     if (fm["exposureTime"].isNumber()) {
         const double ns = fm["exposureTime"].num();
-        ifd.rationals(33434, {ns > 1000 ? ns / 1e9 : ns}, false);  // RawLens stores ns
+        ifd.rationals(33434, {ns > 1000 ? ns / 1e9 : ns}, false);  // SPEC.md: ns; small values are seconds
     }
     if (fm["iso"].isNumber()) ifd.shorts(34855, {static_cast<uint16_t>(std::clamp(fm["iso"].num(), 1.0, 65535.0))});
     ifd.bytes(50706, {1, 4, 0, 0});

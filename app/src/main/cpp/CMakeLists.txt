@@ -37,6 +37,7 @@ set(CRAW_ROOT ${KLIPP_ROOT}/third_party/craw)
 add_library(klipp_craw SHARED
     craw_jni.cpp
     ${CRAW_ROOT}/src/Decoder.cpp
+    ${CRAW_ROOT}/src/Dense.cpp
     ${CRAW_ROOT}/src/Reader.cpp
     ${CRAW_ROOT}/tools/common/Clip.cpp
 )

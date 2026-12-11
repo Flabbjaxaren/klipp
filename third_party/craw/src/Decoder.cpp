@@ -3,6 +3,7 @@
 #include <craw/Decoder.h>
 
 #include "Crc32c.h"
+#include "Dense.h"
 
 #include <algorithm>
 #include <array>
@@ -312,11 +313,13 @@ void decodeTileLive(const uint8_t* d, size_t len, uint32_t tw, uint32_t th, int3
         }
 }
 
+#include "NoiseLive.h"
+
 }  // namespace
 
 FrameInfo probeFrame(const uint8_t* p, size_t size) {
     if (!p || size < kHeaderSize) throw DecodeError("craw: payload too small");
-    if (p[0] < 1 || p[0] > 4) throw DecodeError("craw: unknown codec id");
+    if (p[0] < 1 || p[0] > 6) throw DecodeError("craw: unknown codec id");
     FrameInfo f;
     f.bitDepth = p[1];
     if (p[2] > 4 || (p[2] == 4 && p[0] == 1)) throw DecodeError("craw: bad CFA");
@@ -343,9 +346,11 @@ FrameInfo decodeFrame(const uint8_t* p, size_t size, std::vector<uint16_t>& out,
     const uint32_t tilesX = (pw + f.tile - 1) / f.tile, tilesY = (ph + f.tile - 1) / f.tile;
     const uint32_t count = rd32(p + 20);
     if (count != tilesX * tilesY) throw DecodeError("craw: tile count mismatch");
-    const size_t tableEnd = kHeaderSize + 4 * (size_t{count} + 1);
+    StepTable steps;
+    const size_t tableStart = kHeaderSize + (f.codec == 6 ? steps.parse(p + kHeaderSize, size - kHeaderSize, f.bitDepth) : 0);
+    const size_t tableEnd = tableStart + 4 * (size_t{count} + 1);
     if (tableEnd > size) throw DecodeError("craw: truncated tile table");
-    const uint8_t* table = p + kHeaderSize;
+    const uint8_t* table = p + tableStart;
     const uint8_t* base = p + tableEnd;
     const size_t dataSize = size - tableEnd;
     for (uint32_t t = 0; t < count; ++t)
@@ -373,6 +378,14 @@ FrameInfo decodeFrame(const uint8_t* p, size_t size, std::vector<uint16_t>& out,
                 if (d[0] == 1) {
                     if (len != 1 + 8 * n) throw DecodeError("craw: bad stored tile size");
                     for (size_t i = 0; i < 4 * n; ++i) planes[i] = rd16(d + 1 + 2 * i);
+                } else if (d[0] == 0 && f.codec == 6) {
+                    decodeNoiseLive(d, len, tw, th, f, steps, planes.data());
+                } else if (d[0] == 0 && f.codec == 5) {
+                    uint16_t* dst = out.data() + size_t{2} * ty * f.width + 2 * tx;
+                    if (const char* problem = detail::denseDecodeTile(d, len, f.bitDepth, static_cast<int>(f.cfa),
+                                                                      f.riceInit, tw, th, dst, f.width))
+                        throw DecodeError(problem);
+                    continue;
                 } else if (d[0] == 0 && f.codec == 4) {
                     decodeCompact(d,len,tw,th,1 << (f.bitDepth-1),planes.data());
                 } else if (d[0] == 0 && f.codec == 3) {

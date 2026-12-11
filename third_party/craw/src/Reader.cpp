@@ -149,7 +149,8 @@ void Reader::scan() {
         const uint8_t* body = d + pos + kChunkHeader;
         if (std::memcmp(d + pos, "FRAM", 4) == 0 && size >= kFramHeader)
             c.timestampNs = static_cast<int64_t>(rd64(body + 8));
-        else if ((std::memcmp(d + pos, "AUDI", 4) == 0 || std::memcmp(d + pos, "LSHD", 4) == 0) && size >= 8)
+        else if ((std::memcmp(d + pos, "AUDI", 4) == 0 || std::memcmp(d + pos, "LSHD", 4) == 0 ||
+                  std::memcmp(d + pos, "THMB", 4) == 0) && size >= 8)
             c.timestampNs = static_cast<int64_t>(rd64(body));
         pos += kChunkHeader + size + kChunkTail;
         if (std::memcmp(c.fourcc.data(), "INDX", 4) == 0) { sawIndex = true; break; }
@@ -222,6 +223,48 @@ bool Reader::scanIndex() {
 
 std::string_view Reader::payload(const ChunkRef& c) const {
     return {reinterpret_cast<const char*>(data_ + c.offset + kChunkHeader), static_cast<size_t>(c.size)};
+}
+
+std::string_view Reader::thumbnail() const {
+    for (const ChunkRef& c : chunks_) {
+        if (std::memcmp(c.fourcc.data(), "THMB", 4) != 0 || c.size < 8 + 4) continue;
+        if (rd64(data_ + c.offset + 8) != c.size || !crcOk(c)) continue;
+        const std::string_view jpeg = payload(c).substr(8);
+        if (jpeg[0] == '\xFF' && jpeg[1] == '\xD8') return jpeg;
+    }
+    return {};
+}
+
+RgbImage Reader::thumbnailRgb() const {
+    constexpr uint32_t kMaxEdge = 2 * 4096;  // samples; refuse absurd sizes before allocating
+    for (const ChunkRef& c : chunks_) {
+        if (std::memcmp(c.fourcc.data(), "THMB", 4) != 0 || c.size < 8 + 4) continue;
+        if (rd64(data_ + c.offset + 8) != c.size || !crcOk(c)) continue;
+        const uint8_t* p = data_ + c.offset + kChunkHeader + 8;
+        const size_t size = static_cast<size_t>(c.size) - 8;
+        if (p[0] == 0xFF) continue;  // JPEG
+        try {
+            const FrameInfo info = probeFrame(p, size);
+            if (info.cfa != Cfa::RGB || info.bitDepth != 8 || info.width > kMaxEdge || info.height > kMaxEdge) continue;
+            std::vector<uint16_t> cells;
+            decodeFrame(p, size, cells);
+            RgbImage out{info.width / 2, info.height / 2, {}};
+            out.rgb.resize(size_t{3} * out.width * out.height);
+            uint8_t* d = out.rgb.data();
+            for (uint32_t y = 0; y < out.height; ++y) {
+                const uint16_t *top = cells.data() + size_t{2} * y * info.width, *bottom = top + info.width;
+                for (uint32_t x = 0; x < out.width; ++x, d += 3) {
+                    d[0] = static_cast<uint8_t>(top[2 * x]);
+                    d[1] = static_cast<uint8_t>(top[2 * x + 1]);
+                    d[2] = static_cast<uint8_t>(bottom[2 * x]);
+                }
+            }
+            return out;
+        } catch (const DecodeError&) {
+            continue;  // damaged or from a newer codec: as if absent
+        }
+    }
+    return {};
 }
 
 FrameRecord Reader::frame(size_t i) const {

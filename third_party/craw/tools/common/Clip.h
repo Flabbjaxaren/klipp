@@ -2,7 +2,7 @@
 //
 // A .CRAW take as CinemaDNG: per-frame DNG files and one WAV file, used by
 // craw2dng and craw_mount. Accepts both the SPEC.md META layout
-// ("sensor"/"lens"/"video") and the flat RawLens keys (blackLevel,
+// ("sensor"/"lens"/"video") and a flat key layout (blackLevel,
 // colorMatrix1, sensorArrangment, ...).
 #pragma once
 
