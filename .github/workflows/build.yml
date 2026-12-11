@@ -64,6 +64,12 @@ jobs:
         with:
           path: third_party/mediapipe/work/repocache
           key: mediapipe-repocache-${{ hashFiles('tools/mediapipe/build.sh', 'tools/mediapipe/patches/**', 'tools/mediapipe/MODULE.bazel.lock') }}
+      - name: MediaPipe from the cache
+        if: steps.mediapipe.outputs.cache-hit == 'true'
+        # The cache key hashes exactly the files the release build's freshness check compares by date
+        # (tools/mediapipe, *.md excepted), so a hit was built from these sources; the checkout gave them today's
+        # date and the restored AAR kept its own – give the AAR a date after them.
+        run: touch third_party/mediapipe/out/*
       - name: Build MediaPipe
         if: steps.mediapipe.outputs.cache-hit != 'true'
         run: |
