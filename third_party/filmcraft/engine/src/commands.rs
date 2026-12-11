@@ -1161,6 +1161,25 @@ pub(crate) struct AudioPlacementSpec {
 /// tracks below. The count is capped at [`crate::sequence_tools::MAX_TRACKS`] (the map comes from
 /// project files and scripts: never trusted).
 pub(crate) fn audio_placement_specs(clips: &[Vec<u16>], streams: usize) -> Vec<AudioPlacementSpec> {
+    audio_placement_specs_skipping(clips, streams, |_| false)
+}
+
+/// [`audio_placement_specs`] for a media item's own streams: a further stream (k ≥ 1) that no reader
+/// here knows ([`placeable_stream`]) gets no clip – it would only ever play silence. The streams that
+/// are placed keep their numbers (`audio_stream`); the tracks below close up. Klipp: an iPhone 16's
+/// spatial audio (Apple's APAC, beside its stereo AAC) came in as a silent second audio clip (#20).
+pub(crate) fn media_audio_placement_specs(clips: &[Vec<u16>], streams: &[filmcraft_media::AudioStreamInfo]) -> Vec<AudioPlacementSpec> {
+    audio_placement_specs_skipping(clips, streams.len(), |k| streams.get(k).is_some_and(|a| !placeable_stream(a)))
+}
+
+/// Whether a further audio stream gets a clip when its item is placed: not when the container
+/// reader named no codec it knows (`"unknown"`: a sample entry such as `apac`, Apple's positional
+/// audio, that no decoder here or in the phone reads). Stream 0 is always placed.
+pub(crate) fn placeable_stream(a: &filmcraft_media::AudioStreamInfo) -> bool {
+    !a.codec.eq_ignore_ascii_case("unknown")
+}
+
+fn audio_placement_specs_skipping(clips: &[Vec<u16>], streams: usize, skip: impl Fn(usize) -> bool) -> Vec<AudioPlacementSpec> {
     let mut specs = vec![AudioPlacementSpec { track_offset: 0, audio_stream: 0, source_channels: None }];
     let extra = clips.iter().skip(1).take(crate::sequence_tools::MAX_TRACKS.saturating_sub(1));
     specs.extend(extra.enumerate().map(|(k, chans)| AudioPlacementSpec {
@@ -1173,6 +1192,9 @@ pub(crate) fn audio_placement_specs(clips: &[Vec<u16>], streams: usize) -> Vec<A
     for stream in 1..streams.min(filmcraft_media::MAX_AUDIO_STREAMS) {
         if specs.len() >= crate::sequence_tools::MAX_TRACKS {
             break;
+        }
+        if skip(stream) {
+            continue;
         }
         specs.push(AudioPlacementSpec { track_offset: specs.len(), audio_stream: stream, source_channels: None });
     }
@@ -1385,8 +1407,7 @@ impl Session {
         let audio_lanes = if audio && has_audio {
             let media = self.project.resolve_media(item);
             let clips = media.and_then(|(_, m, _)| m.interpret.audio_channels.as_ref()).map(|m| m.clips.clone()).unwrap_or_default();
-            let streams = media.map_or(1, |(_, m, _)| m.info.audio_streams.len());
-            audio_placement_specs(&clips, streams).len()
+            media.map_or_else(|| audio_placement_specs(&clips, 1), |(_, m, _)| media_audio_placement_specs(&clips, &m.info.audio_streams)).len()
         } else {
             0
         };
@@ -1458,8 +1479,9 @@ pub(crate) fn place_item(s: &mut Session, placement: ItemPlacement<'_>) -> Resul
             // Modify ▸ Audio Channels with several audio clips: one per clip, on the tracks below
             let clips: Vec<Vec<u16>> =
                 p.resolve_media(item).and_then(|(_, m, _)| m.interpret.audio_channels.as_ref()).map(|m| m.clips.clone()).unwrap_or_default();
-            let streams = p.resolve_media(item).map_or(1, |(_, m, _)| m.info.audio_streams.len());
-            let specs = audio_placement_specs(&clips, streams);
+            let specs = p
+                .resolve_media(item)
+                .map_or_else(|| audio_placement_specs(&clips, 1), |(_, m, _)| media_audio_placement_specs(&clips, &m.info.audio_streams));
             let first = p.sequence(seq_id).and_then(|q| q.audio_tracks.iter().position(|t| t.id == adest)).unwrap_or(0);
             // too few audio tracks below the destination: grow the sequence from the destination track
             let tracks = ensure_audio_tracks(p, seq_id, first, specs.len(), label)?;

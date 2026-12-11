@@ -1827,6 +1827,44 @@ fn deleting_second_stream_sounds_needs_plain_delete() {
     assert_eq!(count(&b), vec![1, 1, 0, 0], "the plain delete takes just the two sounds");
 }
 
+/// [path]'s copy with its [n]th sound track's sample entry (counted from 0, in file order) renamed to [fourcc]: an
+/// iPhone 16's spatial audio track is an 'apac' entry beside the stereo AAC one (#20) – no reader here knows it.
+fn with_audio_entry_renamed(path: &str, n: usize, fourcc: &[u8; 4]) -> std::path::PathBuf {
+    let mut bytes = std::fs::read(path).unwrap();
+    // a sound track's 'stsd': version and flags, entry count, then its first entry – size(4) and fourcc ('mp4a')
+    let at: Vec<usize> = bytes.windows(4).enumerate().filter(|(i, w)| *w == b"stsd" && bytes.get(i + 16..i + 20) == Some(b"mp4a")).map(|(i, _)| i + 16).collect();
+    let i = *at.get(n).expect("the file has that many AAC sound tracks");
+    bytes[i..i + 4].copy_from_slice(fourcc);
+    let out = std::env::temp_dir().join(format!("klipp-{}-{}.mov", String::from_utf8_lossy(fourcc), std::process::id()));
+    std::fs::write(&out, bytes).unwrap();
+    out
+}
+
+#[test]
+fn a_second_sound_stream_no_reader_knows_gets_no_clip() {
+    let f = with_audio_entry_renamed(&media("three.mov"), 1, b"apac");
+    let mut b = Bridge::new();
+    ok(&mut b, "file.import", json!({"paths": [f.to_string_lossy()]}));
+    let snap: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    assert_eq!(snap["media"][0]["audioCodec"], "AAC", "{}", snap["media"]);
+    ok(&mut b, "file.newSequence", json!({"width": 1280, "height": 720, "fps": 25.0}));
+    ok(&mut b, "source.open", json!({"item": 1}));
+    ok(&mut b, "source.insert", json!({}));
+    let snap: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    let audio = snap["sequence"]["audio"].as_array().unwrap();
+    let placed: Vec<(usize, u64)> = audio.iter().enumerate()
+        .flat_map(|(t, tr)| tr["clips"].as_array().cloned().unwrap_or_default().into_iter().map(move |c| (t, c["audioStream"].as_u64().unwrap_or(0))))
+        .collect();
+    // streams 0 and 2 (both AAC) on the first two tracks; stream 1 (apac) nowhere, and no empty track for it
+    assert_eq!(placed, vec![(0, 0), (1, 2)], "{}", snap["sequence"]["audio"]);
+    // a new sequence from the clip makes tracks for the two sounds only
+    ok(&mut b, "file.newSequenceFromClip", json!({"items": [1]}));
+    let snap: Value = serde_json::from_str(&b.snapshot()).unwrap();
+    let audio = snap["sequence"]["audio"].as_array().unwrap();
+    assert_eq!(audio.iter().filter(|t| !t["clips"].as_array().unwrap().is_empty()).count(), 2, "{}", snap["sequence"]["audio"]);
+    let _ = std::fs::remove_file(f);
+}
+
 // ---------------------------------------------------------------- F68: continuous chains (engine/mix's native adapter)
 
 /// Klipp's catalog effects with audible settings (AudioFxCatalog.kt), each alone, and all of them in one chain.

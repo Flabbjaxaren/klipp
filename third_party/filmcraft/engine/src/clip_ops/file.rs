@@ -25,7 +25,7 @@ pub(super) fn sequence_from_clip(s: &mut Session, p: &Value) -> Result<Value> {
     let channels = media_root(&s.project, first).and_then(|(_, m, _)| m.info.audio().map(|a| a.channels)).unwrap_or(2);
     let n_audio = media_root(&s.project, first)
         .map(|(_, m, _)| {
-            crate::commands::audio_placement_specs(m.interpret.audio_channels.as_ref().map_or(&[], |a| a.clips.as_slice()), m.info.audio_streams.len()).len()
+            crate::commands::media_audio_placement_specs(m.interpret.audio_channels.as_ref().map_or(&[], |a| a.clips.as_slice()), &m.info.audio_streams).len()
         })
         .unwrap_or(1);
     let n0 = s.history.undo.len();

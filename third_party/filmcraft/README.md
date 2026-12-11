@@ -60,6 +60,21 @@ Tests: `project` (sounds and old files), `edit` (several sources, two streams, i
 the test that asserted the claim now asserts that both tracks keep their words) – both run on their own
 (`cargo test` in `third_party/filmcraft/project` or `edit`) – and the bridge's `rust/src/transcript_tests.rs`.
 
+### A sound stream no reader knows gets no clip (Klipp issue #20)
+
+An iPhone 16 MOV recorded with spatial audio holds a second sound track in Apple's APAC codec ('apac' sample entry)
+beside the stereo AAC one. The MP4 reader keeps it as an audio stream with the codec `"unknown"`, and placing the item
+put one audio clip per stream – a linked clip on the next track that only ever played silence.
+
+- `engine/src/commands.rs`: `media_audio_placement_specs(clips, streams)` – `audio_placement_specs` for an item's own
+  streams, leaving out a further stream (k ≥ 1) that `placeable_stream` refuses: one whose codec is `"unknown"`. The
+  streams that are placed keep their numbers; the tracks below close up. Stream 0 is always placed. `place_item` and
+  `placement_lanes` use it.
+- `engine/src/clip_ops/file.rs`: New Sequence From Clip counts the audio tracks the same way.
+
+Test: the bridge's `a_second_sound_stream_no_reader_knows_gets_no_clip` in `rust/src/tests.rs` (`three.mov` with its
+second sound track's entry renamed to `apac`; before the change it placed stream 1 on A2).
+
 ## Updating FilmCraft
 
 Moving the bridge to another FilmCraft commit means copying these crates again from that commit and doing the changes
