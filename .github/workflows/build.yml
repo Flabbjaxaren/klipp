@@ -7,7 +7,9 @@ on:
 jobs:
   android:
     name: App (unit tests, lint, release APK)
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest became 26.04 (GCC 15), whose headers refuse abseil's direct <bmi2intrin.h> include when
+    # MediaPipe's Bazel build compiles its host tools – 24.04 has GCC 13. Move on when MediaPipe's abseil is newer.
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
