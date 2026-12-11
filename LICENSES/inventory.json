@@ -30,7 +30,7 @@
   {
    "id": "craw-decoder",
    "component": "Cinematic RAW Studio Decoder",
-   "version": "cff9a90d7ce76daaa190652f9800495a0ce0905e",
+   "version": "dbfe0d1da98b7fc0b853325c9e7f12bdb31d9cbf",
    "kind": "native",
    "category": "native",
    "origin": "https://github.com/matthew777777/CinematicRAWStudio-Decoder",

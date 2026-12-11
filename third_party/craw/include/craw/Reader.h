@@ -28,6 +28,11 @@ struct FrameRecord {
     size_t payloadSize;
 };
 
+struct RgbImage {
+    uint32_t width = 0, height = 0;
+    std::vector<uint8_t> rgb;  // interleaved, width * height * 3
+};
+
 class Reader {
 public:
     explicit Reader(const std::string& path);  // throws DecodeError; memory-maps the file
@@ -54,6 +59,12 @@ public:
     // FRAM chunks itself; opening a file reads no payloads.
     bool crcOk(const ChunkRef& c) const;
     FrameRecord frame(size_t i) const;
+    // The first embedded preview (THMB): an upright sRGB JPEG, valid while the
+    // Reader lives. Empty when the take has none.
+    std::string_view thumbnail() const;
+    // The first preview stored as CRAW RGB (SPEC 1.5), decoded: upright sRGB,
+    // no JPEG library needed. Empty (width 0) when the take has none.
+    RgbImage thumbnailRgb() const;
 
 private:
     void scan();
