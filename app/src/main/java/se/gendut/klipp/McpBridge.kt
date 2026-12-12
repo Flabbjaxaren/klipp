@@ -711,7 +711,8 @@ object McpBridge {
         if (!BuildConfig.TEST_HOOKS) null else Tool("auto_captions", "Test build only (TEST_HOOKS): op=status – the speech language, tier, model and " +
             "whether it is on the phone; op=run (track: audio track index) – the same job as Auto-generate captions for that track, waited for " +
             "(no download: the model must be there); returns its message and the captions on the timeline (start, end, text).",
-            JSONObject().put("op", prop("string", "status | run")).put("track", prop("number", "run: audio track index")), listOf("op")) { a ->
+            JSONObject().put("op", prop("string", "status | run")).put("track", prop("number", "run: audio track index"))
+                .put("twoLines", prop("boolean", "run: blocks of one or two lines (TV practice) instead of one line – kept as the app's choice")), listOf("op")) { a ->
             val ctx = activity ?: error("no activity")
             val e = se.gendut.klipp.engine.SpeechChoice
             val lang = e.language(ctx); val tier = e.tier(ctx)
@@ -721,6 +722,7 @@ object McpBridge {
                 "status" -> texts(JSONObject().put("language", lang).put("tier", tier).put("model", m.name).put("ready", ready).toString())
                 "run" -> {
                     check(ready) { "model ${m.name} isn't on the phone" }
+                    if (a.has("twoLines")) se.gendut.klipp.engine.AutoCaptions.setTwoLines(ctx, a.getBoolean("twoLines"))
                     val c = ctl()
                     onMain { se.gendut.klipp.engine.AutoCaptions.start(ctx, c, m, lang, a.getInt("track")) }
                     val t0 = System.currentTimeMillis()

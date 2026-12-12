@@ -33,10 +33,10 @@ class SpeechTextTest {
     @Test fun tidyRemovesOverlapAndKeepsShortLinesReadable() {
         val l = SpeechText.tidy(listOf(SpeechLine(5.0, 5.2, "Ja."), SpeechLine(1.0, 3.5, "Först."), SpeechLine(3.0, 4.0, "Sedan.")))
         assertEquals(listOf("Först.", "Sedan.", "Ja."), l.map { it.text })
-        // ends where the next one starts
-        assertEquals(3.0, l[0].end, 1e-9)
-        // a short line gets at least 0.7 s
-        assertEquals(5.7, l[2].end, 1e-9)
+        // ends three frames (25 fps) before the next one starts
+        assertEquals(3.0 - 3 / 25.0, l[0].end, 1e-9)
+        // a short block gets 1.5 s when there is room
+        assertEquals(6.5, l[2].end, 1e-9)
     }
 
     @Test fun srtFormat() {
@@ -63,15 +63,18 @@ class SpeechTextTest {
             w(1.1, 1.4, "Idag"), w(1.45, 1.7, "ska"), w(1.75, 2.0, "vi"),
             w(3.0, 3.3, "fiska"), // after a pause of a second
         )
-        assertEquals(listOf("Hej och välkommen.", "Idag ska vi", "fiska"), SpeechText.group(words).map { it.text })
+        // the sentence goes on after the pause: three dots each side
+        assertEquals(listOf("Hej och välkommen.", "Idag ska vi…", "…fiska"), SpeechText.group(words).map { it.text })
         assertEquals(1.1, SpeechText.group(words)[1].start, 1e-9)
         assertEquals(2.0, SpeechText.group(words)[1].end, 1e-9)
         // a long run without pauses is split before 42 characters
         val long = (0 until 20).map { i -> w(i * 0.3, i * 0.3 + 0.25, "ordet$i") }
         val lines = SpeechText.group(long)
         assertTrue(lines.size > 1)
-        assertTrue(lines.joinToString { it.text }, lines.all { it.text.length <= 42 })
-        assertEquals(long.joinToString(" ") { it.text }, lines.joinToString(" ") { it.text })
+        assertTrue(lines.joinToString { it.text }, lines.all { it.text.trim('–').length <= 42 })
+        assertEquals(long.joinToString(" ") { it.text }, lines.joinToString(" ") { it.text.trim('–') })
+        // a sentence that goes on without a pause: a dash at the end and one at the start, no spaces
+        assertTrue(lines.joinToString { it.text }, lines.dropLast(1).all { it.text.endsWith("–") } && lines.drop(1).all { it.text.startsWith("–") })
     }
 
     private fun say(text: String, t0: Double = 0.0): List<SpeechLine> {
@@ -89,10 +92,11 @@ class SpeechTextTest {
 
     @Test fun aLongSentenceBreaksAtTheCommaAndKeepsWordsTogether() {
         val lines = SpeechText.group(say("När vi kom fram till byn vid havet, så gick vi direkt ner till stranden och badade hela dagen.")).map { it.text }
-        assertTrue(lines.toString(), lines.all { it.length <= 42 })
-        assertTrue(lines.toString(), lines[0].endsWith("havet,"))
+        assertTrue(lines.toString(), lines.all { it.trim('–').length <= 42 })
+        // broken at the comma, which gives way to the continuation dash
+        assertEquals(lines.toString(), "När vi kom fram till byn vid havet–", lines[0])
         val tied = setOf("en", "den", "till", "vid", "och", "att", "på", "jag", "har")
-        assertTrue(lines.toString(), lines.dropLast(1).none { it.substringAfterLast(' ').trimEnd(',') in tied })
+        assertTrue(lines.toString(), lines.dropLast(1).none { it.substringAfterLast(' ').trimEnd(',', '–') in tied })
     }
 
     @Test fun noOrphanWordAtTheEndOfASentence() {
@@ -127,14 +131,15 @@ class SpeechTextTest {
     @Test fun aLineTheNextOneCutsShortIsStillRead() {
         // "phone." said just before the next sentence: it was on screen for two frames
         val t = SpeechText.tidy(listOf(SpeechLine(4.5, 6.0, "that runs entirely on the"), SpeechLine(7.64, 7.72, "phone."), SpeechLine(7.72, 10.6, "We cut, we color, and we add captions,")))
+        val f = 3 / 25.0
         assertEquals(7.64, t[1].start, 1e-9)
         assertEquals(7.64 + 0.7, t[1].end, 1e-9)
-        // the next line comes in when it has been read, and ends where it did
-        assertEquals(7.64 + 0.7, t[2].start, 1e-9)
-        assertEquals(10.6, t[2].end, 1e-9)
-        // the next line keeps 0.7 s of its own: it gives what it can spare
+        // the next block comes in when it has been read (three frames after it), and is read in turn
+        assertEquals(7.64 + 0.7 + f, t[2].start, 1e-9)
+        assertEquals(t[2].start + 38 / 14.0, t[2].end, 1e-9)
+        // the next block keeps 0.7 s of its own: it gives what it can spare
         val s = SpeechText.tidy(listOf(SpeechLine(1.0, 1.1, "Yes."), SpeechLine(1.1, 2.0, "No.")))
-        assertEquals(1.3, s[0].end, 1e-9)
+        assertEquals(1.3 - f, s[0].end, 1e-9)
         assertEquals(1.3, s[1].start, 1e-9)
         // and one that has none to spare is left where it is
         val n = SpeechText.tidy(listOf(SpeechLine(1.0, 1.1, "Yes."), SpeechLine(1.1, 1.5, "No.")))
@@ -142,8 +147,100 @@ class SpeechTextTest {
     }
 
     @Test fun shortGapsClose() {
-        val t = SpeechText.tidy(listOf(SpeechLine(0.0, 1.0, "a"), SpeechLine(1.2, 2.2, "b"), SpeechLine(4.0, 5.0, "c")))
-        assertEquals(1.2, t[0].end, 1e-9)
-        assertEquals(2.2, t[1].end, 1e-9)
+        // under 20 frames between two blocks: closed to the three frames between blocks; a longer gap stays
+        val t = SpeechText.tidy(listOf(SpeechLine(0.0, 1.0, "a"), SpeechLine(2.0, 3.0, "b"), SpeechLine(5.0, 6.0, "c")))
+        assertEquals(2.0 - 3 / 25.0, t[0].end, 1e-9)
+        assertEquals(3.5, t[1].end, 1e-9)
+        // at 50 fps the frames are shorter
+        val h = SpeechText.tidy(listOf(SpeechLine(0.0, 1.0, "a"), SpeechLine(2.0, 3.0, "b")), SpeechText.Plan(fps = 50.0))
+        assertEquals(1.5, h[0].end, 1e-9)
+    }
+
+    // ---- Swedish subtitling practice ("Riktlinjer för undertextning i Sverige", 2020) ----
+
+    private val tv = SpeechText.Plan(twoLines = true, lineChars = 37, maxLen = 7.0)
+
+    /** 3.1: long enough to read – 1.5 s at the least, 14 characters a second, at most 7 s beyond the speech. */
+    @Test fun blocksStayLongEnoughToRead() {
+        val full = "Det här är en rad med fyrtio tecken, nära"
+        val t = SpeechText.tidy(listOf(SpeechLine(0.0, 1.0, full), SpeechLine(10.0, 10.3, "Ja.")))
+        assertEquals(full.length / 14.0, t[0].end, 1e-9)
+        assertTrue(t[0].end >= 2.9)
+        assertEquals(10.0 + 1.5, t[1].end, 1e-9)
+        // speech longer than reading needs: a moment after it
+        assertEquals(5.4, SpeechText.tidy(listOf(SpeechLine(0.0, 5.0, "Kort.")))[0].end, 1e-9)
+    }
+
+    /** 3.2: a block leaves with the picture – when it changes just after the block, or while it lingers – and comes in with it. */
+    @Test fun blocksFollowThePictureChanges() {
+        // the speech ends at 1.0, the block would stay until 1.5; the picture changes at 1.7 (under 20 frames later): it stays until then
+        val a = SpeechText.tidy(listOf(SpeechLine(0.0, 1.0, "Hej.")), SpeechText.Plan(cuts = listOf(1.7)))
+        assertEquals(1.7, a[0].end, 1e-9)
+        // the picture changes at 1.2, while the block lingers after its speech: it leaves with the picture
+        val b = SpeechText.tidy(listOf(SpeechLine(0.0, 1.0, "Hej.")), SpeechText.Plan(cuts = listOf(1.2)))
+        assertEquals(1.2, b[0].end, 1e-9)
+        // the speech begins 0.3 s after a picture change: the block comes in with the picture
+        val c = SpeechText.tidy(listOf(SpeechLine(2.3, 3.0, "Hej.")), SpeechText.Plan(cuts = listOf(2.0)))
+        assertEquals(2.0, c[0].start, 1e-9)
+        // but not while the block before is still being spoken
+        val d = SpeechText.tidy(listOf(SpeechLine(0.5, 2.1, "Först."), SpeechLine(2.3, 3.0, "Sen.")), SpeechText.Plan(cuts = listOf(2.0)))
+        assertEquals(2.3, d[1].start, 1e-9)
+        // the timeline's end is a picture change too
+        assertEquals(1.1, SpeechText.tidy(listOf(SpeechLine(0.0, 1.0, "Slut.")), SpeechText.Plan(cuts = listOf(1.1)))[0].end, 1e-9)
+    }
+
+    /** 1.3, 1.7: two lines of at most 37 characters, broken where grammar allows, the upper line the shorter. */
+    @Test fun twoLineBlocksAsOnTv() {
+        val blocks = SpeechText.group(say("Det finns många saker att tänka på, till exempel hur länge en text ska ligga i bild och var man ska bryta raderna."), tv)
+        for (b in blocks) {
+            val lines = b.text.split('\n')
+            assertTrue(b.text, lines.size <= 2 && lines.all { it.trim('–').length <= 37 })
+            if (lines.size == 2) {
+                assertTrue(b.text, lines[0].substringAfterLast(' ').trimEnd(',', '–') !in setOf("en", "att", "och", "på", "hur", "man", "ska", "till"))
+            }
+        }
+        // fuller blocks than one line a block
+        assertTrue(blocks.size < SpeechText.group(say("Det finns många saker att tänka på, till exempel hur länge en text ska ligga i bild och var man ska bryta raderna.")).size)
+        val two = SpeechText.group(say("Här sitter jag och spelar patiens med mig själv."), tv).single().text.split('\n')
+        assertEquals("Här sitter jag", two[0])
+        assertTrue(two[0].length < two[1].length)
+        // a sentence that fits one line stays one line
+        assertEquals("Vi åkte till Sicilien i somras.", SpeechText.group(say("Vi åkte till Sicilien i somras."), tv).single().text)
+    }
+
+    /** 1.4: a sentence over two blocks – dashes when it runs on, three dots across a pause. */
+    @Test fun continuationMarks() {
+        val run = say("Vi måste ta oss ut ur den här grottan, innan regnet kommer och den svämmar över allt vi har.")
+        val blocks = SpeechText.group(run).map { it.text }
+        assertTrue(blocks.toString(), blocks.size >= 2 && blocks[0].endsWith("–") && blocks[1].startsWith("–") && !blocks[0].contains(",–"))
+        // a pause in the middle of the sentence: dots
+        val paused = say("Varför berättade du inte") + say("om vampyren i badkaret?", 3.0)
+        assertEquals(listOf("Varför berättade du inte…", "…om vampyren i badkaret?"), SpeechText.group(paused).map { it.text })
+        // a sentence end needs nothing
+        assertEquals(listOf("Det var kul.", "Ja."), SpeechText.group(say("Det var kul. Ja.")).map { it.text })
+    }
+
+    /** 2.1: sentences as written Swedish has them – capitals after a sentence end, a small word's capital inside one goes, full stops where the speech ends. */
+    @Test fun sentenceEndsAndCapitals() {
+        fun s(vararg w: Pair<Double, String>) = SpeechText.sentences(w.map { (t, x) -> SpeechLine(t, t + 0.3, x) }).joinToString(" ") { it.text }
+        // a word after a full stop gets its capital; the first word too
+        assertEquals("Hej. Hur mår du?", s(0.0 to "hej.", 0.4 to "hur", 0.8 to "mår", 1.2 to "du?"))
+        // a piece of the recognizer began with a capital in the middle of the sentence: "Innan" becomes "innan"
+        assertEquals("Grottan innan regnet.", s(0.0 to "Grottan", 1.4 to "Innan", 1.8 to "regnet."))
+        // the speech ends: a full stop
+        assertEquals("Vi ses i morgon.", s(0.0 to "Vi", 0.4 to "ses", 0.8 to "i", 1.2 to "morgon"))
+        // a pause of 2 s ends the sentence; one of 1.2 s too when the next word begins one ("Anna")
+        assertEquals("Nu går vi. Sen.", s(0.0 to "Nu", 0.4 to "går", 0.8 to "vi", 3.2 to "sen"))
+        assertEquals("Nu går vi. Anna kommer.", s(0.0 to "Nu", 0.4 to "går", 0.8 to "vi", 2.4 to "Anna", 2.8 to "kommer."))
+        // a short pause before a name doesn't
+        assertEquals("Vi träffade Anna i går.", s(0.0 to "Vi", 0.4 to "träffade", 0.9 to "Anna", 1.3 to "i", 1.7 to "går."))
+        // an abbreviation's full stop doesn't end the sentence; "..." is written "…"
+        assertEquals("Frukt, t.ex. äpplen och…", s(0.0 to "Frukt,", 0.4 to "t.ex.", 0.8 to "äpplen", 1.2 to "och..."))
+        // a join between two clips' sound ends a sentence when the next word begins with a capital
+        val j = SpeechText.sentences(listOf(SpeechLine(0.0, 0.3, "Det"), SpeechLine(0.4, 0.7, "var"), SpeechLine(0.8, 1.1, "allt"),
+            SpeechLine(1.2, 1.5, "Nästa"), SpeechLine(1.6, 1.9, "del.")), joins = listOf(1.15)).joinToString(" ") { it.text }
+        assertEquals("Det var allt. Nästa del.", j)
+        // acronyms and English "I" keep their capitals
+        assertEquals("Vi gick till SVT och I said yes.", s(0.0 to "Vi", 0.4 to "gick", 0.8 to "till", 1.2 to "SVT", 1.6 to "och", 2.0 to "I", 2.4 to "said", 2.8 to "yes."))
     }
 }

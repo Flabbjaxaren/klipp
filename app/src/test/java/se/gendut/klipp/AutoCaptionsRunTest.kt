@@ -197,6 +197,7 @@ class AutoCaptionsRunTest {
         AutoCaptions.captions(ctx, a2.clips, p)
         pump { !AutoCaptions.running }
         assertEquals(listOf(SpeechSource(7, 1)), asked)
-        assertTrue(p.srt, p.srt.contains("lavalier") && !p.srt.contains("camera"))
+        // (the word as a sentence: its capital and full stop)
+        assertTrue(p.srt, p.srt.contains("Lavalier.") && !p.srt.contains("amera"))
     }
 }
