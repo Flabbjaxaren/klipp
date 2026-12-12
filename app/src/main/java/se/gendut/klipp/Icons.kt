@@ -165,6 +165,8 @@ object Ic {
     val ListView = stroke("listview", "M9 6h11", "M9 12h11", "M9 18h11", "M4.5 6h0.01", "M4.5 12h0.01", "M4.5 18h0.01")
     /** A picture split in two: compare. */
     val Compare = stroke("compare", "M5 5h14a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2z", "M12 3v18")
+    /** A circled i: a clip's details. */
+    val Info = stroke("info", "M12 3a9 9 0 110 18a9 9 0 010-18z", "M12 11v6", "M12 7.5h0.01")
     /** A wave: the scopes. */
     val Scope = shifted("scope", 0f, -1f, "M3 18c3 0 3-10 6-10s3 7 6 7 3-4 6-4")
 }

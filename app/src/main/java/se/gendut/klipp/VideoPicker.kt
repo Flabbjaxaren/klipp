@@ -130,6 +130,10 @@ object VideoLibrary {
     }
 }
 
+/** The cards' tags are read two files at a time (a long list doesn't swamp the storage). */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+private val TAGS_IO = Dispatchers.IO.limitedParallelism(2)
+
 /** How the picker's cards are sorted, kept between visits. */
 enum class PickSort(@androidx.annotation.StringRes val label: Int) {
     NEWEST(R.string.videopicker_sort_newest), OLDEST(R.string.videopicker_sort_oldest), NAME(R.string.videopicker_sort_name),
@@ -213,12 +217,16 @@ fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onC
     // the RAW tab (RAW video from folders of its own, no media access needed) and the clips it shows
     var raw by remember { mutableStateOf(false) }
     var rawShown by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var specsOf by remember { mutableStateOf<Uri?>(null) }
+    specsOf?.let { u -> ClipSpecsDialog(u) { specsOf = null } }
 
     // (the empty pointer input keeps touches on the page's bare parts from reaching the editor under it)
     Column(Modifier.fillMaxSize().background(K.Bg).pointerInput(Unit) {}.safeArea().testTag("videoPicker")) {
         Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundIcon(Ic.Close, stringResource(R.string.videopicker_close)) { onClose() }
             Text(stringResource(R.string.videopicker_title), color = K.OnSurface, fontSize = 28.sp, lineHeight = 36.sp, fontFamily = Type.Heavy, maxLines = 1, modifier = Modifier.weight(1f))
+            // the last picked clip's details (ⓘ)
+            picked.lastOrNull()?.let { u -> RoundIcon(Ic.Info, stringResource(R.string.clipspecs_title), modifier = Modifier.testTag("videoPicker:info")) { specsOf = u } }
             PickSortButton(sort) { sort = it; PickSort.save(ctx, it) }
             // the files app as a folder icon (with the sort pill, the title and close a pill with a name made the row tight;
             // a long press says what it opens)
@@ -339,6 +347,9 @@ private fun VideoCard(v: VideoLibrary.Video, order: Int, onClick: () -> Unit) {
         }
     }
     val durationMs = read?.first?.takeIf { it > 0 } ?: v.durationMs
+    val tags by androidx.compose.runtime.produceState(if (v.kind == VideoLibrary.Kind.VIDEO) PickTags.cached(v.uri) else null, v.uri, v.kind) {
+        if (value == null && v.kind == VideoLibrary.Kind.VIDEO) value = kotlinx.coroutines.withContext(TAGS_IO) { runCatching { PickTags.of(ctx, v.uri) }.getOrNull() }
+    }
     val width = if (v.width > 0) v.width else read?.second ?: 0
     val height = if (v.height > 0) v.height else read?.third ?: 0
     Column(
@@ -351,6 +362,8 @@ private fun VideoCard(v: VideoLibrary.Video, order: Int, onClick: () -> Unit) {
             if (v.kind == VideoLibrary.Kind.AUDIO) Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(K.SurfaceHighest), contentAlignment = Alignment.Center) {
                 androidx.compose.material3.Icon(Ic.Note, null, tint = K.OnSurfaceVar, modifier = Modifier.size(32.dp))
             } else Thumb(v.uri, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+            // what the file says it is: the log its camera names, HDR, the bit depth and the codec
+            if (v.kind == VideoLibrary.Kind.VIDEO) PickTags.Row(tags, Modifier.align(Alignment.TopStart))
             if (v.kind != VideoLibrary.Kind.IMAGES) Text(
                 durText(durationMs / 1000.0), color = K.OnSurface, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(6.dp)).background(K.Bg.copy(alpha = 0.7f)).padding(horizontal = 6.dp, vertical = 2.dp),

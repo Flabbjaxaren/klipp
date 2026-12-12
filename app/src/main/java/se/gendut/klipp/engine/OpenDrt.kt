@@ -61,9 +61,18 @@ object OpenDrt {
     enum class Input(val key: String, private val name0: String, val oetf: Int, val gamut: FloatArray, @StringRes private val labelRes: Int = 0) {
         REC709("rec709", "Rec.709 video", -1, M.REC709_TO_XYZ, R.string.opendrt_input_rec709),
         APPLE("apple", "Apple Log", -2, M.REC2020_TO_XYZ),
+        // Apple Log 2 (Apple's Apple Log 2 White Paper, Sept 2025) - Apple Log's curve on Apple Wide Gamut
+        APPLE2("apple2", "Apple Log 2", -2, M.APPLEWG_TO_XYZ),
         VIVO("vivo", "vivo Log", 10, M.VIVOWG_TO_XYZ),
         DLOG("dlog", "DJI D-Log", 11, M.DGAMUT_TO_XYZ),
         DLOG2("dlog2", "DJI D-Log2", 12, M.DGAMUT2_TO_XYZ),
+        // Insta360's 10-bit I-Log (X6, Luna) - Insta360's I-Log White Paper (June 2026), BT.2020 primaries
+        ILOG("ilog", "Insta360 I-Log", 13, M.REC2020_TO_XYZ),
+        // Xiaomi's Mi-Log (its camera app's log, before George Kiarie's camera mods' S-Log3) - Xiaomi's Log
+        // Profile White Paper (December 2024), as colour-science implements it; BT.2020 primaries
+        MILOG("milog", "Xiaomi Mi-Log", 14, M.REC2020_TO_XYZ),
+        // GoPro's GP-Log2 (GoPro Labs' GP-Log2 white paper: log base 600, Rec.2020 primaries)
+        GPLOG2("gplog2", "GoPro GP-Log2", 15, M.REC2020_TO_XYZ),
         SLOG3("slog3", "Sony S-Log3 / S-Gamut3.Cine", 8, M.SGAMUT3CINE_TO_XYZ),
         SLOG3SG("slog3sg", "Sony S-Log3 / S-Gamut3", 8, M.SGAMUT3_TO_XYZ),
         VLOG("vlog", "Panasonic V-Log", 7, M.VGAMUT_TO_XYZ),
@@ -274,6 +283,19 @@ object OpenDrt {
             x >= 0.148314799066323f -> exp2((x - 0.304985337243402f) / 0.059439938321493f) * 0.18f
             else -> (x - 0.148314799066323f) / 2.960935245492250f + 0.028961695254132f
         }
+        // Insta360 I-Log (Insta360's I-Log White Paper, June 2026): a straight toe below code 0.154402, then
+        // log10 - 0 % at 0.0905593 (code 93), 18 % at 0.422003 (432), 2200 % at 1.0 (of 1023)
+        13 -> if (x < 0.154402f) (x - 0.09055934f) / 5.77837328f else exp10((x - 0.623992f) / 0.280055f) - 0.01f
+        // Xiaomi Mi-Log (Xiaomi's Log Profile White Paper, Dec 2024): Apple Log's form with Xiaomi's constants -
+        // a square toe below code 0.21899, then log2; 18 % at code 0.4534596
+        14 -> {
+            val r0 = -0.09023729f; val rt = 0.01974185f; val c = 18.10531998f; val b = 0.01384578f; val g = 0.09271529f; val beta = 0.67291850f
+            val pt = c * (rt - r0) * (rt - r0)
+            if (x >= pt) exp2((x - beta) / g) - b else if (x < 0f) r0 else sqrt(x / c) + r0
+        }
+        // GoPro GP-Log2 (GoPro Labs' white paper): L = (600^v - 1) / 599, 1 = clipped white; its 18 % grey is
+        // L = 0.0517 (code 0.542, 554 of 1023), so scene light = L × 0.18 / 0.0517
+        15 -> ((600f.pow(x) - 1f) / 599f) * (0.18f / 0.0517f)
         else -> x
     }
     private val DLOG2_H = (475.0 / (Math.pow(2.0, 16.285770761945304) - 1.0)).toFloat()
@@ -319,6 +341,8 @@ object OpenDrt {
     /** The matrices from OpenDRT (row-major). */
     object M {
         val AP1_TO_XYZ = floatArrayOf(0.652418717671912951f, 0.127179925537538263f, 0.170857283842220459f, 0.268064059194271287f, 0.672464478992617742f, 0.0594714618131108388f, -0.0054699285104975676f, 0.00518279997697511721f, 1.08934487929340107f)
+        // Apple Wide Gamut (Apple Log 2): R 0.725 0.301, G 0.221 0.814, B 0.068 -0.076, D65
+        val APPLEWG_TO_XYZ = floatArrayOf(0.651491480167f, 0.221553113294f, 0.077411333590f, 0.270481290387f, 0.816037258920f, -0.086518549307f, -0.023363832392f, -0.035087597128f, 1.147509180280f)
         val REC2020_TO_XYZ = floatArrayOf(0.636958048301290991f, 0.144616903586208406f, 0.168880975164172054f, 0.26270021201126692f, 0.677998071518871148f, 0.0593017164698619384f, 4.9999999999999999e-17f, 0.0280726930490874452f, 1.06098505771079066f)
         val AWG3_TO_XYZ = floatArrayOf(0.638007619284f, 0.214703856337f, 0.097744451431f, 0.291953779f, 0.823841041511f, -0.11579482051f, 0.002798279032f, -0.067034235689f, 1.15329370742f)
         val AWG4_TO_XYZ = floatArrayOf(0.704858320407231953f, 0.129760295170463003f, 0.115837311473976537f, 0.254524176404026969f, 0.781477732712002049f, -0.0360019091160290391f, 0f, 0f, 1.08905775075987843f)

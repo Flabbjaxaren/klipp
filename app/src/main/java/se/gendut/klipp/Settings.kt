@@ -170,6 +170,16 @@ object AppPrefs {
 
     /** Imported clips go straight to the end of the timeline (no source/Insert step). Off: they wait in the media panel. */
     fun addOnImport(c: Context): Boolean = p(c).getBoolean("addOnImport", false)
+
+    /**
+     * The curve a Xiaomi log clip is read in ([se.gendut.klipp.engine.CameraLog.xiaomiInput]): the file says it is log,
+     * not which curve – S-Log3 for George Kiarie's camera mod (the default), Mi-Log for Xiaomi's own camera app.
+     */
+    fun xiaomiLog(c: Context): se.gendut.klipp.engine.OpenDrt.Input =
+        se.gendut.klipp.engine.OpenDrt.Input.entries.firstOrNull { it.key == p(c).getString("xiaomiLog", null) } ?: se.gendut.klipp.engine.OpenDrt.Input.SLOG3
+    fun setXiaomiLog(c: Context, i: se.gendut.klipp.engine.OpenDrt.Input) {
+        p(c).edit().putString("xiaomiLog", i.key).apply(); se.gendut.klipp.engine.CameraLog.xiaomiInput = i
+    }
     fun setAddOnImport(c: Context, on: Boolean) { p(c).edit().putBoolean("addOnImport", on).apply() }
 
     /** The media panel as a list with columns (instead of the grid of cards). */
@@ -358,6 +368,12 @@ fun SettingsScreen(onClose: () -> Unit, onCenterDefault: (Boolean) -> Unit = {},
                 Opt(0, "OpenGL", stringResource(R.string.settings_tonemap_gl_hint), key = "tmGl"),
                 Opt(1, stringResource(R.string.settings_tonemap_codec), stringResource(R.string.settings_tonemap_codec_hint), enabled = android.os.Build.VERSION.SDK_INT >= 33, key = "tmCodec"),
             ), vp.hdrToneMap, "set:toneMap") { vp.setHdrToneMap(ctx, it) }
+            // the curve Xiaomi log clips are read in (the file doesn't say whether the camera mod recorded it)
+            var xLog by remember { mutableStateOf(AppPrefs.xiaomiLog(ctx)) }
+            DropField(stringResource(R.string.settings_xiaomi_log), listOf(
+                Opt(se.gendut.klipp.engine.OpenDrt.Input.SLOG3, se.gendut.klipp.engine.OpenDrt.Input.SLOG3.label, stringResource(R.string.settings_xiaomi_log_mod), key = "xlogSlog3"),
+                Opt(se.gendut.klipp.engine.OpenDrt.Input.MILOG, se.gendut.klipp.engine.OpenDrt.Input.MILOG.label, stringResource(R.string.settings_xiaomi_log_stock), key = "xlogMilog"),
+            ), xLog, "set:xiaomiLog") { xLog = it; AppPrefs.setXiaomiLog(ctx, it) }
             Text(stringResource(R.string.settings_ten_bit_note), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             FaceComputeRows(ctx)
 

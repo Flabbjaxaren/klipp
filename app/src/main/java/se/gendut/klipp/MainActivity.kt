@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
         se.gendut.klipp.engine.Fonts.init(applicationContext)
         Type.init(applicationContext)
         se.gendut.klipp.engine.WindowTracker.density = AppPrefs.trackDensity(applicationContext)
+        se.gendut.klipp.engine.CameraLog.xiaomiInput = AppPrefs.xiaomiLog(applicationContext)
         se.gendut.klipp.engine.WindowTracker.followSize = AppPrefs.trackFollowSize(applicationContext)
         se.gendut.klipp.engine.WindowTracker.faces = AppPrefs.trackFaces(applicationContext)
         se.gendut.klipp.engine.FaceCompute.init(applicationContext)

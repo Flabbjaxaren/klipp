@@ -53,6 +53,9 @@
     <string name="settings_tonemap_gl_hint">i flyttal – behåller 10 bitar</string>
     <string name="settings_tonemap_codec">Telefonens avkodare</string>
     <string name="settings_tonemap_codec_hint">telefonens egen tonmappning (Android 13+)</string>
+    <string name="settings_xiaomi_log">Xiaomi LOG-klipp</string>
+    <string name="settings_xiaomi_log_mod">George Kiaries kameramod (standard)</string>
+    <string name="settings_xiaomi_log_stock">Xiaomis kamera, original</string>
     <string name="settings_ten_bit_note">10-bitarsmaterial (HEVC Main10, AVC High10, VP9/AV1 10 bitar, APV, ProRes, HDR) känns igen automatiskt: proxyfilerna och exporten (Auto) blir då också 10 bitar.</string>
     <string name="settings_face_compute">Ansiktsanalys</string>
     <string name="settings_face_auto">Automatiskt – GPU först</string>

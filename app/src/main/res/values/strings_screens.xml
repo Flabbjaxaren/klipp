@@ -53,6 +53,9 @@
     <string name="settings_tonemap_gl_hint">in floating point – keeps 10 bits</string>
     <string name="settings_tonemap_codec">Phone decoder</string>
     <string name="settings_tonemap_codec_hint">the phone\'s own tone mapping (Android 13+)</string>
+    <string name="settings_xiaomi_log">Xiaomi LOG clips</string>
+    <string name="settings_xiaomi_log_mod">George Kiarie\'s camera mod (default)</string>
+    <string name="settings_xiaomi_log_stock">Xiaomi camera, stock</string>
     <string name="settings_ten_bit_note">10-bit media (HEVC Main10, AVC High10, VP9/AV1 10-bit, APV, ProRes, HDR) is detected automatically: proxy files and export (Auto) then become 10-bit too.</string>
     <string name="settings_face_compute">Face analysis</string>
     <string name="settings_face_auto">Automatic – GPU first</string>

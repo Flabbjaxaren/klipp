@@ -207,13 +207,22 @@ object ProRes {
         sizes[k] = pfd.statSize
         // (the stream owns the descriptor and closes it once – a FileInputStream on pfd.fileDescriptor would close it twice)
         var mark = ""
+        var tail: ByteArray? = null
         val r = android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { ins ->
             runCatching { QtBoxes.of(ins.channel) }.getOrNull().also { r ->
                 // (a ProRes file's own mark too, from the same open file – three short reads)
                 if (r != null && r.video.any { ProResPlan.isProRes(it) }) mark = markOf(ins.channel)
+                // (and the file's last bytes: an Insta360 camera names its colour profile there)
+                tail = tailOf(ins.channel)
             }
         }
-        CameraLog.remember(uri, r?.let { CameraLog.detect(it.texts, it.meta) })
+        // the log the camera names: in the file's metadata, an Insta360's trailer, a MotionCam export's name, a GoPro's
+        // settings box; a Xiaomi log clip names none – it takes the curve picked in the settings ([CameraLog.of])
+        val log = r?.let { CameraLog.detect(it.texts, it.meta) } ?: tail?.let { runCatching { CameraLog.insta(it) }.getOrNull() }
+            ?: r?.let { CameraLog.motionCam(RawKind.displayName(context, uri), it.meta) }
+        val extra = if (log == null && r != null && r.video.isNotEmpty()) VideoHdr.extra(context, uri) else null
+        CameraLog.remember(uri, log ?: extra?.gopro)
+        if (log == null && extra?.gopro == null && extra?.xiaomiLog == true) CameraLog.rememberXiaomi(uri)
         val pro = r != null && r.video.any { ProResPlan.isProRes(it) }
         known[k] = pro
         seen += k
@@ -233,6 +242,16 @@ object ProRes {
         }
         return pro
     }
+
+    /** The last bytes of an open file ([CameraLog.INSTA_TAIL]); null when it can't be read by position. */
+    private fun tailOf(ch: java.nio.channels.FileChannel): ByteArray? = runCatching {
+        val size = ch.size()
+        val n = minOf(size, CameraLog.INSTA_TAIL.toLong()).toInt()
+        val buf = java.nio.ByteBuffer.allocate(n)
+        ch.position(size - n)
+        while (buf.hasRemaining() && ch.read(buf) >= 0) Unit
+        buf.array().copyOf(buf.position())
+    }.getOrNull()
 
     /** [ProResPlan.mark] of an open file; empty when it can't be read by position. */
     private fun markOf(ch: java.nio.channels.FileChannel): String = runCatching {
