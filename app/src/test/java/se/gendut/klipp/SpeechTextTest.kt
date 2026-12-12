@@ -199,8 +199,9 @@ class SpeechTextTest {
                 assertTrue(b.text, lines[0].substringAfterLast(' ').trimEnd(',', '–') !in setOf("en", "att", "och", "på", "hur", "man", "ska", "till"))
             }
         }
-        // fuller blocks than one line a block
-        assertTrue(blocks.size < SpeechText.group(say("Det finns många saker att tänka på, till exempel hur länge en text ska ligga i bild och var man ska bryta raderna.")).size)
+        // never more blocks than one line a block, and a block ends at the clause (the comma) rather than filling up
+        assertTrue(blocks.size <= SpeechText.group(say("Det finns många saker att tänka på, till exempel hur länge en text ska ligga i bild och var man ska bryta raderna.")).size)
+        assertEquals("Det finns många saker att tänka på–", blocks[0].text)
         val two = SpeechText.group(say("Här sitter jag och spelar patiens med mig själv."), tv).single().text.split('\n')
         assertEquals("Här sitter jag", two[0])
         assertTrue(two[0].length < two[1].length)
@@ -218,6 +219,17 @@ class SpeechTextTest {
         assertEquals(listOf("Varför berättade du inte…", "…om vampyren i badkaret?"), SpeechText.group(paused).map { it.text })
         // a sentence end needs nothing
         assertEquals(listOf("Det var kul.", "Ja."), SpeechText.group(say("Det var kul. Ja.")).map { it.text })
+    }
+
+    /** Swedish writes the numbers up to twelve as words in running text – not with units, times or numbered things. */
+    @Test fun swedishNumbersAsWords() {
+        fun s(text: String, lang: String = "sv") = SpeechText.sentences(say(text), language = lang).joinToString(" ") { it.text }
+        assertEquals("I över tio år, två gånger.", s("I över 10 år, 2 gånger."))
+        assertEquals("Tolv personer kom.", s("12 personer kom."))
+        assertEquals("Det kostar 10 kr, 5 % mer, kl. 10 på sidan 3.", s("Det kostar 10 kr, 5 % mer, kl. 10 på sidan 3."))
+        assertEquals("Det var 1 och 13 och 2024.", s("Det var 1 och 13 och 2024."))
+        // other languages keep the recognizer's digits
+        assertEquals("For 10 years.", s("For 10 years.", "en"))
     }
 
     /** 2.1: sentences as written Swedish has them – capitals after a sentence end, a small word's capital inside one goes, full stops where the speech ends. */
@@ -240,6 +252,13 @@ class SpeechTextTest {
         val j = SpeechText.sentences(listOf(SpeechLine(0.0, 0.3, "Det"), SpeechLine(0.4, 0.7, "var"), SpeechLine(0.8, 1.1, "allt"),
             SpeechLine(1.2, 1.5, "Nästa"), SpeechLine(1.6, 1.9, "del.")), joins = listOf(1.15)).joinToString(" ") { it.text }
         assertEquals("Det var allt. Nästa del.", j)
+        // the recognizer's comma where the speaker stopped, before "men": a new sentence (not before "som", not after a short pause)
+        assertEquals("Det var värre. Men nu är det sommar.", s(0.0 to "Det", 0.4 to "var", 0.8 to "värre,", 2.4 to "men", 2.8 to "nu", 3.2 to "är", 3.6 to "det", 4.0 to "sommar."))
+        assertEquals("Det var värre, men nu.", s(0.0 to "Det", 0.4 to "var", 0.8 to "värre,", 1.6 to "men", 2.0 to "nu."))
+        assertEquals("Anna, som kom.", s(0.0 to "Anna,", 1.8 to "som", 2.2 to "kom."))
+        // a short reply before a pause is a sentence of its own
+        assertEquals("Ja. Absolut.", s(0.0 to "Ja,", 1.2 to "absolut."))
+        assertEquals("Ja, absolut.", s(0.0 to "Ja,", 0.5 to "absolut."))
         // acronyms and English "I" keep their capitals
         assertEquals("Vi gick till SVT och I said yes.", s(0.0 to "Vi", 0.4 to "gick", 0.8 to "till", 1.2 to "SVT", 1.6 to "och", 2.0 to "I", 2.4 to "said", 2.8 to "yes."))
     }

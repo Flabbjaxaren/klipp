@@ -410,6 +410,8 @@ object SpeechText {
         val cuts: List<Double> = emptyList(),
         /** Where one clip's sound gives way to the next one's (timeline seconds): a sentence may end there unmarked. */
         val joins: List<Double> = emptyList(),
+        /** The spoken language ("sv", "en" …; "" not known): Swedish writes the numbers 2–12 as words. */
+        val language: String = "",
     ) {
         companion object {
             /** TV practice: two lines of 37 characters (26 in a portrait picture), up to 7 s of speech a block. */
@@ -530,16 +532,48 @@ object SpeechText {
     private const val END_PAUSE = 1.2
     /** A pause this long ends it whatever comes after. */
     private const val SURE_PAUSE = 2.0
+    /** A pause this long after a short reply ("Ja,") ends it. */
+    private const val REPLY_PAUSE = 0.7
+    /** Words that begin a new sentence after a pause as often as they go on with the one before. */
+    private val openers = setOf("men", "och", "eller", "så", "sen", "sedan", "då", "but", "and", "so", "then")
+    /** Replies that are sentences on their own. */
+    private val replies = setOf("ja", "nej", "jo", "nä", "japp", "nja", "okej", "ok", "visst", "absolut", "precis", "exakt", "yes", "no", "okay", "sure", "right")
+
+    private val swedishNumbers = listOf("noll", "ett", "två", "tre", "fyra", "fem", "sex", "sju", "åtta", "nio", "tio", "elva", "tolv")
+    /** Words after which a number stays in digits: a time, a page, a number of something. */
+    private val numberBefore = setOf("kl", "klockan", "sidan", "sida", "nummer", "nr", "kapitel", "avsnitt", "del", "version", "rum", "buss", "linje",
+        "spår", "plats", "steg", "punkt", "säsong", "grad", "nivå")
+    /** Units after which a number stays in digits. */
+    private val numberUnits = setOf("procent", "kr", "kronor", "km", "kg", "cm", "mm", "m", "g", "mb", "gb", "grader", "tum", "dl", "cl", "ml", "l", "mil", "timmar", "min", "sek", "x")
+    /**
+     * [word] with a number from 2 to 12 written out, as Swedish has it in running text ("10 år" → "tio år"); not after a
+     * time or a page ("kl. 10"), before a unit ("10 kr", "10 %") or beside another number ("10 12"). 0 and 1 stay ("en"
+     * or "ett" depends on the word after).
+     */
+    private fun swedishNumber(word: String, before: String?, after: String?): String {
+        val m = Regex("^(\\d{1,2})([,.?!…;:]?)$").matchEntire(word) ?: return word
+        val n = m.groupValues[1].toInt()
+        if (n !in 2..12) return word
+        val b = before?.let(::bare); val a = after?.let(::bare)
+        if (b in numberBefore || a in numberUnits || after?.startsWith("%") == true || b?.all { it.isDigit() } == true && b.isNotEmpty() ||
+            a?.all { it.isDigit() } == true && a.isNotEmpty() || before?.endsWith(":") == true) return word
+        return swedishNumbers[n] + m.groupValues[2]
+    }
 
     /**
      * Sentence ends and capitals, as written Swedish has them (the recognizer hears in pieces, and its capitals and full
      * stops follow the pieces): a word after a sentence end gets a capital; a small word ("och", "det", "innan") with a
      * capital inside a sentence gets a small letter; a sentence left open gets its full stop at the end of the speech,
      * before a pause of 2 s, and before a pause of 1.2 s or a join between two clips' sound ([joins]) when the next word
-     * begins with a capital and isn't one of the small words. "..." is written "…".
+     * begins with a capital and isn't one of the small words. The recognizer often hears a sentence end as a comma: a
+     * comma before a pause of 1.2 s and "men", "och", "eller" … ("värre, | men nu" → "värre. Men nu"), and a short reply
+     * before a pause ("Ja, | absolut." → "Ja. Absolut."), end the sentence. "..." is written "…"; in Swedish ([language]
+     * "sv") the numbers 2–12 are words ("10 år" → "tio år"), not with a unit, a time or a number of something ("10 %",
+     * "kl. 10", "sidan 10").
      */
-    fun sentences(words: List<SpeechLine>, joins: List<Double> = emptyList()): List<SpeechLine> {
-        val w = words.sortedBy { it.start }.map { it.copy(text = it.text.replace("...", "…")) }.toMutableList()
+    fun sentences(words: List<SpeechLine>, joins: List<Double> = emptyList(), language: String = ""): List<SpeechLine> {
+        val sorted = words.sortedBy { it.start }.map { it.copy(text = it.text.replace("...", "…")) }
+        val w = (if (language == "sv") sorted.mapIndexed { i, x -> x.copy(text = swedishNumber(x.text, sorted.getOrNull(i - 1)?.text, sorted.getOrNull(i + 1)?.text)) } else sorted).toMutableList()
         // (a small word – not one in capitals throughout, as an acronym is)
         fun small(s: String) = bare(s) in lowerInside && (s.count { it.isLetter() } == 1 || !s.filter { it.isLetter() }.all { it.isUpperCase() })
         for (i in w.indices) {
@@ -557,10 +591,20 @@ object SpeechText {
             val pause = if (next == null) Double.MAX_VALUE else next.start - cur.end
             val joined = next != null && joins.any { it > cur.start && it <= next.start + 1e-6 }
             val capital = next != null && next.text.first().isUpperCase() && !small(next.text)
-            if (next == null || pause >= SURE_PAUSE || capital && (pause >= END_PAUSE || joined)) w[i] = cur.copy(text = text.trimEnd(',', ';', '–', '-') + ".")
+            // a comma the recognizer put where the speaker stopped, before a word that begins a new sentence as often as not
+            val comma = next != null && text.endsWith(",") && pause >= END_PAUSE && bare(next.text) in openers
+            // "Ja, … absolut": a reply on its own
+            val reply = next != null && bare(text) in replies && (prev == null || endsSentence(prev.text)) && pause >= REPLY_PAUSE
+            if (next == null || pause >= SURE_PAUSE || capital && (pause >= END_PAUSE || joined) || comma || reply) w[i] = cur.copy(text = text.trimEnd(',', ';', '–', '-') + ".")
         }
         return w
     }
+
+    /** A number holds on to what it counts ("två | personer"). */
+    private val numberWords = setOf("två", "tre", "fyra", "fem", "sex", "sju", "åtta", "nio", "tio", "elva", "tolv", "tjugo", "hundra", "tusen",
+        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "twenty", "hundred", "thousand")
+    /** A question word leads its clause ("hur | man textar"). */
+    private val questionWords = setOf("hur", "vad", "vem", "vilken", "vilket", "vilka", "varför", "vart", "how", "what", "who", "which", "why")
 
     /** What it costs to end a line between [a] and [b] (words of the same sentence). */
     internal fun breakCost(a: String, b: String): Double {
@@ -568,9 +612,11 @@ object SpeechText {
         val x = bare(a); val y = bare(b)
         // (a pronoun holds on to its verb – "jag | tycker" – not to a conjunction: "Här sitter jag | och spelar …")
         val tied = x in articles || x in prepositions || x in conjunctions || x in auxiliaries || x in subjects && y !in conjunctions || y in staysWithVerb ||
-            (x.isNotEmpty() && x.all { it.isDigit() }) || (a.first().isUpperCase() && b.first().isUpperCase())
+            (x.isNotEmpty() && x.all { it.isDigit() }) || x in numberWords || x in questionWords || (a.first().isUpperCase() && b.first().isUpperCase())
         return when {
             tied -> 20.0
+            // a verb and its subject after it: "använder | man", "säger | hon" (not Swedish "i", a preposition)
+            y in subjects && y != "i" -> 6.0
             y in conjunctions -> 1.0
             y in prepositions -> 2.0
             else -> 4.0
@@ -636,7 +682,8 @@ object SpeechText {
             val up = (a until k).sumOf { w[it].text.length + 1 } - 1
             val down = (k until b).sumOf { w[it].text.length + 1 } - 1
             if (up > max || down > max) continue
-            val c = breakCost(w[k - 1].text, w[k].text) + if (up > down) 1.0 + (up - down) / 8.0 else 0.0
+            // (and of two good places, the one that makes the lines more alike)
+            val c = breakCost(w[k - 1].text, w[k].text) + (if (up > down) 1.0 + (up - down) / 8.0 else 0.0) + kotlin.math.abs(up - down) / 40.0
             if (best == null || c < best.first) best = c to k
         }
         return best
@@ -657,17 +704,18 @@ object SpeechText {
             for (b in a + 1..n) {
                 chars += w[from + b - 1].text.length + 1
                 val dur = w[from + b - 1].end - w[from + a].start
-                // (a single word always fits)
-                var c = 1.0
+                // (a single word always fits; in two-line blocks a new block costs more than a new line – the eye has to find it)
+                var c = if (plan.twoLines) 3.0 else 1.0
                 var at = -1
                 if (b > a + 1) {
                     if (dur > plan.maxLen || chars > (if (plan.twoLines) 2 * L + 1 else L)) break
                     if (plan.twoLines && chars > L) {
                         val t = twoLines(w, from + a, from + b, L) ?: continue
-                        c += t.first; at = t.second
+                        c += 0.5 * t.first; at = t.second
                     }
                 }
-                if (b < n) c += breakCost(w[from + b - 1].text, w[from + b].text)
+                // (a block ends at a clause rather than in the middle of one: in two-line blocks that weighs double)
+                if (b < n) c += (if (plan.twoLines) 2.0 else 1.0) * breakCost(w[from + b - 1].text, w[from + b].text)
                 if (n > b - a) {
                     if (b - a == 1) c += 6.0 else if (chars < 12) c += 3.0
                 }
@@ -838,7 +886,7 @@ object AutoCaptions {
             override fun clips() = controller.snapshot.sequence?.audio?.firstOrNull { it.id == trackId }?.clips.orEmpty()
             override suspend fun words(sound: SpeechSource) = controller.mediaWords(sound.item, sound)
             override suspend fun import(srt: File) = controller.importCaptionFile(srt, Str.t(R.string.transcribe_track_name), epoch)
-            override fun plan() = planOf(context, controller.snapshot)
+            override fun plan() = planOf(context, controller.snapshot).copy(language = language)
             override suspend fun transcribe(run: Run, sounds: List<SpeechSource>, then: suspend () -> String): String {
                 if (!Whisper.available) return Str.t(R.string.transcribe_unavailable)
                 val sources = sourcesFor(controller, sounds, trackId)
@@ -981,7 +1029,7 @@ object AutoCaptions {
         val onTimeline = clips.flatMap { c -> SpeechText.onTimeline(words[SpeechSource.of(c)].orEmpty(), c.start, c.sourceIn, c.duration, c.speed, c.reverse) }
         // (where one clip's sound gives way to the next one's: a sentence cut there may end unmarked)
         val p = plan.copy(joins = clips.drop(1).map { it.start })
-        val lines = SpeechText.tidy(SpeechText.group(SpeechText.sentences(SpeechText.clean(onTimeline), p.joins), p), p)
+        val lines = SpeechText.tidy(SpeechText.group(SpeechText.sentences(SpeechText.clean(onTimeline), p.joins, p.language), p), p)
         if (lines.isEmpty()) return Str.t(R.string.transcribe_no_speech)
         val f = File(File(context.cacheDir, "captions").apply { mkdirs() }, "auto_${System.currentTimeMillis()}.srt")
         withContext(Dispatchers.IO) { f.writeText(SpeechText.srt(lines)) }
