@@ -995,28 +995,14 @@ object OverlayRenderer {
     /** [line] broken at spaces so that it fits [max] px. */
     private fun wrap(line: String, width: (String) -> Float, max: Float): List<String> {
         if (width(line) <= max) return listOf(line)
-        val words = line.trim().split(Regex("\\s+"))
         val out = ArrayList<String>()
         var cur = ""
-        for (word in words) {
+        for (word in line.trim().split(Regex("\\s+"))) {
             val next = if (cur.isEmpty()) word else "$cur $word"
             if (cur.isEmpty() || width(next) <= max) cur = next else { out += cur; cur = word }
         }
         if (cur.isNotEmpty()) out += cur
-        if (out.size != 2) return out
-        // two lines (a caption line too wide for a portrait picture): broken where it reads best, as subtitles are – words
-        // that belong together kept together, and the upper line the shorter when it can be (filling the upper line first
-        // broke "en | bil" and left a long line over a short one)
-        var best = out as List<String>
-        var cost = Double.MAX_VALUE
-        for (k in 1 until words.size) {
-            val up = words.subList(0, k).joinToString(" "); val down = words.subList(k, words.size).joinToString(" ")
-            val a = width(up); val b = width(down)
-            if (a > max || b > max) continue
-            val c = SpeechText.breakCost(words[k - 1], words[k]) + if (a > b) 1.0 + 4.0 * (a - b) / max else 0.0
-            if (c < cost) { cost = c; best = listOf(up, down) }
-        }
-        return best
+        return out
     }
 
     /**

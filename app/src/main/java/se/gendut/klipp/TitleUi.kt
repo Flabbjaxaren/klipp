@@ -707,13 +707,6 @@ private fun AutoCaptionsCard(controller: se.gendut.klipp.engine.ProjectControlle
                 for ((i, t) in tracks.withIndex()) ToggleChip(if (t.clips.isEmpty()) stringResource(R.string.titleui_track_empty, i + 1) else "A${i + 1}", track == i, { track = i }, Modifier.testTag("asr:track$i"))
             }
         }
-        // one line a block (the social style) or blocks of one or two lines as Swedish TV has them (kept for the next run)
-        SectionLabel(stringResource(R.string.titleui_captions_layout))
-        var twoLines by remember { mutableStateOf(ac.twoLines(ctx)) }
-        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ToggleChip(stringResource(R.string.titleui_captions_one_line), !twoLines, { twoLines = false; ac.setTwoLines(ctx, false) }, Modifier.testTag("asr:oneLine"))
-            ToggleChip(stringResource(R.string.titleui_captions_two_lines), twoLines, { twoLines = true; ac.setTwoLines(ctx, true) }, Modifier.testTag("asr:twoLines"))
-        }
         val p = ac.progress
         // the progress and the result are the last things in the sheet, and can lie below its edge (a model's note or a
         // third track row pushes the button to the bottom): they are scrolled into view – a run that had finished looked

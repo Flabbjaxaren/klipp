@@ -216,9 +216,6 @@
     <string name="titleui_tab_animation">Animation</string>
     <string name="titleui_text_opacity">Textens opacitet</string>
     <string name="properties_clip_opacity">Klippets opacitet</string>
-    <string name="titleui_captions_layout">Utformning</string>
-    <string name="titleui_captions_one_line">En rad</string>
-    <string name="titleui_captions_two_lines">Två rader (tv)</string>
     <string name="titleui_speech_from_track">Tal från spår</string>
     <string name="titleui_step_text">1 · Text</string>
     <string name="titleui_step_look">2 · Utseende</string>
