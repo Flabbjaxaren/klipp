@@ -1058,10 +1058,11 @@ internal fun rememberLutPreview(state: EditorState, gs: GradeState, current: Col
 internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: ColorClip, nodeId: Int, active: Boolean): Pair<FilmPreview?, FilmPreview?> {
     val ctx = LocalContext.current
     val tick = remember(current) { derivedStateOf { (current.srcAt(state.playhead) * 2).roundToInt() } }.value
-    val frames by produceState<Pair<Bitmap, Pair<Bitmap, android.graphics.Rect>>?>(null, current.uri, tick, active, state.playing) {
+    val frames by produceState<FilmFrames?>(null, current.uri, tick, active, state.playing) {
         if (!active || state.playing) return@produceState
         val uri = current.uri ?: return@produceState
-        val f = Frames.gradeFrame(ctx, uri, current.srcAt(state.playhead), exact = false) ?: return@produceState
+        val sec = current.srcAt(state.playhead)
+        val f = Frames.gradeFrame(ctx, uri, sec, exact = false) ?: return@produceState
         value = withContext(Dispatchers.Default) {
             val b = f.asAndroidBitmap()
             val small = Bitmap.createScaledBitmap(b, 192, (192f * b.height / b.width).roundToInt().coerceAtLeast(1), true)
@@ -1080,15 +1081,20 @@ internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: C
                 }
                 if (sum > best) { best = sum; bx = x; by = y }
             }
-            small to (big to android.graphics.Rect(bx, by, bx + cw, by + ch))
+            FilmFrames(uri, tick, sec, small, big, android.graphics.Rect(bx, by, bx + cw, by + ch))
         }
     }
     val base = gs.of(current.id).let { g -> g.copy(nodes = g.nodes.map { if (it.id == nodeId) it.copy(film = null) else it }) }
     val filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(current.uri)
-    return remember(frames, base, nodeId, filmRef) {
-        val (small, bigRect) = frames ?: return@remember null to null
-        val (big, rect) = bigRect
-        val sec = current.srcAt(state.playhead)
+    // the frame of this clip and place only: the one before stays in the state until the new one is read, and made into
+    // previews with this clip's grade – and kept under this place's key – another clip chosen showed the clip before in
+    // every card, for as long as the playhead stood (the vivo, 2026-12-13). Until this place's frame is there the
+    // previews before stay as they are (the cards keep their pictures; nothing is made of a frame and a grade that
+    // don't belong together)
+    val own = frames?.takeIf { it.uri == current.uri && it.tick == tick }
+    val kept = remember { arrayOfNulls<Pair<FilmPreview?, FilmPreview?>>(1) }
+    val made = remember(own, base, nodeId, filmRef) {
+        val (small, big, rect, sec) = own ?: return@remember null
         val where = "${current.uri}|$tick|$filmRef"
         val gate = kotlinx.coroutines.sync.Semaphore(2)
         fun make(frame: Bitmap, crop: android.graphics.Rect?): FilmPreview = { film ->
@@ -1110,6 +1116,16 @@ internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: C
         }
         make(small, null) to make(big, rect)
     }
+    if (made != null) kept[0] = made
+    return made ?: kept[0] ?: (null to null)
+}
+
+/** The film cards' frame: the clip's picture at a place ([tick], [sec] in the source), small, and bigger with its brightest part. */
+internal class FilmFrames(val uri: Any?, val tick: Int, val sec: Double, val small: Bitmap, val big: Bitmap, val rect: android.graphics.Rect) {
+    operator fun component1() = small
+    operator fun component2() = big
+    operator fun component3() = rect
+    operator fun component4() = sec
 }
 
 /**
