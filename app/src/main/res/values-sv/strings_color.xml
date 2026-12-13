@@ -26,7 +26,6 @@
     <string name="colortools_kind_cine_negative">biofilm, negativ</string>
     <string name="colortools_kind_negative">negativ</string>
     <string name="colortools_off_value">av</string>
-    <string name="colortools_film">Film</string>
     <string name="colortools_film_effects_from">Korn och halation från</string>
     <string name="colortools_film_effects_from_hint">Filmen avgör bara kornet (storlek, lager) och hur ljuset sprids i filmen – inte färgerna. Dess papper, exponering och färgkontroller används inte.</string>
     <string name="colortools_slide_scanned">Diafilm: skannas direkt, utan papper.</string>
@@ -120,7 +119,6 @@
     <string name="colortools_window_intro">Ett fönster begränsar noden till en del av bilden – t.ex. ljusa upp ett ansikte eller göra en vinjett (Invertera).</string>
     <string name="colortools_vignette">Vinjett</string>
     <string name="colortools_vignette_hint">Mörkar kanterna: ett mjukt fönster runt bilden med sänkt gain utanför. Forma den med fönstret och ställ styrkan med Gain.</string>
-    <string name="colortools_window_drag_hint">Dra fönstret i bilden, nyp för att ändra storleken.</string>
     <string name="colortools_center_x">Mitt X</string>
     <string name="colortools_center_y">Mitt Y</string>
     <string name="colortools_width">Bredd</string>
@@ -135,6 +133,7 @@
     <string name="colortools_retrack">Spåra om</string>
     <string name="colortools_track_object">Spåra föremålet</string>
     <string name="colortools_track_points">Spårpunkter</string>
+    <string name="colortools_track_points_short">Punkter</string>
     <string name="colortools_points_normal">Normal</string>
     <string name="colortools_points_dense">Tät</string>
     <string name="colortools_points_very_dense">Mycket tät</string>
@@ -256,6 +255,7 @@
     <string name="colortools_follow_face_hint">Följer ansiktet som fönstret ligger på – hänger med när huvudet vrids och stannar hos den personen.</string>
     <string name="colortools_track_face">Följ ansiktet</string>
     <string name="lutbrowser_builtin">Inbyggda</string>
+    <string name="lutbrowser_import">Importera</string>
     <string name="lutbrowser_imported">Importerade</string>
     <string name="lutbrowser_selected">%1$d valda</string>
     <string name="lutbrowser_select_all">Alla importerade</string>
@@ -291,8 +291,9 @@
     <string name="colorpage_window_need_shape">Välj en form under Form först.</string>
     <string name="colorpage_track_hint">Fönstret följer objektet från spelhuvudet, åt båda hållen.</string>
     <string name="colorpage_track_settings">Inställningar</string>
-    <string name="colorpage_curve_point">Punkt %1$d · %2$s  %3$s → %4$s</string>
-    <string name="colorpage_curve_point_hint">Tryck två gånger på en punkt för att ta bort den</string>
+    <string name="colorpage_curve_point">Punkt %1$d · %2$s</string>
+    <string name="colorpage_curve_point_value">%1$s → %2$s</string>
+    <string name="colorpage_curve_point_hint">Tryck två gånger på punkten för att ta bort den</string>
     <string name="colorpage_curve_add_hint">Tryck på kurvan för att lägga till en punkt</string>
     <string name="colorpage_qual_saturation">Mättnad</string>
     <string name="colorpage_qual_luma">Luma</string>

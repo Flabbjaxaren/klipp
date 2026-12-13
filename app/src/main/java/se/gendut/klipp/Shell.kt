@@ -622,21 +622,31 @@ val LocalBarSpace = compositionLocalOf { 0.dp }
 
 /**
  * Undo and redo at the bottom (within the thumb's reach), next to the dock. The pill is narrow (72 dp) so the dock has
- * the width for six actions on a narrow phone; each half is pressed over the pill's whole height.
+ * the width for six actions on a narrow phone; each half is pressed over the pill's whole height. [inPanel]: on the
+ * color page, beside the tools' rail in the tool's own panel – one low, wide pill, as tall as the tool's main control
+ * beside it.
  */
 @Composable
-internal fun UndoRedo(state: EditorState, undo: () -> Unit, redo: () -> Unit) {
-    // two halves joined into one pill: each its own surface, a thin gap between them
+internal fun UndoRedo(state: EditorState, undo: () -> Unit, redo: () -> Unit, inPanel: Boolean = false) {
+    val move = spring<Dp>(0.8f, 500f)
+    val h by animateDpAsState(if (inPanel) 52.dp else 72.dp, move, label = "urh")
+    val half by animateDpAsState(if (inPanel) 50.dp else 36.dp, move, label = "urw")
+    // (a spring may pass its end: these three can't go under zero)
+    val gap = animateDpAsState(if (inPanel) 0.dp else 2.dp, move, label = "urg").value.coerceAtLeast(0.dp)
+    val joint = animateDpAsState(if (inPanel) 0.dp else 8.dp, move, label = "urj").value.coerceAtLeast(0.dp)
+    val lift = animateDpAsState(if (inPanel) 0.dp else 10.dp, move, label = "urs").value.coerceAtLeast(0.dp)
+    val fill by animateColorAsState(if (inPanel) K.SurfaceHigh else K.SurfaceHighest, label = "urf")
+    // two halves joined into one pill: each its own surface, a thin gap between them (none in the panel: one surface)
     Row(
         // (the gap between the halves is the page's ground, not a hole: the pill lies over a panel's content)
-        Modifier.height(72.dp).shadow(10.dp, RoundedCornerShape(28.dp)).clip(RoundedCornerShape(28.dp)).background(K.Bg).testTag("undoRedo"),
-        horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically,
+        Modifier.height(h).shadow(lift, RoundedCornerShape(28.dp)).clip(RoundedCornerShape(28.dp)).background(if (inPanel) fill else K.Bg).testTag("undoRedo"),
+        horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.clip(RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp, topEnd = 8.dp, bottomEnd = 8.dp)).background(K.SurfaceHighest)) {
-            RoundIcon(Ic.Undo, stringResource(R.string.app_undo), enabled = state.undoCount > 0, modifier = Modifier.size(36.dp, 72.dp).testTag("undo"), haptic = false, onClick = undo)
+        Box(Modifier.clip(RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp, topEnd = joint, bottomEnd = joint)).background(fill)) {
+            RoundIcon(Ic.Undo, stringResource(R.string.app_undo), enabled = state.undoCount > 0, modifier = Modifier.size(half, h).testTag("undo"), haptic = false, onClick = undo)
         }
-        Box(Modifier.clip(RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = 28.dp, bottomEnd = 28.dp)).background(K.SurfaceHighest)) {
-            RoundIcon(Ic.Redo, stringResource(R.string.app_redo), enabled = state.redoCount > 0, modifier = Modifier.size(36.dp, 72.dp).testTag("redo"), haptic = false, onClick = redo)
+        Box(Modifier.clip(RoundedCornerShape(topStart = joint, bottomStart = joint, topEnd = 28.dp, bottomEnd = 28.dp)).background(fill)) {
+            RoundIcon(Ic.Redo, stringResource(R.string.app_redo), enabled = state.redoCount > 0, modifier = Modifier.size(half, h).testTag("redo"), haptic = false, onClick = redo)
         }
     }
 }

@@ -64,6 +64,13 @@ class ColorPanelLayoutTest {
         val gs = screen()
         has("wheels:0", "wheels:1", "wheels:copy", "wheels:reset", "range:Lift", "range:Gamma", "range:Gain", "range:Offset")
         inDock("prop:master")
+        // undo and redo lie beside the rail (which goes down to the bottom), level with its last tool
+        val undo = rule.onNodeWithTag("undoRedo").getUnclippedBoundsInRoot()
+        val film = rule.onNodeWithTag("editor:Film").getUnclippedBoundsInRoot()
+        val head = rule.onNodeWithTag("wheels:0", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("undo right of the rail", undo.left >= film.right)
+        assertTrue("undo level with the rail's last tool", (undo.top + undo.bottom) / 2 > film.top && (undo.top + undo.bottom) / 2 < film.bottom)
+        assertTrue("undo under the header's first part (${undo.left} / ${head.left})", kotlin.math.abs(undo.left.value - head.left.value) < 16f)
         shot("1_hjul")
         tap("wheels:1"); has("wheel:LogMid", "range:LogShadow", "prop:logLow", "prop:logHigh"); inDock("prop:master"); shot("1b_log")
         tap("wheels:0")
@@ -86,7 +93,7 @@ class ColorPanelLayoutTest {
     @Test fun lutQualifierWindowFilm() {
         val gs = screen(ClipGrade(listOf(GradeNode(1, "", lut = se.gendut.klipp.engine.LutStore.TEAL_ORANGE))))
         tap("editor:LUT")
-        has("lut:part:0", "lut:part:1", "lut:reset")
+        has("lut:part:0", "lut:part:1", "lut:reset", "lutGrid", "nodeLut:none")
         inDock("prop:nodeLutMix")
         shot("4_lut")
         tap("lut:part:1"); has("drt:off", "drt:on"); shot("4b_visning")
@@ -107,6 +114,13 @@ class ColorPanelLayoutTest {
         tapIn("win:posSize"); has("prop:wX", "prop:wY", "prop:wRx", "prop:wRy"); shot("6a_fonster_position")
         tap("win:part:1"); has("wfx:0", "wfx:1", "wfx:2"); tap("wfx:1"); has("prop:wBlur"); shot("6b_fonster_effekt")
         tap("win:part:2"); has("trackSize:0", "trackSize:1"); inDock("win:track"); shot("6c_fonster_sparning")
+        // tracked: the settings folded into a row, correct and continue, smoothing, remove; "track again" in the dock
+        gs.set(1, gs.of(1).let { g -> g.copy(nodes = g.nodes.map { n ->
+            n.copy(win = n.win.copy(track = se.gendut.klipp.engine.WindowTrack(0.0, 0.04, FloatArray(50), FloatArray(50), FloatArray(50) { 1f }, FloatArray(50) { 1f })))
+        }) })
+        rule.waitForIdle(); rule.mainClock.advanceTimeBy(600)
+        has("win:trackSettings", "win:correct", "win:continue", "prop:wSmooth", "win:trackClear"); inDock("win:track"); shot("6d_fonster_sparad")
+        tapIn("win:trackSettings"); has("trackFollow:0", "trackPts:0", "trackSize:0"); shot("6e_fonster_sparad_installningar")
         tap("win:reset")
         assertEquals("the window's reset: shape, effect and tracking", 0, gs.of(1).nodes[0].win.shape)
         assertEquals(0f, gs.of(1).nodes[0].blur, 0f)
@@ -116,9 +130,12 @@ class ColorPanelLayoutTest {
         gs.set(1, gs.of(1).let { g -> g.copy(nodes = g.nodes.map { it.copy(film = se.gendut.klipp.engine.Film()) }) })
         rule.waitForIdle(); rule.mainClock.advanceTimeBy(600)
         has("filmsec:stock", "filmsec:camera", "filmsec:negative", "filmsec:halation", "filmsec:grain", "filmsec:print", "filmsec:scanner", "film:off", "film:defaults",
-            "film:mode", "film:stock", "film:print", "film:input")
+            "film:mode", "film:stock", "film:stock:group", "film:print", "film:input")
         inDock("prop:filmEv")
         shot("7b_film")
+        // the paper is chosen from a list on its row
+        tapIn("film:print"); has("film:print:menu"); shot("7b_film_papper")
+        rule.onNodeWithTag("film:print:kodak_portra_endura").performClick(); rule.waitForIdle()
         for (k in listOf("camera", "negative", "halation", "grain", "print", "scanner")) { tap("filmsec:$k"); shot("7c_film_$k") }
     }
 }

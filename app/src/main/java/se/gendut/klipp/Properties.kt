@@ -518,11 +518,22 @@ internal fun SheetHeader(title: String, subtitle: String? = null, onDone: () -> 
  * [dense] = the color page's rail: the tools close together, the selected one's name in the text color.
  */
 @Composable
-internal fun ToolRail(tabs: List<ToolTab>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, dense: Boolean = false) {
+internal fun ToolRail(
+    tabs: List<ToolTab>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, dense: Boolean = false,
+    /**
+     * Down to the page's bottom (undo and redo lie beside the rail, not under it): the tools spread over the height, the
+     * last one level with the bar's middle.
+     */
+    toBottom: Boolean = false,
+) {
     val haptics = rememberHaptics()
     val bar = LocalBarSpace.current
-    BoxWithConstraints(modifier.width(76.dp).fillMaxHeight().padding(top = if (dense) 0.dp else 6.dp, bottom = if (bar > 0.dp) bar + 4.dp else 0.dp)) {
-        val full = if (dense) 50.dp else 56.dp
+    val full = if (dense) 50.dp else 56.dp
+    // (the bar's middle is 36 dp under its top: 72 dp high, over the page's last 84)
+    val under = when { bar <= 0.dp -> 0.dp; toBottom -> (bar - 36.dp - full / 2).coerceAtLeast(0.dp); else -> bar + 4.dp }
+    BoxWithConstraints(modifier.width(76.dp).fillMaxHeight().padding(top = if (dense) 0.dp else 6.dp, bottom = under)) {
+        // spread: from the first tool at the top to the last at the bar (not on a very tall page: they would lie far apart)
+        val spread = toBottom && bar > 0.dp && full * tabs.size <= maxHeight && maxHeight <= 68.dp * tabs.size
         val least = 44.dp
         val each = when {
             full * tabs.size <= maxHeight -> full
@@ -531,7 +542,11 @@ internal fun ToolRail(tabs: List<ToolTab>, selected: Int, onSelect: (Int) -> Uni
             else -> (maxHeight / ((maxHeight / least - 0.5f).toInt().coerceAtLeast(1) + 0.5f)).coerceAtLeast(least)
         }
         val scroll = rememberScrollState()
-        Column(Modifier.fillMaxSize().fadingEdges(scroll).verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.fillMaxSize().fadingEdges(scroll).verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally,
+            // (the room left over shared between the tools: the column is then exactly the rail's height)
+            verticalArrangement = if (spread && tabs.size > 1) Arrangement.spacedBy(((maxHeight - full * tabs.size) / (tabs.size - 1)).coerceAtLeast(0.dp)) else Arrangement.Top,
+        ) {
             for ((i, t) in tabs.withIndex()) {
                 val on = i == selected
                 val bg by animateColorAsState(if (on) K.Primary else K.Primary.copy(alpha = 0f), label = "rb")

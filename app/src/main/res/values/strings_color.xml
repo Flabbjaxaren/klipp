@@ -26,7 +26,6 @@
     <string name="colortools_kind_cine_negative">motion picture, negative</string>
     <string name="colortools_kind_negative">negative</string>
     <string name="colortools_off_value">off</string>
-    <string name="colortools_film">Film</string>
     <string name="colortools_film_effects_from">Grain and halation of</string>
     <string name="colortools_film_effects_from_hint">The stock decides only the grain (size, layers) and how the light spreads in the film – not the colors. Its paper, exposure and color controls are not used.</string>
     <string name="colortools_slide_scanned">Slide film: scanned directly, without paper.</string>
@@ -120,7 +119,6 @@
     <string name="colortools_window_intro">A window limits the node to part of the image – e.g. brighten a face or make a vignette (Invert).</string>
     <string name="colortools_vignette">Vignette</string>
     <string name="colortools_vignette_hint">Darkens the edges: a soft window around the picture with the gain lowered outside it. Shape it with the window, set the strength with Gain.</string>
-    <string name="colortools_window_drag_hint">Drag the window in the image, pinch to resize.</string>
     <string name="colortools_center_x">Center X</string>
     <string name="colortools_center_y">Center Y</string>
     <string name="colortools_width">Width</string>
@@ -135,6 +133,7 @@
     <string name="colortools_retrack">Track again</string>
     <string name="colortools_track_object">Track object</string>
     <string name="colortools_track_points">Tracking points</string>
+    <string name="colortools_track_points_short">Points</string>
     <string name="colortools_points_normal">Normal</string>
     <string name="colortools_points_dense">Dense</string>
     <string name="colortools_points_very_dense">Very dense</string>
@@ -256,6 +255,7 @@
     <string name="colortools_follow_face_hint">Follows the face the window is on – keeps up when the head turns and stays with that person.</string>
     <string name="colortools_track_face">Follow the face</string>
     <string name="lutbrowser_builtin">Built-in</string>
+    <string name="lutbrowser_import">Import</string>
     <string name="lutbrowser_imported">Imported</string>
     <string name="lutbrowser_selected">%1$d selected</string>
     <string name="lutbrowser_select_all">All imported</string>
@@ -291,7 +291,8 @@
     <string name="colorpage_window_need_shape">Choose a shape under Shape first.</string>
     <string name="colorpage_track_hint">The window follows the object from the playhead, in both directions.</string>
     <string name="colorpage_track_settings">Settings</string>
-    <string name="colorpage_curve_point">Point %1$d · %2$s  %3$s → %4$s</string>
+    <string name="colorpage_curve_point">Point %1$d · %2$s</string>
+    <string name="colorpage_curve_point_value">%1$s → %2$s</string>
     <string name="colorpage_curve_point_hint">Tap a point twice to remove it</string>
     <string name="colorpage_curve_add_hint">Tap the curve to add a point</string>
     <string name="colorpage_qual_saturation">Saturation</string>

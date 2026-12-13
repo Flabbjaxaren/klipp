@@ -44,7 +44,9 @@ internal fun ColorScreen(st: EditorState, gs: GradeState, clips: List<ColorClip>
         // undo and redo with the dock beside them, where the selected tool's main control lies (as App puts them)
         androidx.compose.foundation.layout.Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            UndoRedo(st, {}, {})
+            // (beside the tools' rail while a node's tools show)
+            if (dock.tools) androidx.compose.foundation.layout.Spacer(Modifier.width(ToolRailWidth))
+            UndoRedo(st, {}, {}, inPanel = dock.tools)
             androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
             ColorDockContent(dock, Modifier.weight(1f))
         }

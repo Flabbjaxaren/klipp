@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +62,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
@@ -72,7 +76,15 @@ import kotlin.math.abs
 /** The dock's place on the color page: the selected tool's main control lies there (beside undo and redo). */
 class ColorDock {
     var content by mutableStateOf<(@Composable () -> Unit)?>(null)
+    /** A node's tools show, their rail down to the page's bottom: undo and redo lie beside the rail, in the tool's panel. */
+    var tools by mutableStateOf(false)
 }
+
+/** The rail's width: undo and redo move this far in from the edge while a node's tools show. */
+val ToolRailWidth = 76.dp
+
+/** The height a tool has between the panel's top and the dock (unspecified outside the color page). */
+val LocalToolViewport = compositionLocalOf { Dp.Unspecified }
 
 /** The color page's dock, where the app has one (null: the tool's main control lies under the tool, as in tests). */
 val LocalColorDock = staticCompositionLocalOf<ColorDock?> { null }
@@ -83,7 +95,7 @@ val LocalColorDock = staticCompositionLocalOf<ColorDock?> { null }
  */
 @Composable
 internal fun toolDockSpace(): androidx.compose.ui.unit.Dp =
-    if (LocalColorDock.current != null) LocalBarSpace.current else 0.dp
+    if (LocalColorDock.current != null) (LocalBarSpace.current - 4.dp).coerceAtLeast(0.dp) else 0.dp
 
 /**
  * The tool's main control: into the dock beside undo and redo while the tool shows, else (no dock: tests, a tool on
@@ -108,14 +120,15 @@ fun ToolFooter(content: @Composable () -> Unit) {
 @Composable
 fun ColorDockContent(dock: ColorDock, modifier: Modifier = Modifier) {
     val c = dock.content
-    Box(modifier.fillMaxWidth().height(72.dp).testTag("colorDock"), contentAlignment = Alignment.Center) {
-        if (c != null) CompositionLocalProvider(LocalSliderInset provides 12.dp) { c() }
+    // (its edges are the tool's: 4 dp after undo and redo, and the panel's 12 dp margin at the right – the bar has 8)
+    Box(modifier.fillMaxWidth().height(72.dp).padding(start = 4.dp, end = 4.dp).testTag("colorDock"), contentAlignment = Alignment.Center) {
+        if (c != null) CompositionLocalProvider(LocalSliderInset provides 0.dp) { c() }
     }
 }
 
 /**
- * A tool's header: its parts as pills (the open one light – a choice of view, not something switched on), sideways
- * when they don't fit, with [trailing] (reset, a switch) at the right. [marked]: a dot on a part in use.
+ * A tool's header: its parts as a group of pills (the open one light – a choice of view, not something switched on),
+ * sideways when they don't fit, with [trailing] (reset, a switch) at the right. [marked]: a dot on a part in use.
  */
 @Composable
 fun ToolHeader(
@@ -130,30 +143,78 @@ fun ToolHeader(
 ) {
     val haptics = rememberHaptics()
     Row(modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).sideScroll(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).sideScroll(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             for ((i, l) in items.withIndex()) {
-                HeaderPill(l, i == selected, tag(i), marked(i), markTag(i)) { if (i != selected) haptics.tick(); onSelect(i) }
+                GroupPill(l, i == selected, i == 0, i == items.lastIndex, tag(i), marked(i), markTag(i)) { if (i != selected) haptics.tick(); onSelect(i) }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
     }
 }
 
-/** A part of a tool in its header: light when open; a dot after the name when it is in use (and not open). */
+/**
+ * A choice as a group of pills that keep their own widths (the chosen one light): the window's shape, the film's mode,
+ * what a tracking follows. Sideways if they don't fit.
+ */
 @Composable
-private fun HeaderPill(label: String, on: Boolean, tag: String, marked: Boolean, markTag: String?, onClick: () -> Unit) {
+fun PillGroup(
+    items: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, tag: (Int) -> String? = { null },
+    /** Closer set (beside a setting's name on its line, where three choices must fit a phone's width). */
+    compact: Boolean = false,
+) {
+    val haptics = rememberHaptics()
+    Row(modifier.sideScroll(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        for ((i, l) in items.withIndex()) {
+            GroupPill(l, i == selected, i == 0, i == items.lastIndex, tag(i), false, null, compact) { if (i != selected) haptics.tick(); onSelect(i) }
+        }
+    }
+}
+
+/**
+ * A pill of a group: the group's two ends round, the joints between its pills small; light when chosen; a dot after
+ * the name when it is in use.
+ */
+@Composable
+private fun GroupPill(label: String, on: Boolean, first: Boolean, last: Boolean, tag: String?, marked: Boolean, markTag: String?, compact: Boolean = false, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val bg by animateColorAsState(if (on) K.OnSurface else K.SurfaceHigh, label = "hp")
     val fg = if (on) K.OnMark else K.OnSurface
+    val round = 20.dp
+    val joint = 8.dp
     Row(
-        Modifier.pressPop(src, 0.94f).height(40.dp).clip(RoundedCornerShape(20.dp)).background(bg)
+        Modifier.pressPop(src, 0.94f).height(40.dp)
+            .clip(RoundedCornerShape(topStart = if (first) round else joint, bottomStart = if (first) round else joint, topEnd = if (last) round else joint, bottomEnd = if (last) round else joint))
+            .background(bg)
             .clickable(interactionSource = src, indication = null, role = Role.Tab, onClick = onClick).semantics { selected = on }
-            .padding(horizontal = 16.dp).testTag(tag),
+            .padding(horizontal = if (compact) 11.dp else 15.dp).then(if (tag != null) Modifier.testTag(tag) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = fg, fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1)
+        Text(label, color = fg, fontSize = if (compact) 13.sp else 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1)
         if (marked) Box(Modifier.padding(start = 6.dp).size(6.dp).clip(CircleShape).background(if (on) fg else K.Primary)
             .then(if (markTag != null) Modifier.testTag(markTag) else Modifier))
+    }
+}
+
+/**
+ * A setting on one line: its name at the left, its choices ([group]) at the right; the choices under the name when
+ * the two don't fit beside each other.
+ */
+@Composable
+fun OptionRow(label: String, modifier: Modifier = Modifier, group: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(
+        content = { Text(label, color = K.OnSurface, fontSize = 14.sp, maxLines = 1); Box { group() } },
+        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
+    ) { ms, c ->
+        val name = ms[0].measure(androidx.compose.ui.unit.Constraints(maxWidth = c.maxWidth))
+        val g = ms[1].measure(androidx.compose.ui.unit.Constraints(maxWidth = c.maxWidth))
+        val gap = 12.dp.roundToPx()
+        if (name.width + gap + g.width <= c.maxWidth) {
+            val h = maxOf(name.height, g.height)
+            layout(c.maxWidth, h) { name.place(0, (h - name.height) / 2); g.place(c.maxWidth - g.width, (h - g.height) / 2) }
+        } else {
+            val top = name.height + 6.dp.roundToPx()
+            layout(c.maxWidth, top + g.height) { name.place(0, 0); g.place(0, top) }
+        }
     }
 }
 
@@ -163,13 +224,14 @@ fun HeaderToggle(label: String, on: Boolean, tag: String, onClick: () -> Unit) {
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
     val bg by animateColorAsState(if (on) K.Primary else K.SurfaceHigh, label = "ht")
+    val r by animateDpAsState(if (on) 20.dp else 12.dp, spring(0.55f, 700f), label = "htr")
     Box(
-        Modifier.pressPop(src, 0.94f).height(40.dp).clip(RoundedCornerShape(20.dp)).background(bg)
+        Modifier.pressPop(src, 0.94f).height(40.dp).clip(RoundedCornerShape(r)).background(bg)
             .clickable(interactionSource = src, indication = null, role = Role.Switch) { haptics.tick(); onClick() }
             .semantics { stateDescription = if (on) Str.t(R.string.colortools_on) else Str.t(R.string.colortools_off) }
             .padding(horizontal = 16.dp).testTag(tag),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = if (on) K.OnPrimary else K.OnSurface, fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1) }
+    ) { Text(label, color = if (on) K.OnPrimary else K.OnSurface, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1) }
 }
 
 /** A round icon action in a tool's header (reset, copy). */
@@ -232,30 +294,91 @@ fun FooterButton(label: String, icon: ImageVector?, tag: String, modifier: Modif
     }
 }
 
-/** Two lines of text in the dock (the curve's point and how to remove it). */
+/** Two lines of text in the dock: what is chosen with its [value] at the right (the curve's point), and a hint under. */
 @Composable
-fun FooterText(main: String, hint: String?, tag: String) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag(tag), verticalArrangement = Arrangement.Center) {
-        Text(main, color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = TextStyle(fontFeatureSettings = "tnum"))
-        if (hint != null) Text(hint, color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+fun FooterText(main: String, value: String?, hint: String?, tag: String) {
+    Column(Modifier.fillMaxWidth().padding(start = 8.dp).testTag(tag), verticalArrangement = Arrangement.Center) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // (alone – no value, no hint – it may take both lines)
+            Text(main, color = K.OnSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = if (value == null && hint == null) 2 else 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (value != null) Text(value, color = K.OnSurface, fontSize = 13.sp, maxLines = 1, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                modifier = Modifier.padding(start = 8.dp))
+        }
+        // (one line: a long one shrinks to the width it has beside undo and redo)
+        if (hint != null) BasicText(
+            hint, color = { K.OnSurfaceVar }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = TextStyle(fontSize = 12.sp, fontFamily = Type.Plain), autoSize = TextAutoSize.StepBased(9.sp, 12.sp, 0.5.sp),
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        )
     }
 }
 
-/** A row that opens and closes what is under it (the window's position and size, the tracking's settings). */
+/**
+ * A row that opens and closes what is under it. [card]: on a surface of its own, the name dimmed and the summary strong
+ * (the tracking's settings); else a plain line, the name as a control's and the summary dimmed (the window's position
+ * and size).
+ */
 @Composable
-fun FoldRow(label: String, summary: String, open: Boolean, tag: String, onClick: () -> Unit) {
+fun FoldRow(label: String, summary: String, open: Boolean, tag: String, card: Boolean = true, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp).height(48.dp).clip(RoundedCornerShape(14.dp)).background(K.SurfaceHigh)
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp).testTag(tag),
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).height(48.dp).clip(RoundedCornerShape(14.dp))
+            .then(if (card) Modifier.background(K.SurfaceHigh) else Modifier)
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = if (card) 14.dp else 0.dp).testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = K.OnSurfaceVar, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(label, color = if (card) K.OnSurfaceVar else K.OnSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         Spacer(Modifier.width(12.dp))
-        Text(summary, color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End, style = TextStyle(fontFeatureSettings = "tnum"))
+        Text(summary, color = if (card) K.OnSurface else K.OnSurfaceVar, fontSize = 13.sp, fontWeight = if (card) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            fontFamily = if (card) null else androidx.compose.ui.text.font.FontFamily.Monospace, style = TextStyle(fontFeatureSettings = "tnum"))
+        // (points right while closed, down while open)
         Icon(Ic.ChevronDown, null, tint = K.OnSurfaceVar, modifier = Modifier.padding(start = 6.dp).size(18.dp)
-            .graphicsLayer { rotationZ = if (open) 180f else 0f })
+            .graphicsLayer { rotationZ = if (open) 0f else -90f })
+    }
+}
+
+/**
+ * A choice from a list on one row: its name at the left, what is chosen ([value], else the option's own name) at the
+ * right; a press opens the list. Test tags: the row [tag], the options "[tag]:key".
+ */
+@Composable
+fun <T> DropRow(label: String, options: List<Opt<T>>, selected: T, tag: String, modifier: Modifier = Modifier, value: String? = null, onPick: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val haptics = rememberHaptics()
+    val cur = options.firstOrNull { it.value == selected }
+    Box(modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(14.dp)).background(K.SurfaceHigh)
+                .clickable(role = Role.DropdownList, onClickLabel = label) { haptics.tick(); open = true }.padding(horizontal = 14.dp).testTag(tag),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, color = K.OnSurfaceVar, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            Spacer(Modifier.width(12.dp))
+            Text(value ?: cur?.label ?: "–", color = K.OnSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+            Icon(Ic.ChevronDown, null, tint = K.OnSurfaceVar, modifier = Modifier.padding(start = 6.dp).size(18.dp).graphicsLayer { rotationZ = if (open) 180f else 0f })
+        }
+        androidx.compose.material3.DropdownMenu(
+            open, { open = false }, containerColor = K.SurfaceHighest,
+            modifier = Modifier.heightIn(max = 420.dp).widthIn(min = 220.dp).testTag("$tag:menu"),
+        ) {
+            options.forEachIndexed { i, o ->
+                val on = o.value == selected
+                androidx.compose.material3.DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(o.label, color = if (on) K.PrimarySoft else K.OnSurface, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium)
+                            o.hint?.let { Text(it, color = K.OnSurfaceVar, fontSize = 11.sp) }
+                        }
+                    },
+                    trailingIcon = if (on) ({ Icon(Ic.Check, null, tint = K.Primary, modifier = Modifier.size(18.dp)) }) else null,
+                    enabled = o.enabled,
+                    onClick = { open = false; haptics.tick(); onPick(o.value) },
+                    modifier = Modifier.testTag("$tag:${o.key ?: i}"),
+                )
+            }
+        }
     }
 }
 

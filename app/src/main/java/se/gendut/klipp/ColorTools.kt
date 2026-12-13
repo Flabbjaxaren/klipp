@@ -111,27 +111,27 @@ fun NodeLutEditor(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (GradeNod
     }
     val haptics = rememberHaptics()
     val names = listOf(stringResource(R.string.colorpage_tool_lut), stringResource(R.string.colorpage_lut_tab_display))
-    Column(Modifier.padding(horizontal = 4.dp)) {
-        ToolHeader(names, part, setPart, tag = { "lut:part:$it" }, marked = { if (it == 0) n.lut != null else n.drt != null },
-            modifier = Modifier.padding(start = 10.dp, end = 2.dp)) {
+    Column {
+        ToolHeader(names, part, setPart, tag = { "lut:part:$it" }, marked = { if (it == 0) n.lut != null else n.drt != null }) {
             HeaderIcon(Ic.Reset, stringResource(R.string.colorpage_reset_part, names[part]), "lut:reset") {
                 val reset = if (part == 0) n.copy(lut = null, lutMix = 1f) else n.copy(drt = null)
                 if (reset != n) { haptics.heavy(); onCommit(reset) }
             }
         }
         if (part == 0) {
-            // the LUTs as a strip of preview cards in groups, several imported or deleted at once (LutBrowser)
+            // the LUTs as a grid of preview cards in groups, several imported or deleted at once (LutBrowser): it scrolls
+            // under the header, in the height the tool has
+            val view = LocalToolViewport.current
             LutBrowser(
                 selected = n.lut,
                 onPick = { name -> onCommit(lutPicked(n, name)) },
                 preview = preview,
                 onImport = onImport?.let { imp -> { imp { name -> onCommit(n.copy(lut = name, lutMix = 1f)) } } },
-                modifier = Modifier.padding(vertical = 4.dp),
-            )
-            if (n.lut != null && n.lut !in LutStore.names) Text(stringResource(R.string.colortools_lut_missing, n.lut.orEmpty()), color = K.Error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp))
-            Text(
-                stringResource(R.string.colortools_lut_intro),
-                color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                gridHeight = if (view != androidx.compose.ui.unit.Dp.Unspecified) (view - 52.dp).coerceAtLeast(160.dp) else 320.dp,
+                below = {
+                    if (n.lut != null && n.lut !in LutStore.names) Text(stringResource(R.string.colortools_lut_missing, n.lut.orEmpty()), color = K.Error, fontSize = 12.sp)
+                    Text(stringResource(R.string.colortools_lut_intro), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
+                },
             )
             // the LUT's strength: the main control, in the dock
             if (n.lut != null) ToolFooter {
@@ -153,14 +153,14 @@ private fun DrtEditor(n: GradeNode, onCommit: (GradeNode) -> Unit, logHint: se.g
     SectionTitle(stringResource(R.string.colortools_drt_title))
     Text(
         stringResource(R.string.colortools_drt_intro),
-        color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+        color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 0.dp, vertical = 4.dp),
     )
     // on, but left out: a whole film before it (or in this node) already renders the picture for the display
     if (ignored && d != null) Text(
         stringResource(R.string.colortools_drt_after_film),
-        color = K.Error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp).testTag("drt:ignored"),
+        color = K.Error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 0.dp, vertical = 4.dp).testTag("drt:ignored"),
     )
-    Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.padding(horizontal = 0.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ToggleChip(stringResource(R.string.colortools_off), d == null, { onCommit(n.copy(drt = null)) }, Modifier.testTag("drt:off"))
         // (turned on: from the log curve the camera says it recorded in, when it says one – CameraLog)
         ToggleChip(stringResource(R.string.colortools_on), d != null, { if (d == null) onCommit(n.copy(drt = SimpleGrade.drtFor(logHint?.key))) }, Modifier.testTag("drt:on"))
@@ -169,25 +169,25 @@ private fun DrtEditor(n: GradeNode, onCommit: (GradeNode) -> Unit, logHint: se.g
     if (d == null) return
     fun set(nd: se.gendut.klipp.engine.Drt) = onCommit(n.copy(drt = nd))
     SubLabel(stringResource(R.string.colortools_shot_in))
-    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 0.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (inp in se.gendut.klipp.engine.OpenDrt.Input.entries) ToggleChip(inp.label, d.input == inp.key, { set(d.copy(input = inp.key)) }, Modifier.testTag("drtIn:${inp.key}"))
     }
     SubLabel(stringResource(R.string.colortools_look))
-    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 0.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         se.gendut.klipp.engine.OpenDrt.LOOKS.forEachIndexed { i, l -> ToggleChip(l, d.look == i, { set(d.copy(look = i)) }, Modifier.testTag("drtLook:$i")) }
     }
     SubLabel(stringResource(R.string.colortools_tonescale))
-    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 0.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         se.gendut.klipp.engine.OpenDrt.TONESCALES.forEachIndexed { i, l -> ToggleChip(l, d.tonescale == i, { set(d.copy(tonescale = i)) }, Modifier.testTag("drtTs:$i")) }
     }
     SubLabel(stringResource(R.string.colortools_creative_white))
-    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 0.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         se.gendut.klipp.engine.OpenDrt.WHITES.forEachIndexed { i, l -> ToggleChip(l, d.cwp == i, { set(d.copy(cwp = i)) }, Modifier.testTag("drtCwp:$i")) }
     }
     if (d.cwp != 0) PropSlider(stringResource(R.string.colortools_white_limit), d.cwpLimit, 0f, 1f, 0.25f, { "%.2f".format(it) }, "drtCwpLm", lane = false) { set(d.copy(cwpLimit = it)) }
     PropSlider(stringResource(R.string.colortools_mid_grey_nits), d.grey, 3f, 25f, 10f, { "%.1f".format(it) }, "drtGrey", lane = false) { set(d.copy(grey = it)) }
     SubLabel(stringResource(R.string.colortools_display))
-    ConnectedToggleGroup(se.gendut.klipp.engine.OpenDrt.DISPLAYS, d.display, { set(d.copy(display = it)) }, Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+    ConnectedToggleGroup(se.gendut.klipp.engine.OpenDrt.DISPLAYS, d.display, { set(d.copy(display = it)) }, Modifier.padding(horizontal = 0.dp, vertical = 4.dp))
 }
 
 /**
@@ -232,7 +232,7 @@ fun FilmEditor(n: GradeNode, onCommit: (GradeNode) -> Unit, onLive: ((GradeNode)
         }
     }
     val f = n.film
-    Column(Modifier.padding(horizontal = 4.dp)) {
+    Column {
         // spektrafilm's defaults for this film (what "changed" in a part is measured against)
         val d = f?.let { se.gendut.klipp.engine.Film(film = it.film, print = it.print, input = it.input, display = it.display) }
         val positive = f != null && se.gendut.klipp.engine.Spektra.index.films.firstOrNull { it.id == f.film }?.type == "positive"
@@ -259,22 +259,17 @@ fun FilmEditor(n: GradeNode, onCommit: (GradeNode) -> Unit, onLive: ((GradeNode)
         val tab = filmTab.takeIf { k -> parts.any { it.first == k } } ?: "stock"
         val at = parts.indexOfFirst { it.first == tab }.coerceAtLeast(0)
         ToolHeader(parts.map { it.second }, at, { filmTab = parts[it].first }, tag = { "filmsec:${parts[it].first}" },
-            marked = { parts[it].third }, markTag = { "filmsec:${parts[it].first}:changed" },
-            modifier = Modifier.padding(start = 10.dp, end = 2.dp)) {
-            // spektrafilm's defaults for the film, paper, input and display chosen (the rest back to how spektrafilm has it)
-            if (f != null) HeaderIcon(Ic.Reset, stringResource(R.string.colortools_spektrafilm_defaults), "film:defaults") {
-                commit(n.copy(film = se.gendut.klipp.engine.Film(film = f.film, print = f.print, input = f.input, display = f.display, effectsOnly = f.effectsOnly)))
-            }
+            marked = { parts[it].third }, markTag = { "filmsec:${parts[it].first}:changed" }) {
             // off keeps the film's settings in the node; on brings them back (it began from the default film again)
             HeaderSwitch(f != null, stringResource(R.string.colortools_film_switch), if (f == null) "film:on" else "film:off") {
                 if (f != null) commit(n.copy(film = null, filmOff = f))
                 else commit(n.copy(film = n.filmOff ?: se.gendut.klipp.engine.Film().let { x -> if (logHint != null) x.copy(input = logHint.key) else x }, filmOff = null))
             }
         }
-        if (baking || warming) Text(stringResource(R.string.colortools_computing), color = K.Outline, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp).testTag("film:baking"))
+        if (baking || warming) Text(stringResource(R.string.colortools_computing), color = K.Outline, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 0.dp).testTag("film:baking"))
         if (f == null) Text(
             stringResource(R.string.colortools_film_intro),
-            color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+            color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 0.dp, vertical = 4.dp),
         )
         if (f == null || tab == "stock") LogSuggestion(logHint, f?.input) { k -> f?.let { commit(n.copy(film = it.copy(input = k))) } }
         if (f != null && d != null) {
@@ -308,45 +303,54 @@ fun FilmEditor(n: GradeNode, onCommit: (GradeNode) -> Unit, onLive: ((GradeNode)
             if (tab == "stock") {
             // ---- the basics: what is simulated, what comes in, what goes out
             // the whole film, or only its effects on the image's own colors
-            ConnectedToggleGroup(listOf(stringResource(R.string.colortools_film_mode_full), stringResource(R.string.colortools_film_mode_effects)),
-                if (f.effectsOnly) 1 else 0, { set(f.copy(effectsOnly = it == 1)) }, Modifier.padding(horizontal = 14.dp, vertical = 4.dp).testTag("film:mode"))
-            if (f.effectsOnly) hint(stringResource(R.string.colortools_film_mode_effects_hint))
-            // the films as cards with the frame through each (as the LUT browser), grouped negative / slide / cine; hold
-            // one to see it on the big picture
-            SubLabel(stringResource(if (fx) R.string.colortools_film_effects_from else R.string.colortools_film))
+            PillGroup(listOf(stringResource(R.string.colortools_film_mode_full), stringResource(R.string.colortools_film_mode_effects)),
+                if (f.effectsOnly) 1 else 0, { set(f.copy(effectsOnly = it == 1)) }, Modifier.padding(vertical = 4.dp).testTag("film:mode"))
+            if (f.effectsOnly) {
+                hint(stringResource(R.string.colortools_film_mode_effects_hint))
+                SubLabel(stringResource(R.string.colortools_film_effects_from))
+            }
+            // the films as cards with the frame through each (as the LUT grid: three across), each kind's name over its
+            // first card – negative / slide / cine; hold one to see it on the big picture
             val filmCards = idx.films.groupBy { kind(it) }.flatMap { (g, l) -> l.mapIndexed { i, s -> FilmCardItem(s.id, s.name, null, withFilm(s), if (i == 0) g else null) } }
-            FilmBrowser(filmCards, f.film, preview, { c -> set(c.film) }, ::hold, "film:stock")
+            FilmBrowser(filmCards, f.film, preview, { c -> set(c.film) }, ::hold, "film:stock", Modifier.padding(top = 4.dp), across = 3)
             if (fx) {
                 // effects only: no paper, exposure or display – the stock only decides the grain and the halation
                 hint(stringResource(R.string.colortools_film_effects_from_hint))
             } else if (positive) {
-                Text(stringResource(R.string.colortools_slide_scanned), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp))
+                Text(stringResource(R.string.colortools_slide_scanned), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 0.dp, vertical = 2.dp))
             } else {
                 val target = idx.films.firstOrNull { it.id == f.film }?.targetPrint
                 val cinePrint = stringResource(R.string.colortools_print_cine)
                 val photoPaper = stringResource(R.string.colortools_print_photo_paper)
                 val filmsOwn = stringResource(R.string.colortools_print_films_own)
-                // the papers as cards too, each over the film chosen
-                SubLabel(stringResource(R.string.colortools_print_paper))
-                val paperCards = se.gendut.klipp.engine.Spektra.printsFor(f.film).map {
-                    FilmCardItem(it.id, it.name, listOfNotNull(if (it.support == "film") cinePrint else photoPaper, if (it.id == target) filmsOwn else null).joinToString(" · "), f.copy(print = it.id), null)
-                }
-                FilmBrowser(paperCards, f.print ?: target ?: "kodak_portra_endura", preview, { c -> set(c.film) }, ::hold, "film:print")
+                // the paper on one row: the film's own unless another is chosen from the list
+                val paper = f.print ?: target ?: "kodak_portra_endura"
+                DropRow(
+                    stringResource(R.string.colortools_print_paper),
+                    se.gendut.klipp.engine.Spektra.printsFor(f.film).map {
+                        se.gendut.klipp.Opt(it.id, it.name, listOfNotNull(if (it.support == "film") cinePrint else photoPaper, if (it.id == target) filmsOwn else null).joinToString(" · "), key = it.id)
+                    },
+                    paper, "film:print", value = if (paper == target) filmsOwn.replaceFirstChar { it.uppercase() } else null,
+                ) { set(f.copy(print = it)) }
             }
             se.gendut.klipp.DropField(stringResource(R.string.colortools_input_colorspace), se.gendut.klipp.engine.OpenDrt.Input.entries.map { se.gendut.klipp.Opt(it.key, it.label, key = it.key) }, f.input, "film:input") { set(f.copy(input = it)) }
             // (effects only: the image keeps its encoding – no display to choose)
             if (!f.effectsOnly) {
                 SubLabel(stringResource(R.string.colortools_display))
-                ConnectedToggleGroup(listOf(stringResource(R.string.colortools_display_phone_web), stringResource(R.string.colortools_display_tv)), f.display, { set(f.copy(display = it)) }, Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+                ConnectedToggleGroup(listOf(stringResource(R.string.colortools_display_phone_web), stringResource(R.string.colortools_display_tv)), f.display, { set(f.copy(display = it)) }, Modifier.padding(horizontal = 0.dp, vertical = 4.dp))
             }
+            // spektrafilm's defaults for the film, paper, input and display chosen (the rest back to how spektrafilm has it)
+            PillButton(stringResource(R.string.colortools_spektrafilm_defaults), {
+                commit(n.copy(film = se.gendut.klipp.engine.Film(film = f.film, print = f.print, input = f.input, display = f.display, effectsOnly = f.effectsOnly)))
+            }, Modifier.padding(top = 8.dp, bottom = 2.dp).testTag("film:defaults"), icon = Ic.Reset, filled = false)
             hint(stringResource(R.string.colortools_spektrafilm_defaults_hint))
             Text(
                 stringResource(R.string.colortools_spektrafilm_parity),
-                color = K.OnSurfaceVar, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                color = K.OnSurfaceVar, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 0.dp, vertical = 4.dp),
             )
             Text(
                 stringResource(R.string.colortools_spektrafilm_credit),
-                color = K.Outline, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                color = K.Outline, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 0.dp, vertical = 6.dp),
             )
             }
 
@@ -358,19 +362,19 @@ fun FilmEditor(n: GradeNode, onCommit: (GradeNode) -> Unit, onLive: ((GradeNode)
                 val formatCards = FILM_FORMATS.map { (mm, name) ->
                     FilmCardItem("f$mm", name, stringResource(R.string.colortools_film_format_width, if (mm % 1f == 0f) "%.0f".format(mm) else "%.1f".format(mm)), f.copy(format = mm), null)
                 }
-                FilmBrowser(formatCards, "f$nearestFormat", detail ?: preview, { c -> set(c.film) }, ::hold, "film:format")
+                FilmBrowser(formatCards, "f$nearestFormat", detail ?: preview, { c -> set(c.film) }, ::hold, "film:format", across = 3)
                 hint(stringResource(R.string.colortools_film_format_hint))
                 PropSlider(stringResource(R.string.colortools_lens_blur), f.lensBlur, 0f, 60f, 0f, { "%.0f µm".format(it) }, "filmLens", lane = false, onLive = { live(f.copy(lensBlur = it.roundToInt().toFloat())) }) { set(f.copy(lensBlur = it.roundToInt().toFloat())) }
                 // the filters as cards too – the brightest part of the frame, where they show
                 SubLabel(stringResource(R.string.colortools_diffusion_camera))
                 val diffCards = listOf(FilmCardItem("none", stringResource(R.string.colortools_none_filter), null, f.copy(diffusion = null), null)) +
                     se.gendut.klipp.engine.FilmFx.FAMILIES.map { FilmCardItem(it.key, it.label, null, f.copy(diffusion = it.key), null) }
-                FilmBrowser(diffCards, f.diffusion ?: "none", detail ?: preview, { c -> set(c.film) }, ::hold, "film:diffusion")
+                FilmBrowser(diffCards, f.diffusion ?: "none", detail ?: preview, { c -> set(c.film) }, ::hold, "film:diffusion", across = 3)
                 if (f.diffusion != null) {
                     SubLabel(stringResource(R.string.colortools_filter_strength))
                     val strengths = se.gendut.klipp.engine.FilmFx.STRENGTHS
                     val nearest = strengths.minByOrNull { kotlin.math.abs(it - f.diffusionStrength) }!!
-                    FilmBrowser(strengths.map { v -> FilmCardItem("s$v", strengthLabel(v), null, f.copy(diffusionStrength = v), null) }, "s$nearest", detail ?: preview, { c -> set(c.film) }, ::hold, "film:diffStrength")
+                    FilmBrowser(strengths.map { v -> FilmCardItem("s$v", strengthLabel(v), null, f.copy(diffusionStrength = v), null) }, "s$nearest", detail ?: preview, { c -> set(c.film) }, ::hold, "film:diffStrength", across = 3)
                 }
             }
 
@@ -394,7 +398,7 @@ fun FilmEditor(n: GradeNode, onCommit: (GradeNode) -> Unit, onLive: ((GradeNode)
 
             // all of the grain in one place: spektrafilm's controls first, then Klipp's additions
             if (tab == "grain") {
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.padding(horizontal = 0.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ToggleChip(stringResource(R.string.colortools_grain), f.grain, { set(f.copy(grain = !f.grain)) }, Modifier.testTag("film:grain"))
                     if (f.grain) ToggleChip(stringResource(R.string.colortools_sublayers), f.grainLayers, { set(f.copy(grainLayers = !f.grainLayers)) }, Modifier.testTag("film:grainLayers"))
                 }
@@ -412,7 +416,7 @@ fun FilmEditor(n: GradeNode, onCommit: (GradeNode) -> Unit, onLive: ((GradeNode)
             if (!positive) {
                 if (tab == "print") {
                     // effects only: of the print only its effects (the enlarger's diffusion filter, glare)
-                    if (!fx) Row(Modifier.padding(horizontal = 14.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (!fx) Row(Modifier.padding(horizontal = 0.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         ToggleChip(stringResource(R.string.colortools_print_auto_comp), f.labComp, { set(f.copy(labComp = !f.labComp)) }, Modifier.testTag("film:lab"))
                     }
                     if (!fx) {
@@ -444,7 +448,7 @@ fun FilmEditor(n: GradeNode, onCommit: (GradeNode) -> Unit, onLive: ((GradeNode)
                         hint(stringResource(R.string.colortools_paper_gamma_hint))
                     }
                     SubLabel(stringResource(R.string.colortools_glare))
-                    Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    Row(Modifier.padding(horizontal = 0.dp, vertical = 4.dp)) {
                         ToggleChip(stringResource(R.string.colortools_glare_in_paper), f.glare, { set(f.copy(glare = !f.glare)) }, Modifier.testTag("film:glare"))
                     }
                     if (f.glare) {
@@ -489,21 +493,21 @@ private val FILM_FORMATS get() = listOf(
 private fun LogSuggestion(log: se.gendut.klipp.engine.OpenDrt.Input?, current: String?, onUse: (String) -> Unit) {
     if (log == null) return
     hint(stringResource(R.string.colortools_log_detected, log.label))
-    if (current != null && current != log.key) Row(Modifier.padding(horizontal = 14.dp, vertical = 2.dp)) {
+    if (current != null && current != log.key) Row(Modifier.padding(horizontal = 0.dp, vertical = 2.dp)) {
         ToggleChip(stringResource(R.string.colortools_log_use, log.label), false, { onUse(log.key) }, Modifier.testTag("logHint:use"))
     }
 }
 
 @Composable
-private fun hint(text: String) = Text(text, color = K.OnSurfaceVar, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp))
+private fun hint(text: String) = Text(text, color = K.OnSurfaceVar, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 0.dp, vertical = 2.dp))
 
 private fun strengthLabel(v: Float) = when (v) { 0.125f -> "1/8"; 0.25f -> "1/4"; 0.5f -> "1/2"; 1f -> "1"; 2f -> "2"; else -> v.toString() }
 
 @Composable
-private fun SectionTitle(text: String) = Text(text, color = K.OnSurfaceVar, fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, modifier = Modifier.padding(start = 14.dp, top = 14.dp, bottom = 2.dp))
+private fun SectionTitle(text: String) = Text(text, color = K.OnSurfaceVar, fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, modifier = Modifier.padding(start = 0.dp, top = 14.dp, bottom = 2.dp))
 
 @Composable
-private fun SubLabel(text: String) = Text(text, color = K.OnSurfaceVar, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, modifier = Modifier.padding(start = 14.dp, top = 8.dp))
+private fun SubLabel(text: String) = Text(text, color = K.OnSurfaceVar, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, modifier = Modifier.padding(start = 0.dp, top = 8.dp))
 
 // ------------------------------------------------------------------ qualifier
 
@@ -513,10 +517,10 @@ fun QualifierEditor(clip: Long, n: GradeNode, gs: GradeState, onLive: (GradeNode
     val q = n.qual
     fun set(f: Qualifier, live: Boolean = false) { val nn = n.copy(qual = f); if (live) onLive(nn) else onCommit(nn) }
     val keyShown = gs.showKey == (clip to n.id)
-    Column(Modifier.padding(horizontal = 14.dp)) {
+    Column(Modifier.padding(horizontal = 0.dp)) {
         // the switches in the header: on, the key in the picture, inverted
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).sideScroll(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).sideScroll(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 HeaderToggle(stringResource(R.string.colortools_on), q.on, "qual:on") { set(q.copy(on = !q.on)) }
                 HeaderToggle(stringResource(R.string.colortools_show_key), keyShown, "qual:key") { gs.showKey = if (keyShown) null else clip to n.id }
                 HeaderToggle(stringResource(R.string.colortools_invert), q.invert, "qual:inv") { set(q.copy(invert = !q.invert, on = true)) }
@@ -707,8 +711,7 @@ fun WindowEditor(clip: Long, n: GradeNode, gs: GradeState, onLive: (GradeNode) -
     val names = listOf(stringResource(R.string.colorpage_window_tab_shape), stringResource(R.string.colorpage_window_tab_effect), stringResource(R.string.colorpage_window_tab_tracking))
     Column {
         ToolHeader(names, part, setPart, tag = { "win:part:$it" },
-            marked = { when (it) { 0 -> w.on; 1 -> w.on && fx != 0; else -> w.track != null } },
-            modifier = Modifier.padding(start = 14.dp, end = 6.dp)) {
+            marked = { when (it) { 0 -> w.on; 1 -> w.on && fx != 0; else -> w.track != null } }) {
             HeaderIcon(Ic.Reset, stringResource(R.string.colorpage_reset_part, stringResource(R.string.colorpage_tool_window)), "win:reset") {
                 // the whole window: shape, its effect and its tracking (one undo step)
                 val reset = n.copy(win = Window(), blur = 0f, pixelate = 0f)
@@ -722,30 +725,27 @@ fun WindowEditor(clip: Long, n: GradeNode, gs: GradeState, onLive: (GradeNode) -
         }
         when (part) {
             0 -> {
-                ConnectedToggleGroup(listOf(stringResource(R.string.colortools_off), stringResource(R.string.colortools_circle), stringResource(R.string.colortools_rectangle)), w.shape, { set(w.copy(shape = it)) },
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), tag = { "win:$it" })
-                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillGroup(listOf(stringResource(R.string.colortools_off), stringResource(R.string.colortools_circle), stringResource(R.string.colortools_rectangle)), w.shape, { set(w.copy(shape = it)) },
+                    Modifier.padding(vertical = 4.dp), tag = { "win:$it" })
+                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (w.on) {
                         ToggleChip(stringResource(R.string.colortools_invert), w.invert, { set(w.copy(invert = !w.invert)) }, Modifier.testTag("win:inv"))
                         ToggleChip(stringResource(R.string.colortools_show_key), keyShown, { gs.showKey = if (keyShown) null else clip to n.id }, Modifier.testTag("win:key"))
                     }
                     // a vignette: a soft inverted ellipse the size of the picture, with the gain lowered outside it – then shaped
                     // with the window's sliders and darkened/lightened with the node's gain
-                    ToggleChip(stringResource(R.string.colortools_vignette), false, { onCommit(vignette(n)) }, Modifier.testTag("win:vignette"), icon = Ic.Window)
+                    ToggleChip(stringResource(R.string.colortools_vignette), false, { onCommit(vignette(n)) }, Modifier.testTag("win:vignette"))
                 }
                 if (!w.on) {
                     winHint(stringResource(R.string.colortools_window_intro))
                     winHint(stringResource(R.string.colortools_vignette_hint))
                 } else {
-                    winHint(stringResource(R.string.colortools_window_drag_hint))
                     PropSlider(stringResource(R.string.colortools_softness), w.soft * 100, 0f, 100f, 30f, { "%.0f".format(it) }, "wSoft", lane = false, onLive = { set(w.copy(soft = it / 100), true) }) { set(w.copy(soft = it / 100)) }
                     PropSlider(stringResource(R.string.colortools_rotation), w.angle, -180f, 180f, 0f, { "%.0f°".format(it) }, "wAngle", lane = false, onLive = { set(w.copy(angle = it), true) }) { set(w.copy(angle = it)) }
                     // position and size: folded into one row (the window is mostly moved and sized in the picture)
                     var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-                    Box(Modifier.padding(horizontal = 14.dp)) {
-                        FoldRow(stringResource(R.string.colorpage_window_position_size),
-                            "%.0f · %.0f · %.0f × %.0f".format(w.cx * 100, w.cy * 100, w.rx * 100, w.ry * 100), open, "win:posSize") { haptics.tick(); open = !open }
-                    }
+                    FoldRow(stringResource(R.string.colorpage_window_position_size),
+                        "%.0f · %.0f · %.0f × %.0f".format(w.cx * 100, w.cy * 100, w.rx * 100, w.ry * 100), open, "win:posSize", card = false) { haptics.tick(); open = !open }
                     if (open) {
                         PropSlider(stringResource(R.string.colortools_center_x), w.cx * 100, 0f, 100f, 50f, { "%.0f".format(it) }, "wX", lane = false, onLive = { set(w.copy(cx = it / 100), true) }) { set(w.copy(cx = it / 100)) }
                         PropSlider(stringResource(R.string.colortools_center_y), w.cy * 100, 0f, 100f, 50f, { "%.0f".format(it) }, "wY", lane = false, onLive = { set(w.copy(cy = it / 100), true) }) { set(w.copy(cy = it / 100)) }
@@ -755,11 +755,11 @@ fun WindowEditor(clip: Long, n: GradeNode, gs: GradeState, onLive: (GradeNode) -
                 }
             }
             1 -> if (!w.on) winHint(stringResource(R.string.colorpage_window_need_shape)) else {
-                ConnectedToggleGroup(listOf(stringResource(R.string.colortools_none), stringResource(R.string.colortools_blur), stringResource(R.string.colortools_pixelate)), fx, { i ->
+                PillGroup(listOf(stringResource(R.string.colortools_none), stringResource(R.string.colortools_blur), stringResource(R.string.colortools_pixelate)), fx, { i ->
                     onCommit(when (i) { 1 -> n.copy(blur = n.blur.takeIf { it > 0f } ?: n.pixelate.takeIf { it > 0f } ?: 0.5f, pixelate = 0f)
                         2 -> n.copy(pixelate = n.pixelate.takeIf { it > 0f } ?: n.blur.takeIf { it > 0f } ?: 0.5f, blur = 0f)
                         else -> n.copy(blur = 0f, pixelate = 0f) })
-                }, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), tag = { "wfx:$it" })
+                }, Modifier.padding(vertical = 4.dp), tag = { "wfx:$it" })
                 if (fx == 1) PropSlider(stringResource(R.string.colortools_strength), n.blur * 100, 1f, 100f, 50f, { "%.0f".format(it) }, "wBlur", lane = false, onLive = { onLive(n.copy(blur = it / 100)) }) { onCommit(n.copy(blur = it / 100)) }
                 if (fx == 2) PropSlider(stringResource(R.string.colortools_cell_size), n.pixelate * 100, 1f, 100f, 50f, { "%.0f".format(it) }, "wPix", lane = false, onLive = { onLive(n.copy(pixelate = it / 100)) }) { onCommit(n.copy(pixelate = it / 100)) }
             }
@@ -768,7 +768,8 @@ fun WindowEditor(clip: Long, n: GradeNode, gs: GradeState, onLive: (GradeNode) -
                 var settingsTick by remember { mutableStateOf(0) }
                 if (w.track == null) {
                     if (!busy) {
-                        TrackDensityRow(onChange = { settingsTick++ })
+                        Spacer(Modifier.height(8.dp))
+                        TrackDensityRow(onChange = { settingsTick++ }, rows = true)
                         winHint(stringResource(R.string.colorpage_track_hint))
                     }
                 } else {
@@ -782,38 +783,37 @@ fun WindowEditor(clip: Long, n: GradeNode, gs: GradeState, onLive: (GradeNode) -
                         stringResource(if (se.gendut.klipp.engine.WindowTracker.followSize) R.string.colortools_size_follow else R.string.colortools_size_keep),
                     ).joinToString(" · ")
                     if (!busy) {
-                        Box(Modifier.padding(horizontal = 14.dp)) {
-                            FoldRow(stringResource(R.string.colorpage_track_settings), summary, open, "win:trackSettings") { haptics.tick(); open = !open }
-                        }
-                        if (open) TrackDensityRow(onChange = { settingsTick++ })
+                        FoldRow(stringResource(R.string.colorpage_track_settings), summary, open, "win:trackSettings") { haptics.tick(); open = !open }
+                        if (open) TrackDensityRow(onChange = { settingsTick++ }, rows = true)
                         // fix a track that drifted: drag the window into place where it went wrong, then continue tracking from there
-                        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // (one row, sideways when the two don't fit)
+                        Row(Modifier.fillMaxWidth().sideScroll().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             ToggleChip(stringResource(R.string.colortools_correct_from_here), gs.correctTrack, { gs.correctTrack = !gs.correctTrack }, Modifier.testTag("win:correct"))
                             ToggleChip(stringResource(R.string.colortools_continue_from_here), false, {
                                 gs.correctTrack = false
                                 colorClip?.let { TrackService.start(ctx, gs, it, n.id, playhead(), seek, continueFrom = true) }
-                            }, Modifier.testTag("win:continue"), icon = Ic.Target)
+                            }, Modifier.testTag("win:continue"))
                         }
                         if (gs.correctTrack) winHint(stringResource(R.string.colortools_correct_hint))
                     }
                 }
                 if (busy && progress != null) {
-                    androidx.compose.material3.LinearProgressIndicator(progress = { progress }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), color = K.Primary)
-                    Text(stringResource(R.string.colortools_tracking_progress, progress * 100), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
+                    androidx.compose.material3.LinearProgressIndicator(progress = { progress }, Modifier.fillMaxWidth().padding(horizontal = 0.dp, vertical = 4.dp), color = K.Primary)
+                    Text(stringResource(R.string.colortools_tracking_progress, progress * 100), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 0.dp))
                 }
-                TrackService.message?.takeIf { !busy }?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("win:trackMsg")) }
+                TrackService.message?.takeIf { !busy }?.let { Text(it, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 0.dp, vertical = 2.dp).testTag("win:trackMsg")) }
                 w.track?.let { t ->
                     PropSlider(stringResource(R.string.colortools_smoothing), t.smooth * 100, 0f, 100f, 30f, { "%.0f".format(it) }, "wSmooth", lane = false,
                         onLive = { set(w.copy(track = t.withSmooth(it / 100)), true) }) { set(w.copy(track = t.withSmooth(it / 100))) }
                     if (!busy) Row(
-                        Modifier.padding(horizontal = 6.dp, vertical = 4.dp).height(44.dp).clip(RoundedCornerShape(22.dp))
+                        Modifier.padding(vertical = 4.dp).height(44.dp).clip(RoundedCornerShape(22.dp))
                             .clickable(role = androidx.compose.ui.semantics.Role.Button) { haptics.heavy(); TrackService.clouds.remove(clip to n.id); gs.correctTrack = false; set(w.copy(track = null)) }
-                            .padding(horizontal = 10.dp).testTag("win:trackClear"),
+                            .padding(end = 10.dp).testTag("win:trackClear"),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         androidx.compose.material3.Icon(Ic.Delete, null, tint = K.Error, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.colortools_remove_tracking), color = K.Error, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.width(10.dp))
+                        Text(stringResource(R.string.colortools_remove_tracking), color = K.Error, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -830,7 +830,7 @@ fun WindowEditor(clip: Long, n: GradeNode, gs: GradeState, onLive: (GradeNode) -
 }
 
 @Composable
-private fun winHint(text: String) = Text(text, color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+private fun winHint(text: String) = Text(text, color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
 
 /**
  * On top of the program image on the color page: the window you drag/pinch, the dropper (tap = pick a color) and
@@ -1394,10 +1394,33 @@ fun StabilizeCard(gs: GradeState, clip: ColorClip, blurOnly: Boolean = false, st
 
 /** How many points the tracker follows: normal, dense, very dense (saved; used by every tracking in the app). */
 @Composable
-fun TrackDensityRow(/** Offer Follow: Object / Face (corner pins follow surfaces: points only). */ follow: Boolean = true, onChange: () -> Unit = {}) {
+fun TrackDensityRow(
+    /** Offer Follow: Object / Face (corner pins follow surfaces: points only). */ follow: Boolean = true, onChange: () -> Unit = {},
+    /** Each setting on one line, its name at the left and its choices at the right (the color page's window tool). */
+    rows: Boolean = false,
+) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // what to follow: points on any object, or a face (found anew in every frame – keeps up with a turning head)
     val faces = follow && se.gendut.klipp.engine.WindowTracker.faces
+    if (rows) {
+        var dens by remember { mutableStateOf(se.gendut.klipp.engine.WindowTracker.density) }
+        var size by remember { mutableStateOf(se.gendut.klipp.engine.WindowTracker.followSize) }
+        val all = se.gendut.klipp.engine.WindowTracker.DENSITIES
+        if (follow) OptionRow(stringResource(R.string.colortools_track_follow)) {
+            PillGroup(listOf(stringResource(R.string.colortools_follow_object), stringResource(R.string.colortools_follow_face)),
+                if (faces) 1 else 0, { i -> AppPrefs.setTrackFaces(ctx, i == 1); onChange() }, tag = { "trackFollow:$it" }, compact = true)
+        }
+        if (faces) Text(stringResource(R.string.colortools_follow_face_hint), color = K.Outline, fontSize = 11.sp)
+        if (!faces) OptionRow(stringResource(R.string.colortools_track_points_short)) {
+            PillGroup(listOf(stringResource(R.string.colortools_points_normal), stringResource(R.string.colortools_points_dense), stringResource(R.string.colortools_points_very_dense)),
+                all.indexOfFirst { kotlin.math.abs(it - dens) < 0.01f }.coerceAtLeast(0), { i -> dens = all[i]; AppPrefs.setTrackDensity(ctx, all[i]); onChange() }, tag = { "trackPts:$it" }, compact = true)
+        }
+        OptionRow(stringResource(R.string.colortools_track_size)) {
+            PillGroup(listOf(stringResource(R.string.colortools_size_follow), stringResource(R.string.colortools_size_keep)),
+                if (size) 0 else 1, { i -> size = i == 0; AppPrefs.setTrackFollowSize(ctx, i == 0); onChange() }, tag = { "trackSize:$it" }, compact = true)
+        }
+        return
+    }
     if (follow) Text(stringResource(R.string.colortools_track_follow), color = K.OnSurfaceVar, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
     if (follow) ConnectedToggleGroup(listOf(stringResource(R.string.colortools_follow_object), stringResource(R.string.colortools_follow_face)),
         if (faces) 1 else 0, { i -> AppPrefs.setTrackFaces(ctx, i == 1); onChange() },

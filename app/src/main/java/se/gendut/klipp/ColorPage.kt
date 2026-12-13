@@ -896,15 +896,26 @@ private fun NodeTools(
     // the part of each tool that is open (Primaries/Log, Custom/an HSL curve, …): kept per tool while the page lives
     fun part(tool: Int) = gs.parts[tool] ?: 0
     fun setPart(tool: Int, p: Int) { gs.parts[tool] = p }
+    // with the dock: the rail goes down to the page's bottom, and undo and redo lie beside it in line with the tool's
+    // main control (the bar moves them there while this shows)
+    val dock = LocalColorDock.current
+    val bar = LocalBarSpace.current
+    androidx.compose.runtime.DisposableEffect(dock, bar) {
+        dock?.tools = bar > 0.dp
+        onDispose { dock?.tools = false }
+    }
     Row(Modifier.fillMaxSize()) {
-        ToolRail(tabs, editor, setEditor, dense = true)
+        ToolRail(tabs, editor, setEditor, dense = true, toBottom = dock != null)
         // each tool starts at its top; its main control lies in the dock beside undo and redo, so the column ends above it
         // (and each part of it from its top: the parts are chosen in the header there)
         val scroll = key(editor, gs.parts[editor] ?: 0) { rememberScrollState() }
-        Column(Modifier.weight(1f).fillMaxHeight().padding(bottom = toolDockSpace()).verticalScroll(scroll).testTag("colorScroll").padding(bottom = 12.dp)) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().padding(bottom = toolDockSpace())) {
+        // every tool has the same edges: 8 dp after the rail (where undo and redo begin too) and 12 dp at the right
+        CompositionLocalProvider(LocalToolViewport provides maxHeight, LocalSliderInset provides 0.dp) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).testTag("colorScroll").padding(start = 8.dp, end = 12.dp, bottom = 4.dp)) {
             AnimatedContent(editor, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "editor") { e ->
                 when (e) {
-                    0 -> Flush { WheelsPanel(node, onLive = ::live, onCommit = ::commit, log = part(0) == 1, setLog = { setPart(0, if (it) 1 else 0) }, canPaste = canPaste, onCopyPaste = ::copyOrPaste) }
+                    0 -> Column { WheelsPanel(node, onLive = ::live, onCommit = ::commit, log = part(0) == 1, setLog = { setPart(0, if (it) 1 else 0) }, canPaste = canPaste, onCopyPaste = ::copyOrPaste) }
                     1 -> CurvesEditor(node, onLive = ::live, onCommit = ::commit, picking = gs.pick != null, mode = part(1) - 1, setMode = { setPart(1, it + 1) }, onPick = { got ->
                         if (got == null) { gs.pick = null; return@CurvesEditor }
                         val clip = current
@@ -952,9 +963,11 @@ private fun NodeTools(
                         WindowEditor(current.id, node, gs, onLive = ::live, onCommit = ::commit, colorClip = current, playhead = { state.playhead },
                             seek = { state.playing = false; state.playhead = it }, part = part(5), setPart = { setPart(5, it) })
                     }
-                    else -> Flush { AdjustPanel(node, ::live, ::commit, part(2), { setPart(2, it) }, wbOn, ::pickWb) }
+                    else -> Column { AdjustPanel(node, ::live, ::commit, part(2), { setPart(2, it) }, wbOn, ::pickWb) }
                 }
             }
+        }
+        }
         }
     }
 }
@@ -1096,14 +1109,6 @@ internal fun rememberFilmPreviews(state: EditorState, gs: GradeState, current: C
             }
         }
         make(small, null) to make(big, rect)
-    }
-}
-
-/** The tools drawn for this page lie flush with the rail; the shared editors keep their own margins. */
-@Composable
-private fun Flush(content: @Composable ColumnScope.() -> Unit) {
-    CompositionLocalProvider(LocalSliderInset provides 0.dp) {
-        Column(Modifier.padding(start = 8.dp, end = 12.dp), content = content)
     }
 }
 
@@ -1340,13 +1345,18 @@ private fun WheelsPanel(
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // on a narrow phone the wheel gives way, so the ranges' names fit beside it
-            val wheel = (maxWidth - 114.dp).coerceIn(140.dp, 200.dp)
-            Row(Modifier.fillMaxWidth().height(wheel), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                key(cur.key) {
-                    ColorWheel(cur.key, cur.wheel, Modifier.size(wheel), { onLive(cur.with(it)) }) { onCommit(cur.with(it)) }
+            // the wheel as large as the panel lets it be: the width beside the ranges, and the height under the header
+            // (the log wheels' two limits scroll in under it)
+            val view = LocalToolViewport.current
+            val tall = if (view != androidx.compose.ui.unit.Dp.Unspecified) view - 62.dp else 240.dp
+            val wheel = minOf(maxWidth - 92.dp, tall).coerceIn(140.dp, 240.dp)
+            Row(Modifier.fillMaxWidth().height(wheel), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    key(cur.key) {
+                        ColorWheel(cur.key, cur.wheel, Modifier.size(wheel), { onLive(cur.with(it)) }) { onCommit(cur.with(it)) }
+                    }
                 }
-                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.width(84.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for ((i, r) in ranges.withIndex()) {
                         RangeButton(r.label, r.wheel, r === cur, Modifier.weight(1f).testTag("range:${r.key}")) { haptics.tick(); at = i }
                     }
@@ -1369,32 +1379,24 @@ private fun WheelsPanel(
     }
 }
 
-/** A range beside the wheel: its wheel small (the dot is where its puck is) and its name. */
+/** A range beside the wheel: its name; the chosen one in the accent; a dot when its wheel is off neutral. */
 @Composable
 private fun RangeButton(label: String, w: Wheel, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
-    val r by animateDpAsState(if (on) 28.dp else 12.dp, spring(0.55f, 600f), label = "rr")
     val bg by animateColorAsState(if (on) K.Primary else K.SurfaceHigh, label = "rb")
     val fg = if (on) K.OnPrimary else K.OnSurface
-    // (on the accent the ring is in the accent's ink – the accent itself would not show)
-    val ring = if (on) K.OnPrimary else K.Outline
-    Row(
-        modifier.fillMaxWidth().pressPop(src, 0.94f).clip(RoundedCornerShape(r)).background(bg)
-            .clickable(interactionSource = src, indication = null, role = Role.Tab, onClick = onClick).semantics { selected = on }
-            .padding(horizontal = if (on) 8.dp else 6.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    Box(
+        modifier.fillMaxWidth().pressPop(src, 0.94f).clip(RoundedCornerShape(16.dp)).background(bg)
+            .clickable(interactionSource = src, indication = null, role = Role.Tab, onClick = onClick).semantics { selected = on },
+        contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(30.dp)) {
-            drawCircle(ring, size.minDimension / 2f - 1.5.dp.toPx(), style = Stroke(3.dp.toPx()))
-            val t = 9.dp.toPx()
-            drawCircle(fg, 3.dp.toPx(), Offset(center.x + w.x * t, center.y - w.y * t))
-        }
         // a long name shrinks to the button's width instead of being cut
         BasicText(
             label, color = { fg }, maxLines = 1,
-            style = TextStyle(fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, fontFamily = Type.Plain),
-            autoSize = TextAutoSize.StepBased(8.sp, 11.sp, 0.5.sp), modifier = Modifier.weight(1f),
+            style = TextStyle(fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, fontFamily = Type.Plain, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+            autoSize = TextAutoSize.StepBased(9.sp, 14.sp, 0.5.sp), modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
         )
+        if (!w.isNeutral) Box(Modifier.align(Alignment.TopEnd).padding(7.dp).size(6.dp).clip(CircleShape).background(if (on) K.OnPrimary else K.Primary))
     }
 }
 
@@ -1518,8 +1520,7 @@ fun CurvesEditor(
     val labels = (listOf(R.string.colorpage_curves_custom) + HslKind.entries.map { hslLabel(it) }).map { stringResource(it) }
     fun used(k: Int) = if (k < 0) n.hasCurves else !n.hsl[HslKind.entries[k]].isNeutral
     Column {
-        ToolHeader(labels, mode + 1, { setMode(it - 1) }, tag = { "curveMode:${it - 1}" }, marked = { used(it - 1) },
-            modifier = Modifier.padding(start = 14.dp, end = 6.dp)) {
+        ToolHeader(labels, mode + 1, { setMode(it - 1) }, tag = { "curveMode:${it - 1}" }, marked = { used(it - 1) }) {
             HeaderIcon(Ic.Reset, stringResource(R.string.colorpage_reset_part, labels[mode + 1]), "curves:reset") {
                 haptics.confirm()
                 if (mode < 0) onCommit(when (ch) { 1 -> n.copy(curveR = Curve()); 2 -> n.copy(curveG = Curve()); 3 -> n.copy(curveB = Curve()); else -> n.copy(curveY = Curve()) })
@@ -1602,7 +1603,7 @@ fun HslCurveEditor(
     androidx.compose.runtime.DisposableEffect(kind) { onDispose { alive[0] = false; if (pickingNow) pickFn?.invoke(null) } }
     // the last tap on a point (time, index): a second tap on the same point soon after deletes it
     val lastTap = remember(kind) { LongArray(2) { -1L } }
-    Column(Modifier.padding(horizontal = 14.dp)) {
+    Column {
         run {
             // the value under the finger (or the last point touched), in the panel's terms
             val sel = active?.let { pts.getOrNull(it) }
@@ -1774,9 +1775,17 @@ private fun CustomCurves(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (G
     // (per channel: a tap on Y and then on the same point in R must not count as a double tap)
     val lastTap = remember(ch) { LongArray(2) { -1L } }
     // the curve with its channels beside it (Y for all three, then R, G and B on their own)
-    Row(Modifier.padding(horizontal = 14.dp).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val ground = K.Surface
+    val mark = K.Primary
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+    // the curve as large as the panel lets it be (its width beside the channels, the height under the header)
+    val view = LocalToolViewport.current
+    val tall = if (view != androidx.compose.ui.unit.Dp.Unspecified) view - 60.dp else 320.dp
+    val side = minOf(maxWidth - 64.dp, tall).coerceAtLeast(140.dp)
+    Row(Modifier.fillMaxWidth().height(side), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
         Canvas(
-            Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(Color(0xFF15171C)).testTag("curve")
+            Modifier.size(side).clip(RoundedCornerShape(12.dp)).background(K.SurfaceHigh.copy(alpha = 0.55f)).testTag("curve")
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
@@ -1873,25 +1882,33 @@ private fun CustomCurves(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (G
             drawPath(path, colors[ch], style = Stroke(2.5f * density))
             for ((i, p) in pts.withIndex()) {
                 val c = Offset(p.first * size.width, (1 - p.second) * size.height)
-                drawCircle(colors[ch], 6f * density, c)
-                // the point whose values are read out: a ring around it
-                if (i == active) drawCircle(colors[ch], 11f * density, c, style = Stroke(2f * density))
+                if (i == active) {
+                    // the point whose values are read out: filled in the accent, a ring around it
+                    drawCircle(mark, 7f * density, c)
+                    drawCircle(mark.copy(alpha = 0.45f), 12f * density, c, style = Stroke(2f * density))
+                } else {
+                    drawCircle(ground, 6f * density, c)
+                    drawCircle(colors[ch], 6f * density, c, style = Stroke(2.5f * density))
+                }
             }
         }
-        Column(Modifier.width(56.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        }
+        Column(Modifier.width(56.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((i, name) in listOf("Y", "R", "G", "B").withIndex()) {
-                CurveChannel(name, colors[i], i == ch, used = !curveOf(n, i).isIdentity, Modifier.testTag("curveCh:$i")) {
+                CurveChannel(name, colors[i], i == ch, used = !curveOf(n, i).isIdentity, Modifier.weight(1f).testTag("curveCh:$i")) {
                     if (i != ch) haptics.tick()
                     setCh(i); pts = curveOf(node, i).points
                 }
             }
         }
     }
+    }
     ToolFooter {
         val p = active?.let { pts.getOrNull(it) }
         FooterText(
-            if (p != null) stringResource(R.string.colorpage_curve_point, (active ?: 0) + 1, listOf("Y", "R", "G", "B")[ch], "%.2f".format(p.first), "%.2f".format(p.second))
+            if (p != null) stringResource(R.string.colorpage_curve_point, (active ?: 0) + 1, listOf("Y", "R", "G", "B")[ch])
             else stringResource(R.string.colorpage_curve_add_hint),
+            p?.let { stringResource(R.string.colorpage_curve_point_value, "%.2f".format(it.first), "%.2f".format(it.second)) },
             if (p != null) stringResource(R.string.colorpage_curve_point_hint) else null, "curveReadout",
         )
     }
@@ -1904,7 +1921,7 @@ private fun CurveChannel(name: String, color: Color, on: Boolean, used: Boolean,
     val bg by animateColorAsState(if (on) K.Primary else K.SurfaceHigh, label = "cc")
     val fg = if (on) K.OnPrimary else K.OnSurface
     Row(
-        modifier.fillMaxWidth().height(48.dp).pressPop(src, 0.92f).clip(RoundedCornerShape(if (on) 24.dp else 14.dp)).background(bg)
+        modifier.fillMaxWidth().pressPop(src, 0.92f).clip(RoundedCornerShape(16.dp)).background(bg)
             .clickable(interactionSource = src, indication = null, role = Role.Tab, onClick = onClick).semantics { selected = on },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
     ) {

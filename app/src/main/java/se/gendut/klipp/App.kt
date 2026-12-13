@@ -1421,8 +1421,13 @@ private fun KlippAppContent(
             // (in landscape the chip floats over the timeline instead: under the picture there is room for the dock
             // only, and the chip lay over the transport's frame buttons)
             if (!landscape) SelectionChip(state, { page.value })
+            // on the color page, while a node's tools show: undo and redo beside the tools' rail (which goes down to the
+            // page's bottom), in line with the tool's main control
+            val inTools by remember { derivedStateOf { page.value.roundToInt() == 1 && gs.active && !state.simple && colorDock.tools } }
+            val lead by animateDpAsState(if (inTools) ToolRailWidth else 0.dp, spring(0.8f, 500f), label = "undoLead")
             Row(verticalAlignment = Alignment.CenterVertically) {
-                UndoRedo(state, ::undo, ::redo)
+                Spacer(Modifier.width(lead))
+                UndoRedo(state, ::undo, ::redo, inPanel = inTools)
                 Spacer(Modifier.width(8.dp))
                 Dock(state, { page.value }, audioTabs(mix, audioTools != null, audioTools?.trackFx != null && !state.simple,
                     controller?.let { c -> c.revision; c.snapshot.sequence?.audio?.any { t -> t.afx.any { it.on } } } == true), Modifier.weight(1f),

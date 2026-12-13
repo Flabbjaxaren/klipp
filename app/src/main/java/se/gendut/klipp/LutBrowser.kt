@@ -43,7 +43,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.sp
 import se.gendut.klipp.engine.LutStore
 
@@ -63,6 +66,12 @@ fun LutBrowser(
     preview: LutPreview?,
     onImport: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    /**
+     * As a grid that scrolls up and down in this height (the color page's LUT tool): three cards across, each group's
+     * name over its rows and the import button on the first group's line; [below] after the last card.
+     */
+    gridHeight: Dp? = null,
+    below: @Composable () -> Unit = {},
 ) {
     val haptics = rememberHaptics()
     val names = LutStore.names.toList()
@@ -80,7 +89,77 @@ fun LutBrowser(
     val selecting = picked.isNotEmpty()
     var askDelete by remember { mutableStateOf(false) }
 
-    Column(modifier) {
+    if (gridHeight != null) {
+        val groups = order.map { g -> g to names.filter { groupLabel(it) == g } }
+        // (what comes before the selected LUT's row: the lines over the groups and the cards, the "none" card first)
+        val first = run {
+            var at = 0
+            for ((gi, g) in groups.withIndex()) {
+                at += 1
+                val lead = if (gi == 0) 1 else 0
+                val i = g.second.indexOf(selected)
+                // in the group's first rows: from the group's line; further down: the row before the LUT's
+                if (i >= 0) return@run if (i + lead < 6) at - 1 else at + lead + i - 3
+                at += g.second.size + lead
+            }
+            0
+        }
+        val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState(initialFirstVisibleItemIndex = first)
+        val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> androidx.compose.foundation.lazy.grid.GridItemSpan =
+            { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
+        fun toggleGroup(g: String) {
+            val all = names.filter { groupLabel(it) == g && !LutStore.isBuiltIn(it) }.toSet()
+            if (selecting && all.isNotEmpty()) picked = if (picked.containsAll(all)) picked - all else picked + all
+        }
+        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+            androidx.compose.foundation.lazy.grid.GridCells.Fixed(3), modifier.fillMaxWidth().height(gridHeight).bottomFade(grid.canScrollForward).testTag("lutGrid"),
+            state = grid, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 12.dp),
+        ) {
+            if (selecting) item(key = "\u0000selecting", span = full) {
+                Column {
+                    Text(stringResource(R.string.lutbrowser_selected, picked.size), color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton(stringResource(R.string.lutbrowser_delete), { askDelete = true }, filled = true)
+                        PillButton(stringResource(R.string.lutbrowser_cancel), { picked = emptySet() }, filled = false)
+                        PillButton(stringResource(R.string.lutbrowser_select_all), { picked = shown.filterNot { LutStore.isBuiltIn(it) }.toSet() }, filled = false)
+                    }
+                }
+            }
+            // (no LUTs at all: the line with the import button and the "none" card still show)
+            for ((gi, g) in groups.ifEmpty { listOf(builtIn to emptyList()) }.withIndex()) {
+                item(key = "\u0000group:${g.first}", span = full) {
+                    Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // while selecting, the group's name selects (or clears) the whole group
+                        Text(g.first, color = K.OnSurfaceVar, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).then(if (selecting) Modifier.clickable { toggleGroup(g.first) } else Modifier))
+                        if (gi == 0 && onImport != null && !selecting) PillButton(stringResource(R.string.lutbrowser_import), onImport, Modifier.testTag("lut:import"), icon = Ic.Plus, filled = false)
+                    }
+                }
+                if (gi == 0 && !selecting) item(key = "\u0000none") {
+                    LutCard(stringResource(R.string.colortools_none), null, selected == null, false, preview, group = null, grid = true, onTap = { onPick(null) }, onHold = {})
+                }
+                items(g.second.size, key = { g.second[it] }) { i ->
+                    val n = g.second[i]
+                    LutCard(Str.name(LutStore.shortName(n)), n, selected == n && !selecting, n in picked, preview, group = null, grid = true,
+                        onTap = {
+                            if (selecting) { if (!LutStore.isBuiltIn(n)) picked = if (n in picked) picked - n else picked + n }
+                            else onPick(n)
+                        },
+                        onHold = { if (!LutStore.isBuiltIn(n)) { haptics.heavy(); picked = picked + n } },
+                    )
+                }
+            }
+            item(key = "\u0000below", span = full) {
+                Column {
+                    below()
+                    // (only when there is an imported LUT to select: built-in ones can't be)
+                    if (!selecting && names.any { !LutStore.isBuiltIn(it) }) Text(stringResource(R.string.lutbrowser_hint), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
+                }
+            }
+        }
+    } else Column(modifier) {
         if (selecting) {
             // the panel beside the tool rail is narrow: the count on its own line, the buttons in a row that scrolls
             Text(
@@ -157,12 +236,17 @@ fun LutBrowser(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LutCard(label: String, lut: String?, on: Boolean, picked: Boolean, preview: LutPreview?, group: String?, onGroup: () -> Unit = {}, onTap: () -> Unit, onHold: () -> Unit) {
+private fun LutCard(
+    label: String, lut: String?, on: Boolean, picked: Boolean, preview: LutPreview?, group: String?, onGroup: () -> Unit = {},
+    /** A cell of the grid: the cell's width, the name centered under the picture, the ring alone marks the one in use. */
+    grid: Boolean = false,
+    onTap: () -> Unit, onHold: () -> Unit,
+) {
     val img by produceState<ImageBitmap?>(null, lut, preview) { value = preview?.invoke(lut) }
-    val shape = RoundedCornerShape(10.dp)
-    Column(Modifier.width(112.dp)) {
+    val shape = RoundedCornerShape(if (grid) 12.dp else 10.dp)
+    Column(if (grid) Modifier.fillMaxWidth() else Modifier.width(112.dp)) {
         // the group's name above its first card; the other cards keep the line empty, so the row stays aligned
-        Text(
+        if (!grid) Text(
             group ?: "", color = K.Primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
             overflow = TextOverflow.Visible,
             modifier = Modifier.fillMaxWidth().then(if (group != null) Modifier.clickable(onClick = onGroup) else Modifier).padding(start = 2.dp, bottom = 3.dp),
@@ -177,15 +261,28 @@ private fun LutCard(label: String, lut: String?, on: Boolean, picked: Boolean, p
             val i = img
             if (i != null) Image(i, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else Text(label, color = K.OnSurfaceVar, fontSize = 11.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(6.dp))
-            if (on || picked) Box(
+            if (if (grid) picked else on || picked) Box(
                 Modifier.align(Alignment.TopEnd).padding(4.dp).size(18.dp).clip(RoundedCornerShape(9.dp))
                     .background(if (picked) K.Error else K.Primary),
                 contentAlignment = Alignment.Center,
             ) { Icon(Ic.Check, null, tint = K.Surface, modifier = Modifier.size(12.dp)) }
         }
         Text(
-            label, color = if (on) K.OnSurface else K.OnSurfaceVar, fontSize = 12.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp),
+            label, color = if (on) K.OnSurface else K.OnSurfaceVar, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = if (grid) TextAlign.Center else TextAlign.Start,
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, start = 2.dp, end = 2.dp),
         )
     }
 }
+
+/** The bottom of a list fades out while there is more to scroll to (the grid under a tool's header). */
+internal fun Modifier.bottomFade(more: Boolean, length: Dp = 24.dp): Modifier =
+    if (!more) this else graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        val len = length.toPx()
+        drawRect(
+            androidx.compose.ui.graphics.Brush.verticalGradient(listOf(androidx.compose.ui.graphics.Color.Black, androidx.compose.ui.graphics.Color.Transparent), size.height - len, size.height),
+            topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - len), size = androidx.compose.ui.geometry.Size(size.width, len),
+            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+        )
+    }
