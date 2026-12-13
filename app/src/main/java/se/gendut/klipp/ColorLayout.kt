@@ -145,7 +145,8 @@ fun ToolHeader(
     Row(modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).sideScroll(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             for ((i, l) in items.withIndex()) {
-                GroupPill(l, i == selected, i == 0, i == items.lastIndex, tag(i), marked(i), markTag(i)) { if (i != selected) haptics.tick(); onSelect(i) }
+                // (the chosen part whole in the row: a part half under the row's end – the film's Grain on a narrow phone – stayed half hidden when chosen)
+                GroupPill(l, i == selected, i == 0, i == items.lastIndex, tag(i), marked(i), markTag(i), inView = true) { if (i != selected) haptics.tick(); onSelect(i) }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
@@ -175,14 +176,14 @@ fun PillGroup(
  * the name when it is in use.
  */
 @Composable
-private fun GroupPill(label: String, on: Boolean, first: Boolean, last: Boolean, tag: String?, marked: Boolean, markTag: String?, compact: Boolean = false, onClick: () -> Unit) {
+private fun GroupPill(label: String, on: Boolean, first: Boolean, last: Boolean, tag: String?, marked: Boolean, markTag: String?, compact: Boolean = false, inView: Boolean = false, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val bg by animateColorAsState(if (on) K.OnSurface else K.SurfaceHigh, label = "hp")
     val fg = if (on) K.OnMark else K.OnSurface
     val round = 20.dp
     val joint = 8.dp
     Box(
-        Modifier.pressPop(src, 0.94f).height(40.dp)
+        Modifier.then(if (inView) Modifier.inViewWhen(on, 20.dp) else Modifier).pressPop(src, 0.94f).height(40.dp)
             .clip(RoundedCornerShape(topStart = if (first) round else joint, bottomStart = if (first) round else joint, topEnd = if (last) round else joint, bottomEnd = if (last) round else joint))
             .background(bg)
             .clickable(interactionSource = src, indication = null, role = Role.Tab, onClick = onClick).semantics { selected = on }

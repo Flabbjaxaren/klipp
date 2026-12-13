@@ -94,7 +94,7 @@
     <string name="colortools_format_35mm">35 mm (spektrafilms standard)</string>
     <string name="colortools_format_medium">Mellanformat 6×7</string>
     <string name="colortools_tap_image">Tryck i bilden …</string>
-    <string name="colortools_pick_with_dropper">Välj färg med pipetten</string>
+    <string name="colortools_pick_with_dropper">Välj färg</string>
     <string name="colortools_show_key">Visa nyckel</string>
     <string name="colortools_invert">Invertera</string>
     <string name="colortools_qual_intro">Välj ut en färg (t.ex. himmel eller hud) med pipetten, så påverkar noden bara den.</string>

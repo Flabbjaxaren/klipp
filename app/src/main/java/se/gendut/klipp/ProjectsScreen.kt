@@ -293,6 +293,9 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
     // "All projects" at the top (it holds on to the first item it showed) – it starts at the top instead
     val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     LaunchedEffect(hero?.id) { if (hero != null && query == null && grid.firstVisibleItemIndex <= 1) grid.scrollToItem(0) }
+    // the same when choosing several ends (cancelled, or the chosen ones deleted): the open project's card comes back above
+    // the first tile, out of view – the open project looked gone from the list (the OnePlus, 2026-12-13)
+    LaunchedEffect(selecting) { if (!selecting && query == null) grid.scrollToItem(0) }
     val shown = query?.trim().let { q ->
         when {
             selecting -> projects.filter { !it.current }

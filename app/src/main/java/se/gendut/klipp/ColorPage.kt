@@ -84,6 +84,7 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
@@ -1619,6 +1620,7 @@ fun HslCurveEditor(
     androidx.compose.runtime.DisposableEffect(kind) { onDispose { alive[0] = false; if (pickingNow) pickFn?.invoke(null) } }
     // the last tap on a point (time, index): a second tap on the same point soon after deletes it
     val lastTap = remember(kind) { LongArray(2) { -1L } }
+    val view = LocalToolViewport.current
     Column {
         run {
             // the value under the finger (or the last point touched), in the panel's terms
@@ -1643,7 +1645,15 @@ fun HslCurveEditor(
                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp).testTag("hslReadout"))
         }
         Canvas(
-            Modifier.fillMaxWidth().aspectRatio(1.6f).padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF15171C)).testTag("hslCurve")
+            Modifier.fillMaxWidth().layout { m, c ->
+                // 1.6 wide to 1 high, but no higher than the room under the header and the readout: on a low panel (a small
+                // phone) the field went on under the dock, and a finger moved down in it scrolled the tool instead
+                val w = c.maxWidth
+                val room = if (view != androidx.compose.ui.unit.Dp.Unspecified) (view - 78.dp).roundToPx() else Int.MAX_VALUE
+                val h = (w / 1.6f).roundToInt().coerceAtMost(room).coerceAtLeast(112.dp.roundToPx())
+                val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
+                layout(w, h) { p.place(0, 0) }
+            }.padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF15171C)).testTag("hslCurve")
                 .pointerInput(kind) {
                     awaitEachGesture {
                         val down = awaitFirstDown()

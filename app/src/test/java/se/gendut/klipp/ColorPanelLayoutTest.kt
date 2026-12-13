@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -161,5 +162,26 @@ class ColorPanelLayoutTest {
         gs.set(1, gs.of(1).let { g -> g.copy(nodes = g.nodes.map { it.copy(film = se.gendut.klipp.engine.Film()) }) })
         rule.waitForIdle(); rule.mainClock.advanceTimeBy(1000)
         has("film:off")
+    }
+    /**
+     * A low panel (a small phone: the OnePlus, 360 × 792 dp). The hue curves' field keeps to the room over the dock – it
+     * was as high as its width asked, went on under the dock and made the tool scroll – and a part chosen while it lies
+     * beyond the row's end comes into the row whole.
+     */
+    @Config(sdk = [35], qualifiers = "sv-w360dp-h740dp-xxhdpi")
+    @Test fun aLowPanelKeepsTheHueCurveOverTheDockAndTheChosenPartInItsRow() {
+        val gs = screen()
+        tap("editor:Kurvor"); tap("curveMode:1")
+        val dock = rule.onNodeWithTag("colorDock").getUnclippedBoundsInRoot()
+        val field = rule.onNodeWithTag("hslCurve").getUnclippedBoundsInRoot()
+        assertTrue("the field ends over the dock (${field.bottom} ≤ ${dock.top})", field.bottom <= dock.top)
+        shot("low_hue")
+        // the last part, chosen from outside the row (as the state brings it back): whole before the reset button
+        rule.runOnIdle { gs.parts[1] = 6 }
+        rule.waitForIdle(); rule.mainClock.advanceTimeBy(800)
+        val pill = rule.onNodeWithTag("curveMode:5").getUnclippedBoundsInRoot()
+        val reset = rule.onNodeWithTag("curves:reset").getUnclippedBoundsInRoot()
+        assertTrue("the chosen part lies whole in its row (${pill.left}–${pill.right}, reset at ${reset.left})", pill.right <= reset.left && pill.left >= 76.dp)
+        shot("low_part")
     }
 }

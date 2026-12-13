@@ -245,4 +245,21 @@ class ProjectsTest {
         rule.onNodeWithTag("project:p5").assertExists()
         rule.onRoot().captureRoboImage("build/shots/35_projekt_sida.png")
     }
+    /**
+     * Choosing several ends (cancelled here): the open project's card is back at the top of the page, in sight. It came
+     * back above the first tile, out of view – the open project looked gone from the list.
+     */
+    @Test fun theOpenProjectIsInSightAgainWhenChoosingEnds() {
+        val fake = FakeProjects()
+        for (i in 3..30) fake.items += ProjectCard("p$i", "Projekt $i", System.currentTimeMillis() - 100_000_000L * i, 10.0, 1920, 1080, 25.0, 3, null, false)
+        rule.setContent { KlippTheme { ProjectsScreen(fake) {} } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("continue").assertIsDisplayed()
+        rule.onNodeWithTag("selectProjects").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("continue").assertDoesNotExist()
+        rule.onNodeWithTag("selectClose").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("continue").assertIsDisplayed()
+    }
 }

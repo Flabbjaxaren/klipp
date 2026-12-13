@@ -94,7 +94,7 @@
     <string name="colortools_format_35mm">35 mm (spektrafilm default)</string>
     <string name="colortools_format_medium">Medium format 6×7</string>
     <string name="colortools_tap_image">Tap the image…</string>
-    <string name="colortools_pick_with_dropper">Pick a color with the dropper</string>
+    <string name="colortools_pick_with_dropper">Pick a color</string>
     <string name="colortools_show_key">Show key</string>
     <string name="colortools_invert">Invert</string>
     <string name="colortools_qual_intro">Pick a color (e.g. sky or skin) with the dropper, and the node affects only that.</string>
