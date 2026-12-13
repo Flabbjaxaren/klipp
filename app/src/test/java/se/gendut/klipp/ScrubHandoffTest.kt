@@ -25,8 +25,12 @@ class ScrubHandoffTest {
     private fun ScrubHandoff.seekPaused(target: Long, gen: Int, at: Long = 0L, comp: Int = 1): Int =
         begin(target, frame, paused = true, nowMs = at, pickWaitMs = pickWait, composition = comp).also { pickStarted(gen, target, at, comp) }
 
-    /** A frame reported now (release at once) for the request and composition current now. */
-    private fun ScrubHandoff.shown(t: Long, req: Int = request, comp: Int = 1, releaseNs: Long = now) = released(req, comp, t, releaseNs, now)
+    /**
+     * A frame reported now (release at once) for the request and composition current now – and its picture finished by
+     * the chain at once (what that alone decides: the tests at the end).
+     */
+    private fun ScrubHandoff.shown(t: Long, req: Int = request, comp: Int = 1, releaseNs: Long = now) =
+        released(req, comp, t, releaseNs, now).also { drawn(req, comp, t, releaseNs, now) }
 
     /** Seek A, then seek B – A's late pick result and A's frame don't end B's wait (B still choosing). */
     @Test fun aLateFrameOfAnEarlierSeekDoesNotEndTheWait() {
@@ -103,6 +107,7 @@ class ScrubHandoffTest {
         h.seekPaused(a, gen = 3)
         assertFalse(h.shown(a - 5 * frame))
         assertFalse(h.released(h.request, 1, a, now + 20_000_000, now))
+        assertFalse(h.drawn(h.request, 1, a, now + 20_000_000, now + 3_000_000))
         assertEquals(Phase.PICKING, h.phase)
         h.pickFound(3, a, 50)
         assertEquals(Phase.CONFIRMED, h.phase)
@@ -230,5 +235,88 @@ class ScrubHandoffTest {
         assertEquals(Phase.PICKING, h.phase)
         h.pickFound(99, a, t + 1_200)
         assertEquals(Phase.FOUND, h.phase)
+    }
+
+    /**
+     * Another clip chosen on the color page (the vivo, 2026-12-13): the frame was handed to the screen in time, but the
+     * GPU finished its picture – a film, the clip's programs just built – 60–120 ms later, and the still had gone by the
+     * release time: the clip before showed meanwhile. The receipt alone confirms nothing; the still goes after the chain
+     * reported the picture finished.
+     */
+    @Test fun theStillStaysUntilTheFramesPictureIsFinished() {
+        val h = ScrubHandoff()
+        val r = h.seekPaused(a, gen = 1)
+        h.pickFound(1, a, 10)
+        assertTrue("the receipt", h.released(r, 1, a, now, now, nowMs = 20))
+        assertEquals("handed to the screen, not drawn yet: the still stays", Phase.RELEASED, h.phase)
+        assertFalse(h.phase.final)
+        assertTrue(h.awaitsDrawn)
+        assertNull(Policy.next(h.phase, soughtAgain = false).takeIf { it == Action.DROP_STILL })
+        val done = now + 90_000_000L
+        assertTrue(h.drawn(r, 1, a, now, done))
+        assertEquals(Phase.CONFIRMED, h.phase)
+        assertEquals("after the picture was finished, not after the release time", done + ScrubHandoff.MARGIN_NS, h.view.dropAtNs)
+        assertFalse(h.awaitsDrawn)
+    }
+
+    /** Only the receipt's own frame: another time, another player's chain (its own release time), an earlier request's. */
+    @Test fun onlyTheReceiptsOwnFrameFinishedConfirms() {
+        val h = ScrubHandoff()
+        val old = h.seekPaused(b, gen = 1)
+        val r = h.seekPaused(a, gen = 2, at = 5)
+        h.pickFound(2, a, 10)
+        assertTrue(h.released(r, 1, a, now, now, nowMs = 20))
+        assertFalse("the frame before, drawn again", h.drawn(r, 1, a - 5 * frame, now, now + 1))
+        assertFalse("an upper layer's chain: the same time, its own release time", h.drawn(r, 1, a, now + 7_000_000, now + 1))
+        assertFalse("reported under the request before", h.drawn(old, 1, a, now, now + 1))
+        assertFalse("another composition's", h.drawn(r, 2, a, now, now + 1))
+        assertEquals(Phase.RELEASED, h.phase)
+        // (a frame shown at once has no release time of its own on the chain's side: its time decides)
+        assertTrue(h.drawn(r, 1, a, -1L, now + 2))
+        assertEquals(Phase.CONFIRMED, h.phase)
+    }
+
+    /** The chain reports the picture before the receipt is handled (or before the pick's result makes one): it counts. */
+    @Test fun aPictureFinishedBeforeItsReceiptCounts() {
+        val h = ScrubHandoff()
+        h.begin(a, frame, paused = false, nowMs = 0, pickWaitMs = pickWait, composition = 1)
+        val done = now + 40_000_000L
+        assertFalse(h.drawn(h.request, 1, a, now, done))
+        assertEquals(Phase.SEEKING, h.phase)
+        assertTrue(h.released(h.request, 1, a, now, now, nowMs = 60))
+        assertEquals(Phase.CONFIRMED, h.phase)
+        assertEquals(done + ScrubHandoff.MARGIN_NS, h.view.dropAtNs)
+    }
+
+    /** A chain that never reports its frames: the still goes by the release time once [ScrubHandoff.DRAWN_MS] has passed – it never hangs. */
+    @Test fun aReceiptWithNoPictureReportedConfirmsAtTheDeadline() {
+        val h = ScrubHandoff()
+        val r = h.seekPaused(a, gen = 1)
+        h.pickFound(1, a, 10)
+        assertTrue(h.released(r, 1, a, now, now, nowMs = 20))
+        assertEquals(20 + ScrubHandoff.DRAWN_MS, h.deadline())
+        assertFalse(h.tick(20 + ScrubHandoff.DRAWN_MS - 1))
+        assertEquals(Phase.RELEASED, h.phase)
+        assertFalse("not unconfirmed: the frame is this place's", h.tick(20 + ScrubHandoff.DRAWN_MS))
+        assertEquals(Phase.CONFIRMED, h.phase)
+        assertEquals(now + ScrubHandoff.MARGIN_NS, h.view.dropAtNs)
+        assertEquals(Action.DROP_STILL, Policy.next(h.phase, soughtAgain = false))
+    }
+
+    /** Waiting for the picture, the place's frame chosen again (a repaint, a rebuild): the wait is for the new frame. */
+    @Test fun aNewPickWhileThePictureIsAwaitedStartsTheWaitAgain() {
+        val h = ScrubHandoff()
+        val r = h.seekPaused(a, gen = 1)
+        h.pickFound(1, a, 10)
+        assertTrue(h.released(r, 1, a, now, now, nowMs = 20))
+        h.pickStarted(2, a, 30, 1)
+        assertEquals(Phase.PICKING, h.phase)
+        assertFalse("the frame before the new pick", h.drawn(r, 1, a, now, now + 1))
+        h.pickFound(2, a, 40)
+        assertEquals(Phase.FOUND, h.phase)
+        // play, another project: nothing waits
+        h.cancel()
+        assertEquals(Phase.CANCELLED, h.phase)
+        assertFalse(h.awaitsDrawn)
     }
 }

@@ -25,6 +25,9 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
   `framesLate`, `lastLateAt`) for diagnostics and the preview's edit point layer.
   It also shows a single late frame (typically at a clip change) instead of dropping it – one at a time, at most every
   300 ms and never under sustained load (`KlippPrecision.takeLateFrame`, counted in `framesRescued`).
+  With `KlippPrecision.finishFrames` it waits for the GPU (`glFinish`) before a frame is queued for the surface: the
+  app's still over a paused picture goes only once the frame's picture is finished (on only while the app waits for
+  one frame, see ScrubHandoff).
 - `KlippBlend.java` (new): blend modes for the layers (multiply, screen, overlay, soft light, add, darken,
   lighten, difference). A layer's `OverlaySettings` that implements `KlippBlend.Settings` is blended with its mode.
 - `DefaultCompositorGlProgram.java`: a layer with a blend mode is drawn by copying the image so far into a

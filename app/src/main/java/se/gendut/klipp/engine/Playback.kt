@@ -1040,6 +1040,8 @@ class ProgramPlayback(private val context: Context) {
         private set
     /** Frames handed to the screen are passed on only while one could be the receipt. */
     @Volatile private var handoffListening = false
+    /** The chain's finished frames are passed on only while one's picture is awaited ([ScrubHandoff.drawn]). */
+    @Volatile private var handoffDrawing = false
     /** The request current when a frame is reported (taken on the player's thread, before the main thread's queue). */
     @Volatile private var handoffRequest = 0
     /**
@@ -1059,6 +1061,9 @@ class ProgramPlayback(private val context: Context) {
         handoffView = v
         handoffRequest = v.request
         handoffListening = handoff.listening
+        handoffDrawing = handoff.awaitsDrawn
+        // (while a picture is awaited the chain waits for the GPU before it queues a frame: "finished" is then true)
+        if (FrameHook.drawn === drawnHook) androidx.media3.effect.KlippPrecision.finishFrames = handoffDrawing
         main.removeCallbacks(handoffTick)
         handoff.deadline()?.let { main.postAtTime(handoffTick, it) }
     }
@@ -1091,6 +1096,23 @@ class ProgramPlayback(private val context: Context) {
 
     /** The scrub is over without its frame: play, another project, the view closed. */
     fun cancelHandoff() { handoff.cancel(); publishHandoff() }
+
+    /**
+     * A chain finished a frame's picture and queued it for its surface (its GL thread; every player's chain comes here –
+     * [ScrubHandoff.drawn] knows the main player's by the receipt's own release time): the scrub's still goes after that.
+     */
+    private val drawnHook: (Long, Long, Long) -> Unit = hook@{ ptsUs, presentNs, doneNs ->
+        if (!handoffDrawing) return@hook
+        val request = handoffRequest
+        val composition = compositionGen
+        val t = ptsUs + MainFrames.originUs
+        main.post {
+            val ok = handoff.drawn(request, composition, t, presentNs, doneNs)
+            if (CutTrace.on) CutTrace.log("handoff", "drawn t=$t present=$presentNs ${(System.nanoTime() - doneNs) / 1_000_000} ms ago req=$request comp=$composition → ${if (ok) "confirmed" else "kept or not this request's"} (${handoff.phase})")
+            if (ok) publishHandoff()
+        }
+    }
+    init { FrameHook.drawn = drawnHook }
 
     /** The main player's frames handed to its view: for the layers (MainFrames) and as the scrub's receipt. */
     private val frameMetadata = object : androidx.media3.exoplayer.video.VideoFrameMetadataListener {
@@ -1770,6 +1792,7 @@ class ProgramPlayback(private val context: Context) {
 
     fun release() {
         cancelHandoff()
+        if (FrameHook.drawn === drawnHook) { FrameHook.drawn = null; androidx.media3.effect.KlippPrecision.finishFrames = false }
         main.removeCallbacks(handoffTick)
         main.removeCallbacks(assumeShown)
         main.removeCallbacks(deferredPlay)

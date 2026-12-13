@@ -59,6 +59,15 @@ public final class KlippPrecision {
    */
   public static volatile boolean earlyStreamEnd = false;
 
+  /**
+   * Klipp: the chain waits for the GPU to finish a frame's picture before it queues the frame for its surface. A queued
+   * frame is not on the screen until the GPU has drawn it – a film on a clip whose programs were just built took 60–120
+   * ms more (measured on the vivo) – and the app's still over a paused picture went by the frame's release time: the
+   * frame before showed meanwhile. On only while the app waits for one frame's picture (a paused seek), never as playback
+   * runs on.
+   */
+  public static volatile boolean finishFrames = false;
+
   /** Klipp: receives every frame the chain hands to an output surface, or drops as late (the app's cut trace). */
   public interface FrameTrace {
     /** [chain]: which chain (one per player), [ptsUs]: the frame's time, [presentNs]: when it is to be shown, -1 = dropped. */

@@ -20,6 +20,13 @@ package se.gendut.klipp.engine
  * reported. Not receipts: the pick finding its frame ([pickFound]) – it can still wait in the sink; READY ([ready]);
  * the renderer's "first frame" (it carries no time or request: which frame it was can't be told).
  *
+ * Released is not drawn. The receipt comes before the chain draws the frame, and what it draws (a film, on a clip whose
+ * effects were just built) the GPU finishes a while after the frame was queued for the surface – the screen keeps the
+ * frame before until then. With the still gone at the release time, the clip before showed for 25–85 ms after another
+ * clip was chosen on the color page (measured on the vivo). So the receipt only makes the request [Phase.RELEASED]: the
+ * chain reports the frame once its picture is finished ([drawn] – it waits for the GPU while a request listens), and
+ * the still goes [MARGIN_NS] after that. A chain that never reports it: the still goes [DRAWN_MS] after the receipt.
+ *
  * Bounded, with a defined end: each phase has a deadline ([deadline], [tick]); past it the request is
  * [Phase.UNCONFIRMED] – the still is NOT taken away (it is the playhead's own frame), a receipt that still comes
  * confirms it, and [Policy] says what the app does (one more seek, then the still stays until play or another seek).
@@ -34,6 +41,8 @@ class ScrubHandoff {
         FOUND(false),
         /** A plain seek (the pick gave up – its fallback – or the player wasn't paused): the target slot's own frame counts. */
         SEEKING(false),
+        /** The receipt is in – the frame was handed to the screen: the chain finishing its picture ([drawn]) confirms. */
+        RELEASED(false),
         CONFIRMED(true),
         /** No receipt by the deadline: the still stays; a receipt that still comes confirms (see [Policy]). */
         UNCONFIRMED(true),
@@ -67,10 +76,21 @@ class ScrubHandoff {
     /** The last few, matched against the frame the pick then reports found (both come through the main thread's queue). */
     private val early = ArrayDeque<Report>()
 
+    /** A frame whose picture the chain finished ([drawn]) before its receipt was in (the pick's result comes last). */
+    private class Drawn(val timelineUs: Long, val presentNs: Long, val doneNs: Long)
+    private val drawnEarly = ArrayDeque<Drawn>()
+    /** The receipt's frame, while its picture is awaited ([Phase.RELEASED]): its time, its release time, when the still could go by them. */
+    private var releasedUs = 0L
+    private var releasedNs = 0L
+    private var releasedDropNs = 0L
+
     val view: View get() = View(request, phase, dropAtNs)
 
     /** Whether a frame handed to the screen could be a receipt now (the player reports them only then). */
     val listening: Boolean get() = phase == Phase.PICKING || phase == Phase.FOUND || phase == Phase.SEEKING || phase == Phase.UNCONFIRMED
+
+    /** Whether a frame's finished picture is awaited (the chain waits for the GPU and reports its frames only then). */
+    val awaitsDrawn: Boolean get() = listening || phase == Phase.RELEASED
 
     /** When the current phase times out ([tick]); null: nothing waits. */
     fun deadline(): Long? = if (phase.final) null else deadlineAt
@@ -91,6 +111,7 @@ class ScrubHandoff {
         lateAs = Phase.IDLE
         dropAtNs = 0L
         early.clear()
+        drawnEarly.clear()
         this.pickWaitMs = pickWaitMs
         phase = if (paused) Phase.PICKING else Phase.SEEKING
         deadlineAt = nowMs + if (paused) pickWaitMs else SEEK_MS
@@ -122,6 +143,7 @@ class ScrubHandoff {
         compGen = composition
         foundUs = Long.MIN_VALUE
         early.clear()
+        drawnEarly.clear()
         if (first) return
         if (phase == Phase.UNCONFIRMED) { lateAs = Phase.PICKING; return }
         phase = Phase.PICKING
@@ -139,7 +161,7 @@ class ScrubHandoff {
             else -> return
         }
         // (its frame on the screen may have been reported first)
-        early.firstOrNull { kotlin.math.abs(it.timelineUs - foundUs) <= SLACK_US }?.let { confirm(it.releaseNs, it.reportedNs) }
+        early.firstOrNull { kotlin.math.abs(it.timelineUs - foundUs) <= SLACK_US }?.let { receipt(it.timelineUs, it.releaseNs, it.reportedNs, nowMs) }
         early.clear()
     }
 
@@ -155,9 +177,11 @@ class ScrubHandoff {
 
     /**
      * A frame at [timelineUs] was handed to the screen, to be shown at [releaseNs] – reported (at [reportedNs]) while
-     * request [request] and composition [composition] were the current ones. Returns whether it confirmed the request.
+     * request [request] and composition [composition] were the current ones. Returns whether it was the request's receipt
+     * (the request is then [Phase.RELEASED], or confirmed if its picture was already reported finished). [nowMs]: the
+     * clock of [begin] and [tick] – the same one as [reportedNs] on Android.
      */
-    fun released(request: Int, composition: Int, timelineUs: Long, releaseNs: Long, reportedNs: Long): Boolean {
+    fun released(request: Int, composition: Int, timelineUs: Long, releaseNs: Long, reportedNs: Long, nowMs: Long = reportedNs / 1_000_000): Boolean {
         if (request != this.request || composition != compGen) return false
         val as_ = if (phase == Phase.UNCONFIRMED) lateAs else phase
         val ok = when (as_) {
@@ -171,22 +195,69 @@ class ScrubHandoff {
             }
             else -> false
         }
-        if (ok) confirm(releaseNs, reportedNs)
+        if (ok) receipt(timelineUs, releaseNs, reportedNs, nowMs)
         return ok
     }
 
-    private fun confirm(releaseNs: Long, reportedNs: Long) {
-        phase = Phase.CONFIRMED
-        dropAtNs = dropAt(releaseNs, reportedNs)
+    /** The receipt: the frame at [timelineUs] was handed to the screen – confirmed once its picture is finished. */
+    private fun receipt(timelineUs: Long, releaseNs: Long, reportedNs: Long, nowMs: Long) {
         early.clear()
+        releasedUs = timelineUs
+        releasedNs = releaseNs
+        releasedDropNs = dropAt(releaseNs, reportedNs)
+        val done = drawnEarly.lastOrNull { isReleased(it.timelineUs, it.presentNs) }
+        drawnEarly.clear()
+        if (done != null) { confirm(done.doneNs); return }
+        phase = Phase.RELEASED
+        lateAs = Phase.IDLE
+        deadlineAt = nowMs + DRAWN_MS
+    }
+
+    /**
+     * The chain's frame is the receipt's: the same time, and to be shown at the receipt's release time (the chain is
+     * given that very time for it) – another player's chain (an upper layer's) has its own. A time not known on either
+     * side (a frame redrawn in the pipeline, one shown at once) doesn't tell them apart: the frame's own time decides.
+     */
+    private fun isReleased(timelineUs: Long, presentNs: Long): Boolean =
+        kotlin.math.abs(timelineUs - releasedUs) <= SLACK_US && (presentNs <= 0L || releasedNs <= 0L || releasedNs == TIME_UNSET || presentNs == releasedNs)
+
+    /**
+     * The chain finished the picture of the frame at [timelineUs] (to be shown at [presentNs], as the chain was told; not
+     * positive: at once) at [doneNs] – the GPU's work for it done, the frame queued for the surface – reported while
+     * request [request] and composition [composition] were the current ones. Returns whether it confirmed the request.
+     */
+    fun drawn(request: Int, composition: Int, timelineUs: Long, presentNs: Long, doneNs: Long): Boolean {
+        if (request != this.request || composition != compGen) return false
+        when (phase) {
+            Phase.RELEASED -> if (isReleased(timelineUs, presentNs)) { confirm(doneNs); return true }
+            // (kept: its receipt – or the pick's result, which makes one of an earlier report – may come after it)
+            Phase.PICKING, Phase.FOUND, Phase.SEEKING, Phase.UNCONFIRMED -> {
+                drawnEarly.addLast(Drawn(timelineUs, presentNs, doneNs))
+                while (drawnEarly.size > EARLY_KEPT) drawnEarly.removeFirst()
+            }
+            else -> {}
+        }
+        return false
+    }
+
+    /** Confirmed: the still goes after the frame's release time and after its picture was finished ([doneNs]), whichever is later. */
+    private fun confirm(doneNs: Long) {
+        phase = Phase.CONFIRMED
+        dropAtNs = maxOf(releasedDropNs, doneNs + MARGIN_NS)
+        early.clear()
+        drawnEarly.clear()
     }
 
     /** The player is READY: never a receipt on its own (see the class). */
     fun ready() {}
 
-    /** Past the deadline: [Phase.UNCONFIRMED]. Returns whether that happened now. */
+    /**
+     * Past the deadline: [Phase.UNCONFIRMED] – returns whether that happened now. A receipt whose picture was never
+     * reported finished (a chain that reports none) is confirmed by its release time instead: the still goes.
+     */
     fun tick(nowMs: Long): Boolean {
         if (phase.final || nowMs < deadlineAt) return false
+        if (phase == Phase.RELEASED) { phase = Phase.CONFIRMED; dropAtNs = releasedDropNs; drawnEarly.clear(); return false }
         lateAs = phase
         phase = Phase.UNCONFIRMED
         return true
@@ -230,6 +301,8 @@ class ScrubHandoff {
         const val FOUND_MS = 1500L
         /** After the frame's release time, before the still goes: the surface shows it from that refresh on (two at 60 Hz). */
         const val MARGIN_NS = 34_000_000L
+        /** From the receipt to the chain reporting the frame's picture finished (a film at full size takes a few hundred ms). */
+        const val DRAWN_MS = 1000L
         /** A release time further ahead than this (or behind) is out of reason: counted from the report instead. */
         const val RELEASE_SANE_NS = 1_000_000_000L
         /** Media3's C.TIME_UNSET (a frame redrawn in the pipeline has no release time). */

@@ -626,8 +626,18 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       eglPresentationTimeNs = renderTimeNs;
     }
 
+    // Klipp: the picture finished before it is queued (see KlippPrecision.finishFrames)
+    long finishFromNs = 0;
+    if (KlippPrecision.finishFrames) {
+      finishFromNs = System.nanoTime();
+      android.opengl.GLES20.glFinish();
+    }
     EGLExt.eglPresentationTimeANDROID(eglDisplay, outputEglSurface, eglPresentationTimeNs);
     EGL14.eglSwapBuffers(eglDisplay, outputEglSurface);
+    KlippPrecision.CompositeTrace finishTrace = KlippPrecision.compositeTrace;
+    if (finishFromNs != 0 && finishTrace != null) {
+      finishTrace.log("finish pts=" + presentationTimeUs + " gpu_ms=" + ((System.nanoTime() - finishFromNs) / 100_000) / 10.0);
+    }
     KlippPrecision.framesShown++; // Klipp: diagnostics
     KlippPrecision.trace(System.identityHashCode(this), presentationTimeUs, eglPresentationTimeNs, false); // Klipp: cut trace
     checkNotNull(listener).onFrameRendered(presentationTimeUs);

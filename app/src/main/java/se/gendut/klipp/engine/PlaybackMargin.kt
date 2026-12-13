@@ -65,10 +65,18 @@ object PlaybackMargin {
  * The effect chain's one frame hook: the cut trace (when it runs) and the playback margin (always, cheap).
  */
 object FrameHook {
+    /**
+     * A frame a chain queued for its surface (not a dropped one): its time, when it is to be shown as the chain was told,
+     * and now – with KlippPrecision.finishFrames on, the GPU's work for it is done by then. The program's playback
+     * listens (the scrub's still waits for it, see ScrubHandoff); called on the chain's GL thread.
+     */
+    @Volatile var drawn: ((ptsUs: Long, presentNs: Long, doneNs: Long) -> Unit)? = null
+
     fun install() {
         androidx.media3.effect.KlippPrecision.frameTrace = androidx.media3.effect.KlippPrecision.FrameTrace { chain, ptsUs, presentNs, dropped ->
             if (CutTrace.on) CutTrace.log("gl", "chain=$chain pts=$ptsUs ${if (dropped) "DROPPED" else "present=$presentNs"} thread=${Thread.currentThread().name}")
             PlaybackMargin.onFrame(chain, ptsUs, presentNs, dropped)
+            if (!dropped) drawn?.invoke(ptsUs, presentNs, System.nanoTime())
         }
     }
 }
