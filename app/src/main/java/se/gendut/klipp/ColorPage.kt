@@ -531,7 +531,8 @@ fun ColorPage(
     val node = g?.let { cg -> cg.nodes.firstOrNull { it.id == nodeId } ?: cg.nodes.first() }
 
     Column(Modifier.fillMaxSize().testTag("colorPage")) {
-        ClipStrip(clips, current?.id, gs) { c ->
+        // the selected clip's card is its scrubber (the window's tracked stretch marked on it while the Window tool shows)
+        ClipStrip(clips, current?.id, gs, state, node?.win?.takeIf { gs.editor == 5 && it.on }?.track?.let { it.t0..it.end }) { c ->
             haptics.tick()
             state.selected = c.id
             state.playing = false
@@ -558,9 +559,8 @@ fun ColorPage(
                 more -> ColorMore(state, gs, clips, current, look, setNode = { nodeId = it }, onStillMenu = { haptics.heavy(); stillMenu = it }, onDone = { more = false }, timeline = timeline)
                 current == null || node == null -> NoClip()
                 else -> Column(Modifier.fillMaxSize()) {
-                    // the playhead within the clip, for every tool: a grade is judged over the clip, not on one frame
-                    // (the Window tool also marks the stretch its tracking covers)
-                    ClipScrubber(state, current, node.win.takeIf { editor == 5 && it.on }?.track?.let { it.t0..it.end }, Modifier.padding(bottom = 6.dp))
+                    // (the playhead within the clip – a grade is judged over the clip, not on one frame – is the selected
+                    // clip's card in the strip above: drag along it)
                     NodeTools(state, gs, current, node, editor, { editor = it }, onImportLut, setNode = { nodeId = it })
                 }
             }
@@ -665,21 +665,52 @@ internal fun NoClip() {
     Text(stringResource(R.string.colorpage_no_clip), color = K.OnSurfaceVar, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
 }
 
-/** The clips in timeline order: small pictures, a ring around the one being graded and a dot on those with a grade. */
+/**
+ * The clips in timeline order: small pictures, a dot on those with a grade. The one being graded is a wide card in the
+ * accent's ring that is the clip's scrubber ([state] given): drag or tap along it and the picture follows, frame by
+ * frame, the playhead on it ([track]: the stretch a window's tracking covers, a line along its bottom). Without
+ * [state] the selected one is a small picture with a ring, as the others.
+ */
 @Composable
-internal fun ClipStrip(clips: List<ColorClip>, current: Long?, gs: GradeState, onPick: (ColorClip) -> Unit) {
+internal fun ClipStrip(
+    clips: List<ColorClip>, current: Long?, gs: GradeState, state: EditorState? = null, track: ClosedFloatingPointRange<Double>? = null,
+    onPick: (ColorClip) -> Unit,
+) {
     val scroll = rememberScrollState()
     val density = LocalDensity.current
-    // the clip being graded stays in view (two clips' room before it)
+    // the clip being graded stays in view (a clip's room before it)
     val at = clips.indexOfFirst { it.id == current }
-    LaunchedEffect(at) { if (at >= 0) scroll.animateScrollTo(with(density) { (70.dp * (at - 2)).roundToPx() }.coerceAtLeast(0)) }
-    Row(
-        Modifier.fillMaxWidth().height(52.dp).sideScroll(scroll).padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        for ((i, c) in clips.withIndex()) key(c.id) {
-            ClipThumb(i + 1, c, c.id == current, graded = gs.grades[c.id]?.isNeutral == false) { onPick(c) }
+    LaunchedEffect(at) { if (at >= 0) scroll.animateScrollTo(with(density) { (70.dp * (at - if (state != null) 1 else 2)).roundToPx() }.coerceAtLeast(0)) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // the selected card: about half the width, so the filmstrip has room to scrub in
+        val wide = (maxWidth * 0.55f).coerceIn(180.dp, 360.dp)
+        Row(
+            Modifier.fillMaxWidth().height(if (state != null) 60.dp else 52.dp).sideScroll(scroll).padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for ((i, c) in clips.withIndex()) key(c.id) {
+                val graded = gs.grades[c.id]?.isNeutral == false
+                if (state != null && c.id == current) ScrubThumb(state, c, graded, track, wide)
+                else ClipThumb(i + 1, c, c.id == current, graded) { onPick(c) }
+            }
         }
+    }
+}
+
+/** The selected clip in the strip: its filmstrip to scrub, the ring, the time in the clip and the graded dot. */
+@Composable
+private fun ScrubThumb(state: EditorState, c: ColorClip, graded: Boolean, track: ClosedFloatingPointRange<Double>?, wide: androidx.compose.ui.unit.Dp) {
+    // it grows from a small picture's width when chosen
+    val w = remember { Animatable(64f) }
+    LaunchedEffect(wide) { w.animateTo(wide.value, spring(0.8f, 500f)) }
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        Modifier.size(w.value.dp, 52.dp).clip(shape).semantics { selected = true }.testTag("colorClip:${c.id}"),
+    ) {
+        ClipScrubStrip(state, c, track, Modifier.fillMaxSize())
+        Box(Modifier.matchParentSize().border(3.dp, K.Primary, shape))
+        ClipTimeChip(state, c, Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 6.dp))
+        if (graded) Box(Modifier.align(Alignment.TopEnd).padding(7.dp).size(7.dp).clip(CircleShape).background(K.OnSurface))
     }
 }
 
