@@ -280,4 +280,23 @@
     <string name="craw_quality_high">High – bigger files</string>
     <string name="film_card_preview">Preview</string>
     <string name="colortools_analysis_source_replaced">The clip\'s file was replaced, so its analysis was removed. Your settings are kept – analyse the clip again to use them.</string>
+    <string name="colorpage_adjust_tab_balance">Balance · Tone</string>
+    <string name="colorpage_adjust_tab_color">Color · Finish</string>
+    <string name="colorpage_reset_part">Reset %1$s</string>
+    <string name="colorpage_lut_tab_display">Display transform</string>
+    <string name="colorpage_window_tab_shape">Shape</string>
+    <string name="colorpage_window_tab_effect">Effect</string>
+    <string name="colorpage_window_tab_tracking">Tracking</string>
+    <string name="colorpage_window_position_size">Position &amp; size</string>
+    <string name="colorpage_window_need_shape">Choose a shape under Shape first.</string>
+    <string name="colorpage_track_hint">The window follows the object from the playhead, in both directions.</string>
+    <string name="colorpage_track_settings">Settings</string>
+    <string name="colorpage_curve_point">Point %1$d · %2$s  %3$s → %4$s</string>
+    <string name="colorpage_curve_point_hint">Tap a point twice to remove it</string>
+    <string name="colorpage_curve_add_hint">Tap the curve to add a point</string>
+    <string name="colorpage_qual_saturation">Saturation</string>
+    <string name="colorpage_qual_luma">Luma</string>
+    <string name="colorpage_qual_hue_readout">%1$s ± %2$s</string>
+    <string name="colortools_film_tab_stock">Stock</string>
+    <string name="colortools_film_switch">Film</string>
 </resources>

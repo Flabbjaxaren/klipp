@@ -54,8 +54,8 @@ class FilmEditorTest {
         for (t in listOf("film:grain", "film:grainLayers", "prop:filmGrain", "prop:filmGrainBlur", "prop:filmGrainAmount", "prop:filmClouds", "prop:filmGrainColor"))
             rule.onNodeWithTag(t).assertExists()
         rule.onNodeWithTag("prop:filmHal").assertDoesNotExist()
-        // closing it again
-        rule.onNodeWithTag("filmsec:grain").performScrollTo().performClick()
+        // another part instead
+        rule.onNodeWithTag("filmsec:stock").performScrollTo().performClick()
         rule.onNodeWithTag("prop:filmGrainAmount").assertDoesNotExist()
     }
 

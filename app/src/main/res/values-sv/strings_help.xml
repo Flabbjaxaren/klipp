@@ -277,4 +277,7 @@
     <string name="guide_tip3">Kopiera grade på ett klipp och Klistra in grade på de andra: klipp från samma inspelning behöver oftast samma grund.</string>
     <string name="help_videopicker_files">Öppnar telefonens filapp, för det som listan inte visar: filer på minneskort, i molnet eller i andra mappar.</string>
     <string name="help_raw_quick">Snabbt först: en framkallning i halv storlek kommer in direkt att redigera med, och full storlek ersätter den i bakgrunden. Full storlek direkt tar längre tid innan klippet finns.</string>
+    <string name="help_q_hue_range">De valda nyanserna på färgstapeln. Dra fönstret för att flytta det och dess kanter för att göra det bredare eller smalare; dubbeltryck väljer alla nyanser. Pipetten ställer det från bilden.</string>
+    <string name="help_q_sat_range">Den mättnad som väljs, från den blekaste till den starkaste färgen. Dra en kant, eller hela området från mitten; dubbeltryck väljer allt.</string>
+    <string name="help_q_lum_range">De toner som väljs, från den mörkaste till den ljusaste. Dra en kant, eller hela området från mitten; dubbeltryck väljer allt.</string>
 </resources>

@@ -58,7 +58,7 @@ class ColorPageLookTest {
         rule.mainClock.advanceTimeBy(1000)
         rule.onRoot().captureRoboImage("build/shots/43_farg_hjul.png")
         // the picture's tools are over the picture, the page's rows under the transport
-        for (tag in listOf("colorCompare", "scopes", "colorFullscreen", "colorClip:1", "addNode", "colorMore", "wheels:0", "wheels:reset", "range:Lift", "range:Offset", "wheels:wb", "wheels:copy")) rule.onNodeWithTag(tag).assertExists()
+        for (tag in listOf("colorCompare", "scopes", "colorFullscreen", "colorClip:1", "addNode", "colorMore", "wheels:0", "wheels:reset", "range:Lift", "range:Offset", "wheels:copy", "prop:master")) rule.onNodeWithTag(tag).assertExists()
         // Log: the log wheels and their limits
         rule.onNodeWithTag("wheels:1").performClick()
         rule.waitForIdle()

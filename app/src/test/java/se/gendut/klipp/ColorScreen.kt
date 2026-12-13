@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.dp
  */
 @Composable
 internal fun ColorScreen(st: EditorState, gs: GradeState, clips: List<ColorClip>, timeline: @Composable () -> Unit = { Text("tidslinje") }) {
+    val dock = androidx.compose.runtime.remember { ColorDock() }
     Box(Modifier.fillMaxSize().background(K.Bg)) {
         Column {
             TopBar({ 1f }, {}, {}, {})
@@ -37,9 +39,15 @@ internal fun ColorScreen(st: EditorState, gs: GradeState, clips: List<ColorClip>
             ) { ColorViewerTools(st, gs, clips, se.gendut.klipp.engine.Look.NONE, onFullscreen = {}) }
             Transport(st)
             // (the bar lies over the page's bottom 84 dp, as in the app)
-            CompositionLocalProvider(LocalBarSpace provides 84.dp) { ColorPage(st, gs, clips, timeline = timeline) }
+            CompositionLocalProvider(LocalBarSpace provides 84.dp, LocalColorDock provides dock) { ColorPage(st, gs, clips, timeline = timeline) }
         }
-        Box(Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 12.dp)) { UndoRedo(st, {}, {}) }
+        // undo and redo with the dock beside them, where the selected tool's main control lies (as App puts them)
+        androidx.compose.foundation.layout.Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            UndoRedo(st, {}, {})
+            androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+            ColorDockContent(dock, Modifier.weight(1f))
+        }
         // the scope floats over the whole screen, as App puts it
         if (gs.scopeKind > 0) currentColorClip(clips, st)?.let { c ->
             FloatingScope(gs.pictureBounds, ScopePlace.aspectOf(gs.scopeKind)) { m -> Scopes(c, st, gs, gs.scopeKind, se.gendut.klipp.engine.Look.NONE, m) }

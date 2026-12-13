@@ -277,4 +277,7 @@
     <string name="guide_tip3">Copy grade on one clip, then Paste grade on the others: clips from the same shoot usually need the same base.</string>
     <string name="help_videopicker_files">Opens the phone\'s files app, for anything this list doesn\'t show: files on a memory card, in the cloud or in other folders.</string>
     <string name="help_raw_quick">Quick first: a half-size develop goes in at once to edit with, and the full size replaces it in the background. Full size at once takes longer before the clip is there.</string>
+    <string name="help_q_hue_range">The selected hues on the color bar. Drag the window to move it, its edges to widen or narrow it; a double tap selects every hue. The dropper sets it from the picture.</string>
+    <string name="help_q_sat_range">The saturation that is selected, from the palest to the strongest color. Drag an edge, or the range from its middle; a double tap selects all of it.</string>
+    <string name="help_q_lum_range">The tones that are selected, from the darkest to the brightest. Drag an edge, or the range from its middle; a double tap selects all of it.</string>
 </resources>

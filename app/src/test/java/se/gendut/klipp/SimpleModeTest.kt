@@ -510,7 +510,10 @@ class SimpleModeTest {
         // the advanced page: Adjust's contrast, temperature and saturation, the Gain wheel's luminance, a LUT
         rule.onNodeWithTag("editor:Justera").performScrollTo().performClick()
         rule.waitForIdle()
-        toEnd("prop:contrast"); toEnd("prop:temp"); toEnd("prop:sat")
+        toEnd("prop:contrast"); toEnd("prop:temp")
+        // (saturation is in Adjust's other part)
+        rule.onNodeWithTag("adj:part:1").performClick(); rule.waitForIdle()
+        toEnd("prop:sat")
         rule.onNodeWithTag("editor:Hjul").performScrollTo().performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("range:Gain").performClick()
@@ -591,6 +594,8 @@ class SimpleModeTest {
         rule.waitForIdle()
         rule.onNodeWithTag("editor:LUT").performScrollTo().performClick()
         rule.waitForIdle()
+        // (OpenDRT is the LUT tool's other part: the display transform)
+        rule.onNodeWithTag("lut:part:1").performClick(); rule.waitForIdle()
         rule.onNodeWithTag("drt:on").performScrollTo().performClick()
         rule.waitUntil(8000) { advanced.of(1).nodes.getOrNull(1)?.drt != null }
         st.switchMode(true)

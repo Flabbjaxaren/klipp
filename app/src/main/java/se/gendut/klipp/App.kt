@@ -216,6 +216,8 @@ private fun KlippAppContent(
     val grade = remember { ColorGrade() }
     val mix = remember { AudioMix() }
     val gs = remember { GradeState() }
+    // the color page's dock: the selected tool's main control lies there, beside undo and redo
+    val colorDock = remember { ColorDock() }
     /** The look values that last became an undo step (or were loaded). */
     val lookMark = remember { arrayOfNulls<LookValues>(1) }
     /** The master fader and the normalization that last became an undo step (or were loaded). */
@@ -1314,7 +1316,7 @@ private fun KlippAppContent(
                                         // simple mode: the look, four adjustments and log footage – on the same nodes
                                         if (state.simple) SimpleColorPage(state, gs, colorClips(), timelineLook = !lookOf(grade).isNeutral,
                                             onImportLut = { cb -> lutTarget = cb; lutPicker.launch(arrayOf("*/*")) })
-                                        else ColorPage(state, gs, colorClips(), lookOf(grade),
+                                        else CompositionLocalProvider(LocalColorDock provides colorDock) { ColorPage(state, gs, colorClips(), lookOf(grade),
                                             onImportLut = { cb -> lutTarget = cb; lutPicker.launch(arrayOf("*/*")) },
                                             rawControls = { clip ->
                                                 val raw = controller.crawSettings(clip.item)
@@ -1328,7 +1330,7 @@ private fun KlippAppContent(
                                             },
                                         ) {
                                             ColorPanel(grade, { lutTarget = null; lutPicker.launch(arrayOf("*/*")) }, scroll = false)
-                                        }
+                                        } }
                                     } else ColorPanel(grade, null)
                                     else -> { controller?.revision; AudioPanel(mix, state, audioTools, dockTabs = true) }
                                 }
@@ -1423,7 +1425,8 @@ private fun KlippAppContent(
                 UndoRedo(state, ::undo, ::redo)
                 Spacer(Modifier.width(8.dp))
                 Dock(state, { page.value }, audioTabs(mix, audioTools != null, audioTools?.trackFx != null && !state.simple,
-                    controller?.let { c -> c.revision; c.snapshot.sequence?.audio?.any { t -> t.afx.any { it.on } } } == true), Modifier.weight(1f))
+                    controller?.let { c -> c.revision; c.snapshot.sequence?.audio?.any { t -> t.afx.any { it.on } } } == true), Modifier.weight(1f),
+                    colorDock = colorDock.takeIf { gs.active && !state.simple })
             }
         }
         }

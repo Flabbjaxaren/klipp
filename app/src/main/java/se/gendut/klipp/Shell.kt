@@ -832,7 +832,7 @@ private fun DockStep(label: String, on: Boolean, tag: String? = null, modifier: 
     ) { Text(label, color = if (on) K.OnPrimary else K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
 }
 
-private enum class DockKind { NONE, ADD, CLIP, MULTI, CAPTION, TRANSITION, AUDIO, GAP }
+private enum class DockKind { NONE, ADD, CLIP, MULTI, CAPTION, TRANSITION, AUDIO, GAP, COLOR }
 
 /**
  * The dock: on the edit page the actions for what is selected (a clip, several, a caption, a transition) or, with
@@ -840,11 +840,12 @@ private enum class DockKind { NONE, ADD, CLIP, MULTI, CAPTION, TRANSITION, AUDIO
  * in the page) and while a sheet is open over the timeline.
  */
 @Composable
-internal fun Dock(state: EditorState, pageOf: () -> Float, audioTabs: List<ToolTab>, modifier: Modifier = Modifier) {
+internal fun Dock(state: EditorState, pageOf: () -> Float, audioTabs: List<ToolTab>, modifier: Modifier = Modifier, colorDock: ColorDock? = null) {
     val pageNow by rememberUpdatedState(pageOf)
     val page by remember { derivedStateOf { pageNow().roundToInt() } }
     val kind = when {
-        page == 1 -> DockKind.NONE
+        // the color page: the selected tool's main control (a slider, the dropper, tracking), where it has one
+        page == 1 -> if (colorDock?.content != null) DockKind.COLOR else DockKind.NONE
         page == 2 -> DockKind.AUDIO
         state.inspecting && state.selected != null -> DockKind.NONE
         state.editingCaption && state.selectedCaption != null -> DockKind.NONE
@@ -864,6 +865,8 @@ internal fun Dock(state: EditorState, pageOf: () -> Float, audioTabs: List<ToolT
         label = "dock",
     ) { k ->
         if (k == DockKind.NONE) Spacer(Modifier.fillMaxWidth().height(72.dp))
+        // (no dock surface: the control lies on the page's own ground, as the tool's other controls do)
+        else if (k == DockKind.COLOR) colorDock?.let { ColorDockContent(it) } ?: Spacer(Modifier.fillMaxWidth().height(72.dp))
         else Box(
             Modifier.fillMaxWidth().height(72.dp).shadow(10.dp, RoundedCornerShape(28.dp)).clip(RoundedCornerShape(28.dp)).background(K.SurfaceHighest).testTag("dock"),
             contentAlignment = Alignment.Center,
@@ -878,7 +881,7 @@ internal fun Dock(state: EditorState, pageOf: () -> Float, audioTabs: List<ToolT
                 DockKind.AUDIO -> DockItems(audioTabs.mapIndexed { i, t ->
                     DockItem(t.icon, t.label, t.tag, primary = i == state.audioTab.coerceIn(0, audioTabs.lastIndex), marked = t.marked) { state.audioTab = i }
                 })
-                DockKind.NONE -> {}
+                DockKind.NONE, DockKind.COLOR -> {}
             }
         }
     }

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -170,12 +171,12 @@ class ColorPageTest {
         rule.onNodeWithTag("colorClip:2").performClick()
         rule.waitForIdle()
         assertEquals(2L, st.selected)
-        rule.onNodeWithText("Klistra in grade").assertExists()
+        rule.onNodeWithContentDescription("Klistra in grade").assertExists()
         rule.onNodeWithTag("wheels:copy").performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals("the other clip got both nodes", 2, gs.of(2).nodes.size)
         assertTrue(gs.of(2).nodes.last().curveY.table()[128] > 0.6f)
-        rule.onNodeWithText("Kopiera grade").assertExists()
+        rule.onNodeWithContentDescription("Kopiera grade").assertExists()
         rule.onRoot().captureRoboImage("$dir/35_farg_klistrat.png")
     }
 

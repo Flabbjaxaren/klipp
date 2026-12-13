@@ -133,6 +133,8 @@ class GradeState {
     var clipboard by mutableStateOf<ClipGrade?>(null)
     /** The color page's selected tool (the tab). */
     var editor by mutableStateOf(0)
+    /** The open part of each of the color page's tools (tool → part: Primaries/Log, the window's Shape/Effect/Tracking …). */
+    val parts = mutableStateMapOf<Int, Int>()
     /** The color page's grid (gallery, clip grade, timeline look) is open – back closes it first. */
     var grid by mutableStateOf(false)
     /** The clip the grade in [clipboard] was copied from. */
@@ -860,15 +862,19 @@ private fun NodeTools(
         ToolTab(stringResource(R.string.colorpage_tool_window), Ic.Window, "editor:Fönster", marked = node.win.on),
         ToolTab(stringResource(R.string.colorpage_tool_film), Ic.Film, "editor:Film", marked = node.film != null),
     )
+    // the part of each tool that is open (Primaries/Log, Custom/an HSL curve, …): kept per tool while the page lives
+    fun part(tool: Int) = gs.parts[tool] ?: 0
+    fun setPart(tool: Int, p: Int) { gs.parts[tool] = p }
     Row(Modifier.fillMaxSize()) {
         ToolRail(tabs, editor, setEditor, dense = true)
-        // each tool starts at its top; the column lies right of undo and redo, so it only needs air at its end
-        val scroll = key(editor) { rememberScrollState() }
-        Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(scroll).testTag("colorScroll").padding(bottom = 16.dp)) {
+        // each tool starts at its top; its main control lies in the dock beside undo and redo, so the column ends above it
+        // (and each part of it from its top: the parts are chosen in the header there)
+        val scroll = key(editor, gs.parts[editor] ?: 0) { rememberScrollState() }
+        Column(Modifier.weight(1f).fillMaxHeight().padding(bottom = toolDockSpace()).verticalScroll(scroll).testTag("colorScroll").padding(bottom = 12.dp)) {
             AnimatedContent(editor, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "editor") { e ->
                 when (e) {
-                    0 -> Flush { WheelsPanel(node, onLive = ::live, onCommit = ::commit, wbOn = wbOn, onWb = ::pickWb, canPaste = canPaste, onCopyPaste = ::copyOrPaste) }
-                    1 -> CurvesEditor(node, onLive = ::live, onCommit = ::commit, picking = gs.pick != null, onPick = { got ->
+                    0 -> Flush { WheelsPanel(node, onLive = ::live, onCommit = ::commit, log = part(0) == 1, setLog = { setPart(0, if (it) 1 else 0) }, canPaste = canPaste, onCopyPaste = ::copyOrPaste) }
+                    1 -> CurvesEditor(node, onLive = ::live, onCommit = ::commit, picking = gs.pick != null, mode = part(1) - 1, setMode = { setPart(1, it + 1) }, onPick = { got ->
                         if (got == null) { gs.pick = null; return@CurvesEditor }
                         val clip = current
                         val nid = node.id
@@ -882,7 +888,7 @@ private fun NodeTools(
                         }
                     })
                     3 -> NodeLutEditor(node, onLive = ::live, onCommit = ::commit, onImport = onImportLut, preview = lutPreview, logHint = logHint,
-                        drtIgnored = ClipGrade.drtIgnored(gs.of(current.id), node.id))
+                        drtIgnored = ClipGrade.drtIgnored(gs.of(current.id), node.id), part = part(3), setPart = { setPart(3, it) })
                     6 -> {
                         // the film's own target, fixed here: its changes land later (see GradeState.commitFilm)
                         val session = gs.session
@@ -912,28 +918,48 @@ private fun NodeTools(
                         }
                     })
                     5 -> Column {
-                        WindowEditor(current.id, node, gs, onLive = ::live, onCommit = ::commit, colorClip = current, playhead = { state.playhead }, seek = { state.playing = false; state.playhead = it })
+                        WindowEditor(current.id, node, gs, onLive = ::live, onCommit = ::commit, colorClip = current, playhead = { state.playhead },
+                            seek = { state.playing = false; state.playhead = it }, part = part(5), setPart = { setPart(5, it) })
                     }
-                    else -> Flush {
-                        PillButton(if (wbOn) stringResource(R.string.colorpage_wb_tap) else stringResource(R.string.colorpage_wb_dropper), ::pickWb,
-                            Modifier.padding(vertical = 6.dp).testTag("adj:wb"), icon = Ic.Dropper, filled = false, on = wbOn)
-                        SectionLabel(stringResource(R.string.colorpage_group_balance))
-                        PropSlider(stringResource(R.string.colorpage_temperature), node.temp, -1f, 1f, 0f, { "%+.0f".format(it * 100) }, "temp", onLive = { live(node.copy(temp = it)) }) { commit(node.copy(temp = it)) }
-                        PropSlider(stringResource(R.string.colorpage_tint), node.tint, -1f, 1f, 0f, { "%+.0f".format(it * 100) }, "tint", onLive = { live(node.copy(tint = it)) }) { commit(node.copy(tint = it)) }
-                        SectionLabel(stringResource(R.string.colorpage_group_tone))
-                        PropSlider(stringResource(R.string.colorpage_contrast), node.contrast, 0f, 2f, 1f, { "%.2f".format(it) }, "contrast", onLive = { live(node.copy(contrast = it)) }) { commit(node.copy(contrast = it)) }
-                        PropSlider(stringResource(R.string.colorpage_pivot), node.pivot, 0f, 1f, 0.435f, { "%.3f".format(it) }, "pivot", onLive = { live(node.copy(pivot = it)) }) { commit(node.copy(pivot = it)) }
-                        SectionLabel(stringResource(R.string.colorpage_group_color))
-                        PropSlider(stringResource(R.string.colorpage_saturation), node.sat, 0f, 2f, 1f, { "%.0f".format(it * 50) }, "sat", onLive = { live(node.copy(sat = it)) }) { commit(node.copy(sat = it)) }
-                        PropSlider(stringResource(R.string.colorpage_hue), node.hue, -180f, 180f, 0f, { "%.0f°".format(it) }, "hue", onLive = { live(node.copy(hue = it)) }) { commit(node.copy(hue = it)) }
-                        PropSlider(stringResource(R.string.colorpage_film_density), node.density * 100f, 0f, 100f, 0f, { "%.0f".format(it) }, "density", onLive = { live(node.copy(density = it / 100f)) }) { commit(node.copy(density = it / 100f)) }
-                        SectionLabel(stringResource(R.string.colorpage_group_finish))
-                        PropSlider(stringResource(R.string.colorpage_noise_reduction), node.denoise * 100f, 0f, 100f, 0f, { "%.0f".format(it) }, "denoise", onLive = { live(node.copy(denoise = it / 100f)) }) { commit(node.copy(denoise = it / 100f)) }
-                        PropSlider(stringResource(R.string.colorpage_node_mix), node.mix, 0f, 1f, 1f, { "%.0f %%".format(it * 100) }, "mix", onLive = { live(node.copy(mix = it)) }) { commit(node.copy(mix = it)) }
-                    }
+                    else -> Flush { AdjustPanel(node, ::live, ::commit, part(2), { setPart(2, it) }, wbOn, ::pickWb) }
                 }
             }
         }
+    }
+}
+
+/**
+ * Adjust in two parts: white balance and tone (temperature, tint, contrast, pivot), and color and finish (saturation,
+ * hue, density, noise reduction, the node's mix). Reset takes the open part's values back; the dropper for white
+ * balance is the main control (in the dock).
+ */
+@Composable
+private fun AdjustPanel(node: GradeNode, live: (GradeNode) -> Unit, commit: (GradeNode) -> Unit, part: Int, setPart: (Int) -> Unit, wbOn: Boolean, onWb: () -> Unit) {
+    val haptics = rememberHaptics()
+    val names = listOf(stringResource(R.string.colorpage_adjust_tab_balance), stringResource(R.string.colorpage_adjust_tab_color))
+    val firstUsed = node.temp != 0f || node.tint != 0f || node.contrast != 1f || node.pivot != 0.435f
+    val secondUsed = node.sat != 1f || node.hue != 0f || node.density != 0f || node.denoise != 0f || node.mix < 1f
+    ToolHeader(names, part, setPart, tag = { "adj:part:$it" }, marked = { if (it == 0) firstUsed else secondUsed }) {
+        HeaderIcon(Ic.Reset, stringResource(R.string.colorpage_reset_part, names[part]), "adj:reset") {
+            val reset = if (part == 0) node.copy(temp = 0f, tint = 0f, contrast = 1f, pivot = 0.435f)
+            else node.copy(sat = 1f, hue = 0f, density = 0f, denoise = 0f, mix = 1f)
+            if (reset != node) { haptics.heavy(); commit(reset) }
+        }
+    }
+    if (part == 0) {
+        PropSlider(stringResource(R.string.colorpage_temperature), node.temp, -1f, 1f, 0f, { "%+.0f".format(it * 100) }, "temp", lane = false, onLive = { live(node.copy(temp = it)) }) { commit(node.copy(temp = it)) }
+        PropSlider(stringResource(R.string.colorpage_tint), node.tint, -1f, 1f, 0f, { "%+.0f".format(it * 100) }, "tint", lane = false, onLive = { live(node.copy(tint = it)) }) { commit(node.copy(tint = it)) }
+        PropSlider(stringResource(R.string.colorpage_contrast), node.contrast, 0f, 2f, 1f, { "%.2f".format(it) }, "contrast", lane = false, onLive = { live(node.copy(contrast = it)) }) { commit(node.copy(contrast = it)) }
+        PropSlider(stringResource(R.string.colorpage_pivot), node.pivot, 0f, 1f, 0.435f, { "%.3f".format(it) }, "pivot", lane = false, onLive = { live(node.copy(pivot = it)) }) { commit(node.copy(pivot = it)) }
+    } else {
+        PropSlider(stringResource(R.string.colorpage_saturation), node.sat, 0f, 2f, 1f, { "%.0f".format(it * 50) }, "sat", lane = false, onLive = { live(node.copy(sat = it)) }) { commit(node.copy(sat = it)) }
+        PropSlider(stringResource(R.string.colorpage_hue), node.hue, -180f, 180f, 0f, { "%.0f°".format(it) }, "hue", lane = false, onLive = { live(node.copy(hue = it)) }) { commit(node.copy(hue = it)) }
+        PropSlider(stringResource(R.string.colorpage_film_density), node.density * 100f, 0f, 100f, 0f, { "%.0f".format(it) }, "density", lane = false, onLive = { live(node.copy(density = it / 100f)) }) { commit(node.copy(density = it / 100f)) }
+        PropSlider(stringResource(R.string.colorpage_noise_reduction), node.denoise * 100f, 0f, 100f, 0f, { "%.0f".format(it) }, "denoise", lane = false, onLive = { live(node.copy(denoise = it / 100f)) }) { commit(node.copy(denoise = it / 100f)) }
+        PropSlider(stringResource(R.string.colorpage_node_mix), node.mix, 0f, 1f, 1f, { "%.0f %%".format(it * 100) }, "mix", lane = false, onLive = { live(node.copy(mix = it)) }) { commit(node.copy(mix = it)) }
+    }
+    ToolFooter {
+        FooterButton(if (wbOn) stringResource(R.string.colorpage_wb_tap) else stringResource(R.string.colorpage_group_balance), Ic.Dropper, "adj:wb", on = wbOn, onClick = onWb)
     }
 }
 
@@ -1247,10 +1273,9 @@ private class WheelRange(val key: String, val label: String, val wheel: Wheel, v
 @Composable
 private fun WheelsPanel(
     n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (GradeNode) -> Unit,
-    wbOn: Boolean, onWb: () -> Unit, canPaste: Boolean, onCopyPaste: () -> Unit,
+    log: Boolean, setLog: (Boolean) -> Unit, canPaste: Boolean, onCopyPaste: () -> Unit,
 ) {
     val haptics = rememberHaptics()
-    var log by rememberSaveable { mutableStateOf(false) }
     var at by rememberSaveable { mutableStateOf(1) }
     val shadow = stringResource(R.string.colorpage_wheel_shadow)
     val mid = stringResource(R.string.colorpage_wheel_midtone)
@@ -1268,28 +1293,25 @@ private fun WheelsPanel(
         WheelRange("Offset", "Offset", n.offset) { n.copy(offset = it) },
     )
     val cur = ranges[at.coerceIn(0, ranges.lastIndex)]
+    val primariesUsed = !(n.lift.isNeutral && n.gamma.isNeutral && n.gain.isNeutral)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-            WheelMode(stringResource(R.string.colorpage_wheels_primaries), !log, first = true, tag = "wheels:0") { haptics.tick(); log = false }
-            Spacer(Modifier.width(3.dp))
-            WheelMode(stringResource(R.string.colorpage_wheels_log), log, first = false, tag = "wheels:1") { haptics.tick(); log = true }
-            Spacer(Modifier.weight(1f))
-            val src = remember { MutableInteractionSource() }
-            Box(
-                Modifier.pressPop(src, 0.88f).size(44.dp).clip(RoundedCornerShape(14.dp))
-                    .clickable(interactionSource = src, indication = null, role = Role.Button) {
-                        // all of this mode's wheels in one step
-                        val reset = if (!log) n.copy(lift = Wheel(), gamma = Wheel(), gain = Wheel(), offset = Wheel())
-                        else n.copy(logShadow = Wheel(), logMid = Wheel(), logHi = Wheel(), offset = Wheel(), logLow = 0.333f, logHigh = 0.55f)
-                        if (reset != n) { haptics.heavy(); onCommit(reset) }
-                    }.testTag("wheels:reset"),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Ic.Reset, stringResource(R.string.design_color_reset_wheels), tint = K.OnSurface, modifier = Modifier.size(20.dp)) }
+        ToolHeader(
+            listOf(stringResource(R.string.colorpage_wheels_primaries), stringResource(R.string.colorpage_wheels_log)), if (log) 1 else 0,
+            { setLog(it == 1) }, tag = { "wheels:$it" }, marked = { if (it == 0) primariesUsed else n.hasLog },
+        ) {
+            // a grade copied from another clip is offered once here: paste, then it copies again
+            HeaderIcon(if (canPaste) Ic.Paste else Ic.Copy, stringResource(if (canPaste) R.string.design_color_paste_grade else R.string.design_color_copy_grade), "wheels:copy", onClick = onCopyPaste)
+            HeaderIcon(Ic.Reset, stringResource(R.string.design_color_reset_wheels), "wheels:reset") {
+                // all of this mode's wheels in one step
+                val reset = if (!log) n.copy(lift = Wheel(), gamma = Wheel(), gain = Wheel(), offset = Wheel())
+                else n.copy(logShadow = Wheel(), logMid = Wheel(), logHi = Wheel(), offset = Wheel(), logLow = 0.333f, logHigh = 0.55f)
+                if (reset != n) { haptics.heavy(); onCommit(reset) }
+            }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth().height(176.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
             // on a narrow phone the wheel gives way, so the ranges' names fit beside it
-            val wheel = (maxWidth - 114.dp).coerceIn(140.dp, 176.dp)
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            val wheel = (maxWidth - 114.dp).coerceIn(140.dp, 200.dp)
+            Row(Modifier.fillMaxWidth().height(wheel), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 key(cur.key) {
                     ColorWheel(cur.key, cur.wheel, Modifier.size(wheel), { onLive(cur.with(it)) }) { onCommit(cur.with(it)) }
                 }
@@ -1300,33 +1322,20 @@ private fun WheelsPanel(
                 }
             }
         }
-        PropSlider(stringResource(R.string.design_color_luma, cur.label.lowercase()), cur.wheel.master, -1f, 1f, 0f, { "%+.2f".format(it) }, "master", lane = false,
-            onLive = { onLive(cur.with(cur.wheel.copy(master = it))) }) { onCommit(cur.with(cur.wheel.copy(master = it))) }
         if (log) {
             PropSlider(stringResource(R.string.colorpage_log_low), n.logLow * 100f, 5f, n.logHigh * 100f - 5f, 33.3f, { "%.0f".format(it) }, "logLow", lane = false,
                 onLive = { onLive(n.copy(logLow = it / 100f)) }) { onCommit(n.copy(logLow = it / 100f)) }
             PropSlider(stringResource(R.string.colorpage_log_high), n.logHigh * 100f, n.logLow * 100f + 5f, 95f, 55f, { "%.0f".format(it) }, "logHigh", lane = false,
                 onLive = { onLive(n.copy(logHigh = it / 100f)) }) { onCommit(n.copy(logHigh = it / 100f)) }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FlatButton(if (wbOn) stringResource(R.string.design_color_cancel_pick) else stringResource(R.string.colorpage_group_balance), Ic.Dropper, wbOn, Modifier.weight(1f).testTag("wheels:wb"), onWb)
-            FlatButton(stringResource(if (canPaste) R.string.design_color_paste_grade else R.string.design_color_copy_grade), if (canPaste) Ic.Paste else Ic.Copy, false, Modifier.weight(1f).testTag("wheels:copy"), onCopyPaste)
+        // the range's luminance: the main control, in the dock beside undo and redo
+        ToolFooter {
+            key(cur.key) {
+                PropSlider(stringResource(R.string.design_color_luma, cur.label.lowercase()), cur.wheel.master, -1f, 1f, 0f, { "%+.2f".format(it) }, "master", lane = false,
+                    onLive = { onLive(cur.with(cur.wheel.copy(master = it))) }) { onCommit(cur.with(cur.wheel.copy(master = it))) }
+            }
         }
     }
-}
-
-/** Primaries or Log: the chosen one a light pill, the other gray with its small corners toward it. */
-@Composable
-private fun WheelMode(label: String, on: Boolean, first: Boolean, tag: String, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (on) K.OnSurface else K.SurfaceHigh, label = "wm")
-    val inner by animateDpAsState(if (on) 22.dp else 8.dp, spring(0.55f, 700f), label = "wmr")
-    val shape = if (first) RoundedCornerShape(22.dp, inner, inner, 22.dp) else RoundedCornerShape(inner, 22.dp, 22.dp, inner)
-    Box(
-        Modifier.height(44.dp).clip(shape).background(bg)
-            .clickable(role = Role.Tab, onClick = onClick).semantics { selected = on }
-            .padding(horizontal = if (on) 18.dp else 16.dp).testTag(tag),
-        contentAlignment = Alignment.Center,
-    ) { Text(label, color = if (on) K.Bg else K.OnSurface, fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1) }
 }
 
 /** A range beside the wheel: its wheel small (the dot is where its puck is) and its name. */
@@ -1354,26 +1363,6 @@ private fun RangeButton(label: String, w: Wheel, on: Boolean, modifier: Modifier
             label, color = { fg }, maxLines = 1,
             style = TextStyle(fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, fontFamily = Type.Plain),
             autoSize = TextAutoSize.StepBased(8.sp, 11.sp, 0.5.sp), modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-/** A wide, flat button under a tool: an icon and a name; in the accent's container color while [on]. */
-@Composable
-private fun FlatButton(label: String, icon: ImageVector, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val src = remember { MutableInteractionSource() }
-    val bg by animateColorAsState(if (on) K.Primary else K.SurfaceHigh, label = "fb")
-    val fg = if (on) K.OnPrimary else K.OnSurface
-    Row(
-        modifier.pressPop(src, 0.94f).height(44.dp).clip(RoundedCornerShape(14.dp)).background(bg)
-            .clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onClick).padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-    ) {
-        Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
-        BasicText(
-            label, color = { fg }, maxLines = 1,
-            style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = Type.Plain),
-            autoSize = TextAutoSize.StepBased(9.sp, 14.sp, 0.5.sp), modifier = Modifier.weight(1f, fill = false),
         )
     }
 }
@@ -1485,31 +1474,28 @@ private suspend fun AwaitPointerEventScope.claimHorizontal(down: PointerInputCha
     }
 }
 
-/** The curves: the custom Y/R/G/B curves or one of the six HSL curves (a row of choices on top). */
+/** The curves: the custom Y/R/G/B curves or one of the six HSL curves (the header's parts), reset for the open one. */
 @Composable
-fun CurvesEditor(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (GradeNode) -> Unit, picking: Boolean = false, onPick: ((PickedRgb?) -> Unit)? = null) {
+fun CurvesEditor(
+    n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (GradeNode) -> Unit, picking: Boolean = false,
+    /** −1 the custom curves, else the HSL curve's index ([HslKind]). */
+    mode: Int = -1, setMode: (Int) -> Unit = {},
+    onPick: ((PickedRgb?) -> Unit)? = null,
+) {
     val haptics = rememberHaptics()
-    var mode by remember { mutableStateOf(-1) }
-    val labels = listOf(R.string.colorpage_curves_custom) + HslKind.entries.map { hslLabel(it) }
+    var ch by remember { mutableStateOf(0) }
+    val labels = (listOf(R.string.colorpage_curves_custom) + HslKind.entries.map { hslLabel(it) }).map { stringResource(it) }
+    fun used(k: Int) = if (k < 0) n.hasCurves else !n.hsl[HslKind.entries[k]].isNeutral
     Column {
-        Row(Modifier.fillMaxWidth().sideScroll().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((i, l) in labels.withIndex()) {
-                val k = i - 1
-                val on = mode == k
-                val used = if (k < 0) n.hasCurves else !n.hsl[HslKind.entries[k]].isNeutral
-                Box(
-                    Modifier.height(44.dp).clip(RoundedCornerShape(if (on) 22.dp else 12.dp)).background(if (on) K.Primary else K.SurfaceHigh)
-                        .clickable(role = Role.Tab) { if (!on) haptics.tick(); mode = k }.semantics { selected = on }
-                        .padding(horizontal = 14.dp).testTag("curveMode:$k"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(stringResource(l) + if (used && !on) " •" else "", color = if (on) K.OnPrimary else K.OnSurface, fontSize = 13.sp,
-                        fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
-                }
+        ToolHeader(labels, mode + 1, { setMode(it - 1) }, tag = { "curveMode:${it - 1}" }, marked = { used(it - 1) },
+            modifier = Modifier.padding(start = 14.dp, end = 6.dp)) {
+            HeaderIcon(Ic.Reset, stringResource(R.string.colorpage_reset_part, labels[mode + 1]), "curves:reset") {
+                haptics.confirm()
+                if (mode < 0) onCommit(when (ch) { 1 -> n.copy(curveR = Curve()); 2 -> n.copy(curveG = Curve()); 3 -> n.copy(curveB = Curve()); else -> n.copy(curveY = Curve()) })
+                else onCommit(n.copy(hsl = n.hsl.with(HslKind.entries[mode], HslCurve())))
             }
         }
-        Spacer(Modifier.height(8.dp))
-        if (mode < 0) CustomCurves(n, onLive, onCommit) else HslCurveEditor(n, HslKind.entries[mode], onLive, onCommit, picking, onPick)
+        if (mode < 0) CustomCurves(n, onLive, onCommit, ch) { ch = it } else HslCurveEditor(n, HslKind.entries[mode], onLive, onCommit, picking, onPick)
     }
 }
 
@@ -1598,20 +1584,15 @@ fun HslCurveEditor(
                 }
                 stringResource(R.string.colorpage_hsl_input, input) + " · " + out
             } ?: ""
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                if (onPick != null) {
-                    // (while it waits for a tap its long text takes the room Reset leaves)
-                    PillButton(stringResource(if (picking) R.string.colortools_tap_image else R.string.colorpage_hsl_pick), {
-                        haptics.tick()
-                        onPick(if (picking) null else { rgb -> if (alive[0]) addPicked(HslCurves.axis(kind, rgb)) })
-                    }, Modifier.weight(1f, fill = false).testTag("hslPick"), icon = Ic.Dropper, filled = false, on = picking)
-                } else Spacer(Modifier.width(1.dp))
-                PillButton(stringResource(R.string.colorpage_reset), { haptics.confirm(); pts = defaults(); active = null; commit(node.copy(hsl = node.hsl.with(kind, HslCurve()))) },
-                    Modifier.padding(start = 6.dp), icon = Ic.Reset, filled = false)
+            // the dropper (a color in the picture → a point on the curve there) is the main control, in the dock
+            if (onPick != null) ToolFooter {
+                FooterButton(stringResource(if (picking) R.string.colortools_tap_image else R.string.colorpage_hsl_pick), Ic.Dropper, "hslPick", on = picking) {
+                    onPick(if (picking) null else { rgb -> if (alive[0]) addPicked(HslCurves.axis(kind, rgb)) })
+                }
             }
-            // a line of its own (beside the buttons it broke into four on a phone), there also when empty: nothing moves
+            // a line of its own, there also when empty: nothing moves
             Text(readout, color = K.OnSurfaceVar, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp).testTag("hslReadout"))
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp).testTag("hslReadout"))
         }
         Canvas(
             Modifier.fillMaxWidth().aspectRatio(1.6f).padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF15171C)).testTag("hslCurve")
@@ -1742,9 +1723,10 @@ fun HslCurveEditor(
 
 /** Curves: Y affects all channels, R/G/B each separately. Tap = new point, drag = move, drag out of the box = delete. */
 @Composable
-private fun CustomCurves(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (GradeNode) -> Unit) {
+private fun CustomCurves(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (GradeNode) -> Unit, ch: Int, setCh: (Int) -> Unit) {
     val haptics = rememberHaptics()
-    var ch by remember { mutableStateOf(0) }
+    // the point last touched (its place in the list): its values are read out in the dock
+    var active by remember(ch) { mutableStateOf<Int?>(null) }
     val curveOf: (GradeNode, Int) -> Curve = { node, i -> when (i) { 1 -> node.curveR; 2 -> node.curveG; 3 -> node.curveB; else -> node.curveY } }
     fun with(node: GradeNode, i: Int, c: Curve) = when (i) { 1 -> node.copy(curveR = c); 2 -> node.copy(curveG = c); 3 -> node.copy(curveB = c); else -> node.copy(curveY = c) }
     // a single state the gesture (never restarted) reads and writes; follows the node/channel when not dragging
@@ -1760,14 +1742,10 @@ private fun CustomCurves(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (G
     // the last tap on a point (time, index): a second tap on the same point soon after deletes it
     // (per channel: a tap on Y and then on the same point in R must not count as a double tap)
     val lastTap = remember(ch) { LongArray(2) { -1L } }
-    Column(Modifier.padding(horizontal = 14.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            // (the channels give way to Reset on a narrow phone)
-            ConnectedToggleGroup(listOf("Y", "R", "G", "B"), ch, { i -> ch = i; pts = curveOf(node, i).points }, Modifier.weight(1f, fill = false).widthIn(max = 200.dp), tag = { "curveCh:$it" })
-            PillButton(stringResource(R.string.colorpage_reset), { haptics.confirm(); pts = Curve.IDENTITY; commit(with(node, channel, Curve())) }, Modifier.padding(start = 6.dp), icon = Ic.Reset, filled = false)
-        }
+    // the curve with its channels beside it (Y for all three, then R, G and B on their own)
+    Row(Modifier.padding(horizontal = 14.dp).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Canvas(
-            Modifier.fillMaxWidth().aspectRatio(1f).padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF15171C)).testTag("curve")
+            Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(Color(0xFF15171C)).testTag("curve")
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
@@ -1801,6 +1779,7 @@ private fun CustomCurves(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (G
                         val end = idx == 0 || idx == list.lastIndex
                         var removed = false
                         pts = list.toList()
+                        active = idx
                         if (tap) { commit(with(node, channel, Curve(pts))); return@awaitEachGesture }
                         dragging = true
                         live(with(node, channel, Curve(pts)))
@@ -1819,7 +1798,7 @@ private fun CustomCurves(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (G
                                 if (!removed) { haptics.heavy(); removed = true }
                                 if (idx in list.indices) list.removeAt(idx)
                                 pts = list.toList(); live(with(node, channel, Curve(pts)))
-                                idx = -1
+                                idx = -1; active = null
                                 c.consume(); continue
                             }
                             if (idx < 0) continue
@@ -1838,6 +1817,7 @@ private fun CustomCurves(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (G
                                 lastTap[0] = -1L; lastTap[1] = -1L
                                 haptics.heavy()
                                 pts = pts.filterIndexed { i, _ -> i != hit }
+                                active = null
                                 commit(with(node, channel, Curve(pts)))
                                 return@awaitEachGesture
                             }
@@ -1860,8 +1840,47 @@ private fun CustomCurves(n: GradeNode, onLive: (GradeNode) -> Unit, onCommit: (G
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             drawPath(path, colors[ch], style = Stroke(2.5f * density))
-            for (p in pts) drawCircle(colors[ch], 6f * density, Offset(p.first * size.width, (1 - p.second) * size.height))
+            for ((i, p) in pts.withIndex()) {
+                val c = Offset(p.first * size.width, (1 - p.second) * size.height)
+                drawCircle(colors[ch], 6f * density, c)
+                // the point whose values are read out: a ring around it
+                if (i == active) drawCircle(colors[ch], 11f * density, c, style = Stroke(2f * density))
+            }
         }
+        Column(Modifier.width(56.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((i, name) in listOf("Y", "R", "G", "B").withIndex()) {
+                CurveChannel(name, colors[i], i == ch, used = !curveOf(n, i).isIdentity, Modifier.testTag("curveCh:$i")) {
+                    if (i != ch) haptics.tick()
+                    setCh(i); pts = curveOf(node, i).points
+                }
+            }
+        }
+    }
+    ToolFooter {
+        val p = active?.let { pts.getOrNull(it) }
+        FooterText(
+            if (p != null) stringResource(R.string.colorpage_curve_point, (active ?: 0) + 1, listOf("Y", "R", "G", "B")[ch], "%.2f".format(p.first), "%.2f".format(p.second))
+            else stringResource(R.string.colorpage_curve_add_hint),
+            if (p != null) stringResource(R.string.colorpage_curve_point_hint) else null, "curveReadout",
+        )
+    }
+}
+
+/** A channel beside the curve: its color's dot and letter; the chosen one in the accent; a ring when its curve is changed. */
+@Composable
+private fun CurveChannel(name: String, color: Color, on: Boolean, used: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    val bg by animateColorAsState(if (on) K.Primary else K.SurfaceHigh, label = "cc")
+    val fg = if (on) K.OnPrimary else K.OnSurface
+    Row(
+        modifier.fillMaxWidth().height(48.dp).pressPop(src, 0.92f).clip(RoundedCornerShape(if (on) 24.dp else 14.dp)).background(bg)
+            .clickable(interactionSource = src, indication = null, role = Role.Tab, onClick = onClick).semantics { selected = on },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(if (on && name == "Y") fg else color)
+            .then(if (used && !on) Modifier.border(1.5.dp, K.OnSurface, CircleShape) else Modifier))
+        Spacer(Modifier.width(6.dp))
+        Text(name, color = fg, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold)
     }
 }
 

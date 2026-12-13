@@ -48,6 +48,9 @@ object HelpTexts {
         "qLumLo" to R.string.help_q_lum_lo,
         "qLumHi" to R.string.help_q_lum_hi,
         "qSoft" to R.string.help_q_soft,
+        "qHueRange" to R.string.help_q_hue_range,
+        "qSat" to R.string.help_q_sat_range,
+        "qLum" to R.string.help_q_lum_range,
         // color page: window
         "wX" to R.string.help_w_x,
         "wY" to R.string.help_w_y,
