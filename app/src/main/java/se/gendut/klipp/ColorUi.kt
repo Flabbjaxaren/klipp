@@ -310,7 +310,7 @@ fun FlatTextButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: 
  * follows. Steps in whole frames. [track] = the source times covered by a track in the node (shown under the strip).
  */
 @Composable
-fun ClipScrubber(state: EditorState, clip: ColorClip, track: ClosedFloatingPointRange<Double>?, modifier: Modifier = Modifier) {
+fun ClipScrubber(state: EditorState, clip: ColorClip, track: ClosedFloatingPointRange<Double>?, modifier: Modifier = Modifier, gs: GradeState? = null) {
     val len = (clip.end - clip.start).coerceAtLeast(FRAME)
     Column(modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -323,19 +323,19 @@ fun ClipScrubber(state: EditorState, clip: ColorClip, track: ClosedFloatingPoint
                 onTextLayout = { fits = !it.hasVisualOverflow },
                 modifier = Modifier.weight(1f).padding(start = 8.dp).graphicsLayer { alpha = if (fits) 1f else 0f })
         }
-        ClipScrubStrip(state, clip, track, Modifier.fillMaxWidth().height(48.dp))
+        ClipScrubStrip(state, clip, track, Modifier.fillMaxWidth().height(48.dp), gs)
     }
 }
 
 /**
  * The clip as a filmstrip to drag (or tap) through – the image above follows, in whole frames – with the playhead, what
  * has passed dimmed, and [track] (the source times a track in the node covers) as a line along the bottom. The size is
- * the caller's ([modifier]): a row of its own, or the selected clip's card in the color page's strip of clips.
+ * the caller's ([modifier]): a row of its own, or the selected clip's card in the color page's strip of clips. With
+ * [gs] the pictures have the clip's grade and the timeline's look, and follow them (see [GradedThumbs]).
  */
 @Composable
-fun ClipScrubStrip(state: EditorState, clip: ColorClip, track: ClosedFloatingPointRange<Double>?, modifier: Modifier = Modifier) {
+fun ClipScrubStrip(state: EditorState, clip: ColorClip, track: ClosedFloatingPointRange<Double>?, modifier: Modifier = Modifier, gs: GradeState? = null) {
     val haptics = rememberHaptics()
-    val ctx = androidx.compose.ui.platform.LocalContext.current
     val len = (clip.end - clip.start).coerceAtLeast(FRAME)
     // the playhead is read only at draw time: only the lines redraw during playback, not the filmstrip
     val frac = { ((state.playhead - clip.start) / len).coerceIn(0f, 1f) }
@@ -360,9 +360,7 @@ fun ClipScrubStrip(state: EditorState, clip: ColorClip, track: ClosedFloatingPoi
         Row(Modifier.matchParentSize()) {
             for (i in 0 until n) {
                 val at = clip.srcIn + (i + 0.5) / n * len * kotlin.math.abs(clip.speed)
-                val img by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, clip.uri, at) {
-                    value = clip.uri?.let { Thumbs.load(ctx, it, at) }
-                }
+                val img = rememberClipThumb(clip.uri, at, clip.id, gs)
                 Box(Modifier.weight(1f).fillMaxHeight().background(K.SurfaceHighest)) {
                     img?.let { androidx.compose.foundation.Image(it, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
                 }

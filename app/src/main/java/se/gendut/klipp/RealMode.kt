@@ -121,7 +121,11 @@ object Thumbs {
         }
     }
 
+    /** Tests: the pictures come from here instead of the files. */
+    @Volatile internal var testSource: ((Uri, Double) -> ImageBitmap?)? = null
+
     suspend fun load(context: Context, uri0: Uri, atSec: Double = 1.0): ImageBitmap? {
+        testSource?.let { return it(uri0, atSec) }
         // the proxy when there is one (1080p, dense keyframes) – much cheaper than the 4K original
         val uri = se.gendut.klipp.engine.Proxies.videoUri(uri0)
         // (a picture is the same at every time: one entry)

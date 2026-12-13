@@ -423,7 +423,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         // round in it (see the app's loop range)
         val scrubClip = if (p.isTitle || p.isAudio) null
             else remember(p.id, gsNow?.clipInfo, state.clips.firstOrNull { it.id == p.id }) { gsNow?.clipInfo?.invoke(p.id) }
-        if (scrubClip != null) ClipScrubber(state, scrubClip, null, Modifier.padding(bottom = 6.dp).testTag("props:scrub"))
+        if (scrubClip != null) ClipScrubber(state, scrubClip, null, Modifier.padding(bottom = 6.dp).testTag("props:scrub"), gsNow)
         Row(Modifier.weight(1f).fillMaxWidth()) {
         ToolRail(tabs, current, { tab = it })
         Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) {

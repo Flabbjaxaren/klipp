@@ -666,7 +666,7 @@ internal fun NoClip() {
 }
 
 /**
- * The clips in timeline order: small pictures, a dot on those with a grade. The one being graded is a wide card in the
+ * The clips in timeline order: small pictures – graded as the clips are – a dot on those with a grade. The one being graded is a wide card in the
  * accent's ring that is the clip's scrubber ([state] given): drag or tap along it and the picture follows, frame by
  * frame, the playhead on it ([track]: the stretch a window's tracking covers, a line along its bottom). Without
  * [state] the selected one is a small picture with a ring, as the others.
@@ -690,8 +690,8 @@ internal fun ClipStrip(
         ) {
             for ((i, c) in clips.withIndex()) key(c.id) {
                 val graded = gs.grades[c.id]?.isNeutral == false
-                if (state != null && c.id == current) ScrubThumb(state, c, graded, track, wide)
-                else ClipThumb(i + 1, c, c.id == current, graded) { onPick(c) }
+                if (state != null && c.id == current) ScrubThumb(state, c, gs, graded, track, wide)
+                else ClipThumb(i + 1, c, gs, c.id == current, graded) { onPick(c) }
             }
         }
     }
@@ -699,7 +699,7 @@ internal fun ClipStrip(
 
 /** The selected clip in the strip: its filmstrip to scrub, the ring, the time in the clip and the graded dot. */
 @Composable
-private fun ScrubThumb(state: EditorState, c: ColorClip, graded: Boolean, track: ClosedFloatingPointRange<Double>?, wide: androidx.compose.ui.unit.Dp) {
+private fun ScrubThumb(state: EditorState, c: ColorClip, gs: GradeState, graded: Boolean, track: ClosedFloatingPointRange<Double>?, wide: androidx.compose.ui.unit.Dp) {
     // it grows from a small picture's width when chosen
     val w = remember { Animatable(64f) }
     LaunchedEffect(wide) { w.animateTo(wide.value, spring(0.8f, 500f)) }
@@ -707,7 +707,7 @@ private fun ScrubThumb(state: EditorState, c: ColorClip, graded: Boolean, track:
     Box(
         Modifier.size(w.value.dp, 52.dp).clip(shape).semantics { selected = true }.testTag("colorClip:${c.id}"),
     ) {
-        ClipScrubStrip(state, c, track, Modifier.fillMaxSize())
+        ClipScrubStrip(state, c, track, Modifier.fillMaxSize(), gs)
         Box(Modifier.matchParentSize().border(3.dp, K.Primary, shape))
         ClipTimeChip(state, c, Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 6.dp))
         if (graded) Box(Modifier.align(Alignment.TopEnd).padding(7.dp).size(7.dp).clip(CircleShape).background(K.OnSurface))
@@ -715,9 +715,9 @@ private fun ScrubThumb(state: EditorState, c: ColorClip, graded: Boolean, track:
 }
 
 @Composable
-private fun ClipThumb(n: Int, c: ColorClip, selected: Boolean, graded: Boolean, onClick: () -> Unit) {
-    val ctx = LocalContext.current
-    val img by produceState<ImageBitmap?>(null, c.uri, c.srcIn) { value = c.uri?.let { Thumbs.load(ctx, it, c.srcIn + 0.2) } }
+private fun ClipThumb(n: Int, c: ColorClip, gs: GradeState, selected: Boolean, graded: Boolean, onClick: () -> Unit) {
+    // the clip as the monitor shows it: with its grade and the timeline's look (see GradedThumbs)
+    val img = rememberClipThumb(c.uri, c.srcIn + 0.2, c.id, gs)
     val ring by animateColorAsState(if (selected) K.Primary else K.Primary.copy(alpha = 0f), label = "ct")
     val shape = RoundedCornerShape(10.dp)
     Box(

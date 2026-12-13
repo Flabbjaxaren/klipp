@@ -1081,7 +1081,9 @@ private fun KlippAppContent(
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     val imeUp = androidx.compose.foundation.layout.WindowInsets.isImeVisible
     LaunchedEffect(imeUp, state.editingCaption, state.inspecting) { state.typingInPanel = imeUp && (state.editingCaption || state.inspecting) }
+    val timelineLook = remember(grade) { { lookOf(grade) } }
     CompositionLocalProvider(LocalGradeState provides gs,
+        LocalTimelineLook provides timelineLook,
         LocalSafeZone provides se.gendut.klipp.engine.SafeZones.byKey(state.safeZone),
         LocalSimple provides state.simple) {
     BoxWithConstraints(
