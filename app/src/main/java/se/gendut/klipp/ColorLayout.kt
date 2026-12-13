@@ -181,16 +181,19 @@ private fun GroupPill(label: String, on: Boolean, first: Boolean, last: Boolean,
     val fg = if (on) K.OnMark else K.OnSurface
     val round = 20.dp
     val joint = 8.dp
-    Row(
+    Box(
         Modifier.pressPop(src, 0.94f).height(40.dp)
             .clip(RoundedCornerShape(topStart = if (first) round else joint, bottomStart = if (first) round else joint, topEnd = if (last) round else joint, bottomEnd = if (last) round else joint))
             .background(bg)
             .clickable(interactionSource = src, indication = null, role = Role.Tab, onClick = onClick).semantics { selected = on }
-            .padding(horizontal = if (compact) 11.dp else 15.dp).then(if (tag != null) Modifier.testTag(tag) else Modifier),
-        verticalAlignment = Alignment.CenterVertically,
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = fg, fontSize = if (compact) 13.sp else 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1)
-        if (marked) Box(Modifier.padding(start = 6.dp).size(6.dp).clip(CircleShape).background(if (on) fg else K.Primary)
+        Text(label, color = fg, fontSize = if (compact) 13.sp else 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1,
+            modifier = Modifier.padding(horizontal = if (compact) 11.dp else 15.dp))
+        // the dot lies in the pill's own margin after the name: a part coming into use (a slider let go) doesn't widen its
+        // pill and move the ones after it
+        if (marked) Box(Modifier.align(Alignment.CenterEnd).padding(end = 5.dp).size(6.dp).clip(CircleShape).background(if (on) fg else K.Primary)
             .then(if (markTag != null) Modifier.testTag(markTag) else Modifier))
     }
 }

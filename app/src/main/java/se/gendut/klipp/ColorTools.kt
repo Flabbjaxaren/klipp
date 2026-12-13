@@ -44,6 +44,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
@@ -266,7 +268,13 @@ fun FilmEditor(n: GradeNode, onCommit: (GradeNode) -> Unit, onLive: ((GradeNode)
                 else commit(n.copy(film = n.filmOff ?: se.gendut.klipp.engine.Film().let { x -> if (logHint != null) x.copy(input = logHint.key) else x }, filmOff = null))
             }
         }
-        if (baking || warming) Text(stringResource(R.string.colortools_computing), color = K.Outline, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 0.dp).testTag("film:baking"))
+        // working (a change being baked, a held card made ready): a thin line under the header, in room that is always
+        // there – a line of text coming and going moved every control under it, the slider out from under the finger
+        val computing = stringResource(R.string.colortools_computing)
+        Box(Modifier.fillMaxWidth().height(2.dp)) {
+            if (baking || warming) Box(Modifier.matchParentSize().clip(RoundedCornerShape(1.dp)).background(K.Primary.copy(alpha = 0.7f))
+                .then(Modifier.semantics { this.contentDescription = computing }).testTag("film:baking"))
+        }
         if (f == null) Text(
             stringResource(R.string.colortools_film_intro),
             color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 0.dp, vertical = 4.dp),

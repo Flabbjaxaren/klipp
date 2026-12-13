@@ -133,6 +133,22 @@ class ColorPanelLayoutTest {
             "film:mode", "film:stock", "film:stock:group", "film:print", "film:input")
         inDock("prop:filmEv")
         shot("7b_film")
+        // a slider let go: nothing moves under the finger – not the sliders (the "computing" mark has its own room), not
+        // the parts after the one that came into use (its dot lies in the pill's margin)
+        tap("filmsec:negative")
+        val slider = rule.onNodeWithTag("prop:filmDir").getUnclippedBoundsInRoot()
+        val next = rule.onNodeWithTag("filmsec:halation", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        rule.onNodeWithTag("film:baking").assertDoesNotExist()
+        rule.onNodeWithTag("prop:filmDir").performTouchInput { down(Offset(width * 0.9f, height * 0.7f)); for (i in 1..8) moveTo(Offset(width * (0.9f - 0.06f * i), height * 0.7f)); up() }
+        rule.waitForIdle(); rule.mainClock.advanceTimeBy(600)
+        has("film:baking")
+        assertEquals("the slider stays where it was", slider.top, rule.onNodeWithTag("prop:filmDir").getUnclippedBoundsInRoot().top)
+        // (the change lands after its table is baked: put in the node here)
+        gs.set(1, gs.of(1).let { g -> g.copy(nodes = g.nodes.map { it.copy(film = it.film?.copy(couplers = 0.5f)) }) })
+        rule.waitForIdle(); rule.mainClock.advanceTimeBy(600)
+        has("filmsec:negative:changed")
+        assertEquals("the next part stays where it was", next.left, rule.onNodeWithTag("filmsec:halation", useUnmergedTree = true).getUnclippedBoundsInRoot().left)
+        tap("filmsec:stock")
         // the paper is chosen from a list on its row
         tapIn("film:print"); has("film:print:menu"); shot("7b_film_papper")
         rule.onNodeWithTag("film:print:kodak_portra_endura").performClick(); rule.waitForIdle()
