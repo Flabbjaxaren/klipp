@@ -263,7 +263,8 @@ fun HeaderSwitch(on: Boolean, desc: String, tag: String, onClick: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(50.dp, 28.dp).clip(RoundedCornerShape(14.dp)).background(track).padding(4.dp)) {
-            Box(Modifier.padding(start = x).size(20.dp).clip(CircleShape).background(knob))
+            // (moved, not padded: the spring passes its ends, and a padding under zero is an error)
+            Box(Modifier.graphicsLayer { translationX = x.toPx() }.size(20.dp).clip(CircleShape).background(knob))
         }
     }
 }

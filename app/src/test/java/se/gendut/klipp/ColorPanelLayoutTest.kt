@@ -153,5 +153,13 @@ class ColorPanelLayoutTest {
         tapIn("film:print"); has("film:print:menu"); shot("7b_film_papper")
         rule.onNodeWithTag("film:print:kodak_portra_endura").performClick(); rule.waitForIdle()
         for (k in listOf("camera", "negative", "halation", "grain", "print", "scanner")) { tap("filmsec:$k"); shot("7c_film_$k") }
+        // the film switched off (here: the node loses its film, as when another clip is chosen): the switch's knob springs
+        // back past its end – frame by frame, nothing may go under zero (a negative padding stopped the app)
+        gs.set(1, gs.of(1).let { g -> g.copy(nodes = g.nodes.map { it.copy(film = null) }) })
+        rule.waitForIdle(); rule.mainClock.advanceTimeBy(1000)
+        has("film:on")
+        gs.set(1, gs.of(1).let { g -> g.copy(nodes = g.nodes.map { it.copy(film = se.gendut.klipp.engine.Film()) }) })
+        rule.waitForIdle(); rule.mainClock.advanceTimeBy(1000)
+        has("film:off")
     }
 }

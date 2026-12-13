@@ -1426,7 +1426,7 @@ private fun KlippAppContent(
             val inTools by remember { derivedStateOf { page.value.roundToInt() == 1 && gs.active && !state.simple && colorDock.tools } }
             val lead by animateDpAsState(if (inTools) ToolRailWidth else 0.dp, spring(0.8f, 500f), label = "undoLead")
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Spacer(Modifier.width(lead))
+                Spacer(Modifier.width(lead.coerceAtLeast(0.dp)))
                 UndoRedo(state, ::undo, ::redo, inPanel = inTools)
                 Spacer(Modifier.width(8.dp))
                 Dock(state, { page.value }, audioTabs(mix, audioTools != null, audioTools?.trackFx != null && !state.simple,
