@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -624,8 +625,9 @@ internal fun KfGraph(
             // the value scale beside the graph: a double tap fits it to the keyframes; a drag there scrolls the panel (only
             // a drag in the graph changes anything – two fingers there show other values)
             GraphScale(anim, range, lead, height, onFit = { range = graphRange(anim.keys) })
+            Box(Modifier.weight(1f).height(height)) {
             Canvas(
-                Modifier.weight(1f).height(height).clip(RoundedCornerShape(12.dp)).background(K.Deep).testTag("kfgraphview:${anim.key}")
+                Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(K.Deep).testTag("kfgraphview:${anim.key}")
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown()
@@ -658,39 +660,48 @@ internal fun KfGraph(
                                 if (d < bestPoint) { bestPoint = d; point = k to c }
                             }
                             if (point != null && bestPoint <= best) handle = null else point = null
-                            if (handle != null || point != null) down.consume()
+                            // beside the points: on the playhead line a drag moves the playhead (it catches on the
+                            // keyframes' times); anywhere else it moves the view – other times and values come into
+                            // sight, with one finger or two. The graph keeps the drag: the panel scrolls beside it
+                            val scrub = handle == null && point == null && abs(down.position.x - g.x(a.playhead)) < 16.dp.toPx()
+                            down.consume()
                             var moved = false
                             var lastStep = Int.MIN_VALUE
-                            // two fingers beside the points: the values follow them up or down (other values come into sight)
+                            // what a drag has caught on (a keyframe's value or time): a tick each time it catches
+                            val snapPx = 8.dp.toPx()
+                            var caught: Any? = null
+                            fun catch(on: Any?) { if (on != null && on != caught) haptics.tick(); caught = on }
                             var panIds: Set<androidx.compose.ui.input.pointer.PointerId>? = null
-                            var panY = 0f
+                            var panAt = Offset.Zero
+                            // (one finger: the view moves from where it went down – nothing lost under the slop)
+                            var last = down.position
+                            fun pan(d: Offset) {
+                                // (Geo's padding: the values span the height less 10 px at each end)
+                                val unit = (range.second - range.first) / (size.height - 20f).coerceAtLeast(1f)
+                                if (d.y != 0f) range = panRange(range, d.y * unit)
+                                val v = a.view
+                                if (d.x != 0f) v.pan(-d.x / size.width.coerceAtLeast(1) * (v.b - v.a))
+                            }
                             while (true) {
                                 val ev = awaitPointerEvent()
                                 val pressed = ev.changes.filter { it.pressed }
+                                // (two fingers move the view even where the first one went down on the playhead line)
                                 if (handle == null && point == null && (pressed.size >= 2 || panIds != null)) {
                                     // (all fingers up: done – no jump to where the first one was)
                                     if (pressed.isEmpty()) return@awaitEachGesture
                                     val ids = pressed.map { it.id }.toSet()
-                                    val y = pressed.map { it.position.y }.average().toFloat()
+                                    val at = Offset(pressed.map { it.position.x }.average().toFloat(), pressed.map { it.position.y }.average().toFloat())
                                     // (a finger more or fewer moves the mean: counted from the new mean)
-                                    if (ids == panIds) {
-                                        // (Geo's padding: the values span the height less 10 px at each end)
-                                        val unit = (range.second - range.first) / (size.height - 20f).coerceAtLeast(1f)
-                                        range = panRange(range, (y - panY) * unit)
-                                    }
-                                    panIds = ids; panY = y
+                                    if (ids == panIds) pan(at - panAt)
+                                    panIds = ids; panAt = at
                                     ev.changes.forEach { it.consume() }
                                     continue
                                 }
                                 val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!ch.pressed) break
-                                if (!moved && (ch.position - down.position).getDistance() > viewConfiguration.touchSlop / 2) {
-                                    // beside the points a vertical drag scrolls the panel
-                                    val d = ch.position - down.position
-                                    if (handle == null && point == null && abs(d.y) > abs(d.x)) return@awaitEachGesture
-                                    moved = true
-                                }
-                                if (!moved) { if (handle != null || point != null) ch.consume(); continue }
+                                if (!moved && (ch.position - down.position).getDistance() > viewConfiguration.touchSlop / 2) moved = true
+                                // (kept before the slop too: the panel doesn't take it as a scroll)
+                                if (!moved) { ch.consume(); continue }
                                 val h = handle; val pt = point
                                 when {
                                     h != null -> {
@@ -702,11 +713,22 @@ internal fun KfGraph(
                                     }
                                     pt != null -> {
                                         // (the value by the scale the drag began with: past the top or bottom the scale grows with it)
-                                        val nv = g.v(ch.position.y)
+                                        // it catches on another keyframe's value of the same component near the finger
+                                        val y = ch.position.y
+                                        val near = ks.filter { it.mt != pt.first.mt }.mapNotNull { it.v.getOrNull(pt.second) }
+                                            .minByOrNull { abs(g.y(it) - y) }?.takeIf { abs(g.y(it) - y) <= snapPx }
+                                        catch(near)
+                                        val nv = near ?: g.v(y)
                                         value = Triple(pt.first.mt, pt.second, nv)
                                         range = rangeShowing(range, nv)
                                     }
-                                    else -> a.onJump(g.t(ch.position.x))
+                                    scrub -> {
+                                        // the playhead catches on a keyframe's time near the finger
+                                        val k = ks.minByOrNull { abs(g.x(it.t) - ch.position.x) }?.takeIf { abs(g.x(it.t) - ch.position.x) <= snapPx }
+                                        catch(k?.mt)
+                                        a.onJump(k?.t ?: g.t(ch.position.x))
+                                    }
+                                    else -> { pan(ch.position - last); last = ch.position }
                                 }
                                 ch.consume()
                             }
@@ -772,24 +794,21 @@ internal fun KfGraph(
                 val ph = g.x(anim.playhead)
                 drawRect(K.Primary.copy(alpha = 0.8f), Offset(ph - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
             }
-            // the value zoom beside the graph: up = finer, down = wider; a double tap fits the scale to the keyframes
-            GraphZoom(anim, height, onZoom = { range = zoomRange(range, it) }, onFit = { range = graphRange(anim.keys) })
-        }
-        // right under the graph (the clip sheet: the lanes' zoom bar)
-        under()
-        // the hint, and the value under the finger while a point or handle is dragged
-        Row(Modifier.padding(top = 4.dp)) {
-            Box(Modifier.width(lead))
-            Text(stringResource(R.string.keyframeui_graph_hint), color = K.OnSurfaceVar, fontSize = 11.sp, modifier = Modifier.weight(1f))
+            // the value under the finger while a point or handle is dragged, in the graph's corner
             val v = value; val h = infl
             val txt = when {
                 v != null -> anim.format(v.third.toFloat())
                 h != null -> stringResource(R.string.keyframeui_influence, Math.round(h.third * 100).toInt())
                 else -> ""
             }
-            Text(txt, color = K.OnSurface, fontSize = 12.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 8.dp).testTag("kfgraphvalue"))
-            Spacer(Modifier.width(GRAPH_TRAIL))
+            Text(txt, color = K.OnSurface, fontSize = 12.sp, maxLines = 1, softWrap = false,
+                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).then(if (txt.isEmpty()) Modifier else Modifier.clip(RoundedCornerShape(6.dp)).background(K.Bg.copy(alpha = 0.75f)).padding(horizontal = 6.dp, vertical = 1.dp)).testTag("kfgraphvalue"))
+            }
+            // the value zoom beside the graph: up = finer, down = wider; a double tap fits the scale to the keyframes
+            GraphZoom(anim, height, onZoom = { range = zoomRange(range, it) }, onFit = { range = graphRange(anim.keys) })
         }
+        // right under the graph (the clip sheet: the lanes' zoom bar)
+        under()
     }
 }
 

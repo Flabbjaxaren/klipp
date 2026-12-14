@@ -42,7 +42,6 @@
     <string name="keyframeui_hold">Hold</string>
     <string name="keyframeui_show_graph">Show graph</string>
     <string name="keyframeui_hide_graph">Hide graph</string>
-    <string name="keyframeui_graph_hint">Drag a point = value · a handle = softer/sharper · two fingers = move · + − = zoom</string>
     <string name="keyframeui_influence">Influence %1$d %%</string>
     <string name="keyframeui_next_interp">Next interpolation (linear, smooth, hold)</string>
 </resources>

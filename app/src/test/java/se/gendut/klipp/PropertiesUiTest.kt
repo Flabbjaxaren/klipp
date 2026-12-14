@@ -453,9 +453,8 @@ class PropertiesUiTest {
         }
         val st = state(fake).apply { playhead = 2f }
         rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        // (the chosen property's graph opens with Graph: a tap on its name would close it)
         rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
-        rule.onNodeWithTag("kfgraph:scale").performClick()
-        rule.waitForIdle()
         rule.onNodeWithTag("kfgraphview:scale").performScrollTo()
         rule.onRoot().captureRoboImage("$dir/31b_vardegraf.png")
         // the geometry the graph uses: values 50..100 with 15 % air, 10 px padding
@@ -492,6 +491,68 @@ class PropertiesUiTest {
         assertEquals(50.0 + 50.0 * se.gendut.klipp.engine.ease("Bezier", 1.0 / 3, "AutoBezier", 1.0 / 3, 0.5), mid, 1e-9)
     }
 
+    /**
+     * In the graph: a point catches on another keyframe's value, the playhead dragged along its line on a keyframe's
+     * time, and one finger on the black beside them moves the view (other values come into sight; no scroll, no jump).
+     */
+    @Test
+    fun theGraphCatchesOnKeyframesAndMovesUnderOneFinger() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf("scale" to listOf(
+                UiKf(1f, 100L, "Linear", listOf(50.0)), UiKf(4f, 400L, "Linear", listOf(100.0)),
+            )))
+        }
+        val st = state(fake).apply { playhead = 2f }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        // (the chosen property's graph opens with Graph: a tap on its name would close it)
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("kfgraphview:scale").performScrollTo()
+        val (lo, hi) = graphRange(fake.p.kf.getValue("scale"))
+        fun yOf(v: Double, h: Float, a: Double, b: Double) = (10f + (1 - (v - a) / (b - a)) * (h - 20f)).toFloat()
+        // the point at 4 s (100) dragged down to 5 px over the other keyframe's value (50): it is 50 exactly
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput {
+            val x = width * 4f / 8f
+            val y0 = yOf(100.0, height.toFloat(), lo, hi); val y1 = yOf(50.0, height.toFloat(), lo, hi) - 5f
+            down(Offset(x, y0)); for (i in 1..10) moveTo(Offset(x, y0 + (y1 - y0) * i / 10f)); up()
+        }
+        rule.waitForIdle()
+        assertEquals("value scale 400 [50.0]", fake.log.last())
+        // (as the engine: the keyframe gets the value)
+        fake.p = fake.p.copy(kf = mapOf("scale" to listOf(UiKf(1f, 100L, "Linear", listOf(50.0)), UiKf(4f, 400L, "Linear", listOf(50.0)))))
+        rule.waitForIdle()
+        // the playhead (2 s) dragged along its line to 6 px past 4 s: it stops on the keyframe's time
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput {
+            // (half way up: the handle of the keyframe at 1 s is at 2 s too, down by its value)
+            val y = height * 0.5f
+            val x0 = width * 2f / 8f; val x1 = width * 4f / 8f + 6f
+            down(Offset(x0, y)); for (i in 1..10) moveTo(Offset(x0 + (x1 - x0) * i / 10f, y)); up()
+        }
+        rule.waitForIdle()
+        assertEquals(4f, st.playhead, 1e-4f)
+        // one finger on the black (6/8: no point, no playhead) dragged up by a third: lower values come into sight
+        var h = 0f; var d = 0f
+        val top = rule.onNodeWithTag("kfgraphview:scale").fetchSemanticsNode().boundsInRoot.top
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput {
+            h = height.toFloat(); d = -(height - 20f) / 3f
+            val x = width * 6f / 8f
+            down(Offset(x, height * 0.75f)); for (i in 1..20) moveTo(Offset(x, height * 0.75f + d * i / 20f)); up()
+        }
+        rule.waitForIdle()
+        assertEquals("the playhead stays", 4f, st.playhead, 1e-4f)
+        assertEquals("the panel stays", top, rule.onNodeWithTag("kfgraphview:scale").fetchSemanticsNode().boundsInRoot.top, 0.5f)
+        val shift = d * (hi - lo) / (h - 20f)
+        // the point at 4 s (50 now) higher by the move; taken to the top it is the new top
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput {
+            val x = width * 4f / 8f
+            val y0 = yOf(50.0, h, lo + shift, hi + shift)
+            down(Offset(x, y0)); for (i in 1..10) moveTo(Offset(x, y0 + (10f - y0) * i / 10f)); up()
+        }
+        rule.waitForIdle()
+        val v = fake.log.last()
+        assertTrue(v, v.startsWith("value scale 400 ["))
+        assertEquals(hi + shift, v.substringAfter('[').substringBefore(']').toDouble(), (hi - lo) * 0.03)
+    }
+
     @Test
     fun theGraphsScaleShowsOtherValuesAndFitsAgain() {
         val fake = FakeProps().apply {
@@ -501,9 +562,8 @@ class PropertiesUiTest {
         }
         val st = state(fake).apply { playhead = 2f }
         rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        // (the chosen property's graph opens with Graph: a tap on its name would close it)
         rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
-        rule.onNodeWithTag("kfgraph:scale").performClick()
-        rule.waitForIdle()
         rule.onNodeWithTag("kfgraphview:scale").performScrollTo()
         val (lo, hi) = graphRange(fake.p.kf.getValue("scale"))
         fun yOf(v: Double, h: Float, a: Double, b: Double) = (10f + (1 - (v - a) / (b - a)) * (h - 20f)).toFloat()
@@ -587,9 +647,8 @@ class PropertiesUiTest {
         }
         val st = state(fake).apply { playhead = 2f }
         rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        // (the chosen property's graph opens with Graph: a tap on its name would close it)
         rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
-        rule.onNodeWithTag("kfgraph:scale").performClick()
-        rule.waitForIdle()
         rule.onNodeWithTag("kfgraphview:scale").performScrollTo()
         rule.onRoot().captureRoboImage("$dir/31d_linjara_handtag.png")
         val (lo, hi) = graphRange(fake.p.kf.getValue("scale"))

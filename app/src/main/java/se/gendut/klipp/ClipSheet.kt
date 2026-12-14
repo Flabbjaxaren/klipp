@@ -261,8 +261,10 @@ internal fun ClipGraph(entries: List<GraphEntry>, modifier: Modifier = Modifier)
                         fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.width(GRAPH_NAMES).fillMaxHeight()
                             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab) {
-                                haptics.tick(); chosen = e.anim.key
-                                view.graphs = if (e.anim.onValue != null) setOf(e.anim.key) else emptySet()
+                                haptics.tick()
+                                // the chosen one's name again: its graph closes (or opens), keyframes or not
+                                if (on) view.graphs = if (e.anim.key in view.graphs || e.anim.onValue == null) emptySet() else setOf(e.anim.key)
+                                else { chosen = e.anim.key; view.graphs = if (e.anim.onValue != null) setOf(e.anim.key) else emptySet() }
                             }
                             .semantics { selected = on }.wrapContentHeight(Alignment.CenterVertically).padding(end = 8.dp)
                             .testTag("kfgraph:${e.anim.key}"),

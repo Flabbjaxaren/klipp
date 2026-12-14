@@ -261,8 +261,8 @@ class ShellTest {
         rule.onNodeWithTag("kfgraphview:scale").assertExists()
         fun top() = rule.onNodeWithTag("kfgraphview:scale").fetchSemanticsNode().boundsInRoot.top
         val n = fake.log.size
-        // (down first: the open graph was scrolled into sight, the lanes above it are out of it)
-        for (down in listOf(true, false)) {
+        // (up first: there is more under the graph; then back down)
+        for (down in listOf(false, true)) {
             val before = top()
             rule.onNodeWithTag("kfgraphscale:scale").performTouchInput {
                 val (a, b) = if (down) height * 0.2f to height * 0.8f else height * 0.8f to height * 0.2f
@@ -275,6 +275,13 @@ class ShellTest {
             assertTrue("the sheet scrolled ${if (down) "down" else "up"}: $before → $after", if (down) after > before + 5f else after < before - 5f)
         }
         assertEquals("no value changed: ${fake.log.drop(n)}", n, fake.log.size)
+        // a tap on the open property's name closes its graph, keyframes and all; another opens it
+        rule.onNodeWithTag("kfgraph:scale").performScrollTo().performClick()
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        rule.onNodeWithTag("kfgraphview:scale").assertDoesNotExist()
+        rule.onNodeWithTag("kfgraph:scale").performClick()
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        rule.onNodeWithTag("kfgraphview:scale").assertExists()
     }
 
     @Test fun thePictureSheetHasItsToolsInARowAndUndoInItsHead() {
