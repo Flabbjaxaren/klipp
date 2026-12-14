@@ -42,7 +42,7 @@
     <string name="keyframeui_hold">Håll</string>
     <string name="keyframeui_show_graph">Visa graf</string>
     <string name="keyframeui_hide_graph">Dölj graf</string>
-    <string name="keyframeui_graph_hint">Dra punkt = värde · dra handtag = mjukare/skarpare</string>
+    <string name="keyframeui_graph_hint">Dra punkt = värde · handtag = mjukare/skarpare · dra skalan = flytta · högerkanten = zooma</string>
     <string name="keyframeui_influence">Inverkan %1$d %%</string>
     <string name="keyframeui_next_interp">Nästa interpolering (linjär, mjuk, håll)</string>
 </resources>

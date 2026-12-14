@@ -11,6 +11,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -534,6 +536,29 @@ internal fun graphRange(keys: List<UiKf>): Pair<Double, Double> {
     return (lo - pad) to (hi + pad)
 }
 
+/** [range] moved by [by] (value units): the scale on the graph's left side dragged. */
+internal fun panRange(range: Pair<Double, Double>, by: Double): Pair<Double, Double> = (range.first + by) to (range.second + by)
+
+/**
+ * [range] [factor] times as wide around its middle (the zoom strip on the graph's right edge): at least a ten-thousandth
+ * of its size (a flat curve can't zoom into nothing), at most a million wide.
+ */
+internal fun zoomRange(range: Pair<Double, Double>, factor: Double): Pair<Double, Double> {
+    val mid = (range.first + range.second) / 2
+    val half = ((range.second - range.first) / 2 * factor).coerceIn(maxOf(1e-4, abs(mid) * 1e-4), 5e5)
+    return (mid - half) to (mid + half)
+}
+
+/** [range] grown to show [v] (a point dragged past the top or bottom: the scale follows, the point stays in sight). */
+internal fun rangeShowing(range: Pair<Double, Double>, v: Double): Pair<Double, Double> {
+    val air = (range.second - range.first) * 0.04
+    return when {
+        v > range.second -> range.first to v + air
+        v < range.first -> v - air to range.second
+        else -> range
+    }
+}
+
 /**
  * The value graph under a lane (as FilmCraft's Effect Controls graph): the property's curve over the visible part of the
  * clip (the lanes' zoom), keyframes as points, eased sides with flat handles whose length is the influence. Drag a point
@@ -582,7 +607,8 @@ internal fun KfGraph(anim: AnimUi, lead: androidx.compose.ui.unit.Dp = LANE_STAR
     }
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(lead))
+            // the value scale beside the graph: dragged up or down it shows other values, a double tap fits it to the keyframes
+            GraphScale(anim, range, lead, height, onPan = { range = panRange(range, it) }, onFit = { range = graphRange(anim.keys) })
             Canvas(
                 Modifier.weight(1f).height(height).clip(RoundedCornerShape(12.dp)).background(K.Deep).testTag("kfgraphview:${anim.key}")
                     .pointerInput(Unit) {
@@ -617,6 +643,23 @@ internal fun KfGraph(anim: AnimUi, lead: androidx.compose.ui.unit.Dp = LANE_STAR
                                 if (d < bestPoint) { bestPoint = d; point = k to c }
                             }
                             if (point != null && bestPoint <= best) handle = null else point = null
+                            // the zoom strip along the right edge (where no point or handle is under the finger): up = finer, down = wider
+                            if (handle == null && point == null && down.position.x > size.width - ZOOM_STRIP.toPx()) {
+                                down.consume()
+                                val per = 90.dp.toPx()
+                                var last = down.position.y
+                                var zoomed = false
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!ch.pressed) break
+                                    val dy = ch.position.y - last
+                                    if (dy != 0f) { range = zoomRange(range, kotlin.math.exp(dy / per).toDouble()); last = ch.position.y; zoomed = true }
+                                    ch.consume()
+                                }
+                                if (!zoomed) a.onJump(g.t(down.position.x))
+                                return@awaitEachGesture
+                            }
                             if (handle != null || point != null) down.consume()
                             var moved = false
                             var lastStep = Int.MIN_VALUE
@@ -640,7 +683,12 @@ internal fun KfGraph(anim: AnimUi, lead: androidx.compose.ui.unit.Dp = LANE_STAR
                                         if (step != lastStep) { if (lastStep != Int.MIN_VALUE) haptics.tick(); lastStep = step }
                                         infl = Triple(h.first.mt, engineOut(h.second, a.reversed), ni)
                                     }
-                                    pt != null -> value = Triple(pt.first.mt, pt.second, g.v(ch.position.y))
+                                    pt != null -> {
+                                        // (the value by the scale the drag began with: past the top or bottom the scale grows with it)
+                                        val nv = g.v(ch.position.y)
+                                        value = Triple(pt.first.mt, pt.second, nv)
+                                        range = rangeShowing(range, nv)
+                                    }
                                     else -> a.onJump(g.t(ch.position.x))
                                 }
                                 ch.consume()
@@ -666,11 +714,15 @@ internal fun KfGraph(anim: AnimUi, lead: androidx.compose.ui.unit.Dp = LANE_STAR
                 val ks = shown()
                 // grid: a line at each quarter of the range
                 for (q in 1..3) drawLine(K.OutlineVar.copy(alpha = 0.35f), Offset(0f, size.height * q / 4f), Offset(size.width, size.height * q / 4f), 1f)
-                // the scale: the top and bottom values
+                // the zoom strip on the right edge: a track with + (finer) at the top and − (wider) at the bottom
+                val zx = size.width - ZOOM_STRIP.toPx() / 2
+                drawLine(K.OutlineVar.copy(alpha = 0.7f), Offset(zx, 22.dp.toPx()), Offset(zx, size.height - 22.dp.toPx()), 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
                 drawContext.canvas.nativeCanvas.run {
-                    paint.textSize = 10.sp.toPx()
-                    drawText(anim.format(range.second.toFloat()), 6.dp.toPx(), 12.dp.toPx(), paint)
-                    drawText(anim.format(range.first.toFloat()), 6.dp.toPx(), size.height - 5.dp.toPx(), paint)
+                    paint.textSize = 13.sp.toPx()
+                    paint.textAlign = android.graphics.Paint.Align.CENTER
+                    drawText("+", zx, 15.dp.toPx(), paint)
+                    drawText("\u2212", zx, size.height - 6.dp.toPx(), paint)
+                    paint.textAlign = android.graphics.Paint.Align.LEFT
                 }
                 val colors = listOf(K.Primary, K.Teal)
                 val step = 3.dp.toPx()
@@ -719,6 +771,48 @@ internal fun KfGraph(anim: AnimUi, lead: androidx.compose.ui.unit.Dp = LANE_STAR
                 else -> ""
             }
             Text(txt, color = K.OnSurface, fontSize = 12.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 8.dp).testTag("kfgraphvalue"))
+        }
+    }
+}
+
+/** The zoom strip along the graph's right edge. */
+private val ZOOM_STRIP = 24.dp
+
+/**
+ * The graph's value scale, in the [lead] beside it: the top, middle and bottom values at their heights on a track.
+ * Dragged up or down it moves the values shown ([onPan], in value units: content follows the finger); a double tap
+ * fits it to the keyframes ([onFit]).
+ */
+@Composable
+private fun GraphScale(anim: AnimUi, range: Pair<Double, Double>, lead: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp,
+                       onPan: (Double) -> Unit, onFit: () -> Unit) {
+    val pan by rememberUpdatedState(onPan)
+    val fit by rememberUpdatedState(onFit)
+    val r by rememberUpdatedState(range)
+    val paint = remember { android.graphics.Paint().apply { isAntiAlias = true; color = android.graphics.Color.argb(170, 195, 198, 208); textAlign = android.graphics.Paint.Align.RIGHT } }
+    Canvas(
+        Modifier.width(lead).height(height).testTag("kfgraphscale:${anim.key}")
+            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { fit() }) }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures { ch, dy ->
+                    ch.consume()
+                    // (Geo's padding: the values span the height less 10 px at each end)
+                    val unit = (r.second - r.first) / (size.height - 20f).coerceAtLeast(1f)
+                    pan(dy * unit)
+                }
+            }
+    ) {
+        val pad = 10f
+        fun y(v: Double) = (pad + (1 - (v - range.first) / (range.second - range.first)) * (size.height - 2 * pad)).toFloat()
+        val tx = size.width - 4.dp.toPx()
+        drawLine(K.OutlineVar.copy(alpha = 0.7f), Offset(tx, 6.dp.toPx()), Offset(tx, size.height - 6.dp.toPx()), 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        drawContext.canvas.nativeCanvas.run {
+            paint.textSize = 10.sp.toPx()
+            val right = size.width - 12.dp.toPx()
+            val mid = (range.first + range.second) / 2
+            drawText(anim.format(range.second.toFloat()), right, (y(range.second) + 10.sp.toPx()).coerceAtMost(size.height), paint)
+            drawText(anim.format(mid.toFloat()), right, y(mid) + 4.sp.toPx(), paint)
+            drawText(anim.format(range.first.toFloat()), right, y(range.first), paint)
         }
     }
 }

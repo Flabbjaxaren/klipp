@@ -493,6 +493,76 @@ class PropertiesUiTest {
     }
 
     @Test
+    fun theGraphsScaleShowsOtherValuesAndFitsAgain() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf("scale" to listOf(
+                UiKf(1f, 100L, "Linear", listOf(50.0)), UiKf(4f, 400L, "Linear", listOf(100.0)),
+            )))
+        }
+        val st = state(fake).apply { playhead = 2f }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("kfgraph:scale").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("kfgraphview:scale").performScrollTo()
+        val (lo, hi) = graphRange(fake.p.kf.getValue("scale"))
+        fun yOf(v: Double, h: Float, a: Double, b: Double) = (10f + (1 - (v - a) / (b - a)) * (h - 20f)).toFloat()
+        // the point at 4 s (drawn at [y]) taken to the very top: the value there
+        fun pointToTop(y: Float): Double {
+            rule.onNodeWithTag("kfgraphview:scale").performTouchInput {
+                val x = width * 4f / 8f
+                down(Offset(x, y))
+                for (i in 1..10) moveTo(Offset(x, y + (10f - y) * i / 10f))
+                up()
+            }
+            rule.waitForIdle()
+            val v = fake.log.last()
+            assertTrue(v, v.startsWith("value scale 400 ["))
+            val nv = v.substringAfter('[').substringBefore(']').toDouble()
+            // (as the engine: the keyframe gets the value)
+            fake.p = fake.p.copy(kf = mapOf("scale" to listOf(UiKf(1f, 100L, "Linear", listOf(50.0)), UiKf(4f, 400L, "Linear", listOf(nv)))))
+            rule.waitForIdle()
+            return nv
+        }
+        // the scale beside the graph dragged down by a third of the graph: the values follow the finger, higher ones
+        // come into sight (the drag counts from the touch slop on)
+        var moved = 0f
+        var h = 0f
+        rule.onNodeWithTag("kfgraphscale:scale").performTouchInput {
+            h = height.toFloat()
+            val d = (height - 20f) / 3f
+            moved = d - viewConfiguration.touchSlop
+            down(Offset(width / 2f, height / 4f))
+            for (i in 1..20) moveTo(Offset(width / 2f, height / 4f + d * i / 20f))
+            up()
+        }
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("$dir/31e_graf_skala.png")
+        val shift = moved * (hi - lo) / (h - 20f)
+        val top = pointToTop(yOf(100.0, h, lo, hi) + moved)
+        assertEquals(hi + shift, top, (hi - lo) * 0.03)
+        // a double tap on the scale fits it to the keyframes again (the point's new value included)
+        rule.onNodeWithTag("kfgraphscale:scale").performTouchInput { doubleClick(center) }
+        rule.waitForIdle()
+        val (lo2, hi2) = graphRange(fake.p.kf.getValue("scale"))
+        assertEquals(hi2, pointToTop(yOf(top, h, lo2, hi2)), (hi2 - lo2) * 0.03)
+        // the zoom strip on the right edge, dragged down by half the graph: a scale exp(dy / 90 dp) times as wide around
+        // its middle (no slop there) – the point taken to the top goes to the wider scale's top
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput {
+            val x = width - 6f
+            down(Offset(x, height / 4f))
+            for (i in 1..10) moveTo(Offset(x, height / 4f + height / 2f * i / 10f))
+            up()
+        }
+        rule.waitForIdle()
+        val f = kotlin.math.exp((h / 2f) / (90f * rule.density.density)).toDouble()
+        val (lo3, hi3) = zoomRange(lo2 to hi2, f)
+        val wider = pointToTop(yOf(hi2, h, lo3, hi3))
+        assertEquals(hi3, wider, (hi3 - lo3) * 0.03)
+        assertTrue("$wider > $hi2", wider > hi2 + (hi2 - lo2) * 0.3)
+    }
+
+    @Test
     fun linearKeyframesHaveHandlesThatEase() {
         val fake = FakeProps().apply {
             p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf("scale" to listOf(
