@@ -192,4 +192,8 @@
     <string name="properties_channels_separate">Separate (each on both sides)</string>
     <string name="properties_channels_reset">As the file says</string>
     <string name="channel_layout_assumed">%1$s: the file doesn\'t say where its channels play – Klipp assumes %2$s. Change it under the clip\'s Properties → Volume.</string>
+    <string name="clipsheet_values">Values</string>
+    <string name="clipsheet_graph">Graph</string>
+    <string name="clipsheet_no_keys">No keyframes yet. Tap ◆ to add one at the playhead.</string>
+    <string name="clipsheet_key_at">keyframe %1$s</string>
 </resources>

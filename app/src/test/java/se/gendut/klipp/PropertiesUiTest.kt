@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -178,7 +179,7 @@ class PropertiesUiTest {
         val st = state(fake)
         rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
         rule.waitForIdle()
-        rule.onNodeWithTag("propTab:fade").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("propTab:fade").performScrollTo().performClick(); rule.waitForIdle()
         rule.onNodeWithTag("fadeIn1.0").performClick(); rule.waitForIdle()
         assertEquals("fade in 1.0", fake.log.last())
     }
@@ -199,7 +200,7 @@ class PropertiesUiTest {
         val fake = FakeProps()
         val st = state(fake)
         rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
-        rule.onNodeWithTag("propTab:fade").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("propTab:fade").performScrollTo().performClick(); rule.waitForIdle()
         rule.onNodeWithTag("fadeIn1.0").performClick()
         rule.waitForIdle()
         assertEquals(1f, fake.p.fadeIn)
@@ -402,6 +403,17 @@ class PropertiesUiTest {
         // ◆ on a keyframe = remove/add at the playhead
         rule.onNodeWithTag("kf:scale").performClick()
         assertEquals("kf scale @1.0", fake.log.last())
+        // Values has no lanes: they are in the graph, with the same ◀ ◆ ▶
+        rule.onNodeWithTag("lane:scale").assertDoesNotExist()
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        rule.onRoot().captureRoboImage("$dir/31a_graf.png")
+        rule.onNodeWithTag("kfnext:scale").performClick()
+        assertEquals(4f, st.playhead, 0.001f)
+        // the keyframe here (4 s, smooth) lights its ease; another ease is set from the row
+        rule.onNodeWithTag("graphEase:easy").assertIsSelected()
+        rule.onNodeWithTag("graphEase:out").performClick()
+        assertEquals("ease scale 400 out", fake.log.last())
+        rule.onNodeWithTag("kfprev:scale").performClick()
         // drag the keyframe at 4 s to ~5 s
         rule.onNodeWithTag("lane:scale").performTouchInput {
             val x4 = width * 4f / 8f
@@ -441,6 +453,7 @@ class PropertiesUiTest {
         }
         val st = state(fake).apply { playhead = 2f }
         rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
         rule.onNodeWithTag("kfgraph:scale").performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("kfgraphview:scale").performScrollTo()
@@ -488,6 +501,7 @@ class PropertiesUiTest {
         }
         val st = state(fake).apply { playhead = 2f }
         rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
         rule.onNodeWithTag("kfgraph:scale").performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("kfgraphview:scale").performScrollTo()

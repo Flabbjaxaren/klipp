@@ -277,8 +277,6 @@ private fun SimpleTransport(state: EditorState, modifier: Modifier = Modifier) {
 internal fun Transport(state: EditorState, modifier: Modifier = Modifier) {
     if (state.simple) { SimpleTransport(state, modifier); return }
     val haptics = rememberHaptics()
-    val src = remember { MutableInteractionSource() }
-    val playR by animateDpAsState(if (state.playing) 24.dp else 18.dp, spring(0.45f, 500f), label = "pr")
     Row(modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             // loop: at the end, playback starts again from the start (the accent while on). The three share the space
@@ -287,52 +285,73 @@ internal fun Transport(state: EditorState, modifier: Modifier = Modifier) {
             val each = Modifier.weight(1f, fill = false).sizeIn(maxWidth = 44.dp, maxHeight = 44.dp)
             RoundIcon(Ic.Loop, stringResource(if (state.loop) R.string.app_loop_off else R.string.app_loop), tint = if (state.loop) K.Primary else K.OnSurfaceVar,
                 modifier = each.testTag("loop").semantics { selected = state.loop }, helpTag = "loop") { state.loop = !state.loop }
-            RoundIcon(Ic.Prev, stringResource(R.string.app_prev_frame), tint = K.OnSurfaceVar, modifier = each) {
-                state.playing = false; state.playhead = snapFrame((state.playhead - FRAME).coerceAtLeast(0f))
-            }
-            RoundIcon(Ic.Next, stringResource(R.string.app_next_frame), tint = K.OnSurfaceVar, modifier = each) {
-                state.playing = false; state.playhead = snapFrame(state.playhead + FRAME)
-            }
+            RoundIcon(Ic.Prev, stringResource(R.string.app_prev_frame), tint = K.OnSurfaceVar, modifier = each) { state.stepFrame(-1) }
+            RoundIcon(Ic.Next, stringResource(R.string.app_next_frame), tint = K.OnSurfaceVar, modifier = each) { state.stepFrame(1) }
         }
-        // the edits: where clips start and end, and the markers
-        fun edits() = state.clips.flatMap { listOf(it.start, it.end) } + state.markers
-        RoundIcon(Ic.PrevEdit, stringResource(R.string.design_prev_edit), modifier = Modifier.size(44.dp), haptic = false) {
-            state.playing = false
-            val prev = edits().filter { it < state.playhead - 0.01f }.maxOrNull() ?: 0f
-            if (state.playhead > 0.01f) { haptics.press(); state.playhead = prev } else haptics.heavy()
-        }
+        RoundIcon(Ic.PrevEdit, stringResource(R.string.design_prev_edit), modifier = Modifier.size(44.dp), haptic = false) { state.toEdit(-1, haptics) }
         Spacer(Modifier.width(4.dp))
-        Box(
-            Modifier.pressPop(src, 0.86f)
-                .size(64.dp, 48.dp).clip(RoundedCornerShape(playR)).background(K.Primary)
-                .clickable(interactionSource = src, indication = null) {
-                    haptics.press()
-                    if (!state.playing && state.playhead >= state.projectEnd - 0.05f) state.playhead = 0f
-                    state.playing = !state.playing
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            AnimatedContent(
-                state.playing,
-                transitionSpec = { (scaleIn(spring(0.4f, 600f)) + fadeIn()) togetherWith (scaleOut() + fadeOut()) },
-                label = "playicon",
-            ) { playing ->
-                Icon(if (playing) Ic.Pause else Ic.Play, stringResource(if (playing) R.string.app_pause else R.string.app_play), tint = K.OnPrimary, modifier = Modifier.size(26.dp))
-            }
-        }
+        PlayButton(state, Modifier.size(64.dp, 48.dp))
         Spacer(Modifier.width(4.dp))
-        RoundIcon(Ic.NextEdit, stringResource(R.string.app_next_edit), modifier = Modifier.size(44.dp), haptic = false) {
-            state.playing = false
-            val next = edits().filter { it > state.playhead + 0.01f }.minOrNull()
-            if (next != null) { haptics.press(); state.playhead = next } else haptics.heavy()
+        RoundIcon(Ic.NextEdit, stringResource(R.string.app_next_edit), modifier = Modifier.size(44.dp), haptic = false) { state.toEdit(1, haptics) }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { TransportTime(state) }
+    }
+}
+
+/** One frame on ([d] = 1) or back (−1), paused. */
+internal fun EditorState.stepFrame(d: Int) {
+    playing = false
+    playhead = snapFrame(if (d < 0) (playhead - FRAME).coerceAtLeast(0f) else playhead + FRAME)
+}
+
+/** To the edit before ([d] = −1) or after (1): where clips start and end, and the markers; a heavy tick at the ends. */
+internal fun EditorState.toEdit(d: Int, haptics: Haptics) {
+    playing = false
+    val edits = clips.flatMap { listOf(it.start, it.end) } + markers
+    if (d < 0) {
+        val prev = edits.filter { it < playhead - 0.01f }.maxOrNull() ?: 0f
+        if (playhead > 0.01f) { haptics.press(); playhead = prev } else haptics.heavy()
+    } else {
+        val next = edits.filter { it > playhead + 0.01f }.minOrNull()
+        if (next != null) { haptics.press(); playhead = next } else haptics.heavy()
+    }
+}
+
+/** Play and pause (from the start again at the end); round while playing. */
+@Composable
+internal fun PlayButton(state: EditorState, modifier: Modifier) {
+    val haptics = rememberHaptics()
+    val src = remember { MutableInteractionSource() }
+    val playR by animateDpAsState(if (state.playing) 24.dp else 18.dp, spring(0.45f, 500f), label = "pr")
+    Box(
+        Modifier.pressPop(src, 0.86f)
+            .then(modifier).clip(RoundedCornerShape(playR)).background(K.Primary)
+            .clickable(interactionSource = src, indication = null) {
+                haptics.press()
+                if (!state.playing && state.playhead >= state.projectEnd - 0.05f) state.playhead = 0f
+                state.playing = !state.playing
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            state.playing,
+            transitionSpec = { (scaleIn(spring(0.4f, 600f)) + fadeIn()) togetherWith (scaleOut() + fadeOut()) },
+            label = "playicon",
+        ) { playing ->
+            Icon(if (playing) Ic.Pause else Ic.Play, stringResource(if (playing) R.string.app_pause else R.string.app_play), tint = K.OnPrimary, modifier = Modifier.size(26.dp))
         }
-        // tap the time = type a time to go to (digits, or +/- to move)
-        var tcOpen by remember { mutableStateOf(false) }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+    }
+}
+
+/** The playhead's time and the program's length; a tap = type a time to go to (digits, or +/- to move). */
+@Composable
+internal fun TransportTime(state: EditorState, modifier: Modifier = Modifier, centered: Boolean = false) {
+    val haptics = rememberHaptics()
+    var tcOpen by remember { mutableStateOf(false) }
+    Box(modifier, contentAlignment = if (centered) Alignment.Center else Alignment.CenterEnd) {
             Column(
                 Modifier.clip(RoundedCornerShape(12.dp)).clickable { haptics.press(); state.playing = false; tcOpen = true }
                     .padding(horizontal = 4.dp, vertical = 2.dp).testTag("timecode"),
-                horizontalAlignment = Alignment.End,
+                horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.End,
             ) {
                 // (on a narrow phone the numbers shrink to the room they have – never cut. The monospaced face is about
                 // a quarter wider than the phone's tabular figures these sizes were first set for, so each size is that
@@ -350,10 +369,9 @@ internal fun Transport(state: EditorState, modifier: Modifier = Modifier) {
                 )
             }
         }
-        // (a typed time past the end goes to the end)
-        if (tcOpen) TimecodeDialog(state.playhead, onDismiss = { tcOpen = false }) { t ->
-            tcOpen = false; haptics.confirm(); state.playhead = snapFrame(t.coerceIn(0f, state.projectEnd))
-        }
+    // (a typed time past the end goes to the end)
+    if (tcOpen) TimecodeDialog(state.playhead, onDismiss = { tcOpen = false }) { t ->
+        tcOpen = false; haptics.confirm(); state.playhead = snapFrame(t.coerceIn(0f, state.projectEnd))
     }
 }
 
@@ -401,7 +419,8 @@ internal fun EditPage(
     Column(Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(K.Surface)) {
       // the row's room: on a narrow phone the tool shows its icon only (its name is in its menu and read out)
       // (typing in a panel over the timeline: the row steps aside, the panel's text field gets its room)
-      if (!state.typingInPanel) BoxWithConstraints(Modifier.fillMaxWidth()) {
+      // (the clip sheet in a portrait project takes the row's place, the picture growing over it: see App.kt)
+      if (!state.typingInPanel) BoxWithConstraints(Modifier.fillMaxWidth().collapseBy { state.sideTransport }) {
         val narrow = maxWidth < 400.dp
         if (inTranscript) Row(
             Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),

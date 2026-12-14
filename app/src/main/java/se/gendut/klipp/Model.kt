@@ -620,6 +620,17 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var inspecting by mutableStateOf(false)
     /** Which of the clip's tool groups the properties panel shows: 0 = all, [GROUP_PICTURE]. */
     var inspectGroup by mutableStateOf(0)
+    /**
+     * Undo (true) or redo (false) as the floating bar does it (set by the app): the clip sheet's head has them where the
+     * bar steps aside for the sheet.
+     */
+    var undoRedo: ((Boolean) -> Unit)? = null
+    /**
+     * How far (0..1) the clip sheet has taken the place of the edit page's row of tools: in portrait together with the
+     * transport, which moves beside a tall picture (a portrait project, see App.kt) – the row goes as the picture grows,
+     * so the sheet stays put; sideways the sheet over the timeline goes up to the top.
+     */
+    var sideTransport by mutableFloatStateOf(0f)
     /** The row shown when nothing is selected: add media, sound, a title, captions or a voice-over (set by the app). */
     var onAddAction: ((AddAction) -> Unit)? by mutableStateOf(null)
     /** A tab a page should open at once (its tag, e.g. "audioTab:sounds"); the page clears it when it has. */

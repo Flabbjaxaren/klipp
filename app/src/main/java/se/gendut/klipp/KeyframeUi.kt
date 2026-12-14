@@ -273,14 +273,6 @@ fun KeyframeNav(anim: AnimUi) {
 fun KeyframeLane(anim: AnimUi) {
     AnimatedVisibility(anim.animated, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         val haptics = rememberHaptics()
-        val a by rememberUpdatedState(anim)
-        var drag by remember { mutableStateOf<Pair<UiKf, Float>?>(null) }
-        // the keyframe whose menu is open, and where (px in the lane)
-        var menu by remember { mutableStateOf<Pair<UiKf, Float>?>(null) }
-        // the zoom follows the playhead when it leaves the visible part (playback, jumps)
-        androidx.compose.runtime.LaunchedEffect(anim.view) {
-            androidx.compose.runtime.snapshotFlow { a.frac(a.playhead) }.collect { f -> if (a.view.zoomed) a.view.show(f) }
-        }
         androidx.compose.foundation.layout.Column {
         Row(Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             // the graph button keeps clear of the lane (a keyframe at the clip's start sits right at its edge)
@@ -292,114 +284,7 @@ fun KeyframeLane(anim: AnimUi) {
                     }
                 }
             }
-            Box(
-                Modifier.weight(1f).height(32.dp).testTag("lane:${anim.key}")
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown()
-                            val span = (a.clipEnd - a.clipStart).coerceAtLeast(0.01f)
-                            val v = a.view
-                            // through the zoom: the lane shows the clip fractions v.a..v.b
-                            fun tOf(x: Float) = a.clipStart + (v.a + (x / size.width).coerceIn(0f, 1f) * (v.b - v.a)) * span
-                            // clamped like the drawing: a keyframe outside the clip (after a trim) sits at the lane's edge and is grabbed there
-                            fun xOf(t: Float) = (((t - a.clipStart) / span).coerceIn(0f, 1f) - v.a) / (v.b - v.a) * size.width
-                            val hit = a.keys.minByOrNull { abs(xOf(it.t) - down.position.x) }?.takeIf { abs(xOf(it.t) - down.position.x) < 16.dp.toPx() }
-                            var moved = false
-                            var cancelled = false
-                            val longPress = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
-                            var now = down.uptimeMillis
-                            // (the gesture's coroutine ended – the lane gone mid-drag: the keyframe drawn where it was, nothing moved)
-                            try { while (true) {
-                                // long-press on a keyframe: no movement before the timeout (counted from the press)
-                                val wait = longPress - now
-                                val ev = if (!moved && hit != null) {
-                                    withTimeoutOrNull(wait.coerceAtLeast(1)) { awaitPointerEvent() }
-                                } else awaitPointerEvent()
-                                if (ev == null) {
-                                    haptics.confirm(); cancelled = true
-                                    if (a.onEase != null || a.onDelete != null) menu = hit!! to xOf(hit.t) else a.onInterp(hit!!)
-                                    while (awaitPointerEvent().changes.any { it.pressed }) { }
-                                    break
-                                }
-                                // two fingers: pinch = zoom the lanes (and pan with the fingers' midpoint)
-                                if (ev.changes.count { it.pressed } >= 2) {
-                                    drag = null; cancelled = true
-                                    var last: Pair<Float, Float>? = null
-                                    var e2: androidx.compose.ui.input.pointer.PointerEvent = ev
-                                    while (true) {
-                                        val ps = e2.changes.filter { it.pressed }
-                                        if (ps.size < 2) break
-                                        val x0 = ps[0].position.x; val x1 = ps[1].position.x
-                                        val spanPx = abs(x1 - x0).coerceAtLeast(24.dp.toPx())
-                                        val mid = (x0 + x1) / 2
-                                        last?.let { (lSpan, lMid) ->
-                                            val f = v.a + (lMid / size.width) * (v.b - v.a)
-                                            v.zoomAround(f, spanPx / lSpan)
-                                            v.pan(-(mid - lMid) / size.width * (v.b - v.a))
-                                        }
-                                        last = spanPx to mid
-                                        e2.changes.forEach { it.consume() }
-                                        e2 = awaitPointerEvent()
-                                    }
-                                    while (awaitPointerEvent().changes.any { it.pressed }) { }
-                                    break
-                                }
-                                // (the pointer lost, or the system taking the gesture away: undone, not moved – B05)
-                                val c = ev.changes.firstOrNull { it.id == down.id } ?: run { cancelled = true; null } ?: break
-                                now = c.uptimeMillis
-                                if (!c.pressed) { if (ev.isSystemCancel()) cancelled = true; break }
-                                if (!moved && abs(c.position.x - down.position.x) > viewConfiguration.touchSlop / 2) {
-                                    if (abs(c.position.y - down.position.y) > abs(c.position.x - down.position.x)) { cancelled = true; break }
-                                    moved = true
-                                }
-                                if (moved && hit != null) {
-                                    val nt = snapFrame(tOf(c.position.x))
-                                    if (drag?.second != nt) haptics.tick()
-                                    drag = hit to nt
-                                    c.consume()
-                                } else if (moved) {
-                                    // scrub the playhead along the lane
-                                    a.onJump(tOf(c.position.x)); c.consume()
-                                }
-                            } } catch (e: kotlin.coroutines.cancellation.CancellationException) { drag = null; throw e }
-                            val d = drag
-                            drag = null
-                            if (cancelled) return@awaitEachGesture
-                            when {
-                                d != null -> { haptics.confirm(); a.onMove(d.first, d.second); a.onJump(d.second) }
-                                hit != null && !moved -> { haptics.tick(); a.onJump(hit.t) }
-                                !moved -> a.onJump(tOf(down.position.x))
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                val keyPath = remember { Path() }
-                val sortedKeys = remember(anim.keys) { anim.keys.sortedBy { it.t } }
-                Canvas(Modifier.fillMaxWidth().height(32.dp).clipToBounds()) {
-                    val span = (anim.clipEnd - anim.clipStart).coerceAtLeast(0.01f)
-                    val v = anim.view
-                    fun xOf(t: Float) = (((t - anim.clipStart) / span).coerceIn(0f, 1f) - v.a) / (v.b - v.a) * size.width
-                    val cy = size.height / 2
-                    drawRoundRect(K.SurfaceHigh, Offset(0f, cy - 3.dp.toPx()), Size(size.width, 6.dp.toPx()), CornerRadius(3.dp.toPx()))
-                    // lines between keyframes (dashed = hold)
-                    // without a drag the keyframes are already in time order (nothing new per frame while the playhead moves)
-                    val d = drag
-                    val ks = if (d == null) sortedKeys else anim.keys.map { k -> if (d.first == k) k.copy(t = d.second) else k }.sortedBy { it.t }
-                    for (i in 0 until ks.size - 1) {
-                        drawLine(K.Primary.copy(alpha = if (holds(ks, i, anim.reversed)) 0.3f else 0.7f), Offset(xOf(ks[i].t), cy), Offset(xOf(ks[i + 1].t), cy), 2.dp.toPx())
-                    }
-                    val ph = xOf(anim.playhead)
-                    drawRect(K.Primary, Offset(ph - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
-                    val on = anim.atPlayhead
-                    for (k in ks) keyShape(keyPath, Offset(xOf(k.t), cy), k.interp, k.mt == on?.mt || d?.first?.mt == k.mt)
-                }
-                menu?.let { (k, x) ->
-                    Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(x.toInt(), 0) }) {
-                        EaseMenu(k, anim, onDismiss = { menu = null }) { ease -> menu = null; haptics.confirm(); anim.onEase?.invoke(k, ease) }
-                    }
-                }
-            }
+            LaneTrack(anim, Modifier.weight(1f))
         }
         AnimatedVisibility(anim.onValue != null && anim.key in anim.view.graphs, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             KfGraph(anim)
@@ -410,16 +295,141 @@ fun KeyframeLane(anim: AnimUi) {
 }
 
 /**
+ * One property's keyframes along the clip (see [KeyframeLane]): tap = jump there, drag a keyframe = move it, drag beside
+ * them = scrub, long-press a keyframe = its menu, pinch = zoom all the panel's lanes. The clip sheet's graph has a row of these.
+ */
+@Composable
+internal fun LaneTrack(anim: AnimUi, modifier: Modifier = Modifier) {
+    val haptics = rememberHaptics()
+    val a by rememberUpdatedState(anim)
+    var drag by remember { mutableStateOf<Pair<UiKf, Float>?>(null) }
+    // the keyframe whose menu is open, and where (px in the lane)
+    var menu by remember { mutableStateOf<Pair<UiKf, Float>?>(null) }
+    // the zoom follows the playhead when it leaves the visible part (playback, jumps)
+    androidx.compose.runtime.LaunchedEffect(anim.view) {
+        androidx.compose.runtime.snapshotFlow { a.frac(a.playhead) }.collect { f -> if (a.view.zoomed) a.view.show(f) }
+    }
+    Box(
+        modifier.height(32.dp).testTag("lane:${anim.key}")
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val span = (a.clipEnd - a.clipStart).coerceAtLeast(0.01f)
+                    val v = a.view
+                    // through the zoom: the lane shows the clip fractions v.a..v.b
+                    fun tOf(x: Float) = a.clipStart + (v.a + (x / size.width).coerceIn(0f, 1f) * (v.b - v.a)) * span
+                    // clamped like the drawing: a keyframe outside the clip (after a trim) sits at the lane's edge and is grabbed there
+                    fun xOf(t: Float) = (((t - a.clipStart) / span).coerceIn(0f, 1f) - v.a) / (v.b - v.a) * size.width
+                    val hit = a.keys.minByOrNull { abs(xOf(it.t) - down.position.x) }?.takeIf { abs(xOf(it.t) - down.position.x) < 16.dp.toPx() }
+                    var moved = false
+                    var cancelled = false
+                    val longPress = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
+                    var now = down.uptimeMillis
+                    // (the gesture's coroutine ended – the lane gone mid-drag: the keyframe drawn where it was, nothing moved)
+                    try { while (true) {
+                        // long-press on a keyframe: no movement before the timeout (counted from the press)
+                        val wait = longPress - now
+                        val ev = if (!moved && hit != null) {
+                            withTimeoutOrNull(wait.coerceAtLeast(1)) { awaitPointerEvent() }
+                        } else awaitPointerEvent()
+                        if (ev == null) {
+                            haptics.confirm(); cancelled = true
+                            if (a.onEase != null || a.onDelete != null) menu = hit!! to xOf(hit.t) else a.onInterp(hit!!)
+                            while (awaitPointerEvent().changes.any { it.pressed }) { }
+                            break
+                        }
+                        // two fingers: pinch = zoom the lanes (and pan with the fingers' midpoint)
+                        if (ev.changes.count { it.pressed } >= 2) {
+                            drag = null; cancelled = true
+                            var last: Pair<Float, Float>? = null
+                            var e2: androidx.compose.ui.input.pointer.PointerEvent = ev
+                            while (true) {
+                                val ps = e2.changes.filter { it.pressed }
+                                if (ps.size < 2) break
+                                val x0 = ps[0].position.x; val x1 = ps[1].position.x
+                                val spanPx = abs(x1 - x0).coerceAtLeast(24.dp.toPx())
+                                val mid = (x0 + x1) / 2
+                                last?.let { (lSpan, lMid) ->
+                                    val f = v.a + (lMid / size.width) * (v.b - v.a)
+                                    v.zoomAround(f, spanPx / lSpan)
+                                    v.pan(-(mid - lMid) / size.width * (v.b - v.a))
+                                }
+                                last = spanPx to mid
+                                e2.changes.forEach { it.consume() }
+                                e2 = awaitPointerEvent()
+                            }
+                            while (awaitPointerEvent().changes.any { it.pressed }) { }
+                            break
+                        }
+                        // (the pointer lost, or the system taking the gesture away: undone, not moved – B05)
+                        val c = ev.changes.firstOrNull { it.id == down.id } ?: run { cancelled = true; null } ?: break
+                        now = c.uptimeMillis
+                        if (!c.pressed) { if (ev.isSystemCancel()) cancelled = true; break }
+                        if (!moved && abs(c.position.x - down.position.x) > viewConfiguration.touchSlop / 2) {
+                            if (abs(c.position.y - down.position.y) > abs(c.position.x - down.position.x)) { cancelled = true; break }
+                            moved = true
+                        }
+                        if (moved && hit != null) {
+                            val nt = snapFrame(tOf(c.position.x))
+                            if (drag?.second != nt) haptics.tick()
+                            drag = hit to nt
+                            c.consume()
+                        } else if (moved) {
+                            // scrub the playhead along the lane
+                            a.onJump(tOf(c.position.x)); c.consume()
+                        }
+                    } } catch (e: kotlin.coroutines.cancellation.CancellationException) { drag = null; throw e }
+                    val d = drag
+                    drag = null
+                    if (cancelled) return@awaitEachGesture
+                    when {
+                        d != null -> { haptics.confirm(); a.onMove(d.first, d.second); a.onJump(d.second) }
+                        hit != null && !moved -> { haptics.tick(); a.onJump(hit.t) }
+                        !moved -> a.onJump(tOf(down.position.x))
+                    }
+                }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val keyPath = remember { Path() }
+        val sortedKeys = remember(anim.keys) { anim.keys.sortedBy { it.t } }
+        Canvas(Modifier.fillMaxWidth().height(32.dp).clipToBounds()) {
+            val span = (anim.clipEnd - anim.clipStart).coerceAtLeast(0.01f)
+            val v = anim.view
+            fun xOf(t: Float) = (((t - anim.clipStart) / span).coerceIn(0f, 1f) - v.a) / (v.b - v.a) * size.width
+            val cy = size.height / 2
+            drawRoundRect(K.SurfaceHigh, Offset(0f, cy - 3.dp.toPx()), Size(size.width, 6.dp.toPx()), CornerRadius(3.dp.toPx()))
+            // lines between keyframes (dashed = hold)
+            // without a drag the keyframes are already in time order (nothing new per frame while the playhead moves)
+            val d = drag
+            val ks = if (d == null) sortedKeys else anim.keys.map { k -> if (d.first == k) k.copy(t = d.second) else k }.sortedBy { it.t }
+            for (i in 0 until ks.size - 1) {
+                drawLine(K.Primary.copy(alpha = if (holds(ks, i, anim.reversed)) 0.3f else 0.7f), Offset(xOf(ks[i].t), cy), Offset(xOf(ks[i + 1].t), cy), 2.dp.toPx())
+            }
+            val ph = xOf(anim.playhead)
+            drawRect(K.Primary, Offset(ph - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
+            val on = anim.atPlayhead
+            for (k in ks) keyShape(keyPath, Offset(xOf(k.t), cy), k.interp, k.mt == on?.mt || d?.first?.mt == k.mt)
+        }
+        menu?.let { (k, x) ->
+            Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(x.toInt(), 0) }) {
+                EaseMenu(k, anim, onDismiss = { menu = null }) { ease -> menu = null; haptics.confirm(); anim.onEase?.invoke(k, ease) }
+            }
+        }
+    }
+}
+
+/**
  * The zoom bar under the lanes (as in FilmCraft's Effect Controls): the whole clip, with the visible part as a thumb.
  * Drag the thumb = pan, drag one of its ends = zoom, tap beside it = go there, double tap = the whole clip.
  */
 @Composable
-private fun KfZoomBar(anim: AnimUi) {
+internal fun KfZoomBar(anim: AnimUi, lead: androidx.compose.ui.unit.Dp = LANE_START) {
     val haptics = rememberHaptics()
     val a by rememberUpdatedState(anim)
     val v = anim.view
     Row(Modifier.fillMaxWidth().height(26.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(LANE_START))
+        Box(Modifier.width(lead))
         Canvas(
             Modifier.weight(1f).height(22.dp).testTag("kfzoom:${anim.key}")
                 .pointerInput(Unit) {
@@ -492,7 +502,7 @@ private fun DrawScope.keyShape(path: Path, c: Offset, interp: String, selected: 
 }
 
 @Composable
-private fun SmallIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, enabled: Boolean, tag: String, filled: Boolean = false, onClick: () -> Unit) {
+internal fun SmallIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, enabled: Boolean, tag: String, filled: Boolean = false, onClick: () -> Unit) {
     val bg by animateColorAsState(if (filled) K.Primary else Color.Transparent, label = "kfb")
     Box(
         Modifier.size(34.dp).clip(RoundedCornerShape(17.dp)).background(bg)
@@ -531,7 +541,7 @@ internal fun graphRange(keys: List<UiKf>): Pair<Double, Double> {
  * Position draws x and y; the handles sit on x (both share the influence).
  */
 @Composable
-private fun KfGraph(anim: AnimUi) {
+internal fun KfGraph(anim: AnimUi, lead: androidx.compose.ui.unit.Dp = LANE_START, height: androidx.compose.ui.unit.Dp = 150.dp) {
     val haptics = rememberHaptics()
     val a by rememberUpdatedState(anim)
     // what a drag changes, kept after release until the engine's keyframes arrive (no jump back)
@@ -572,9 +582,9 @@ private fun KfGraph(anim: AnimUi) {
     }
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(LANE_START))
+            Box(Modifier.width(lead))
             Canvas(
-                Modifier.weight(1f).height(150.dp).clip(RoundedCornerShape(12.dp)).background(K.Deep).testTag("kfgraphview:${anim.key}")
+                Modifier.weight(1f).height(height).clip(RoundedCornerShape(12.dp)).background(K.Deep).testTag("kfgraphview:${anim.key}")
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown()
@@ -700,7 +710,7 @@ private fun KfGraph(anim: AnimUi) {
         }
         // the hint, and the value under the finger while a point or handle is dragged
         Row(Modifier.padding(top = 4.dp)) {
-            Box(Modifier.width(LANE_START))
+            Box(Modifier.width(lead))
             Text(stringResource(R.string.keyframeui_graph_hint), color = K.OnSurfaceVar, fontSize = 11.sp, modifier = Modifier.weight(1f))
             val v = value; val h = infl
             val txt = when {

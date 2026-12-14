@@ -198,7 +198,7 @@ fun SpringChip(
     Box(
         modifier
             .pressPop(src, 0.9f)
-            .height(44.dp)
+            .height(if (LocalClipSheet.current) 38.dp else 44.dp)
             .clip(RoundedCornerShape(radius))
             .background(bg)
             .border(1.dp, if (selected) bg else K.OutlineVar, RoundedCornerShape(radius))

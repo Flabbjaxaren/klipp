@@ -10,6 +10,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -195,7 +198,10 @@ class ShellTest {
         assertEquals(ClipLabel.entries.last(), st.clips.first { it.id == 1L }.label)
     }
 
-    /** The picture's sheet there: its tools end above undo and redo, and its choices stay inside the screen. */
+    /**
+     * The picture's sheet there: all its tools in one row across (the last ones scrolled to), undo and redo in its head
+     * while the floating bar steps aside, and its choices inside the screen.
+     */
     @Config(sdk = [35], qualifiers = "sv-w360dp-h792dp-xxhdpi")
     @Test fun thePictureSheetOnANarrowPhone() {
         val st = EditorState().apply { props = FakeProps(); playhead = 3f; selected = 1L }
@@ -204,15 +210,20 @@ class ShellTest {
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("$dir/79_bild_smal.png")
         val root = rule.onRoot().getUnclippedBoundsInRoot()
-        val undo = rule.onNodeWithTag("undoRedo").assertIsDisplayed().getUnclippedBoundsInRoot()
-        for (tab in listOf("motion", "crop", "blend", "key", "mask", "stab", "mblur")) {
-            val b = rule.onNodeWithTag("propTab:$tab").getBoundsInRoot()
-            assertTrue("the tool $tab ends above undo and redo", b.bottom <= undo.top)
+        val first = rule.onNodeWithTag("propTab:motion").getUnclippedBoundsInRoot()
+        for (tab in listOf("crop", "blend", "key", "mask", "stab", "mblur", "fade")) {
+            val b = rule.onNodeWithTag("propTab:$tab").getUnclippedBoundsInRoot()
+            assertEquals("the tool $tab is in the row", first.top.value, b.top.value, 0.5f)
         }
-        for (tab in listOf("crop", "blend", "key", "mask")) {
+        rule.onNodeWithTag("undoRedo").assertDoesNotExist()
+        rule.onNodeWithTag("sheet:undo").assertIsDisplayed()
+        rule.onNodeWithTag("sheet:redo").assertIsDisplayed()
+        rule.onNodeWithTag("propMode:graph").assertIsDisplayed()
+        for (tab in listOf("crop", "blend", "key", "mask", "stab", "mblur", "fade")) {
             rule.onNodeWithTag("propTab:$tab").performScrollTo().performClick()
             rule.waitForIdle()
             rule.mainClock.advanceTimeBy(600)
+            rule.onNodeWithTag("propTab:$tab").assertIsSelected()
             rule.onRoot().captureRoboImage("$dir/79_bild_${tab}_smal.png")
         }
         rule.onNodeWithTag("sheet:done").assertIsDisplayed()
@@ -235,28 +246,86 @@ class ShellTest {
         rule.onNodeWithTag("modeTab:3").assertDoesNotExist()
     }
 
-    @Test fun thePictureSheetHasItsToolsInARailAndUndoStays() {
+    @Test fun thePictureSheetHasItsToolsInARowAndUndoInItsHead() {
         val st = EditorState().apply { props = FakeProps(); playhead = 3f; selected = 1L }
         app(st)
         rule.onNodeWithTag("ctx:picture").performClick()
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("$dir/63_skal_bild.png")
         rule.onNodeWithTag("properties").assertIsDisplayed()
-        // the tools are under each other on the left
+        rule.onNodeWithTag("sheet:title").assertTextEquals("Bild")
+        // the tools side by side in a row
         val a = rule.onNodeWithTag("propTab:motion").getUnclippedBoundsInRoot()
         val b = rule.onNodeWithTag("propTab:crop").getUnclippedBoundsInRoot()
-        assertEquals(a.left.value, b.left.value, 0.5f)
-        assertTrue(b.top >= a.bottom)
-        // the dock gives way to the sheet, undo stays
+        assertEquals(a.top.value, b.top.value, 0.5f)
+        assertTrue(b.left >= a.right)
+        // the dock and the floating undo give way to the sheet; undo and redo are in its head and do the same
         rule.onNodeWithTag("dock").assertDoesNotExist()
-        rule.onNodeWithTag("undoRedo").assertIsDisplayed()
-        rule.onNodeWithTag("propTab:blend").performClick()
+        rule.onNodeWithTag("undoRedo").assertDoesNotExist()
+        var undone = 0; var redone = 0
+        st.recordSide("test", { undone++ }, { redone++ })
+        rule.waitForIdle()
+        rule.onNodeWithTag("sheet:undo").performClick(); rule.waitForIdle()
+        assertEquals(1, undone)
+        rule.onNodeWithTag("sheet:redo").performClick(); rule.waitForIdle()
+        assertEquals(1, redone)
+        // Values and Graph: the graph has the tool's lanes, the values their sliders and the clip's strip
+        rule.onNodeWithTag("prop:scale").assertExists()
+        rule.onNodeWithTag("propMode:graph").performClick()
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("$dir/63b_skal_bild_graf.png")
+        rule.onNodeWithTag("prop:scale").assertDoesNotExist()
+        rule.onNodeWithTag("lane:scale").assertExists()
+        rule.onNodeWithTag("lane:position").assertExists()
+        rule.onNodeWithTag("graph:keyBar").assertIsDisplayed()
+        // a tool without curves has no graph: its values show
+        rule.onNodeWithTag("propTab:key").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("propMode:graph").assertDoesNotExist()
+        rule.onNodeWithTag("propTab:blend").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("lane:opacity").assertExists()
+        rule.onNodeWithTag("propMode:values").performClick()
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("$dir/64_skal_bild_blandning.png")
         rule.onNodeWithTag("sheet:done").performClick()
         rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1000)
         assertEquals(false, st.inspecting)
         rule.onNodeWithTag("dock").assertExists()
+        rule.onNodeWithTag("undoRedo").assertIsDisplayed()
+    }
+
+    /** Sideways the floating bar is under the picture, beside the sheet: undo stays there, the sheet's head has none. */
+    @Config(sdk = [35], qualifiers = "sv-w800dp-h360dp-land-xxhdpi")
+    @Test fun sidewaysThePictureSheetLeavesUndoUnderThePicture() {
+        val st = EditorState().apply { props = FakeProps(); playhead = 3f; selected = 1L }
+        app(st)
+        rule.onNodeWithTag("ctx:picture").performClick()
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(600)
+        rule.onRoot().captureRoboImage("$dir/63c_skal_bild_liggande.png")
+        rule.onNodeWithTag("undoRedo").assertIsDisplayed()
+        rule.onNodeWithTag("sheet:undo").assertDoesNotExist()
+        rule.onNodeWithTag("sheet:done").assertIsDisplayed()
+        // the edit page's row of tools steps aside: the sheet goes up to the top
+        rule.onNodeWithTag("appSettings").assertIsNotDisplayed()
+        // the sheet lies on the right, over the timeline
+        val sheet = rule.onNodeWithTag("properties").getUnclippedBoundsInRoot()
+        val monitor = rule.onNodeWithTag("monitorArea").getUnclippedBoundsInRoot()
+        assertTrue(sheet.left >= monitor.right)
+    }
+
+    /**
+     * A portrait project's picture leaves room beside it for the transport (the clip sheet moves it there): on a 360 dp
+     * phone a 9:16 picture as high as the grown monitor leaves 89 dp a side; a 4:5 one too little, so it stays put.
+     */
+    @Test fun theTransportFitsBesideATallPictureOnly() {
+        val w = 344.dp; val h = 296.dp
+        assertEquals(88.75f, sideRoom(w, h, 9f / 16f).value, 0.01f)
+        assertTrue(sideRoom(w, h, 9f / 16f) >= SIDE_TRANSPORT_MIN)
+        assertTrue(sideRoom(w, h, 4f / 5f) < SIDE_TRANSPORT_MIN)
+        assertEquals(0f, sideRoom(w, h, 16f / 9f).value, 0f)
     }
 
     @Test fun aSelectedTransitionHasACardAndItsOwnDock() {

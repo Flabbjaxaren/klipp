@@ -319,7 +319,7 @@ private fun StyleChip(label: String, on: Boolean, tag: String, modifier: Modifie
  * its row of word counts, and opened with its first control half out of sight.
  */
 @Composable
-private fun Modifier.inRowViewWhen(active: Boolean, scroll: androidx.compose.foundation.ScrollState, air: androidx.compose.ui.unit.Dp): Modifier {
+internal fun Modifier.inRowViewWhen(active: Boolean, scroll: androidx.compose.foundation.ScrollState, air: androidx.compose.ui.unit.Dp): Modifier {
     // where the item is in the row's content: its left and right edge
     var span by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     val airPx = with(androidx.compose.ui.platform.LocalDensity.current) { air.toPx() }
