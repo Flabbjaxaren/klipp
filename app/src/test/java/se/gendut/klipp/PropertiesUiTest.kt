@@ -546,20 +546,21 @@ class PropertiesUiTest {
         rule.waitForIdle()
         val (lo2, hi2) = graphRange(fake.p.kf.getValue("scale"))
         assertEquals(hi2, pointToTop(yOf(top, h, lo2, hi2)), (hi2 - lo2) * 0.03)
-        // the zoom strip on the right edge, dragged down by half the graph: a scale exp(dy / 90 dp) times as wide around
-        // its middle (no slop there) – the point taken to the top goes to the wider scale's top
-        rule.onNodeWithTag("kfgraphview:scale").performTouchInput {
-            val x = width - 6f
-            down(Offset(x, height / 4f))
-            for (i in 1..10) moveTo(Offset(x, height / 4f + height / 2f * i / 10f))
+        // the zoom beside the graph (+ −), dragged down by half the graph: a scale exp(dy / 90 dp) times as wide around
+        // its middle (dy from the touch slop on) – the point taken to the top goes to the wider scale's top
+        var zdy = 0f
+        rule.onNodeWithTag("kfgraphzoom:scale").performTouchInput {
+            zdy = height / 2f - viewConfiguration.touchSlop
+            down(Offset(width / 2f, height / 4f))
+            for (i in 1..10) moveTo(Offset(width / 2f, height / 4f + height / 2f * i / 10f))
             up()
         }
         rule.waitForIdle()
-        val f = kotlin.math.exp((h / 2f) / (90f * rule.density.density)).toDouble()
+        val f = kotlin.math.exp(zdy / (90f * rule.density.density)).toDouble()
         val (lo3, hi3) = zoomRange(lo2 to hi2, f)
         val wider = pointToTop(yOf(hi2, h, lo3, hi3))
         assertEquals(hi3, wider, (hi3 - lo3) * 0.03)
-        assertTrue("$wider > $hi2", wider > hi2 + (hi2 - lo2) * 0.3)
+        assertTrue("$wider > $hi2", wider > hi2 + (hi2 - lo2) * 0.1)
     }
 
     @Test

@@ -259,6 +259,7 @@ internal fun ClipGraph(entries: List<GraphEntry>, modifier: Modifier = Modifier)
                             .testTag("kfgraph:${e.anim.key}"),
                     )
                     LaneTrack(e.anim, Modifier.weight(1f))
+                    Spacer(Modifier.width(GRAPH_TRAIL))
                 }
                 AnimatedVisibility(e.anim.onValue != null && e.anim.animated && e.anim.key in view.graphs,
                     enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
@@ -294,6 +295,7 @@ private fun GraphRuler(sel: GraphEntry) {
                 drawContext.canvas.nativeCanvas.drawText(label, x, size.height * 0.72f, paint)
             }
         }
+        Spacer(Modifier.width(GRAPH_TRAIL))
     }
 }
 
