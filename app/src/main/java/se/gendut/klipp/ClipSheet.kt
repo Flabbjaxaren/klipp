@@ -273,10 +273,13 @@ internal fun ClipGraph(entries: List<GraphEntry>, modifier: Modifier = Modifier)
                 AnimatedVisibility(e.anim.onValue != null && e.anim.animated && e.anim.key in view.graphs,
                     enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                     KfGraph(e.anim, lead = GRAPH_NAMES, height = 104.dp,
-                        modifier = if (e.anim.key == sel.anim.key) Modifier.bringIntoViewRequester(shown) else Modifier)
+                        modifier = if (e.anim.key == sel.anim.key) Modifier.bringIntoViewRequester(shown) else Modifier,
+                        // the lanes' zoom right under the open graph
+                        under = { if (e.anim.key == sel.anim.key) KfZoomBar(sel.anim, lead = GRAPH_NAMES, side = 0.dp) })
                 }
             }
-            KfZoomBar(sel.anim, lead = GRAPH_NAMES)
+            // (no graph open – a box's keyframes, none yet: the zoom under the lanes)
+            if (!(sel.anim.onValue != null && sel.anim.animated && sel.anim.key in view.graphs)) KfZoomBar(sel.anim, lead = GRAPH_NAMES)
             if (!sel.anim.animated) Text(stringResource(R.string.clipsheet_no_keys), color = K.OnSurfaceVar, fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("graph:noKeys"))
             Spacer(Modifier.height(8.dp))
