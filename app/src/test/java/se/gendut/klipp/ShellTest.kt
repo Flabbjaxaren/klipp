@@ -1,5 +1,7 @@
 package se.gendut.klipp
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -244,6 +246,35 @@ class ShellTest {
         // three modes
         for (i in 0..2) rule.onNodeWithTag("modeTab:$i").assertIsDisplayed()
         rule.onNodeWithTag("modeTab:3").assertDoesNotExist()
+    }
+
+    /** Beside the graph (its value scale) a drag scrolls the sheet: only a drag in the graph changes a value. */
+    @Test fun aDragBesideTheGraphScrollsTheSheet() {
+        val fake = FakeProps().apply {
+            p = p.copy(kf = mapOf("scale" to listOf(UiKf(p.clipStart + 0.5f, 100L, "Linear", listOf(50.0)), UiKf(p.clipStart + 2f, 400L, "Linear", listOf(100.0)))))
+        }
+        val st = EditorState().apply { props = fake; playhead = 3f; selected = 1L }
+        app(st)
+        rule.onNodeWithTag("ctx:picture").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        rule.onNodeWithTag("kfgraphview:scale").assertExists()
+        fun top() = rule.onNodeWithTag("kfgraphview:scale").fetchSemanticsNode().boundsInRoot.top
+        val n = fake.log.size
+        // (down first: the open graph was scrolled into sight, the lanes above it are out of it)
+        for (down in listOf(true, false)) {
+            val before = top()
+            rule.onNodeWithTag("kfgraphscale:scale").performTouchInput {
+                val (a, b) = if (down) height * 0.2f to height * 0.8f else height * 0.8f to height * 0.2f
+                down(Offset(width / 2f, a))
+                for (i in 1..20) moveTo(Offset(width / 2f, a + (b - a) * i / 20f))
+                up()
+            }
+            rule.waitForIdle()
+            val after = top()
+            assertTrue("the sheet scrolled ${if (down) "down" else "up"}: $before → $after", if (down) after > before + 5f else after < before - 5f)
+        }
+        assertEquals("no value changed: ${fake.log.drop(n)}", n, fake.log.size)
     }
 
     @Test fun thePictureSheetHasItsToolsInARowAndUndoInItsHead() {

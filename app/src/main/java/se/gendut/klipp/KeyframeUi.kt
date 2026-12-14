@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -620,8 +621,9 @@ internal fun KfGraph(
     }
     Column(modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // the value scale beside the graph: dragged up or down it shows other values, a double tap fits it to the keyframes
-            GraphScale(anim, range, lead, height, onPan = { range = panRange(range, it) }, onFit = { range = graphRange(anim.keys) })
+            // the value scale beside the graph: a double tap fits it to the keyframes; a drag there scrolls the panel (only
+            // a drag in the graph changes anything – two fingers there show other values)
+            GraphScale(anim, range, lead, height, onFit = { range = graphRange(anim.keys) })
             Canvas(
                 Modifier.weight(1f).height(height).clip(RoundedCornerShape(12.dp)).background(K.Deep).testTag("kfgraphview:${anim.key}")
                     .pointerInput(Unit) {
@@ -659,8 +661,27 @@ internal fun KfGraph(
                             if (handle != null || point != null) down.consume()
                             var moved = false
                             var lastStep = Int.MIN_VALUE
+                            // two fingers beside the points: the values follow them up or down (other values come into sight)
+                            var panIds: Set<androidx.compose.ui.input.pointer.PointerId>? = null
+                            var panY = 0f
                             while (true) {
                                 val ev = awaitPointerEvent()
+                                val pressed = ev.changes.filter { it.pressed }
+                                if (handle == null && point == null && (pressed.size >= 2 || panIds != null)) {
+                                    // (all fingers up: done – no jump to where the first one was)
+                                    if (pressed.isEmpty()) return@awaitEachGesture
+                                    val ids = pressed.map { it.id }.toSet()
+                                    val y = pressed.map { it.position.y }.average().toFloat()
+                                    // (a finger more or fewer moves the mean: counted from the new mean)
+                                    if (ids == panIds) {
+                                        // (Geo's padding: the values span the height less 10 px at each end)
+                                        val unit = (range.second - range.first) / (size.height - 20f).coerceAtLeast(1f)
+                                        range = panRange(range, (y - panY) * unit)
+                                    }
+                                    panIds = ids; panY = y
+                                    ev.changes.forEach { it.consume() }
+                                    continue
+                                }
                                 val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!ch.pressed) break
                                 if (!moved && (ch.position - down.position).getDistance() > viewConfiguration.touchSlop / 2) {
@@ -806,20 +827,19 @@ private fun GraphZoom(anim: AnimUi, height: androidx.compose.ui.unit.Dp, onZoom:
  */
 @Composable
 private fun GraphScale(anim: AnimUi, range: Pair<Double, Double>, lead: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp,
-                       onPan: (Double) -> Unit, onFit: () -> Unit) {
-    val pan by rememberUpdatedState(onPan)
+                       onFit: () -> Unit) {
     val fit by rememberUpdatedState(onFit)
-    val r by rememberUpdatedState(range)
     val paint = remember { android.graphics.Paint().apply { isAntiAlias = true; color = android.graphics.Color.argb(170, 195, 198, 208); textAlign = android.graphics.Paint.Align.RIGHT } }
     Canvas(
         Modifier.width(lead).height(height).testTag("kfgraphscale:${anim.key}")
-            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { fit() }) }
+            // a double tap, with nothing consumed: a drag here is the panel's, which scrolls
             .pointerInput(Unit) {
-                detectVerticalDragGestures { ch, dy ->
-                    ch.consume()
-                    // (Geo's padding: the values span the height less 10 px at each end)
-                    val unit = (r.second - r.first) / (size.height - 20f).coerceAtLeast(1f)
-                    pan(dy * unit)
+                var lastUp = 0L
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    // (null when the panel took it as a scroll)
+                    val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                    if (up.uptimeMillis - lastUp < viewConfiguration.doubleTapTimeoutMillis) { lastUp = 0L; fit() } else lastUp = up.uptimeMillis
                 }
             }
     ) {

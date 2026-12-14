@@ -524,17 +524,27 @@ class PropertiesUiTest {
             rule.waitForIdle()
             return nv
         }
-        // the scale beside the graph dragged down by a third of the graph: the values follow the finger, higher ones
-        // come into sight (the drag counts from the touch slop on)
+        // a drag on the scale beside the graph changes nothing there (it is the panel's: see ShellTest.aDragBesideTheGraphScrollsTheSheet)
+        rule.onNodeWithTag("kfgraphscale:scale").performTouchInput {
+            down(Offset(width / 2f, height / 4f))
+            for (i in 1..20) moveTo(Offset(width / 2f, height / 4f + height / 3f * i / 20f))
+            up()
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("kfgraphview:scale").performScrollTo()
+        // two fingers in the graph dragged down by a third of it: the values follow them, higher ones come into sight
         var moved = 0f
         var h = 0f
-        rule.onNodeWithTag("kfgraphscale:scale").performTouchInput {
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput {
             h = height.toFloat()
-            val d = (height - 20f) / 3f
-            moved = d - viewConfiguration.touchSlop
-            down(Offset(width / 2f, height / 4f))
-            for (i in 1..20) moveTo(Offset(width / 2f, height / 4f + d * i / 20f))
-            up()
+            moved = (height - 20f) / 3f
+            val y0 = height / 4f
+            down(0, Offset(width * 0.2f, y0)); down(1, Offset(width * 0.3f, y0))
+            for (i in 1..20) {
+                updatePointerTo(0, Offset(width * 0.2f, y0 + moved * i / 20f)); updatePointerTo(1, Offset(width * 0.3f, y0 + moved * i / 20f))
+                move()
+            }
+            up(1); up(0)
         }
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("$dir/31e_graf_skala.png")
