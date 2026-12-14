@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -376,5 +377,68 @@ class CaptionStyleSheetTest {
         assertEquals("back when the sheet has gone", before, dp(monitor().height), 1f)
         assertEquals(null, st.pinnedSheet)
     }
+    /**
+     * A phone held sideways: the style lies over the timeline on the right, from where its column starts – the picture,
+     * on the left, is in view while it is changed. The sheet's other parts lie on the left, as every sheet does.
+     */
+    @Test @Config(sdk = [35], qualifiers = "sv-w800dp-h360dp-land-xxhdpi")
+    fun sidewaysTheStyleLiesOverTheTimeline() {
+        val st = EditorState().apply { props = fake }
+        rule.setContent { KlippTheme { KlippApp(st, AppUi()) } }
+        rule.waitForIdle()
+        fun b(tag: String) = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        val picture = b("monitorArea")
+        val width = rule.onRoot().fetchSemanticsNode().boundsInRoot.right
+        tap("add:captions")
+        assertEquals("the overview: on the left", 0f, b("captionsSheet").left, 1f)
+        assertTrue("over the picture", b("captionsSheet").right > picture.left + 100f)
+        tap("capsPart:style")
+        val sheet = b("captionsSheet")
+        assertTrue("the picture is clear of the sheet: ${picture.right} then ${sheet.left}", sheet.left >= picture.right - 1f)
+        assertEquals("from where the timeline's column starts", st.timelineLeftPx!!, sheet.left, 2f)
+        assertEquals("to the right edge", width, sheet.right, 1f)
+        assertEquals("the picture is as it was", picture, b("monitorArea"))
+        // its controls are there, inside it
+        for (t in listOf("capsPart:existing", "capsPart:style", "sheet:done", "capTrackPicker", "capLine:prev", "capLine:play", "capLine:next", "capTab:styles", "capTab:words", "capPreset:standard", "capPreset:plate")) inView(t)
+        rule.onRoot().captureRoboImage("build/shots/99_stil_liggande_i_appen.png")
+        tab("place")
+        for (t in listOf("capPlace:top", "capPlace:bottom", "capAlign:center", "prop:capWrap")) inView(t)
+        assertEquals(10L, st.captionPlacing)
+        // another part: on the left again; and back
+        tap("capsPart:existing")
+        assertEquals(0f, b("captionsSheet").left, 1f)
+        assertFalse(st.sheetOverTimeline)
+        tap("capStyle")
+        assertEquals(st.timelineLeftPx!!, b("captionsSheet").left, 2f)
+        tap("sheet:done")
+        rule.onNodeWithTag("captionsSheet").assertDoesNotExist()
+        assertFalse(st.sheetOverTimeline)
+    }
+
+    /**
+     * Sideways with the picture's column set wide: the timeline's column would be too narrow for the style's rows, so
+     * the picture's column gives way while the style shows – still clear of the sheet – and comes back after it.
+     */
+    @Test @Config(sdk = [35], qualifiers = "sv-w800dp-h360dp-land-xxhdpi")
+    fun sidewaysAWidePictureColumnGivesWayToTheStyle() {
+        AppPrefs.setLandscapeSplit(ApplicationProvider.getApplicationContext(), 0.72f)
+        val st = EditorState().apply { props = fake }
+        rule.setContent { KlippTheme { KlippApp(st, AppUi()) } }
+        rule.waitForIdle()
+        fun b(tag: String) = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        val before = b("monitorArea")
+        assertTrue("the picture's column is wide: ${dp(before.right)}", dp(before.right) > 540f)
+        tap("add:captions")
+        assertEquals("the overview changes nothing in the editor", before, b("monitorArea"))
+        tap("capsPart:style")
+        val sheet = b("captionsSheet")
+        assertTrue("wide enough for its rows: ${dp(sheet.width)}", dp(sheet.width) >= 335f)
+        assertTrue("the picture is clear of the sheet: ${b("monitorArea").right} then ${sheet.left}", sheet.left >= b("monitorArea").right - 1f)
+        assertTrue("the picture's column gave way", b("monitorArea").right < before.right - 30f)
+        tap("sheet:done")
+        assertEquals("and is back", before, b("monitorArea"))
+        assertEquals("the width set is kept", 0.72f, AppPrefs.landscapeSplit(ApplicationProvider.getApplicationContext()), 0f)
+    }
+
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onRoot2() = this.onNode(androidx.compose.ui.test.isRoot().and(androidx.compose.ui.test.hasAnyDescendant(hasTestTag("captionsSheet"))))
 }

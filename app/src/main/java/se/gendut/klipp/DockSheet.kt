@@ -13,6 +13,9 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -117,6 +120,13 @@ fun DockSheet(
      */
     pinned: androidx.compose.ui.unit.Dp? = null,
     onClosing: () -> Unit = {},
+    /**
+     * A phone held sideways: the sheet lies over the timeline on the right – not over the picture on the left, where
+     * the others lie – when what it changes shows in the picture (the caption style).
+     */
+    overTimeline: Boolean = false,
+    /** Where the timeline's column starts then (px from the left); null = not known: the column's usual share. */
+    timelineLeft: Float? = null,
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
     val vis = remember { MutableTransitionState(false) }
@@ -129,7 +139,7 @@ fun DockSheet(
     androidx.activity.compose.BackHandler(enabled = vis.targetState) { close() }
     val compact = LocalConfiguration.current.screenHeightDp < COMPACT_SHEET_HEIGHT
     // landscape: over the left column (the picture and the tools, as the editor's bottom bar) – the timeline on the
-    // right stays usable
+    // right stays usable (or over the timeline, see [overTimeline])
     val side = LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
     val screenPx = with(androidx.compose.ui.platform.LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
     val ime = WindowInsets.isImeVisible
@@ -255,7 +265,20 @@ fun DockSheet(
         }
     }
     // (the box itself takes no touches: only the sheet does – what lies above it stays usable)
-    Box(Modifier.fillMaxSize().onSizeChanged { boxPx = it.height }, contentAlignment = if (side) Alignment.BottomStart else Alignment.BottomCenter) {
+    // sideways: on the left as wide as the picture's column usually is; over the timeline from where its column starts.
+    // Changed while it shows (another part of the sheet), it slides across
+    val right = side && overTimeline
+    var boxW by remember { mutableStateOf(0) }
+    val sideBias by androidx.compose.animation.core.animateFloatAsState(if (right) 1f else -1f, spring(1f, 500f), label = "side")
+    val sideShare = when {
+        !side -> 1f
+        !right -> SIDE_WIDTH
+        timelineLeft != null && boxW > 0 -> (1f - timelineLeft / boxW).coerceIn(0.25f, 0.75f)
+        else -> 1f - SIDE_WIDTH
+    }
+    val sideWidth by androidx.compose.animation.core.animateFloatAsState(sideShare, if (side) spring(1f, 500f) else androidx.compose.animation.core.snap(), label = "sideWidth")
+    Box(Modifier.fillMaxSize().onSizeChanged { boxPx = it.height; boxW = it.width },
+        contentAlignment = if (side) androidx.compose.ui.BiasAlignment(sideBias, 1f) else Alignment.BottomCenter) {
         AnimatedVisibility(vis, enter = slideInVertically(spring(0.8f, 400f)) { it }, exit = slideOutVertically(spring(1f, 500f)) { it }) {
             // while it moves the sheet is laid out at its tallest and only shifted down (a layer offset: no measuring of
             // its content in every frame – the drag stuttered on the OnePlus, 8 % of the frames late with a slow UI
@@ -267,8 +290,10 @@ fun DockSheet(
                 (if (tall) Modifier.fillMaxHeight(layoutFrac).graphicsLayer { translationY = if (moving) (layoutFrac - pos.value) * (if (pinNow.value != null && boxPx > 0) boxPx.toFloat() else screenPx) else 0f }
                 // a short sheet keeps its height: pulled down it closes (unless [canClose] keeps it – a recording)
                 else Modifier.pullDownToClose(canClose = canClose) { haptics.tick(); vis.targetState = false })
-                    .fillMaxWidth(if (side) SIDE_WIDTH else 1f)
+                    .fillMaxWidth(sideWidth)
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(K.Surface)
+                    // (at the right edge: its content clear of a camera hole there)
+                    .then(if (right) Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(androidx.compose.foundation.layout.WindowInsetsSides.End)) else Modifier)
                     // the sheet's empty parts take the touch too (the editor lies under them); and when the last finger
                     // lifts from a drag that moved the sheet without a fling after it (content that didn't scroll), it
                     // settles here – it was left between its states, laid out for moving

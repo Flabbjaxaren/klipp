@@ -1177,7 +1177,13 @@ private fun KlippAppContent(
         // – never so narrow that the transport and the dock don't fit beside each other's controls (360 dp)
         var splitSet by remember { androidx.compose.runtime.mutableFloatStateOf(AppPrefs.landscapeSplit(context)) }
         val minSplit = (360.dp / maxWidth).coerceIn(0.3f, AppPrefs.LANDSCAPE_SPLIT)
-        val split = splitSet.coerceIn(minSplit, 0.75f)
+        val splitAsSet = splitSet.coerceIn(minSplit, 0.75f)
+        // a sheet over the timeline (the caption style, see DockSheet): its column is kept wide enough for the sheet –
+        // a picture column set wider gives way while it shows, and comes back
+        val splitRoom by androidx.compose.animation.core.animateFloatAsState(
+            if (state.sheetOverTimeline) (1f - (SHEET_OVER_TIMELINE_MIN + 14.dp) / maxWidth).coerceIn(minSplit, 0.75f) else 0.75f,
+            androidx.compose.animation.core.tween(220), label = "splitRoom")
+        val split = minOf(splitAsSet, splitRoom)
         // the height the user dragged to for this shape (kept), else the default for the window as it is now – a default
         // remembered once was the landscape one when the app started on its side, and the portrait picture was then twice
         // as tall
@@ -1390,7 +1396,10 @@ private fun KlippAppContent(
                     onEnd = { AppPrefs.setLandscapeSplit(context, split) },
                     onReset = { haptics.tick(); splitSet = AppPrefs.LANDSCAPE_SPLIT; AppPrefs.setLandscapeSplit(context, splitSet) },
                 )
-                Box(Modifier.weight(1f - split).fillMaxHeight()) {
+                // (where the timeline's column starts: a sheet that lies over it starts there)
+                Box(Modifier.weight(1f - split).fillMaxHeight().onGloballyPositioned { c ->
+                    c.positionInRoot().x.let { x -> if (abs(x - (state.timelineLeftPx ?: -9f)) > 0.5f) state.timelineLeftPx = x }
+                }) {
                     Pages(Modifier.fillMaxSize())
                 }
             }
@@ -1830,6 +1839,9 @@ internal fun LabelPicker(current: ClipLabel?, onPick: (ClipLabel?) -> Unit) {
     }
 }
 
+
+/** The least width of the timeline's column while a sheet lies over it (a phone held sideways): the sheet's rows need it. */
+internal val SHEET_OVER_TIMELINE_MIN = 340.dp
 /** The grip between the picture and the timeline in landscape: drag sideways; double tap = back to the default. */
 @Composable
 private fun SplitHandle(onDrag: (Float) -> Unit, onEnd: () -> Unit, onReset: () -> Unit) {

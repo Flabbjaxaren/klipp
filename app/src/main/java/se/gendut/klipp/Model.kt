@@ -746,6 +746,13 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var captionPlacing by mutableStateOf<Long?>(null)
     /** The platform the captions were last fitted to here (its clear area is the one outlined while they are placed). */
     var captionFitZone by mutableStateOf<String?>(null)
+    /**
+     * A phone held sideways: a sheet lies over the timeline on the right, not over the picture (the caption style – what
+     * it changes shows in the picture). The editor then keeps the timeline's column wide enough for it.
+     */
+    var sheetOverTimeline by mutableStateOf(false)
+    /** Where the timeline's column starts when the phone is held sideways (px from the left), once the editor has laid it out. */
+    var timelineLeftPx by mutableStateOf<Float?>(null)
     /** Add › Title being made: the text typed first, then its look (kept if the sheet closes; cleared when added). */
     val titleDraft = TitleDraft()
     /** Add › Captions › Write: the line being typed (kept if the sheet closes). */

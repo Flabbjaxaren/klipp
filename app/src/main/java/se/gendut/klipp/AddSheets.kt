@@ -78,9 +78,12 @@ private fun AddSheet(
     /** In place of the title and [top]: the sheet's own, lower head (the caption style: its tabs and Done on one row). */
     head: (@Composable ColumnScope.(close: () -> Unit) -> Unit)? = null,
     onClosing: () -> Unit = {},
+    /** A phone held sideways: over the timeline on the right, from [timelineLeft] (see [DockSheet]). */
+    overTimeline: Boolean = false,
+    timelineLeft: Float? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    DockSheet(tag, onDismiss, canClose, tall, low, pinned, onClosing) { close ->
+    DockSheet(tag, onDismiss, canClose, tall, low, pinned, onClosing, overTimeline, timelineLeft) { close ->
         // a low screen (landscape): everything scrolls as one – the tabs and the button kept in view would leave the
         // content a sliver, and with the keyboard up the field being typed in no room at all
         val compact = tall && LocalConfiguration.current.screenHeightDp < COMPACT_SHEET_HEIGHT
@@ -176,6 +179,14 @@ internal fun CaptionsSheet(state: EditorState, onDismiss: () -> Unit) {
         if (style && !lowScreen) state.pinnedSheet = CAPTION_STYLE_SHEET.value
         onDispose { state.pinnedSheet = null }
     }
+    // a phone held sideways: the style lies over the timeline on the right – over the picture on the left, where the
+    // other parts lie, what it changes couldn't be seen
+    val sideways = LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
+    val over = style && sideways
+    androidx.compose.runtime.DisposableEffect(over) {
+        state.sheetOverTimeline = over
+        onDispose { state.sheetOverTimeline = false }
+    }
     AddSheet(
         stringResource(R.string.design_add_captions), "captionsSheet", onDismiss,
         // (no captions to style yet: the smaller state, as before)
@@ -185,7 +196,8 @@ internal fun CaptionsSheet(state: EditorState, onDismiss: () -> Unit) {
         pinned = if (style) CAPTION_STYLE_SHEET else null,
         head = if (style) ({ close -> CaptionStyleHead(part, { part = it }, close) }) else null,
         // (the picture goes back to its height as the sheet starts to leave, not after it has gone)
-        onClosing = { state.pinnedSheet = null },
+        onClosing = { state.pinnedSheet = null; state.sheetOverTimeline = false },
+        overTimeline = over, timelineLeft = if (over) state.timelineLeftPx else null,
     ) {
         CaptionsPartContent(state, backend, part, { part = it }, onDismiss)
     }
