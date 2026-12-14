@@ -75,6 +75,25 @@ internal object CaptionDrag {
         if (to.wrapWidth != from.wrapWidth) put("wrapWidth", to.wrapWidth ?: -1f)
     }
 
+    /** What a finger put down on the picture takes hold of: the block (to move it) or one of its side handles. */
+    enum class Grab { MOVE, LEFT, RIGHT }
+
+    /**
+     * What a finger at [at] takes hold of, [block] being the caption's block and [reach] how far from a handle's middle
+     * a finger still has it (all in the overlay's px); null = nothing, the touch is the picture's. A handle is taken
+     * at the block's end only – a quarter of its width in at the most: on a short block (a word, or any block in a small
+     * picture) the handles' reach covered all of it, and a drag meant to move it set the line width instead. A low
+     * block (one line of small text) is still a finger high.
+     */
+    fun grab(at: Offset, block: Rect, reach: Float, hasLeft: Boolean, hasRight: Boolean): Grab? {
+        val mid = (block.top + block.bottom) / 2f
+        val inner = minOf(reach, block.width / 4f)
+        if (hasLeft && at.x <= block.left + inner && (at - Offset(block.left, mid)).getDistance() < reach) return Grab.LEFT
+        if (hasRight && at.x >= block.right - inner && (at - Offset(block.right, mid)).getDistance() < reach) return Grab.RIGHT
+        val side = reach * 0.36f
+        return if (Rect(block.left - side, minOf(block.top, mid - reach), block.right + side, maxOf(block.bottom, mid + reach)).contains(at)) Grab.MOVE else null
+    }
+
     /** Which side handles a block has: both for centered lines, the one at the free end for the others. */
     fun handles(st: CaptionStyle): Pair<Boolean, Boolean> = when (st.align) { "left" -> false to true; "right" -> true to false; else -> true to true }
 }
@@ -137,13 +156,10 @@ fun CaptionPlaceOverlay(controller: ProjectController, state: EditorState, track
                 val s = size.width / w.toFloat()
                 val st0 = styleNow
                 val (hasLeft, hasRight) = CaptionDrag.handles(st0)
-                val mid = (b.top + b.bottom) / 2f * s
-                val reach = 22.dp.toPx()
-                val onLeft = hasLeft && (down.position - Offset(b.left * s, mid)).getDistance() < reach
-                val onRight = hasRight && (down.position - Offset(b.right * s, mid)).getDistance() < reach
-                // (a low block – one line of small text – is still a finger high)
-                val inFrame = Rect(b.left * s - 8.dp.toPx(), minOf(b.top * s, mid - reach), b.right * s + 8.dp.toPx(), maxOf(b.bottom * s, mid + reach)).contains(down.position)
-                if (!onLeft && !onRight && !inFrame) return@awaitEachGesture
+                val grab = CaptionDrag.grab(down.position, Rect(b.left * s, b.top * s, b.right * s, b.bottom * s), 22.dp.toPx(), hasLeft, hasRight)
+                    ?: return@awaitEachGesture
+                val onLeft = grab == CaptionDrag.Grab.LEFT
+                val onRight = grab == CaptionDrag.Grab.RIGHT
                 val pad = OverlayRenderer.captionPad(st0, h) / w
                 var from: Offset? = null
                 var next = st0

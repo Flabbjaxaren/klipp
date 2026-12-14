@@ -120,6 +120,38 @@ class CaptionStyleUnitsTest {
         assertEquals(true to false, CaptionDrag.handles(CaptionStyle(align = "right")))
     }
 
+    /**
+     * What a finger takes hold of: a handle at the block's end, the block everywhere else. On a short block – a word,
+     * or any block in the small picture of a phone held sideways – the handles' reach covered all of it: a drag meant
+     * to move the caption set its line width.
+     */
+    @Test fun aShortBlockCanStillBeMoved() {
+        val reach = 66f
+        // a wide block: its ends are the handles', the rest moves it
+        val wide = androidx.compose.ui.geometry.Rect(200f, 500f, 800f, 560f)
+        assertEquals(CaptionDrag.Grab.LEFT, CaptionDrag.grab(Offset(210f, 530f), wide, reach, true, true))
+        assertEquals(CaptionDrag.Grab.LEFT, CaptionDrag.grab(Offset(160f, 540f), wide, reach, true, true))
+        assertEquals(CaptionDrag.Grab.RIGHT, CaptionDrag.grab(Offset(790f, 530f), wide, reach, true, true))
+        assertEquals(CaptionDrag.Grab.MOVE, CaptionDrag.grab(Offset(500f, 530f), wide, reach, true, true))
+        assertEquals(CaptionDrag.Grab.MOVE, CaptionDrag.grab(Offset(280f, 530f), wide, reach, true, true))
+        // (a low block is a finger high; beyond that the touch is the picture's)
+        assertEquals(CaptionDrag.Grab.MOVE, CaptionDrag.grab(Offset(500f, 590f), wide, reach, true, true))
+        assertNull(CaptionDrag.grab(Offset(500f, 640f), wide, reach, true, true))
+        assertNull(CaptionDrag.grab(Offset(100f, 530f), wide, reach, true, true))
+        // a short block (90 px, as measured on the phone): its middle still moves it – both handles reached there
+        val short = androidx.compose.ui.geometry.Rect(578f, 500f, 668f, 590f)
+        assertEquals(CaptionDrag.Grab.MOVE, CaptionDrag.grab(Offset(623f, 545f), short, reach, true, true))
+        assertEquals(CaptionDrag.Grab.MOVE, CaptionDrag.grab(Offset(610f, 520f), short, reach, true, true))
+        assertEquals(CaptionDrag.Grab.LEFT, CaptionDrag.grab(Offset(585f, 545f), short, reach, true, true))
+        assertEquals(CaptionDrag.Grab.LEFT, CaptionDrag.grab(Offset(540f, 545f), short, reach, true, true))
+        assertEquals(CaptionDrag.Grab.RIGHT, CaptionDrag.grab(Offset(660f, 545f), short, reach, true, true))
+        assertEquals(CaptionDrag.Grab.RIGHT, CaptionDrag.grab(Offset(700f, 545f), short, reach, true, true))
+        // lines that start at the left have the one handle, at their free end: the other end moves the block
+        assertEquals(CaptionDrag.Grab.MOVE, CaptionDrag.grab(Offset(210f, 530f), wide, reach, false, true))
+        assertNull(CaptionDrag.grab(Offset(160f, 540f), wide, reach, false, true))
+        assertEquals(CaptionDrag.Grab.RIGHT, CaptionDrag.grab(Offset(790f, 530f), wide, reach, false, true))
+    }
+
     /** The frame in the picture is the block as drawn: it follows the style being dragged to, and the stacking of several tracks. */
     @Test fun theBlockFollowsTheMoveTheWidthAndTheStacking() {
         val st = CaptionStyle(anchor = "bottom", margin = 0.08f)
