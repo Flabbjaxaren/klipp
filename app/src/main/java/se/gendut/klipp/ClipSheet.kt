@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -241,9 +242,17 @@ internal fun ClipGraph(entries: List<GraphEntry>, modifier: Modifier = Modifier)
     val sel = entries.firstOrNull { it.anim.key == chosen } ?: entries.first()
     // the chosen property's curve is open (its keyframe's menu can close it)
     LaunchedEffect(view) { if (view.graphs.isEmpty() && sel.anim.onValue != null) view.graphs = setOf(sel.anim.key) }
+    // the open graph is brought into sight with its zooms (on a phone the time zoom under it was below the fold)
+    val shown = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    LaunchedEffect(sel.anim.key, sel.anim.animated) {
+        if (!sel.anim.animated) return@LaunchedEffect
+        kotlinx.coroutines.delay(320)
+        shown.bringIntoView()
+    }
     Column(modifier) {
+        // (the times stay in sight over the lanes)
+        GraphRuler(sel)
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).testTag("clipGraph")) {
-            GraphRuler(sel)
             for (e in entries) {
                 val on = e.anim.key == sel.anim.key
                 Row(Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -263,7 +272,8 @@ internal fun ClipGraph(entries: List<GraphEntry>, modifier: Modifier = Modifier)
                 }
                 AnimatedVisibility(e.anim.onValue != null && e.anim.animated && e.anim.key in view.graphs,
                     enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                    KfGraph(e.anim, lead = GRAPH_NAMES, height = 104.dp)
+                    KfGraph(e.anim, lead = GRAPH_NAMES, height = 104.dp,
+                        modifier = if (e.anim.key == sel.anim.key) Modifier.bringIntoViewRequester(shown) else Modifier)
                 }
             }
             KfZoomBar(sel.anim, lead = GRAPH_NAMES)

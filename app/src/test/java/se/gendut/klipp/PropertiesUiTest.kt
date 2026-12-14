@@ -561,6 +561,28 @@ class PropertiesUiTest {
         val wider = pointToTop(yOf(hi2, h, lo3, hi3))
         assertEquals(hi3, wider, (hi3 - lo3) * 0.03)
         assertTrue("$wider > $hi2", wider > hi2 + (hi2 - lo2) * 0.1)
+        // the time zoom under the graph dragged right: closer, around the playhead (2 s of 8) – the point at 4 s is
+        // where the zoomed view puts it, and it is there to be taken
+        var tdx = 0f
+        rule.onNodeWithTag("kfgraphtime:scale").performTouchInput {
+            tdx = width / 3f - viewConfiguration.touchSlop
+            down(Offset(width / 3f, height / 2f))
+            for (i in 1..10) moveTo(Offset(width / 3f + width / 3f * i / 10f, height / 2f))
+            up()
+        }
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("$dir/31f_graf_tidzoom.png")
+        val v = KfView().apply { zoomAround(2f / 8f, kotlin.math.exp(tdx / (90f * rule.density.density))) }
+        assertTrue("zoomed in: ${v.b - v.a}", v.b - v.a < 0.8f)
+        val n = fake.log.size
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput {
+            val x = (4f / 8f - v.a) / (v.b - v.a) * width
+            val (l3, h3) = lo3 to hi3
+            val y = yOf(wider, h, l3, h3).let { y0 -> y0 }
+            down(Offset(x, y)); moveTo(Offset(x, y + 30f)); moveTo(Offset(x, y + 60f)); up()
+        }
+        rule.waitForIdle()
+        assertTrue(fake.log.drop(n).toString(), fake.log.drop(n).any { it.startsWith("value scale 400 [") })
     }
 
     @Test
