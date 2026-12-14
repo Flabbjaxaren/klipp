@@ -254,7 +254,7 @@ internal fun CaptionsStylePart(state: EditorState, backend: PropsBackend, onPart
     val scroll = key(tab) { androidx.compose.foundation.rememberScrollState() }
     androidx.compose.runtime.CompositionLocalProvider(LocalSliderInset provides 12.dp) {
         Column(Modifier.fillMaxWidth().height(CAPTION_STYLE_PART).scrollStaysInside(scroll).fadingEdges(scroll, length = 12.dp).verticalScroll(scroll).padding(top = 2.dp).testTag("capStylePart")) {
-            CaptionStyleContent(backend, current, tab)
+            CaptionStyleContent(backend, current, tab, state.captionFitZone) { state.captionFitZone = it }
         }
     }
 }

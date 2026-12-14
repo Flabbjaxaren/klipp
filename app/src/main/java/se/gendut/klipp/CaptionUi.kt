@@ -12,6 +12,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -240,7 +242,8 @@ enum class CaptionStyleTab(val key: String, @androidx.annotation.StringRes val l
 @Composable
 fun CaptionStyleTabs(st: CaptionStyle, tab: CaptionStyleTab, onTab: (CaptionStyleTab) -> Unit) {
     val haptics = rememberHaptics()
-    Row(Modifier.fillMaxWidth().height(44.dp).sideScroll().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+    // (all five in a 360 dp phone's width, in English too – with wider gaps "Words" ran out at the right edge)
+    Row(Modifier.fillMaxWidth().height(44.dp).sideScroll().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         for (t in CaptionStyleTab.entries) {
             val on = t == tab
             val label = stringResource(t.label)
@@ -253,7 +256,7 @@ fun CaptionStyleTabs(st: CaptionStyle, tab: CaptionStyleTab, onTab: (CaptionStyl
                     .semantics { selected = on }.testTag(tag),
                 contentAlignment = Alignment.Center,
             ) {
-                Row(Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).background(if (on) K.Primary else K.SurfaceHigh).padding(horizontal = 12.dp),
+                Row(Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).background(if (on) K.Primary else K.SurfaceHigh).padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(label, color = if (on) K.OnPrimary else K.OnSurface, fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1)
                     if (marked) Box(Modifier.padding(start = 6.dp).size(6.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (on) K.OnPrimary else K.Primary).testTag("capTab:words:on"))
@@ -274,7 +277,11 @@ fun captionStyleName(st: CaptionStyle): String = when (se.gendut.klipp.engine.Ca
 
 /** What one part of the caption style shows. The style applies to the whole caption track: every line looks the same. */
 @Composable
-fun CaptionStyleContent(backend: PropsBackend, track: Long, tab: CaptionStyleTab) {
+fun CaptionStyleContent(
+    backend: PropsBackend, track: Long, tab: CaptionStyleTab,
+    /** The platform last fitted to (marked in the fit menu when none is shown over the picture), and a new one chosen. */
+    fitZone: String? = null, onFitZone: (String) -> Unit = {},
+) {
     val haptics = rememberHaptics()
     val st = backend.captionStyle(track) ?: CaptionStyle()
     val set: (Map<String, Any>) -> Unit = { kv -> haptics.tick(); backend.setCaptionStyle(track, kv) }
@@ -285,7 +292,7 @@ fun CaptionStyleContent(backend: PropsBackend, track: Long, tab: CaptionStyleTab
         }
         CaptionStyleTab.TEXT -> CaptionTextPart(st, set)
         CaptionStyleTab.COLOR -> CaptionColorPart(st, set)
-        CaptionStyleTab.PLACE -> CaptionPlacement(backend, track, st, set)
+        CaptionStyleTab.PLACE -> CaptionPlacement(backend, track, st, fitZone, onFitZone, set)
         CaptionStyleTab.WORDS -> CaptionWordsPart(backend, st, set)
     }
 }
@@ -304,6 +311,29 @@ private fun StyleChip(label: String, on: Boolean, tag: String, modifier: Modifie
             .clickable(role = androidx.compose.ui.semantics.Role.RadioButton, onClick = onClick).semantics { selected = on }.padding(horizontal = 12.dp).testTag(tag),
         contentAlignment = Alignment.Center,
     ) { Text(label, color = if (on) K.OnPrimary else K.OnSurface, fontSize = 12.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1) }
+}
+
+/**
+ * Keeps the item of a sideways row that is [active] in view by moving that row only ([scroll] is the row's). Asked to
+ * come into view (inViewWhen), an item takes every scrolling container around it along: the style's part went down with
+ * its row of word counts, and opened with its first control half out of sight.
+ */
+@Composable
+private fun Modifier.inRowViewWhen(active: Boolean, scroll: androidx.compose.foundation.ScrollState, air: androidx.compose.ui.unit.Dp): Modifier {
+    // where the item is in the row's content: its left and right edge
+    var span by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    val airPx = with(androidx.compose.ui.platform.LocalDensity.current) { air.toPx() }
+    androidx.compose.runtime.LaunchedEffect(active, span, scroll.viewportSize) {
+        val (left, right) = span ?: return@LaunchedEffect
+        if (!active || scroll.viewportSize == 0) return@LaunchedEffect
+        val to = when {
+            left - airPx < scroll.value -> left - airPx
+            right + airPx > scroll.value + scroll.viewportSize -> right + airPx - scroll.viewportSize
+            else -> return@LaunchedEffect
+        }
+        scroll.animateScrollTo(to.roundToInt().coerceIn(0, scroll.maxValue))
+    }
+    return onPlaced { c -> val x = c.positionInParent().x; (x to x + c.size.width).let { if (span != it) span = it } }
 }
 
 /** A choice of a few as one control: the chosen one raised. [items]: a name, or an icon with its name for a screen reader. */
@@ -513,7 +543,7 @@ private fun OwnColorDialog(rgb: Int, tag: String, onDismiss: () -> Unit, onPick:
  * shows, the caption under the playhead is dragged there (see CaptionPlaceOverlay).
  */
 @Composable
-private fun CaptionPlacement(backend: PropsBackend, track: Long, st: CaptionStyle, set: (Map<String, Any>) -> Unit) {
+private fun CaptionPlacement(backend: PropsBackend, track: Long, st: CaptionStyle, fitZone: String?, onFitZone: (String) -> Unit, set: (Map<String, Any>) -> Unit) {
     val haptics = rememberHaptics()
     val place = when { st.centerY != null -> "under"; else -> st.anchor }
     Row(Modifier.fillMaxWidth().sideScroll().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -548,11 +578,13 @@ private fun CaptionPlacement(backend: PropsBackend, track: Long, st: CaptionStyl
                 Text(label, color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                 Text(stringResource(R.string.captionstyle_fit_hint), color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp))
                 for (p in se.gendut.klipp.engine.SafeZones.Platform.entries) {
-                    val sel = shown == p
+                    // (marked: the platform shown over the picture, else the one last fitted to – its area is the one outlined)
+                    val sel = (shown?.key ?: fitZone) == p.key
                     Text(stringResource(p.label), color = if (sel) K.PrimarySoft else K.OnSurface, fontSize = 14.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                        modifier = Modifier.fillMaxWidth().clickable {
+                        modifier = Modifier.fillMaxWidth().semantics { selected = sel }.clickable {
                             haptics.confirm()
                             open = false
+                            onFitZone(p.key)
                             // (done whether or not there is somewhere to say it)
                             val msg = backend.fitCaptionsToSafeArea(track, p.key)
                             toaster?.show(msg)
@@ -606,10 +638,11 @@ private fun CaptionWordsPart(backend: PropsBackend, st: CaptionStyle, set: (Map<
     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         // (a long press on the name: what it does, as on a slider's)
         PartLabel(label, Modifier.helpOnLongPress(label, HelpTexts.of("capWords")).padding(end = 10.dp))
-        Row(Modifier.weight(1f).sideScroll().padding(end = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val counts = androidx.compose.foundation.rememberScrollState()
+        Row(Modifier.weight(1f).sideScroll(counts).padding(end = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (n in 0..WORDS_MAX) {
                 val sel = st.wordCount == n || (n == WORDS_MAX && st.wordCount > WORDS_MAX)
-                StyleChip(if (n == 0) stringResource(R.string.captionui_words_all) else "$n", sel, "capWords:$n", Modifier.inViewWhen(sel, 12.dp)) { set(mapOf("wordCount" to n)) }
+                StyleChip(if (n == 0) stringResource(R.string.captionui_words_all) else "$n", sel, "capWords:$n", Modifier.inRowViewWhen(sel, counts, 12.dp)) { set(mapOf("wordCount" to n)) }
             }
         }
     }

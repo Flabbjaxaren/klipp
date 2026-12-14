@@ -744,6 +744,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var pinnedSheet by mutableStateOf<Float?>(null)
     /** The caption style's Placement part shows for this caption track: its caption under the playhead is moved in the picture. */
     var captionPlacing by mutableStateOf<Long?>(null)
+    /** The platform the captions were last fitted to here (its clear area is the one outlined while they are placed). */
+    var captionFitZone by mutableStateOf<String?>(null)
     /** Add › Title being made: the text typed first, then its look (kept if the sheet closes; cleared when added). */
     val titleDraft = TitleDraft()
     /** Add › Captions › Write: the line being typed (kept if the sheet closes). */

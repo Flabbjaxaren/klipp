@@ -81,8 +81,8 @@ internal object CaptionDrag {
 
 /**
  * Over the program picture while the caption style's Placement part shows (inside the picture's own box: it zooms with
- * it): the picture's middle as a line, a platform's clear area outlined on a portrait picture (the one shown over the
- * picture already, else the first – nothing in the project is changed by it), and around the caption of [track] under
+ * it): the picture's middle as a line, a platform's clear area outlined on a portrait picture (the one last fitted to,
+ * else the first; none when one is shown over the picture already – nothing in the project is changed by it), and around the caption of [track] under
  * the playhead a frame that is dragged – up and down to move the captions, by its side handles to set how wide a line
  * may be. The frame shows the block as it will be; the picture's own caption follows when the finger lifts (one undo
  * step), as with the sliders. A drag that starts outside the frame is the picture's (scrub, zoom). Drawn by the app
@@ -124,7 +124,8 @@ fun CaptionPlaceOverlay(controller: ProjectController, state: EditorState, track
     val block = remember(text, drawn, w, h, shift) { text?.let { OverlayRenderer.captionBounds(it, drawn, w, h, shift) } }
     val blockNow by rememberUpdatedState(block)
     val styleNow by rememberUpdatedState(st)
-    val zone = if (h > w) (SafeZones.byKey(state.safeZone) ?: SafeZones.Platform.entries.first()).takeIf { state.safeZone == null } else null
+    // (a platform shown over the picture already has its outline there; else the one last fitted to, else the first)
+    val zone = if (h > w && state.safeZone == null) SafeZones.byKey(state.captionFitZone) ?: SafeZones.Platform.entries.first() else null
     val zoneLabel = zone?.let { stringResource(R.string.captionstyle_safe_area, stringResource(it.label)) }
     val measurer = rememberTextMeasurer()
     val accent = K.Primary

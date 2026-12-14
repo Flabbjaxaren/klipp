@@ -59,7 +59,7 @@ class CaptionStyleSheetTest {
         rule.waitForIdle()
         return st
     }
-    private fun tab(key: String) { rule.onNodeWithTag("capTab:$key").performClick(); rule.waitForIdle() }
+    private fun tab(key: String) { rule.onNodeWithTag("capTab:$key").performScrollTo().performClick(); rule.waitForIdle() }
     private fun tap(tag: String) { rule.onNodeWithTag(tag).performClick(); rule.waitForIdle() }
     private fun styleLog() = fake.log.filter { it.startsWith("captionstyle") }.map { it.removePrefix("captionstyle 10 ") }
     private fun dp(px: Float) = px / rule.density.density
@@ -175,7 +175,7 @@ class CaptionStyleSheetTest {
     }
 
     @Test fun thePlacementWithMarginAlignmentLineWidthAndFit() {
-        open()
+        val st = open()
         tab("place")
         for (k in listOf("top", "middle", "under", "bottom")) tap("capPlace:$k")
         for (k in listOf("left", "right", "center")) tap("capAlign:$k")
@@ -194,6 +194,12 @@ class CaptionStyleSheetTest {
         tap("capFitFor:reels")
         assertEquals(listOf("fit 10 reels"), fake.log.filter { it.startsWith("fit") })
         rule.onNodeWithTag("capFitFor:reels").assertDoesNotExist()
+        // the platform fitted to is remembered: its area is the one outlined in the picture, and it is marked in the menu
+        assertEquals("reels", st.captionFitZone)
+        rule.onNodeWithTag("capFit").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("capFitFor:reels").assertIsSelected()
+        rule.onNodeWithTag("capFitFor:tiktok").assertIsNotSelected()
     }
 
     @Test fun aBlockBelowTheMiddleHasItsHeight() {
@@ -247,6 +253,25 @@ class CaptionStyleSheetTest {
         assertEquals(listOf("wordColor=#3df58aff", "wordCount=10", "wordCount=0"), log.take(3))
         assertTrue(log.toString(), log[3].startsWith("wordZoom="))
         assertEquals("wordColor=", log[4])
+    }
+
+    /**
+     * The chosen word count is kept in view by its own row: the part itself stays at its top. (Asked to come into view,
+     * it took the part with it – on the phone the part opened with its switch half out of sight.)
+     */
+    @Test fun theChosenWordCountMovesItsRowOnly() {
+        // (text large enough for the row of counts to start under the part's lower edge, as it does on the phone when
+        // the note about word times shows)
+        org.robolectric.RuntimeEnvironment.setFontScale(3f)
+        fake.styles[10] = CaptionStyle(wordColor = 0xFFFFD400.toInt(), wordCount = 10)
+        open()
+        tab("words")
+        val range = rule.onNodeWithTag("capStylePart").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue("there is more than fits (else this shows nothing): ${range.maxValue()}", range.maxValue() > 0f)
+        assertEquals("the part isn't scrolled", 0f, range.value(), 0f)
+        val chip = rule.onNodeWithTag("capWords:10").fetchSemanticsNode()
+        val width = rule.onNodeWithTag("captionsSheet").fetchSemanticsNode().boundsInRoot.right
+        assertTrue("the chosen count is inside the sheet's width: ${chip.positionInRoot.x} + ${chip.size.width} in $width", chip.positionInRoot.x + chip.size.width <= width + 1f)
     }
 
     @Test fun theTrackIsChosenMadeAndRenamedFromItsChip() {
