@@ -145,8 +145,9 @@
     <string name="help_sh_spread">Makes the shadow thicker than the letters, before it is softened.</string>
     <!-- captions -->
     <string name="help_cap_tab_styles">Ready-made caption styles. A style changes only the look, and your own look is kept under Own.</string>
-    <string name="help_cap_tab_look">The captions\' font, size, color, outline and background, for the whole caption track.</string>
-    <string name="help_cap_tab_place">Where the captions sit – top, middle, below the middle or bottom – and their alignment, distance from the edge and line width.</string>
+    <string name="help_cap_tab_text">The captions\' font – every font and your own imported ones behind All – and their size, for the whole caption track.</string>
+    <string name="help_cap_tab_color">The colors of the text, of the outline around the letters (with its thickness) and the plate behind the text. The plus opens any color.</string>
+    <string name="help_cap_tab_place">Where the captions sit – top, middle, below the middle or bottom – and their alignment, line width and distance from the edge. The caption under the playhead can also be dragged in the picture, and its side handles set the line width.</string>
     <string name="help_cap_tab_words">Marks the word being spoken in a color of its own, and sets how many words show at once. Needs word times from the speech.</string>
     <string name="help_caps_part_existing">The captions that are already in the project, line by line.</string>
     <string name="help_caps_part_write">Type captions yourself: each line goes in at the playhead and the next follows on. An SRT or VTT file can be imported here too.</string>

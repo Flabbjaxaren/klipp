@@ -34,9 +34,10 @@
     <string name="captionstyle_back">Back</string>
     <string name="captionstyle_scope">%1$s · the whole track</string>
     <string name="captionstyle_tab_styles">Styles</string>
-    <string name="captionstyle_tab_look">Look</string>
+    <string name="captionstyle_tab_text">Text</string>
+    <string name="captionstyle_tab_color">Color</string>
     <string name="captionstyle_tab_place">Placement</string>
-    <string name="captionstyle_tab_words">Word marking</string>
+    <string name="captionstyle_tab_words">Words</string>
     <string name="captionstyle_preset_standard">Standard</string>
     <string name="captionstyle_preset_social">Big social</string>
     <string name="captionstyle_preset_plate">Text plate</string>
@@ -48,13 +49,24 @@
     <string name="captionstyle_place_bottom">Bottom</string>
     <string name="captionstyle_height">Height (from the top)</string>
     <string name="captionstyle_line_width">Line width</string>
-    <string name="captionstyle_place_scope">Applies to the whole track %1$s</string>
     <string name="captionstyle_fit">Fit to safe area</string>
     <string name="captionstyle_fit_hint">Moves the captions – and makes long lines narrower and, if needed, the text smaller – so that every line, outline and plate included, stays clear of the app\'s buttons and text.</string>
     <string name="captionstyle_mark_word">Mark the current word</string>
     <string name="captionstyle_mark_word_hint">The word being spoken gets the colour</string>
     <string name="captionstyle_words_hint">1 = one word at a time</string>
     <string name="captionstyle_no_word_times">The word times come from automatic captions (made from the speech). Lines written by hand or imported have none, so their words aren\'t marked.</string>
+    <string name="captionstyle_color_text">Text</string>
+    <string name="captionstyle_color_plate">Plate</string>
+    <string name="captionstyle_outline_width">Thickness</string>
+    <string name="captionstyle_own_color">Own color</string>
+    <string name="captionstyle_word_color">The word\'s color</string>
+    <string name="captionstyle_line_prev">Previous line</string>
+    <string name="captionstyle_line_next">Next line</string>
+    <string name="captionstyle_line_play">Play the line</string>
+    <string name="captionstyle_line_stop">Stop</string>
+    <string name="captionstyle_line_of">%1$d of %2$d</string>
+    <string name="captionstyle_line_none">– of %1$d</string>
+    <string name="captionstyle_safe_area">Safe area · %1$s</string>
 
     <!-- SafeZoneUi.kt -->
     <string name="safezone_button">Safe zones</string>

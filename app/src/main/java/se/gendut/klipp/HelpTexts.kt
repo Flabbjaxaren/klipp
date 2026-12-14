@@ -161,7 +161,8 @@ object HelpTexts {
         "shSpread" to R.string.help_sh_spread,
         // captions
         "capTab:styles" to R.string.help_cap_tab_styles,
-        "capTab:look" to R.string.help_cap_tab_look,
+        "capTab:text" to R.string.help_cap_tab_text,
+        "capTab:color" to R.string.help_cap_tab_color,
         "capTab:place" to R.string.help_cap_tab_place,
         "capTab:words" to R.string.help_cap_tab_words,
         "capsPart:existing" to R.string.help_caps_part_existing,

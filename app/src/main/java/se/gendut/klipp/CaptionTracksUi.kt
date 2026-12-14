@@ -7,11 +7,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -108,7 +110,7 @@ fun CaptionTrackPicker(state: EditorState, backend: PropsBackend, tracks: List<C
 }
 
 @Composable
-private fun RenameTrackDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+internal fun RenameTrackDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     // (takes the keyboard at once with the name selected, so typing replaces it – as the other rename dialogs)
     var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(current, androidx.compose.ui.text.TextRange(0, current.length))) }
     val text = field.text
@@ -222,13 +224,12 @@ private fun FillButtons(onPart: (CaptionsPart) -> Unit) {
 }
 
 /**
- * The captions sheet's Style tab: the track it applies to (the same picker – the overview follows the same track), the
- * presets as cards, then Look, Placement and Word marking – one of them open at a time (no tabs inside the tab, no
- * long list of open controls). The picture stays in view above the sheet.
+ * The captions sheet's Style tab: the track it applies to (a chip – the overview follows the same track) with a
+ * stepper through its lines, the style's parts as chips, and one part at a time under them – in a height of its own,
+ * so the sheet stays low and the picture in view above it (see CaptionStyleSheet.kt).
  */
 @Composable
 internal fun CaptionsStylePart(state: EditorState, backend: PropsBackend, onPart: (CaptionsPart) -> Unit) {
-    val haptics = rememberHaptics()
     val tracks = backend.captionTracks
     if (tracks.isEmpty()) {
         Text(stringResource(R.string.titleui_caps_none), color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -236,27 +237,25 @@ internal fun CaptionsStylePart(state: EditorState, backend: PropsBackend, onPart
         return
     }
     val current = captionEditTrack(state, tracks) ?: return
-    CaptionTrackPicker(state, backend, tracks, current, stringResource(R.string.captionstyle_applies_to))
     val st = backend.captionStyle(current) ?: se.gendut.klipp.engine.CaptionStyle()
-    CaptionStyleContent(backend, current, CaptionStyleTab.STYLES)
-    var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    for ((tab, label, icon) in listOf(
-        Triple(CaptionStyleTab.LOOK, R.string.captionstyle_tab_look, Ic.Text),
-        Triple(CaptionStyleTab.PLACE, R.string.captionstyle_tab_place, Ic.Center),
-        Triple(CaptionStyleTab.WORDS, R.string.captionstyle_tab_words, Ic.Subs),
-    )) {
-        val on = open == tab.name
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp).clip(RoundedCornerShape(14.dp)).background(if (on) K.SurfaceHighest else K.SurfaceHigh)
-                .clickable { haptics.tick(); open = if (on) null else tab.name }.padding(horizontal = 14.dp, vertical = 12.dp).testTag("capSection:${tab.name.lowercase()}"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(icon, null, tint = if (on) K.PrimarySoft else K.OnSurfaceVar, modifier = Modifier.size(20.dp))
-            Text(stringResource(label), color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = 12.dp))
-            if (tab == CaptionStyleTab.WORDS && st.wordColor != null) androidx.compose.foundation.layout.Box(Modifier.padding(end = 8.dp).size(8.dp).clip(androidx.compose.foundation.shape.CircleShape).background(K.Primary))
-            Icon(Ic.ChevronDown, null, tint = K.OnSurfaceVar, modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = if (on) 180f else 0f })
+    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(CaptionStyleTab.STYLES) }
+    // the placement shows: the caption under the playhead is moved in the picture too (CaptionPlaceOverlay)
+    val placing = tab == CaptionStyleTab.PLACE
+    androidx.compose.runtime.DisposableEffect(placing, current) {
+        if (placing) state.captionPlacing = current
+        onDispose { if (state.captionPlacing == current) state.captionPlacing = null }
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.foundation.layout.Box(Modifier.weight(1f).padding(end = 8.dp)) { CaptionTrackChip(state, backend, tracks, current) }
+        CaptionLineStepper(state, current)
+    }
+    CaptionStyleTabs(st, tab) { tab = it }
+    // (each part keeps its own place)
+    val scroll = key(tab) { androidx.compose.foundation.rememberScrollState() }
+    androidx.compose.runtime.CompositionLocalProvider(LocalSliderInset provides 12.dp) {
+        Column(Modifier.fillMaxWidth().height(CAPTION_STYLE_PART).scrollStaysInside(scroll).fadingEdges(scroll, length = 12.dp).verticalScroll(scroll).padding(top = 2.dp).testTag("capStylePart")) {
+            CaptionStyleContent(backend, current, tab)
         }
-        androidx.compose.animation.AnimatedVisibility(on) { Column { CaptionStyleContent(backend, current, tab) } }
     }
 }
 

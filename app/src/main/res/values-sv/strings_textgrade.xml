@@ -225,6 +225,7 @@
     <string name="titleui_caps_from_speech">Från tal</string>
     <string name="titleui_caps_write">Skriv själv</string>
     <string name="titleui_caps_existing">I projektet (%1$d)</string>
+    <string name="titleui_caps_existing_short">I projektet</string>
     <string name="titleui_caps_speech_needs_project">Undertexter från tal kräver ett projekt.</string>
     <string name="titleui_caps_write_hint">Skriv det som sägs. Raden läggs vid spelhuvudet och blir %1$s s lång; sedan flyttas spelhuvudet till dess slut, så att nästa rad kommer efter.</string>
     <string name="titleui_caps_write_placeholder">Det som sägs här…</string>

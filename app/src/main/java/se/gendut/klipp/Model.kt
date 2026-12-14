@@ -737,6 +737,13 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var freshCaption by mutableStateOf<Long?>(null)
     /** The caption track the overview's style applies to, when there are several (see captionStyleTrack). */
     var captionTrack by mutableStateOf<Long?>(null)
+    /**
+     * A sheet pinned to its content's height shows (the caption style; dp, the system bar under it not counted): the
+     * picture fits itself into the room above it.
+     */
+    var pinnedSheet by mutableStateOf<Float?>(null)
+    /** The caption style's Placement part shows for this caption track: its caption under the playhead is moved in the picture. */
+    var captionPlacing by mutableStateOf<Long?>(null)
     /** Add › Title being made: the text typed first, then its look (kept if the sheet closes; cleared when added). */
     val titleDraft = TitleDraft()
     /** Add › Captions › Write: the line being typed (kept if the sheet closes). */

@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.aspectRatio
@@ -97,6 +98,9 @@ import se.gendut.klipp.engine.playable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.semantics.hideFromAccessibility
 import kotlin.math.abs
 import kotlin.math.sign
 import kotlin.math.roundToInt
@@ -1188,6 +1192,19 @@ private fun KlippAppContent(
         val monitorH by androidx.compose.animation.core.animateDpAsState(
             (if (onColor) colorMonitorH else null) ?: userMonitorH ?: defaultMonitorH,
             if (draggingMonitor) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(220), label = "monitorH")
+        // a sheet pinned to its content's height (the caption style, see DockSheet): the picture fits itself into the room
+        // above it – what the sheet changes shows there, and a portrait picture's lower part was under the sheet. Its
+        // height as set stays; it comes back as the sheet goes
+        // (where the picture starts and how high the transport is are measured, and read only while a sheet is pinned:
+        // read always, every move of the picture composed the whole editor once more)
+        val monitorTop = remember { mutableStateOf(0.dp) }
+        val transportH = remember { mutableStateOf(50.dp) }
+        val sheetBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val roomBelowTop by rememberUpdatedState(maxHeight - sheetBottom - 8.dp)
+        val sheetRoom by remember { derivedStateOf { state.pinnedSheet?.let { (roomBelowTop - monitorTop.value - it.dp).coerceAtLeast(MIN_MONITOR_H) } } }
+        val lastSheetRoom = remember { arrayOf(maxHeight) }
+        sheetRoom?.let { lastSheetRoom[0] = it }
+        val sheetFit by androidx.compose.animation.core.animateFloatAsState(if (sheetRoom != null) 1f else 0f, androidx.compose.animation.core.tween(220), label = "sheetFit")
         // the picture's scrub speed while it is dragged (shown as a badge on the picture)
         var monitorTier by remember { mutableIntStateOf(0) }
         /** The clips the color page grades: the video clips of all video tracks, in timeline order. */
@@ -1238,7 +1255,7 @@ private fun KlippAppContent(
 
         /** The top area: the source when one is open, otherwise the program monitor and the transport. */
         @Composable
-        fun TopArea(fill: Boolean, monitorMod: Modifier) {
+        fun TopArea(fill: Boolean, monitorMod: Modifier, transportMod: Modifier = Modifier) {
             val src = sourceMedia
             AnimatedContent(
                 targetState = src,
@@ -1270,7 +1287,7 @@ private fun KlippAppContent(
                     )
                 } else Column(if (fill) Modifier.fillMaxHeight() else Modifier) {
                     MonitorArea(monitorMod)
-                    if (!state.typingInPanel) Transport(state)
+                    if (!state.typingInPanel) Transport(state, transportMod)
                 }
             }
         }
@@ -1380,7 +1397,21 @@ private fun KlippAppContent(
         } else {
         Column(Modifier.fillMaxSize().safeArea()) {
             topBar()
-            TopArea(fill = false, monitorMod = Modifier.fillMaxWidth().height(monitorH.coerceIn(MIN_MONITOR_H, maxMonitorH.coerceAtLeast(MIN_MONITOR_H))))
+            val setH = monitorH.coerceIn(MIN_MONITOR_H, maxMonitorH.coerceAtLeast(MIN_MONITOR_H))
+            // (fitted above a pinned sheet: towards the room there, as far as the sheet has come)
+            val shownH = if (sheetFit > 0f) androidx.compose.ui.unit.lerp(setH, minOf(setH, lastSheetRoom[0]), sheetFit) else setH
+            // the transport when the sheet lies over it (a tall picture): not shown, not touched – a strip of its play button
+            // showed between the picture and the sheet
+            val room = sheetRoom
+            val transportUnder = room != null && minOf(setH, room) + transportH.value > room + 8.dp + 1.dp
+            val transportShown by androidx.compose.animation.core.animateFloatAsState(if (transportUnder) 0f else 1f, androidx.compose.animation.core.tween(160), label = "transportShown")
+            TopArea(fill = false, monitorMod = Modifier.fillMaxWidth().height(shownH)
+                .onGloballyPositioned { c -> with(density) { c.positionInRoot().y.toDp() }.let { if (abs(it.value - monitorTop.value.value) > 0.5f) monitorTop.value = it } },
+                transportMod = Modifier.onSizeChanged { with(density) { it.height.toDp() }.let { h -> if (abs(h.value - transportH.value.value) > 0.5f) transportH.value = h } }
+                    .graphicsLayer { alpha = transportShown }
+                    .then(if (transportUnder) Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
+                    }.semantics { hideFromAccessibility() } else Modifier))
             if (sourceMedia == null && !state.typingInPanel) MonitorHandle(
                 onDrag = { dy ->
                     draggingMonitor = true

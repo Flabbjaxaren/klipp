@@ -119,9 +119,10 @@ class CaptionPresetsAndSafeZonesTest {
 
     /**
      * The captions sheet: In the project first, then Write, From speech and Style. The style row in the overview opens
-     * the Style tab for the same track; a preset is a look only; Look, Placement and Word marking open one at a time.
+     * the Style tab for the same track; a preset is a look only; the style's parts show one at a time. (The parts
+     * themselves: CaptionStyleSheetTest.)
      */
-    @Test fun theStyleTabFollowsTheTrackAndItsSectionsOpenOneAtATime() {
+    @Test fun theStyleTabFollowsTheTrackAndItsPartsShowOneAtATime() {
         val fake = FakeProps().apply { tracks = listOf(CaptionTrackUi(10, "Auto captions", 1, true)) }
         val st = EditorState().apply { props = fake; captions = listOf(UiCaption(1, 0.5f, 2f, "Rad", track = 10)) }
         rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { CaptionsSheet(st) {} } } }
@@ -132,20 +133,22 @@ class CaptionPresetsAndSafeZonesTest {
         rule.onNodeWithTag("caption:row:1").assertExists()
         rule.onNodeWithTag("capStyle").performClick()
         rule.waitForIdle()
-        rule.onNodeWithTag("capPreset:social").performScrollTo().performClick()
+        rule.onNodeWithTag("capPreset:social").performClick()
         rule.waitForIdle()
         assertEquals(listOf("captionstyle 10 preset=SOCIAL"), fake.log.filter { it.startsWith("captionstyle") })
-        // Placement opens; Word marking then closes it
-        rule.onNodeWithTag("capSection:place").performScrollTo().performClick()
+        // Placement shows; the word marking then takes its place
+        rule.onNodeWithTag("capTab:place").performClick()
         rule.waitForIdle()
-        rule.onNodeWithTag("capPlace:under").performScrollTo().performClick()
+        assertEquals(0, rule.onAllNodes(androidx.compose.ui.test.hasTestTag("capPreset:social")).fetchSemanticsNodes().size)
+        rule.onNodeWithTag("capPlace:under").performClick()
         rule.waitForIdle()
         assertTrue(fake.log.contains("captionstyle 10 placement=under"))
-        rule.onNodeWithTag("capFitFor:reels").performScrollTo().performClick()
-        rule.onNodeWithTag("capFit").performScrollTo().performClick()
+        rule.onNodeWithTag("capFit").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("capFitFor:reels").performClick()
         rule.waitForIdle()
         assertTrue(fake.log.toString(), fake.log.contains("fit 10 reels"))
-        rule.onNodeWithTag("capSection:words").performScrollTo().performClick()
+        rule.onNodeWithTag("capTab:words").performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("cap:markWord").assertExists()
         assertEquals(0, rule.onAllNodes(androidx.compose.ui.test.hasTestTag("capPlace:under")).fetchSemanticsNodes().size)
@@ -159,7 +162,7 @@ class CaptionPresetsAndSafeZonesTest {
         rule.waitForIdle()
         rule.onNodeWithTag("capsPart:style").performClick()
         rule.waitForIdle()
-        rule.onNodeWithTag("capSection:place").performScrollTo().performClick()
+        rule.onNodeWithTag("capTab:place").performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("capPlace:under").assertExists()
         assertEquals(0, rule.onAllNodes(androidx.compose.ui.test.hasTestTag("capFit")).fetchSemanticsNodes().size)

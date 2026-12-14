@@ -145,8 +145,9 @@
     <string name="help_sh_spread">Gör skuggan tjockare än bokstäverna, innan den mjukas upp.</string>
     <!-- captions -->
     <string name="help_cap_tab_styles">Färdiga stilar för undertexterna. En stil ändrar bara utseendet, och ditt eget utseende sparas under Egen.</string>
-    <string name="help_cap_tab_look">Undertexternas typsnitt, storlek, färg, kontur och bakgrund, för hela undertextspåret.</string>
-    <string name="help_cap_tab_place">Var undertexterna ligger – överst, i mitten, under mitten eller nederst – och deras justering, avstånd från kanten och radbredd.</string>
+    <string name="help_cap_tab_text">Undertexternas typsnitt – alla typsnitt och dina egna importerade bakom Alla – och deras storlek, för hela undertextspåret.</string>
+    <string name="help_cap_tab_color">Färgen på texten, på konturen runt bokstäverna (med dess tjocklek) och plattan bakom texten. Plustecknet öppnar valfri färg.</string>
+    <string name="help_cap_tab_place">Var undertexterna ligger – uppe, i mitten, under mitten eller nere – och deras justering, radbredd och avstånd från kanten. Undertexten vid spelhuvudet kan också dras i bilden, och handtagen på dess sidor ställer radbredden.</string>
     <string name="help_cap_tab_words">Markerar ordet som sägs med en egen färg och ställer hur många ord som visas åt gången. Kräver ordtider från talet.</string>
     <string name="help_caps_part_existing">Undertexterna som redan finns i projektet, rad för rad.</string>
     <string name="help_caps_part_write">Skriv undertexter själv: varje rad läggs in vid spelhuvudet och nästa följer efter. Här kan du också importera en SRT- eller VTT-fil.</string>

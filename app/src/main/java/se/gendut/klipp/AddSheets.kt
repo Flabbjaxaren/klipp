@@ -70,9 +70,17 @@ private fun AddSheet(
     bottom: (@Composable ColumnScope.() -> Unit)? = null,
     /** The content's scroll (a sheet that shows different views keeps one per view). */
     scroll: androidx.compose.foundation.ScrollState? = null,
+    /**
+     * The sheet pinned to this height, its content's own (see [DockSheet]): the content then lays itself out in it –
+     * no scrolling column around it.
+     */
+    pinned: androidx.compose.ui.unit.Dp? = null,
+    /** In place of the title and [top]: the sheet's own, lower head (the caption style: its tabs and Done on one row). */
+    head: (@Composable ColumnScope.(close: () -> Unit) -> Unit)? = null,
+    onClosing: () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    DockSheet(tag, onDismiss, canClose, tall, low) { close ->
+    DockSheet(tag, onDismiss, canClose, tall, low, pinned, onClosing) { close ->
         // a low screen (landscape): everything scrolls as one – the tabs and the button kept in view would leave the
         // content a sliver, and with the keyboard up the field being typed in no room at all
         val compact = tall && LocalConfiguration.current.screenHeightDp < COMPACT_SHEET_HEIGHT
@@ -80,15 +88,14 @@ private fun AddSheet(
         val sc = scroll ?: ownScroll
         Box(Modifier.fillMaxWidth().then(if (tall) Modifier.weight(1f) else Modifier).upwardStaysInside()) {
             if (compact) Column(Modifier.fillMaxSize().verticalScroll(sc)) {
-                SheetHeader(title) { close() }
-                top?.invoke(this)
+                if (head != null) head(close) else { SheetHeader(title) { close() }; top?.invoke(this) }
                 content()
                 bottom?.invoke(this)
                 Spacer(Modifier.height(16.dp))
             } else Column((if (tall) Modifier.fillMaxHeight() else Modifier).fillMaxWidth()) {
-                SheetHeader(title) { close() }
-                top?.invoke(this)
-                Column(if (tall) Modifier.weight(1f).verticalScroll(sc) else Modifier) {
+                if (head != null) head(close) else { SheetHeader(title) { close() }; top?.invoke(this) }
+                if (pinned != null) Column(if (tall) Modifier.weight(1f) else Modifier) { content() }
+                else Column(if (tall) Modifier.weight(1f).verticalScroll(sc) else Modifier) {
                     content()
                     Spacer(Modifier.height(24.dp))
                 }
@@ -159,12 +166,26 @@ private fun SimpleCaptionsEntry(onClick: () -> Unit) {
 internal fun CaptionsSheet(state: EditorState, onDismiss: () -> Unit) {
     val backend = state.props ?: return
     var part by remember { mutableStateOf(firstCaptionsPart(state)) }
+    // the style shows in the picture's captions: the sheet is as high as the style's controls only, with a low head (its
+    // tabs and Done on one row), and the picture fits itself into the room above it – a portrait picture's captions,
+    // at its bottom, were under the sheet
+    val style = part == CaptionsPart.STYLE && backend.captionTracks.isNotEmpty()
+    // (a low screen: the sheet takes all of it, as every tall sheet there – nothing to fit the picture above)
+    val lowScreen = LocalConfiguration.current.screenHeightDp < COMPACT_SHEET_HEIGHT
+    androidx.compose.runtime.DisposableEffect(style && !lowScreen) {
+        if (style && !lowScreen) state.pinnedSheet = CAPTION_STYLE_SHEET.value
+        onDispose { state.pinnedSheet = null }
+    }
     AddSheet(
         stringResource(R.string.design_add_captions), "captionsSheet", onDismiss,
-        // the style shows in the picture's captions: the sheet leaves the picture in view while it is chosen
-        low = part == CaptionsPart.STYLE,
+        // (no captions to style yet: the smaller state, as before)
+        low = part == CaptionsPart.STYLE && !style,
         top = { CaptionTabs(state, part) { part = it } },
         bottom = if (part == CaptionsPart.WRITE) ({ CaptionWriteButton(state, backend) }) else null,
+        pinned = if (style) CAPTION_STYLE_SHEET else null,
+        head = if (style) ({ close -> CaptionStyleHead(part, { part = it }, close) }) else null,
+        // (the picture goes back to its height as the sheet starts to leave, not after it has gone)
+        onClosing = { state.pinnedSheet = null },
     ) {
         CaptionsPartContent(state, backend, part, { part = it }, onDismiss)
     }

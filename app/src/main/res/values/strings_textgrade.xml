@@ -225,6 +225,7 @@
     <string name="titleui_caps_from_speech">From speech</string>
     <string name="titleui_caps_write">Write</string>
     <string name="titleui_caps_existing">In project (%1$d)</string>
+    <string name="titleui_caps_existing_short">In project</string>
     <string name="titleui_caps_speech_needs_project">Captions from speech need a project.</string>
     <string name="titleui_caps_write_hint">Type what is said. The line goes in at the playhead, %1$s s long; then the playhead moves to its end, so the next line follows on.</string>
     <string name="titleui_caps_write_placeholder">What is said here…</string>

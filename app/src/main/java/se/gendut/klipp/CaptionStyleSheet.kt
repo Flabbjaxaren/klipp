@@ -1,0 +1,250 @@
+package se.gendut.klipp
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.first
+
+/*
+ * The caption style in its sheet. What the style changes shows in the picture, so the sheet is only as high as the
+ * style's controls: a low head (the sheet's tabs and Done on one row), the track with a stepper through its lines, the
+ * style's parts as chips and one part at a time under them – and the picture fits itself into the room above.
+ */
+
+/** One part of the style: every part fits this (what is more than its main controls scrolls in it). */
+internal val CAPTION_STYLE_PART = 152.dp
+/** The style under the sheet's head: the track's row, the parts' row and one part. */
+internal val CAPTION_STYLE_BODY = 44.dp + 44.dp + CAPTION_STYLE_PART
+/** The whole sheet while the style shows: its handle, the head and the style. */
+internal val CAPTION_STYLE_SHEET = DOCK_PINNED_HANDLE + 44.dp + CAPTION_STYLE_BODY
+
+/** The lines of a caption track in order, and which of them the playhead is on or goes to. */
+internal object CaptionLines {
+    private const val EPS = 5e-4f
+
+    fun of(captions: List<UiCaption>, track: Long): List<UiCaption> = captions.filter { it.track == track }.sortedBy { it.start }
+
+    /** The line that shows at [t] (the index in [lines]), or -1 between lines. */
+    fun at(lines: List<UiCaption>, t: Float): Int = lines.indexOfFirst { t >= it.start - EPS && t < it.end - EPS }
+
+    /** The first line that starts after [t], or -1. */
+    fun next(lines: List<UiCaption>, t: Float): Int = lines.indexOfFirst { it.start > t + EPS }
+
+    /** The line before the one at [t] – between lines, the one that ended last – or -1. */
+    fun prev(lines: List<UiCaption>, t: Float): Int = at(lines, t).let { i -> if (i >= 0) i - 1 else lines.indexOfLast { it.start < t - EPS } }
+
+    /** The line "play the line" plays from [t]: the one there, else the next, else the last. */
+    fun toPlay(lines: List<UiCaption>, t: Float): UiCaption? = lines.getOrNull(at(lines, t)) ?: lines.getOrNull(next(lines, t)) ?: lines.lastOrNull()
+}
+
+/**
+ * The captions sheet's head while the style shows: its four parts as words on one row (the chosen one on the accent's
+ * soft color) and Done – in place of the title and the tabs with icons, which took a third of the low sheet.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun CaptionStyleHead(part: CaptionsPart, onPart: (CaptionsPart) -> Unit, onDone: () -> Unit) {
+    val haptics = rememberHaptics()
+    Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 10.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).sideScroll(), horizontalArrangement = Arrangement.spacedBy(1.dp), verticalAlignment = Alignment.CenterVertically) {
+            for ((p, label, tag) in listOf(
+                Triple(CaptionsPart.EXISTING, stringResource(R.string.titleui_caps_existing_short), "capsPart:existing"),
+                Triple(CaptionsPart.WRITE, stringResource(R.string.titleui_caps_write), "capsPart:write"),
+                Triple(CaptionsPart.SPEECH, stringResource(R.string.titleui_caps_from_speech), "capsPart:speech"),
+                Triple(CaptionsPart.STYLE, stringResource(R.string.captionstyle_title), "capsPart:style"),
+            )) {
+                val on = p == part
+                Box(
+                    Modifier.inViewWhen(on, 8.dp).height(44.dp)
+                        .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab,
+                            onLongClick = longHelp(label, HelpTexts.of(tag))) { if (!on) haptics.tick(); onPart(p) }
+                        .semantics { selected = on }.testTag(tag),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).background(if (on) K.PrimaryContainer else Color.Transparent).padding(horizontal = if (on) 12.dp else 7.dp),
+                        contentAlignment = Alignment.Center) {
+                        Text(label, color = if (on) K.PrimarySoft else K.OnSurfaceVar, fontSize = 12.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        val src = remember { MutableInteractionSource() }
+        Box(
+            Modifier.pressPop(src, 0.9f).height(36.dp).clip(RoundedCornerShape(18.dp)).background(K.SurfaceHighest)
+                .clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onDone).padding(horizontal = 14.dp).testTag("sheet:done"),
+            contentAlignment = Alignment.Center,
+        ) { Text(stringResource(R.string.properties_done), color = K.OnSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+    }
+}
+
+/**
+ * The track the style applies to, as a chip: its menu has the tracks ("name · lines"), a new track and Rename.
+ * (Simple mode edits the visible track: no chip – see captionEditTrack.)
+ */
+@Composable
+internal fun CaptionTrackChip(state: EditorState, backend: PropsBackend, tracks: List<CaptionTrackUi>, current: Long, modifier: Modifier = Modifier) {
+    if (state.simple) return
+    val cur = tracks.firstOrNull { it.id == current } ?: return
+    val haptics = rememberHaptics()
+    var open by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<CaptionTrackUi?>(null) }
+    val label = stringResource(R.string.captionstyle_applies_to)
+    val newName = newCaptionTrackName(tracks) { Str.t(R.string.captiontracks_new_name, it) }
+    Box(modifier) {
+        val shape = RoundedCornerShape(17.dp)
+        Box(
+            Modifier.height(44.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = label, role = Role.DropdownList) { haptics.tick(); open = true }
+                .semantics { contentDescription = "$label: ${cur.name}" }.testTag("capTrackPicker"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(Modifier.height(34.dp).clip(shape).border(1.dp, if (open) K.Primary else K.Outline, shape).padding(start = 12.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(cur.name, color = K.OnSurface, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Icon(Ic.ChevronDown, null, tint = K.OnSurface, modifier = Modifier.size(14.dp))
+            }
+        }
+        DropdownMenu(open, { open = false }, containerColor = K.SurfaceHighest, modifier = Modifier.widthIn(min = 240.dp).testTag("capTrackMenu")) {
+            Text(label, color = K.OnSurfaceVar, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            for (t in tracks) {
+                val sel = t.id == current
+                Text(captionTrackLabel(t), color = if (sel) K.PrimarySoft else K.OnSurface, fontSize = 14.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier.fillMaxWidth().clickable { haptics.tick(); state.captionTrack = t.id; open = false }
+                        .padding(horizontal = 16.dp, vertical = 12.dp).testTag("capTrack:${t.id}"))
+            }
+            Text("+ " + stringResource(R.string.captiontracks_new), color = K.PrimarySoft, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.fillMaxWidth().clickable { haptics.tick(); open = false; backend.newCaptionTrack(newName) { id -> state.captionTrack = id } }
+                    .padding(horizontal = 16.dp, vertical = 12.dp).testTag("capTrackNew"))
+            Text(stringResource(R.string.captiontracks_rename), color = K.OnSurface, fontSize = 14.sp,
+                modifier = Modifier.fillMaxWidth().clickable { haptics.tick(); open = false; renaming = cur }
+                    .padding(horizontal = 16.dp, vertical = 12.dp).testTag("capTrackRename"))
+        }
+    }
+    renaming?.let { t -> RenameTrackDialog(t.name, { renaming = null }) { backend.renameCaptionTrack(t.id, it); renaming = null } }
+}
+
+/**
+ * Through the track's lines, so a line shows in the picture while its style is set (the transport lies under the sheet
+ * when the picture is tall): the line before and the next one – the playhead goes to the line's start – and "play the
+ * line", which plays it to its end and goes back to its start. Between them which line of how many the playhead is on.
+ */
+@Composable
+internal fun CaptionLineStepper(state: EditorState, track: Long, modifier: Modifier = Modifier) {
+    val haptics = rememberHaptics()
+    val lines = remember(state.captions, track) { CaptionLines.of(state.captions, track) }
+    val at by remember(lines) { derivedStateOf { CaptionLines.at(lines, state.playhead) } }
+    val prev by remember(lines) { derivedStateOf { CaptionLines.prev(lines, state.playhead) } }
+    val next by remember(lines) { derivedStateOf { CaptionLines.next(lines, state.playhead) } }
+    // the line being played by the button here (not by the transport): it stops at the line's end
+    var playing by remember { mutableStateOf<UiCaption?>(null) }
+    fun go(i: Int) {
+        val c = lines.getOrNull(i) ?: return
+        haptics.tick()
+        playing = null
+        state.playing = false
+        state.playhead = c.start
+    }
+    LaunchedEffect(playing) {
+        val c = playing ?: return@LaunchedEffect
+        // until the line is out, the playing is stopped (the transport, the project's end), or the playhead is taken elsewhere
+        snapshotFlow { !state.playing || state.playhead >= c.end - FRAME / 2f || state.playhead < c.start - FRAME }.first { it }
+        if (state.playhead >= c.end - FRAME) { state.playing = false; state.playhead = c.start }
+        playing = null
+    }
+    // (the style left while its line plays: it doesn't play on under the sheet)
+    val playingNow = androidx.compose.runtime.rememberUpdatedState(playing)
+    DisposableEffect(Unit) { onDispose { if (playingNow.value != null) state.playing = false } }
+    Box(modifier.height(44.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.matchParentSize().padding(vertical = 5.dp).clip(RoundedCornerShape(17.dp)).background(K.SurfaceHigh))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StepButton(Ic.Back, stringResource(R.string.captionstyle_line_prev), "capLine:prev", enabled = prev >= 0) { go(prev) }
+            val on = state.playing
+            Box(
+                Modifier.size(40.dp, 44.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = lines.isNotEmpty(), role = Role.Button) {
+                    haptics.tick()
+                    if (state.playing) { playing = null; state.playing = false }
+                    else CaptionLines.toPlay(lines, state.playhead)?.let { c -> state.playhead = c.start; state.playing = true; playing = c }
+                }.semantics { contentDescription = Str.t(if (on) R.string.captionstyle_line_stop else R.string.captionstyle_line_play); if (lines.isEmpty()) disabled() }.testTag("capLine:play"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(34.dp).graphicsLayer { alpha = if (lines.isEmpty()) 0.4f else 1f }.clip(CircleShape).background(K.Primary), contentAlignment = Alignment.Center) {
+                    Icon(if (on) Ic.Pause else Ic.Play, null, tint = K.OnPrimary, modifier = Modifier.size(16.dp))
+                }
+            }
+            Text(
+                when {
+                    lines.isEmpty() -> stringResource(R.string.captiontracks_empty)
+                    at >= 0 -> stringResource(R.string.captionstyle_line_of, at + 1, lines.size)
+                    else -> stringResource(R.string.captionstyle_line_none, lines.size)
+                },
+                color = K.OnSurfaceVar, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+                modifier = Modifier.padding(start = 6.dp).testTag("capLine:count"),
+            )
+            StepButton(Ic.Back, stringResource(R.string.captionstyle_line_next), "capLine:next", enabled = next >= 0, flip = true) { go(next) }
+        }
+    }
+}
+
+@Composable
+private fun StepButton(icon: ImageVector, desc: String, tag: String, enabled: Boolean, flip: Boolean = false, onClick: () -> Unit) {
+    Box(
+        Modifier.size(40.dp, 44.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = desc; if (!enabled) disabled() }.testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, null, tint = if (enabled) K.OnSurface else K.Outline.copy(alpha = 0.5f), modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = if (flip) 180f else 0f }) }
+}
+
+/**
+ * What scrolls in a part of the style stays in the part: the rest of a scroll or a fling in it never moves the sheet
+ * (a flick back up to the part's top pulled the sheet down, and closed it). A part with nothing to scroll leaves the
+ * drag to the sheet.
+ */
+internal fun Modifier.scrollStaysInside(scroll: androidx.compose.foundation.ScrollState): Modifier = nestedScroll(object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+    override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource) =
+        if (scroll.maxValue > 0) androidx.compose.ui.geometry.Offset(0f, available.y) else androidx.compose.ui.geometry.Offset.Zero
+    override suspend fun onPostFling(consumed: androidx.compose.ui.unit.Velocity, available: androidx.compose.ui.unit.Velocity) =
+        if (scroll.maxValue > 0) androidx.compose.ui.unit.Velocity(0f, available.y) else androidx.compose.ui.unit.Velocity.Zero
+})

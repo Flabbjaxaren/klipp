@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -70,8 +72,11 @@ internal const val DOCK_CLOSE_PULL = 0.04f
  * Whether a sheet released at [frac] moving at [velocity] closes: pulled down past its smaller state, or flung down
  * from the lower half (a fling from high up only lowers it – the next one closes it).
  */
-internal fun dockCloses(frac: Float, velocity: Float): Boolean =
-    frac < DOCK_LOW - DOCK_CLOSE_PULL || (velocity < -FLING && frac < (DOCK_LOW + DOCK_HIGH) / 2f)
+internal fun dockCloses(frac: Float, velocity: Float, low: Float = DOCK_LOW, high: Float = DOCK_HIGH): Boolean =
+    frac < low - DOCK_CLOSE_PULL || (velocity < -FLING && frac < (low + high) / 2f)
+
+/** The handle's height on a sheet pinned to its content's height (it only shows that the sheet can be pulled down). */
+internal val DOCK_PINNED_HANDLE = 16.dp
 
 /** Where a sheet released at [frac] moving at [velocity] (fraction per second, + = up) comes to rest. */
 internal fun dockRestingPlace(frac: Float, velocity: Float): Float = when {
@@ -88,7 +93,7 @@ internal fun dockRestingPlace(frac: Float, velocity: Float): Float = when {
  * speed when released – no jump to a lagging spring, no bounce. With the keyboard up it takes the room above it, on a
  * low screen (landscape) all of it. It is a part of the editor's own window, so the editor's finger taps (undo, redo)
  * work on it as everywhere else. [onDismiss] after it has slid away; [canClose] can keep it open (a recording
- * voice-over).
+ * voice-over). [onClosing] as it starts to slide away.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -104,6 +109,14 @@ fun DockSheet(
      * it has been moved by hand meanwhile: then it stays where it was put.
      */
     low: Boolean = false,
+    /**
+     * The content's own height (the handle included, the system bar under the sheet not): the sheet rests at exactly
+     * this height and isn't raised while it is given – what the content changes shows in the picture above it, which
+     * fits itself into the room that is left (the caption style). Pulled down it closes, as from the smaller state.
+     * Null again: back to where it rested before.
+     */
+    pinned: androidx.compose.ui.unit.Dp? = null,
+    onClosing: () -> Unit = {},
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
     val vis = remember { MutableTransitionState(false) }
@@ -112,6 +125,7 @@ fun DockSheet(
     val close = { if (canClose()) vis.targetState = false }
     // gone once it has slid away
     LaunchedEffect(vis.currentState, vis.isIdle) { if (started && vis.isIdle && !vis.currentState && !vis.targetState) onDismiss() }
+    LaunchedEffect(vis.targetState) { if (started && !vis.targetState) onClosing() }
     androidx.activity.compose.BackHandler(enabled = vis.targetState) { close() }
     val compact = LocalConfiguration.current.screenHeightDp < COMPACT_SHEET_HEIGHT
     // landscape: over the left column (the picture and the tools, as the editor's bottom bar) – the timeline on the
@@ -119,9 +133,15 @@ fun DockSheet(
     val side = LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
     val screenPx = with(androidx.compose.ui.platform.LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
     val ime = WindowInsets.isImeVisible
+    // pinned to its content's height: a fraction of the room the sheet is laid out in (the screen's until it is measured)
+    var boxPx by remember { mutableStateOf(0) }
+    val navDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val pinFrac = if (pinned == null || !tall || compact) null
+        else (with(androidx.compose.ui.platform.LocalDensity.current) { (pinned + navDp).toPx() } / (if (boxPx > 0) boxPx.toFloat() else screenPx)).coerceIn(0.1f, DOCK_HIGH)
+    val pinNow = androidx.compose.runtime.rememberUpdatedState(pinFrac)
     // the height as a fraction of the screen: the finger's while dragged, then animated from there (see dockRestingPlace)
     // (its "arrived" threshold well under a pixel: the default 0.01 of the screen is ~28 px – the last bit jumped)
-    val pos = remember { androidx.compose.animation.core.Animatable(if (low && tall) DOCK_LOW else DOCK_HIGH, visibilityThreshold = 0.0002f) }
+    val pos = remember { androidx.compose.animation.core.Animatable(pinFrac ?: if (low && tall) DOCK_LOW else DOCK_HIGH, visibilityThreshold = 0.0002f) }
     var rest by remember { mutableStateOf(if (low && tall) DOCK_LOW else DOCK_HIGH) }
     // lowered for the content (not by hand): raised again when the content no longer asks
     var loweredForContent by remember { mutableStateOf(low && tall) }
@@ -135,13 +155,13 @@ fun DockSheet(
     // it rested lower (at the top it simply stays)
     LaunchedEffect(locked) {
         if (locked) { if (pos.value != DOCK_HIGH) pos.animateTo(DOCK_HIGH, spring(1f, 500f)) }
-        else if (pos.value != rest) {
+        else if (pos.value != (pinNow.value ?: rest)) {
             androidx.compose.runtime.snapshotFlow { imeNow.value }.first { it == 0 }
-            pos.animateTo(rest, spring(1f, 500f))
+            pos.animateTo(pinNow.value ?: rest, spring(1f, 500f))
         }
     }
     LaunchedEffect(low, locked) {
-        if (locked || !tall) return@LaunchedEffect
+        if (locked || !tall || pinNow.value != null) return@LaunchedEffect
         if (low && rest == DOCK_HIGH) { rest = DOCK_LOW; loweredForContent = true; pos.animateTo(DOCK_LOW, spring(1f, 500f)) }
         else if (!low && loweredForContent) {
             loweredForContent = false
@@ -152,6 +172,14 @@ fun DockSheet(
     // the finger's own height, kept here at once (several moves can come in one frame – read back from the animation,
     // all but the last were lost); NaN = no drag going on
     val finger = remember { floatArrayOf(Float.NaN) }
+    // pinned: to its content's height; let go again: back to where it rested
+    // (not while the keyboard or a low screen holds it at the top: the effect above takes it from there)
+    val lockedNow = androidx.compose.runtime.rememberUpdatedState(locked)
+    LaunchedEffect(pinFrac) {
+        if (lockedNow.value || !tall) return@LaunchedEffect
+        val to = pinFrac ?: rest
+        if (pos.value != to && finger[0].isNaN()) pos.animateTo(to, spring(1f, 500f))
+    }
     // a drag or its settling under way: the sheet keeps its tallest layout and only moves (see the Column below) – not
     // for the keyboard's coming and going (the layout switched for a frame then: the sheet's bottom jumped)
     var dragging by remember { mutableStateOf(false) }
@@ -160,17 +188,20 @@ fun DockSheet(
     fun dragBy(dyPx: Float) {
         if (locked) return
         if (finger[0].isNaN()) { finger[0] = pos.value; dragging = true }
-        finger[0] = (finger[0] - dyPx / screenPx).coerceIn(DOCK_LOW - 0.3f, DOCK_HIGH + 0.08f)
+        // (pinned: its one height is both its states – it only goes down from there)
+        val lowAt = pinNow.value ?: DOCK_LOW
+        val highAt = pinNow.value ?: DOCK_HIGH
+        finger[0] = (finger[0] - dyPx / screenPx).coerceIn(lowAt - 0.3f, highAt + 0.08f)
         val f = finger[0]
         // past the top the finger is resisted (a third of its way); under the smaller state half (it closes there)
         val v = when {
-            f > DOCK_HIGH -> DOCK_HIGH + (f - DOCK_HIGH) / 3f
-            f < DOCK_LOW -> DOCK_LOW - (DOCK_LOW - f) / 2f
+            f > highAt -> highAt + (f - highAt) / 3f
+            f < lowAt -> lowAt - (lowAt - f) / 2f
             else -> f
         }
         // a click as it crosses the line where letting go closes it
-        val wasClosing = shown[0] < DOCK_LOW - DOCK_CLOSE_PULL
-        if (wasClosing != (v < DOCK_LOW - DOCK_CLOSE_PULL)) haptics.tick()
+        val wasClosing = shown[0] < lowAt - DOCK_CLOSE_PULL
+        if (wasClosing != (v < lowAt - DOCK_CLOSE_PULL)) haptics.tick()
         shown[0] = v
         scope.launch { pos.snapTo(v) }
     }
@@ -182,7 +213,10 @@ fun DockSheet(
             val v = -velocityPxPerS / screenPx
             val from = if (dragged) shown[0] else pos.value
             // pulled down past its smaller state (or flung down from there): it closes – no Done needed
-            if (dockCloses(from, v) && canClose()) { pos.snapTo(from); vis.targetState = false; return }
+            val pin = pinNow.value
+            if (dockCloses(from, v, pin ?: DOCK_LOW, pin ?: DOCK_HIGH) && canClose()) { pos.snapTo(from); vis.targetState = false; return }
+            // (pinned: back to its height – where it rests when let go again is not changed by this)
+            if (pin != null) { pos.snapTo(from); pos.animateTo(pin, spring(1f, 500f), initialVelocity = v); return }
             rest = dockRestingPlace(from, v)
             // (put there by hand: it is no longer the content's to raise)
             loweredForContent = false
@@ -201,7 +235,7 @@ fun DockSheet(
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
             override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
                 if (locked || !touching[0] || source != androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) return androidx.compose.ui.geometry.Offset.Zero
-                return if (available.y < 0f && pos.value < DOCK_HIGH - 1e-3f) { dragBy(available.y); androidx.compose.ui.geometry.Offset(0f, available.y) }
+                return if (available.y < 0f && pos.value < (pinNow.value ?: DOCK_HIGH) - 1e-3f) { dragBy(available.y); androidx.compose.ui.geometry.Offset(0f, available.y) }
                 else androidx.compose.ui.geometry.Offset.Zero
             }
             override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
@@ -221,7 +255,7 @@ fun DockSheet(
         }
     }
     // (the box itself takes no touches: only the sheet does – what lies above it stays usable)
-    Box(Modifier.fillMaxSize(), contentAlignment = if (side) Alignment.BottomStart else Alignment.BottomCenter) {
+    Box(Modifier.fillMaxSize().onSizeChanged { boxPx = it.height }, contentAlignment = if (side) Alignment.BottomStart else Alignment.BottomCenter) {
         AnimatedVisibility(vis, enter = slideInVertically(spring(0.8f, 400f)) { it }, exit = slideOutVertically(spring(1f, 500f)) { it }) {
             // while it moves the sheet is laid out at its tallest and only shifted down (a layer offset: no measuring of
             // its content in every frame – the drag stuttered on the OnePlus, 8 % of the frames late with a slow UI
@@ -229,7 +263,8 @@ fun DockSheet(
             val moving = tall && !locked && dragging
             val layoutFrac = if (moving) DOCK_HIGH + 0.02f else pos.value.coerceIn(0.05f, 1f)
             Column(
-                (if (tall) Modifier.fillMaxHeight(layoutFrac).graphicsLayer { translationY = if (moving) (layoutFrac - pos.value) * screenPx else 0f }
+                // (pinned: shifted by the room it is laid out in, which its height is a fraction of)
+                (if (tall) Modifier.fillMaxHeight(layoutFrac).graphicsLayer { translationY = if (moving) (layoutFrac - pos.value) * (if (pinNow.value != null && boxPx > 0) boxPx.toFloat() else screenPx) else 0f }
                 // a short sheet keeps its height: pulled down it closes (unless [canClose] keeps it – a recording)
                 else Modifier.pullDownToClose(canClose = canClose) { haptics.tick(); vis.targetState = false })
                     .fillMaxWidth(if (side) SIDE_WIDTH else 1f)
@@ -263,9 +298,11 @@ fun DockSheet(
                     .testTag(tag),
             ) {
                 // the handle: tap = the other state (dragged with the whole sheet); a short sheet has none
+                // (pinned: it has the one height – the handle only shows that it can be pulled down)
+                val handleH by androidx.compose.animation.core.animateDpAsState(if (pinFrac != null) DOCK_PINNED_HANDLE else 28.dp, label = "handle")
                 if (tall && !compact) Box(
-                    Modifier.fillMaxWidth().height(28.dp)
-                        .clickable(onClickLabel = stringResource(if (rest > (DOCK_LOW + DOCK_HIGH) / 2f) R.string.dock_lower else R.string.dock_raise)) {
+                    Modifier.fillMaxWidth().height(handleH)
+                        .clickable(enabled = pinFrac == null, onClickLabel = stringResource(if (rest > (DOCK_LOW + DOCK_HIGH) / 2f) R.string.dock_lower else R.string.dock_raise)) {
                             if (locked) return@clickable
                             haptics.tick()
                             rest = if (rest > (DOCK_LOW + DOCK_HIGH) / 2f) DOCK_LOW else DOCK_HIGH

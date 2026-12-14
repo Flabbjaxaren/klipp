@@ -106,15 +106,32 @@ class LayoutReachTest {
         rule.onNodeWithTag("capStyle").let { n -> runCatching { n.performScrollTo() }; n.performClick() }
         rule.waitForIdle()
         reach(rule.onNodeWithTag("capsPart:style"), "$name: the Style tab", tap = false)
+        reach(rule.onNodeWithTag("sheet:done"), "$name: Done in the style's head")
+        reach(rule.onNodeWithTag("capTrackPicker"), "$name: the style's track")
+        for (t in listOf("prev", "play", "next")) reach(rule.onNodeWithTag("capLine:$t"), "$name: the line stepper's $t", tap = false)
         reach(rule.onNodeWithTag("capPreset:social"), "$name: Big social")
-        for (t in listOf("look", "place", "words")) reach(rule.onNodeWithTag("capSection:$t"), "$name: the style section $t")
-        rule.onNodeWithTag("capSection:place").let { n -> runCatching { n.performScrollTo() }; n.performClick() }
+        for (t in listOf("styles", "text", "color", "place", "words")) reach(rule.onNodeWithTag("capTab:$t"), "$name: the style part $t")
+        fun part(t: String) { rule.onNodeWithTag("capTab:$t").let { n -> runCatching { n.performScrollTo() }; n.performClick() }; rule.waitForIdle() }
+        part("text")
+        reach(rule.onNodeWithTag("font:all"), "$name: all fonts")
+        reach(rule.onNodeWithTag("prop:capSize"), "$name: the text size", tap = false)
+        part("color")
+        reach(rule.onNodeWithTag("capTextColor:own"), "$name: any text color")
+        rule.onNodeWithTag("capColor:outline").let { n -> runCatching { n.performScrollTo() }; n.performClick() }
         rule.waitForIdle()
+        reach(rule.onNodeWithTag("prop:capOutline"), "$name: the outline's thickness", tap = false)
+        rule.onNodeWithTag("capColor:plate").let { n -> runCatching { n.performScrollTo() }; n.performClick() }
+        rule.waitForIdle()
+        reach(rule.onNodeWithTag("capPlate:solid"), "$name: a solid plate")
+        part("place")
         reach(rule.onNodeWithTag("capPlace:under"), "$name: below the middle")
+        reach(rule.onNodeWithTag("capAlign:right"), "$name: right aligned")
         reach(rule.onNodeWithTag("capFit"), "$name: fit to the safe area")
-        rule.onNodeWithTag("capSection:words").let { n -> runCatching { n.performScrollTo() }; n.performClick() }
-        rule.waitForIdle()
+        reach(rule.onNodeWithTag("prop:capWrap"), "$name: the line width", tap = false)
+        reach(rule.onNodeWithTag("prop:capMargin"), "$name: the distance from the edge", tap = false)
+        part("words")
         reach(rule.onNodeWithTag("cap:markWord"), "$name: mark the current word")
+        reach(rule.onNodeWithTag("capWords:10"), "$name: ten words at a time")
         rule.onNode(isRoot().and(androidx.compose.ui.test.hasAnyDescendant(hasTestTag("captionsSheet")))).captureRoboImage("build/shots/98_${name}_stil.png")
         assertTrue(sheet >= 1)
     }

@@ -299,6 +299,8 @@ fun ProgramMonitor(
                 if (gs?.active != true && q != null && q.height > q.width) se.gendut.klipp.engine.SafeZones.byKey(state.safeZone)?.let {
                     SafeZoneOverlay(it, state.safeZoneAlpha, vertical = q != null && q.height * 9 == q.width * 16)
                 }
+                // the caption style's Placement part: the caption under the playhead is moved by dragging it in the picture
+                if (gs?.active != true && !state.inspecting) state.captionPlacing?.let { CaptionPlaceOverlay(controller, state, it) }
                 if (state.boxPick != null) BoxPickOverlay(state)
                 else if (gs != null && state.pinEdit != null && state.pinEdit == state.selected && state.inspecting) PinOverlay(state, gs)
                 else if (gs != null && state.cropEdit != null && state.cropEdit == state.selected && state.inspecting) CropOverlay(state, gs)

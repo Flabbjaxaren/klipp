@@ -124,6 +124,10 @@ object Ic {
     /** Pre-render (lightning bolt). */
     val Bolt = shifted("bolt", 0.5f, 0f, "M13 3L5 14h6l-1 7 8-11h-6z")
     val Center = stroke("center", "M12 3v18", "M6 9l-3 3 3 3", "M18 9l3 3-3 3", "M9 3h6")
+    /** Lines of text set to the left, the middle and the right. */
+    val AlignLeft = stroke("alignleft", "M4 6h16", "M4 12h10", "M4 18h16")
+    val AlignCenter = stroke("aligncenter", "M4 6h16", "M7 12h10", "M4 18h16")
+    val AlignRight = stroke("alignright", "M4 6h16", "M10 12h10", "M4 18h16")
     // color mode
     val Wheels = stroke("wheels", "M12 3a9 9 0 1 0 0.01 0", "M14.5 9.5a1.5 1.5 0 1 0 0.01 0")
     val Graph = stroke("graph", "M3 4v16h18", "M6 16c5 0 5-9 12-9")

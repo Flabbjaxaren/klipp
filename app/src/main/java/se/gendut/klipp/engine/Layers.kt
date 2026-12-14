@@ -1044,8 +1044,8 @@ object OverlayRenderer {
      * Where a caption is drawn in a [w]×[h] frame (px): its text with the outline and the background plate – the
      * whole block, with room for a marked word grown at its largest. Null for an empty caption.
      */
-    fun captionBounds(text: String, st: CaptionStyle, w: Int, h: Int): RectF? {
-        val lay = layoutCaption(text, st, w, h, st.wordColor != null) ?: return null
+    fun captionBounds(text: String, st: CaptionStyle, w: Int, h: Int, shift: Float = 0f): RectF? {
+        val lay = layoutCaption(text, st, w, h, st.wordColor != null, shift) ?: return null
         val p = lay.p
         val fm = p.fontMetrics
         val edge = if (st.outline > 0f) st.outline * (h / 1080f) else 0f
@@ -1064,6 +1064,10 @@ object OverlayRenderer {
         }
         return out
     }
+
+    /** What a caption's block has outside its text on each side, in a frame [h] px high: the plate's padding, else the outline. */
+    fun captionPad(st: CaptionStyle, h: Int): Float =
+        if (st.background) st.size.coerceIn(8f, 300f) * (h / 1080f) * 0.3f else if (st.outline > 0f) st.outline * (h / 1080f) else 0f
 
     fun drawCaption(cv: Canvas, text: String, st: CaptionStyle, w: Int, h: Int, word: Int = -1, shift: Float = 0f) {
         val scale = h / 1080f

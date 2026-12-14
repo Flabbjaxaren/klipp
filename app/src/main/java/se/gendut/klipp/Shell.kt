@@ -239,7 +239,7 @@ private fun Workspace(name: String, icon: ImageVector, selected: Boolean, first:
  * jumps and timecode confused beginners (the time is over the strip's playhead).
  */
 @Composable
-private fun SimpleTransport(state: EditorState) {
+private fun SimpleTransport(state: EditorState, modifier: Modifier = Modifier) {
     val haptics = rememberHaptics()
     @Composable
     fun Labelled(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tag: String, primary: Boolean = false, onClick: () -> Unit) {
@@ -255,7 +255,7 @@ private fun SimpleTransport(state: EditorState) {
             Text(label, color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1)
         }
     }
-    Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         Labelled(Ic.Prev, stringResource(R.string.simple_go_start), "simple:start") { state.playing = false; state.playhead = 0f }
         Spacer(Modifier.width(12.dp))
         val playing = state.playing
@@ -268,14 +268,18 @@ private fun SimpleTransport(state: EditorState) {
     }
 }
 
-/** Under the picture: frame steps on the left, play between the previous and next edit in the middle, the time on the right. */
+/**
+ * Under the picture: frame steps on the left, play between the previous and next edit in the middle, the time on the right.
+ * [modifier] on the row itself (the editor hides it while a pinned sheet lies over it) – not a box around it: with one,
+ * the switch from simple mode with the inspector opening failed in the scroll containers' bring-into-view (SimpleModeTest).
+ */
 @Composable
-internal fun Transport(state: EditorState) {
-    if (state.simple) { SimpleTransport(state); return }
+internal fun Transport(state: EditorState, modifier: Modifier = Modifier) {
+    if (state.simple) { SimpleTransport(state, modifier); return }
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
     val playR by animateDpAsState(if (state.playing) 24.dp else 18.dp, spring(0.45f, 500f), label = "pr")
-    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             // loop: at the end, playback starts again from the start (the accent while on). The three share the space
             // left of the edit buttons evenly, each at most 44 dp – on a narrow phone they all get smaller, rather than

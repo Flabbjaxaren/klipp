@@ -34,9 +34,10 @@
     <string name="captionstyle_back">Tillbaka</string>
     <string name="captionstyle_scope">%1$s · hela spåret</string>
     <string name="captionstyle_tab_styles">Stilar</string>
-    <string name="captionstyle_tab_look">Utseende</string>
+    <string name="captionstyle_tab_text">Text</string>
+    <string name="captionstyle_tab_color">Färg</string>
     <string name="captionstyle_tab_place">Placering</string>
-    <string name="captionstyle_tab_words">Ordmarkering</string>
+    <string name="captionstyle_tab_words">Ord</string>
     <string name="captionstyle_preset_standard">Standard</string>
     <string name="captionstyle_preset_social">Stor social</string>
     <string name="captionstyle_preset_plate">Textplatta</string>
@@ -48,13 +49,24 @@
     <string name="captionstyle_place_bottom">Nere</string>
     <string name="captionstyle_height">Höjd (från överkanten)</string>
     <string name="captionstyle_line_width">Radbredd</string>
-    <string name="captionstyle_place_scope">Gäller hela spåret %1$s</string>
     <string name="captionstyle_fit">Anpassa till säkert område</string>
     <string name="captionstyle_fit_hint">Flyttar undertexterna – och gör långa rader smalare och vid behov texten mindre – så att varje rad, med kontur och platta, går fri från appens knappar och text.</string>
     <string name="captionstyle_mark_word">Markera aktuellt ord</string>
     <string name="captionstyle_mark_word_hint">Ordet som sägs får färgen</string>
     <string name="captionstyle_words_hint">1 = ett ord i taget</string>
     <string name="captionstyle_no_word_times">Ordtiderna kommer från automatisk textning (gjord från talet). Rader som skrivits för hand eller importerats saknar dem, så deras ord markeras inte.</string>
+    <string name="captionstyle_color_text">Text</string>
+    <string name="captionstyle_color_plate">Platta</string>
+    <string name="captionstyle_outline_width">Tjocklek</string>
+    <string name="captionstyle_own_color">Egen färg</string>
+    <string name="captionstyle_word_color">Ordets färg</string>
+    <string name="captionstyle_line_prev">Föregående rad</string>
+    <string name="captionstyle_line_next">Nästa rad</string>
+    <string name="captionstyle_line_play">Spela raden</string>
+    <string name="captionstyle_line_stop">Stoppa</string>
+    <string name="captionstyle_line_of">%1$d av %2$d</string>
+    <string name="captionstyle_line_none">– av %1$d</string>
+    <string name="captionstyle_safe_area">Säkert område · %1$s</string>
 
     <!-- SafeZoneUi.kt -->
     <string name="safezone_button">Säkra zoner</string>
