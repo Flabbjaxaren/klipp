@@ -331,6 +331,8 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         fun done() = state.endLiveSoon()
         // keyframes: stopwatch, lane and ◀ ◆ ▶ per property; one zoom for all the clip's lanes, its bar under the lowest
         val kfView = remember(p.id) { KfView() }
+        // a dragged keyframe catches on the other properties' keyframes
+        kfView.snapTimes = { k -> p.kf.filterKeys { it != k }.values.flatten().map { it.t } }
         val lowest = (if (p.isAudio) listOf("level") else listOf("position", "scale", "rotation")).lastOrNull { p.kf[it].orEmpty().isNotEmpty() }
         // simple mode: no keyframes (no stopwatches or lanes); a keyed value can't be set there and says why
         val simple = state.simple
@@ -499,8 +501,11 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         var graph by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
         val showGraph = graph && graphEntries.isNotEmpty()
         kfView.openGraph = { graph = true }
-        ClipToolRow(tabs, current) { tab = it }
-        ClipModeRow(if (graphEntries.isEmpty()) null else showGraph, { graph = it }) { ClipTime(state, p.clipStart, p.clipEnd - p.clipStart) }
+        // (the curve over the whole sheet: no tools or modes over it – back, or a double tap, brings them back)
+        if (!(showGraph && kfView.big)) {
+            ClipToolRow(tabs, current) { tab = it }
+            ClipModeRow(if (graphEntries.isEmpty()) null else showGraph, { graph = it }) { ClipTime(state, p.clipStart, p.clipEnd - p.clipStart) }
+        }
         // (in the graph the lanes are the clip's time: they scrub, no strip)
         if (scrubClip != null && !showGraph) Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp).testTag("props:scrub")) {
             ClipScrubStrip(state, scrubClip, null, Modifier.fillMaxWidth().height(38.dp), gsNow)

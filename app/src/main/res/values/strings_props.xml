@@ -196,6 +196,7 @@
     <string name="clipsheet_graph">Graph</string>
     <string name="clipsheet_no_keys">No keyframes yet. Tap + to add one at the playhead.</string>
     <string name="clipsheet_all_animated">All animated</string>
+    <string name="clipsheet_graph_back">Back to all the properties</string>
     <string name="clipsheet_fit">Fit</string>
     <string name="clipsheet_zoom_in">Zoom in on the time</string>
     <string name="clipsheet_zoom_out">Zoom out on the time</string>

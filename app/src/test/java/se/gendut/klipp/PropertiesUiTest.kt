@@ -745,14 +745,6 @@ class PropertiesUiTest {
             rule.waitForIdle()
             return nv
         }
-        // a drag on the scale beside the graph changes nothing there (it is the panel's: see ShellTest.aDragBesideTheGraphScrollsTheSheet)
-        rule.onNodeWithTag("kfgraphscale:scale").performTouchInput {
-            down(Offset(width / 2f, height / 4f))
-            for (i in 1..20) moveTo(Offset(width / 2f, height / 4f + height / 3f * i / 20f))
-            up()
-        }
-        rule.waitForIdle()
-        rule.onNodeWithTag("kfgraphview:scale").performScrollTo()
         // two fingers in the graph dragged down by a third of it: the values follow them, higher ones come into sight
         var moved = 0f
         var h = 0f
@@ -813,6 +805,109 @@ class PropertiesUiTest {
         val (lo4, hi4) = graphRange(fake.p.kf.getValue("scale"))
         assertEquals(hi4, pointToTop(yOf(wider, h, lo4, hi4)), (hi4 - lo4) * 0.03)
         rule.onRoot().captureRoboImage("$dir/31f_graf_anpassa.png")
+        // a thumb dragged down the scale beside the graph: the values zoom out around the middle (exp(drag / 90 dp), from
+        // where the drag got past the slop) – nothing is changed, and the point at the top goes to the wider scale's top
+        val n = fake.log.size
+        var factor = 1.0
+        rule.onNodeWithTag("kfgraphscale:scale").performTouchInput {
+            val x = width / 2f; val y0 = height * 0.2f; val step = height * 0.5f / 20f
+            val k0 = (1..20).first { it * step > viewConfiguration.touchSlop }
+            factor = kotlin.math.exp(((20 - k0) * step / (90f * density)).toDouble())
+            down(Offset(x, y0)); for (i in 1..20) moveTo(Offset(x, y0 + step * i)); up()
+        }
+        rule.waitForIdle()
+        assertEquals("nothing changed: ${fake.log.drop(n)}", n, fake.log.size)
+        val (lo5, hi5) = zoomRange(lo4 to hi4, factor)
+        assertTrue("wider: $lo5..$hi5", hi5 - lo5 > (hi4 - lo4) * 1.3)
+        assertEquals(hi5, pointToTop(yOf(hi4, h, lo5, hi5)), (hi5 - lo5) * 0.03)
+    }
+
+    /** The grid's lines and the scale's labels: round values, about as many as asked for. */
+    @Test
+    fun theGraphsGridIsAtRoundValues() {
+        assertEquals(listOf(500.0, 1000.0, 1500.0), valueTicks(257.0 to 1950.0, 3.5f))
+        assertEquals(listOf(-50.0, 0.0, 50.0, 100.0), valueTicks(-60.0 to 110.0, 4f))
+        assertEquals(listOf(97.5, 100.0, 102.5), valueTicks(96.0 to 104.0, 3f))
+        assertTrue(valueTicks(5.0 to 5.0, 4f).isEmpty())
+    }
+
+    /**
+     * A keyframe dragged along its lane catches on another property's keyframe near the finger (its exact time, with a
+     * line across the lanes while it holds); away from them it goes by frames as before.
+     */
+    @Test
+    fun aDraggedKeyframeCatchesOnOtherPropertiesKeyframes() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf(
+                "position" to listOf(UiKf(1f, 100L, "Linear", listOf(100.0, 100.0)), UiKf(3.02f, 302L, "Linear", listOf(500.0, 300.0))),
+                "scale" to listOf(UiKf(1f, 100L, "Linear", listOf(50.0)), UiKf(5f, 500L, "Linear", listOf(100.0))),
+            ))
+        }
+        val st = state(fake).apply { playhead = 2f }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        val n = fake.log.size
+        // scale's keyframe at 5 s dragged to just past 3 s (within the catch of position's at 3.02 s), held there
+        rule.onNodeWithTag("lane:scale").performTouchInput {
+            val y = height / 2f
+            down(Offset(width * 5f / 8f, y))
+            for (i in 1..20) moveTo(Offset(width * (5f - 1.95f * i / 20f) / 8f, y))
+        }
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("$dir/31h_graf_snap.png")
+        rule.onNodeWithTag("lane:scale").performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals("move scale 500 -> 3.02", fake.log.drop(n).first { it.startsWith("move") })
+        // far from any other keyframe: by frames, where the finger is
+        val m = fake.log.size
+        rule.onNodeWithTag("lane:scale").performTouchInput {
+            val y = height / 2f
+            down(Offset(width * 1f / 8f, y)); for (i in 1..20) moveTo(Offset(width * (1f + 5f * i / 20f) / 8f, y)); up()
+        }
+        rule.waitForIdle()
+        assertEquals("move scale 100 -> 6.0", fake.log.drop(m).first { it.startsWith("move") })
+    }
+
+    /**
+     * A double tap in a curve puts it over the whole sheet (no tools or modes over it, its keyframes' bar kept); back –
+     * the button with its name, or another double tap – shows the lanes again.
+     */
+    @Test
+    fun aDoubleTapPutsTheCurveOverTheWholeSheet() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf(
+                "scale" to listOf(UiKf(1f, 100L, "Linear", listOf(50.0)), UiKf(4f, 400L, "Linear", listOf(100.0))),
+            ))
+        }
+        val st = state(fake).apply { playhead = 2f }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        val small = rule.onNodeWithTag("kfgraphview:scale").fetchSemanticsNode().boundsInRoot
+        val n = fake.log.size
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput { doubleClick(Offset(width * 0.8f, height * 0.9f)) }
+        rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+        rule.onNodeWithTag("graph:big").assertExists()
+        rule.onNodeWithTag("propTab:motion").assertDoesNotExist()
+        rule.onNodeWithTag("propMode:graph").assertDoesNotExist()
+        rule.onNodeWithTag("graph:keyBar").assertExists()
+        rule.onNodeWithTag("graph:back").assertTextContains("Skala", substring = true)
+        val big = rule.onNodeWithTag("kfgraphview:scale").fetchSemanticsNode().boundsInRoot
+        assertTrue("taller: $small → $big", big.height > small.height * 2)
+        assertEquals("nothing changed: ${fake.log.drop(n)}", n, fake.log.size)
+        rule.onRoot().captureRoboImage("$dir/31i_graf_stor.png")
+        // back by the button
+        rule.onNodeWithTag("graph:back").performClick(); rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+        rule.onNodeWithTag("graph:big").assertDoesNotExist()
+        rule.onNodeWithTag("propTab:motion").assertExists()
+        rule.onNodeWithTag("lane:scale").assertExists()
+        // and by another double tap
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput { doubleClick(Offset(width * 0.8f, height * 0.9f)) }
+        rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+        rule.onNodeWithTag("graph:big").assertExists()
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput { doubleClick(Offset(width * 0.8f, height * 0.9f)) }
+        rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+        rule.onNodeWithTag("graph:big").assertDoesNotExist()
+        rule.onNodeWithTag("propMode:graph").assertIsSelected()
     }
 
     @Test

@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -302,23 +303,30 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
         kotlinx.coroutines.delay(320)
         inSight.bringIntoView()
     }
+    // the chosen curve over the whole sheet: back (or another double tap in it) shows the lanes again; it ends when
+    // its keyframes go (an undo) or the sheet closes
+    LaunchedEffect(sel.anim.key, sel.anim.animated) { if (!sel.anim.animated || sel.anim.onValue == null) view.big = false }
+    androidx.compose.runtime.DisposableEffect(view) { onDispose { view.big = false } }
+    androidx.activity.compose.BackHandler(enabled = view.big) { haptics.tick(); view.big = false }
     Column(modifier) {
-        GraphTop(groups, filter, view, sel.anim, onFilter = { haptics.tick(); filter = it })
+        GraphTop(groups, filter, view, sel.anim, onFilter = { haptics.tick(); filter = it }, big = if (view.big) sel.label else null)
         GraphRuler(sel.anim)
-        val line = K.OnSurface
+        if (view.big) {
+            androidx.compose.foundation.layout.BoxWithConstraints(
+                Modifier.weight(1f).fillMaxWidth().graphLines(sel.anim) { size.height }.testTag("graph:big"),
+            ) {
+                KfGraph(sel.anim, lead = GRAPH_NAMES, height = (maxHeight - 10.dp).coerceAtLeast(80.dp), modifier = Modifier.padding(top = 6.dp),
+                    zoomStrip = false, trail = SHEET_TRAIL, playhead = false, onDoubleTap = { view.big = false })
+            }
+            GraphKeyBar(sel)
+            return@Column
+        }
         // (where the last lane or curve ends in the list: the playhead's line stops there)
         var lanesEnd by remember { androidx.compose.runtime.mutableIntStateOf(0) }
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).testTag("clipGraph")
                 // one playhead across the lanes and the curve, down to the last of them (as on the ruler above them)
-                .drawWithContent {
-                    drawContent()
-                    val v = sel.anim.view
-                    val left = 16.dp.toPx() + GRAPH_NAMES.toPx()
-                    val w = size.width - left - 16.dp.toPx() - SHEET_TRAIL.toPx()
-                    val f = (sel.anim.frac(sel.anim.playhead) - v.a) / (v.b - v.a)
-                    if (f in 0f..1f) drawRect(line, Offset(left + f * w - 1.dp.toPx(), 0f), Size(2.dp.toPx(), lanesEnd.toFloat()))
-                },
+                .graphLines(sel.anim) { lanesEnd.toFloat() },
         ) {
             for ((gi, gs) in shown.withIndex()) {
                 val (g, es) = gs
@@ -369,9 +377,10 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
                         Spacer(Modifier.width(SHEET_TRAIL))
                     }
                     AnimatedVisibility(open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                        // (a double tap in it: this curve over the whole sheet)
                         KfGraph(e.anim, lead = GRAPH_NAMES, height = 104.dp,
                             modifier = if (on) Modifier.bringIntoViewRequester(inSight) else Modifier,
-                            zoomStrip = false, trail = SHEET_TRAIL, playhead = false)
+                            zoomStrip = false, trail = SHEET_TRAIL, playhead = false, onDoubleTap = { choose(e); view.big = true })
                     }
                 }
             }
@@ -384,6 +393,24 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
     }
 }
 
+/**
+ * Over the graph's lanes and curves, down to [end] px: the playhead's line, and – while a dragged keyframe has caught on
+ * another one's time – a line there.
+ */
+private fun Modifier.graphLines(anim: AnimUi, end: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Float): Modifier = drawWithContent {
+    drawContent()
+    val v = anim.view
+    val left = 16.dp.toPx() + GRAPH_NAMES.toPx()
+    val w = size.width - left - 16.dp.toPx() - SHEET_TRAIL.toPx()
+    fun x(f: Float) = left + (f - v.a) / (v.b - v.a) * w
+    val f = anim.frac(anim.playhead)
+    if (f in v.a..v.b) drawRect(K.OnSurface, Offset(x(f) - 1.dp.toPx(), 0f), Size(2.dp.toPx(), end()))
+    v.snapAt?.let { t ->
+        val sf = anim.frac(t)
+        if (sf in v.a..v.b) drawRect(K.Primary, Offset(x(sf) - 0.75f.dp.toPx(), 0f), Size(1.5f.dp.toPx(), end()))
+    }
+}
+
 /** A thin line under a row of the graph (as wide as the rows' padding leaves). */
 private fun Modifier.rowLine(): Modifier = drawBehind {
     val x = 16.dp.toPx()
@@ -392,12 +419,28 @@ private fun Modifier.rowLine(): Modifier = drawBehind {
 
 /** Over the graph: which properties (a menu), Fit, and the time zoom out and in – each 48 dp to touch. */
 @Composable
-private fun GraphTop(groups: List<GraphGroup>, filter: String?, view: KfView, anim: AnimUi, onFilter: (String?) -> Unit) {
+private fun GraphTop(groups: List<GraphGroup>, filter: String?, view: KfView, anim: AnimUi, onFilter: (String?) -> Unit,
+                     /** The curve over the whole sheet: its property's name, with back to the lanes, instead of the menu. */
+                     big: String? = null) {
     val haptics = rememberHaptics()
     var menu by remember { mutableStateOf(false) }
     val allLabel = stringResource(R.string.clipsheet_all_animated)
     Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) {
+        if (big != null) Box(Modifier.weight(1f)) {
+            val backDesc = stringResource(R.string.clipsheet_graph_back)
+            Box(
+                Modifier.height(48.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button) { haptics.tick(); view.big = false }
+                    .semantics { contentDescription = backDesc }.testTag("graph:back"),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Row(Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(K.Primary).padding(start = 8.dp, end = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Ic.Back, null, tint = K.OnPrimary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(big, color = K.OnPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        } else Box(Modifier.weight(1f)) {
             Box(
                 Modifier.height(48.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button) { haptics.tick(); menu = true }
                     .testTag("graph:filter"),

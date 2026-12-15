@@ -94,6 +94,12 @@ class KfView {
     fun toggleGraph(key: String) { graphs = if (key in graphs) graphs - key else graphs + key }
     /** The clip sheet's Values: a lane's graph button goes to Graph with that property chosen (set by the sheet). */
     var openGraph: ((String) -> Unit)? = null
+    /** The clip sheet's Graph: the chosen property's curve over the whole sheet (a double tap in the curve, or back). */
+    var big by mutableStateOf(false)
+    /** The times a dragged keyframe catches on: every other property's keyframes (set by the panel; [String] = the lane's key). */
+    var snapTimes: (String) -> List<Float> = { emptyList() }
+    /** Where a dragged keyframe has caught on another one's time (the sheet's graph draws a line there), else null. */
+    var snapAt by mutableStateOf<Float?>(null)
 
     companion object {
         /** At most 50× zoom. */
@@ -358,6 +364,8 @@ internal fun LaneTrack(
                     // clamped like the drawing: a keyframe outside the clip (after a trim) sits at the lane's edge and is grabbed there
                     fun xOf(t: Float) = (((t - a.clipStart) / span).coerceIn(0f, 1f) - v.a) / (v.b - v.a) * size.width
                     val hit = a.keys.minByOrNull { abs(xOf(it.t) - down.position.x) }?.takeIf { abs(xOf(it.t) - down.position.x) < 16.dp.toPx() }
+                    // (other properties' keyframes, inside the clip: what a dragged one catches on)
+                    val others = if (hit == null) emptyList() else v.snapTimes(a.key).filter { it >= a.clipStart && it <= a.clipEnd }.distinct()
                     var moved = false
                     var cancelled = false
                     val longPress = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
@@ -407,17 +415,21 @@ internal fun LaneTrack(
                             moved = true
                         }
                         if (moved && hit != null) {
-                            val nt = snapFrame(tOf(c.position.x))
-                            if (drag?.second != nt) haptics.tick()
+                            // it catches on another property's keyframe near the finger (a line shows where, in the graph)
+                            val near = others.minByOrNull { abs(xOf(it) - c.position.x) }?.takeIf { abs(xOf(it) - c.position.x) <= 10.dp.toPx() }
+                            val nt = near ?: snapFrame(tOf(c.position.x))
+                            if (drag?.second != nt) { if (near != null && v.snapAt != near) haptics.confirm() else haptics.tick() }
+                            v.snapAt = near
                             drag = hit to nt
                             c.consume()
                         } else if (moved) {
                             // scrub the playhead along the lane
                             a.onJump(tOf(c.position.x)); c.consume()
                         }
-                    } } catch (e: kotlin.coroutines.cancellation.CancellationException) { drag = null; throw e }
+                    } } catch (e: kotlin.coroutines.cancellation.CancellationException) { drag = null; v.snapAt = null; throw e }
                     val d = drag
                     drag = null
+                    v.snapAt = null
                     if (cancelled) return@awaitEachGesture
                     when {
                         d != null -> { haptics.confirm(); a.onMove(d.first, d.second); a.onJump(d.second) }
@@ -617,9 +629,12 @@ internal fun KfGraph(
     trail: androidx.compose.ui.unit.Dp = GRAPH_TRAIL,
     /** The playhead drawn in the graph (the clip sheet draws one line across its lanes and graph instead). */
     playhead: Boolean = true,
+    /** A double tap in the graph (the clip sheet: the curve over the whole sheet, or back). */
+    onDoubleTap: (() -> Unit)? = null,
 ) {
     val haptics = rememberHaptics()
     val a by rememberUpdatedState(anim)
+    val double by rememberUpdatedState(onDoubleTap)
     // what a drag changes, kept after release until the engine's keyframes arrive (no jump back)
     var value by remember { mutableStateOf<Triple<Long, Int, Double>?>(null) }
     var infl by remember { mutableStateOf<Triple<Long, Boolean, Double>?>(null) }
@@ -662,13 +677,17 @@ internal fun KfGraph(
         Row(verticalAlignment = Alignment.CenterVertically) {
             // the value scale beside the graph: a double tap fits it to the keyframes; a drag there scrolls the panel (only
             // a drag in the graph changes anything – two fingers there show other values)
-            GraphScale(anim, range, lead, height, onFit = { range = graphRange(anim.keys) })
+            GraphScale(anim, range, lead, height, onFit = { range = graphRange(anim.keys) }, onZoom = { range = zoomRange(range, it) })
             Box(Modifier.weight(1f).height(height)) {
             Canvas(
                 Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(K.Deep).testTag("kfgraphview:${anim.key}")
                     .pointerInput(Unit) {
+                        // (the last tap's release, for a double tap)
+                        var lastTap = 0L
+                        var lastTapAt = Offset.Zero
                         awaitEachGesture {
                             val down = awaitFirstDown()
+                            var upAt = down.uptimeMillis
                             val g = Geo(a, size.width.toFloat(), size.height.toFloat(), range)
                             val ks = shown()
                             val grab = 22.dp.toPx()
@@ -756,7 +775,7 @@ internal fun KfGraph(
                                 }
                                 // (the pointer lost, or the system taking the gesture away: called off – nothing saved)
                                 val ch = ev.changes.firstOrNull { it.id == down.id } ?: run { cancelled = true; null } ?: break
-                                if (!ch.pressed) { if (ev.isSystemCancel()) cancelled = true; break }
+                                if (!ch.pressed) { if (ev.isSystemCancel()) cancelled = true; upAt = ch.uptimeMillis; break }
                                 if (!moved && (ch.position - down.position).getDistance() > viewConfiguration.touchSlop / 2) moved = true
                                 // (kept before the slop too: the panel doesn't take it as a scroll)
                                 if (!moved) { ch.consume(); continue }
@@ -805,6 +824,16 @@ internal fun KfGraph(
                                 return@awaitEachGesture
                             }
                             val h = handle; val pt = point
+                            // a second tap close to the first one, soon after it: the double tap's (after the tap's own jump)
+                            if (!moved && double != null) {
+                                val twice = upAt - lastTap < viewConfiguration.doubleTapTimeoutMillis && (down.position - lastTapAt).getDistance() < 40.dp.toPx()
+                                if (twice) {
+                                    lastTap = 0L
+                                    haptics.confirm(); double?.invoke()
+                                    return@awaitEachGesture
+                                }
+                                lastTap = upAt; lastTapAt = down.position
+                            }
                             when {
                                 h != null && moved -> infl?.let { (_, out, ni) ->
                                     haptics.confirm()
@@ -824,8 +853,11 @@ internal fun KfGraph(
             ) {
                 val g = Geo(anim, size.width, size.height, range)
                 val ks = shown()
-                // grid: a line at each quarter of the range
-                for (q in 1..3) drawLine(K.OutlineVar.copy(alpha = 0.35f), Offset(0f, size.height * q / 4f), Offset(size.width, size.height * q / 4f), 1f)
+                // grid: a line at each round value the scale names (zero a little brighter)
+                for (gv in valueTicks(range, size.height / 30.dp.toPx())) {
+                    val gy = g.y(gv)
+                    drawRect(K.Outline.copy(alpha = if (gv == 0.0) 0.6f else 0.32f), Offset(0f, gy - 0.5f.dp.toPx()), Size(size.width, 1.dp.toPx()))
+                }
                 val colors = listOf(K.Primary, K.Teal)
                 val step = 3.dp.toPx()
                 for (c in 0 until comps) {
@@ -916,25 +948,40 @@ private fun GraphZoom(anim: AnimUi, height: androidx.compose.ui.unit.Dp, onZoom:
 }
 
 /**
- * The graph's value scale, in the [lead] beside it: the top, middle and bottom values at their heights on a track.
- * Dragged up or down it moves the values shown ([onPan], in value units: content follows the finger); a double tap
- * fits it to the keyframes ([onFit]).
+ * The graph's value scale, in the [lead] beside it: the round values of the grid at their heights, on a track.
+ * Dragged up with a thumb it zooms the values in (finer), down out (wider) – [onZoom]: the factor, around the middle;
+ * a double tap fits it to the keyframes ([onFit]).
  */
 @Composable
 private fun GraphScale(anim: AnimUi, range: Pair<Double, Double>, lead: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp,
-                       onFit: () -> Unit) {
+                       onFit: () -> Unit, onZoom: (Double) -> Unit) {
+    val haptics = rememberHaptics()
     val fit by rememberUpdatedState(onFit)
-    val paint = remember { android.graphics.Paint().apply { isAntiAlias = true; color = android.graphics.Color.argb(170, 195, 198, 208); textAlign = android.graphics.Paint.Align.RIGHT } }
+    val zoom by rememberUpdatedState(onZoom)
+    val paint = remember { android.graphics.Paint().apply { isAntiAlias = true; color = android.graphics.Color.argb(215, 205, 208, 216); textAlign = android.graphics.Paint.Align.RIGHT } }
     Canvas(
         Modifier.width(lead).height(height).testTag("kfgraphscale:${anim.key}")
-            // a double tap, with nothing consumed: a drag here is the panel's, which scrolls
             .pointerInput(Unit) {
                 var lastUp = 0L
+                val per = 90.dp.toPx()
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    // (null when the panel took it as a scroll)
-                    val up = waitForUpOrCancellation() ?: return@awaitEachGesture
-                    if (up.uptimeMillis - lastUp < viewConfiguration.doubleTapTimeoutMillis) { lastUp = 0L; fit() } else lastUp = up.uptimeMillis
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var dragging = false
+                    var lastY = down.position.y
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!c.pressed) {
+                            if (!dragging && !ev.isSystemCancel()) {
+                                if (c.uptimeMillis - lastUp < viewConfiguration.doubleTapTimeoutMillis) { lastUp = 0L; haptics.tick(); fit() } else lastUp = c.uptimeMillis
+                            }
+                            break
+                        }
+                        // (kept from the start: the panel doesn't scroll from here)
+                        c.consume()
+                        if (!dragging && abs(c.position.y - down.position.y) > viewConfiguration.touchSlop) { dragging = true; lastY = c.position.y; haptics.tick() }
+                        if (dragging) { zoom(kotlin.math.exp((c.position.y - lastY) / per).toDouble()); lastY = c.position.y }
+                    }
                 }
             }
     ) {
@@ -942,15 +989,32 @@ private fun GraphScale(anim: AnimUi, range: Pair<Double, Double>, lead: androidx
         fun y(v: Double) = (pad + (1 - (v - range.first) / (range.second - range.first)) * (size.height - 2 * pad)).toFloat()
         val tx = size.width - 4.dp.toPx()
         drawLine(K.OutlineVar.copy(alpha = 0.7f), Offset(tx, 6.dp.toPx()), Offset(tx, size.height - 6.dp.toPx()), 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        val ticks = valueTicks(range, size.height / 30.dp.toPx())
+        // a notch on the track at each value named
+        for (v in ticks) drawRect(K.Outline.copy(alpha = 0.7f), Offset(tx - 5.dp.toPx(), y(v) - 0.5f.dp.toPx()), Size(5.dp.toPx(), 1.dp.toPx()))
         drawContext.canvas.nativeCanvas.run {
             paint.textSize = 10.sp.toPx()
             val right = size.width - 12.dp.toPx()
-            val mid = (range.first + range.second) / 2
-            drawText(anim.format(range.second.toFloat()), right, (y(range.second) + 10.sp.toPx()).coerceAtMost(size.height), paint)
-            drawText(anim.format(mid.toFloat()), right, y(mid) + 4.sp.toPx(), paint)
-            drawText(anim.format(range.first.toFloat()), right, y(range.first), paint)
+            val half = 3.5f.sp.toPx()
+            for (v in ticks) drawText(anim.format(v.toFloat()), right, (y(v) + half).coerceIn(10.sp.toPx() - 2f, size.height), paint)
         }
     }
+}
+
+/**
+ * The round values in [range] for a grid of about [lines] lines (1, 2, 2.5 or 5 times a power of ten apart), so the
+ * scale's labels and the graph's lines are at the same, readable values.
+ */
+internal fun valueTicks(range: Pair<Double, Double>, lines: Float): List<Double> {
+    val span = range.second - range.first
+    if (!(span > 0) || !span.isFinite()) return emptyList()
+    val want = lines.coerceIn(2f, 12f)
+    val p = Math.pow(10.0, kotlin.math.floor(kotlin.math.log10(span / want)))
+    // (the round step whose count of lines is nearest the one asked for)
+    val step = listOf(1.0, 2.0, 2.5, 5.0, 10.0, 20.0).map { it * p }.minBy { abs(span / it - want) }
+    val first = kotlin.math.ceil(range.first / step) * step
+    return generateSequence(first) { it + step }.takeWhile { it <= range.second + step * 1e-6 }.take(40)
+        .map { if (abs(it) < step * 1e-6) 0.0 else it }.toList()
 }
 
 /**
