@@ -380,6 +380,17 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         // one bar for everything about the clip; a dot marks the tools that are in use
         val gsNow = LocalGradeState.current
         val layerFx = gsNow?.shown(p.id)?.layer
+        // (a crop's and a mask's keyframes are caught on too – not by their own rows: they move together)
+        run {
+            val saved = gsNow?.of(p.id)?.layer
+            val info = if (p.isTitle || p.isAudio) null else gsNow?.clipInfo?.let { ci -> remember(p.id, ci, state.clips.firstOrNull { it.id == p.id }) { ci(p.id) } }
+            fun times(m: se.gendut.klipp.engine.LayerMask?) = if (m == null || info == null) emptyList() else m.keys.map { info.timelineAt(it.t) }
+            val cropT = times(saved?.crop); val maskT = times(saved?.mask)
+            kfView.snapTimes = { k ->
+                p.kf.filterKeys { it != k }.values.flatten().map { it.t } +
+                    (if (k.startsWith("crop.")) emptyList() else cropT) + (if (k.startsWith("mask.")) emptyList() else maskT)
+            }
+        }
         val moved = (p.x ?: (p.seqW / 2f)) != p.seqW / 2f || (p.y ?: (p.seqH / 2f)) != p.seqH / 2f || p.scale != 100f || p.rotation != 0f
         val fades = p.fadeIn != null || p.fadeOut != null
         val motionTab = ToolTab(stringResource(R.string.properties_motion), Ic.Center, "propTab:motion", moved)
@@ -499,6 +510,28 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         // Graph: the keyframes of the tool's curves (simple mode has no keyframes; a crop's or a mask's keyframes have no
         // curve and stay under their sliders)
         val fmtPos = { v: Float -> "%.0f".format(v) }
+        // a crop's or a mask's keyframes as curves (the saved ones: a drag's live picture doesn't move the graph's keys)
+        val boxInfo = scrubClip
+        @Composable fun boxEntries(crop: Boolean): List<GraphEntry> {
+            val gs = gsNow ?: return emptyList()
+            val info = boxInfo ?: return emptyList()
+            val fx0 = gs.of(p.id).layer
+            val box = (if (crop) fx0?.crop else fx0?.mask) ?: return emptyList()
+            fun base() = gs.of(p.id).layer ?: se.gendut.klipp.engine.LayerFx()
+            fun with(f: se.gendut.klipp.engine.LayerFx, m: se.gendut.klipp.engine.LayerMask) =
+                if (crop) f.copy(crop = cropOrNull(m)) else f.copy(mask = m)
+            val put: (se.gendut.klipp.engine.LayerMask) -> Unit = { m -> gs.set(p.id, gs.of(p.id).copy(layer = with(base(), m).takeUnless { it.isNone })) }
+            val showLive: (se.gendut.klipp.engine.LayerMask) -> Unit = { m -> gs.setLive(p.id, gs.of(p.id).copy(layer = with(base(), m))) }
+            val pairs = if (crop) listOf(BoxPair.CROP_LR to R.string.clipsheet_graph_crop_lr, BoxPair.CROP_TB to R.string.clipsheet_graph_crop_tb)
+                else listOf(BoxPair.MASK_XY to R.string.clipsheet_graph_mask_xy, BoxPair.MASK_WH to R.string.clipsheet_graph_mask_wh)
+            return pairs.map { (pair, label) ->
+                val a = boxGraphAnim(pair, info, box, state, kfView, put, showLive, liveEnd = { scope.launch { gs.endLive() } }, liveDrop = { gs.dropLive() })
+                GraphEntry(stringResource(label), a) {
+                    val at = box.at(info.srcAt(state.playhead))
+                    pair.read(at.cx, at.cy, at.w, at.h).joinToString(", ") { "%.0f %%".format(it) }
+                }
+            }
+        }
         @Composable fun entriesFor(tag: String): List<GraphEntry> = if (simple) emptyList() else when (tag) {
             "propTab:motion", "titleTab:place" -> listOfNotNull(
                 anim("position")?.let { a -> GraphEntry(stringResource(R.string.design_position), a) { "${fmtPos(p.x ?: p.seqW / 2f)}, ${fmtPos(p.y ?: p.seqH / 2f)}" } },
@@ -507,6 +540,9 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
                 if (p.isTitle) anim("opacity")?.let { a -> GraphEntry(stringResource(R.string.properties_opacity), a) { fmtNum(p.opacity, " %") } } else null,
             )
             "propTab:blend" -> listOfNotNull(anim("opacity")?.let { a -> GraphEntry(stringResource(R.string.properties_opacity), a) { fmtNum(p.opacity, " %") } })
+            // a crop's and a mask's keyframes (while there is one): their values in pairs, as their sliders pair them
+            "propTab:crop" -> boxEntries(true)
+            "propTab:mask" -> boxEntries(false)
             "propTab:volume" -> listOfNotNull(anim("level")?.let { a -> GraphEntry(stringResource(R.string.properties_volume), a) { "%+.1f dB".format(p.levelDb).replace('-', '−') } })
             else -> emptyList()
         }
@@ -797,6 +833,108 @@ private fun boxAnim(
         },
         view = view,
         onDelete = { k -> box.keys.firstOrNull { Math.round(it.t * 1e6) == k.mt }?.let { mk -> put(box.copy(keys = box.keys - mk)) } },
+    )
+}
+
+/**
+ * The two values a crop's or a mask's row in the clip sheet's graph shows, as their sliders pair them – in percent of
+ * the picture: the crop's left and right or top and bottom edges, the mask's centre or size.
+ */
+internal enum class BoxPair(val key: String, val limits: ClosedFloatingPointRange<Double>) {
+    CROP_LR("crop.lr", 0.0..98.0), CROP_TB("crop.tb", 0.0..98.0), MASK_XY("mask.xy", 0.0..100.0), MASK_WH("mask.wh", 2.0..150.0);
+
+    fun read(cx: Float, cy: Float, w: Float, h: Float): List<Double> = when (this) {
+        CROP_LR -> listOf(cx - w / 2f, 1f - cx - w / 2f)
+        CROP_TB -> listOf(cy - h / 2f, 1f - cy - h / 2f)
+        MASK_XY -> listOf(cx, cy)
+        MASK_WH -> listOf(w, h)
+    }.map { Math.round(it * 1e5) / 1e3 }
+
+    /** Keyframe [k] with this pair set to [v] (percent; the other values kept, the crop's edges as its sliders keep them). */
+    fun write(k: se.gendut.klipp.engine.MaskKey, v: List<Double>): se.gendut.klipp.engine.MaskKey {
+        val a = (v.getOrNull(0) ?: return k).toFloat() / 100f
+        val b = (v.getOrNull(1) ?: return k).toFloat() / 100f
+        val m = se.gendut.klipp.engine.LayerMask(cx = k.cx, cy = k.cy, w = k.w, h = k.h)
+        val n = when (this) {
+            CROP_LR -> m.withEdges(a, k.cy - k.h / 2f, b, 1f - k.cy - k.h / 2f)
+            CROP_TB -> m.withEdges(k.cx - k.w / 2f, a, 1f - k.cx - k.w / 2f, b)
+            MASK_XY -> m.copy(cx = a.coerceIn(0f, 1f), cy = b.coerceIn(0f, 1f))
+            MASK_WH -> m.copy(w = a.coerceIn(0.02f, 1.5f), h = b.coerceIn(0.02f, 1.5f))
+        }
+        // (set by hand: no longer the track's – it is animation now, as a slider's change makes it)
+        return k.copy(cx = n.cx, cy = n.cy, w = n.w, h = n.h, tracked = false)
+    }
+}
+
+/**
+ * A crop's or a mask's keyframes as a row of the clip sheet's graph ([pair]: which two values): the keyframes in
+ * source time shown in timeline time, their values, ease (linear, smooth, hold – no handles), add or remove at the
+ * playhead, moved in time; [put] saves the box, [live] shows a dragged value before it is let go.
+ */
+private fun boxGraphAnim(
+    pair: BoxPair, info: ColorClip, box: se.gendut.klipp.engine.LayerMask, state: EditorState, view: KfView,
+    put: (se.gendut.klipp.engine.LayerMask) -> Unit, live: (se.gendut.klipp.engine.LayerMask) -> Unit,
+    liveEnd: () -> Unit, liveDrop: () -> Unit,
+): AnimUi {
+    // half a frame in source time: this close counts as the same keyframe
+    val tol = (FRAME / 2.0) * abs(info.speed).coerceAtLeast(1e-3)
+    val lo = info.srcIn
+    val hi = info.srcIn + (info.end - info.start) * abs(info.speed)
+    fun mt(k: se.gendut.klipp.engine.MaskKey) = Math.round(k.t * 1e6)
+    fun keyOf(k: UiKf) = box.keys.firstOrNull { mt(it) == k.mt }
+    fun srcOf(t: Float): Double = info.srcAt(t)
+    // (at the clip's last frame a keyframe at its end – after it was shortened – counts as there, as under the sliders)
+    fun keySrc(): Double {
+        val s = srcOf(state.playhead)
+        if (state.playhead < lastFrame(info.start, info.end) - FRAME / 2) return s
+        val endSrc = info.srcAt(info.end)
+        return box.keys.firstOrNull { k -> abs(k.t - s) > tol && (k.t - s) * (endSrc - s) > 0 && abs(k.t - s) <= abs(endSrc - s) + tol }?.t ?: s
+    }
+    fun interpOf(i: Int) = when (i) { se.gendut.klipp.engine.MaskKey.HOLD -> "Hold"; se.gendut.klipp.engine.MaskKey.SMOOTH -> "Bezier"; else -> "Linear" }
+    return AnimUi(
+        pair.key,
+        box.keys.filter { it.t >= lo - tol && it.t <= hi + tol }.map { k ->
+            UiKf(info.timelineAt(k.t), mt(k), interpOf(k.interp), pair.read(k.cx, k.cy, k.w, k.h))
+        },
+        info.start, info.end, { state.playhead },
+        onToggle = { put(box.toggleAnimation(srcOf(state.playhead))) },
+        onKey = { put(box.toggleKey(keySrc(), tol)) },
+        onJump = { t -> state.playing = false; state.playhead = t.coerceIn(info.start, lastFrame(info.start, info.end)) },
+        onMove = { k, t -> keyOf(k)?.let { put(box.moveKey(it, srcOf(t), tol)) } },
+        onInterp = { k ->
+            keyOf(k)?.let { mk ->
+                put(box.setInterp(mk, when (mk.interp) {
+                    se.gendut.klipp.engine.MaskKey.LINEAR -> se.gendut.klipp.engine.MaskKey.SMOOTH
+                    se.gendut.klipp.engine.MaskKey.SMOOTH -> se.gendut.klipp.engine.MaskKey.HOLD
+                    else -> se.gendut.klipp.engine.MaskKey.LINEAR
+                }))
+            }
+        },
+        view = view, zoomBar = false,
+        onEase = { k, e ->
+            keyOf(k)?.let { mk ->
+                put(box.setInterp(mk, when (e) {
+                    se.gendut.klipp.engine.KfEase.EASY -> se.gendut.klipp.engine.MaskKey.SMOOTH
+                    se.gendut.klipp.engine.KfEase.HOLD -> se.gendut.klipp.engine.MaskKey.HOLD
+                    else -> se.gendut.klipp.engine.MaskKey.LINEAR
+                }))
+            }
+        },
+        onValue = { k, v -> keyOf(k)?.let { mk -> put(box.copy(keys = box.keys.map { if (it == mk) pair.write(it, v) else it })) } },
+        onLive = { ks ->
+            if (ks == null) liveEnd()
+            // (only the dragged keyframe changes: the others keep theirs, a track's keyframes still the track's)
+            else live(box.copy(keys = box.keys.map { m ->
+                ks.firstOrNull { it.mt == mt(m) }?.takeIf { it.v != pair.read(m.cx, m.cy, m.w, m.h) }?.let { pair.write(m, it.v) } ?: m
+            }))
+        },
+        onLiveDrop = liveDrop,
+        format = { "%.0f %%".format(it) },
+        onDelete = { k -> keyOf(k)?.let { mk -> put(box.copy(keys = box.keys - mk)) } },
+        reversed = info.reverse,
+        limits = pair.limits,
+        eases = listOf(se.gendut.klipp.engine.KfEase.LINEAR, se.gendut.klipp.engine.KfEase.EASY, se.gendut.klipp.engine.KfEase.HOLD),
+        boxEase = true,
     )
 }
 

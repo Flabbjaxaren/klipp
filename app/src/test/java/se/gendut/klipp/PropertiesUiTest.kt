@@ -775,6 +775,89 @@ class PropertiesUiTest {
         rule.onNodeWithTag("graph:easeMenu", useUnmergedTree = true).assert(androidx.compose.ui.test.SemanticsMatcher.keyNotDefined(androidx.compose.ui.semantics.SemanticsActions.OnClick))
     }
 
+    /**
+     * A crop's keyframes in the graph (while there is a crop): its edges in pairs, as their sliders pair them – a value
+     * dragged, the ease (only linear, smooth and hold – a crop has no others), a point moved in time, a keyframe added
+     * with the diamond; the mask's rows come with a mask.
+     */
+    @Test
+    fun aCropsAndAMasksKeyframesAreInTheGraph() {
+        val fake = FakeProps().apply { p = p.copy(clipStart = 0f, clipEnd = 8f) }
+        val st = state(fake).apply { playhead = 6f }
+        val gs = GradeState()
+        gs.clipInfo = { id -> if (id == 1L) ColorClip(1L, "c", 0f, 8f, null, 0.0, 0) else null }
+        val k0 = se.gendut.klipp.engine.MaskKey(1.0, 0.5f, 0.5f, 0.8f, 1f)
+        val k1 = se.gendut.klipp.engine.MaskKey(4.0, 0.5f, 0.5f, 0.6f, 1f, se.gendut.klipp.engine.MaskKey.SMOOTH)
+        gs.set(1L, se.gendut.klipp.engine.ClipGrade(layer = se.gendut.klipp.engine.LayerFx(crop = se.gendut.klipp.engine.LayerMask(cx = 0.5f, cy = 0.5f, w = 0.8f, h = 1f, keys = listOf(k0, k1)))))
+        fun crop() = gs.of(1L).layer!!.crop!!
+        rule.setContent { KlippTheme { androidx.compose.runtime.CompositionLocalProvider(LocalGradeState provides gs) { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        // the crop's two rows, after the motion's; no mask, no mask rows
+        for (k in listOf("crop.lr", "crop.tb")) rule.onNodeWithTag("lane:$k").assertExists()
+        rule.onNodeWithTag("lane:mask.xy").assertDoesNotExist()
+        val rot = rule.onNodeWithTag("lane:rotation").fetchSemanticsNode().boundsInRoot
+        assertTrue("after rotation", rule.onNodeWithTag("lane:crop.lr").fetchSemanticsNode().boundsInRoot.top > rot.top)
+        rule.onNodeWithTag("kfgraph:crop.lr").performScrollTo().performClick(); rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+        rule.onNodeWithTag("kfgraphview:crop.lr").assertExists()
+        rule.onRoot().captureRoboImage("$dir/31j_graf_beskar.png")
+        // the 4 s point's left edge (20 %) dragged up to 15 %: the right edge stays at 20 %
+        rule.onNodeWithTag("kfgraphview:crop.lr").performTouchInput {
+            val ks = listOf(10.0, 10.0, 20.0, 20.0).map { v -> UiKf(0f, 0L, "Linear", listOf(v)) }
+            val (lo, hi) = graphRange(ks)
+            fun y(v: Double) = (10f + (1 - (v - lo) / (hi - lo)) * (height - 20f)).toFloat()
+            down(Offset(width * 4f / 8f, y(20.0))); for (i in 1..12) moveTo(Offset(width * 4f / 8f, y(20.0 - 5.0 * i / 12))); up()
+        }
+        rule.waitForIdle()
+        val m1 = crop().keys[1]
+        assertEquals("left 15 %", 0.15f, m1.cx - m1.w / 2f, 0.01f)
+        assertEquals("right kept", 0.2f, 1f - m1.cx - m1.w / 2f, 1e-3f)
+        assertEquals("top kept", 0f, m1.cy - m1.h / 2f, 1e-3f)
+        // the ease at the 1 s keyframe: three to choose from; hold chosen
+        st.playhead = 1f; rule.waitForIdle()
+        rule.onNodeWithTag("graph:ease").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("graphEase:${se.gendut.klipp.engine.KfEase.IN}").assertDoesNotExist()
+        rule.onNodeWithTag("graphEase:${se.gendut.klipp.engine.KfEase.EASY}").assertExists()
+        rule.onNodeWithTag("graphEase:${se.gendut.klipp.engine.KfEase.HOLD}").performClick(); rule.waitForIdle()
+        assertEquals(se.gendut.klipp.engine.MaskKey.HOLD, crop().keys[0].interp)
+        // the 1 s point dragged sideways to 2 s: its keyframe moves there
+        rule.onNodeWithTag("kfgraphview:crop.lr").performTouchInput {
+            val ks = crop().keys.flatMap { BoxPair.CROP_LR.read(it.cx, it.cy, it.w, it.h) }.map { v -> UiKf(0f, 0L, "Linear", listOf(v)) }
+            val (lo, hi) = graphRange(ks)
+            val y = (10f + (1 - (10.0 - lo) / (hi - lo)) * (height - 20f)).toFloat()
+            down(Offset(width * 1f / 8f, y)); for (i in 1..12) moveTo(Offset(width * (1f + 1f * i / 12) / 8f, y)); up()
+        }
+        rule.waitForIdle()
+        assertEquals(2.0, crop().keys[0].t, 0.03)
+        // the diamond at 6 s: a third keyframe
+        st.playhead = 6f; rule.waitForIdle()
+        rule.onNodeWithTag("kf:crop.lr").performClick(); rule.waitForIdle()
+        assertEquals(3, crop().keys.size)
+        // a mask: its rows come
+        gs.set(1L, gs.of(1L).copy(layer = gs.of(1L).layer!!.copy(mask = se.gendut.klipp.engine.LayerMask())))
+        rule.waitForIdle()
+        for (k in listOf("mask.xy", "mask.wh")) rule.onNodeWithTag("lane:$k").assertExists()
+    }
+
+    /** A crop's or mask's segment blends as the mask does: smooth = smoothstep, hold keeps the media-earlier value. */
+    @Test
+    fun aBoxSegmentBlendsAsTheMask() {
+        assertEquals(15.0, boxSegment(10.0, 20.0, 0.5, "Bezier", false), 1e-9)
+        assertEquals(10.0 + 10.0 * 0.25 * 0.25 * (3 - 0.5), boxSegment(10.0, 20.0, 0.25, "Bezier", false), 1e-9)
+        assertEquals(10.0, boxSegment(10.0, 20.0, 0.7, "Hold", false), 1e-9)
+        assertEquals(20.0, boxSegment(10.0, 20.0, 0.7, "Hold", true), 1e-9)
+        assertEquals(17.0, boxSegment(10.0, 20.0, 0.7, "Linear", false), 1e-9)
+        // the same values the mask itself gives between two keyframes
+        val m = se.gendut.klipp.engine.LayerMask(keys = listOf(
+            se.gendut.klipp.engine.MaskKey(1.0, 0.2f, 0.5f, 0.4f, 0.4f, se.gendut.klipp.engine.MaskKey.SMOOTH),
+            se.gendut.klipp.engine.MaskKey(3.0, 0.6f, 0.5f, 0.4f, 0.4f)))
+        assertEquals(m.at(1.5).cx * 100.0, boxSegment(20.0, 60.0, 0.25, "Bezier", false), 1e-3)
+        // a pair written and read back: the crop's other edges kept
+        val k = se.gendut.klipp.engine.MaskKey(0.0, 0.5f, 0.45f, 0.6f, 0.7f)
+        val w = BoxPair.CROP_LR.write(k, listOf(5.0, 30.0))
+        assertEquals(listOf(5.0, 30.0), BoxPair.CROP_LR.read(w.cx, w.cy, w.w, w.h))
+        assertEquals(BoxPair.CROP_TB.read(k.cx, k.cy, k.w, k.h), BoxPair.CROP_TB.read(w.cx, w.cy, w.w, w.h))
+    }
+
     @Test
     fun theGraphsScaleShowsOtherValuesAndFitsAgain() {
         val fake = FakeProps().apply {

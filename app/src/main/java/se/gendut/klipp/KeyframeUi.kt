@@ -113,6 +113,12 @@ class KfView {
     }
 }
 
+/** Every interpolation the engine's keyframes take (KfEase), in the menus' order. */
+val KfEaseAll = listOf(
+    se.gendut.klipp.engine.KfEase.LINEAR, se.gendut.klipp.engine.KfEase.EASY, se.gendut.klipp.engine.KfEase.IN,
+    se.gendut.klipp.engine.KfEase.OUT, se.gendut.klipp.engine.KfEase.HOLD,
+)
+
 /** Everything a slider row needs for keyframes. Times in timeline seconds. */
 class AnimUi(
     val key: String,
@@ -159,6 +165,14 @@ class AnimUi(
     val reversed: Boolean = false,
     /** The values a keyframe can have (as the engine keeps them: opacity 0–100 %, scale from 0, level −60…+15 dB); null = any. */
     val limits: ClosedFloatingPointRange<Double>? = null,
+    /** The interpolations [onEase] offers (KfEase), in the menus' order. */
+    val eases: List<String> = KfEaseAll,
+    /**
+     * A crop's or a mask's keyframes: each segment blends by its media-earlier keyframe alone – linear, smooth
+     * ("Bezier": ease in and out, as smoothstep) or hold – not by the engine's handles (see LayerMask.at). The graph draws
+     * that curve and no handles.
+     */
+    val boxEase: Boolean = false,
 ) {
     val animated get() = keys.isNotEmpty()
     /** The clip fraction of timeline time [t]. */
@@ -194,7 +208,7 @@ private fun EaseMenu(k: UiKf, anim: AnimUi, onDismiss: () -> Unit, onPick: (Stri
             se.gendut.klipp.engine.KfEase.IN to R.string.keyframeui_ease_in,
             se.gendut.klipp.engine.KfEase.OUT to R.string.keyframeui_ease_out,
             se.gendut.klipp.engine.KfEase.HOLD to R.string.keyframeui_hold,
-        )) {
+        ).filter { it.first in anim.eases }) {
             androidx.compose.material3.DropdownMenuItem(
                 text = { Text(stringResource(label), color = K.OnSurface, fontSize = 14.sp) },
                 leadingIcon = { EaseIcon(ease, ease == cur, anim.reversed) },
@@ -610,7 +624,7 @@ internal fun SmallIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, de
 }
 
 /** The value of component [c] at timeline time [t] over keyframes sorted by time – the engine's curve ([reversed]: see segmentValue). */
-internal fun List<UiKf>.graphValueAt(t: Float, c: Int, reversed: Boolean = false): Double? {
+internal fun List<UiKf>.graphValueAt(t: Float, c: Int, reversed: Boolean = false, box: Boolean = false): Double? {
     if (isEmpty()) return null
     if (t <= first().t) return first().v.getOrNull(c)
     if (t >= last().t) return last().v.getOrNull(c)
@@ -619,7 +633,20 @@ internal fun List<UiKf>.graphValueAt(t: Float, c: Int, reversed: Boolean = false
     val va = a.v.getOrNull(c) ?: return null
     val vb = b.v.getOrNull(c) ?: return va
     val u = if (b.t > a.t) ((t - a.t) / (b.t - a.t)).toDouble() else 1.0
+    if (box) return boxSegment(va, vb, u, if (reversed) b.interp else a.interp, reversed)
     return se.gendut.klipp.engine.segmentValue(va, vb, u, reversed, a.interp, a.inInf, a.outInf, b.interp, b.inInf, b.outInf)
+}
+
+/**
+ * A crop's or a mask's segment at [p] (0..1 along the timeline), as LayerMask.at blends it: by its media-earlier
+ * keyframe's [interp] alone (the right one on a [reversed] clip) – a hold keeps that one's value, smooth is smoothstep
+ * (symmetric, so the same either way round), else linear.
+ */
+internal fun boxSegment(va: Double, vb: Double, p: Double, interp: String, reversed: Boolean): Double {
+    if (interp == "Hold") return if (reversed && p > 0.0) vb else va
+    val u = p.coerceIn(0.0, 1.0)
+    val e = if (interp == "Bezier") u * u * (3 - 2 * u) else u
+    return va + (vb - va) * e
 }
 
 /** The value range the graph shows: the keyframes' values with some air (a flat curve gets a band around it). */
@@ -743,7 +770,8 @@ internal fun KfGraph(
                             var handle: Triple<UiKf, Boolean, Float>? = null // key, right side on screen, segment px
                             var best = grab
                             val rev = a.reversed
-                            for ((i, k) in ks.withIndex()) {
+                            // (no handles where nothing has an influence – a crop's or a mask's keyframes)
+                            if (a.onInfluence != null) for ((i, k) in ks.withIndex()) {
                                 val y = g.y(k.v.getOrNull(0) ?: continue)
                                 val kx = g.x(k.t)
                                 if (hasOut(ks, i, rev)) {
@@ -955,7 +983,7 @@ internal fun KfGraph(
                     var first = true
                     while (x <= size.width + step) {
                         val t = g.t(x.coerceAtMost(size.width))
-                        val v = ks.graphValueAt(t, c, anim.reversed)
+                        val v = ks.graphValueAt(t, c, anim.reversed, anim.boxEase)
                         if (v != null) { val y = g.y(v); if (first) path.moveTo(x, y) else path.lineTo(x, y); first = false }
                         x += step
                     }
@@ -968,7 +996,7 @@ internal fun KfGraph(
                     else drawCircle(K.Outline, 3.5f.dp.toPx(), Offset(hx, y))
                 }
                 val rev = anim.reversed
-                for ((i, k) in ks.withIndex()) {
+                if (anim.onInfluence != null) for ((i, k) in ks.withIndex()) {
                     val y = g.y(k.v.getOrNull(0) ?: continue)
                     val kx = g.x(k.t)
                     if (hasOut(ks, i, rev)) handle(kx, kx + (g.x(ks[i + 1].t) - kx) * sideInfluence(k, true, rev).toFloat(), y, sideEases(ks, i, true, rev))

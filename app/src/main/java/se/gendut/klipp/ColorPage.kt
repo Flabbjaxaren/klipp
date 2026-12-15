@@ -210,6 +210,9 @@ class GradeState {
 
     fun setLive(id: Long, g: ClipGrade) { live = id to g; liveToken++ }
 
+    /** A live change called off (a drag the system took): the saved grade shows again at once. */
+    fun dropLive() { live = null; liveToken++ }
+
     /** Hold to compare: the clip whose picture is shown without its grade while a finger is held on it (null: none). */
     var holding by mutableStateOf<Long?>(null)
         private set

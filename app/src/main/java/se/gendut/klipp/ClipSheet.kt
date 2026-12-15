@@ -816,7 +816,7 @@ private fun GraphKeyBar(sel: GraphEntry) {
                     }
                 }
                 androidx.compose.material3.DropdownMenu(menu && here != null, { menu = false }, shape = RoundedCornerShape(20.dp), containerColor = K.SurfaceHighest) {
-                    for ((ease, label) in EASES) {
+                    for ((ease, label) in EASES.filter { it.first in anim.eases }) {
                         val on = ease == cur
                         androidx.compose.material3.DropdownMenuItem(
                             text = { Text(stringResource(label), color = K.OnSurface, fontSize = 14.sp) },
