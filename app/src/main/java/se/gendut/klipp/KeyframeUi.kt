@@ -156,6 +156,8 @@ class AnimUi(
      * segmentValue). The lane, the graph and the menu show and edit them that way.
      */
     val reversed: Boolean = false,
+    /** The values a keyframe can have (as the engine keeps them: opacity 0–100 %, scale from 0, level −60…+15 dB); null = any. */
+    val limits: ClosedFloatingPointRange<Double>? = null,
 ) {
     val animated get() = keys.isNotEmpty()
     /** The clip fraction of timeline time [t]. */
@@ -516,6 +518,8 @@ internal fun KfZoomBar(anim: AnimUi, lead: androidx.compose.ui.unit.Dp = LANE_ST
                         if (mode == 0) { val ww = v.b - v.a; v.set(x / w - ww / 2, x / w + ww / 2) }
                         val a0 = v.a; val b0 = v.b
                         var moved = false
+                        // a tick at each twentieth of the clip an end (or the whole thumb) passes
+                        var steps = (v.a * 20).toInt() to (v.b * 20).toInt()
                         down.consume()
                         while (true) {
                             val ev = awaitPointerEvent()
@@ -528,6 +532,8 @@ internal fun KfZoomBar(anim: AnimUi, lead: androidx.compose.ui.unit.Dp = LANE_ST
                                 2 -> v.set(a0, (b0 + df).coerceAtLeast(a0 + KfView.MIN_SPAN))
                                 else -> v.set(a0 + df, b0 + df)
                             }
+                            val now = (v.a * 20).toInt() to (v.b * 20).toInt()
+                            if (now != steps) { haptics.tick(); steps = now }
                             c.consume()
                         }
                         if (!moved && mode != 0) lastTap = down.uptimeMillis
@@ -754,6 +760,10 @@ internal fun KfGraph(
                             val startPlayhead = a.playhead
                             // (one finger: the view moves from where it went down – nothing lost under the slop)
                             var last = down.position
+                            // (one finger: mostly up/down moves only the values, mostly sideways only the time – the
+                            // ruler doesn't jitter while the values are scrolled; decided past the slop)
+                            var axis = 0 // 0 = both, 1 = time only, 2 = values only
+                            var axisSet = false
                             fun pan(d: Offset) {
                                 // (Geo's padding: the values span the height less 10 px at each end)
                                 val unit = (range.second - range.first) / (size.height - 20f).coerceAtLeast(1f)
@@ -812,7 +822,8 @@ internal fun KfGraph(
                                         val near = ks.filter { it.mt != pt.first.mt }.mapNotNull { it.v.getOrNull(pt.second) }
                                             .minByOrNull { abs(g.y(it) - y) }?.takeIf { abs(g.y(it) - y) <= snapPx }
                                         catch(near)
-                                        val nv = near ?: g.v(y)
+                                        // (never past what the property can be: 100 % opacity is the top, a scale stops at 0)
+                                        val nv = (near ?: g.v(y)).let { v0 -> a.limits?.let { v0.coerceIn(it) } ?: v0 }
                                         value = Triple(pt.first.mt, pt.second, nv)
                                         range = rangeShowing(range, nv)
                                     }
@@ -822,7 +833,16 @@ internal fun KfGraph(
                                         catch(k?.mt)
                                         a.onJump(k?.t ?: g.t(ch.position.x))
                                     }
-                                    else -> { pan(ch.position - last); last = ch.position }
+                                    else -> {
+                                        if (!axisSet) {
+                                            val dd = ch.position - down.position
+                                            axis = when { abs(dd.y) > 2f * abs(dd.x) -> 2; abs(dd.x) > 2f * abs(dd.y) -> 1; else -> 0 }
+                                            axisSet = true
+                                        }
+                                        val d = ch.position - last
+                                        pan(when (axis) { 1 -> Offset(d.x, 0f); 2 -> Offset(0f, d.y); else -> d })
+                                        last = ch.position
+                                    }
                                 }
                                 // the picture follows a dragged point or handle (as under a slider)
                                 if (h != null || pt != null) { a.onLive?.invoke(shown()); live = true }
@@ -852,14 +872,19 @@ internal fun KfGraph(
                                 lastTap = upAt; lastTapAt = down.position
                             }
                             when {
+                                // (let go where it was – the same value, or a limit it already had: nothing to save, and
+                                // the keyframes won't change, so what the drag showed goes now rather than staying)
                                 h != null && moved -> infl?.let { (_, out, ni) ->
                                     haptics.confirm()
                                     val ease = se.gendut.klipp.engine.handleEase(mediaPrev(ks, ks.indexOf(h.first), a.reversed)?.interp, h.first.interp, out)
-                                    a.onInfluence?.invoke(h.first, if (out) null else ni, if (out) ni else null, ease)
+                                    val was = if (out) h.first.outInf else h.first.inInf
+                                    if (abs(ni - was) < 1e-9 && (ease == null || ease == h.first.interp)) infl = null
+                                    else a.onInfluence?.invoke(h.first, if (out) null else ni, if (out) ni else null, ease)
                                 }
                                 pt != null && moved -> value?.let { (_, c, nv) ->
                                     haptics.confirm()
-                                    a.onValue?.invoke(pt.first, pt.first.v.toMutableList().also { it[c] = nv })
+                                    if (abs(nv - pt.first.v[c]) < 1e-9) value = null
+                                    else a.onValue?.invoke(pt.first, pt.first.v.toMutableList().also { it[c] = nv })
                                 }
                                 pt != null -> { haptics.tick(); a.onJump(pt.first.t) }
                                 h == null && !moved -> a.onJump(g.t(down.position.x))
@@ -993,6 +1018,8 @@ private fun GraphScale(anim: AnimUi, range: Pair<Double, Double>, lead: androidx
                     if (down.position.x < size.width - zone) return@awaitEachGesture
                     var dragging = false
                     var lastY = down.position.y
+                    var startY = lastY
+                    var lastStep = 0
                     while (true) {
                         val ev = awaitPointerEvent()
                         val c = ev.changes.firstOrNull { it.id == down.id } ?: break
@@ -1004,8 +1031,13 @@ private fun GraphScale(anim: AnimUi, range: Pair<Double, Double>, lead: androidx
                         }
                         // (kept from the start: the panel doesn't scroll from here)
                         c.consume()
-                        if (!dragging && abs(c.position.y - down.position.y) > viewConfiguration.touchSlop) { dragging = true; lastY = c.position.y; haptics.tick() }
-                        if (dragging) { zoom(kotlin.math.exp((c.position.y - lastY) / per).toDouble()); lastY = c.position.y }
+                        if (!dragging && abs(c.position.y - down.position.y) > viewConfiguration.touchSlop) { dragging = true; lastY = c.position.y; startY = lastY; haptics.tick() }
+                        if (dragging) {
+                            zoom(kotlin.math.exp((c.position.y - lastY) / per).toDouble()); lastY = c.position.y
+                            // a tick at each quarter more or less zoom (from where the drag began)
+                            val step = kotlin.math.floor((c.position.y - startY) / (per * kotlin.math.ln(1.25f))).toInt()
+                            if (step != lastStep) { haptics.tick(); lastStep = step }
+                        }
                     }
                 }
             }

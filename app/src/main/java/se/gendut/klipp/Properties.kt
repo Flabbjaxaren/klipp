@@ -138,7 +138,6 @@ fun PropSlider(
     Column(
         (if (enabled) Modifier else Modifier.graphicsLayer { alpha = 0.45f }.semantics { disabled() })
             .then(if (dense) Modifier.drawBehind {
-                val x = 16.dp.toPx()
                 if (anim != null && anim.animated) {
                     val ix = 8.dp.toPx()
                     val t = if (goesFrom) 0f else 4.dp.toPx()
@@ -148,7 +147,6 @@ fun PropSlider(
                     drawPath(Path().apply { addRoundRect(RoundRect(Rect(ix, t, size.width - ix, b), topLeft = top, topRight = top, bottomLeft = bottom, bottomRight = bottom)) },
                         K.SurfaceHigh.copy(alpha = 0.55f))
                 }
-                if (!goesOn) drawRect(K.OutlineVar.copy(alpha = 0.6f), Offset(x, size.height - 1f), Size(size.width - 2 * x, 1f))
             }.padding(top = if (goesFrom) 0.dp else 8.dp, bottom = if (goesOn) 0.dp else 6.dp) else Modifier),
     ) {
     // (the track under the name – not under the stopwatch)
@@ -324,7 +322,8 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     // (pulled down it closes, as Done – the whole sheet moves: see where it is shown)
     // (the sheet ends above the system's navigation bar; its ground goes on under it)
-    Column(Modifier.fillMaxSize().background(K.Surface).navigationBarsPadding().testTag("properties")) {
+    // (darker than the cards on it: the parts stand out, as in the panels before the sheet)
+    Column(Modifier.fillMaxSize().background(K.Bg).navigationBarsPadding().testTag("properties")) {
         SheetGrip()
         // what the sheet is about – the clip's picture or sound – with the clip's name and length beside it (a title: its name)
         val groupTitle = when {
@@ -369,6 +368,8 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             onLiveDrop = { state.dropLive(p.id) },
             onDelete = { k -> backend.deleteKeyframe(p.id, key, k.mt) },
             reversed = p.reverse,
+            // (as the engine keeps them – see ProjectController.setKeyframeValue)
+            limits = when (key) { "opacity" -> 0.0..100.0; "scale" -> 0.0..Double.MAX_VALUE; "level" -> -60.0..15.0; else -> null },
             format = when (key) {
                 "level" -> { v -> "%+.1f dB".format(v).replace('-', '−') }
                 "scale", "opacity" -> { v -> fmtNum(v, " %") }
@@ -512,7 +513,8 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         val graphEntries = entriesFor(tag)
         // the graph can show the curves of every tool of the sheet (all animated ones), each under its tool's name
         val graphGroups = if (graphEntries.isEmpty()) emptyList() else tabs.distinctBy { it.tag }.mapNotNull { t ->
-            entriesFor(t.tag).takeIf { it.isNotEmpty() }?.let { GraphGroup(t.tag, t.label, t.icon, it) }
+            // (a tool with one curve is named by it: Blend's is Opacity)
+            entriesFor(t.tag).takeIf { it.isNotEmpty() }?.let { GraphGroup(t.tag, it.singleOrNull()?.label ?: t.label, t.icon, it) }
         }
         // (kept while the tools are switched: a tool without curves shows its values, the next one with curves its graph)
         var graph by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }

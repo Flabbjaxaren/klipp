@@ -268,8 +268,8 @@ class ShellTest {
         rule.onNodeWithTag("propMode:values").performClick(); rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
         assertEquals(inGraph, rule.onNodeWithTag("monitorArea").fetchSemanticsNode().boundsInRoot)
         rule.onNodeWithTag("propMode:graph").performClick(); rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
-        // (all animated: Blend's opacity under its tool's name)
-        rule.onNodeWithTag("graphGroup:propTab:blend").assertExists()
+        // (all animated: Blend's opacity, by its own name – no heading over one curve)
+        rule.onNodeWithTag("graphGroup:propTab:blend").assertDoesNotExist()
         rule.onNodeWithTag("lane:opacity").assertExists()
         fun top() = rule.onNodeWithTag("kfgraphview:position").fetchSemanticsNode().boundsInRoot.top
         val n = fake.log.size

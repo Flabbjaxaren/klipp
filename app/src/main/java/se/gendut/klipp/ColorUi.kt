@@ -192,9 +192,9 @@ fun PanelCard(
     trailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    // in the clip sheet the parts lie flat on the sheet, a title as a small label over them (the sheet has the room)
+    // in the clip sheet the parts lie on a lighter card over the darker sheet, a title as a small label over them
     if (LocalClipSheet.current) {
-        Column(modifier.fillMaxWidth()) {
+        Column(modifier.fillMaxWidth().padding(top = 4.dp).sheetCard().padding(vertical = 6.dp)) {
             if (title != null || trailing != null) {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp).heightIn(min = 30.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(title.orEmpty(), color = K.OnSurfaceVar, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))

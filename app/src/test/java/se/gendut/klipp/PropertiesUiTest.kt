@@ -700,7 +700,11 @@ class PropertiesUiTest {
         rule.onNodeWithTag("graph:filter").assertTextContains("Alla animerade", substring = true)
         rule.onNodeWithTag("lane:scale").assertExists()
         rule.onNodeWithTag("lane:opacity").assertExists()
-        rule.onNodeWithTag("graphGroup:propTab:blend").assertExists()
+        // (Blend has one curve: no "Blend" heading over it – the curve's own name; the menu says Opacity too)
+        rule.onNodeWithTag("graphGroup:propTab:blend").assertDoesNotExist()
+        rule.onNodeWithTag("graph:filter").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("graphFilter:propTab:blend").assertTextContains("Opacitet", substring = true)
+        rule.onNodeWithTag("graphFilter:all").performClick(); rule.waitForIdle()
         rule.onNodeWithTag("lane:position").assertDoesNotExist()
         rule.onRoot().captureRoboImage("$dir/31g_graf_alla.png")
         // opacity's lane tapped: it is chosen (its curve opens, the bar at the bottom says it) and the playhead goes there
@@ -830,6 +834,51 @@ class PropertiesUiTest {
         val (lo5, hi5) = zoomRange(lo4 to hi4, factor)
         assertTrue("wider: $lo5..$hi5", hi5 - lo5 > (hi4 - lo4) * 1.3)
         assertEquals(hi5, pointToTop(yOf(hi4, h, lo5, hi5)), (hi5 - lo5) * 0.03)
+    }
+
+    /**
+     * A point in the graph stops at what the property can be: opacity at 100 % and 0 %, a scale at 0 – dragged past the
+     * top or bottom it stays there (in the corner, the picture and what is saved).
+     */
+    @Test
+    fun aGraphPointStopsAtThePropertysLimits() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf(
+                "opacity" to listOf(UiKf(1f, 100L, "Linear", listOf(80.0)), UiKf(4f, 400L, "Linear", listOf(20.0))),
+                "scale" to listOf(UiKf(1f, 100L, "Linear", listOf(50.0)), UiKf(4f, 400L, "Linear", listOf(10.0))),
+            ))
+        }
+        val st = state(fake).apply { playhead = 2f }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        fun drag(key: String, at: Double, up: Boolean): String {
+            rule.onNodeWithTag("kfgraphview:$key").performScrollTo()
+            val (lo, hi) = graphRange(fake.p.kf.getValue(key))
+            rule.onNodeWithTag("kfgraphview:$key").performTouchInput {
+                val x = width * 4f / 8f
+                val y0 = (10f + (1 - (at - lo) / (hi - lo)) * (height - 20f)).toFloat()
+                val to = if (up) -height * 3f else height * 3f
+                down(Offset(x, y0)); for (i in 1..30) moveTo(Offset(x, y0 + to * i / 30f)); up()
+            }
+            rule.waitForIdle()
+            return fake.log.last()
+        }
+        // opacity's point at 4 s dragged far up: 100 %, not more
+        rule.onNodeWithTag("kfgraph:opacity").performScrollTo().performClick(); rule.waitForIdle()
+        assertEquals("value opacity 400 [100.0]", drag("opacity", 20.0, up = true))
+        fake.p = fake.p.copy(kf = fake.p.kf + ("opacity" to listOf(UiKf(1f, 100L, "Linear", listOf(80.0)), UiKf(4f, 400L, "Linear", listOf(100.0)))))
+        rule.waitForIdle()
+        // and far down: 0 %
+        assertEquals("value opacity 400 [0.0]", drag("opacity", 100.0, up = false))
+        // a scale's point far down stops at 0
+        rule.onNodeWithTag("kfgraph:scale").performScrollTo().performClick(); rule.waitForIdle()
+        assertEquals("value scale 400 [0.0]", drag("scale", 10.0, up = false))
+        // opacity's point at 100 % dragged up again: nothing to save, and nothing left in the graph's corner
+        rule.onNodeWithTag("kfgraph:opacity").performScrollTo().performClick(); rule.waitForIdle()
+        val n = fake.log.size
+        drag("opacity", 100.0, up = true)
+        assertEquals("nothing saved: ${fake.log.drop(n)}", n, fake.log.size)
+        rule.onNodeWithTag("kfgraphvalue").assertTextEquals("")
     }
 
     /** The grid's lines and the scale's labels: round values, about as many as asked for. */

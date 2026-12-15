@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.border
 import androidx.compose.animation.animateColorAsState
@@ -313,7 +314,7 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
         GraphRuler(sel.anim)
         if (view.big) {
             androidx.compose.foundation.layout.BoxWithConstraints(
-                Modifier.weight(1f).fillMaxWidth().graphLines(sel.anim) { size.height }.testTag("graph:big"),
+                Modifier.weight(1f).fillMaxWidth().sheetCard().graphLines(sel.anim) { size.height }.testTag("graph:big"),
             ) {
                 KfGraph(sel.anim, lead = GRAPH_NAMES, height = (maxHeight - 10.dp).coerceAtLeast(80.dp), modifier = Modifier.padding(top = 6.dp),
                     zoomStrip = false, trail = SHEET_TRAIL, playhead = false, onDoubleTap = { view.big = false })
@@ -324,14 +325,15 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
         // (where the last lane or curve ends in the list: the playhead's line stops there)
         var lanesEnd by remember { androidx.compose.runtime.mutableIntStateOf(0) }
         Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).testTag("clipGraph")
+            Modifier.weight(1f).fillMaxWidth().sheetCard().verticalScroll(rememberScrollState()).testTag("clipGraph")
                 // one playhead across the lanes and the curve, down to the last of them (as on the ruler above them)
                 .graphLines(sel.anim) { lanesEnd.toFloat() },
         ) {
             for ((gi, gs) in shown.withIndex()) {
                 val (g, es) = gs
                 // (the first tool's properties under no heading: the menu over them says which; the others under their tool)
-                if (gi > 0) Row(
+                // (a tool with one curve has no heading: the curve's own name says it – Opacity, not Blend over it)
+                if (gi > 0 && es.size > 1) Row(
                     Modifier.fillMaxWidth().height(26.dp).rowLine().padding(horizontal = 16.dp).testTag("graphGroup:${g.key}"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -409,6 +411,15 @@ private fun Modifier.graphLines(anim: AnimUi, end: androidx.compose.ui.graphics.
         val sf = anim.frac(t)
         if (sf in v.a..v.b) drawRect(K.Primary, Offset(x(sf) - 0.75f.dp.toPx(), 0f), Size(1.5f.dp.toPx(), end()))
     }
+}
+
+/**
+ * The clip sheet's parts on a lighter card over the darker sheet (as the panels before it): drawn behind, so what is on
+ * it keeps its place – 6 dp in from the sheet's sides.
+ */
+internal fun Modifier.sheetCard(): Modifier = drawBehind {
+    val ix = 6.dp.toPx()
+    drawRoundRect(K.Surface, Offset(ix, 0f), Size(size.width - 2 * ix, size.height), CornerRadius(20.dp.toPx()))
 }
 
 /** A thin line under a row of the graph (as wide as the rows' padding leaves). */
@@ -548,14 +559,18 @@ private fun GraphRuler(anim: AnimUi) {
             Type.monoTypeface?.let { paint.typeface = it }
             val tick = K.OutlineVar
             val bottom = size.height
-            // ticks a quarter of a step apart, longer at the labels
+            // ticks a quarter of a step apart, longer at the labels; a label whose tick is just past an edge stays (kept
+            // inside), so it doesn't come and go while the view moves a hair
             val minor = step / 4f
-            var k = kotlin.math.ceil(t0 / minor).toInt()
-            while (k * minor <= t1 + 1e-4f) {
+            val reach = 24.dp.toPx() / size.width * (t1 - t0)
+            var k = kotlin.math.ceil((t0 - reach) / minor).toInt()
+            while (k * minor <= t1 + reach + 1e-4f) {
                 val tx = x(k * minor)
                 val major = k % 4 == 0
-                drawRect(tick, Offset(tx - 0.5f, bottom - (if (major) 6 else 3).dp.toPx()), Size(1f, (if (major) 6 else 3).dp.toPx()))
-                if (major) {
+                val inside = tx >= -0.5f && tx <= size.width + 0.5f
+                if (inside) drawRect(tick, Offset(tx - 0.5f, bottom - (if (major) 6 else 3).dp.toPx()), Size(1f, (if (major) 6 else 3).dp.toPx()))
+                // (not before the clip's start or past its end)
+                if (major && k * minor >= -1e-4f && k * minor <= len + 1e-4f) {
                     val label = rulerLabel(k * minor, step)
                     val w = paint.measureText(label)
                     drawContext.canvas.nativeCanvas.drawText(label, (tx - w / 2).coerceIn(0f, size.width - w), 11.sp.toPx(), paint)
