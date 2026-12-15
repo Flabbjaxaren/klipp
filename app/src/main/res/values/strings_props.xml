@@ -198,10 +198,13 @@
     <string name="clipsheet_graph_back">Back to all the properties</string>
     <string name="clipsheet_fit">Fit</string>
     <string name="clipsheet_fill">The curve over the whole sheet</string>
-    <string name="clipsheet_graph_crop_lr">Crop L | R</string>
-    <string name="clipsheet_graph_crop_tb">Crop T | B</string>
-    <string name="clipsheet_graph_mask_xy">Mask X | Y</string>
-    <string name="clipsheet_graph_mask_wh">Mask W | H</string>
+    <!-- the two values a graph row shows, each in its curve's color: left | right, top | bottom, width | height -->
+    <string name="clipsheet_part_left">L</string>
+    <string name="clipsheet_part_right">R</string>
+    <string name="clipsheet_part_top">T</string>
+    <string name="clipsheet_part_bottom">B</string>
+    <string name="clipsheet_part_width">W</string>
+    <string name="clipsheet_part_height">H</string>
     <string name="clipsheet_ease">Ease: %1$s</string>
     <string name="clipsheet_show_curve">Show the curve</string>
     <string name="clipsheet_hide_curve">Hide the curve</string>

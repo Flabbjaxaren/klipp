@@ -522,11 +522,17 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
                 if (crop) f.copy(crop = cropOrNull(m)) else f.copy(mask = m)
             val put: (se.gendut.klipp.engine.LayerMask) -> Unit = { m -> gs.set(p.id, gs.of(p.id).copy(layer = with(base(), m).takeUnless { it.isNone })) }
             val showLive: (se.gendut.klipp.engine.LayerMask) -> Unit = { m -> gs.setLive(p.id, gs.of(p.id).copy(layer = with(base(), m))) }
-            val pairs = if (crop) listOf(BoxPair.CROP_LR to R.string.clipsheet_graph_crop_lr, BoxPair.CROP_TB to R.string.clipsheet_graph_crop_tb)
-                else listOf(BoxPair.MASK_XY to R.string.clipsheet_graph_mask_xy, BoxPair.MASK_WH to R.string.clipsheet_graph_mask_wh)
-            return pairs.map { (pair, label) ->
+            val pairs = if (crop) listOf(
+                BoxPair.CROP_LR to listOf(stringResource(R.string.clipsheet_part_left), stringResource(R.string.clipsheet_part_right)),
+                BoxPair.CROP_TB to listOf(stringResource(R.string.clipsheet_part_top), stringResource(R.string.clipsheet_part_bottom)),
+            ) else listOf(
+                BoxPair.MASK_XY to listOf("X", "Y"),
+                BoxPair.MASK_WH to listOf(stringResource(R.string.clipsheet_part_width), stringResource(R.string.clipsheet_part_height)),
+            )
+            val name = stringResource(if (crop) R.string.properties_crop else R.string.properties_mask)
+            return pairs.map { (pair, parts) ->
                 val a = boxGraphAnim(pair, info, box, state, kfView, put, showLive, liveEnd = { scope.launch { gs.endLive() } }, liveDrop = { gs.dropLive() })
-                GraphEntry(stringResource(label), a) {
+                GraphEntry(name, a, parts) {
                     val at = box.at(info.srcAt(state.playhead))
                     pair.read(at.cx, at.cy, at.w, at.h).joinToString(", ") { "%.0f %%".format(it) }
                 }
@@ -534,7 +540,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         }
         @Composable fun entriesFor(tag: String): List<GraphEntry> = if (simple) emptyList() else when (tag) {
             "propTab:motion", "titleTab:place" -> listOfNotNull(
-                anim("position")?.let { a -> GraphEntry(stringResource(R.string.design_position), a) { "${fmtPos(p.x ?: p.seqW / 2f)}, ${fmtPos(p.y ?: p.seqH / 2f)}" } },
+                anim("position")?.let { a -> GraphEntry(stringResource(R.string.design_position), a, listOf("X", "Y")) { "${fmtPos(p.x ?: p.seqW / 2f)}, ${fmtPos(p.y ?: p.seqH / 2f)}" } },
                 anim("scale")?.let { a -> GraphEntry(stringResource(R.string.properties_scale), a) { fmtNum(p.scale, " %") } },
                 anim("rotation")?.let { a -> GraphEntry(stringResource(R.string.properties_rotation), a) { fmtNum(p.rotation, "°") } },
                 if (p.isTitle) anim("opacity")?.let { a -> GraphEntry(stringResource(R.string.properties_opacity), a) { fmtNum(p.opacity, " %") } } else null,
@@ -550,7 +556,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         // the graph can show the curves of every tool of the sheet (all animated ones), each under its tool's name
         val graphGroups = if (graphEntries.isEmpty()) emptyList() else tabs.distinctBy { it.tag }.mapNotNull { t ->
             // (a tool with one curve is named by it: Blend's is Opacity)
-            entriesFor(t.tag).takeIf { it.isNotEmpty() }?.let { GraphGroup(t.tag, it.singleOrNull()?.label ?: t.label, t.icon, it) }
+            entriesFor(t.tag).takeIf { it.isNotEmpty() }?.let { GraphGroup(t.tag, it.singleOrNull()?.full ?: t.label, t.icon, it) }
         }
         // (kept while the tools are switched: a tool without curves shows its values, the next one with curves its graph)
         var graph by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }

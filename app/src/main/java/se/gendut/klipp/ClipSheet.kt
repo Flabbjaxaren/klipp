@@ -311,7 +311,38 @@ internal fun SliderPair(stack: Boolean, a: @Composable () -> Unit, b: @Composabl
 }
 
 /** A property in the clip sheet's graph: its name, its keyframes, and its value at the playhead as the sliders say it. */
-internal class GraphEntry(val label: String, val anim: AnimUi, val value: () -> String)
+internal class GraphEntry(
+    val label: String, val anim: AnimUi,
+    /** The values its curves show, by name (X | Y, a crop's sides …) – each in its curve's color ([graphColor]). */
+    val parts: List<String> = emptyList(),
+    /** At the playhead, as the sliders say it (several values: ", " between them, in [parts]' order). */
+    val value: () -> String,
+) {
+    /** The name with its parts, plain (for the screen reader and where colors can't go). */
+    val full: String get() = if (parts.isEmpty()) label else "$label ${parts.joinToString(" | ")}"
+
+    /** The name with each part in its curve's color; the name itself in [base]. */
+    fun colored(base: androidx.compose.ui.graphics.Color): androidx.compose.ui.text.AnnotatedString =
+        androidx.compose.ui.text.buildAnnotatedString {
+            withStyle(androidx.compose.ui.text.SpanStyle(color = base)) { append(label) }
+            for ((i, p) in parts.withIndex()) {
+                withStyle(androidx.compose.ui.text.SpanStyle(color = base)) { append(if (i == 0) " " else " | ") }
+                withStyle(androidx.compose.ui.text.SpanStyle(color = graphColor(i))) { append(p) }
+            }
+        }
+
+    /** [value] with each of its values in its curve's color (one value: as it is, in [base]). */
+    fun coloredValue(base: androidx.compose.ui.graphics.Color): androidx.compose.ui.text.AnnotatedString {
+        val vs = value().split(", ")
+        return androidx.compose.ui.text.buildAnnotatedString {
+            if (parts.size < 2 || vs.size != parts.size) { withStyle(androidx.compose.ui.text.SpanStyle(color = base)) { append(vs.joinToString(", ")) }; return@buildAnnotatedString }
+            for ((i, v) in vs.withIndex()) {
+                if (i > 0) withStyle(androidx.compose.ui.text.SpanStyle(color = base)) { append(", ") }
+                withStyle(androidx.compose.ui.text.SpanStyle(color = graphColor(i))) { append(v) }
+            }
+        }
+    }
+}
 
 /** A tool's properties in the graph (Position: position, scale, rotation; Blend: opacity …), under the tool's name. */
 internal class GraphGroup(val key: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val entries: List<GraphEntry>)
@@ -376,7 +407,7 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
     androidx.activity.compose.BackHandler(enabled = view.big) { haptics.tick(); view.big = false }
     Column(modifier) {
         // (over the whole sheet: back to the lanes and Fit over the curve; else Fit sits on the open property's row)
-        if (view.big) GraphBigTop(view, sel.label)
+        if (view.big) GraphBigTop(view, sel.full)
         // (Fit rides on the open curve's row; with none open – all closed, or the chosen one without keyframes – it sits in
         // the ruler's corner, so the whole clip can always be brought back)
         val anyOpen = shown.any { it.anim.onValue != null && it.anim.animated && it.anim.key in view.graphs }
@@ -430,7 +461,7 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (on) { Icon(Ic.Stopwatch, null, tint = K.Primary, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(5.dp)) }
                                 else if (curve) { Icon(chev, null, tint = K.OnSurfaceVar, modifier = Modifier.size(13.dp)); Spacer(Modifier.width(5.dp)) }
-                                BasicText(e.label, maxLines = 1, softWrap = false, color = { if (on) K.PrimarySoft else K.OnSurfaceVar },
+                                BasicText(e.colored(if (on) K.PrimarySoft else K.OnSurfaceVar), maxLines = 1, softWrap = false,
                                     style = TextStyle(fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, fontFamily = Type.Plain),
                                     autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 13.sp, stepSize = 0.5.sp),
                                     modifier = Modifier.weight(1f, fill = false))
@@ -773,9 +804,9 @@ private fun GraphKeyBar(sel: GraphEntry) {
     val next by remember { derivedStateOf { a.next } }
     Row(Modifier.fillMaxWidth().height(72.dp).padding(start = 16.dp, end = 8.dp).testTag("graph:keyBar"), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 4.dp).testTag("graph:value")) {
-            Text(sel.label, color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sel.colored(K.OnSurfaceVar), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicText(
-                sel.value(), maxLines = 1, softWrap = false, color = { K.OnSurface },
+                sel.coloredValue(K.OnSurface), maxLines = 1, softWrap = false,
                 style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, fontFamily = Type.Plain, fontFeatureSettings = "tnum"),
                 autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 17.sp, stepSize = 0.5.sp),
             )

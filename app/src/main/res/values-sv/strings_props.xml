@@ -198,10 +198,12 @@
     <string name="clipsheet_graph_back">Tillbaka till alla egenskaper</string>
     <string name="clipsheet_fit">Anpassa</string>
     <string name="clipsheet_fill">Kurvan över hela arket</string>
-    <string name="clipsheet_graph_crop_lr">Beskär V | H</string>
-    <string name="clipsheet_graph_crop_tb">Beskär Ö | N</string>
-    <string name="clipsheet_graph_mask_xy">Mask X | Y</string>
-    <string name="clipsheet_graph_mask_wh">Mask B | H</string>
+    <string name="clipsheet_part_left">V</string>
+    <string name="clipsheet_part_right">H</string>
+    <string name="clipsheet_part_top">Ö</string>
+    <string name="clipsheet_part_bottom">N</string>
+    <string name="clipsheet_part_width">B</string>
+    <string name="clipsheet_part_height">H</string>
     <string name="clipsheet_ease">Övergång: %1$s</string>
     <string name="clipsheet_show_curve">Visa kurvan</string>
     <string name="clipsheet_hide_curve">Dölj kurvan</string>

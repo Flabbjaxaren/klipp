@@ -113,6 +113,9 @@ class KfView {
     }
 }
 
+/** The color of a graph's [c]th curve (X, a crop's left side … in the accent; Y, its right side … in teal): its name and value too. */
+internal fun graphColor(c: Int): Color = if (c % 2 == 0) K.Primary else K.Teal
+
 /** Every interpolation the engine's keyframes take (KfEase), in the menus' order. */
 val KfEaseAll = listOf(
     se.gendut.klipp.engine.KfEase.LINEAR, se.gendut.klipp.engine.KfEase.EASY, se.gendut.klipp.engine.KfEase.IN,
@@ -975,9 +978,11 @@ internal fun KfGraph(
                     val gy = g.y(gv)
                     drawRect(K.Outline.copy(alpha = if (gv == 0.0) 0.6f else 0.32f), Offset(0f, gy - 0.5f.dp.toPx()), Size(size.width, 1.dp.toPx()))
                 }
-                val colors = listOf(K.Primary, K.Teal)
                 val step = 3.dp.toPx()
-                for (c in 0 until comps) {
+                // (the later curves under the first, wider: where two have the same values both colors still show – the
+                // first's in the middle, the other's at its sides)
+                fun under(c: Int) = c * 3.dp.toPx()
+                for (c in comps - 1 downTo 0) {
                     val path = Path()
                     var x = 0f
                     var first = true
@@ -987,7 +992,7 @@ internal fun KfGraph(
                         if (v != null) { val y = g.y(v); if (first) path.moveTo(x, y) else path.lineTo(x, y); first = false }
                         x += step
                     }
-                    drawPath(path, colors[c % colors.size], style = Stroke(2.dp.toPx()))
+                    drawPath(path, graphColor(c), style = Stroke(2.dp.toPx() + under(c)))
                 }
                 // handles (on the first component's curve): light = the side eases, small gray = linear (drag it to ease)
                 fun handle(kx: Float, hx: Float, y: Float, eased: Boolean) {
@@ -1005,11 +1010,12 @@ internal fun KfGraph(
                 // keyframes as squares (the keyframe at the playhead filled)
                 val here = anim.atPlayhead?.mt
                 val half = 5.dp.toPx()
-                for (k in ks) for (c in k.v.indices) {
+                for (k in ks) for (c in k.v.indices.reversed()) {
                     val center = Offset(g.x(k.t), g.y(k.v[c]))
-                    val tl = Offset(center.x - half, center.y - half)
-                    val sq = Size(half * 2, half * 2)
-                    val col = colors[c % colors.size]
+                    val hc = half + under(c)
+                    val tl = Offset(center.x - hc, center.y - hc)
+                    val sq = Size(hc * 2, hc * 2)
+                    val col = graphColor(c)
                     drawRect(if (k.mt == here) col else K.Bg, tl, sq)
                     drawRect(col, tl, sq, style = Stroke(2.dp.toPx()))
                 }
