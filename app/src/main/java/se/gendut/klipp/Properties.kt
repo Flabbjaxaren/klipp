@@ -519,6 +519,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         // (kept while the tools are switched: a tool without curves shows its values, the next one with curves its graph)
         var graph by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
         val showGraph = graph && graphEntries.isNotEmpty()
+        val sheetCurves = graphEntries.isNotEmpty() || tabs.any { entriesFor(it.tag).isNotEmpty() }
         kfView.openGraph = { graph = true }
         // (the curve over the whole sheet: no tools or modes over it – back, or a double tap, brings them back)
         if (!(showGraph && kfView.big)) {
@@ -526,7 +527,8 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             // filmstrip (a picture's Values) and the ruler (Graph) have it on their playhead
             ClipToolRow(tabs, current, { tab = it }) {
                 if (!showGraph && scrubClip == null) ClipTime(state, p.clipStart, p.clipEnd - p.clipStart)
-                if (graphEntries.isNotEmpty()) ClipModeToggle(showGraph) { graph = it }
+                // (on every tool of a sheet that has curves: a tool without them dims Graph – the tabs keep their place)
+                if (sheetCurves) ClipModeToggle(showGraph, { graph = it }, hasGraph = graphEntries.isNotEmpty())
             }
         }
         // (in the graph the lanes are the clip's time: they scrub, no strip)

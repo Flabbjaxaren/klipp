@@ -61,6 +61,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
@@ -75,6 +76,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
@@ -211,16 +214,20 @@ internal fun ClipToolRow(tabs: List<ToolTab>, selected: Int, onSelect: (Int) -> 
  * squarer – the shape follows the choice). Graph only swaps the sheet's content: the picture above keeps its size.
  */
 @Composable
-internal fun ClipModeToggle(graph: Boolean, onGraph: (Boolean) -> Unit) {
-    Row(Modifier.padding(start = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+internal fun ClipModeToggle(graph: Boolean, onGraph: (Boolean) -> Unit,
+                            /** The tool has no curves: Graph dimmed and not taken – the toggle keeps its place, the tabs don't move. */
+                            hasGraph: Boolean = true) {
+    // (each 48 dp to touch, the faces 46 dp: 2 dp apart)
+    Row(Modifier.padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         ModeButton(Ic.Sliders, stringResource(R.string.clipsheet_values), !graph, left = true, "propMode:values") { onGraph(false) }
-        ModeButton(Ic.Curve, stringResource(R.string.clipsheet_graph), graph, left = false, "propMode:graph") { onGraph(true) }
+        ModeButton(Ic.Curve, stringResource(R.string.clipsheet_graph), graph, left = false, "propMode:graph", enabled = hasGraph) { onGraph(true) }
     }
 }
 
-/** One of Values and Graph: 46 × 40 to see, 48 dp high to touch. */
+/** One of Values and Graph: 46 × 40 to see, 48 × 48 to touch. */
 @Composable
-private fun ModeButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, left: Boolean, tag: String, onClick: () -> Unit) {
+private fun ModeButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, left: Boolean, tag: String,
+                       enabled: Boolean = true, onClick: () -> Unit) {
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
     val bg by animateColorAsState(if (on) K.Primary else K.SurfaceHigh, label = "modebg")
@@ -230,7 +237,8 @@ private fun ModeButton(icon: androidx.compose.ui.graphics.vector.ImageVector, la
     val shape = if (left) RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = inner, bottomEnd = inner)
         else RoundedCornerShape(topStart = inner, bottomStart = inner, topEnd = 20.dp, bottomEnd = 20.dp)
     Box(
-        Modifier.height(48.dp).clickable(interactionSource = src, indication = null, role = Role.Tab) { if (!on) { haptics.tick(); onClick() } }
+        Modifier.size(48.dp).alpha(if (enabled) 1f else 0.38f)
+            .clickable(interactionSource = src, indication = null, enabled = enabled, role = Role.Tab) { if (!on) { haptics.tick(); onClick() } }
             .semantics { selected = on; contentDescription = label }.testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
@@ -241,7 +249,9 @@ private fun ModeButton(icon: androidx.compose.ui.graphics.vector.ImageVector, la
 }
 
 /** A timecode without its hours while they are none (02:05 rather than 00:00:02:05), for a clip's short times. */
-internal fun shortTc(sec: Float): String = formatTc(sec).let { if (it.startsWith("00:")) it.substring(3) else it }
+internal fun shortTc(sec: Float): String =
+    // (to the nearest frame, as the ruler's labels: a playhead a hair short of its frame by float error names that frame)
+    formatTcAt(sec.toDouble(), projectFps, nearest = true).let { if (it.startsWith("00:")) it.substring(3) else it }
 
 /**
  * Where the playhead is in the clip, in a quiet pill (its own restart scope: only it follows the playhead) – after the
@@ -316,12 +326,13 @@ private val GRAPH_SCALE_BIG = 60.dp
 private val SHEET_TRAIL = 10.dp
 
 /**
- * The clip sheet's Graph. Over it: which properties (all animated ones, from every tool of the sheet, or one tool's),
- * Fit (the whole clip, the values to the keyframes – only the view changes) and − + (the time). Then one time axis for
- * all: the ruler and a lane per property (its name and keyframes), the chosen one's curve open under its lane (drag its
- * points and handles; one finger beside them moves the view, two pinch it). A tap on a lane chooses the property and
- * the time. At the bottom, kept in view: the chosen property at the playhead, the keyframe before, add or remove one
- * here, the one after, and how it eases on.
+ * The clip sheet's Graph: one time axis for every property of the sheet with a curve – the ruler (the playhead's time
+ * on it; Fit in its corner while no curve is open) and a tile per property (its name and keyframes), the chosen one's
+ * curve open under its name (drag its points up/down = value, sideways = time, and handles; one finger beside them moves
+ * the view, two pinch it), its row carrying Fit and the curve over the whole sheet instead of its keyframes. A tap on a
+ * lane chooses the property and the time (a drag there moves a keyframe or scrubs, choosing nothing). At the bottom,
+ * kept in view: the chosen property at the playhead, the keyframe before, add or remove one here, the one after, and
+ * how it eases on.
  */
 @Composable
 internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifier = Modifier) {
@@ -366,7 +377,10 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
     Column(modifier) {
         // (over the whole sheet: back to the lanes and Fit over the curve; else Fit sits on the open property's row)
         if (view.big) GraphBigTop(view, sel.label)
-        GraphRuler(sel.anim, lead = if (view.big) GRAPH_SCALE_BIG else GRAPH_NAMES)
+        // (Fit rides on the open curve's row; with none open – all closed, or the chosen one without keyframes – it sits in
+        // the ruler's corner, so the whole clip can always be brought back)
+        val anyOpen = shown.any { it.anim.onValue != null && it.anim.animated && it.anim.key in view.graphs }
+        GraphRuler(sel.anim, lead = if (view.big) GRAPH_SCALE_BIG else GRAPH_NAMES) { if (!view.big && !anyOpen) GraphViewButtons(view) }
         if (view.big) {
             androidx.compose.foundation.layout.BoxWithConstraints(
                 Modifier.weight(1f).fillMaxWidth().laneTile(true, 20.dp, 20.dp).graphLines(sel.anim, lead = GRAPH_SCALE_BIG) { size.height }.testTag("graph:big"),
@@ -529,7 +543,8 @@ private fun GraphBigTop(view: KfView, label: String) {
 @Composable
 private fun GraphViewButtons(view: KfView, onFill: (() -> Unit)? = null) {
     val haptics = rememberHaptics()
-    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+    // (each 48 dp to touch, the faces 46 dp: 2 dp apart)
+    Row(verticalAlignment = Alignment.CenterVertically) {
         val fitShape = if (onFill != null) RoundedCornerShape(topStart = 17.dp, bottomStart = 17.dp, topEnd = 6.dp, bottomEnd = 6.dp) else RoundedCornerShape(17.dp)
         ViewButton(Ic.FitKeys, stringResource(R.string.clipsheet_fit), fitShape, "graph:fit") { haptics.confirm(); view.fit() }
         if (onFill != null) ViewButton(Ic.FillSheet, stringResource(R.string.clipsheet_fill), RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 17.dp, bottomEnd = 17.dp),
@@ -541,11 +556,11 @@ private fun GraphViewButtons(view: KfView, onFill: (() -> Unit)? = null) {
 private fun ViewButton(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, shape: androidx.compose.ui.graphics.Shape, tag: String, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     Box(
-        Modifier.size(42.dp, 48.dp).clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onClick)
+        Modifier.size(48.dp).clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = desc }.testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.pressPop(src, 0.88f).size(42.dp, 34.dp).clip(shape).background(K.SurfaceHigh), contentAlignment = Alignment.Center) {
+        Box(Modifier.pressPop(src, 0.88f).size(46.dp, 34.dp).clip(shape).background(K.SurfaceHigh), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = K.OnSurface, modifier = Modifier.size(18.dp))
         }
     }
@@ -583,15 +598,20 @@ internal fun rulerStep(span: Float): Float =
  * near a keyframe (any property's) it catches on its time, with a tick.
  */
 @Composable
-private fun GraphRuler(anim: AnimUi, lead: Dp = GRAPH_NAMES) {
+private fun GraphRuler(anim: AnimUi, lead: Dp = GRAPH_NAMES,
+                       /** In the corner beside it, over the names (Fit, while no curve is open to carry it). */
+                       corner: @Composable () -> Unit = {}) {
     val a by rememberUpdatedState(anim)
     val haptics = rememberHaptics()
     val paint = remember { android.graphics.Paint().apply { isAntiAlias = true; color = android.graphics.Color.argb(170, 195, 198, 208) } }
     val pill = remember { android.graphics.Paint().apply { isAntiAlias = true; isFakeBoldText = true } }
     Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Spacer(Modifier.width(lead))
+        Box(Modifier.width(lead), contentAlignment = Alignment.CenterStart) { corner() }
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+        // (the time on the pill, for those who listen to the screen)
+        RulerTime(anim, Modifier.matchParentSize())
         Canvas(
-            Modifier.weight(1f).fillMaxHeight().testTag("graph:ruler")
+            Modifier.matchParentSize().testTag("graph:ruler")
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
@@ -607,12 +627,23 @@ private fun GraphRuler(anim: AnimUi, lead: Dp = GRAPH_NAMES) {
                             caught = near
                             a.onJump(near ?: tOf(x))
                         }
-                        down.consume()
-                        go(down.position.x)
+                        // a tap puts it there when the finger lifts; a drag along scrubs; a pull down is the sheet's (to close it)
+                        var scrubbing = false
+                        val slop = viewConfiguration.touchSlop
                         while (true) {
                             val ev = awaitPointerEvent()
                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!ch.pressed) break
+                            if (!ch.pressed) {
+                                if (!scrubbing && !ev.isSystemCancel() && !ch.isConsumed) { ch.consume(); go(down.position.x) }
+                                break
+                            }
+                            if (ch.isConsumed) break
+                            if (!scrubbing) {
+                                val d = ch.position - down.position
+                                if (abs(d.y) > slop && abs(d.y) > abs(d.x)) break
+                                if (abs(d.x) <= slop / 2) continue
+                                scrubbing = true
+                            }
                             if (ch.positionChanged()) { ch.consume(); go(ch.position.x) }
                         }
                     }
@@ -677,8 +708,16 @@ private fun GraphRuler(anim: AnimUi, lead: Dp = GRAPH_NAMES) {
                 drawContext.canvas.nativeCanvas.drawText(text, left + (pw - tw) / 2, top + ph / 2 - (fm.ascent + fm.descent) / 2, pill)
             }
         }
+        }
         Spacer(Modifier.width(SHEET_TRAIL))
     }
+}
+
+/** The ruler pill's time as text (its own restart scope: only it follows the playhead). */
+@Composable
+private fun RulerTime(anim: AnimUi, modifier: Modifier) {
+    val t = shortTc((anim.playhead - anim.clipStart).coerceIn(0f, (anim.clipEnd - anim.clipStart).coerceAtLeast(0f)))
+    Box(modifier.testTag("props:tc").clearAndSetSemantics { text = androidx.compose.ui.text.AnnotatedString(t) })
 }
 
 private val EASES = listOf(
@@ -728,32 +767,22 @@ private fun GraphKeyBar(sel: GraphEntry) {
             val name = EASES.firstOrNull { it.first == cur }?.let { stringResource(it.second) } ?: "–"
             val desc = stringResource(R.string.clipsheet_ease, name)
             Box(Modifier.padding(start = 4.dp)) {
+                // the split button: the ease's own curve, and its menu – one button to touch and to hear (both halves
+                // open the same menu)
+                val src = remember { MutableInteractionSource() }
                 Row(
-                    Modifier.height(48.dp).graphicsLayer { alpha = if (here != null) 1f else 0.45f },
+                    Modifier.height(48.dp).graphicsLayer { alpha = if (here != null) 1f else 0.45f }
+                        .clickable(enabled = here != null, interactionSource = src, indication = null, role = Role.Button) { haptics.tick(); menu = true }
+                        .semantics { contentDescription = desc }.testTag("graph:ease"),
                     horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // the split button: the ease's own curve, and its menu (both open the menu)
-                    val src = remember { MutableInteractionSource() }
-                    Box(
-                        Modifier.fillMaxHeight().clickable(enabled = here != null, interactionSource = src, indication = null, role = Role.Button) { haptics.tick(); menu = true }
-                            .semantics { contentDescription = desc }.testTag("graph:ease"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(Modifier.pressPop(src, 0.9f).size(40.dp, 40.dp).clip(RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = 4.dp, bottomEnd = 4.dp))
-                            .background(K.SurfaceHigh), contentAlignment = Alignment.Center) {
-                            if (cur != null) EaseIcon(cur, false, anim.reversed) else Icon(Ic.Curve, null, tint = K.Outline, modifier = Modifier.size(18.dp))
-                        }
+                    Box(Modifier.pressPop(src, 0.9f).size(40.dp, 40.dp).clip(RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = 4.dp, bottomEnd = 4.dp))
+                        .background(K.SurfaceHigh), contentAlignment = Alignment.Center) {
+                        if (cur != null) EaseIcon(cur, false, anim.reversed) else Icon(Ic.Curve, null, tint = K.Outline, modifier = Modifier.size(18.dp))
                     }
-                    val src2 = remember { MutableInteractionSource() }
-                    Box(
-                        Modifier.fillMaxHeight().clickable(enabled = here != null, interactionSource = src2, indication = null, role = Role.Button) { haptics.tick(); menu = true }
-                            .testTag("graph:easeMenu"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(Modifier.pressPop(src2, 0.9f).size(28.dp, 40.dp).clip(RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = 20.dp, bottomEnd = 20.dp))
-                            .background(K.SurfaceHigh), contentAlignment = Alignment.Center) {
-                            Icon(Ic.ChevronDown, null, tint = K.OnSurfaceVar, modifier = Modifier.size(15.dp))
-                        }
+                    Box(Modifier.pressPop(src, 0.9f).size(28.dp, 40.dp).clip(RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = 20.dp, bottomEnd = 20.dp))
+                        .background(K.SurfaceHigh).testTag("graph:easeMenu"), contentAlignment = Alignment.Center) {
+                        Icon(Ic.ChevronDown, null, tint = K.OnSurfaceVar, modifier = Modifier.size(15.dp))
                     }
                 }
                 androidx.compose.material3.DropdownMenu(menu && here != null, { menu = false }, shape = RoundedCornerShape(20.dp), containerColor = K.SurfaceHighest) {

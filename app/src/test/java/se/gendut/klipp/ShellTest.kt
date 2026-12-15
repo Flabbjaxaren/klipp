@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.dp
@@ -334,10 +335,13 @@ class ShellTest {
         rule.onNodeWithTag("lane:scale").assertExists()
         rule.onNodeWithTag("lane:position").assertExists()
         rule.onNodeWithTag("graph:keyBar").assertIsDisplayed()
-        // a tool without curves has no graph: its values show
+        // a tool without curves has no graph: its values show, Graph dimmed in its place (the tabs don't move)
+        val toggleAt = rule.onNodeWithTag("propMode:graph").fetchSemanticsNode().boundsInRoot
         rule.onNodeWithTag("propTab:key").performScrollTo().performClick()
         rule.waitForIdle()
-        rule.onNodeWithTag("propMode:graph").assertDoesNotExist()
+        rule.onNodeWithTag("propMode:graph").assertIsNotEnabled()
+        rule.onNodeWithTag("propMode:values").assertIsSelected()
+        assertEquals(toggleAt, rule.onNodeWithTag("propMode:graph").fetchSemanticsNode().boundsInRoot)
         rule.onNodeWithTag("propTab:blend").performScrollTo().performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("lane:opacity").assertExists()

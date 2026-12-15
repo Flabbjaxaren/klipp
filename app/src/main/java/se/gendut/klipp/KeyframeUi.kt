@@ -355,7 +355,10 @@ internal fun LaneTrack(
      * goes there, to a keyframe near it, and a drag scrubs).
      */
     keysShown: Boolean = true,
-    /** A tap or drag on the lane went through (not called off): the sheet's graph chooses this property. */
+    /**
+     * A tap on the lane went through (not called off): the sheet's graph chooses this property. Not a drag – a keyframe
+     * moved or the playhead scrubbed along another property's lane leaves the open curve as it is.
+     */
     onPick: (() -> Unit)? = null,
 ) {
     val quiet = LocalClipSheet.current
@@ -460,7 +463,7 @@ internal fun LaneTrack(
                         hit != null && !moved -> { haptics.tick(); a.onJump(hit.t) }
                         !moved -> a.onJump(tOf(down.position.x))
                     }
-                    pick?.invoke()
+                    if (!moved) pick?.invoke()
                 }
             },
         contentAlignment = Alignment.CenterStart,
@@ -648,7 +651,8 @@ internal fun rangeShowing(range: Pair<Double, Double>, v: Double): Pair<Double, 
 /**
  * The value graph under a lane (as FilmCraft's Effect Controls graph): the property's curve over the visible part of the
  * clip (the lanes' zoom), keyframes as points, eased sides with flat handles whose length is the influence. Drag a point
- * up/down = its value, drag a handle sideways = its influence (longer = softer), drag elsewhere = move the playhead.
+ * up/down = its value, sideways = its time (catching on other properties' keyframes), drag a handle sideways = its
+ * influence (longer = softer), drag elsewhere = move the playhead.
  * Position draws x and y; the handles sit on x (both share the influence).
  */
 @Composable

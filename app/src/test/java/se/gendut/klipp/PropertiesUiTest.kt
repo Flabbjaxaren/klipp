@@ -17,6 +17,8 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -725,6 +727,54 @@ class PropertiesUiTest {
         rule.onNode(androidx.compose.ui.test.hasTestTag("graph:value") and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Opacitet"))).assertExists()
     }
 
+    /**
+     * Fit is always there: on the open curve's row, else (every curve closed) in the ruler's corner. A pull down on the
+     * ruler leaves the playhead (it is the sheet's); the playhead's time is readable there.
+     */
+    @Test
+    fun fitStaysWhenTheCurveClosesAndThePullDownPassesTheRuler() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf(
+                "scale" to listOf(UiKf(1f, 100L, "Linear", listOf(50.0)), UiKf(4f, 400L, "Linear", listOf(100.0))),
+            ))
+        }
+        val st = state(fake).apply { playhead = 2f }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("kfgraph:scale").performClick(); rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+        rule.onNodeWithTag("kfgraphview:scale").assertDoesNotExist()
+        val ruler = rule.onNodeWithTag("graph:ruler").fetchSemanticsNode().boundsInRoot
+        val fit = rule.onNodeWithTag("graph:fit").fetchSemanticsNode().boundsInRoot
+        assertTrue("in the ruler's corner: $fit $ruler", fit.right <= ruler.left + 1f && kotlin.math.abs(fit.center.y - ruler.center.y) < 2f)
+        assertTrue("48 dp to touch: $fit", fit.width >= 48f * rule.density.density - 1f && fit.height >= 48f * rule.density.density - 1f)
+        rule.onNodeWithTag("graph:fill").assertDoesNotExist()
+        // the lanes pinched in, then Fit in the corner: the whole clip again (a tap at three quarters of a lane is 6 s)
+        rule.onNodeWithTag("lane:scale").performTouchInput {
+            pinch(Offset(width * 0.45f, height / 2f), Offset(width * 0.2f, height / 2f), Offset(width * 0.55f, height / 2f), Offset(width * 0.8f, height / 2f))
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("lane:rotation").performTouchInput { click(Offset(width * 0.75f, height / 2f)) }; rule.waitForIdle()
+        assertTrue("zoomed: ${st.playhead}", kotlin.math.abs(st.playhead - 6f) > 0.3f)
+        rule.onNodeWithTag("graph:fit").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("lane:rotation").performTouchInput { click(Offset(width * 0.75f, height / 2f)) }; rule.waitForIdle()
+        assertEquals(6f, st.playhead, 0.05f)
+        st.playhead = 2f; rule.waitForIdle()
+        // a pull down on the ruler: the playhead stays
+        rule.onNodeWithTag("graph:ruler").performTouchInput {
+            down(Offset(width * 0.8f, 4f)); for (i in 1..10) moveTo(Offset(width * 0.8f, 4f + i * 12f)); up()
+        }
+        rule.waitForIdle()
+        assertEquals(2f, st.playhead, 1e-4f)
+        // its time, readable (the pill is drawn)
+        rule.onNodeWithTag("props:tc", useUnmergedTree = true).assertTextEquals("00:02:00")
+        // the Values | Graph faces 48 dp to touch, the ease split one button
+        for (t in listOf("propMode:values", "propMode:graph")) {
+            val b = rule.onNodeWithTag(t).fetchSemanticsNode().boundsInRoot
+            assertTrue("$t 48 dp: $b", b.width >= 48f * rule.density.density - 1f)
+        }
+        rule.onNodeWithTag("graph:easeMenu", useUnmergedTree = true).assert(androidx.compose.ui.test.SemanticsMatcher.keyNotDefined(androidx.compose.ui.semantics.SemanticsActions.OnClick))
+    }
+
     @Test
     fun theGraphsScaleShowsOtherValuesAndFitsAgain() {
         val fake = FakeProps().apply {
@@ -925,8 +975,12 @@ class PropertiesUiTest {
         rule.onNodeWithTag("lane:scale").performTouchInput { up() }
         rule.waitForIdle()
         assertEquals("move scale 500 -> 3.02", fake.log.drop(n).first { it.startsWith("move") })
-        // the drag chose scale: its curve is open, its keyframes there – a point dragged sideways moves its keyframe in
+        // a drag on another property's lane doesn't choose it: position's curve stays open, scale's closed
+        rule.onNodeWithTag("kfgraphview:position").assertExists()
+        rule.onNodeWithTag("kfgraphview:scale").assertDoesNotExist()
+        // scale chosen by its name: its curve open, its keyframes there – a point dragged sideways moves its keyframe in
         // time, far from any other keyframe by frames, where the finger is (no value saved)
+        rule.onNodeWithTag("kfgraph:scale").performClick(); rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
         rule.onNodeWithTag("kfgraphview:scale").assertExists()
         val m = fake.log.size
         rule.onNodeWithTag("kfgraphview:scale").performTouchInput {
