@@ -273,7 +273,8 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
     fun firstOf(g: GraphGroup) = (g.entries.firstOrNull { it.anim.animated } ?: g.entries.first()).anim.key
     // which properties: null = all animated (when there are any), else a tool's
     var filter by remember(view) { mutableStateOf(if (all.any { it.anim.animated }) null else toolGroup.key) }
-    var chosen by remember(view) { mutableStateOf(firstOf(toolGroup)) }
+    // (the property whose graph button was tapped in Values, else the tool's first)
+    var chosen by remember(view) { mutableStateOf(view.graphs.firstOrNull { k -> toolGroup.entries.any { it.anim.key == k } } ?: firstOf(toolGroup)) }
     // another tool chosen: its property, and its properties if one tool's are shown
     var lastTool by remember(view) { mutableStateOf(tool) }
     if (tool != lastTool) {
@@ -288,7 +289,7 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
         else -> (groups.firstOrNull { it.key == f } ?: toolGroup).let { listOf(it to it.entries) }
     }
     // the chosen property's curve is open (its keyframe's menu or its name can close it)
-    LaunchedEffect(view) { if (view.graphs.isEmpty() && sel.anim.onValue != null) view.graphs = setOf(sel.anim.key) }
+    LaunchedEffect(view) { view.graphs = if (sel.anim.onValue != null) setOf(sel.anim.key) else emptySet() }
     fun choose(e: GraphEntry) {
         if (e.anim.key == chosen) return
         chosen = e.anim.key

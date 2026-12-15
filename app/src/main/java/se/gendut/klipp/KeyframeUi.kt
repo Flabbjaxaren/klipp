@@ -92,6 +92,8 @@ class KfView {
     /** The lanes whose value graph is open. */
     var graphs by mutableStateOf(emptySet<String>())
     fun toggleGraph(key: String) { graphs = if (key in graphs) graphs - key else graphs + key }
+    /** The clip sheet's Values: a lane's graph button goes to Graph with that property chosen (set by the sheet). */
+    var openGraph: ((String) -> Unit)? = null
 
     companion object {
         /** At most 50× zoom. */
@@ -297,21 +299,24 @@ fun KeyframeNav(anim: AnimUi) {
 fun KeyframeLane(anim: AnimUi) {
     AnimatedVisibility(anim.animated, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         val haptics = rememberHaptics()
+        // (in the clip sheet's Values the curve is not opened here: the button goes to Graph, that property chosen)
+        val toGraph = if (LocalClipSheet.current) anim.view.openGraph else null
         androidx.compose.foundation.layout.Column {
         Row(Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             // the graph button keeps clear of the lane (a keyframe at the clip's start sits right at its edge)
             Box(Modifier.width(LANE_START).padding(end = 16.dp), contentAlignment = Alignment.CenterStart) {
                 if (anim.onValue != null) {
-                    val open = anim.key in anim.view.graphs
+                    val open = toGraph == null && anim.key in anim.view.graphs
                     SmallIcon(Ic.Graph, stringResource(if (open) R.string.keyframeui_hide_graph else R.string.keyframeui_show_graph), true, "kfgraph:${anim.key}", filled = open) {
-                        haptics.tick(); anim.view.toggleGraph(anim.key)
+                        haptics.tick()
+                        if (toGraph != null) { anim.view.graphs = setOf(anim.key); toGraph(anim.key) } else anim.view.toggleGraph(anim.key)
                     }
                 }
             }
             LaneTrack(anim, Modifier.weight(1f))
             Spacer(Modifier.width(GRAPH_TRAIL))
         }
-        AnimatedVisibility(anim.onValue != null && anim.key in anim.view.graphs, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        AnimatedVisibility(toGraph == null && anim.onValue != null && anim.key in anim.view.graphs, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             KfGraph(anim)
         }
         if (anim.zoomBar) KfZoomBar(anim)

@@ -247,8 +247,8 @@ fun PropSlider(
             }
         }
     }
-    // (a curve's keyframes are in the sheet's graph; a mask's or a crop's, which have no curve, stay under the slider)
-    if (anim != null && lane && !(dense && anim.onValue != null)) KeyframeLane(anim)
+    // (in the clip sheet's Values too: the lane, its zoom bar, and a graph button that goes to Graph)
+    if (anim != null && lane) KeyframeLane(anim)
     }
 }
 
@@ -498,6 +498,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         // (kept while the tools are switched: a tool without curves shows its values, the next one with curves its graph)
         var graph by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
         val showGraph = graph && graphEntries.isNotEmpty()
+        kfView.openGraph = { graph = true }
         ClipToolRow(tabs, current) { tab = it }
         ClipModeRow(if (graphEntries.isEmpty()) null else showGraph, { graph = it }) { ClipTime(state, p.clipStart, p.clipEnd - p.clipStart) }
         // (in the graph the lanes are the clip's time: they scrub, no strip)

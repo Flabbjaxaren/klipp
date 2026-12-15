@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.longClick
@@ -405,8 +406,8 @@ class PropertiesUiTest {
         // ◆ on a keyframe = remove/add at the playhead
         rule.onNodeWithTag("kf:scale").performClick()
         assertEquals("kf scale @1.0", fake.log.last())
-        // Values has no lanes: they are in the graph, with the same ◀ ◆ ▶
-        rule.onNodeWithTag("lane:scale").assertDoesNotExist()
+        // Values has the lane under the slider too; the graph has it again, with the same ◀ ◆ ▶
+        rule.onNodeWithTag("lane:scale").assertExists()
         rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
         rule.onRoot().captureRoboImage("$dir/31a_graf.png")
         rule.onNodeWithTag("kfnext:scale").performClick()
@@ -590,6 +591,41 @@ class PropertiesUiTest {
         val v = fake.log.last()
         assertTrue(v, v.startsWith("value scale 400 ["))
         assertEquals(hi + shift, v.substringAfter('[').substringBefore(']').toDouble(), (hi - lo) * 0.03)
+    }
+
+    /**
+     * Values keeps each animated property's lane under its slider, with the zoom bar under the lowest one (as before the
+     * sheet had Graph); the lane's graph button goes to Graph with that property chosen – not the tool's first one.
+     */
+    @Test
+    fun valuesShowTheLanesAndTheirGraphButtonOpensGraph() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf(
+                "position" to listOf(UiKf(1f, 100L, "Linear", listOf(100.0, 100.0)), UiKf(3f, 300L, "Linear", listOf(500.0, 300.0))),
+                "scale" to listOf(UiKf(1f, 100L, "Linear", listOf(50.0)), UiKf(4f, 400L, "Linear", listOf(100.0))),
+            ))
+        }
+        val st = state(fake).apply { playhead = 2f }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("lane:position").assertExists()
+        rule.onNodeWithTag("lane:scale").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("kfzoom:scale").performScrollTo().assertIsDisplayed()
+        val slider = rule.onNodeWithTag("prop:scale").fetchSemanticsNode().boundsInRoot
+        val lane = rule.onNodeWithTag("lane:scale").fetchSemanticsNode().boundsInRoot
+        assertTrue("the lane under its slider: $slider $lane", lane.top >= slider.bottom)
+        rule.onRoot().captureRoboImage("$dir/79b_bild_varden_spar.png")
+        // (no curve opens in Values)
+        rule.onNodeWithTag("kfgraph:scale").performClick()
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        rule.onNodeWithTag("propMode:graph").assertIsSelected()
+        rule.onNodeWithTag("kfgraphview:scale").assertExists()
+        rule.onNodeWithTag("kfgraphview:position").assertDoesNotExist()
+        rule.onNode(androidx.compose.ui.test.hasTestTag("graph:value") and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Skala"))).assertExists()
+        // back in Values: the lanes again, no curve there
+        rule.onNodeWithTag("propMode:values").performClick(); rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        rule.onNodeWithTag("lane:scale").assertExists()
+        rule.onNodeWithTag("kfgraphview:scale").assertDoesNotExist()
     }
 
     /** A drag in the graph that the system takes away is undone: nothing saved, the live picture gone, the playhead back. */
