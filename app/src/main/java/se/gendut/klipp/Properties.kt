@@ -112,6 +112,11 @@ fun PropSlider(
     curve: Float = 1f,
     /** A drag called off before it was let go (the slider left the screen mid-drag): its live value must not stay. */
     onCancel: () -> Unit = {},
+    /**
+     * Where a drag stops, below [max] (a crop's edge at the one across from it): the slider shows what is kept – a value
+     * past it, kept as the stop, stayed drawn where it was let go.
+     */
+    stop: Float = max,
     onCommit: (Float) -> Unit,
 ) {
     val haptics = rememberHaptics()
@@ -126,6 +131,7 @@ fun PropSlider(
     val current by rememberUpdatedState(value)
     val live by rememberUpdatedState(onLive)
     val cancelLive by rememberUpdatedState(onCancel)
+    val stopNow by rememberUpdatedState(stop)
     val grow by animateFloatAsState(if (dragging) 1f else 0f, spring(0.4f, 600f), label = "grow")
     // in the clip sheet (see LocalClipSheet): each value a block – its slider the thickest bar, its keyframe lane and zoom
     // bar under it, a faint card behind an animated one and a line under the whole block (not between its parts)
@@ -179,7 +185,7 @@ fun PropSlider(
                         var cancelled = false
                         var systemCancel = false
                         fun valueAt(x: Float): Float {
-                            val nv = min + Math.pow((x / size.width).coerceIn(0f, 1f).toDouble(), curve.toDouble()).toFloat() * (max - min)
+                            val nv = (min + Math.pow((x / size.width).coerceIn(0f, 1f).toDouble(), curve.toDouble()).toFloat() * (max - min)).coerceAtMost(maxOf(stopNow, min))
                             val s = kotlin.math.sign(nv - default)
                             if (s != side) { if (side != 0f || s == 0f) haptics.tick(); side = s }
                             return nv
@@ -851,7 +857,7 @@ private fun boxAnim(
  * the picture: the crop's left and right or top and bottom edges, the mask's centre or size.
  */
 internal enum class BoxPair(val key: String, val limits: ClosedFloatingPointRange<Double>) {
-    CROP_LR("crop.lr", 0.0..98.0), CROP_TB("crop.tb", 0.0..98.0), MASK_XY("mask.xy", 0.0..100.0), MASK_WH("mask.wh", 2.0..150.0);
+    CROP_LR("crop.lr", 0.0..100.0), CROP_TB("crop.tb", 0.0..100.0), MASK_XY("mask.xy", 0.0..100.0), MASK_WH("mask.wh", 2.0..150.0);
 
     fun read(cx: Float, cy: Float, w: Float, h: Float): List<Double> = when (this) {
         CROP_LR -> listOf(cx - w / 2f, 1f - cx - w / 2f)
@@ -866,8 +872,8 @@ internal enum class BoxPair(val key: String, val limits: ClosedFloatingPointRang
         val b = (v.getOrNull(1) ?: return k).toFloat() / 100f
         val m = se.gendut.klipp.engine.LayerMask(cx = k.cx, cy = k.cy, w = k.w, h = k.h)
         val n = when (this) {
-            CROP_LR -> m.withEdges(a, k.cy - k.h / 2f, b, 1f - k.cy - k.h / 2f)
-            CROP_TB -> m.withEdges(k.cx - k.w / 2f, a, 1f - k.cx - k.w / 2f, b)
+            CROP_LR -> edgesStop(a, b, k.cx - k.w / 2f, 1f - k.cx - k.w / 2f).let { (l, r) -> m.withEdges(l, k.cy - k.h / 2f, r, 1f - k.cy - k.h / 2f) }
+            CROP_TB -> edgesStop(a, b, k.cy - k.h / 2f, 1f - k.cy - k.h / 2f).let { (t, bb) -> m.withEdges(k.cx - k.w / 2f, t, 1f - k.cx - k.w / 2f, bb) }
             MASK_XY -> m.copy(cx = a.coerceIn(0f, 1f), cy = b.coerceIn(0f, 1f))
             MASK_WH -> m.copy(w = a.coerceIn(0.02f, 1.5f), h = b.coerceIn(0.02f, 1.5f))
         }
@@ -981,13 +987,29 @@ internal fun se.gendut.klipp.engine.LayerMask.edited(es: List<KfEdit>, tol: Doub
 
 private val FULL_FRAME = se.gendut.klipp.engine.LayerMask(w = 1f, h = 1f, feather = 0f)
 
+/**
+ * Two crop edges across from each other ([a], [b]; [oa], [ob] what they were) as they may be: together at most the
+ * whole picture, the one that changed stopping at the other (the other isn't pushed); both changed: [b] gives way.
+ */
+internal fun edgesStop(a: Float, b: Float, oa: Float, ob: Float): Pair<Float, Float> {
+    val ca = a.coerceIn(0f, 1f); val cb = b.coerceIn(0f, 1f)
+    if (ca + cb <= 1f) return ca to cb
+    // (unchanged: as the graph reads it back – rounded to a thousandth of a percent)
+    val aMoved = abs(ca - oa) > 2e-5f; val bMoved = abs(cb - ob) > 2e-5f
+    return if (aMoved && !bMoved) (1f - cb) to cb else ca to (1f - ca)
+}
+
 /** Keeps the crop only while it does something: the whole frame, unfeathered and without keyframes, is no crop. */
 private fun cropOrNull(c: se.gendut.klipp.engine.LayerMask) = c.takeUnless { !it.animated && it.feather <= 0f && it.w >= 0.999f && it.h >= 0.999f }
 
-/** The crop as edges, each a fraction of the picture in from its side. */
-private fun se.gendut.klipp.engine.LayerMask.withEdges(l: Float, t: Float, r: Float, b: Float): se.gendut.klipp.engine.LayerMask {
-    val ll = l.coerceIn(0f, 0.98f); val tt = t.coerceIn(0f, 0.98f)
-    val rr = r.coerceIn(0f, 0.98f - ll); val bb = b.coerceIn(0f, 0.98f - tt)
+/**
+ * The crop as edges, each a fraction of the picture in from its side; two across from each other meet at most (the
+ * whole picture cropped away). Past that the right or bottom one gives way – a caller that knows which edge moves stops
+ * that one first ([edgesStop]).
+ */
+internal fun se.gendut.klipp.engine.LayerMask.withEdges(l: Float, t: Float, r: Float, b: Float): se.gendut.klipp.engine.LayerMask {
+    val ll = l.coerceIn(0f, 1f); val tt = t.coerceIn(0f, 1f)
+    val rr = r.coerceIn(0f, 1f - ll); val bb = b.coerceIn(0f, 1f - tt)
     return copy(cx = (ll + 1f - rr) / 2f, cy = (tt + 1f - bb) / 2f, w = 1f - rr - ll, h = 1f - bb - tt)
 }
 
@@ -1008,9 +1030,12 @@ private fun CropSection(gs: GradeState, p: ClipProps, state: EditorState, backen
     val tol = (FRAME / 2.0) * abs(info?.speed ?: 1.0).coerceAtLeast(1e-3)
     val cur by remember(crop, info) { androidx.compose.runtime.derivedStateOf { if (crop.animated) crop.at(srcOf(state.playhead)) else crop } }
     fun keySrc(): Double? = srcOf(state.playhead)
+    fun edges() = cur.let { c -> floatArrayOf(c.cx - c.w / 2f, c.cy - c.h / 2f, 1f - c.cx - c.w / 2f, 1f - c.cy - c.h / 2f) }
     fun edit(l: Float? = null, t: Float? = null, r: Float? = null, b: Float? = null): se.gendut.klipp.engine.LayerMask {
-        val c = cur
-        return crop.withValues(c.withEdges(l ?: (c.cx - c.w / 2f), t ?: (c.cy - c.h / 2f), r ?: (1f - c.cx - c.w / 2f), b ?: (1f - c.cy - c.h / 2f)), keySrc(), tol)
+        val (l0, t0, r0, b0) = edges()
+        // (the edge that moves stops at the one across from it – that one isn't pushed)
+        return crop.withValues(cur.withEdges(l?.coerceAtMost(1f - r0) ?: l0, t?.coerceAtMost(1f - b0) ?: t0,
+            r?.coerceAtMost(1f - l0) ?: r0, b?.coerceAtMost(1f - t0) ?: b0), keySrc(), tol)
     }
     val view = remember(clip) { KfView() }
     val anim = info?.let { boxAnim(it, crop, tol, state, view, ::srcOf, ::keySrc) { m -> set(m) } }
@@ -1034,18 +1059,18 @@ private fun CropSection(gs: GradeState, p: ClipProps, state: EditorState, backen
     PanelCard(Modifier.padding(top = 10.dp), title = stringResource(R.string.properties_crop_edges)) {
         // (in pairs; keyed, one above the other – the ◀ ◆ ▶ and the lane under Bottom need the width)
         SliderPair(stack = crop.animated, {
-            PropSlider(stringResource(R.string.properties_crop_left), cur.cx - cur.w / 2f, 0f, 0.98f, 0f, ::pct, "cropL", anim = anim, lane = false,
-                onLive = { live(edit(l = it)) }) { set(edit(l = it)); done() }
+            PropSlider(stringResource(R.string.properties_crop_left), cur.cx - cur.w / 2f, 0f, 1f, 0f, ::pct, "cropL", anim = anim, lane = false,
+                stop = 1f - edges()[2], onLive = { live(edit(l = it)) }) { set(edit(l = it)); done() }
         }, {
-            PropSlider(stringResource(R.string.properties_crop_right), 1f - cur.cx - cur.w / 2f, 0f, 0.98f, 0f, ::pct, "cropR", anim = anim, lane = false,
-                onLive = { live(edit(r = it)) }) { set(edit(r = it)); done() }
+            PropSlider(stringResource(R.string.properties_crop_right), 1f - cur.cx - cur.w / 2f, 0f, 1f, 0f, ::pct, "cropR", anim = anim, lane = false,
+                stop = 1f - edges()[0], onLive = { live(edit(r = it)) }) { set(edit(r = it)); done() }
         })
         SliderPair(stack = crop.animated, {
-            PropSlider(stringResource(R.string.properties_crop_top), cur.cy - cur.h / 2f, 0f, 0.98f, 0f, ::pct, "cropT", anim = anim, lane = false,
-                onLive = { live(edit(t = it)) }) { set(edit(t = it)); done() }
+            PropSlider(stringResource(R.string.properties_crop_top), cur.cy - cur.h / 2f, 0f, 1f, 0f, ::pct, "cropT", anim = anim, lane = false,
+                stop = 1f - edges()[3], onLive = { live(edit(t = it)) }) { set(edit(t = it)); done() }
         }, {
-            PropSlider(stringResource(R.string.properties_crop_bottom), 1f - cur.cy - cur.h / 2f, 0f, 0.98f, 0f, ::pct, "cropB", anim = anim,
-                onLive = { live(edit(b = it)) }) { set(edit(b = it)); done() }
+            PropSlider(stringResource(R.string.properties_crop_bottom), 1f - cur.cy - cur.h / 2f, 0f, 1f, 0f, ::pct, "cropB", anim = anim,
+                stop = 1f - edges()[1], onLive = { live(edit(b = it)) }) { set(edit(b = it)); done() }
         })
         PropSlider(stringResource(R.string.properties_mask_feather), crop.feather, 0f, 0.5f, 0f, ::pct, "cropFeather", lane = false,
             onLive = { live(crop.copy(feather = it)) }) { set(crop.copy(feather = it)); done() }
@@ -1137,8 +1162,9 @@ fun CropOverlay(state: EditorState, gs: GradeState, modifier: Modifier = Modifie
                 var nl = l; var nt = t; var nr = 1f - r; var nb = 1f - b
                 if (hit != null) {
                     val (ex, ey) = hit.third
-                    if (ex < 0) nl = q[0]; if (ex > 0) nr = 1f - q[0]
-                    if (ey < 0) nt = q[1]; if (ey > 0) nb = 1f - q[1]
+                    // (a handle's edge stops at the one across from it – that one isn't pushed)
+                    if (ex < 0) nl = q[0].coerceAtMost(1f - nr); if (ex > 0) nr = (1f - q[0]).coerceAtMost(1f - nl)
+                    if (ey < 0) nt = q[1].coerceAtMost(1f - nb); if (ey > 0) nb = (1f - q[1]).coerceAtMost(1f - nt)
                 } else {
                     val dx = (q[0] - p0[0]).coerceIn(-l, 1f - r); val dy = (q[1] - p0[1]).coerceIn(-t, 1f - b)
                     nl = l + dx; nr = 1f - r - dx; nt = t + dy; nb = 1f - b - dy

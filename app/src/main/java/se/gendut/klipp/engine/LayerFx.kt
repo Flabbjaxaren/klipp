@@ -215,6 +215,8 @@ data class LayerMask(
      * them), and an edge left at the frame's stays hard.
      */
     fun cropDrawn(aspect: Float): LayerMask {
+        // cropped away entirely: nothing shows (put far outside the picture – the smallest size drawn is a hairline)
+        if (w < 1e-4f || h < 1e-4f) return copy(cx = -10f, cy = -10f, w = 1e-3f, h = 1e-3f, keys = emptyList())
         val f = feather * 0.5f
         val l = cx - w * 0.5f; val r = cx + w * 0.5f; val t = cy - h * 0.5f; val b = cy + h * 0.5f
         val nl = if (l <= 0.001f) -1f else l + f / aspect

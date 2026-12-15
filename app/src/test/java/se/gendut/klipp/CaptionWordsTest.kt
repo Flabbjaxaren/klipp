@@ -96,6 +96,36 @@ class CropTest {
         assertEquals(1f, c.coverage(0.6f, 0.001f, aspect), 0.01f)
     }
 
+    /** Cropped away entirely (two edges met): nothing of the picture shows, feathered or not – it kept a hairline. */
+    @org.junit.Test fun aCropThatMeetsShowsNothing() {
+        for (f in listOf(0f, 0.2f)) {
+            val m = se.gendut.klipp.engine.LayerMask(cx = 0.5f, cy = 0.5f, w = 1f, h = 1f, feather = f).withEdges(0f, 0.5f, 0f, 0.5f)
+            assertEquals(0f, m.h, 1e-6f)
+            val c = m.cropDrawn(aspect)
+            for (x in listOf(0.1f, 0.5f, 0.9f)) for (y in listOf(0.49f, 0.5f, 0.51f)) assertEquals("f=$f ($x, $y)", 0f, c.coverage(x, y, aspect), 1e-6f)
+        }
+        // (and a sliver still shows)
+        val s = se.gendut.klipp.engine.LayerMask(cx = 0.5f, cy = 0.5f, w = 1f, h = 1f, feather = 0f).withEdges(0f, 0.45f, 0f, 0.45f).cropDrawn(aspect)
+        assertEquals(1f, s.coverage(0.5f, 0.5f, aspect), 1e-3f)
+    }
+
+    /** Two edges across from each other: the one that changed stops at the other, which isn't pushed. */
+    @org.junit.Test fun theEdgeThatChangedStopsAtTheOther() {
+        fun near(a: Float, b: Float, p: Pair<Float, Float>) { assertEquals(a, p.first, 1e-6f); assertEquals(b, p.second, 1e-6f) }
+        near(0.5f, 0.5f, edgesStop(0.5f, 0.6f, 0.5f, 0.2f))   // the second moved: it stops
+        near(0.4f, 0.6f, edgesStop(0.7f, 0.6f, 0.2f, 0.6f))   // the first moved: it stops
+        near(0.7f, 0.3f, edgesStop(0.7f, 0.6f, 0.2f, 0.2f))   // both: the second gives way
+        near(0.3f, 0.2f, edgesStop(0.3f, 0.2f, 0f, 0f))       // room for both: as they are
+        near(1f, 0f, edgesStop(1.2f, -0.1f, 0f, 0f))          // inside the picture
+        // the graph writes a pair: typed 60 % top with the bottom at 50 % – the top stops at 50 %
+        val k = se.gendut.klipp.engine.MaskKey(0.0, 0.5f, 0.25f, 1f, 0.5f)
+        assertEquals(listOf(0.0, 50.0), BoxPair.CROP_TB.read(k.cx, k.cy, k.w, k.h))
+        val w = BoxPair.CROP_TB.write(k, listOf(60.0, 50.0))
+        assertEquals(listOf(50.0, 50.0), BoxPair.CROP_TB.read(w.cx, w.cy, w.w, w.h))
+        val w2 = BoxPair.CROP_TB.write(se.gendut.klipp.engine.MaskKey(0.0, 0.5f, 0.5f, 1f, 1f), listOf(50.0, 50.0))
+        assertEquals(listOf(50.0, 50.0), BoxPair.CROP_TB.read(w2.cx, w2.cy, w2.w, w2.h))
+    }
+
     @org.junit.Test fun theCropSurvivesSaving() {
         val fx = se.gendut.klipp.engine.LayerFx(crop = se.gendut.klipp.engine.LayerMask(cx = 0.4f, w = 0.5f, h = 0.5f, feather = 0.1f))
         assertEquals(fx.crop!!.feather, se.gendut.klipp.engine.LayerFx.fromJson(fx.toJson())!!.crop!!.feather, 1e-4f)

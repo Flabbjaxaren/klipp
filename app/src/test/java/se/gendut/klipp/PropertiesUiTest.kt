@@ -31,6 +31,8 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertCountEquals
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -1003,6 +1005,50 @@ class PropertiesUiTest {
     }
 
     /** A crop's chosen keyframes moved together: one change to the crop, their spacing kept; and removed together. */
+    /**
+     * A crop's two edges across from each other meet at most (the whole picture cropped away – it was 98 %, and 50 % +
+     * 50 % became 50 % + 48 %): the edge dragged stops at the other one, and its slider shows what is kept (it showed
+     * where it was let go until the panel was opened again).
+     */
+    @Test
+    fun aCropsEdgesMeetAndTheSliderShowsWhatIsKept() {
+        val fake = FakeProps().apply { p = p.copy(clipStart = 0f, clipEnd = 8f) }
+        val st = state(fake).apply { playhead = 2f }
+        val gs = GradeState()
+        gs.clipInfo = { id -> if (id == 1L) ColorClip(1L, "c", 0f, 8f, null, 0.0, 0) else null }
+        // top 50 %
+        gs.set(1L, se.gendut.klipp.engine.ClipGrade(layer = se.gendut.klipp.engine.LayerFx(crop = se.gendut.klipp.engine.LayerMask(cx = 0.5f, cy = 0.75f, w = 1f, h = 0.5f, feather = 0f))))
+        fun crop() = gs.of(1L).layer!!.crop!!
+        rule.setContent { KlippTheme { androidx.compose.runtime.CompositionLocalProvider(LocalGradeState provides gs) { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } } }
+        rule.onNodeWithTag("propTab:crop").performClick(); rule.waitForIdle()
+        // the bottom dragged to 80 % of its track: it stops at 50 %
+        rule.onNodeWithTag("prop:cropB").performScrollTo().performTouchInput {
+            down(Offset(width * 0.1f, height / 2f))
+            for (i in 1..14) moveTo(Offset(width * (0.1f + 0.05f * i), height / 2f))
+            up()
+        }
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        assertEquals("bottom", 0.5f, 1f - crop().cy - crop().h / 2f, 1e-4f)
+        assertEquals("top kept", 0.5f, crop().cy - crop().h / 2f, 1e-4f)
+        assertEquals("nothing left", 0f, crop().h, 1e-4f)
+        assertEquals("both sliders say 50 %", 2, rule.onAllNodesWithText("50 %").fetchSemanticsNodes().size)
+        rule.onAllNodesWithText("80 %").assertCountEquals(0)
+        // in the graph and back: still 50 %
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("propMode:values").performClick(); rule.waitForIdle()
+        assertEquals(0.5f, 1f - crop().cy - crop().h / 2f, 1e-4f)
+        assertEquals(2, rule.onAllNodesWithText("50 %").fetchSemanticsNodes().size)
+        // the top dragged down from 50 % now: the bottom isn't pushed
+        rule.onNodeWithTag("prop:cropT").performScrollTo().performTouchInput {
+            down(Offset(width * 0.5f, height / 2f))
+            for (i in 1..8) moveTo(Offset(width * (0.5f - 0.025f * i), height / 2f))
+            up()
+        }
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        assertEquals("bottom stays", 0.5f, 1f - crop().cy - crop().h / 2f, 1e-4f)
+        assertTrue("top up", crop().cy - crop().h / 2f < 0.45f)
+    }
+
     @Test
     fun aCropsChosenKeyframesMoveTogether() {
         val fake = FakeProps().apply { p = p.copy(clipStart = 0f, clipEnd = 8f) }
