@@ -309,6 +309,9 @@ internal class GraphGroup(val key: String, val label: String, val icon: androidx
 /** The graph's column of names, beside the lanes (and the value scale beside the open curve). */
 private val GRAPH_NAMES = 100.dp
 
+/** The curve over the whole sheet: no names beside it – only its value scale, so the curve takes the rest. */
+private val GRAPH_SCALE_BIG = 60.dp
+
 /** The lanes and the curve end this far before the sheet's padding: a keyframe at the clip's end can still be taken. */
 private val SHEET_TRAIL = 10.dp
 
@@ -363,12 +366,12 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
     Column(modifier) {
         // (over the whole sheet: back to the lanes and Fit over the curve; else Fit sits on the open property's row)
         if (view.big) GraphBigTop(view, sel.label)
-        GraphRuler(sel.anim)
+        GraphRuler(sel.anim, lead = if (view.big) GRAPH_SCALE_BIG else GRAPH_NAMES)
         if (view.big) {
             androidx.compose.foundation.layout.BoxWithConstraints(
-                Modifier.weight(1f).fillMaxWidth().laneTile(true, 20.dp, 20.dp).graphLines(sel.anim) { size.height }.testTag("graph:big"),
+                Modifier.weight(1f).fillMaxWidth().laneTile(true, 20.dp, 20.dp).graphLines(sel.anim, lead = GRAPH_SCALE_BIG) { size.height }.testTag("graph:big"),
             ) {
-                KfGraph(sel.anim, lead = GRAPH_NAMES, height = (maxHeight - 10.dp).coerceAtLeast(80.dp), modifier = Modifier.padding(top = 6.dp),
+                KfGraph(sel.anim, lead = GRAPH_SCALE_BIG, height = (maxHeight - 10.dp).coerceAtLeast(80.dp), modifier = Modifier.padding(top = 6.dp),
                     zoomStrip = false, trail = SHEET_TRAIL, playhead = false, onDoubleTap = { view.big = false })
             }
             GraphKeyBar(sel)
@@ -449,11 +452,11 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
  * Over the graph's lanes and curves, down to [end] px: the playhead's line, and – while a dragged keyframe has caught on
  * another one's time – a line there.
  */
-private fun Modifier.graphLines(anim: AnimUi, gap: () -> androidx.compose.ui.geometry.Rect? = { null },
+private fun Modifier.graphLines(anim: AnimUi, lead: Dp = GRAPH_NAMES, gap: () -> androidx.compose.ui.geometry.Rect? = { null },
                                 end: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Float): Modifier = drawWithContent {
     drawContent()
     val v = anim.view
-    val left = 16.dp.toPx() + GRAPH_NAMES.toPx()
+    val left = 16.dp.toPx() + lead.toPx()
     val w = size.width - left - 16.dp.toPx() - SHEET_TRAIL.toPx()
     fun x(f: Float) = left + (f - v.a) / (v.b - v.a) * w
     val f = anim.frac(anim.playhead)
@@ -565,8 +568,9 @@ private fun BarButton(icon: androidx.compose.ui.graphics.vector.ImageVector, des
 
 /** A ruler label at clip time [t] with labels [step] seconds apart: minutes and seconds, the frame too below a second. */
 internal fun rulerLabel(t: Float, step: Float): String {
-    val tc = formatTc(t)
-    return if (step < 1f) shortTc(t) else if (tc.startsWith("00:")) tc.substring(3, 8) else tc.substring(0, 8)
+    // (to the nearest frame: a tick's time in seconds can fall a hair before its frame at 29.97 fps)
+    val tc = formatTcAt(t.toDouble(), projectFps, nearest = true)
+    return if (step < 1f) (if (tc.startsWith("00:")) tc.substring(3) else tc) else if (tc.startsWith("00:")) tc.substring(3, 8) else tc.substring(0, 8)
 }
 
 /** The ruler's step: the shortest of the usual ones that leaves at most about four labels across [span] seconds. */
@@ -579,13 +583,13 @@ internal fun rulerStep(span: Float): Float =
  * near a keyframe (any property's) it catches on its time, with a tick.
  */
 @Composable
-private fun GraphRuler(anim: AnimUi) {
+private fun GraphRuler(anim: AnimUi, lead: Dp = GRAPH_NAMES) {
     val a by rememberUpdatedState(anim)
     val haptics = rememberHaptics()
     val paint = remember { android.graphics.Paint().apply { isAntiAlias = true; color = android.graphics.Color.argb(170, 195, 198, 208) } }
     val pill = remember { android.graphics.Paint().apply { isAntiAlias = true; isFakeBoldText = true } }
     Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Spacer(Modifier.width(GRAPH_NAMES))
+        Spacer(Modifier.width(lead))
         Canvas(
             Modifier.weight(1f).fillMaxHeight().testTag("graph:ruler")
                 .pointerInput(Unit) {
@@ -627,7 +631,9 @@ private fun GraphRuler(anim: AnimUi) {
             val tickBottom = 24.dp.toPx()
             // ticks a quarter of a step apart, longer at the labels; a label whose tick is just past an edge stays (kept
             // inside), so it doesn't come and go while the view moves a hair
-            val minor = step / 4f
+            // (in timecode: at 29.97 fps a timecode second is 1.001 s – a tick at 2 s of timecode, not of clock, so its
+            // label is the time the playhead's pill shows there)
+            val minor = step / 4f * (FPS.toFloat() / projectFps.toFloat())
             val reach = 24.dp.toPx() / size.width * (t1 - t0)
             var k = kotlin.math.ceil((t0 - reach) / minor).toInt()
             // the labels: those whose tick is in view first, then one just past an edge only where it has room
