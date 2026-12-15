@@ -208,4 +208,19 @@
     <string name="clipsheet_ease">Ease: %1$s</string>
     <string name="clipsheet_show_curve">Show the curve</string>
     <string name="clipsheet_hide_curve">Hide the curve</string>
+    <string name="clipsheet_type_value">Type a value</string>
+    <string name="clipsheet_unchoose">Let go of the chosen keyframes</string>
+    <string name="clipsheet_all">All</string>
+    <string name="clipsheet_choose_all">Choose all keyframes</string>
+    <string name="clipsheet_type_keep">Different – empty keeps each</string>
+    <string name="clipsheet_type_time">Time</string>
+    <string name="clipsheet_type_time_hint">In the clip. + or − moves it from where it is (+10 = 10 frames later).</string>
+    <plurals name="clipsheet_n_chosen">
+        <item quantity="one">%d chosen</item>
+        <item quantity="other">%d chosen</item>
+    </plurals>
+    <plurals name="clipsheet_type_many">
+        <item quantity="one">The value for %d keyframe.</item>
+        <item quantity="other">One value for all %d keyframes.</item>
+    </plurals>
 </resources>

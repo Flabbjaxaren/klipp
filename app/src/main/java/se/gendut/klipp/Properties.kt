@@ -367,6 +367,10 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             onLive = { ks -> if (ks == null) done() else live { it.keyedAt(key, ks, state.playhead, p.reverse) } },
             onLiveDrop = { state.dropLive(p.id) },
             onDelete = { k -> backend.deleteKeyframe(p.id, key, k.mt) },
+            onEdits = { es -> backend.editKeyframes(p.id, key, es) },
+            onDeleteMany = { ks -> backend.deleteKeyframes(p.id, key, ks.map { it.mt }) },
+            onEaseMany = { ks, ease -> backend.setEases(p.id, key, ks.map { it.mt }, ease) },
+            unit = when (key) { "level" -> " dB"; "scale", "opacity" -> " %"; "rotation" -> "°"; else -> "" },
             reversed = p.reverse,
             // (as the engine keeps them – see ProjectController.setKeyframeValue)
             limits = when (key) { "opacity" -> 0.0..100.0; "scale" -> 0.0..Double.MAX_VALUE; "level" -> -60.0..15.0; else -> null },
@@ -937,11 +941,42 @@ private fun boxGraphAnim(
         onLiveDrop = liveDrop,
         format = { "%.0f %%".format(it) },
         onDelete = { k -> keyOf(k)?.let { mk -> put(box.copy(keys = box.keys - mk)) } },
+        onEdits = { es -> put(box.edited(es, tol, ::srcOf, pair)) },
+        onDeleteMany = { ks ->
+            val rest = box.keys.filter { m -> ks.none { it.mt == mt(m) } }
+            // (all of them gone: the box as it is at the playhead, not animated – as the last keyframe's diamond leaves it)
+            put(if (rest.isEmpty()) box.at(srcOf(state.playhead)) else box.copy(keys = rest))
+        },
+        onEaseMany = { ks, e ->
+            val to = when (e) {
+                se.gendut.klipp.engine.KfEase.EASY -> se.gendut.klipp.engine.MaskKey.SMOOTH
+                se.gendut.klipp.engine.KfEase.HOLD -> se.gendut.klipp.engine.MaskKey.HOLD
+                else -> se.gendut.klipp.engine.MaskKey.LINEAR
+            }
+            put(box.copy(keys = box.keys.map { m -> if (ks.any { it.mt == mt(m) }) m.copy(interp = to) else m }))
+        },
+        unit = " %",
         reversed = info.reverse,
         limits = pair.limits,
         eases = listOf(se.gendut.klipp.engine.KfEase.LINEAR, se.gendut.klipp.engine.KfEase.EASY, se.gendut.klipp.engine.KfEase.HOLD),
         boxEase = true,
     )
+}
+
+/**
+ * This box with several keyframes changed at once ([BoxPair]'s values written, then the moves): the moved ones taken
+ * out before any lands, so none lands on one still to move; one that stays where a moved one lands is replaced (as
+ * [se.gendut.klipp.engine.LayerMask.moveKey] replaces it). [srcOf]: timeline time → source time.
+ */
+internal fun se.gendut.klipp.engine.LayerMask.edited(es: List<KfEdit>, tol: Double, srcOf: (Float) -> Double, pair: BoxPair): se.gendut.klipp.engine.LayerMask {
+    fun mt(k: se.gendut.klipp.engine.MaskKey) = Math.round(k.t * 1e6)
+    val written = keys.map { m -> es.firstOrNull { it.mt == mt(m) }?.v?.let { pair.write(m, it) } ?: m }
+    val moves = written.mapNotNull { m -> es.firstOrNull { it.mt == mt(m) }?.t?.let { t -> m to srcOf(t) } }
+    if (moves.isEmpty()) return copy(keys = written)
+    val landed = moves.map { (m, to) -> m.copy(t = to) }
+    val gone = moves.map { it.first }.toSet()
+    val rest = written.filter { m -> m !in gone && landed.none { abs(it.t - m.t) <= tol } }
+    return copy(keys = (rest + landed).sortedBy { it.t })
 }
 
 private val FULL_FRAME = se.gendut.klipp.engine.LayerMask(w = 1f, h = 1f, feather = 0f)

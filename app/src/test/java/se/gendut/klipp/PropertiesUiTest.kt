@@ -29,6 +29,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
@@ -98,6 +99,16 @@ class FakeProps : PropsBackend {
         log += "infl $key $mt $inInf $outInf" + (interp?.let { " $it" } ?: "")
     }
     override fun setKeyframeValue(id: Long, key: String, mt: Long, v: List<Double>) { log += "value $key $mt $v" }
+    /** Several keyframes at once: logged as one call, and done to the keyframes as the engine would (their media times kept). */
+    override fun editKeyframes(id: Long, key: String, edits: List<KfEdit>) {
+        log += "edits $key " + edits.joinToString(" ") { e -> "${e.mt}" + (e.v?.let { v -> "=" + v.joinToString(",") { "%.1f".format(java.util.Locale.ROOT, it) } } ?: "") + (e.t?.let { "->" + "%.2f".format(java.util.Locale.ROOT, it) } ?: "") }
+        p = p.copy(kf = p.kf + (key to p.kf[key].orEmpty().map { k -> edits.firstOrNull { it.mt == k.mt }?.let { e -> k.copy(t = e.t ?: k.t, v = e.v ?: k.v) } ?: k }.sortedBy { it.t }))
+    }
+    override fun deleteKeyframes(id: Long, key: String, mts: List<Long>) {
+        log += "delkfs $key ${mts.sorted()}"
+        p = p.copy(kf = p.kf + (key to p.kf[key].orEmpty().filter { it.mt !in mts }))
+    }
+    override fun setEases(id: Long, key: String, mts: List<Long>, ease: String) { log += "eases $key ${mts.sorted()} $ease" }
     override fun setCaptionsVisible(visible: Boolean) { log += "visible $visible" }
     override fun addAudioFx(id: Long, effect: String) {
         log += "addfx $effect"
@@ -836,6 +847,221 @@ class PropertiesUiTest {
         gs.set(1L, gs.of(1L).copy(layer = gs.of(1L).layer!!.copy(mask = se.gendut.klipp.engine.LayerMask())))
         rule.waitForIdle()
         for (k in listOf("mask.xy", "mask.wh")) rule.onNodeWithTag("lane:$k").assertExists()
+    }
+
+    /**
+     * Keyframes chosen together in the curve: a long press chooses a point, a tap adds another; dragged sideways they
+     * move together (the choice with them), up or down their values move by as much – each change one call; their ease,
+     * all of them chosen, and removed together; a tap beside the points lets them go.
+     */
+    @Test
+    fun severalKeyframesAreChosenAndChangedTogether() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf("scale" to listOf(
+                UiKf(1f, 100L, "Linear", listOf(50.0)), UiKf(4f, 400L, "Linear", listOf(100.0)), UiKf(6f, 600L, "Linear", listOf(80.0)),
+            )))
+        }
+        val st = state(fake).apply { playhead = 2f }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("kfgraphview:scale").performScrollTo()
+        val (lo, hi) = graphRange(fake.p.kf.getValue("scale"))
+        fun yOf(v: Double, h: Float) = (10f + (1 - (v - lo) / (hi - lo)) * (h - 20f)).toFloat()
+        val graph = rule.onNodeWithTag("kfgraphview:scale")
+        // a long press on the 1 s point: chosen (the bar says so, and has its own buttons)
+        graph.performTouchInput { longClick(Offset(width / 8f, yOf(50.0, height.toFloat()))) }
+        rule.waitForIdle()
+        rule.onNodeWithText("1 markerad", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("graph:unchoose").assertExists()
+        rule.onNodeWithTag("kf:scale").assertDoesNotExist()
+        assertEquals("the playhead stays", 2f, st.playhead, 1e-4f)
+        // a tap on the 4 s point: chosen too
+        graph.performTouchInput { click(Offset(width * 4f / 8f, yOf(100.0, height.toFloat()))) }
+        rule.waitForIdle()
+        rule.onNodeWithText("2 markerade", useUnmergedTree = true).assertExists()
+        rule.onRoot().captureRoboImage("$dir/31k_graf_markerade.png")
+        // the 4 s point dragged a second later: both move, in one call, and stay chosen
+        fake.log.clear()
+        graph.performTouchInput {
+            val y = yOf(100.0, height.toFloat())
+            down(Offset(width * 4f / 8f, y)); for (i in 1..12) moveTo(Offset(width * (4f + i / 12f) / 8f, y)); up()
+        }
+        rule.waitForIdle()
+        assertEquals(listOf("edits scale 100->2.00 400->5.00"), fake.log.filter { it.startsWith("edits") || it.startsWith("move") })
+        rule.onNodeWithText("2 markerade", useUnmergedTree = true).assertExists()
+        // the 5 s point dragged down 10: both values 10 lower (the 6 s one kept)
+        fake.log.clear()
+        graph.performTouchInput {
+            down(Offset(width * 5f / 8f, yOf(100.0, height.toFloat()))); for (i in 1..12) moveTo(Offset(width * 5f / 8f, yOf(100.0 - 10.0 * i / 12, height.toFloat()))); up()
+        }
+        rule.waitForIdle()
+        assertEquals(1, fake.log.count { it.startsWith("edits") })
+        val vs = fake.p.kf.getValue("scale").associate { it.mt to it.v[0] }
+        assertEquals(40.0, vs.getValue(100L), 0.8); assertEquals(90.0, vs.getValue(400L), 0.8); assertEquals(80.0, vs.getValue(600L), 1e-9)
+        // their ease, both at once
+        rule.onNodeWithTag("graph:ease").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("graphEase:${se.gendut.klipp.engine.KfEase.HOLD}").performClick(); rule.waitForIdle()
+        assertTrue(fake.log.toString(), "eases scale [100, 400] ${se.gendut.klipp.engine.KfEase.HOLD}" in fake.log)
+        // all of them, then removed together
+        rule.onNodeWithTag("graph:chooseAll").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("3 markerade", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("graph:deleteChosen").performClick(); rule.waitForIdle()
+        assertTrue(fake.log.toString(), "delkfs scale [100, 400, 600]" in fake.log)
+        rule.onNodeWithTag("graph:unchoose").assertDoesNotExist()
+    }
+
+    /** A long press beside the points draws a box: the points in it are chosen; a tap beside them lets them go. */
+    @Test
+    fun aBoxDrawnChoosesThePointsInIt() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf("scale" to listOf(
+                UiKf(1f, 100L, "Linear", listOf(50.0)), UiKf(4f, 400L, "Linear", listOf(100.0)), UiKf(6f, 600L, "Linear", listOf(80.0)),
+            )))
+        }
+        val st = state(fake).apply { playhead = 7f }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        val graph = rule.onNodeWithTag("kfgraphview:scale").performScrollTo()
+        // from left of the 1 s point, held, to between the 4 s and the 6 s: those two chosen
+        graph.performTouchInput {
+            down(Offset(width * 0.3f / 8f, 4f))
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            for (i in 1..12) moveTo(Offset(width * (0.3f + 4.7f * i / 12f) / 8f, 4f + (height - 8f) * i / 12f))
+            up()
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("2 markerade", useUnmergedTree = true).assertExists()
+        assertEquals("no scrub, no pan: the playhead stays", 7f, st.playhead, 1e-4f)
+        assertTrue("nothing changed: ${fake.log}", fake.log.none { it.startsWith("edits") || it.startsWith("move") })
+        // a tap beside the points (and their handles): let go (and the playhead goes there, as before)
+        graph.performTouchInput { click(Offset(width * 2.5f / 8f, height * 0.5f)) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("graph:unchoose").assertDoesNotExist()
+        assertEquals(2.5f, st.playhead, 0.05f)
+    }
+
+    /**
+     * A tap on the value in the bar types it: the keyframe here gets the typed value (a decimal comma, the unit after
+     * it) and time, in one call; position types X and Y; a value past what the property can be stops at its limit.
+     */
+    @Test
+    fun aKeyframesValueAndTimeAreTyped() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf(
+                "scale" to listOf(UiKf(1f, 100L, "Linear", listOf(50.0)), UiKf(4f, 400L, "Linear", listOf(100.0))),
+                "position" to listOf(UiKf(1f, 110L, "Linear", listOf(960.0, 540.0)), UiKf(4f, 410L, "Linear", listOf(100.0, 200.0))),
+                "opacity" to listOf(UiKf(4f, 420L, "Linear", listOf(50.0))),
+            ))
+        }
+        val st = state(fake).apply { playhead = 2f }
+        // (the dialog drawn in place: see LocalInlineDialogs)
+        rule.setContent { KlippTheme { androidx.compose.runtime.CompositionLocalProvider(LocalInlineDialogs provides true) { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        // no keyframe here: nothing to type
+        rule.onNodeWithTag("graph:type").assert(androidx.compose.ui.test.SemanticsMatcher.keyNotDefined(androidx.compose.ui.semantics.SemanticsActions.OnClick))
+        // position (the motion's first animated property): X and Y, a decimal comma and a minus; the time moved by + frames
+        st.playhead = 4f; rule.waitForIdle()
+        rule.onNodeWithTag("graph:type").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("kfType:0").assertTextEquals("100")
+        rule.onNodeWithTag("kfType:1").assertTextEquals("200")
+        rule.onNodeWithTag("kfType:time").assertTextEquals("00:00:04:00")
+        rule.onRoot().captureRoboImage("$dir/31l_graf_skriv_varde.png")
+        rule.onNodeWithTag("kfType:0").performTextReplacement("\u221212,25")
+        rule.onNodeWithTag("kfType:time").performTextReplacement("+12")
+        fake.log.clear()
+        rule.onNodeWithTag("kfType:ok").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); rule.waitForIdle()
+        val t12 = snapFrame(parseTimecode("+12", 4f)!!)
+        assertEquals(listOf("edits position 410=-12.3,200.0->" + "%.2f".format(java.util.Locale.ROOT, t12)), fake.log)
+        assertEquals(t12, st.playhead, 1e-3f)
+        rule.onNodeWithTag("kfType").assertDoesNotExist()
+        // scale: a value with its unit typed after it, and a timecode
+        rule.onNodeWithTag("kfgraph:scale").performScrollTo().performClick(); rule.waitForIdle()
+        st.playhead = 4f; rule.waitForIdle()
+        rule.onNodeWithTag("graph:type").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("kfType:0").assertTextEquals("100")
+        rule.onNodeWithTag("kfType:1").assertDoesNotExist()
+        rule.onNodeWithTag("kfType:0").performTextReplacement("120,5 %")
+        rule.onNodeWithTag("kfType:time").performTextReplacement("00:00:05:00")
+        fake.log.clear()
+        rule.onNodeWithTag("kfType:ok").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); rule.waitForIdle()
+        assertEquals(listOf("edits scale 400=120.5->5.00"), fake.log)
+        assertEquals(5f, st.playhead, 1e-3f)
+        // something not a number: OK can't be pressed
+        rule.onNodeWithTag("graph:type").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("kfType:0").performTextReplacement("1x")
+        rule.onNodeWithTag("kfType:ok").assert(androidx.compose.ui.test.isNotEnabled())
+        rule.onNodeWithTag("kfType:cancel").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); rule.waitForIdle()
+        rule.onNodeWithTag("kfType").assertDoesNotExist()
+        // opacity past 100 %: 100 %
+        st.playhead = 4f; rule.waitForIdle()
+        rule.onNodeWithTag("propTab:blend").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("graph:type").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("kfType:0").performTextReplacement("150")
+        fake.log.clear()
+        rule.onNodeWithTag("kfType:ok").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); rule.waitForIdle()
+        assertEquals(listOf("edits opacity 420=100.0"), fake.log)
+    }
+
+    /** A crop's chosen keyframes moved together: one change to the crop, their spacing kept; and removed together. */
+    @Test
+    fun aCropsChosenKeyframesMoveTogether() {
+        val fake = FakeProps().apply { p = p.copy(clipStart = 0f, clipEnd = 8f) }
+        val st = state(fake).apply { playhead = 7f }
+        val gs = GradeState()
+        gs.clipInfo = { id -> if (id == 1L) ColorClip(1L, "c", 0f, 8f, null, 0.0, 0) else null }
+        val k0 = se.gendut.klipp.engine.MaskKey(1.0, 0.5f, 0.5f, 0.8f, 1f)
+        val k1 = se.gendut.klipp.engine.MaskKey(4.0, 0.5f, 0.5f, 0.6f, 1f)
+        gs.set(1L, se.gendut.klipp.engine.ClipGrade(layer = se.gendut.klipp.engine.LayerFx(crop = se.gendut.klipp.engine.LayerMask(cx = 0.5f, cy = 0.5f, w = 0.8f, h = 1f, keys = listOf(k0, k1)))))
+        fun crop() = gs.of(1L).layer!!.crop!!
+        rule.setContent { KlippTheme { androidx.compose.runtime.CompositionLocalProvider(LocalGradeState provides gs) { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } } }
+        rule.onNodeWithTag("propTab:crop").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        val graph = rule.onNodeWithTag("kfgraphview:crop.lr").performScrollTo()
+        val ks = listOf(10.0, 20.0).map { v -> UiKf(0f, 0L, "Linear", listOf(v)) }
+        val (lo, hi) = graphRange(ks)
+        fun y(v: Double, h: Float) = (10f + (1 - (v - lo) / (hi - lo)) * (h - 20f)).toFloat()
+        graph.performTouchInput { longClick(Offset(width / 8f, y(10.0, height.toFloat()))) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("graph:chooseAll").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("2 markerade", useUnmergedTree = true).assertExists()
+        var steps = 0
+        gs.history = { _, _, _ -> steps++ }
+        graph.performTouchInput {
+            down(Offset(width * 4f / 8f, y(20.0, height.toFloat()))); for (i in 1..12) moveTo(Offset(width * (4f + 2f * i / 12f) / 8f, y(20.0, height.toFloat()))); up()
+        }
+        rule.waitForIdle()
+        assertEquals(listOf(3.0, 6.0), crop().keys.map { Math.round(it.t * 100) / 100.0 })
+        assertEquals("one step", 1, steps)
+        rule.onNodeWithText("2 markerade", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("graph:deleteChosen").performClick(); rule.waitForIdle()
+        assertTrue("no keyframes left", !crop().animated)
+    }
+
+    /** Chosen keyframes moved or lifted together stop where the first of them meets the clip's edge or a limit. */
+    @Test
+    fun chosenKeyframesStopTogetherAtEdgesAndLimits() {
+        assertEquals(1f, groupShift(listOf(1f, 4f), 1f, 0f, 7.96f), 1e-6f)
+        assertEquals(-1f, groupShift(listOf(1f, 4f), -3f, 0f, 7.96f), 1e-6f)
+        assertEquals(3.96f, groupShift(listOf(1f, 4f), 9f, 0f, 7.96f), 1e-5f)
+        // one already past the end doesn't stop the others going back
+        assertEquals(-1f, groupShift(listOf(2f, 8f), -1f, 0f, 7.96f), 1e-6f)
+        assertEquals(0f, groupShift(listOf(2f, 8f), 1f, 0f, 7.96f), 1e-6f)
+        assertEquals(-20.0, groupLift(listOf(20.0, 60.0), -50.0, 0.0..100.0), 1e-9)
+        assertEquals(40.0, groupLift(listOf(20.0, 60.0), 70.0, 0.0..100.0), 1e-9)
+        assertEquals(-50.0, groupLift(listOf(20.0, 60.0), -50.0, null), 1e-9)
+        assertEquals(12.5, parseKfNumber("12,5")!!, 1e-9)
+        assertEquals(-3.0, parseKfNumber("\u22123")!!, 1e-9)
+        assertEquals(40.0, parseKfNumber("40 %", " %")!!, 1e-9)
+        assertEquals(15.0, parseKfNumber("15°", "°")!!, 1e-9)
+        assertEquals(null, parseKfNumber("1x"))
+        assertEquals(null, parseKfNumber("-"))
+        assertEquals(null, parseKfNumber(""))
+        // a crop's keyframes moved together onto each other's places: both kept; one that stays where one lands goes
+        val m = se.gendut.klipp.engine.LayerMask(keys = listOf(
+            se.gendut.klipp.engine.MaskKey(1.0, 0.5f, 0.5f, 0.8f, 1f), se.gendut.klipp.engine.MaskKey(2.0, 0.5f, 0.5f, 0.6f, 1f),
+            se.gendut.klipp.engine.MaskKey(3.0, 0.5f, 0.5f, 0.4f, 1f)))
+        val moved = m.edited(listOf(KfEdit(1_000_000L, t = 2f), KfEdit(2_000_000L, t = 3f)), 0.02, { it.toDouble() }, BoxPair.CROP_LR)
+        assertEquals(listOf(2.0 to 0.8f, 3.0 to 0.6f), moved.keys.map { it.t to it.w })
     }
 
     /** A crop's or mask's segment blends as the mask does: smooth = smoothstep, hold keeps the media-earlier value. */

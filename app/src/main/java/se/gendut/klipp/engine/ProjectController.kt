@@ -24,6 +24,7 @@ import se.gendut.klipp.Clip
 import se.gendut.klipp.ClipKind
 import se.gendut.klipp.EditBackend
 import se.gendut.klipp.EditorState
+import se.gendut.klipp.KfEdit
 import se.gendut.klipp.R
 import se.gendut.klipp.toMClip
 import se.gendut.klipp.Str
@@ -4093,27 +4094,38 @@ class ProjectController(
 
     override fun setEase(id: Long, key: String, mt: Long, ease: String) {
         scope.launch { editLock.withLock {
-            val (eff, param) = KfKeys.engine(key)
-            fun p() = JSONObject().put("clip", id).put("effect", eff).put("param", param).put("mediaTime", mt)
-            val interp = when (ease) {
-                KfEase.EASY -> "bezier"
-                KfEase.IN -> "easeIn"
-                KfEase.OUT -> "easeOut"
-                KfEase.HOLD -> "hold"
-                else -> "linear"
-            }
-            group(Str.t(R.string.keyframeui_interp_title)) {
-                engine.tryExec("effects.setInterpolation", p().put("interpolation", interp)).onFailure { onMessage(friendly(it.message)) }
-                // the classic easy ease: a third of the segment on each eased side
-                if (ease != KfEase.LINEAR && ease != KfEase.HOLD) {
-                    val k = p()
-                    if (ease != KfEase.OUT) k.put("inInfluence", DEFAULT_INFLUENCE)
-                    if (ease != KfEase.IN) k.put("outInfluence", DEFAULT_INFLUENCE)
-                    engine.tryExec("effects.setKeyframe", k).onFailure { onMessage(friendly(it.message)) }
-                }
-            }
+            group(Str.t(R.string.keyframeui_interp_title)) { easeLocked(id, key, mt, ease) }
             refresh()
         } }
+    }
+
+    override fun setEases(id: Long, key: String, mts: List<Long>, ease: String) {
+        if (mts.isEmpty()) return
+        scope.launch { editLock.withLock {
+            group(Str.t(R.string.keyframeui_interp_title)) { for (mt in mts.distinct()) easeLocked(id, key, mt, ease) }
+            refresh()
+        } }
+    }
+
+    /** Keyframe [mt]'s ease (see setEase), inside the caller's group and lock. */
+    private suspend fun easeLocked(id: Long, key: String, mt: Long, ease: String) {
+        val (eff, param) = KfKeys.engine(key)
+        fun p() = JSONObject().put("clip", id).put("effect", eff).put("param", param).put("mediaTime", mt)
+        val interp = when (ease) {
+            KfEase.EASY -> "bezier"
+            KfEase.IN -> "easeIn"
+            KfEase.OUT -> "easeOut"
+            KfEase.HOLD -> "hold"
+            else -> "linear"
+        }
+        engine.tryExec("effects.setInterpolation", p().put("interpolation", interp)).onFailure { onMessage(friendly(it.message)) }
+        // the classic easy ease: a third of the segment on each eased side
+        if (ease != KfEase.LINEAR && ease != KfEase.HOLD) {
+            val k = p()
+            if (ease != KfEase.OUT) k.put("inInfluence", DEFAULT_INFLUENCE)
+            if (ease != KfEase.IN) k.put("outInfluence", DEFAULT_INFLUENCE)
+            engine.tryExec("effects.setKeyframe", k).onFailure { onMessage(friendly(it.message)) }
+        }
     }
 
     override fun setInfluence(id: Long, key: String, mt: Long, inInf: Double?, outInf: Double?, interp: String?) {
@@ -4137,15 +4149,59 @@ class ProjectController(
         if (v.isEmpty()) return
         scope.launch { editLock.withLock {
             val (eff, param) = KfKeys.engine(key)
-            val value: Any = when (key) {
-                KfKeys.POSITION -> JSONArray().apply { v.forEach { put(it) } }
-                KfKeys.OPACITY -> v[0].coerceIn(0.0, 100.0)
-                KfKeys.LEVEL -> v[0].coerceIn(-60.0, 15.0)
-                KfKeys.SCALE -> v[0].coerceAtLeast(0.0)
-                else -> v[0]
-            }
             engine.tryExec("effects.setKeyframe", JSONObject().put("clip", id).put("effect", eff).put("param", param)
-                .put("mediaTime", mt).put("value", value)).onFailure { onMessage(friendly(it.message)) }
+                .put("mediaTime", mt).put("value", kfValue(key, v))).onFailure { onMessage(friendly(it.message)) }
+            refresh()
+        } }
+    }
+
+    /** A keyframe's value as the engine takes it (position: x, y), kept to what the property can be. */
+    private fun kfValue(key: String, v: List<Double>): Any = when (key) {
+        KfKeys.POSITION -> JSONArray().apply { v.forEach { put(it) } }
+        KfKeys.OPACITY -> v[0].coerceIn(0.0, 100.0)
+        KfKeys.LEVEL -> v[0].coerceIn(-60.0, 15.0)
+        KfKeys.SCALE -> v[0].coerceAtLeast(0.0)
+        else -> v[0]
+    }
+
+    /**
+     * Several keyframes of one property changed as one undo step (the graph's chosen keyframes, or one keyframe's typed
+     * value and time): the values of those that stay first, then the moves (with their values) – the ones moving later
+     * in media time from the last, those moving earlier from the first, so none lands on a chosen one still to move.
+     */
+    override fun editKeyframes(id: Long, key: String, edits: List<KfEdit>) {
+        val es = edits.filter { it.v?.isNotEmpty() == true || it.t != null }.distinctBy { it.mt }
+        if (es.isEmpty()) return
+        scope.launch { editLock.withLock {
+            val (c, _, _) = find(id) ?: return@launch
+            val (eff, param) = KfKeys.engine(key)
+            fun p(mt: Long) = JSONObject().put("clip", id).put("effect", eff).put("param", param).put("mediaTime", mt)
+            val moves = es.mapNotNull { e -> e.t?.let { t -> e to c.mediaTicksAt(clampIn(c, t.toDouble())) } }.filter { (e, to) -> to != e.mt }
+            val moving = moves.map { it.first.mt }.toSet()
+            group(Str.t(R.string.keyframeui_edit_keyframes), on = es.size > 1) {
+                for (e in es) if (e.mt !in moving) e.v?.takeIf { it.isNotEmpty() }?.let { v ->
+                    engine.tryExec("effects.setKeyframe", p(e.mt).put("value", kfValue(key, v))).onFailure { onMessage(friendly(it.message)) }
+                }
+                val later = moves.filter { (e, to) -> to > e.mt }.sortedByDescending { it.first.mt }
+                val earlier = moves.filter { (e, to) -> to < e.mt }.sortedBy { it.first.mt }
+                for ((e, to) in later + earlier) {
+                    val q = p(e.mt).put("to", to)
+                    e.v?.takeIf { it.isNotEmpty() }?.let { q.put("value", kfValue(key, it)) }
+                    engine.tryExec("effects.moveKeyframe", q).onFailure { onMessage(friendly(it.message)) }
+                }
+            }
+            refresh()
+        } }
+    }
+
+    override fun deleteKeyframes(id: Long, key: String, mts: List<Long>) {
+        if (mts.isEmpty()) return
+        scope.launch { editLock.withLock {
+            val (eff, param) = KfKeys.engine(key)
+            group(Str.t(R.string.keyframeui_remove_keyframes), on = mts.distinct().size > 1) {
+                for (mt in mts.distinct()) engine.tryExec("effects.deleteKeyframe", JSONObject().put("clip", id).put("effect", eff).put("param", param).put("mediaTime", mt))
+                    .onFailure { onMessage(friendly(it.message)) }
+            }
             refresh()
         } }
     }

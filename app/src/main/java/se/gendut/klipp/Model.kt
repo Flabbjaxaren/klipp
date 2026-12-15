@@ -336,6 +336,12 @@ data class UiKf(
 )
 
 /**
+ * One keyframe's change in an edit of several (PropsBackend.editKeyframes): keyframe [mt] (its media time) gets the
+ * value(s) [v] (null = kept) and goes to timeline time [t] (null = stays).
+ */
+data class KfEdit(val mt: Long, val v: List<Double>? = null, val t: Float? = null)
+
+/**
  * A transition drawn by the timeline. anchor: −1 = fade in (locked to the clip's start), +1 = fade out (locked to the
  * end), 0 = cross dissolve (centered on the edit point, [cut]).
  */
@@ -433,6 +439,17 @@ interface PropsBackend {
     fun setInfluence(id: Long, key: String, mt: Long, inInf: Double?, outInf: Double?, interp: String? = null) {}
     /** The keyframe's value (position: x, y). */
     fun setKeyframeValue(id: Long, key: String, mt: Long, v: List<Double>) {}
+    /**
+     * Several of property [key]'s keyframes changed at once – their values, their times or both – as one undo step
+     * (keyframes moved together keep their spacing; one moved onto a keyframe that stays is replaced, as by one move).
+     */
+    fun editKeyframes(id: Long, key: String, edits: List<KfEdit>) {
+        for (e in edits) { e.v?.let { setKeyframeValue(id, key, e.mt, it) }; e.t?.let { moveKeyframe(id, key, e.mt, it) } }
+    }
+    /** Several keyframes removed, as one undo step. */
+    fun deleteKeyframes(id: Long, key: String, mts: List<Long>) { for (m in mts) deleteKeyframe(id, key, m) }
+    /** Several keyframes' ease (see [setEase]), as one undo step. */
+    fun setEases(id: Long, key: String, mts: List<Long>, ease: String) { for (m in mts) setEase(id, key, m, ease) }
     /** The volume line in the timeline: a level keyframe at [at] with the value the line has there. */
     fun addLevelKey(id: Long, at: Float) {}
     /** A level keyframe dragged on the line: to timeline time [to] and [db]. One undo step. */

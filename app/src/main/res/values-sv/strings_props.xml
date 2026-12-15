@@ -207,4 +207,19 @@
     <string name="clipsheet_ease">Övergång: %1$s</string>
     <string name="clipsheet_show_curve">Visa kurvan</string>
     <string name="clipsheet_hide_curve">Dölj kurvan</string>
+    <string name="clipsheet_type_value">Skriv in ett värde</string>
+    <string name="clipsheet_unchoose">Avmarkera nyckelrutorna</string>
+    <string name="clipsheet_all">Alla</string>
+    <string name="clipsheet_choose_all">Markera alla nyckelrutor</string>
+    <string name="clipsheet_type_keep">Olika – tomt behåller var och en</string>
+    <string name="clipsheet_type_time">Tid</string>
+    <string name="clipsheet_type_time_hint">I klippet. + eller − flyttar den härifrån (+10 = 10 rutor senare).</string>
+    <plurals name="clipsheet_n_chosen">
+        <item quantity="one">%d markerad</item>
+        <item quantity="other">%d markerade</item>
+    </plurals>
+    <plurals name="clipsheet_type_many">
+        <item quantity="one">Värdet för %d nyckelruta.</item>
+        <item quantity="other">Ett värde för alla %d nyckelrutorna.</item>
+    </plurals>
 </resources>

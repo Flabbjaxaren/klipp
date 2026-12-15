@@ -81,6 +81,8 @@ import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -379,6 +381,7 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
     var lastTool by remember(view) { mutableStateOf(tool) }
     if (tool != lastTool) {
         lastTool = tool
+        view.clearSel()
         chosen = firstOf(toolGroup)
         view.graphs = all.firstOrNull { it.anim.key == chosen }?.takeIf { it.anim.onValue != null }?.let { setOf(it.anim.key) } ?: emptySet()
     }
@@ -390,6 +393,7 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
     LaunchedEffect(view) { view.graphs = if (sel.anim.onValue != null) setOf(sel.anim.key) else emptySet() }
     fun choose(e: GraphEntry) {
         if (e.anim.key == chosen) return
+        view.clearSel()
         chosen = e.anim.key
         view.graphs = if (e.anim.onValue != null) setOf(e.anim.key) else emptySet()
     }
@@ -403,7 +407,12 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
     // the chosen curve over the whole sheet: back (or another double tap in it) shows the lanes again; it ends when
     // its keyframes go (an undo) or the sheet closes
     LaunchedEffect(sel.anim.key, sel.anim.animated) { if (!sel.anim.animated || sel.anim.onValue == null) view.big = false }
-    androidx.compose.runtime.DisposableEffect(view) { onDispose { view.big = false } }
+    androidx.compose.runtime.DisposableEffect(view) { onDispose { view.big = false; view.clearSel() } }
+    // the chosen keyframes: only those still there (an undo, a keyframe removed); a move took the choice along
+    LaunchedEffect(sel.anim.key, sel.anim.keys) {
+        if (view.selKey == sel.anim.key) view.select(sel.anim.key, view.chosen(sel.anim).map { it.t })
+        else if (view.selKey != null) view.clearSel()
+    }
     androidx.activity.compose.BackHandler(enabled = view.big) { haptics.tick(); view.big = false }
     Column(modifier) {
         // (over the whole sheet: back to the lanes and Fit over the curve; else Fit sits on the open property's row)
@@ -417,7 +426,7 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
                 Modifier.weight(1f).fillMaxWidth().laneTile(true, 20.dp, 20.dp).graphLines(sel.anim, lead = GRAPH_SCALE_BIG) { size.height }.testTag("graph:big"),
             ) {
                 KfGraph(sel.anim, lead = GRAPH_SCALE_BIG, height = (maxHeight - 10.dp).coerceAtLeast(80.dp), modifier = Modifier.padding(top = 6.dp),
-                    zoomStrip = false, trail = SHEET_TRAIL, playhead = false, onDoubleTap = { view.big = false })
+                    zoomStrip = false, trail = SHEET_TRAIL, playhead = false, onDoubleTap = { view.big = false }, choosing = true)
             }
             GraphKeyBar(sel)
             return@Column
@@ -451,7 +460,7 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
                                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab) {
                                     haptics.tick()
                                     // the chosen one's name again: its curve closes (or opens), keyframes or not
-                                    if (on) view.graphs = if (e.anim.key in view.graphs || !curve) emptySet() else setOf(e.anim.key)
+                                    if (on) { view.clearSel(); view.graphs = if (e.anim.key in view.graphs || !curve) emptySet() else setOf(e.anim.key) }
                                     else choose(e)
                                 }
                                 .semantics { selected = on }.padding(end = 6.dp).testTag("kfgraph:${e.anim.key}"),
@@ -480,7 +489,7 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
                         // (a double tap in it: this curve over the whole sheet)
                         KfGraph(e.anim, lead = GRAPH_NAMES, height = 112.dp,
                             modifier = (if (on) Modifier.bringIntoViewRequester(inSight) else Modifier).padding(bottom = 8.dp),
-                            zoomStrip = false, trail = SHEET_TRAIL, playhead = false, onDoubleTap = { choose(e); view.big = true })
+                            zoomStrip = false, trail = SHEET_TRAIL, playhead = false, onDoubleTap = { choose(e); view.big = true }, choosing = true)
                     }
                 }
             }
@@ -790,9 +799,11 @@ private val EASES = listOf(
 )
 
 /**
- * The chosen property at the playhead (its name, its value); the keyframe before (‹◆), add one here – a big diamond in
- * the accent with + (on a keyframe: − = remove it) – and the one after (◆›); then how the keyframe here eases on, as a
- * split button: its curve, and the menu of the five the keyframe's menu has (faded while none is here).
+ * The chosen property at the playhead (its name, its value – a tap there types a value, and a time, for the keyframe
+ * here); the keyframe before (‹◆), add one here – a big diamond in the accent with + (on a keyframe: − = remove it) – and
+ * the one after (◆›); then how the keyframe here eases on, as a split button: its curve, and the menu of the five the
+ * keyframe's menu has (faded while none is here). While keyframes are chosen in the curve the bar is about them: how
+ * many (a tap types a value for all of them), let them go, choose all, remove them, and their ease.
  */
 @Composable
 private fun GraphKeyBar(sel: GraphEntry) {
@@ -802,29 +813,60 @@ private fun GraphKeyBar(sel: GraphEntry) {
     val here by remember { derivedStateOf { a.atPlayhead } }
     val prev by remember { derivedStateOf { a.prev } }
     val next by remember { derivedStateOf { a.next } }
+    val chosen by remember { derivedStateOf { a.view.chosen(a) } }
+    val many = chosen.isNotEmpty()
+    // the keyframes a value is typed for (the one here, or the chosen ones)
+    var typing by remember { mutableStateOf<List<UiKf>?>(null) }
+    val typable = anim.onEdits != null && (many || here != null)
     Row(Modifier.fillMaxWidth().height(72.dp).padding(start = 16.dp, end = 8.dp).testTag("graph:keyBar"), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 4.dp).testTag("graph:value")) {
-            Text(sel.colored(K.OnSurfaceVar), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            BasicText(
-                sel.coloredValue(K.OnSurface), maxLines = 1, softWrap = false,
-                style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, fontFamily = Type.Plain, fontFeatureSettings = "tnum"),
-                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 17.sp, stepSize = 0.5.sp),
-            )
+            val typeDesc = stringResource(R.string.clipsheet_type_value)
+            Column(
+                Modifier.then(if (!typable) Modifier else Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClickLabel = typeDesc,
+                ) { haptics.tick(); typing = if (many) chosen else listOfNotNull(here) }).testTag("graph:type"),
+            ) {
+                Text(sel.colored(K.OnSurfaceVar), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, fontFamily = Type.Plain, fontFeatureSettings = "tnum")
+                    val auto = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 17.sp, stepSize = 0.5.sp)
+                    // (sized to the width only: while a keyboard is up the sheet is squeezed, and a size fitted to that
+                    // height stayed small after it went)
+                    val fit = Modifier.weight(1f, fill = false).wrapContentHeight(unbounded = true)
+                    if (many) BasicText(androidx.compose.ui.res.pluralStringResource(R.plurals.clipsheet_n_chosen, chosen.size, chosen.size),
+                        maxLines = 1, softWrap = false, color = { K.OnSurface }, style = style, autoSize = auto, modifier = fit)
+                    else BasicText(sel.coloredValue(K.OnSurface), maxLines = 1, softWrap = false, style = style, autoSize = auto, modifier = fit)
+                    // (a pencil: the value can be typed)
+                    if (typable) { Spacer(Modifier.width(5.dp)); Icon(Ic.Pencil, null, tint = K.OnSurfaceVar, modifier = Modifier.size(13.dp)) }
+                }
+            }
         }
-        BarButton(Ic.KeyPrev, stringResource(R.string.keyframeui_prev_keyframe), prev != null, "kfprev:${anim.key}", size = 44.dp) {
-            prev?.let { haptics.tick(); anim.onJump(it.t); anim.view.show(anim.frac(it.t)) }
-        }
-        KeyDiamond(here != null, stringResource(if (here != null) R.string.keyframeui_remove_keyframe else R.string.keyframeui_add_keyframe), "kf:${anim.key}") {
-            haptics.confirm(); anim.onKey()
-        }
-        BarButton(Ic.KeyNext, stringResource(R.string.keyframeui_next_keyframe), next != null, "kfnext:${anim.key}", size = 44.dp) {
-            next?.let { haptics.tick(); anim.onJump(it.t); anim.view.show(anim.frac(it.t)) }
+        if (many) {
+            BarButton(Ic.Close, stringResource(R.string.clipsheet_unchoose), true, "graph:unchoose", size = 44.dp) { haptics.tick(); anim.view.clearSel() }
+            BarText(stringResource(R.string.clipsheet_all), stringResource(R.string.clipsheet_choose_all), chosen.size < anim.keys.size, "graph:chooseAll") {
+                haptics.tick(); anim.view.select(anim.key, anim.keys.map { it.t })
+            }
+            BarButton(Ic.Delete, stringResource(R.string.keyframeui_remove_keyframes), anim.onDeleteMany != null, "graph:deleteChosen", size = 44.dp) {
+                haptics.confirm(); anim.onDeleteMany?.invoke(chosen); anim.view.clearSel()
+            }
+        } else {
+            BarButton(Ic.KeyPrev, stringResource(R.string.keyframeui_prev_keyframe), prev != null, "kfprev:${anim.key}", size = 44.dp) {
+                prev?.let { haptics.tick(); anim.onJump(it.t); anim.view.show(anim.frac(it.t)) }
+            }
+            KeyDiamond(here != null, stringResource(if (here != null) R.string.keyframeui_remove_keyframe else R.string.keyframeui_add_keyframe), "kf:${anim.key}") {
+                haptics.confirm(); anim.onKey()
+            }
+            BarButton(Ic.KeyNext, stringResource(R.string.keyframeui_next_keyframe), next != null, "kfnext:${anim.key}", size = 44.dp) {
+                next?.let { haptics.tick(); anim.onJump(it.t); anim.view.show(anim.frac(it.t)) }
+            }
         }
         val onEase = anim.onEase
         if (onEase != null) {
             var menu by remember { mutableStateOf(false) }
-            // (a reversed clip's ease in and out show as the timeline plays them)
-            val cur = here?.let { KfEase.timeline(KfEase.of(it.interp), anim.reversed) }
+            // what the ease is for: the chosen keyframes (all of them at once), else the one here
+            val target = if (many) chosen.takeIf { anim.onEaseMany != null }.orEmpty() else listOfNotNull(here)
+            // (a reversed clip's ease in and out show as the timeline plays them; chosen ones with different eases: none)
+            val cur = target.map { KfEase.timeline(KfEase.of(it.interp), anim.reversed) }.distinct().singleOrNull()
             val name = EASES.firstOrNull { it.first == cur }?.let { stringResource(it.second) } ?: "–"
             val desc = stringResource(R.string.clipsheet_ease, name)
             Box(Modifier.padding(start = 4.dp)) {
@@ -832,8 +874,8 @@ private fun GraphKeyBar(sel: GraphEntry) {
                 // open the same menu)
                 val src = remember { MutableInteractionSource() }
                 Row(
-                    Modifier.height(48.dp).graphicsLayer { alpha = if (here != null) 1f else 0.45f }
-                        .clickable(enabled = here != null, interactionSource = src, indication = null, role = Role.Button) { haptics.tick(); menu = true }
+                    Modifier.height(48.dp).graphicsLayer { alpha = if (target.isNotEmpty()) 1f else 0.45f }
+                        .clickable(enabled = target.isNotEmpty(), interactionSource = src, indication = null, role = Role.Button) { haptics.tick(); menu = true }
                         .semantics { contentDescription = desc }.testTag("graph:ease"),
                     horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -846,20 +888,157 @@ private fun GraphKeyBar(sel: GraphEntry) {
                         Icon(Ic.ChevronDown, null, tint = K.OnSurfaceVar, modifier = Modifier.size(15.dp))
                     }
                 }
-                androidx.compose.material3.DropdownMenu(menu && here != null, { menu = false }, shape = RoundedCornerShape(20.dp), containerColor = K.SurfaceHighest) {
+                androidx.compose.material3.DropdownMenu(menu && target.isNotEmpty(), { menu = false }, shape = RoundedCornerShape(20.dp), containerColor = K.SurfaceHighest) {
                     for ((ease, label) in EASES.filter { it.first in anim.eases }) {
                         val on = ease == cur
                         androidx.compose.material3.DropdownMenuItem(
                             text = { Text(stringResource(label), color = K.OnSurface, fontSize = 14.sp) },
                             leadingIcon = { EaseIcon(ease, on, anim.reversed) },
                             trailingIcon = { if (on) Icon(Ic.Check, null, tint = K.Primary, modifier = Modifier.size(18.dp)) },
-                            onClick = { menu = false; here?.let { k -> haptics.confirm(); onEase(k, KfEase.timeline(ease, anim.reversed)) } },
+                            onClick = {
+                                menu = false
+                                haptics.confirm()
+                                val e = KfEase.timeline(ease, anim.reversed)
+                                if (many) anim.onEaseMany?.invoke(chosen, e) else here?.let { k -> onEase(k, e) }
+                            },
                             modifier = Modifier.semantics { selected = on }.testTag("graphEase:$ease"),
                         )
                     }
                 }
             }
         }
+    }
+    typing?.let { ks -> KeyValueDialog(sel, ks) { typing = null } }
+}
+
+/** A round button with a short word on it (Alla): 44 dp to see, 48 dp to touch; [desc] for the screen reader. */
+@Composable
+private fun BarText(text: String, desc: String, enabled: Boolean, tag: String, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    Box(
+        Modifier.size(48.dp).clickable(interactionSource = src, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = desc }.testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.pressPop(src, 0.88f).size(44.dp).clip(CircleShape).background(K.SurfaceHigh), contentAlignment = Alignment.Center) {
+            Text(text, color = if (enabled) K.OnSurface else K.Outline, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+    }
+}
+
+/** A value as typed into a field: up to three decimals, no trailing zeros, the language's decimal sign. */
+internal fun plainNumber(v: Double): String = java.text.DecimalFormat("0.###").format(v)
+
+/**
+ * Typing a keyframe's value – or, for several chosen ones, one value for all of them (a field left empty keeps each
+ * one's own) – each part in its curve's color, in the unit the graph shows; for one keyframe also its time in the clip
+ * (a timecode, or + / − frames or seconds from where it is). One undo step.
+ */
+@Composable
+private fun KeyValueDialog(sel: GraphEntry, keys: List<UiKf>, onDismiss: () -> Unit) {
+    val anim = sel.anim
+    val haptics = rememberHaptics()
+    val comps = keys.maxOf { it.v.size }.coerceAtLeast(1)
+    val one = keys.singleOrNull()
+    // one keyframe: its values; several: the value they share, else empty
+    val texts = remember { androidx.compose.runtime.mutableStateListOf(*Array(comps) { c ->
+        keys.mapNotNull { it.v.getOrNull(c) }.distinct().singleOrNull()?.let(::plainNumber) ?: ""
+    }) }
+    val local = one?.let { (it.t - anim.clipStart).coerceAtLeast(0f) }
+    var time by remember { mutableStateOf(local?.let { formatTc(it) } ?: "") }
+    val nums = texts.map { if (it.isBlank()) null else parseKfNumber(it, anim.unit) }
+    val newT = local?.let { l -> parseTimecode(time, l)?.let { snapFrame((anim.clipStart + it).coerceIn(anim.clipStart, lastFrame(anim.clipStart, anim.clipEnd))) } }
+    val bad = texts.indices.any { texts[it].isNotBlank() && nums[it] == null } || (one != null && time.isNotBlank() && newT == null)
+    fun apply() {
+        if (bad) return
+        val edits = keys.mapNotNull { k ->
+            val nv = k.v.mapIndexed { c, x -> nums.getOrNull(c)?.let { n -> anim.limits?.let { n.coerceIn(it) } ?: n } ?: x }
+            val vChanged = nv.indices.any { abs(nv[it] - k.v[it]) > 1e-9 }
+            val t = newT?.takeIf { one != null && abs(it - k.t) > FRAME / 2 }
+            if (!vChanged && t == null) null else KfEdit(k.mt, v = nv.takeIf { vChanged }, t = t)
+        }
+        if (edits.isNotEmpty()) {
+            haptics.confirm()
+            anim.onEdits?.invoke(edits)
+            edits.firstNotNullOfOrNull { it.t }?.let { t ->
+                // (a chosen keyframe stays chosen where it went)
+                if (anim.view.selKey == anim.key && one != null) anim.view.select(anim.key, anim.view.selTimes.map { if (abs(it - one.t) < FRAME / 2) t else it })
+                anim.onJump(t)
+            }
+        }
+        onDismiss()
+    }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val title: @Composable () -> Unit = { Text(sel.full) }
+    val body: @Composable () -> Unit = {
+            Column(Modifier.testTag("kfType")) {
+                if (one == null) Text(androidx.compose.ui.res.pluralStringResource(R.plurals.clipsheet_type_many, keys.size, keys.size),
+                    color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
+                for (c in 0 until comps) {
+                    val label = if (sel.parts.size == comps && comps > 1) androidx.compose.ui.text.buildAnnotatedString {
+                        withStyle(androidx.compose.ui.text.SpanStyle(color = graphColor(c), fontWeight = FontWeight.Bold)) { append(sel.parts[c]) }
+                    } else androidx.compose.ui.text.AnnotatedString(sel.label)
+                    NumberField(label, texts[c], anim.unit, bad = texts[c].isNotBlank() && nums[c] == null,
+                        placeholder = if (one == null && texts[c].isEmpty()) stringResource(R.string.clipsheet_type_keep) else null,
+                        number = true, tag = "kfType:$c", first = c == 0, modifier = if (c == 0) Modifier.focusRequester(focus) else Modifier,
+                        onDone = ::apply) { texts[c] = it }
+                }
+                if (one != null) {
+                    NumberField(androidx.compose.ui.text.AnnotatedString(stringResource(R.string.clipsheet_type_time)), time, "",
+                        bad = time.isNotBlank() && newT == null, placeholder = null, number = false, tag = "kfType:time", onDone = ::apply) { time = it }
+                    Text(stringResource(R.string.clipsheet_type_time_hint), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+    }
+    val confirm: @Composable () -> Unit = { FlatTextButton(onClick = ::apply, enabled = !bad, modifier = Modifier.testTag("kfType:ok")) { Text(stringResource(R.string.app_ok)) } }
+    val dismiss: @Composable () -> Unit = { FlatTextButton(onClick = onDismiss, modifier = Modifier.testTag("kfType:cancel")) { Text(stringResource(R.string.app_cancel)) } }
+    if (LocalInlineDialogs.current) Column(Modifier.background(K.SurfaceHigh).padding(16.dp)) { title(); body(); Row { dismiss(); confirm() } }
+    else androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss, title = title, text = body, confirmButton = confirm, dismissButton = dismiss, containerColor = K.SurfaceHigh,
+    )
+}
+
+/**
+ * Tests: a dialog's content drawn in place instead of in a window of its own – a text field in a dialog window never
+ * lets the test machinery settle (the go-to-time dialog's as well).
+ */
+internal val LocalInlineDialogs = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** A field of [KeyValueDialog]: its name on the left, the value (with its [unit] after it) in a box; red while [bad]. */
+@Composable
+private fun NumberField(label: androidx.compose.ui.text.AnnotatedString, text: String, unit: String, bad: Boolean, placeholder: String?,
+                        number: Boolean, tag: String, onDone: () -> Unit, modifier: Modifier = Modifier, first: Boolean = false, onChange: (String) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    // (the caret kept here; in the [first] field, which takes the keyboard, all of the text chosen at first: typing replaces it)
+    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(if (first) 0 else text.length, text.length))) }
+    if (field.text != text) field = field.copy(text = text, selection = androidx.compose.ui.text.TextRange(text.length))
+    val shape = RoundedCornerShape(12.dp)
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = K.OnSurfaceVar, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(72.dp))
+        androidx.compose.foundation.text.BasicTextField(
+            value = field,
+            onValueChange = { field = it; if (it.text != text) onChange(it.text) },
+            singleLine = true,
+            textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(K.Primary),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = if (number) androidx.compose.ui.text.input.KeyboardType.Decimal else androidx.compose.ui.text.input.KeyboardType.Number,
+                imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+            ),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone() }),
+            modifier = modifier.weight(1f).onFocusChanged { focused = it.isFocused }
+                .clip(shape).background(K.SurfaceHighest).border(1.dp, if (bad) K.Error else if (focused) K.Primary else K.OutlineVar, shape)
+                .padding(horizontal = 14.dp, vertical = 11.dp).testTag(tag),
+            decorationBox = { inner ->
+                Box {
+                    if (field.text.isEmpty() && placeholder != null) Text(placeholder, color = K.OnSurfaceVar.copy(alpha = 0.6f), fontSize = 15.sp, maxLines = 1)
+                    inner()
+                }
+            },
+        )
+        // (the unit after the box, as the graph writes it)
+        Text(unit.trim(), color = K.OnSurfaceVar, fontSize = 15.sp, maxLines = 1, modifier = Modifier.width(32.dp).padding(start = 8.dp))
     }
 }
 

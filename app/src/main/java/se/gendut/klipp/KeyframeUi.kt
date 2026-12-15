@@ -107,6 +107,23 @@ class KfView {
     /** Where a dragged keyframe has caught on another one's time (the sheet's graph draws a line there), else null. */
     var snapAt by mutableStateOf<Float?>(null)
 
+    /**
+     * The clip sheet's graph: the keyframes chosen together (a long press on a point, a box drawn from a long press
+     * beside them, a tap on a point while some are chosen) – one property's ([selKey]), by their timeline times, so a
+     * move takes the choice along with them.
+     */
+    var selKey by mutableStateOf<String?>(null)
+        private set
+    var selTimes by mutableStateOf(emptyList<Float>())
+        private set
+    fun select(key: String, times: List<Float>) {
+        if (times.isEmpty()) clearSel() else { selKey = key; selTimes = times.distinct().sorted() }
+    }
+    fun clearSel() { selKey = null; selTimes = emptyList() }
+    /** [a]'s keyframes that are chosen (none when another property's are). */
+    fun chosen(a: AnimUi): List<UiKf> =
+        if (selKey != a.key || selTimes.isEmpty()) emptyList() else a.keys.filter { k -> selTimes.any { abs(it - k.t) < FRAME / 2 } }
+
     companion object {
         /** At most 50× zoom. */
         const val MIN_SPAN = 0.02f
@@ -176,6 +193,17 @@ class AnimUi(
      * that curve and no handles.
      */
     val boxEase: Boolean = false,
+    /**
+     * Several keyframes changed as one undo step (the graph's chosen ones moved or their values shifted together; one
+     * keyframe's typed value and time). Null = keyframes are changed one at a time only (no choosing several).
+     */
+    val onEdits: ((List<KfEdit>) -> Unit)? = null,
+    /** The chosen keyframes removed, one undo step. */
+    val onDeleteMany: ((List<UiKf>) -> Unit)? = null,
+    /** The chosen keyframes' ease (KfEase, as the timeline plays it – see [onEase]), one undo step. */
+    val onEaseMany: ((List<UiKf>, String) -> Unit)? = null,
+    /** The unit a typed value is in, as [format] writes it (" %", "°", " dB"; "" = none). */
+    val unit: String = "",
 ) {
     val animated get() = keys.isNotEmpty()
     /** The clip fraction of timeline time [t]. */
@@ -652,6 +680,35 @@ internal fun boxSegment(va: Double, vb: Double, p: Double, interp: String, rever
     return va + (vb - va) * e
 }
 
+/**
+ * How far chosen keyframes at [times] move when one of them is dragged [dt]: no further than keeps them all between the
+ * clip's [start] and its last frame ([end] = lastFrame), so they keep their spacing (none already outside moves further out).
+ */
+internal fun groupShift(times: List<Float>, dt: Float, start: Float, end: Float): Float {
+    if (times.isEmpty()) return 0f
+    val lo = minOf(0f, start - times.min()); val hi = maxOf(0f, end - times.max())
+    return dt.coerceIn(lo, hi)
+}
+
+/**
+ * How far chosen keyframes' values [vs] (one component) move when one of them is dragged [dv]: no further than keeps them
+ * all within [limits], so the curve keeps its shape.
+ */
+internal fun groupLift(vs: List<Double>, dv: Double, limits: ClosedFloatingPointRange<Double>?): Double {
+    if (vs.isEmpty() || limits == null) return dv
+    val lo = minOf(0.0, limits.start - vs.min()); val hi = maxOf(0.0, limits.endInclusive - vs.max())
+    return dv.coerceIn(lo, hi)
+}
+
+/** A typed value ("12,5", "−3", "40 %"): the number, or null. A decimal comma counts as a point; [unit] may follow. */
+internal fun parseKfNumber(text: String, unit: String = ""): Double? {
+    var t = text.trim().replace('\u2212', '-').replace(',', '.').replace(" ", "")
+    val u = unit.trim()
+    if (u.isNotEmpty() && t.endsWith(u)) t = t.dropLast(u.length)
+    if (t.isEmpty() || t == "-" || t == ".") return null
+    return t.toDoubleOrNull()?.takeIf { it.isFinite() }
+}
+
 /** The value range the graph shows: the keyframes' values with some air (a flat curve gets a band around it). */
 internal fun graphRange(keys: List<UiKf>): Pair<Double, Double> {
     val vs = keys.flatMap { it.v }.filter { it.isFinite() }
@@ -706,16 +763,29 @@ internal fun KfGraph(
     playhead: Boolean = true,
     /** A double tap in the graph (the clip sheet: the curve over the whole sheet, or back). */
     onDoubleTap: (() -> Unit)? = null,
+    /**
+     * Keyframes can be chosen together (the clip sheet, with [AnimUi.onEdits]): a long press on a point chooses it, a
+     * long press beside the points draws a box that chooses those in it, a tap on a point while some are chosen adds or
+     * drops it, a tap beside them lets them go. A chosen point dragged takes the others along – sideways in time, up or
+     * down by the same amount.
+     */
+    choosing: Boolean = false,
 ) {
     val haptics = rememberHaptics()
     val a by rememberUpdatedState(anim)
     val double by rememberUpdatedState(onDoubleTap)
+    val canChoose by rememberUpdatedState(choosing && anim.onEdits != null)
     // what a drag changes, kept after release until the engine's keyframes arrive (no jump back)
     var value by remember { mutableStateOf<Triple<Long, Int, Double>?>(null) }
     var infl by remember { mutableStateOf<Triple<Long, Boolean, Double>?>(null) }
     // a point dragged sideways: its keyframe's new time (as a lane's keyframe moves)
     var retime by remember { mutableStateOf<Pair<Long, Float>?>(null) }
-    androidx.compose.runtime.LaunchedEffect(anim.keys) { value = null; infl = null; retime = null }
+    // chosen points dragged: all of them moved in time, or one component's values moved by the same amount
+    var shift by remember { mutableStateOf<GroupShift?>(null) }
+    var lift by remember { mutableStateOf<GroupLift?>(null) }
+    // the box a long press beside the points draws (what is in it is chosen on release)
+    var boxSel by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    androidx.compose.runtime.LaunchedEffect(anim.keys) { value = null; infl = null; retime = null; shift = null; lift = null }
     val sortedState = rememberUpdatedState(remember(anim.keys) { anim.keys.sortedBy { it.t } })
     // the value scale stays put while the graph is open (a dragged point moves, not the axis); it only grows when a
     // value leaves it, so the lowest point doesn't snap back to the bottom after every change
@@ -735,13 +805,21 @@ internal fun KfGraph(
     // other one than its side on the screen
     // read through state: the gesture handler lives across recompositions and must see the current keyframes
     fun shown(): List<UiKf> {
-        val r = retime
-        val sorted = sortedState.value.let { l -> if (r == null) l else l.map { k -> if (k.mt == r.first) k.copy(t = r.second) else k }.sortedBy { it.t } }
-        val v = value; val h = infl
-        if (v == null && h == null) return sorted
+        val r = retime; val sh = shift
+        val sorted = sortedState.value.let { l ->
+            if (r == null && sh == null) l
+            else l.map { k -> when {
+                r != null && k.mt == r.first -> k.copy(t = r.second)
+                sh != null && k.mt in sh.mts -> k.copy(t = k.t + sh.dt)
+                else -> k
+            } }.sortedBy { it.t }
+        }
+        val v = value; val h = infl; val lf = lift
+        if (v == null && h == null && lf == null) return sorted
         return sorted.map { k ->
             var n = k
             if (v != null && k.mt == v.first) n = n.copy(v = n.v.toMutableList().also { l -> if (v.second < l.size) l[v.second] = v.third })
+            if (lf != null && k.mt in lf.mts) n = n.copy(v = n.v.toMutableList().also { l -> if (lf.c < l.size) l[lf.c] = lf.of(l[lf.c], a.limits) })
             if (h != null && k.mt == h.first) {
                 n = if (h.second) n.copy(outInf = h.third) else n.copy(inInf = h.third)
                 // a side without ease eases while its handle is dragged (as it will after release)
@@ -800,6 +878,15 @@ internal fun KfGraph(
                             // keyframes' times); anywhere else it moves the view – other times and values come into
                             // sight, with one finger or two. The graph keeps the drag: the panel scrolls beside it
                             val scrub = handle == null && point == null && abs(down.position.x - g.x(a.playhead)) < 16.dp.toPx()
+                            // choosing several: what is chosen as the finger goes down; a long press on a point adds it, one
+                            // beside the points (not on the playhead's line, not on a handle) draws a box
+                            val choose = canChoose
+                            var chosenMts = if (choose) a.view.chosen(a).map { it.mt }.toSet() else emptySet()
+                            fun keepChosen() = a.view.select(a.key, ks.filter { it.mt in chosenMts }.map { it.t })
+                            val longAt = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
+                            var lastAt = down.uptimeMillis
+                            var longPressed = false
+                            var boxFrom: Offset? = null
                             down.consume()
                             var moved = false
                             var lastStep = Int.MIN_VALUE
@@ -831,10 +918,20 @@ internal fun KfGraph(
                                 if (d.x != 0f) v.pan(-d.x / size.width.coerceAtLeast(1) * (v.b - v.a))
                             }
                             try { while (true) {
-                                val ev = awaitPointerEvent()
+                                val waitLong = choose && !moved && !longPressed && panIds == null && handle == null && !scrub
+                                val ev = if (waitLong) withTimeoutOrNull((longAt - lastAt).coerceAtLeast(1)) { awaitPointerEvent() } else awaitPointerEvent()
+                                if (ev == null) {
+                                    // held still: the point is chosen (with those chosen before), or beside the points a box begins
+                                    longPressed = true; haptics.confirm()
+                                    val p0 = point
+                                    if (p0 != null) { chosenMts = chosenMts + p0.first.mt; keepChosen() }
+                                    else { boxFrom = down.position; boxSel = androidx.compose.ui.geometry.Rect(down.position, down.position) }
+                                    continue
+                                }
+                                lastAt = ev.changes.firstOrNull()?.uptimeMillis ?: lastAt
                                 val pressed = ev.changes.filter { it.pressed }
                                 // (two fingers move the view even where the first one went down on the playhead line)
-                                if (handle == null && point == null && (pressed.size >= 2 || panIds != null)) {
+                                if (handle == null && point == null && boxFrom == null && (pressed.size >= 2 || panIds != null)) {
                                     // (all fingers up: done – no jump to where the first one was)
                                     if (pressed.isEmpty()) return@awaitEachGesture
                                     val ids = pressed.map { it.id }.toSet()
@@ -866,7 +963,14 @@ internal fun KfGraph(
                                 // (kept before the slop too: the panel doesn't take it as a scroll)
                                 if (!moved) { ch.consume(); continue }
                                 val h = handle; val pt = point
+                                // (a chosen point takes the other chosen ones along)
+                                val grp = pt?.let { p -> if (p.first.mt in chosenMts) chosenMts else null }
+                                val bf = boxFrom
                                 when {
+                                    bf != null -> boxSel = androidx.compose.ui.geometry.Rect(
+                                        Offset(minOf(bf.x, ch.position.x), minOf(bf.y, ch.position.y)),
+                                        Offset(maxOf(bf.x, ch.position.x), maxOf(bf.y, ch.position.y)),
+                                    )
                                     h != null -> {
                                         val dx = if (h.second) ch.position.x - g.x(h.first.t) else g.x(h.first.t) - ch.position.x
                                         val ni = (dx / h.third.coerceAtLeast(1f)).toDouble().coerceIn(0.01, 1.0)
@@ -883,21 +987,38 @@ internal fun KfGraph(
                                         val x = ch.position.x
                                         val near = stops.minByOrNull { abs(g.x(it) - x) }?.takeIf { abs(g.x(it) - x) <= 10.dp.toPx() }
                                         val nt = near ?: snapFrame(g.t(x).coerceIn(a.clipStart, a.clipEnd))
-                                        if (retime?.second != nt) { if (near != null && a.view.snapAt != near) haptics.confirm() else haptics.tick() }
-                                        a.view.snapAt = near
-                                        retime = pt.first.mt to nt
+                                        if (grp == null) {
+                                            if (retime?.second != nt) { if (near != null && a.view.snapAt != near) haptics.confirm() else haptics.tick() }
+                                            a.view.snapAt = near
+                                            retime = pt.first.mt to nt
+                                        } else {
+                                            // all the chosen ones, as far as keeps them in the clip (their spacing kept)
+                                            val dt = groupShift(ks.filter { it.mt in grp }.map { it.t }, nt - pt.first.t, a.clipStart, lastFrame(a.clipStart, a.clipEnd))
+                                            val on = near?.takeIf { abs(pt.first.t + dt - it) < 1e-4f }
+                                            if (shift?.dt != dt) { if (on != null && a.view.snapAt != on) haptics.confirm() else haptics.tick() }
+                                            a.view.snapAt = on
+                                            shift = GroupShift(grp, dt)
+                                        }
                                     }
                                     pt != null -> {
                                         // (the value by the scale the drag began with: past the top or bottom the scale grows with it)
                                         // it catches on another keyframe's value of the same component near the finger
                                         val y = ch.position.y
-                                        val near = ks.filter { it.mt != pt.first.mt }.mapNotNull { it.v.getOrNull(pt.second) }
+                                        val near = ks.filter { if (grp != null) it.mt !in grp else it.mt != pt.first.mt }.mapNotNull { it.v.getOrNull(pt.second) }
                                             .minByOrNull { abs(g.y(it) - y) }?.takeIf { abs(g.y(it) - y) <= snapPx }
                                         catch(near)
                                         // (never past what the property can be: 100 % opacity is the top, a scale stops at 0)
                                         val nv = (near ?: g.v(y)).let { v0 -> a.limits?.let { v0.coerceIn(it) } ?: v0 }
-                                        value = Triple(pt.first.mt, pt.second, nv)
-                                        range = rangeShowing(range, nv)
+                                        if (grp == null) {
+                                            value = Triple(pt.first.mt, pt.second, nv)
+                                            range = rangeShowing(range, nv)
+                                        } else {
+                                            // the chosen ones' values move by as much (as far as keeps them all within the limits)
+                                            val vs = ks.filter { it.mt in grp }.mapNotNull { it.v.getOrNull(pt.second) }
+                                            val dv = groupLift(vs, nv - pt.first.v[pt.second], a.limits)
+                                            lift = GroupLift(grp, pt.second, dv, pt.first.v[pt.second] + dv)
+                                            range = rangeShowing(rangeShowing(range, vs.min() + dv), vs.max() + dv)
+                                        }
                                     }
                                     scrub -> {
                                         // the playhead catches on a keyframe's time near the finger
@@ -921,21 +1042,33 @@ internal fun KfGraph(
                                 ch.consume()
                             } } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                                 // (the graph went mid-drag: nothing saved, the dragged point back, the live picture gone)
-                                value = null; infl = null; retime = null; a.view.snapAt = null
+                                value = null; infl = null; retime = null; shift = null; lift = null; boxSel = null; a.view.snapAt = null
                                 if (live) a.onLiveDrop?.invoke()
                                 throw e
                             }
                             // called off: the drag is undone – the point or handle back, the playhead where it was
                             a.view.snapAt = null
                             if (cancelled) {
-                                value = null; infl = null; retime = null
+                                value = null; infl = null; retime = null; shift = null; lift = null; boxSel = null
                                 if (live) a.onLiveDrop?.invoke()
                                 if (scrub && moved) a.onJump(startPlayhead)
                                 return@awaitEachGesture
                             }
+                            // a long press: what it chose stays chosen (no tap after it); a box drawn adds the points in it
+                            if (longPressed && point == null) {
+                                val r = boxSel
+                                boxSel = null
+                                if (r != null && moved) {
+                                    val inside = ks.filter { k -> k.v.indices.any { c -> r.contains(Offset(g.x(k.t), g.y(k.v[c]))) } }
+                                    if (inside.isNotEmpty()) { haptics.confirm(); chosenMts = chosenMts + inside.map { it.mt }; keepChosen() }
+                                }
+                                return@awaitEachGesture
+                            }
+                            if (longPressed && !moved) return@awaitEachGesture
                             val h = handle; val pt = point
-                            // a second tap close to the first one, soon after it: the double tap's (after the tap's own jump)
-                            if (!moved && double != null) {
+                            // a second tap close to the first one, soon after it: the double tap's (after the tap's own jump);
+                            // not while points are chosen – a tap there chooses
+                            if (!moved && double != null && chosenMts.isEmpty()) {
                                 val twice = upAt - lastTap < viewConfiguration.doubleTapTimeoutMillis && (down.position - lastTapAt).getDistance() < 40.dp.toPx()
                                 if (twice) {
                                     lastTap = 0L
@@ -954,6 +1087,24 @@ internal fun KfGraph(
                                     if (abs(ni - was) < 1e-9 && (ease == null || ease == h.first.interp)) infl = null
                                     else a.onInfluence?.invoke(h.first, if (out) null else ni, if (out) ni else null, ease)
                                 }
+                                pt != null && moved && sideways == true && shift != null -> shift?.let { s ->
+                                    haptics.confirm()
+                                    if (abs(s.dt) < 1e-6f) shift = null
+                                    else {
+                                        val members = ks.filter { it.mt in s.mts }
+                                        a.onEdits?.invoke(members.map { KfEdit(it.mt, t = it.t + s.dt) })
+                                        // (the choice goes with them)
+                                        a.view.select(a.key, members.map { it.t + s.dt })
+                                        a.onJump(pt.first.t + s.dt)
+                                    }
+                                }
+                                pt != null && moved && lift != null -> lift?.let { l ->
+                                    haptics.confirm()
+                                    if (abs(l.dv) < 1e-9) lift = null
+                                    else a.onEdits?.invoke(ks.filter { it.mt in l.mts }.map { k ->
+                                        KfEdit(k.mt, v = k.v.toMutableList().also { vs -> if (l.c < vs.size) vs[l.c] = l.of(vs[l.c], a.limits) })
+                                    })
+                                }
                                 pt != null && moved && sideways == true -> retime?.let { (_, nt) ->
                                     haptics.confirm()
                                     if (abs(nt - pt.first.t) < 1e-6f) retime = null
@@ -964,8 +1115,14 @@ internal fun KfGraph(
                                     if (abs(nv - pt.first.v[c]) < 1e-9) value = null
                                     else a.onValue?.invoke(pt.first, pt.first.v.toMutableList().also { it[c] = nv })
                                 }
+                                // (while some are chosen: a tap on a point adds it or drops it)
+                                pt != null && chosenMts.isNotEmpty() -> {
+                                    haptics.tick()
+                                    chosenMts = if (pt.first.mt in chosenMts) chosenMts - pt.first.mt else chosenMts + pt.first.mt
+                                    keepChosen()
+                                }
                                 pt != null -> { haptics.tick(); a.onJump(pt.first.t) }
-                                h == null && !moved -> a.onJump(g.t(down.position.x))
+                                h == null && !moved -> { if (chosenMts.isNotEmpty()) a.view.clearSel(); a.onJump(g.t(down.position.x)) }
                             }
                             if (live) a.onLive?.invoke(null)
                         }
@@ -1007,8 +1164,9 @@ internal fun KfGraph(
                     if (hasOut(ks, i, rev)) handle(kx, kx + (g.x(ks[i + 1].t) - kx) * sideInfluence(k, true, rev).toFloat(), y, sideEases(ks, i, true, rev))
                     if (hasIn(ks, i, rev)) handle(kx, kx - (kx - g.x(ks[i - 1].t)) * sideInfluence(k, false, rev).toFloat(), y, sideEases(ks, i, false, rev))
                 }
-                // keyframes as squares (the keyframe at the playhead filled)
+                // keyframes as squares (the keyframe at the playhead filled; chosen ones filled and ringed)
                 val here = anim.atPlayhead?.mt
+                val chosenNow = if (choosing) anim.view.chosen(anim).map { it.mt }.toSet() else emptySet()
                 val half = 5.dp.toPx()
                 for (k in ks) for (c in k.v.indices.reversed()) {
                     val center = Offset(g.x(k.t), g.y(k.v[c]))
@@ -1016,8 +1174,17 @@ internal fun KfGraph(
                     val tl = Offset(center.x - hc, center.y - hc)
                     val sq = Size(hc * 2, hc * 2)
                     val col = graphColor(c)
-                    drawRect(if (k.mt == here) col else K.Bg, tl, sq)
+                    val on = k.mt in chosenNow
+                    drawRect(if (k.mt == here || on) col else K.Bg, tl, sq)
                     drawRect(col, tl, sq, style = Stroke(2.dp.toPx()))
+                    if (on) {
+                        val o = 4.dp.toPx()
+                        drawRect(K.OnSurface, Offset(tl.x - o, tl.y - o), Size(sq.width + 2 * o, sq.height + 2 * o), style = Stroke(1.5f.dp.toPx()))
+                    }
+                }
+                boxSel?.let { r ->
+                    drawRect(K.Primary.copy(alpha = 0.14f), r.topLeft, r.size)
+                    drawRect(K.Primary, r.topLeft, r.size, style = Stroke(1.dp.toPx()))
                 }
                 if (playhead) {
                     val ph = g.x(anim.playhead)
@@ -1025,9 +1192,10 @@ internal fun KfGraph(
                 }
             }
             // the value under the finger while a point or handle is dragged, in the graph's corner
-            val v = value; val h = infl
+            val v = value; val h = infl; val lf = lift
             val txt = when {
                 v != null -> anim.format(v.third.toFloat())
+                lf != null -> anim.format(lf.at.toFloat())
                 h != null -> stringResource(R.string.keyframeui_influence, Math.round(h.third * 100).toInt())
                 else -> ""
             }
@@ -1180,6 +1348,14 @@ internal fun sideInfluence(k: UiKf, right: Boolean, reversed: Boolean) = if (eng
 internal fun sideEases(ks: List<UiKf>, i: Int, right: Boolean, reversed: Boolean): Boolean =
     if (engineOut(right, reversed)) se.gendut.klipp.engine.easesOut(ks[i].interp)
     else se.gendut.klipp.engine.easesIn(mediaPrev(ks, i, reversed)?.interp ?: "Linear", ks[i].interp)
+
+/** Chosen keyframes [mts] dragged sideways: moved [dt] in time together. */
+private class GroupShift(val mts: Set<Long>, val dt: Float)
+
+/** Chosen keyframes [mts] dragged up or down: component [c] moved by [dv] (the dragged point's value now [at]). */
+private class GroupLift(val mts: Set<Long>, val c: Int, val dv: Double, val at: Double) {
+    fun of(v: Double, limits: ClosedFloatingPointRange<Double>?) = (v + dv).let { x -> limits?.let { x.coerceIn(it) } ?: x }
+}
 
 /** Graph geometry: timeline time ↔ x through the lanes' zoom, value ↔ y over [range]. */
 private class Geo(val anim: AnimUi, val w: Float, val h: Float, val range: Pair<Double, Double>) {

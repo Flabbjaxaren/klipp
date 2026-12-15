@@ -44,4 +44,6 @@
     <string name="keyframeui_hide_graph">Hide graph</string>
     <string name="keyframeui_influence">Influence %1$d %%</string>
     <string name="keyframeui_next_interp">Next interpolation (linear, smooth, hold)</string>
+    <string name="keyframeui_edit_keyframes">Edit keyframes</string>
+    <string name="keyframeui_remove_keyframes">Remove keyframes</string>
 </resources>
