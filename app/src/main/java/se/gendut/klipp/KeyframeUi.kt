@@ -350,6 +350,11 @@ internal fun LaneTrack(
     anim: AnimUi, modifier: Modifier = Modifier,
     /** Only the keyframes (the clip sheet's graph: no track, no lines, its playhead drawn across all rows at once). */
     bare: Boolean = false,
+    /**
+     * The keyframes drawn and taken (false: the clip sheet's open curve shows them – the lane only keeps the time: a tap
+     * goes there, to a keyframe near it, and a drag scrubs).
+     */
+    keysShown: Boolean = true,
     /** A tap or drag on the lane went through (not called off): the sheet's graph chooses this property. */
     onPick: (() -> Unit)? = null,
 ) {
@@ -358,6 +363,7 @@ internal fun LaneTrack(
     val a by rememberUpdatedState(anim)
     var drag by remember { mutableStateOf<Pair<UiKf, Float>?>(null) }
     val pick by rememberUpdatedState(onPick)
+    val movable by rememberUpdatedState(keysShown)
     // the keyframe whose menu is open, and where (px in the lane)
     var menu by remember { mutableStateOf<Pair<UiKf, Float>?>(null) }
     // the zoom follows the playhead when it leaves the visible part (playback, jumps)
@@ -377,7 +383,10 @@ internal fun LaneTrack(
                     fun xOf(t: Float) = (((t - a.clipStart) / span).coerceIn(0f, 1f) - v.a) / (v.b - v.a) * size.width
                     val hit = a.keys.minByOrNull { abs(xOf(it.t) - down.position.x) }?.takeIf { abs(xOf(it.t) - down.position.x) < 16.dp.toPx() }
                     // (other properties' keyframes, inside the clip: what a dragged one catches on)
-                    val others = if (hit == null) emptyList() else v.snapTimes(a.key).filter { it >= a.clipStart && it <= a.clipEnd }.distinct()
+                    val others = if (hit == null || !movable) emptyList() else v.snapTimes(a.key).filter { it >= a.clipStart && it <= a.clipEnd }.distinct()
+                    // (a scrub along the lane catches on every property's keyframes)
+                    val stops = (v.snapTimes("") + a.keys.map { it.t }).filter { it >= a.clipStart && it <= a.clipEnd }.distinct()
+                    var caughtAt: Float? = null
                     var moved = false
                     var cancelled = false
                     val longPress = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
@@ -386,7 +395,7 @@ internal fun LaneTrack(
                     try { while (true) {
                         // long-press on a keyframe: no movement before the timeout (counted from the press)
                         val wait = longPress - now
-                        val ev = if (!moved && hit != null) {
+                        val ev = if (!moved && hit != null && movable) {
                             withTimeoutOrNull(wait.coerceAtLeast(1)) { awaitPointerEvent() }
                         } else awaitPointerEvent()
                         if (ev == null) {
@@ -426,7 +435,7 @@ internal fun LaneTrack(
                             if (abs(c.position.y - down.position.y) > abs(c.position.x - down.position.x)) { cancelled = true; break }
                             moved = true
                         }
-                        if (moved && hit != null) {
+                        if (moved && hit != null && movable) {
                             // it catches on another property's keyframe near the finger (a line shows where, in the graph)
                             val near = others.minByOrNull { abs(xOf(it) - c.position.x) }?.takeIf { abs(xOf(it) - c.position.x) <= 10.dp.toPx() }
                             val nt = near ?: snapFrame(tOf(c.position.x))
@@ -435,8 +444,11 @@ internal fun LaneTrack(
                             drag = hit to nt
                             c.consume()
                         } else if (moved) {
-                            // scrub the playhead along the lane
-                            a.onJump(tOf(c.position.x)); c.consume()
+                            // scrub the playhead along the lane: it catches on a keyframe near the finger (a tick)
+                            val near = stops.minByOrNull { abs(xOf(it) - c.position.x) }?.takeIf { abs(xOf(it) - c.position.x) <= 10.dp.toPx() }
+                            if (near != null && near != caughtAt) haptics.tick()
+                            caughtAt = near
+                            a.onJump(near ?: tOf(c.position.x)); c.consume()
                         }
                     } } catch (e: kotlin.coroutines.cancellation.CancellationException) { drag = null; v.snapAt = null; throw e }
                     val d = drag
@@ -474,7 +486,7 @@ internal fun LaneTrack(
                 drawRect(K.Primary, Offset(ph - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
             }
             val on = anim.atPlayhead
-            for (k in ks) keyShape(keyPath, Offset(xOf(k.t), cy), k.interp, k.mt == on?.mt || d?.first?.mt == k.mt)
+            if (keysShown) for (k in ks) keyShape(keyPath, Offset(xOf(k.t), cy), k.interp, k.mt == on?.mt || d?.first?.mt == k.mt)
         }
         menu?.let { (k, x) ->
             Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(x.toInt(), 0) }) {
@@ -661,7 +673,9 @@ internal fun KfGraph(
     // what a drag changes, kept after release until the engine's keyframes arrive (no jump back)
     var value by remember { mutableStateOf<Triple<Long, Int, Double>?>(null) }
     var infl by remember { mutableStateOf<Triple<Long, Boolean, Double>?>(null) }
-    androidx.compose.runtime.LaunchedEffect(anim.keys) { value = null; infl = null }
+    // a point dragged sideways: its keyframe's new time (as a lane's keyframe moves)
+    var retime by remember { mutableStateOf<Pair<Long, Float>?>(null) }
+    androidx.compose.runtime.LaunchedEffect(anim.keys) { value = null; infl = null; retime = null }
     val sortedState = rememberUpdatedState(remember(anim.keys) { anim.keys.sortedBy { it.t } })
     // the value scale stays put while the graph is open (a dragged point moves, not the axis); it only grows when a
     // value leaves it, so the lowest point doesn't snap back to the bottom after every change
@@ -681,7 +695,8 @@ internal fun KfGraph(
     // other one than its side on the screen
     // read through state: the gesture handler lives across recompositions and must see the current keyframes
     fun shown(): List<UiKf> {
-        val sorted = sortedState.value
+        val r = retime
+        val sorted = sortedState.value.let { l -> if (r == null) l else l.map { k -> if (k.mt == r.first) k.copy(t = r.second) else k }.sortedBy { it.t } }
         val v = value; val h = infl
         if (v == null && h == null) return sorted
         return sorted.map { k ->
@@ -764,6 +779,9 @@ internal fun KfGraph(
                             // ruler doesn't jitter while the values are scrolled; decided past the slop)
                             var axis = 0 // 0 = both, 1 = time only, 2 = values only
                             var axisSet = false
+                            // (a point: mostly sideways past the slop moves its keyframe in time, else its value)
+                            var sideways: Boolean? = null
+                            val stops = if (point == null) emptyList() else a.view.snapTimes(a.key).filter { it >= a.clipStart && it <= a.clipEnd }.distinct()
                             fun pan(d: Offset) {
                                 // (Geo's padding: the values span the height less 10 px at each end)
                                 val unit = (range.second - range.first) / (size.height - 20f).coerceAtLeast(1f)
@@ -815,6 +833,19 @@ internal fun KfGraph(
                                         if (step != lastStep) { if (lastStep != Int.MIN_VALUE) haptics.tick(); lastStep = step }
                                         infl = Triple(h.first.mt, engineOut(h.second, a.reversed), ni)
                                     }
+                                    pt != null && (sideways ?: run {
+                                        val dd = ch.position - down.position
+                                        (abs(dd.x) > 2f * abs(dd.y)).also { sideways = it }
+                                    }) -> {
+                                        // the keyframe's time: it catches on another property's keyframe near the finger (the
+                                        // line shows where, as a lane's), else whole frames inside the clip
+                                        val x = ch.position.x
+                                        val near = stops.minByOrNull { abs(g.x(it) - x) }?.takeIf { abs(g.x(it) - x) <= 10.dp.toPx() }
+                                        val nt = near ?: snapFrame(g.t(x).coerceIn(a.clipStart, a.clipEnd))
+                                        if (retime?.second != nt) { if (near != null && a.view.snapAt != near) haptics.confirm() else haptics.tick() }
+                                        a.view.snapAt = near
+                                        retime = pt.first.mt to nt
+                                    }
                                     pt != null -> {
                                         // (the value by the scale the drag began with: past the top or bottom the scale grows with it)
                                         // it catches on another keyframe's value of the same component near the finger
@@ -844,18 +875,19 @@ internal fun KfGraph(
                                         last = ch.position
                                     }
                                 }
-                                // the picture follows a dragged point or handle (as under a slider)
-                                if (h != null || pt != null) { a.onLive?.invoke(shown()); live = true }
+                                // the picture follows a dragged point's value or a handle (as under a slider)
+                                if (h != null || (pt != null && sideways != true)) { a.onLive?.invoke(shown()); live = true }
                                 ch.consume()
                             } } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                                 // (the graph went mid-drag: nothing saved, the dragged point back, the live picture gone)
-                                value = null; infl = null
+                                value = null; infl = null; retime = null; a.view.snapAt = null
                                 if (live) a.onLiveDrop?.invoke()
                                 throw e
                             }
                             // called off: the drag is undone – the point or handle back, the playhead where it was
+                            a.view.snapAt = null
                             if (cancelled) {
-                                value = null; infl = null
+                                value = null; infl = null; retime = null
                                 if (live) a.onLiveDrop?.invoke()
                                 if (scrub && moved) a.onJump(startPlayhead)
                                 return@awaitEachGesture
@@ -880,6 +912,11 @@ internal fun KfGraph(
                                     val was = if (out) h.first.outInf else h.first.inInf
                                     if (abs(ni - was) < 1e-9 && (ease == null || ease == h.first.interp)) infl = null
                                     else a.onInfluence?.invoke(h.first, if (out) null else ni, if (out) ni else null, ease)
+                                }
+                                pt != null && moved && sideways == true -> retime?.let { (_, nt) ->
+                                    haptics.confirm()
+                                    if (abs(nt - pt.first.t) < 1e-6f) retime = null
+                                    else { a.onMove(pt.first, nt); a.onJump(nt) }
                                 }
                                 pt != null && moved -> value?.let { (_, c, nv) ->
                                     haptics.confirm()

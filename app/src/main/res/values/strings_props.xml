@@ -197,6 +197,7 @@
     <string name="clipsheet_no_keys">No keyframes yet. Tap + to add one at the playhead.</string>
     <string name="clipsheet_graph_back">Back to all the properties</string>
     <string name="clipsheet_fit">Fit</string>
+    <string name="clipsheet_fill">The curve over the whole sheet</string>
     <string name="clipsheet_ease">Ease: %1$s</string>
     <string name="clipsheet_show_curve">Show the curve</string>
     <string name="clipsheet_hide_curve">Hide the curve</string>

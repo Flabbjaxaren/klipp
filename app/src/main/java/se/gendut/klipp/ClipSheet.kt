@@ -3,6 +3,11 @@ package se.gendut.klipp
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.graphics.toArgb
+import kotlin.math.abs
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
@@ -59,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInParent
@@ -94,14 +100,15 @@ internal fun SheetGrip() {
 }
 
 /**
- * The clip sheet's head: what it is, and of which clip under it; undo and redo where the floating bar has stepped aside
- * for the sheet ([undo]: portrait – sideways the bar stays under the picture), and Done. Every button 48 dp to touch.
+ * The clip sheet's head: what it is (the title emphasized), and of which clip under it; undo and redo – plain icons –
+ * where the floating bar has stepped aside for the sheet ([undo]: portrait – sideways the bar stays under the picture),
+ * and Done, the one filled button (tonal). Every button 48 dp to touch.
  */
 @Composable
 internal fun ClipSheetHead(title: String, subtitle: String?, state: EditorState, undo: Boolean, onDone: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 4.dp), verticalArrangement = Arrangement.Center) {
-            Text(title, color = K.OnSurface, fontSize = 20.sp, lineHeight = 24.sp, fontFamily = Type.Heavy, maxLines = 1, softWrap = false,
+            Text(title, color = K.OnSurface, fontSize = 23.sp, lineHeight = 27.sp, fontFamily = Type.Heavy, maxLines = 1, softWrap = false,
                 modifier = Modifier.testTag("sheet:title"))
             if (subtitle != null) Text(subtitle, color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("sheet:subtitle"))
@@ -113,18 +120,18 @@ internal fun ClipSheetHead(title: String, subtitle: String?, state: EditorState,
         val src = remember { MutableInteractionSource() }
         Box(
             Modifier.height(48.dp).clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onDone)
-                .testTag("sheet:done").padding(horizontal = 4.dp),
+                .testTag("sheet:done").padding(start = 4.dp, end = 2.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.pressPop(src, 0.9f).height(36.dp).clip(RoundedCornerShape(18.dp)).background(K.SurfaceHighest).padding(horizontal = 16.dp),
+            Box(Modifier.pressPop(src, 0.9f).height(40.dp).clip(RoundedCornerShape(20.dp)).background(K.PrimaryContainer).padding(horizontal = 20.dp),
                 contentAlignment = Alignment.Center) {
-                Text(stringResource(R.string.properties_done), color = K.OnSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(stringResource(R.string.properties_done), color = K.PrimarySoft, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
         }
     }
 }
 
-/** A round button of the sheet: 36 dp to see, 48 dp to touch. */
+/** A plain icon button of the sheet's head: the icon alone, 48 dp to touch. */
 @Composable
 private fun HeadIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, enabled: Boolean, tag: String, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
@@ -132,85 +139,103 @@ private fun HeadIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc
         Modifier.size(48.dp).clickable(interactionSource = src, indication = null, enabled = enabled, role = Role.Button, onClick = onClick).testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.pressPop(src, 0.88f).size(36.dp).clip(CircleShape).background(K.SurfaceHighest), contentAlignment = Alignment.Center) {
-            Icon(icon, desc, tint = if (enabled) K.OnSurface else K.Outline, modifier = Modifier.size(18.dp))
+        Box(Modifier.pressPop(src, 0.84f).size(40.dp), contentAlignment = Alignment.Center) {
+            Icon(icon, desc, tint = if (enabled) K.OnSurface else K.Outline.copy(alpha = 0.6f), modifier = Modifier.size(22.dp))
         }
     }
 }
 
 /**
- * The sheet's tools in one row across (all of them – it scrolls, fading at the edge where there are more): the name in
- * a pill, the selected one in the accent, a dot on the tools in use; each 48 dp high to touch. A long press tells what
- * a tool does.
+ * The sheet's tools as tabs in one row across (all of them – it scrolls, fading at the edge where there are more): the
+ * chosen one's name in the accent with a short bar under it, the others quiet; a dot on the tools in use; each 48 dp
+ * high to touch. A long press tells what a tool does. [end] sits after the tabs (Values | Graph), a line under them all.
  */
 @Composable
-internal fun ClipToolRow(tabs: List<ToolTab>, selected: Int, onSelect: (Int) -> Unit) {
+internal fun ClipToolRow(tabs: List<ToolTab>, selected: Int, onSelect: (Int) -> Unit, end: @Composable () -> Unit = {}) {
     val haptics = rememberHaptics()
     val scroll = rememberScrollState()
     Row(
-        Modifier.fillMaxWidth().height(48.dp).fadingEdges(scroll, horizontal = true, length = 28.dp).horizontalScroll(scroll)
-            .padding(horizontal = 12.dp).testTag("clipTools"),
-        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().height(52.dp).drawBehind {
+            drawRect(K.OutlineVar.copy(alpha = 0.55f), Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
+        }.padding(end = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        for ((i, t) in tabs.withIndex()) {
-            val on = i == selected
-            val bg by animateColorAsState(if (on) K.Primary else K.SurfaceHigh, label = "ctb")
-            val fg by animateColorAsState(if (on) K.OnPrimary else K.OnSurface, label = "ctf")
-            Box(
-                Modifier.inRowViewWhen(on, scroll, 28.dp).fillMaxHeight()
-                    .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab,
-                        onLongClick = longHelp(t.label, HelpTexts.of(t.tag))) { if (!on) haptics.tick(); onSelect(i) }
-                    .semantics { this.selected = on }
-                    .testTag(t.tag),
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).background(bg).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(t.label, color = fg, fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, softWrap = false)
-                    if (t.marked) {
-                        Spacer(Modifier.width(6.dp))
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(if (on) K.OnPrimary else K.Primary).testTag("${t.tag}:used"))
+        Row(
+            Modifier.weight(1f).fillMaxHeight().fadingEdges(scroll, horizontal = true, length = 28.dp).horizontalScroll(scroll)
+                .padding(horizontal = 6.dp).testTag("clipTools"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for ((i, t) in tabs.withIndex()) {
+                val on = i == selected
+                val fg by animateColorAsState(if (on) K.Primary else K.OnSurfaceVar, label = "ctf")
+                val bar by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, label = "ctbar")
+                Box(
+                    Modifier.inRowViewWhen(on, scroll, 28.dp).fillMaxHeight()
+                        .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab,
+                            onLongClick = longHelp(t.label, HelpTexts.of(t.tag))) { if (!on) haptics.tick(); onSelect(i) }
+                        .semantics { this.selected = on }
+                        .testTag(t.tag)
+                        // the chosen tab's bar: 3 dp, round on top, as wide as its name (it grows in when chosen)
+                        .drawBehind {
+                            if (bar > 0f) {
+                                val inset = 12.dp.toPx()
+                                val w = (size.width - 2 * inset) * bar
+                                val h = 3.dp.toPx()
+                                val r = CornerRadius(h, h)
+                                drawPath(androidx.compose.ui.graphics.Path().apply {
+                                    addRoundRect(androidx.compose.ui.geometry.RoundRect(
+                                        androidx.compose.ui.geometry.Rect((size.width - w) / 2, size.height - h, (size.width + w) / 2, size.height),
+                                        topLeft = r, topRight = r))
+                                }, K.Primary)
+                            }
+                        }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(t.label, color = fg, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        if (t.marked) {
+                            Spacer(Modifier.width(5.dp))
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(K.Primary).testTag("${t.tag}:used"))
+                        }
                     }
                 }
             }
         }
+        end()
     }
 }
 
 /**
- * Values or Graph (null: the tool has no curves – no switch) and the playhead's time in the clip. Graph only swaps the
- * sheet's content: the picture above keeps its size.
+ * Values | Graph as two connected icon buttons (the chosen one round and filled, the other with its inner corners
+ * squarer – the shape follows the choice). Graph only swaps the sheet's content: the picture above keeps its size.
  */
 @Composable
-internal fun ClipModeRow(graph: Boolean?, onGraph: (Boolean) -> Unit, time: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 12.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (graph != null) {
-            SegButton(stringResource(R.string.clipsheet_values), !graph, "propMode:values") { onGraph(false) }
-            Spacer(Modifier.width(6.dp))
-            SegButton(stringResource(R.string.clipsheet_graph), graph, "propMode:graph") { onGraph(true) }
-        }
-        Box(Modifier.weight(1f).padding(start = 8.dp), contentAlignment = Alignment.CenterEnd) { time() }
+internal fun ClipModeToggle(graph: Boolean, onGraph: (Boolean) -> Unit) {
+    Row(Modifier.padding(start = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+        ModeButton(Ic.Sliders, stringResource(R.string.clipsheet_values), !graph, left = true, "propMode:values") { onGraph(false) }
+        ModeButton(Ic.Curve, stringResource(R.string.clipsheet_graph), graph, left = false, "propMode:graph") { onGraph(true) }
     }
 }
 
-/** One of Values and Graph: the chosen one lit with a check, the other outlined. */
+/** One of Values and Graph: 46 × 40 to see, 48 dp high to touch. */
 @Composable
-private fun SegButton(label: String, on: Boolean, tag: String, onClick: () -> Unit) {
+private fun ModeButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, left: Boolean, tag: String, onClick: () -> Unit) {
     val haptics = rememberHaptics()
-    val bg by animateColorAsState(if (on) K.Primary else K.SurfaceHigh, label = "seg")
-    val fg = if (on) K.OnPrimary else K.OnSurface
+    val src = remember { MutableInteractionSource() }
+    val bg by animateColorAsState(if (on) K.Primary else K.SurfaceHigh, label = "modebg")
+    val fg by animateColorAsState(if (on) K.OnPrimary else K.OnSurface, label = "modefg")
+    // inner corners: 8 dp apart from the other, 20 (round) when chosen
+    val inner by androidx.compose.animation.core.animateDpAsState(if (on) 20.dp else 8.dp, label = "modeshape")
+    val shape = if (left) RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = inner, bottomEnd = inner)
+        else RoundedCornerShape(topStart = inner, bottomStart = inner, topEnd = 20.dp, bottomEnd = 20.dp)
     Box(
-        Modifier.fillMaxHeight()
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { if (!on) { haptics.tick(); onClick() } }
-            .semantics { selected = on }.testTag(tag),
+        Modifier.height(48.dp).clickable(interactionSource = src, indication = null, role = Role.Tab) { if (!on) { haptics.tick(); onClick() } }
+            .semantics { selected = on; contentDescription = label }.testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        Row(
-            Modifier.height(34.dp).widthIn(min = 104.dp).clip(RoundedCornerShape(17.dp)).background(bg)
-                .then(if (on) Modifier else Modifier.border(1.dp, K.OutlineVar, RoundedCornerShape(17.dp))).padding(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (on) { Icon(Ic.Check, null, tint = fg, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(6.dp)) }
-            Text(label, color = fg, fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, softWrap = false)
+        Box(Modifier.pressPop(src, 0.9f).size(46.dp, 40.dp).clip(shape).background(bg), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = fg, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -218,16 +243,46 @@ private fun SegButton(label: String, on: Boolean, tag: String, onClick: () -> Un
 /** A timecode without its hours while they are none (02:05 rather than 00:00:02:05), for a clip's short times. */
 internal fun shortTc(sec: Float): String = formatTc(sec).let { if (it.startsWith("00:")) it.substring(3) else it }
 
-/** Where the playhead is in the clip, as a whole timecode (its own restart scope: only it follows the playhead). */
+/**
+ * Where the playhead is in the clip, in a quiet pill (its own restart scope: only it follows the playhead) – after the
+ * tabs of a sheet with no strip or ruler to carry it (a title's, a sound clip's Values).
+ */
 @Composable
 internal fun ClipTime(state: EditorState, start: Float, len: Float) {
-    BasicText(
-        formatTc((state.playhead - start).coerceIn(0f, len)),
-        maxLines = 1, softWrap = false, color = { K.OnSurface },
-        style = TextStyle(fontFamily = Type.Mono, letterSpacing = 0.sp, fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-        autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.sp, stepSize = 0.5.sp),
-        modifier = Modifier.testTag("props:tc"),
-    )
+    Box(Modifier.padding(start = 6.dp).height(28.dp).clip(RoundedCornerShape(14.dp)).background(K.SurfaceHigh).padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center) {
+        BasicText(
+            shortTc((state.playhead - start).coerceIn(0f, len)),
+            maxLines = 1, softWrap = false, color = { K.OnSurface },
+            style = TextStyle(fontFamily = Type.Mono, letterSpacing = 0.sp, fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+            modifier = Modifier.testTag("props:tc"),
+        )
+    }
+}
+
+/**
+ * Where the playhead is in the clip, in the accent on the playhead itself (over the Values filmstrip): it moves with it,
+ * kept inside at the ends; only it follows the playhead.
+ */
+@Composable
+internal fun PlayheadTime(state: EditorState, start: Float, len: Float, modifier: Modifier = Modifier) {
+    val l = len.coerceAtLeast(1e-3f)
+    Box(modifier.layout { m, c ->
+        val p = m.measure(c.copy(minWidth = 0, minHeight = 0))
+        layout(c.maxWidth, c.maxHeight) {
+            val f = ((state.playhead - start) / l).coerceIn(0f, 1f)
+            val x = (c.maxWidth * f - p.width / 2f).roundToInt().coerceIn(0, (c.maxWidth - p.width).coerceAtLeast(0))
+            p.place(x, (c.maxHeight - p.height) / 2)
+        }
+    }) {
+        Box(Modifier.height(20.dp).clip(RoundedCornerShape(10.dp)).background(K.Primary).padding(horizontal = 7.dp), contentAlignment = Alignment.Center) {
+            BasicText(
+                shortTc((state.playhead - start).coerceIn(0f, len)), maxLines = 1, softWrap = false, color = { K.OnPrimary },
+                style = TextStyle(fontFamily = Type.Mono, letterSpacing = 0.sp, fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                modifier = Modifier.testTag("props:tc"),
+            )
+        }
+    }
 }
 
 /**
@@ -306,12 +361,12 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
     androidx.compose.runtime.DisposableEffect(view) { onDispose { view.big = false } }
     androidx.activity.compose.BackHandler(enabled = view.big) { haptics.tick(); view.big = false }
     Column(modifier) {
-        // (over the whole sheet: back to the lanes and Fit over the curve; else Fit sits in the ruler's corner)
+        // (over the whole sheet: back to the lanes and Fit over the curve; else Fit sits on the open property's row)
         if (view.big) GraphBigTop(view, sel.label)
-        GraphRuler(sel.anim) { if (!view.big) FitButton(view) }
+        GraphRuler(sel.anim)
         if (view.big) {
             androidx.compose.foundation.layout.BoxWithConstraints(
-                Modifier.weight(1f).fillMaxWidth().sheetCard().graphLines(sel.anim) { size.height }.testTag("graph:big"),
+                Modifier.weight(1f).fillMaxWidth().laneTile(true, 20.dp, 20.dp).graphLines(sel.anim) { size.height }.testTag("graph:big"),
             ) {
                 KfGraph(sel.anim, lead = GRAPH_NAMES, height = (maxHeight - 10.dp).coerceAtLeast(80.dp), modifier = Modifier.padding(top = 6.dp),
                     zoomStrip = false, trail = SHEET_TRAIL, playhead = false, onDoubleTap = { view.big = false })
@@ -321,18 +376,28 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
         }
         // (where the last lane or curve ends in the list: the playhead's line stops there)
         var lanesEnd by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+        // (where Fit and the curve-over-the-sheet buttons are in the list: the playhead's line goes behind them)
+        val list = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(2) }
         Column(
-            Modifier.weight(1f).fillMaxWidth().sheetCard().verticalScroll(rememberScrollState()).testTag("clipGraph")
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).testTag("clipGraph")
+                .onPlaced { list[0] = it }
                 // one playhead across the lanes and the curve, down to the last of them (as on the ruler above them)
-                .graphLines(sel.anim) { lanesEnd.toFloat() },
+                .graphLines(sel.anim, gap = {
+                    val c = list[0]; val b = list[1]
+                    if (c != null && b != null && c.isAttached && b.isAttached) c.localBoundingBoxOf(b) else null
+                }) { lanesEnd.toFloat() },
         ) {
-            run {
-                val es = shown
-                for (e in es) {
-                    val on = e.anim.key == sel.anim.key
-                    val open = e.anim.onValue != null && e.anim.animated && e.anim.key in view.graphs
-                    Row(Modifier.fillMaxWidth().height(34.dp).rowLine().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val curve = e.anim.onValue != null
+            // each property a tile of its own, 2 dp apart – the list's outer corners rounder; the chosen one tonal in the
+            // accent, round all round (its shape follows the choice)
+            for ((i, e) in shown.withIndex()) {
+                val on = e.anim.key == sel.anim.key
+                val open = e.anim.onValue != null && e.anim.animated && e.anim.key in view.graphs
+                val curve = e.anim.onValue != null
+                val top by androidx.compose.animation.core.animateDpAsState(if (on || i == 0) 20.dp else 4.dp, label = "tileTop")
+                val bottom by androidx.compose.animation.core.animateDpAsState(if (on || i == shown.lastIndex) 20.dp else 4.dp, label = "tileBottom")
+                if (i > 0) Spacer(Modifier.height(2.dp))
+                Column(Modifier.fillMaxWidth().laneTile(on, top, bottom).testTag("graphTile:${e.anim.key}")) {
+                    Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier.width(GRAPH_NAMES).fillMaxHeight()
                                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab) {
@@ -341,34 +406,32 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
                                     if (on) view.graphs = if (e.anim.key in view.graphs || !curve) emptySet() else setOf(e.anim.key)
                                     else choose(e)
                                 }
-                                .semantics { selected = on }.padding(end = 8.dp).testTag("kfgraph:${e.anim.key}"),
+                                .semantics { selected = on }.padding(end = 6.dp).testTag("kfgraph:${e.anim.key}"),
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             val chev = if (open) Ic.ChevronDown else Ic.ChevronRight
-                            if (on) Row(
-                                Modifier.clip(RoundedCornerShape(8.dp)).background(K.Primary).padding(horizontal = 6.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Ic.Stopwatch, null, tint = K.OnPrimary, modifier = Modifier.size(12.dp))
-                                Spacer(Modifier.width(4.dp))
-                                BasicText(e.label, maxLines = 1, softWrap = false, color = { K.OnPrimary },
-                                    style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, fontFamily = Type.Plain),
-                                    autoSize = TextAutoSize.StepBased(minFontSize = 8.5.sp, maxFontSize = 11.5.sp, stepSize = 0.5.sp),
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (on) { Icon(Ic.Stopwatch, null, tint = K.Primary, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(5.dp)) }
+                                else if (curve) { Icon(chev, null, tint = K.OnSurfaceVar, modifier = Modifier.size(13.dp)); Spacer(Modifier.width(5.dp)) }
+                                BasicText(e.label, maxLines = 1, softWrap = false, color = { if (on) K.PrimarySoft else K.OnSurfaceVar },
+                                    style = TextStyle(fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, fontFamily = Type.Plain),
+                                    autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 13.sp, stepSize = 0.5.sp),
                                     modifier = Modifier.weight(1f, fill = false))
-                                if (curve) { Spacer(Modifier.width(2.dp)); Icon(chev, null, tint = K.OnPrimary, modifier = Modifier.size(12.dp)) }
-                            } else Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (curve) Icon(chev, null, tint = K.OnSurfaceVar, modifier = Modifier.size(12.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(e.label, color = K.OnSurfaceVar, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (on && curve) { Spacer(Modifier.width(3.dp)); Icon(chev, null, tint = K.PrimarySoft, modifier = Modifier.size(13.dp)) }
                             }
                         }
-                        LaneTrack(e.anim, Modifier.weight(1f), bare = true, onPick = { choose(e) })
+                        // (the open curve shows its keyframes: its row keeps the time – a tap there goes to it, on a
+                        // keyframe near it – and carries Fit and the curve over the whole sheet at its end)
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                            LaneTrack(e.anim, Modifier.fillMaxWidth(), bare = true, keysShown = !open, onPick = { choose(e) })
+                            if (open) Box(Modifier.onPlaced { list[1] = it }) { GraphViewButtons(view) { choose(e); haptics.tick(); view.big = true } }
+                        }
                         Spacer(Modifier.width(SHEET_TRAIL))
                     }
                     AnimatedVisibility(open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                         // (a double tap in it: this curve over the whole sheet)
-                        KfGraph(e.anim, lead = GRAPH_NAMES, height = 104.dp,
-                            modifier = if (on) Modifier.bringIntoViewRequester(inSight) else Modifier,
+                        KfGraph(e.anim, lead = GRAPH_NAMES, height = 112.dp,
+                            modifier = (if (on) Modifier.bringIntoViewRequester(inSight) else Modifier).padding(bottom = 8.dp),
                             zoomStrip = false, trail = SHEET_TRAIL, playhead = false, onDoubleTap = { choose(e); view.big = true })
                     }
                 }
@@ -386,14 +449,25 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
  * Over the graph's lanes and curves, down to [end] px: the playhead's line, and – while a dragged keyframe has caught on
  * another one's time – a line there.
  */
-private fun Modifier.graphLines(anim: AnimUi, end: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Float): Modifier = drawWithContent {
+private fun Modifier.graphLines(anim: AnimUi, gap: () -> androidx.compose.ui.geometry.Rect? = { null },
+                                end: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Float): Modifier = drawWithContent {
     drawContent()
     val v = anim.view
     val left = 16.dp.toPx() + GRAPH_NAMES.toPx()
     val w = size.width - left - 16.dp.toPx() - SHEET_TRAIL.toPx()
     fun x(f: Float) = left + (f - v.a) / (v.b - v.a) * w
     val f = anim.frac(anim.playhead)
-    if (f in v.a..v.b) drawRect(K.OnSurface, Offset(x(f) - 1.dp.toPx(), 0f), Size(2.dp.toPx(), end()))
+    if (f in v.a..v.b) {
+        val px = x(f); val lw = 2.dp.toPx(); val bottom = end()
+        // (behind the buttons on the open property's row: the line stops above them and goes on under them)
+        // (the buttons are 34 dp of their 48 dp to touch)
+        val g = gap()?.let { it.copy(top = it.top + 7.dp.toPx(), bottom = it.bottom - 7.dp.toPx()) }?.takeIf { px + lw / 2 > it.left && px - lw / 2 < it.right }
+        if (g == null) drawRect(K.OnSurface, Offset(px - lw / 2, 0f), Size(lw, bottom))
+        else {
+            drawRect(K.OnSurface, Offset(px - lw / 2, 0f), Size(lw, g.top.coerceIn(0f, bottom)))
+            if (g.bottom < bottom) drawRect(K.OnSurface, Offset(px - lw / 2, g.bottom), Size(lw, bottom - g.bottom))
+        }
+    }
     v.snapAt?.let { t ->
         val sf = anim.frac(t)
         if (sf in v.a..v.b) drawRect(K.Primary, Offset(x(sf) - 0.75f.dp.toPx(), 0f), Size(1.5f.dp.toPx(), end()))
@@ -409,10 +483,16 @@ internal fun Modifier.sheetCard(): Modifier = drawBehind {
     drawRoundRect(K.Surface, Offset(ix, 0f), Size(size.width - 2 * ix, size.height), CornerRadius(20.dp.toPx()))
 }
 
-/** A thin line under a row of the graph (as wide as the rows' padding leaves). */
-private fun Modifier.rowLine(): Modifier = drawBehind {
-    val x = 16.dp.toPx()
-    drawRect(K.OutlineVar.copy(alpha = 0.45f), Offset(x, size.height - 1f), Size(size.width - 2 * x, 1f))
+/**
+ * A property's tile in the graph: drawn behind, 8 dp in from the sheet's sides (what is on it keeps its place) – the
+ * sheet's lighter surface, the chosen one tonal in the accent; [top] and [bottom] its corners.
+ */
+private fun Modifier.laneTile(on: Boolean, top: Dp, bottom: Dp): Modifier = drawBehind {
+    val ix = 8.dp.toPx()
+    val t = CornerRadius(top.toPx()); val b = CornerRadius(bottom.toPx())
+    drawPath(androidx.compose.ui.graphics.Path().apply {
+        addRoundRect(androidx.compose.ui.geometry.RoundRect(androidx.compose.ui.geometry.Rect(ix, 0f, size.width - ix, size.height), t, t, b, b))
+    }, if (on) K.PrimaryContainer.copy(alpha = 0.5f).compositeOver(K.Surface) else K.Surface)
 }
 
 /** Over the curve when it fills the sheet: back to the lanes (its property's name on it) and Fit – each 48 dp to touch. */
@@ -435,23 +515,35 @@ private fun GraphBigTop(view: KfView, label: String) {
                 }
             }
         }
-        FitButton(view)
+        GraphViewButtons(view)
     }
 }
 
-/** Fit: the whole clip in view and the open curve's values fitted to its keyframes (48 dp to touch). */
+/**
+ * Fit (the whole clip in view, the open curve's values fitted to its keyframes) and – with [onFill] – the curve over the
+ * whole sheet: two connected icon buttons, 48 dp to touch, the outer corners round.
+ */
 @Composable
-private fun FitButton(view: KfView) {
+private fun GraphViewButtons(view: KfView, onFill: (() -> Unit)? = null) {
     val haptics = rememberHaptics()
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+        val fitShape = if (onFill != null) RoundedCornerShape(topStart = 17.dp, bottomStart = 17.dp, topEnd = 6.dp, bottomEnd = 6.dp) else RoundedCornerShape(17.dp)
+        ViewButton(Ic.FitKeys, stringResource(R.string.clipsheet_fit), fitShape, "graph:fit") { haptics.confirm(); view.fit() }
+        if (onFill != null) ViewButton(Ic.FillSheet, stringResource(R.string.clipsheet_fill), RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 17.dp, bottomEnd = 17.dp),
+            "graph:fill", onFill)
+    }
+}
+
+@Composable
+private fun ViewButton(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, shape: androidx.compose.ui.graphics.Shape, tag: String, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     Box(
-        Modifier.height(48.dp).clickable(interactionSource = src, indication = null, role = Role.Button) { haptics.confirm(); view.fit() }
-            .testTag("graph:fit").padding(horizontal = 2.dp),
+        Modifier.size(42.dp, 48.dp).clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = desc }.testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.pressPop(src, 0.9f).height(32.dp).clip(RoundedCornerShape(16.dp)).background(K.SurfaceHigh).padding(horizontal = 14.dp),
-            contentAlignment = Alignment.Center) {
-            Text(stringResource(R.string.clipsheet_fit), color = K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Box(Modifier.pressPop(src, 0.88f).size(42.dp, 34.dp).clip(shape).background(K.SurfaceHigh), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = K.OnSurface, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -482,31 +574,44 @@ internal fun rulerStep(span: Float): Float =
     listOf(0.04f, 0.1f, 0.2f, 0.5f, 1f, 2f, 5f, 10f, 15f, 30f, 60f, 120f, 300f, 600f, 1800f, 3600f).firstOrNull { it >= span / 4.5f } ?: 3600f
 
 /**
- * Over the lanes: the clip's times through their zoom (labels with ticks between), the playhead as a dot with its line.
- * A tap or a drag along it puts the playhead there.
+ * Over the lanes: the clip's times through their zoom (labels above, ticks between), and the playhead as a pill in the
+ * accent with its time in the clip, its line going on down the lanes. A tap or a drag along it puts the playhead there;
+ * near a keyframe (any property's) it catches on its time, with a tick.
  */
 @Composable
-private fun GraphRuler(anim: AnimUi, corner: @Composable () -> Unit = {}) {
+private fun GraphRuler(anim: AnimUi) {
     val a by rememberUpdatedState(anim)
+    val haptics = rememberHaptics()
     val paint = remember { android.graphics.Paint().apply { isAntiAlias = true; color = android.graphics.Color.argb(170, 195, 198, 208) } }
-    // (48 dp: what sits in the corner beside it – Fit – is a full touch target)
+    val pill = remember { android.graphics.Paint().apply { isAntiAlias = true; isFakeBoldText = true } }
     Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(GRAPH_NAMES).fillMaxHeight(), contentAlignment = Alignment.CenterStart) { corner() }
+        Spacer(Modifier.width(GRAPH_NAMES))
         Canvas(
             Modifier.weight(1f).fillMaxHeight().testTag("graph:ruler")
                 .pointerInput(Unit) {
-                    fun go(x: Float) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
                         val v = a.view
-                        a.onJump(a.clipStart + (v.a + (x / size.width).coerceIn(0f, 1f) * (v.b - v.a)) * (a.clipEnd - a.clipStart))
+                        val span = (a.clipEnd - a.clipStart).coerceAtLeast(0.01f)
+                        fun tOf(x: Float) = a.clipStart + (v.a + (x / size.width).coerceIn(0f, 1f) * (v.b - v.a)) * span
+                        fun xOf(t: Float) = ((t - a.clipStart) / span - v.a) / (v.b - v.a) * size.width
+                        val stops = (v.snapTimes("") + a.keys.map { it.t }).filter { it >= a.clipStart && it <= a.clipEnd }.distinct()
+                        var caught: Float? = null
+                        fun go(x: Float) {
+                            val near = stops.minByOrNull { abs(xOf(it) - x) }?.takeIf { abs(xOf(it) - x) <= 10.dp.toPx() }
+                            if (near != null && near != caught) haptics.tick()
+                            caught = near
+                            a.onJump(near ?: tOf(x))
+                        }
+                        down.consume()
+                        go(down.position.x)
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) break
+                            if (ch.positionChanged()) { ch.consume(); go(ch.position.x) }
+                        }
                     }
-                    detectTapGestures { go(it.x) }
-                }
-                .pointerInput(Unit) {
-                    fun go(x: Float) {
-                        val v = a.view
-                        a.onJump(a.clipStart + (v.a + (x / size.width).coerceIn(0f, 1f) * (v.b - v.a)) * (a.clipEnd - a.clipStart))
-                    }
-                    detectHorizontalDragGestures(onDragStart = { go(it.x) }) { ch, _ -> ch.consume(); go(ch.position.x) }
                 },
         ) {
             val len = (anim.clipEnd - anim.clipStart).coerceAtLeast(0.01f)
@@ -515,9 +620,11 @@ private fun GraphRuler(anim: AnimUi, corner: @Composable () -> Unit = {}) {
             fun x(t: Float) = (t - t0) / (t1 - t0) * size.width
             val step = rulerStep(t1 - t0)
             paint.textSize = 10.sp.toPx()
-            Type.monoTypeface?.let { paint.typeface = it }
+            Type.monoTypeface?.let { paint.typeface = it; pill.typeface = it }
             val tick = K.OutlineVar
-            val bottom = size.height
+            // labels on top, ticks under them, the playhead's pill in the lower half (down to the lanes)
+            val labelBase = 14.dp.toPx()
+            val tickBottom = 24.dp.toPx()
             // ticks a quarter of a step apart, longer at the labels; a label whose tick is just past an edge stays (kept
             // inside), so it doesn't come and go while the view moves a hair
             val minor = step / 4f
@@ -529,7 +636,7 @@ private fun GraphRuler(anim: AnimUi, corner: @Composable () -> Unit = {}) {
                 val tx = x(k * minor)
                 val major = k % 4 == 0
                 val inside = tx >= -0.5f && tx <= size.width + 0.5f
-                if (inside) drawRect(tick, Offset(tx - 0.5f, bottom - (if (major) 6 else 3).dp.toPx()), Size(1f, (if (major) 6 else 3).dp.toPx()))
+                if (inside) drawRect(tick, Offset(tx - 0.5f, tickBottom - (if (major) 6 else 3).dp.toPx()), Size(1f, (if (major) 6 else 3).dp.toPx()))
                 // (not before the clip's start or past its end)
                 if (major && k * minor >= -1e-4f && k * minor <= len + 1e-4f) {
                     val label = rulerLabel(k * minor, step)
@@ -544,13 +651,24 @@ private fun GraphRuler(anim: AnimUi, corner: @Composable () -> Unit = {}) {
                 val w = paint.measureText(l.first)
                 if (placed.any { (pl, pr) -> l.second < pr + gap && l.second + w > pl - gap }) continue
                 placed += l.second to l.second + w
-                drawContext.canvas.nativeCanvas.drawText(l.first, l.second, bottom - 13.dp.toPx(), paint)
+                drawContext.canvas.nativeCanvas.drawText(l.first, l.second, labelBase, paint)
             }
             val ph = x(anim.frac(anim.playhead) * len)
-            if (ph in 0f..size.width) {
-                val dot = bottom - 8.dp.toPx()
-                drawRect(K.OnSurface, Offset(ph - 1.dp.toPx(), dot), Size(2.dp.toPx(), bottom - dot))
-                drawCircle(K.OnSurface, 4.dp.toPx(), Offset(ph, dot))
+            if (ph in -0.5f..size.width + 0.5f) {
+                val bottom = size.height
+                val ph2 = ph.coerceIn(0f, size.width)
+                drawRect(K.OnSurface, Offset(ph2 - 1.dp.toPx(), bottom - 6.dp.toPx()), Size(2.dp.toPx(), 6.dp.toPx()))
+                // the pill: the time in the clip, kept inside the ruler at its ends
+                pill.textSize = 10.5f.sp.toPx()
+                val text = shortTc((anim.playhead - anim.clipStart).coerceIn(0f, len))
+                val tw = pill.measureText(text)
+                val pw = tw + 14.dp.toPx(); val ph = 20.dp.toPx()
+                val left = (ph2 - pw / 2).coerceIn(0f, (size.width - pw).coerceAtLeast(0f))
+                val top = bottom - 6.dp.toPx() - ph + 2.dp.toPx()
+                drawRoundRect(K.Primary, Offset(left, top), Size(pw, ph), CornerRadius(ph / 2))
+                pill.color = K.OnPrimary.toArgb()
+                val fm = pill.fontMetrics
+                drawContext.canvas.nativeCanvas.drawText(text, left + (pw - tw) / 2, top + ph / 2 - (fm.ascent + fm.descent) / 2, pill)
             }
         }
         Spacer(Modifier.width(SHEET_TRAIL))
@@ -566,8 +684,9 @@ private val EASES = listOf(
 )
 
 /**
- * The chosen property at the playhead (its name, its value), the keyframe before, add (+) or remove (−) the one here,
- * the one after, and how the keyframe here eases on – a menu of the five the keyframe's menu has; faded while none is here.
+ * The chosen property at the playhead (its name, its value); the keyframe before (‹◆), add one here – a big diamond in
+ * the accent with + (on a keyframe: − = remove it) – and the one after (◆›); then how the keyframe here eases on, as a
+ * split button: its curve, and the menu of the five the keyframe's menu has (faded while none is here).
  */
 @Composable
 private fun GraphKeyBar(sel: GraphEntry) {
@@ -577,23 +696,22 @@ private fun GraphKeyBar(sel: GraphEntry) {
     val here by remember { derivedStateOf { a.atPlayhead } }
     val prev by remember { derivedStateOf { a.prev } }
     val next by remember { derivedStateOf { a.next } }
-    Row(Modifier.fillMaxWidth().height(60.dp).padding(start = 16.dp, end = 8.dp).testTag("graph:keyBar"), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(72.dp).padding(start = 16.dp, end = 8.dp).testTag("graph:keyBar"), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 4.dp).testTag("graph:value")) {
             Text(sel.label, color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicText(
                 sel.value(), maxLines = 1, softWrap = false, color = { K.OnSurface },
-                style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = Type.Plain, fontFeatureSettings = "tnum"),
-                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
+                style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, fontFamily = Type.Plain, fontFeatureSettings = "tnum"),
+                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 17.sp, stepSize = 0.5.sp),
             )
         }
-        BarButton(Ic.KfPrev, stringResource(R.string.keyframeui_prev_keyframe), prev != null, "kfprev:${anim.key}") {
+        BarButton(Ic.KeyPrev, stringResource(R.string.keyframeui_prev_keyframe), prev != null, "kfprev:${anim.key}", size = 44.dp) {
             prev?.let { haptics.tick(); anim.onJump(it.t); anim.view.show(anim.frac(it.t)) }
         }
-        BarButton(if (here != null) Ic.Minus else Ic.Plus,
-            stringResource(if (here != null) R.string.keyframeui_remove_keyframe else R.string.keyframeui_add_keyframe), true, "kf:${anim.key}") {
+        KeyDiamond(here != null, stringResource(if (here != null) R.string.keyframeui_remove_keyframe else R.string.keyframeui_add_keyframe), "kf:${anim.key}") {
             haptics.confirm(); anim.onKey()
         }
-        BarButton(Ic.KfNext, stringResource(R.string.keyframeui_next_keyframe), next != null, "kfnext:${anim.key}") {
+        BarButton(Ic.KeyNext, stringResource(R.string.keyframeui_next_keyframe), next != null, "kfnext:${anim.key}", size = 44.dp) {
             next?.let { haptics.tick(); anim.onJump(it.t); anim.view.show(anim.frac(it.t)) }
         }
         val onEase = anim.onEase
@@ -602,23 +720,34 @@ private fun GraphKeyBar(sel: GraphEntry) {
             // (a reversed clip's ease in and out show as the timeline plays them)
             val cur = here?.let { KfEase.timeline(KfEase.of(it.interp), anim.reversed) }
             val name = EASES.firstOrNull { it.first == cur }?.let { stringResource(it.second) } ?: "–"
-            Box {
-                Box(
-                    Modifier.height(48.dp).clickable(enabled = here != null, interactionSource = remember { MutableInteractionSource() }, indication = null,
-                        role = Role.Button) { haptics.tick(); menu = true }
-                        .graphicsLayer { alpha = if (here != null) 1f else 0.45f }.testTag("graph:ease").padding(start = 4.dp),
-                    contentAlignment = Alignment.Center,
+            val desc = stringResource(R.string.clipsheet_ease, name)
+            Box(Modifier.padding(start = 4.dp)) {
+                Row(
+                    Modifier.height(48.dp).graphicsLayer { alpha = if (here != null) 1f else 0.45f },
+                    horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(Modifier.height(36.dp).widthIn(max = 136.dp).clip(RoundedCornerShape(18.dp)).background(K.SurfaceHigh).padding(start = 12.dp, end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        BasicText(
-                            stringResource(R.string.clipsheet_ease, name), maxLines = 1, softWrap = false, color = { K.OnSurface },
-                            style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = Type.Plain),
-                            autoSize = TextAutoSize.StepBased(minFontSize = 8.5.sp, maxFontSize = 12.sp, stepSize = 0.5.sp),
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Icon(Ic.ChevronDown, null, tint = K.OnSurfaceVar, modifier = Modifier.size(14.dp))
+                    // the split button: the ease's own curve, and its menu (both open the menu)
+                    val src = remember { MutableInteractionSource() }
+                    Box(
+                        Modifier.fillMaxHeight().clickable(enabled = here != null, interactionSource = src, indication = null, role = Role.Button) { haptics.tick(); menu = true }
+                            .semantics { contentDescription = desc }.testTag("graph:ease"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.pressPop(src, 0.9f).size(40.dp, 40.dp).clip(RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = 4.dp, bottomEnd = 4.dp))
+                            .background(K.SurfaceHigh), contentAlignment = Alignment.Center) {
+                            if (cur != null) EaseIcon(cur, false, anim.reversed) else Icon(Ic.Curve, null, tint = K.Outline, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    val src2 = remember { MutableInteractionSource() }
+                    Box(
+                        Modifier.fillMaxHeight().clickable(enabled = here != null, interactionSource = src2, indication = null, role = Role.Button) { haptics.tick(); menu = true }
+                            .testTag("graph:easeMenu"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.pressPop(src2, 0.9f).size(28.dp, 40.dp).clip(RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = 20.dp, bottomEnd = 20.dp))
+                            .background(K.SurfaceHigh), contentAlignment = Alignment.Center) {
+                            Icon(Ic.ChevronDown, null, tint = K.OnSurfaceVar, modifier = Modifier.size(15.dp))
+                        }
                     }
                 }
                 androidx.compose.material3.DropdownMenu(menu && here != null, { menu = false }, shape = RoundedCornerShape(20.dp), containerColor = K.SurfaceHighest) {
@@ -634,6 +763,22 @@ private fun GraphKeyBar(sel: GraphEntry) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** Add a keyframe here (+) or remove the one here (−): a big diamond in the accent, 64 dp to touch. */
+@Composable
+private fun KeyDiamond(here: Boolean, desc: String, tag: String, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    Box(
+        Modifier.size(64.dp).clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = desc }.testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.pressPop(src, 0.88f), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(40.dp).graphicsLayer { rotationZ = 45f }.clip(RoundedCornerShape(10.dp)).background(K.Primary))
+            Icon(if (here) Ic.Minus else Ic.Plus, null, tint = K.OnPrimary, modifier = Modifier.size(22.dp))
         }
     }
 }

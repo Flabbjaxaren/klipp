@@ -197,6 +197,7 @@
     <string name="clipsheet_no_keys">Inga nyckelrutor än. Tryck + för att lägga en vid spelhuvudet.</string>
     <string name="clipsheet_graph_back">Tillbaka till alla egenskaper</string>
     <string name="clipsheet_fit">Anpassa</string>
+    <string name="clipsheet_fill">Kurvan över hela arket</string>
     <string name="clipsheet_ease">Övergång: %1$s</string>
     <string name="clipsheet_show_curve">Visa kurvan</string>
     <string name="clipsheet_hide_curve">Dölj kurvan</string>

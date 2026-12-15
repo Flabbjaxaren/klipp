@@ -522,12 +522,17 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         kfView.openGraph = { graph = true }
         // (the curve over the whole sheet: no tools or modes over it – back, or a double tap, brings them back)
         if (!(showGraph && kfView.big)) {
-            ClipToolRow(tabs, current) { tab = it }
-            ClipModeRow(if (graphEntries.isEmpty()) null else showGraph, { graph = it }) { ClipTime(state, p.clipStart, p.clipEnd - p.clipStart) }
+            // after the tabs: Values | Graph (a tool with curves), and the time where nothing else carries it – the
+            // filmstrip (a picture's Values) and the ruler (Graph) have it on their playhead
+            ClipToolRow(tabs, current, { tab = it }) {
+                if (!showGraph && scrubClip == null) ClipTime(state, p.clipStart, p.clipEnd - p.clipStart)
+                if (graphEntries.isNotEmpty()) ClipModeToggle(showGraph) { graph = it }
+            }
         }
         // (in the graph the lanes are the clip's time: they scrub, no strip)
-        if (scrubClip != null && !showGraph) Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp).testTag("props:scrub")) {
+        if (scrubClip != null && !showGraph) Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp).testTag("props:scrub")) {
             ClipScrubStrip(state, scrubClip, null, Modifier.fillMaxWidth().height(38.dp), gsNow)
+            PlayheadTime(state, p.clipStart, p.clipEnd - p.clipStart, Modifier.matchParentSize())
         }
         CompositionLocalProvider(LocalClipSheet provides true) {
         if (showGraph) ClipGraph(graphGroups, tag, Modifier.weight(1f).fillMaxWidth())

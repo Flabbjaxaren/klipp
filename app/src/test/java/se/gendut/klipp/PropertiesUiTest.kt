@@ -418,6 +418,8 @@ class PropertiesUiTest {
         rule.onNodeWithTag("graphEase:out").performClick()
         assertEquals("ease scale 400 out", fake.log.last())
         rule.onNodeWithTag("kfprev:scale").performClick()
+        // scale's curve is open (its keyframes in it, not on its row): its name closes it, and the row's diamonds are back
+        rule.onNodeWithTag("kfgraph:scale").performClick(); rule.waitForIdle()
         // drag the keyframe at 4 s to ~5 s
         rule.onNodeWithTag("lane:scale").performTouchInput {
             val x4 = width * 4f / 8f
@@ -702,11 +704,17 @@ class PropertiesUiTest {
         // every property, keyed or not, top to bottom
         val tops = listOf("position", "scale", "rotation", "opacity").map { rule.onNodeWithTag("lane:$it").fetchSemanticsNode().boundsInRoot.top }
         assertEquals("in order: $tops", tops.sorted(), tops)
-        // Fit in the ruler's corner (its row, left of the ruler)
-        val ruler = rule.onNodeWithTag("graph:ruler").fetchSemanticsNode().boundsInRoot
+        // Fit and the curve over the whole sheet: icons at the end of the open property's row (scale's), side by side
+        val tile = rule.onNodeWithTag("graphTile:scale").fetchSemanticsNode().boundsInRoot
+        val name = rule.onNodeWithTag("kfgraph:scale").fetchSemanticsNode().boundsInRoot
         val fit = rule.onNodeWithTag("graph:fit").fetchSemanticsNode().boundsInRoot
-        assertTrue("Fit beside the ruler: $fit $ruler", fit.center.y in ruler.top..ruler.bottom && fit.right <= ruler.left)
+        val fill = rule.onNodeWithTag("graph:fill").fetchSemanticsNode().boundsInRoot
+        assertTrue("on the name's row: $fit $name", kotlin.math.abs(fit.center.y - name.center.y) < 2f && kotlin.math.abs(fill.center.y - name.center.y) < 2f)
+        assertTrue("at the row's end, Fit first: $fit $fill $tile", fit.right <= fill.left + 1f && tile.right - fill.right < 40f * rule.density.density)
         assertTrue("48 dp to touch: $fit", fit.height >= 48f * rule.density.density - 1f)
+        // the open row draws no diamonds (the curve has them); no Fit beside the ruler
+        val ruler = rule.onNodeWithTag("graph:ruler").fetchSemanticsNode().boundsInRoot
+        assertTrue("no Fit by the ruler: $fit $ruler", fit.top >= ruler.bottom)
         rule.onRoot().captureRoboImage("$dir/31g_graf_alla.png")
         // opacity's lane tapped: it is chosen (its curve opens, the bar at the bottom says it) and the playhead goes there
         rule.onNodeWithTag("lane:opacity").performScrollTo().performTouchInput { click(Offset(width * 0.75f, height / 2f)) }
@@ -917,14 +925,28 @@ class PropertiesUiTest {
         rule.onNodeWithTag("lane:scale").performTouchInput { up() }
         rule.waitForIdle()
         assertEquals("move scale 500 -> 3.02", fake.log.drop(n).first { it.startsWith("move") })
-        // far from any other keyframe: by frames, where the finger is
+        // the drag chose scale: its curve is open, its keyframes there – a point dragged sideways moves its keyframe in
+        // time, far from any other keyframe by frames, where the finger is (no value saved)
+        rule.onNodeWithTag("kfgraphview:scale").assertExists()
         val m = fake.log.size
-        rule.onNodeWithTag("lane:scale").performTouchInput {
-            val y = height / 2f
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput {
+            val (lo, hi) = graphRange(fake.p.kf.getValue("scale"))
+            val y = (10f + (1 - (50.0 - lo) / (hi - lo)) * (height - 20f)).toFloat()
             down(Offset(width * 1f / 8f, y)); for (i in 1..20) moveTo(Offset(width * (1f + 5f * i / 20f) / 8f, y)); up()
         }
         rule.waitForIdle()
         assertEquals("move scale 100 -> 6.0", fake.log.drop(m).first { it.startsWith("move") })
+        assertTrue("no value: ${fake.log.drop(m)}", fake.log.drop(m).none { it.startsWith("value") })
+        // the playhead dragged along the ruler catches on a keyframe's time (position's at 3.02 s), and goes on past it
+        rule.onNodeWithTag("graph:ruler").performTouchInput {
+            down(Offset(width * 0.5f, height / 2f))
+            for (i in 1..10) moveTo(Offset(width * (0.5f - 0.115f * i / 10f), height / 2f))
+        }
+        rule.waitForIdle()
+        assertEquals(3.02f, st.playhead, 1e-4f)
+        rule.onNodeWithTag("graph:ruler").performTouchInput { moveTo(Offset(width * 0.25f, height / 2f)); up() }
+        rule.waitForIdle()
+        assertEquals(2f, st.playhead, 0.02f)
     }
 
     /**

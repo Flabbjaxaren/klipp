@@ -117,6 +117,16 @@ object Ic {
     val KfPrev = shifted("kfprev", 0.5f, 0f, "M14 7l-5 5 5 5")
     val KfNext = shifted("kfnext", -0.5f, 0f, "M10 7l5 5-5 5")
     val Diamond = stroke("diamond", "M12 5l7 7-7 7-7-7z")
+    /** The keyframe before: back to a diamond. */
+    val KeyPrev = stroke("keyprev", "M9 7l-5 5 5 5", "M16.5 9l3 3-3 3-3-3z")
+    /** The keyframe after: on to a diamond. */
+    val KeyNext = stroke("keynext", "M15 7l5 5-5 5", "M7.5 9l3 3-3 3-3-3z")
+    /** Fit the view to the keyframes: a curve between two brackets (not corners – those are for a bigger view). */
+    val FitKeys = stroke("fitkeys", "M4 5v14", "M20 5v14", "M8 16c4 0 4-8 8-8")
+    /** The curve over the whole sheet: arrows out to two corners. */
+    val FillSheet = stroke("fillsheet", "M14 4h6v6", "M10 20H4v-6", "M20 4l-6 6", "M4 20l6-6")
+    /** A curve: the graph of a property's values. */
+    val Curve = stroke("curve", "M4 18c8 0 8-12 16-12")
     /** Sync by sound: two waveforms lined up on a common line. */
     val SyncAudio = stroke("syncaudio", "M4 9v-2", "M7 10v-6", "M10 9v-2", "M14 17v-2", "M17 18v-6", "M20 17v-2", "M12 3v18")
     /** The volume line: a level line with two keyframes. */
