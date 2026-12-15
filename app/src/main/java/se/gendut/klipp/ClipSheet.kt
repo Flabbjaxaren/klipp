@@ -473,18 +473,24 @@ private fun Modifier.graphLines(anim: AnimUi, lead: Dp = GRAPH_NAMES, gap: () ->
     val left = 16.dp.toPx() + lead.toPx()
     val w = size.width - left - 16.dp.toPx() - SHEET_TRAIL.toPx()
     fun x(f: Float) = left + (f - v.a) / (v.b - v.a) * w
-    val f = anim.frac(anim.playhead)
-    if (f in v.a..v.b) {
-        val px = x(f); val lw = 2.dp.toPx(); val bottom = end()
-        // (behind the buttons on the open property's row: the line stops above them and goes on under them)
-        // (the buttons are 34 dp of their 48 dp to touch)
-        val g = gap()?.let { it.copy(top = it.top + 7.dp.toPx(), bottom = it.bottom - 7.dp.toPx()) }?.takeIf { px + lw / 2 > it.left && px - lw / 2 < it.right }
-        if (g == null) drawRect(K.OnSurface, Offset(px - lw / 2, 0f), Size(lw, bottom))
+    val bottom = end()
+    // (behind the buttons on the open property's row: a line stops above them and goes on under them – the buttons are
+    // 34 dp of their 48 dp to touch)
+    val g0 = gap()?.let { it.copy(top = it.top + 7.dp.toPx(), bottom = it.bottom - 7.dp.toPx()) }
+    fun line(lx: Float, lw: Float, col: androidx.compose.ui.graphics.Color) {
+        val g = g0?.takeIf { lx + lw > it.left && lx < it.right }
+        if (g == null) drawRect(col, Offset(lx, 0f), Size(lw, bottom))
         else {
-            drawRect(K.OnSurface, Offset(px - lw / 2, 0f), Size(lw, g.top.coerceIn(0f, bottom)))
-            if (g.bottom < bottom) drawRect(K.OnSurface, Offset(px - lw / 2, g.bottom), Size(lw, bottom - g.bottom))
+            drawRect(col, Offset(lx, 0f), Size(lw, g.top.coerceIn(0f, bottom)))
+            if (g.bottom < bottom) drawRect(col, Offset(lx, g.bottom), Size(lw, bottom - g.bottom))
         }
     }
+    // the clip's start and end, on from the ruler's brackets (only where the view reaches them)
+    val elw = 1.5f.dp.toPx()
+    if (v.a <= 1e-4f) line(x(0f), elw, K.OnSurfaceVar.copy(alpha = 0.55f))
+    if (v.b >= 1f - 1e-4f) line(x(1f) - elw, elw, K.OnSurfaceVar.copy(alpha = 0.55f))
+    val f = anim.frac(anim.playhead)
+    if (f in v.a..v.b) { val lw = 2.dp.toPx(); line(x(f) - lw / 2, lw, K.OnSurface) }
     v.snapAt?.let { t ->
         val sf = anim.frac(t)
         if (sf in v.a..v.b) drawRect(K.Primary, Offset(x(sf) - 0.75f.dp.toPx(), 0f), Size(1.5f.dp.toPx(), end()))
@@ -605,6 +611,7 @@ private fun GraphRuler(anim: AnimUi, lead: Dp = GRAPH_NAMES,
     val haptics = rememberHaptics()
     val paint = remember { android.graphics.Paint().apply { isAntiAlias = true; color = android.graphics.Color.argb(170, 195, 198, 208) } }
     val pill = remember { android.graphics.Paint().apply { isAntiAlias = true; isFakeBoldText = true } }
+    val edgePaint = remember { android.graphics.Paint().apply { isAntiAlias = true; isFakeBoldText = true } }
     Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(lead), contentAlignment = Alignment.CenterStart) { corner() }
         Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -655,7 +662,7 @@ private fun GraphRuler(anim: AnimUi, lead: Dp = GRAPH_NAMES,
             fun x(t: Float) = (t - t0) / (t1 - t0) * size.width
             val step = rulerStep(t1 - t0)
             paint.textSize = 10.sp.toPx()
-            Type.monoTypeface?.let { paint.typeface = it; pill.typeface = it }
+            Type.monoTypeface?.let { paint.typeface = it; pill.typeface = it; edgePaint.typeface = it }
             val tick = K.OutlineVar
             // labels on top, ticks under them, the playhead's pill in the lower half (down to the lanes)
             val labelBase = 14.dp.toPx()
@@ -684,6 +691,29 @@ private fun GraphRuler(anim: AnimUi, lead: Dp = GRAPH_NAMES,
             }
             val gap = 6.dp.toPx()
             val placed = mutableListOf<Pair<Float, Float>>()
+            // the clip's start and end: brackets ⎡ ⎤ down to the lanes (their lines go on through them), a line along the
+            // ticks between them, and their times beside them, brighter – the tick labels give way to them
+            val sx = x(0f); val ex = x(len)
+            val lw = 1.5f.dp.toPx(); val foot = 5.dp.toPx(); val top = 3.dp.toPx()
+            val edgeCol = K.OnSurfaceVar
+            run {
+                val l = sx.coerceAtLeast(0f); val r = ex.coerceAtMost(size.width)
+                if (r > l) drawRect(K.Outline.copy(alpha = 0.55f), Offset(l, tickBottom - 0.5f.dp.toPx()), Size(r - l, 1.dp.toPx()))
+            }
+            edgePaint.textSize = 10.sp.toPx(); edgePaint.color = K.OnSurface.toArgb()
+            for ((ex0, start) in listOf(sx to true, ex to false)) {
+                if (ex0 < -0.5f || ex0 > size.width + 0.5f) continue
+                val xx = if (start) ex0.coerceAtLeast(0f) else ex0.coerceAtMost(size.width)
+                val lineX = if (start) xx else xx - lw
+                drawRect(edgeCol, Offset(lineX, top), Size(lw, size.height - top))
+                drawRect(edgeCol, Offset(if (start) lineX else lineX - foot + lw, top), Size(foot, lw))
+                // (the start as the ticks say it – always nought, short, leaving room for theirs; the end to the frame)
+                val text = if (start) rulerLabel(0f, step) else shortTc(len)
+                val w = edgePaint.measureText(text)
+                val lx = if (start) xx + foot + 2.dp.toPx() else xx - foot - 2.dp.toPx() - w
+                placed += lx to lx + w
+                drawContext.canvas.nativeCanvas.drawText(text, lx, labelBase, edgePaint)
+            }
             for (l in labels.sortedByDescending { it.third }) {
                 val w = paint.measureText(l.first)
                 if (placed.any { (pl, pr) -> l.second < pr + gap && l.second + w > pl - gap }) continue

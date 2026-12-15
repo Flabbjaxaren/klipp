@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -470,9 +471,13 @@ internal fun LaneTrack(
     ) {
         val keyPath = remember { Path() }
         val sortedKeys = remember(anim.keys) { anim.keys.sortedBy { it.t } }
-        Canvas(Modifier.fillMaxWidth().height(32.dp).clipToBounds()) {
+        Canvas(Modifier.fillMaxWidth().height(32.dp)) {
             val span = (anim.clipEnd - anim.clipStart).coerceAtLeast(0.01f)
             val v = anim.view
+            // clipped to the lane – but in the sheet's graph a keyframe at the clip's start or end is drawn whole, past
+            // the lane's edge, where the view reaches it (zoomed in, what is outside the view stays hidden)
+            val m = if (bare) 9.dp.toPx() else 0f
+            clipRect(left = if (v.a <= 1e-4f) -m else 0f, top = 0f, right = size.width + if (v.b >= 1f - 1e-4f) m else 0f, bottom = size.height) {
             fun xOf(t: Float) = (((t - anim.clipStart) / span).coerceIn(0f, 1f) - v.a) / (v.b - v.a) * size.width
             val cy = size.height / 2
             // (a thin track, quieter than the slider's: on the clip sheet's card a step lighter, or it would vanish)
@@ -490,6 +495,7 @@ internal fun LaneTrack(
             }
             val on = anim.atPlayhead
             if (keysShown) for (k in ks) keyShape(keyPath, Offset(xOf(k.t), cy), k.interp, k.mt == on?.mt || d?.first?.mt == k.mt)
+            }
         }
         menu?.let { (k, x) ->
             Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(x.toInt(), 0) }) {
