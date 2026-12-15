@@ -127,15 +127,32 @@ fun PropSlider(
     val live by rememberUpdatedState(onLive)
     val cancelLive by rememberUpdatedState(onCancel)
     val grow by animateFloatAsState(if (dragging) 1f else 0f, spring(0.4f, 600f), label = "grow")
-    // in the clip sheet: a lower row, and no lane where the sheet's graph has the keyframes (see LocalClipSheet)
+    // in the clip sheet (see LocalClipSheet): each value a block – its slider the thickest bar, its keyframe lane and zoom
+    // bar under it, a faint card behind an animated one and a line under the whole block (not between its parts)
     val dense = LocalClipSheet.current
-    val trackH = if (dense) 32.dp else 44.dp
-    Column(if (enabled) Modifier else Modifier.graphicsLayer { alpha = 0.45f }.semantics { disabled() }) {
-    // (the clip sheet: a thin line under each value's row, the track under the name – not under the stopwatch)
-    Column(Modifier.fillMaxWidth().then(if (dense) Modifier.drawBehind {
-        val x = 16.dp.toPx()
-        drawRect(K.OutlineVar.copy(alpha = 0.45f), Offset(x, size.height - 1f), Size(size.width - 2 * x, 1f))
-    } else Modifier).padding(horizontal = LocalSliderInset.current)) {
+    val trackH = if (dense) 40.dp else 44.dp
+    // sliders sharing one lane (X then Y, a crop's sides): one block – the ones without the lane go on into the next
+    val goesOn = dense && anim != null && !lane
+    val goesFrom = dense && anim != null && anim.key in anim.view.sharedLanes
+    if (goesOn) anim.view.sharedLanes += anim.key
+    Column(
+        (if (enabled) Modifier else Modifier.graphicsLayer { alpha = 0.45f }.semantics { disabled() })
+            .then(if (dense) Modifier.drawBehind {
+                val x = 16.dp.toPx()
+                if (anim != null && anim.animated) {
+                    val ix = 8.dp.toPx()
+                    val t = if (goesFrom) 0f else 4.dp.toPx()
+                    val b = if (goesOn) size.height else size.height - 4.dp.toPx()
+                    val top = CornerRadius(if (goesFrom) 0f else 14.dp.toPx())
+                    val bottom = CornerRadius(if (goesOn) 0f else 14.dp.toPx())
+                    drawPath(Path().apply { addRoundRect(RoundRect(Rect(ix, t, size.width - ix, b), topLeft = top, topRight = top, bottomLeft = bottom, bottomRight = bottom)) },
+                        K.SurfaceHigh.copy(alpha = 0.55f))
+                }
+                if (!goesOn) drawRect(K.OutlineVar.copy(alpha = 0.6f), Offset(x, size.height - 1f), Size(size.width - 2 * x, 1f))
+            }.padding(top = if (goesFrom) 0.dp else 8.dp, bottom = if (goesOn) 0.dp else 6.dp) else Modifier),
+    ) {
+    // (the track under the name – not under the stopwatch)
+    Column(Modifier.fillMaxWidth().padding(horizontal = LocalSliderInset.current)) {
         // the name on the left and the value on the right, above the track (the track gets the whole width)
         val nav = anim != null && lane && anim.animated
         // a long press on the name: what the slider does
@@ -221,13 +238,13 @@ fun PropSlider(
             contentAlignment = Alignment.CenterStart,
         ) {
             Canvas(Modifier.fillMaxWidth().height(trackH)) {
-                val h = (if (dense) 12 else 16).dp.toPx()
+                val h = 16.dp.toPx()
                 val top = (size.height - h) / 2
                 fun xOf(f: Float) = Math.pow(((f - min) / (max - min)).coerceIn(0f, 1f).toDouble(), 1.0 / curve).toFloat() * size.width
                 val x = xOf(v.value)
                 val x0 = xOf(default.coerceIn(min, max))
                 val hw = (4f + 2f * grow).dp.toPx()
-                val hh = (if (dense) 26f + 4f * grow else 36f + 6f * grow).dp.toPx()
+                val hh = (if (dense) 32f + 4f * grow else 36f + 6f * grow).dp.toPx()
                 // the track in two parts with a gap around the handle: round outer ends, tighter corners towards the handle
                 val gap = 6.dp.toPx() + hw / 2
                 val outer = CornerRadius(8.dp.toPx())

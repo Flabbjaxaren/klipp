@@ -613,7 +613,16 @@ class PropertiesUiTest {
         rule.onNodeWithTag("kfzoom:scale").performScrollTo().assertIsDisplayed()
         val slider = rule.onNodeWithTag("prop:scale").fetchSemanticsNode().boundsInRoot
         val lane = rule.onNodeWithTag("lane:scale").fetchSemanticsNode().boundsInRoot
+        val zoom = rule.onNodeWithTag("kfzoom:scale").fetchSemanticsNode().boundsInRoot
         assertTrue("the lane under its slider: $slider $lane", lane.top >= slider.bottom)
+        // the lane and the zoom bar start and end where the slider does; the slider is the tallest of them (40 dp row)
+        assertEquals(slider.left, lane.left, 1f); assertEquals(slider.right, lane.right, 1f)
+        assertEquals(slider.left, zoom.left, 1f); assertEquals(slider.right, zoom.right, 1f)
+        val d = rule.density.density
+        assertEquals(40f * d, slider.height, 1f)
+        assertTrue("the zoom bar lower than the slider: $zoom", zoom.height < slider.height / 2)
+        // the next value (Rotation) starts under the whole Scale block – its zoom bar included
+        assertTrue(rule.onNodeWithTag("prop:rotation").fetchSemanticsNode().boundsInRoot.top > zoom.bottom)
         rule.onRoot().captureRoboImage("$dir/79b_bild_varden_spar.png")
         // (no curve opens in Values)
         rule.onNodeWithTag("kfgraph:scale").performClick()
@@ -810,7 +819,8 @@ class PropertiesUiTest {
         val n = fake.log.size
         var factor = 1.0
         rule.onNodeWithTag("kfgraphscale:scale").performTouchInput {
-            val x = width / 2f; val y0 = height * 0.2f; val step = height * 0.5f / 20f
+            // (on the numbers, by the track: the black left of them is the panel's)
+            val x = width - 20f * density; val y0 = height * 0.2f; val step = height * 0.5f / 20f
             val k0 = (1..20).first { it * step > viewConfiguration.touchSlop }
             factor = kotlin.math.exp(((20 - k0) * step / (90f * density)).toDouble())
             down(Offset(x, y0)); for (i in 1..20) moveTo(Offset(x, y0 + step * i)); up()

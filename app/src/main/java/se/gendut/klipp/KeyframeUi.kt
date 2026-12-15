@@ -98,6 +98,11 @@ class KfView {
     var big by mutableStateOf(false)
     /** The times a dragged keyframe catches on: every other property's keyframes (set by the panel; [String] = the lane's key). */
     var snapTimes: (String) -> List<Float> = { emptyList() }
+    /**
+     * The clip sheet's Values: properties whose sliders share one lane (X and Y, a crop's sides) – the ones without the
+     * lane note their key here while composing, so the next one knows it continues their block (one card, no line between).
+     */
+    internal val sharedLanes = mutableSetOf<String>()
     /** Where a dragged keyframe has caught on another one's time (the sheet's graph draws a line there), else null. */
     var snapAt by mutableStateOf<Float?>(null)
 
@@ -278,6 +283,8 @@ fun Stopwatch(anim: AnimUi) {
  */
 /** The lanes, graphs and zoom bar start this far in: room for the graph button. */
 private val LANE_START = 50.dp
+/** In the clip sheet's Values: the lane and zoom bar start where the slider's track does (under the stopwatch's 28 + 6 dp). */
+private val SHEET_LANE_START = 34.dp
 
 /**
  * The lanes, graphs and zoom bar end this far before the edge: room for the graph's zoom strip beside it (outside the
@@ -306,11 +313,13 @@ fun KeyframeLane(anim: AnimUi) {
     AnimatedVisibility(anim.animated, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         val haptics = rememberHaptics()
         // (in the clip sheet's Values the curve is not opened here: the button goes to Graph, that property chosen)
-        val toGraph = if (LocalClipSheet.current) anim.view.openGraph else null
+        val sheet = LocalClipSheet.current
+        val toGraph = if (sheet) anim.view.openGraph else null
         androidx.compose.foundation.layout.Column {
-        Row(Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        // (the clip sheet: the lane starts where the slider above it does – the graph button under the stopwatch – and ends with it)
+        Row(Modifier.fillMaxWidth().height(if (sheet) 30.dp else 36.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             // the graph button keeps clear of the lane (a keyframe at the clip's start sits right at its edge)
-            Box(Modifier.width(LANE_START).padding(end = 16.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.width(if (sheet) SHEET_LANE_START else LANE_START).padding(end = if (sheet) 0.dp else 16.dp), contentAlignment = Alignment.CenterStart) {
                 if (anim.onValue != null) {
                     val open = toGraph == null && anim.key in anim.view.graphs
                     SmallIcon(Ic.Graph, stringResource(if (open) R.string.keyframeui_hide_graph else R.string.keyframeui_show_graph), true, "kfgraph:${anim.key}", filled = open) {
@@ -320,12 +329,12 @@ fun KeyframeLane(anim: AnimUi) {
                 }
             }
             LaneTrack(anim, Modifier.weight(1f))
-            Spacer(Modifier.width(GRAPH_TRAIL))
+            if (!sheet) Spacer(Modifier.width(GRAPH_TRAIL))
         }
         AnimatedVisibility(toGraph == null && anim.onValue != null && anim.key in anim.view.graphs, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             KfGraph(anim)
         }
-        if (anim.zoomBar) KfZoomBar(anim)
+        if (anim.zoomBar) KfZoomBar(anim, lead = if (sheet) SHEET_LANE_START else LANE_START, quiet = sheet)
         }
     }
 }
@@ -342,6 +351,7 @@ internal fun LaneTrack(
     /** A tap or drag on the lane went through (not called off): the sheet's graph chooses this property. */
     onPick: (() -> Unit)? = null,
 ) {
+    val quiet = LocalClipSheet.current
     val haptics = rememberHaptics()
     val a by rememberUpdatedState(anim)
     var drag by remember { mutableStateOf<Pair<UiKf, Float>?>(null) }
@@ -448,7 +458,8 @@ internal fun LaneTrack(
             val v = anim.view
             fun xOf(t: Float) = (((t - anim.clipStart) / span).coerceIn(0f, 1f) - v.a) / (v.b - v.a) * size.width
             val cy = size.height / 2
-            if (!bare) drawRoundRect(K.SurfaceHigh, Offset(0f, cy - 3.dp.toPx()), Size(size.width, 6.dp.toPx()), CornerRadius(3.dp.toPx()))
+            // (a thin track, quieter than the slider's: on the clip sheet's card a step lighter, or it would vanish)
+            if (!bare) drawRoundRect(if (quiet) K.SurfaceHighest else K.SurfaceHigh, Offset(0f, cy - 2.dp.toPx()), Size(size.width, 4.dp.toPx()), CornerRadius(2.dp.toPx()))
             // lines between keyframes (dashed = hold)
             // without a drag the keyframes are already in time order (nothing new per frame while the playhead moves)
             val d = drag
@@ -476,14 +487,16 @@ internal fun LaneTrack(
  * Drag the thumb = pan, drag one of its ends = zoom, tap beside it = go there, double tap = the whole clip.
  */
 @Composable
-internal fun KfZoomBar(anim: AnimUi, lead: androidx.compose.ui.unit.Dp = LANE_START, side: androidx.compose.ui.unit.Dp = 16.dp) {
+internal fun KfZoomBar(anim: AnimUi, lead: androidx.compose.ui.unit.Dp = LANE_START, side: androidx.compose.ui.unit.Dp = 16.dp,
+                       /** The clip sheet: thinner and gray (lime is for values there), ending where the slider does. */
+                       quiet: Boolean = false) {
     val haptics = rememberHaptics()
     val a by rememberUpdatedState(anim)
     val v = anim.view
-    Row(Modifier.fillMaxWidth().height(26.dp).padding(horizontal = side), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(if (quiet) 22.dp else 26.dp).padding(horizontal = side), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(lead))
         Canvas(
-            Modifier.weight(1f).height(22.dp).testTag("kfzoom:${anim.key}")
+            Modifier.weight(1f).height(if (quiet) 14.dp else 22.dp).testTag("kfzoom:${anim.key}")
                 .pointerInput(Unit) {
                     var lastTap = 0L
                     awaitEachGesture {
@@ -523,21 +536,25 @@ internal fun KfZoomBar(anim: AnimUi, lead: androidx.compose.ui.unit.Dp = LANE_ST
         ) {
             val h = size.height
             val r = CornerRadius(h / 2)
-            drawRoundRect(K.SurfaceHigh, Offset(0f, h * 0.25f), Size(size.width, h * 0.5f), CornerRadius(h / 4))
+            // (quiet: all gray – the thumb a lighter gray, the playhead white)
+            val tick = if (quiet) K.OnSurfaceVar.copy(alpha = 0.6f) else K.PrimarySoft.copy(alpha = 0.6f)
+            val thumb = if (quiet) K.Outline.copy(alpha = 0.28f) else K.PrimaryContainer.copy(alpha = 0.85f)
+            val edge = if (quiet) K.Outline else K.PrimarySoft
+            drawRoundRect(if (quiet) K.SurfaceHighest else K.SurfaceHigh, Offset(0f, h * 0.25f), Size(size.width, h * 0.5f), CornerRadius(h / 4))
             // the keyframes over the whole clip, as small ticks
             for (k in a.keys) {
                 val kx = a.frac(k.t) * size.width
-                drawRect(K.PrimarySoft.copy(alpha = 0.6f), Offset(kx - 1f, h * 0.3f), Size(2f, h * 0.4f))
+                drawRect(tick, Offset(kx - 1f, h * 0.3f), Size(2f, h * 0.4f))
             }
             val x0 = v.a * size.width; val x1 = v.b * size.width
-            drawRoundRect(K.PrimaryContainer.copy(alpha = 0.85f), Offset(x0, 0f), Size((x1 - x0).coerceAtLeast(6.dp.toPx()), h), r)
-            drawRoundRect(K.PrimarySoft, Offset(x0, 0f), Size((x1 - x0).coerceAtLeast(6.dp.toPx()), h), r, style = Stroke(1.5.dp.toPx()))
+            drawRoundRect(thumb, Offset(x0, 0f), Size((x1 - x0).coerceAtLeast(6.dp.toPx()), h), r)
+            drawRoundRect(edge, Offset(x0, 0f), Size((x1 - x0).coerceAtLeast(6.dp.toPx()), h), r, style = Stroke((if (quiet) 1f else 1.5f).dp.toPx()))
             // grips at the ends
-            for (gx in listOf(x0 + 5.dp.toPx(), x1 - 5.dp.toPx())) drawLine(K.PrimarySoft, Offset(gx, h * 0.3f), Offset(gx, h * 0.7f), 2.dp.toPx())
+            for (gx in listOf(x0 + 5.dp.toPx(), x1 - 5.dp.toPx())) drawLine(edge, Offset(gx, h * 0.3f), Offset(gx, h * 0.7f), (if (quiet) 1.5f else 2f).dp.toPx())
             val ph = a.frac(a.playhead) * size.width
-            drawRect(K.Primary, Offset(ph - 1.dp.toPx(), 0f), Size(2.dp.toPx(), h))
+            drawRect(if (quiet) K.OnSurface else K.Primary, Offset(ph - 1.dp.toPx(), 0f), Size(2.dp.toPx(), h))
         }
-        Spacer(Modifier.width(GRAPH_TRAIL))
+        if (!quiet) Spacer(Modifier.width(GRAPH_TRAIL))
     }
 }
 
@@ -956,9 +973,11 @@ private fun GraphZoom(anim: AnimUi, height: androidx.compose.ui.unit.Dp, onZoom:
 private fun GraphScale(anim: AnimUi, range: Pair<Double, Double>, lead: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp,
                        onFit: () -> Unit, onZoom: (Double) -> Unit) {
     val haptics = rememberHaptics()
+    val a by rememberUpdatedState(anim)
     val fit by rememberUpdatedState(onFit)
     val zoom by rememberUpdatedState(onZoom)
     val paint = remember { android.graphics.Paint().apply { isAntiAlias = true; color = android.graphics.Color.argb(215, 205, 208, 216); textAlign = android.graphics.Paint.Align.RIGHT } }
+    val rangeNow by rememberUpdatedState(range)
     Canvas(
         Modifier.width(lead).height(height).testTag("kfgraphscale:${anim.key}")
             .pointerInput(Unit) {
@@ -966,6 +985,12 @@ private fun GraphScale(anim: AnimUi, range: Pair<Double, Double>, lead: androidx
                 val per = 90.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    // only the numbers and the track zoom (from the widest number, at least 48 dp): the black to their
+                    // left is the panel's – a drag there scrolls between the properties
+                    paint.textSize = 10.sp.toPx()
+                    val widest = valueTicks(rangeNow, size.height / 30.dp.toPx()).maxOfOrNull { paint.measureText(a.format(it.toFloat())) } ?: 0f
+                    val zone = maxOf(48.dp.toPx(), widest + 12.dp.toPx() + 8.dp.toPx())
+                    if (down.position.x < size.width - zone) return@awaitEachGesture
                     var dragging = false
                     var lastY = down.position.y
                     while (true) {

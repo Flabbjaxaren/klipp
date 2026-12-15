@@ -276,11 +276,11 @@ class ShellTest {
         // dragged up, then down: the sheet's list follows (it scrolls at least one way – the other may be at its end)
         val tops = mutableListOf(top())
         for (down in listOf(false, true)) {
-            // (in the names' column, at the list's left: the value scale beside a curve zooms its values instead)
-            rule.onNodeWithTag("clipGraph").performTouchInput {
-                val (a, b) = if (down) height * 0.2f to height * 0.8f else height * 0.8f to height * 0.2f
-                down(Offset(40f, a))
-                for (i in 1..20) moveTo(Offset(40f, a + (b - a) * i / 20f))
+            // (in the black left of the value scale's numbers – the numbers themselves zoom the values)
+            rule.onNodeWithTag("kfgraphscale:position").performTouchInput {
+                val (a, b) = if (down) height * 0.1f to height * 0.1f + 300f else height * 0.9f to height * 0.9f - 300f
+                down(Offset(10f * density, a))
+                for (i in 1..20) moveTo(Offset(10f * density, a + (b - a) * i / 20f))
                 up()
             }
             rule.waitForIdle()
