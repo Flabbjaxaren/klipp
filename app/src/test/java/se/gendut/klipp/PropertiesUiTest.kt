@@ -495,6 +495,42 @@ class PropertiesUiTest {
      * In the graph: a point catches on another keyframe's value, the playhead dragged along its line on a keyframe's
      * time, and one finger on the black beside them moves the view (other values come into sight; no scroll, no jump).
      */
+    /** The picture follows a point dragged in the graph (the value at the playhead), not only after release. */
+    @Test
+    fun thePictureFollowsAPointDraggedInTheGraph() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf("scale" to listOf(
+                UiKf(0f, 0L, "Linear", listOf(50.0)), UiKf(4f, 400L, "Linear", listOf(100.0)),
+            )))
+        }
+        // the playhead half way between the keyframes
+        val st = state(fake).apply { playhead = 2f }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("kfgraphview:scale").performScrollTo()
+        val (lo, hi) = graphRange(fake.p.kf.getValue("scale"))
+        var y1 = 0f; var h = 0f
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput {
+            h = height.toFloat()
+            val x = width * 4f / 8f
+            val y0 = (10f + (1 - (100.0 - lo) / (hi - lo)) * (h - 20f)).toFloat()
+            y1 = y0 + (h - 20f) / 4f
+            down(Offset(x, y0)); for (i in 1..10) moveTo(Offset(x, y0 + (y1 - y0) * i / 10f))
+        }
+        rule.waitForIdle()
+        // still held: nothing saved, the picture already has it (50 → the dragged value, half way)
+        assertTrue(fake.log.none { it.startsWith("value ") })
+        val dragged = hi - (y1 - 10f) / (h - 20f) * (hi - lo)
+        val live = st.live
+        assertTrue("live while dragging", live != null && live.id == fake.p.id)
+        assertEquals((50.0 + dragged) / 2, live!!.scale.toDouble(), (hi - lo) * 0.02)
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput { up() }
+        rule.waitForIdle()
+        val v = fake.log.last()
+        assertTrue(v, v.startsWith("value scale 400 ["))
+        assertEquals(dragged, v.substringAfter('[').substringBefore(']').toDouble(), (hi - lo) * 0.02)
+    }
+
     @Test
     fun theGraphCatchesOnKeyframesAndMovesUnderOneFinger() {
         val fake = FakeProps().apply {

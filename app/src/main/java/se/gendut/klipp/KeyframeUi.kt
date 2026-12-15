@@ -119,6 +119,11 @@ class AnimUi(
     val onInfluence: ((UiKf, Double?, Double?, String?) -> Unit)? = null,
     /** … and a keyframe's new value(s). Null = no graph. */
     val onValue: ((UiKf, List<Double>) -> Unit)? = null,
+    /**
+     * The keyframes as a drag in the graph has them right now (a point's value, a handle's influence), for the picture
+     * to follow before the engine gets them on release; null = the drag is over.
+     */
+    val onLive: ((List<UiKf>?) -> Unit)? = null,
     /** The value as shown next to the slider (while dragging a point in the graph). */
     val format: (Float) -> String = { "%.1f".format(it) },
     /** Removes a keyframe (from its long-press menu). Null = no such item. */
@@ -667,6 +672,7 @@ internal fun KfGraph(
                             down.consume()
                             var moved = false
                             var lastStep = Int.MIN_VALUE
+                            var live = false
                             // what a drag has caught on (a keyframe's value or time): a tick each time it catches
                             val snapPx = 8.dp.toPx()
                             var caught: Any? = null
@@ -730,6 +736,8 @@ internal fun KfGraph(
                                     }
                                     else -> { pan(ch.position - last); last = ch.position }
                                 }
+                                // the picture follows a dragged point or handle (as under a slider)
+                                if (h != null || pt != null) { a.onLive?.invoke(shown()); live = true }
                                 ch.consume()
                             }
                             val h = handle; val pt = point
@@ -746,6 +754,7 @@ internal fun KfGraph(
                                 pt != null -> { haptics.tick(); a.onJump(pt.first.t) }
                                 h == null && !moved -> a.onJump(g.t(down.position.x))
                             }
+                            if (live) a.onLive?.invoke(null)
                         }
                     }
             ) {

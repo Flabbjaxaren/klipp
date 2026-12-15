@@ -250,6 +250,20 @@ fun PropSlider(
 
 private fun fmtNum(v: Float, unit: String) = (if (v < -0.05f) "−" else "") + "%.0f".format(abs(v)) + unit
 
+/** The value property [key] has at timeline time [t] with keyframes [ks] (a drag in the graph): the rest unchanged. */
+internal fun ClipProps.keyedAt(key: String, ks: List<UiKf>, t: Float, reversed: Boolean): ClipProps {
+    val sorted = ks.sortedBy { it.t }
+    fun v(c: Int) = sorted.graphValueAt(t, c, reversed)?.toFloat()
+    return when (key) {
+        "position" -> copy(x = v(0) ?: x, y = v(1) ?: y)
+        "scale" -> copy(scale = v(0) ?: scale)
+        "rotation" -> copy(rotation = v(0) ?: rotation)
+        "opacity" -> copy(opacity = v(0) ?: opacity)
+        "level" -> copy(levelDb = v(0) ?: levelDb)
+        else -> this
+    }
+}
+
 /** Live values while a slider or gesture is dragged (shown directly in the image, the engine gets them on release). */
 fun EditorState.setLive(p: ClipProps) { live = p; liveToken++ }
 
@@ -327,6 +341,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             onEase = { k, ease -> backend.setEase(p.id, key, k.mt, ease) },
             onInfluence = { k, i, o, interp -> backend.setInfluence(p.id, key, k.mt, i, o, interp) },
             onValue = { k, v -> backend.setKeyframeValue(p.id, key, k.mt, v) },
+            onLive = { ks -> if (ks == null) done() else live { it.keyedAt(key, ks, state.playhead, p.reverse) } },
             onDelete = { k -> backend.deleteKeyframe(p.id, key, k.mt) },
             reversed = p.reverse,
             format = when (key) {
