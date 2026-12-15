@@ -273,23 +273,19 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
     val view = all.first().anim.view
     val toolGroup = groups.firstOrNull { it.key == tool } ?: groups.first()
     fun firstOf(g: GraphGroup) = (g.entries.firstOrNull { it.anim.animated } ?: g.entries.first()).anim.key
-    // which properties: null = all animated (when there are any), else a tool's
-    var filter by remember(view) { mutableStateOf(if (all.any { it.anim.animated }) null else toolGroup.key) }
     // (the property whose graph button was tapped in Values, else the tool's first)
     var chosen by remember(view) { mutableStateOf(view.graphs.firstOrNull { k -> toolGroup.entries.any { it.anim.key == k } } ?: firstOf(toolGroup)) }
-    // another tool chosen: its property, and its properties if one tool's are shown
+    // another tool chosen: its property
     var lastTool by remember(view) { mutableStateOf(tool) }
     if (tool != lastTool) {
         lastTool = tool
         chosen = firstOf(toolGroup)
-        if (filter != null) filter = toolGroup.key
         view.graphs = all.firstOrNull { it.anim.key == chosen }?.takeIf { it.anim.onValue != null }?.let { setOf(it.anim.key) } ?: emptySet()
     }
     val sel = all.firstOrNull { it.anim.key == chosen } ?: toolGroup.entries.first()
-    val shown: List<Pair<GraphGroup, List<GraphEntry>>> = when (val f = filter) {
-        null -> groups.map { g -> g to g.entries.filter { it.anim.animated || it.anim.key == sel.anim.key } }.filter { it.second.isNotEmpty() }
-        else -> (groups.firstOrNull { it.key == f } ?: toolGroup).let { listOf(it to it.entries) }
-    }
+    // every property of the sheet with a curve, animated or not, in the tools' order – each once (a title's opacity is
+    // in two tools); no menu and no headings: the names say what they are
+    val shown = all.distinctBy { it.anim.key }
     // the chosen property's curve is open (its keyframe's menu or its name can close it)
     LaunchedEffect(view) { view.graphs = if (sel.anim.onValue != null) setOf(sel.anim.key) else emptySet() }
     fun choose(e: GraphEntry) {
@@ -310,8 +306,9 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
     androidx.compose.runtime.DisposableEffect(view) { onDispose { view.big = false } }
     androidx.activity.compose.BackHandler(enabled = view.big) { haptics.tick(); view.big = false }
     Column(modifier) {
-        GraphTop(groups, filter, view, sel.anim, onFilter = { haptics.tick(); filter = it }, big = if (view.big) sel.label else null)
-        GraphRuler(sel.anim)
+        // (over the whole sheet: back to the lanes and Fit over the curve; else Fit sits in the ruler's corner)
+        if (view.big) GraphBigTop(view, sel.label)
+        GraphRuler(sel.anim) { if (!view.big) FitButton(view) }
         if (view.big) {
             androidx.compose.foundation.layout.BoxWithConstraints(
                 Modifier.weight(1f).fillMaxWidth().sheetCard().graphLines(sel.anim) { size.height }.testTag("graph:big"),
@@ -329,18 +326,8 @@ internal fun ClipGraph(groups: List<GraphGroup>, tool: String, modifier: Modifie
                 // one playhead across the lanes and the curve, down to the last of them (as on the ruler above them)
                 .graphLines(sel.anim) { lanesEnd.toFloat() },
         ) {
-            for ((gi, gs) in shown.withIndex()) {
-                val (g, es) = gs
-                // (the first tool's properties under no heading: the menu over them says which; the others under their tool)
-                // (a tool with one curve has no heading: the curve's own name says it – Opacity, not Blend over it)
-                if (gi > 0 && es.size > 1) Row(
-                    Modifier.fillMaxWidth().height(26.dp).rowLine().padding(horizontal = 16.dp).testTag("graphGroup:${g.key}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(g.icon, null, tint = K.OnSurfaceVar, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(g.label, color = K.OnSurfaceVar, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                }
+            run {
+                val es = shown
                 for (e in es) {
                     val on = e.anim.key == sel.anim.key
                     val open = e.anim.onValue != null && e.anim.animated && e.anim.key in view.graphs
@@ -428,16 +415,12 @@ private fun Modifier.rowLine(): Modifier = drawBehind {
     drawRect(K.OutlineVar.copy(alpha = 0.45f), Offset(x, size.height - 1f), Size(size.width - 2 * x, 1f))
 }
 
-/** Over the graph: which properties (a menu), Fit, and the time zoom out and in – each 48 dp to touch. */
+/** Over the curve when it fills the sheet: back to the lanes (its property's name on it) and Fit – each 48 dp to touch. */
 @Composable
-private fun GraphTop(groups: List<GraphGroup>, filter: String?, view: KfView, anim: AnimUi, onFilter: (String?) -> Unit,
-                     /** The curve over the whole sheet: its property's name, with back to the lanes, instead of the menu. */
-                     big: String? = null) {
+private fun GraphBigTop(view: KfView, label: String) {
     val haptics = rememberHaptics()
-    var menu by remember { mutableStateOf(false) }
-    val allLabel = stringResource(R.string.clipsheet_all_animated)
     Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (big != null) Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f)) {
             val backDesc = stringResource(R.string.clipsheet_graph_back)
             Box(
                 Modifier.height(48.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button) { haptics.tick(); view.big = false }
@@ -448,53 +431,28 @@ private fun GraphTop(groups: List<GraphGroup>, filter: String?, view: KfView, an
                     verticalAlignment = Alignment.CenterVertically) {
                     Icon(Ic.Back, null, tint = K.OnPrimary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(big, color = K.OnPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        } else Box(Modifier.weight(1f)) {
-            Box(
-                Modifier.height(48.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button) { haptics.tick(); menu = true }
-                    .testTag("graph:filter"),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Row(Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(K.SurfaceHigh).padding(start = 14.dp, end = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(groups.firstOrNull { it.key == filter }?.label ?: allLabel, color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Spacer(Modifier.width(6.dp))
-                    Icon(Ic.ChevronDown, null, tint = K.OnSurfaceVar, modifier = Modifier.size(16.dp))
-                }
-            }
-            androidx.compose.material3.DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(20.dp), containerColor = K.SurfaceHighest) {
-                for ((key, label) in listOf<Pair<String?, String>>(null to allLabel) + groups.map { it.key to it.label }) {
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(label, color = K.OnSurface, fontSize = 14.sp) },
-                        trailingIcon = { if (key == filter) Icon(Ic.Check, null, tint = K.Primary, modifier = Modifier.size(18.dp)) },
-                        onClick = { menu = false; onFilter(key) },
-                        modifier = Modifier.semantics { selected = key == filter }.testTag("graphFilter:${key ?: "all"}"),
-                    )
+                    Text(label, color = K.OnPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
-        val fitSrc = remember { MutableInteractionSource() }
-        Box(
-            Modifier.height(48.dp).clickable(interactionSource = fitSrc, indication = null, role = Role.Button) { haptics.confirm(); view.fit() }
-                .testTag("graph:fit").padding(horizontal = 2.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(Modifier.pressPop(fitSrc, 0.9f).height(36.dp).clip(RoundedCornerShape(18.dp)).background(K.SurfaceHigh).padding(horizontal = 14.dp),
-                contentAlignment = Alignment.Center) {
-                Text(stringResource(R.string.clipsheet_fit), color = K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            }
+        FitButton(view)
+    }
+}
+
+/** Fit: the whole clip in view and the open curve's values fitted to its keyframes (48 dp to touch). */
+@Composable
+private fun FitButton(view: KfView) {
+    val haptics = rememberHaptics()
+    val src = remember { MutableInteractionSource() }
+    Box(
+        Modifier.height(48.dp).clickable(interactionSource = src, indication = null, role = Role.Button) { haptics.confirm(); view.fit() }
+            .testTag("graph:fit").padding(horizontal = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.pressPop(src, 0.9f).height(32.dp).clip(RoundedCornerShape(16.dp)).background(K.SurfaceHigh).padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.clipsheet_fit), color = K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
-        // (the time zooms around the playhead while it is in view, else around the middle)
-        fun zoom(by: Float) {
-            haptics.tick()
-            val f = anim.frac(anim.playhead).takeIf { it in view.a..view.b } ?: ((view.a + view.b) / 2)
-            view.zoomAround(f, by)
-        }
-        BarButton(Ic.Minus, stringResource(R.string.clipsheet_zoom_out), view.zoomed, "graph:zoomOut", size = 36.dp) { zoom(1 / 1.5f) }
-        BarButton(Ic.Plus, stringResource(R.string.clipsheet_zoom_in), view.b - view.a > KfView.MIN_SPAN + 1e-4f, "graph:zoomIn", size = 36.dp) { zoom(1.5f) }
     }
 }
 
@@ -528,11 +486,12 @@ internal fun rulerStep(span: Float): Float =
  * A tap or a drag along it puts the playhead there.
  */
 @Composable
-private fun GraphRuler(anim: AnimUi) {
+private fun GraphRuler(anim: AnimUi, corner: @Composable () -> Unit = {}) {
     val a by rememberUpdatedState(anim)
     val paint = remember { android.graphics.Paint().apply { isAntiAlias = true; color = android.graphics.Color.argb(170, 195, 198, 208) } }
-    Row(Modifier.fillMaxWidth().height(30.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Spacer(Modifier.width(GRAPH_NAMES))
+    // (48 dp: what sits in the corner beside it – Fit – is a full touch target)
+    Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(GRAPH_NAMES).fillMaxHeight(), contentAlignment = Alignment.CenterStart) { corner() }
         Canvas(
             Modifier.weight(1f).fillMaxHeight().testTag("graph:ruler")
                 .pointerInput(Unit) {
@@ -564,6 +523,8 @@ private fun GraphRuler(anim: AnimUi) {
             val minor = step / 4f
             val reach = 24.dp.toPx() / size.width * (t1 - t0)
             var k = kotlin.math.ceil((t0 - reach) / minor).toInt()
+            // the labels: those whose tick is in view first, then one just past an edge only where it has room
+            val labels = mutableListOf<Triple<String, Float, Boolean>>() // text, left x, tick in view
             while (k * minor <= t1 + reach + 1e-4f) {
                 val tx = x(k * minor)
                 val major = k % 4 == 0
@@ -573,9 +534,17 @@ private fun GraphRuler(anim: AnimUi) {
                 if (major && k * minor >= -1e-4f && k * minor <= len + 1e-4f) {
                     val label = rulerLabel(k * minor, step)
                     val w = paint.measureText(label)
-                    drawContext.canvas.nativeCanvas.drawText(label, (tx - w / 2).coerceIn(0f, size.width - w), 11.sp.toPx(), paint)
+                    labels += Triple(label, (tx - w / 2).coerceIn(0f, size.width - w), inside)
                 }
                 k++
+            }
+            val gap = 6.dp.toPx()
+            val placed = mutableListOf<Pair<Float, Float>>()
+            for (l in labels.sortedByDescending { it.third }) {
+                val w = paint.measureText(l.first)
+                if (placed.any { (pl, pr) -> l.second < pr + gap && l.second + w > pl - gap }) continue
+                placed += l.second to l.second + w
+                drawContext.canvas.nativeCanvas.drawText(l.first, l.second, bottom - 13.dp.toPx(), paint)
             }
             val ph = x(anim.frac(anim.playhead) * len)
             if (ph in 0f..size.width) {

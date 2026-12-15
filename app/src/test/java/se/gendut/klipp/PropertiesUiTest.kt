@@ -679,11 +679,11 @@ class PropertiesUiTest {
     }
 
     /**
-     * Graph shows every animated property of the sheet (Blend's opacity under its tool's name), or – from the menu over
-     * it – one tool's, animated or not. In Values, X and Y each have a row of their own.
+     * Graph shows every property of the sheet that has a curve – animated or not, each tool's, in order, under no menu
+     * or headings (Blend's opacity by its own name); Fit sits in the ruler's corner. In Values, X and Y each have a row.
      */
     @Test
-    fun theGraphShowsAllAnimatedOrOneToolsProperties() {
+    fun theGraphShowsEveryPropertyAtOnce() {
         val fake = FakeProps().apply {
             p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf(
                 "scale" to listOf(UiKf(1f, 100L, "Linear", listOf(50.0)), UiKf(4f, 400L, "Linear", listOf(100.0))),
@@ -697,34 +697,24 @@ class PropertiesUiTest {
         val y = rule.onNodeWithTag("prop:y").fetchSemanticsNode().boundsInRoot
         assertTrue("Y under X: $x $y", y.top >= x.bottom)
         rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
-        rule.onNodeWithTag("graph:filter").assertTextContains("Alla animerade", substring = true)
-        rule.onNodeWithTag("lane:scale").assertExists()
-        rule.onNodeWithTag("lane:opacity").assertExists()
-        // (Blend has one curve: no "Blend" heading over it – the curve's own name; the menu says Opacity too)
-        rule.onNodeWithTag("graphGroup:propTab:blend").assertDoesNotExist()
-        rule.onNodeWithTag("graph:filter").performClick(); rule.waitForIdle()
-        rule.onNodeWithTag("graphFilter:propTab:blend").assertTextContains("Opacitet", substring = true)
-        rule.onNodeWithTag("graphFilter:all").performClick(); rule.waitForIdle()
-        rule.onNodeWithTag("lane:position").assertDoesNotExist()
+        // no menu, no zoom buttons, no headings
+        for (t in listOf("graph:filter", "graph:zoomIn", "graph:zoomOut", "graphGroup:propTab:blend")) rule.onNodeWithTag(t).assertDoesNotExist()
+        // every property, keyed or not, top to bottom
+        val tops = listOf("position", "scale", "rotation", "opacity").map { rule.onNodeWithTag("lane:$it").fetchSemanticsNode().boundsInRoot.top }
+        assertEquals("in order: $tops", tops.sorted(), tops)
+        // Fit in the ruler's corner (its row, left of the ruler)
+        val ruler = rule.onNodeWithTag("graph:ruler").fetchSemanticsNode().boundsInRoot
+        val fit = rule.onNodeWithTag("graph:fit").fetchSemanticsNode().boundsInRoot
+        assertTrue("Fit beside the ruler: $fit $ruler", fit.center.y in ruler.top..ruler.bottom && fit.right <= ruler.left)
+        assertTrue("48 dp to touch: $fit", fit.height >= 48f * rule.density.density - 1f)
         rule.onRoot().captureRoboImage("$dir/31g_graf_alla.png")
         // opacity's lane tapped: it is chosen (its curve opens, the bar at the bottom says it) and the playhead goes there
-        rule.onNodeWithTag("lane:opacity").performTouchInput { click(Offset(width * 0.75f, height / 2f)) }
+        rule.onNodeWithTag("lane:opacity").performScrollTo().performTouchInput { click(Offset(width * 0.75f, height / 2f)) }
         rule.waitForIdle()
         assertEquals(6f, st.playhead, 0.05f)
         rule.onNodeWithTag("kfgraphview:opacity").assertExists()
+        rule.onNodeWithTag("kfgraphview:scale").assertDoesNotExist()
         rule.onNode(androidx.compose.ui.test.hasTestTag("graph:value") and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Opacitet"))).assertExists()
-        // the menu: Position's properties only – the ones without keyframes too
-        rule.onNodeWithTag("graph:filter").performClick(); rule.waitForIdle()
-        rule.onNodeWithTag("graphFilter:propTab:motion").performClick(); rule.waitForIdle()
-        rule.onNodeWithTag("lane:position").assertExists()
-        rule.onNodeWithTag("lane:rotation").assertExists()
-        rule.onNodeWithTag("lane:opacity").assertDoesNotExist()
-        rule.onNodeWithTag("graph:filter").assertTextContains("Rörelse", substring = true)
-        // and back to all animated
-        rule.onNodeWithTag("graph:filter").performClick(); rule.waitForIdle()
-        rule.onNodeWithTag("graphFilter:all").performClick(); rule.waitForIdle()
-        rule.onNodeWithTag("lane:opacity").assertExists()
-        rule.onNodeWithTag("lane:position").assertDoesNotExist()
     }
 
     @Test
@@ -801,13 +791,23 @@ class PropertiesUiTest {
         val wider = pointToTop(yOf(hi2, h, lo3, hi3))
         assertEquals(hi3, wider, (hi3 - lo3) * 0.03)
         assertTrue("$wider > $hi2", wider > hi2 + (hi2 - lo2) * 0.1)
-        // no zoom strip beside the graph and no zoom bar under it: Fit and − + over the lanes do it
+        // no zoom strip beside the graph and no zoom bar under it: fingers in the graph and Fit do it
         rule.onNodeWithTag("kfgraphzoom:scale").assertDoesNotExist()
         rule.onNodeWithTag("kfzoom:scale").assertDoesNotExist()
-        // + zooms the time around the playhead (2 s of 0–8 s: 1.5 times in, 2 s stays put): the keyframe at 4 s
-        // moves from half way to 5/8 of the lane – a tap there takes the playhead to it
-        rule.onNodeWithTag("graph:zoomIn").performClick(); rule.waitForIdle()
-        rule.onNodeWithTag("lane:scale").performTouchInput { click(Offset(width * 0.625f, height / 2f)) }
+        // two fingers side by side spread to twice as far apart (around 3/4 of the graph, 6 s): the time zooms in
+        // twice around 6 s – 3 to 7 s in view, so the keyframe at 4 s is at a quarter of the lane; a tap there goes to it
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput {
+            val yy = height * 0.5f
+            down(0, Offset(width * 0.65f, yy)); down(1, Offset(width * 0.85f, yy))
+            for (i in 1..20) {
+                val half = width * (0.1f + 0.1f * i / 20f)
+                updatePointerTo(0, Offset(width * 0.75f - half, yy)); updatePointerTo(1, Offset(width * 0.75f + half, yy))
+                move()
+            }
+            up(1); up(0)
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("lane:scale").performTouchInput { click(Offset(width * 0.25f, height / 2f)) }
         rule.waitForIdle()
         assertEquals(4f, st.playhead, 1e-3f)
         // Fit: the whole clip again (a tap at a quarter is 2 s, no keyframe there), and the values fitted to the keyframes
