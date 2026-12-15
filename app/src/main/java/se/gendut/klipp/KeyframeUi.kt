@@ -83,6 +83,12 @@ class KfView {
     fun show(f: Float) { if (f < a || f > b) { val w = b - a; set(f - w / 2, f + w / 2) } }
     fun reset() = set(0f, 1f)
 
+    /** Counts the fits asked for (the clip sheet's Fit): an open graph fits its values to its keyframes on each. */
+    var fits by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+    /** The whole clip in view, and the open graphs' values fitted to their keyframes. */
+    fun fit() { reset(); fits++ }
+
     /** The lanes whose value graph is open. */
     var graphs by mutableStateOf(emptySet<String>())
     fun toggleGraph(key: String) { graphs = if (key in graphs) graphs - key else graphs + key }
@@ -124,6 +130,8 @@ class AnimUi(
      * to follow before the engine gets them on release; null = the drag is over.
      */
     val onLive: ((List<UiKf>?) -> Unit)? = null,
+    /** A drag in the graph called off before it was let go (the system took it, the graph went): its live picture goes. */
+    val onLiveDrop: (() -> Unit)? = null,
     /** The value as shown next to the slider (while dragging a point in the graph). */
     val format: (Float) -> String = { "%.1f".format(it) },
     /** Removes a keyframe (from its long-press menu). Null = no such item. */
@@ -205,7 +213,7 @@ private fun EaseMenu(k: UiKf, anim: AnimUi, onDismiss: () -> Unit, onPick: (Stri
  * clip a hold is the segment before it, so its step comes first).
  */
 @Composable
-private fun EaseIcon(ease: String, selected: Boolean, reversed: Boolean = false) {
+internal fun EaseIcon(ease: String, selected: Boolean, reversed: Boolean = false) {
     val col = if (selected) K.PrimarySoft else K.OnSurfaceVar
     Canvas(Modifier.size(22.dp)) {
         val w = size.width; val h = size.height
@@ -316,10 +324,17 @@ fun KeyframeLane(anim: AnimUi) {
  * them = scrub, long-press a keyframe = its menu, pinch = zoom all the panel's lanes. The clip sheet's graph has a row of these.
  */
 @Composable
-internal fun LaneTrack(anim: AnimUi, modifier: Modifier = Modifier) {
+internal fun LaneTrack(
+    anim: AnimUi, modifier: Modifier = Modifier,
+    /** Only the keyframes (the clip sheet's graph: no track, no lines, its playhead drawn across all rows at once). */
+    bare: Boolean = false,
+    /** A tap or drag on the lane went through (not called off): the sheet's graph chooses this property. */
+    onPick: (() -> Unit)? = null,
+) {
     val haptics = rememberHaptics()
     val a by rememberUpdatedState(anim)
     var drag by remember { mutableStateOf<Pair<UiKf, Float>?>(null) }
+    val pick by rememberUpdatedState(onPick)
     // the keyframe whose menu is open, and where (px in the lane)
     var menu by remember { mutableStateOf<Pair<UiKf, Float>?>(null) }
     // the zoom follows the playhead when it leaves the visible part (playback, jumps)
@@ -404,6 +419,7 @@ internal fun LaneTrack(anim: AnimUi, modifier: Modifier = Modifier) {
                         hit != null && !moved -> { haptics.tick(); a.onJump(hit.t) }
                         !moved -> a.onJump(tOf(down.position.x))
                     }
+                    pick?.invoke()
                 }
             },
         contentAlignment = Alignment.CenterStart,
@@ -415,16 +431,18 @@ internal fun LaneTrack(anim: AnimUi, modifier: Modifier = Modifier) {
             val v = anim.view
             fun xOf(t: Float) = (((t - anim.clipStart) / span).coerceIn(0f, 1f) - v.a) / (v.b - v.a) * size.width
             val cy = size.height / 2
-            drawRoundRect(K.SurfaceHigh, Offset(0f, cy - 3.dp.toPx()), Size(size.width, 6.dp.toPx()), CornerRadius(3.dp.toPx()))
+            if (!bare) drawRoundRect(K.SurfaceHigh, Offset(0f, cy - 3.dp.toPx()), Size(size.width, 6.dp.toPx()), CornerRadius(3.dp.toPx()))
             // lines between keyframes (dashed = hold)
             // without a drag the keyframes are already in time order (nothing new per frame while the playhead moves)
             val d = drag
             val ks = if (d == null) sortedKeys else anim.keys.map { k -> if (d.first == k) k.copy(t = d.second) else k }.sortedBy { it.t }
-            for (i in 0 until ks.size - 1) {
+            if (!bare) for (i in 0 until ks.size - 1) {
                 drawLine(K.Primary.copy(alpha = if (holds(ks, i, anim.reversed)) 0.3f else 0.7f), Offset(xOf(ks[i].t), cy), Offset(xOf(ks[i + 1].t), cy), 2.dp.toPx())
             }
-            val ph = xOf(anim.playhead)
-            drawRect(K.Primary, Offset(ph - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
+            if (!bare) {
+                val ph = xOf(anim.playhead)
+                drawRect(K.Primary, Offset(ph - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
+            }
             val on = anim.atPlayhead
             for (k in ks) keyShape(keyPath, Offset(xOf(k.t), cy), k.interp, k.mt == on?.mt || d?.first?.mt == k.mt)
         }
@@ -586,6 +604,14 @@ internal fun KfGraph(
     anim: AnimUi, lead: androidx.compose.ui.unit.Dp = LANE_START, height: androidx.compose.ui.unit.Dp = 150.dp, modifier: Modifier = Modifier,
     /** Drawn right under the graph, above its hint (within the graph's side padding). */
     under: @Composable () -> Unit = {},
+    /**
+     * The value zoom strip beside the graph (in [GRAPH_TRAIL]); without it (the clip sheet: Fit, − + and a pinch) the
+     * graph ends [trail] before the edge, as its lanes do.
+     */
+    zoomStrip: Boolean = true,
+    trail: androidx.compose.ui.unit.Dp = GRAPH_TRAIL,
+    /** The playhead drawn in the graph (the clip sheet draws one line across its lanes and graph instead). */
+    playhead: Boolean = true,
 ) {
     val haptics = rememberHaptics()
     val a by rememberUpdatedState(anim)
@@ -597,6 +623,8 @@ internal fun KfGraph(
     // the value scale stays put while the graph is open (a dragged point moves, not the axis); it only grows when a
     // value leaves it, so the lowest point doesn't snap back to the bottom after every change
     var range by remember { mutableStateOf(graphRange(anim.keys)) }
+    // (Fit: the values fitted to the keyframes – the view's time is fitted by the view itself)
+    androidx.compose.runtime.LaunchedEffect(anim.view.fits) { if (anim.view.fits > 0) range = graphRange(anim.keys) }
     androidx.compose.runtime.LaunchedEffect(anim.keys) {
         val vs = anim.keys.flatMap { it.v }.filter { it.isFinite() }
         if (vs.isNotEmpty() && (vs.min() < range.first || vs.max() > range.second)) {
@@ -679,6 +707,10 @@ internal fun KfGraph(
                             fun catch(on: Any?) { if (on != null && on != caught) haptics.tick(); caught = on }
                             var panIds: Set<androidx.compose.ui.input.pointer.PointerId>? = null
                             var panAt = Offset.Zero
+                            // (two fingers: their spread across and up/down at the last event – a pinch zooms that way)
+                            var spanAt = Offset.Zero
+                            var cancelled = false
+                            val startPlayhead = a.playhead
                             // (one finger: the view moves from where it went down – nothing lost under the slop)
                             var last = down.position
                             fun pan(d: Offset) {
@@ -688,7 +720,7 @@ internal fun KfGraph(
                                 val v = a.view
                                 if (d.x != 0f) v.pan(-d.x / size.width.coerceAtLeast(1) * (v.b - v.a))
                             }
-                            while (true) {
+                            try { while (true) {
                                 val ev = awaitPointerEvent()
                                 val pressed = ev.changes.filter { it.pressed }
                                 // (two fingers move the view even where the first one went down on the playhead line)
@@ -697,14 +729,29 @@ internal fun KfGraph(
                                     if (pressed.isEmpty()) return@awaitEachGesture
                                     val ids = pressed.map { it.id }.toSet()
                                     val at = Offset(pressed.map { it.position.x }.average().toFloat(), pressed.map { it.position.y }.average().toFloat())
+                                    val span = if (pressed.size >= 2) Offset(
+                                        pressed.maxOf { it.position.x } - pressed.minOf { it.position.x },
+                                        pressed.maxOf { it.position.y } - pressed.minOf { it.position.y },
+                                    ) else Offset.Zero
                                     // (a finger more or fewer moves the mean: counted from the new mean)
-                                    if (ids == panIds) pan(at - panAt)
-                                    panIds = ids; panAt = at
+                                    if (ids == panIds) {
+                                        pan(at - panAt)
+                                        // a pinch zooms the way the fingers are apart (fingers side by side zoom the time
+                                        // only, one above the other the values only): spread = in, closer = out
+                                        val far = 40.dp.toPx()
+                                        if (span.x > far && spanAt.x > far) {
+                                            val v = a.view
+                                            v.zoomAround(v.a + (at.x / size.width.coerceAtLeast(1)) * (v.b - v.a), span.x / spanAt.x)
+                                        }
+                                        if (span.y > far && spanAt.y > far) range = zoomRange(range, (spanAt.y / span.y).toDouble())
+                                    }
+                                    panIds = ids; panAt = at; spanAt = span
                                     ev.changes.forEach { it.consume() }
                                     continue
                                 }
-                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!ch.pressed) break
+                                // (the pointer lost, or the system taking the gesture away: called off – nothing saved)
+                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: run { cancelled = true; null } ?: break
+                                if (!ch.pressed) { if (ev.isSystemCancel()) cancelled = true; break }
                                 if (!moved && (ch.position - down.position).getDistance() > viewConfiguration.touchSlop / 2) moved = true
                                 // (kept before the slop too: the panel doesn't take it as a scroll)
                                 if (!moved) { ch.consume(); continue }
@@ -739,6 +786,18 @@ internal fun KfGraph(
                                 // the picture follows a dragged point or handle (as under a slider)
                                 if (h != null || pt != null) { a.onLive?.invoke(shown()); live = true }
                                 ch.consume()
+                            } } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                                // (the graph went mid-drag: nothing saved, the dragged point back, the live picture gone)
+                                value = null; infl = null
+                                if (live) a.onLiveDrop?.invoke()
+                                throw e
+                            }
+                            // called off: the drag is undone – the point or handle back, the playhead where it was
+                            if (cancelled) {
+                                value = null; infl = null
+                                if (live) a.onLiveDrop?.invoke()
+                                if (scrub && moved) a.onJump(startPlayhead)
+                                return@awaitEachGesture
                             }
                             val h = handle; val pt = point
                             when {
@@ -800,8 +859,10 @@ internal fun KfGraph(
                     drawRect(if (k.mt == here) col else K.Bg, tl, sq)
                     drawRect(col, tl, sq, style = Stroke(2.dp.toPx()))
                 }
-                val ph = g.x(anim.playhead)
-                drawRect(K.Primary.copy(alpha = 0.8f), Offset(ph - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
+                if (playhead) {
+                    val ph = g.x(anim.playhead)
+                    drawRect(K.Primary.copy(alpha = 0.8f), Offset(ph - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
+                }
             }
             // the value under the finger while a point or handle is dragged, in the graph's corner
             val v = value; val h = infl
@@ -814,7 +875,8 @@ internal fun KfGraph(
                 modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).then(if (txt.isEmpty()) Modifier else Modifier.clip(RoundedCornerShape(6.dp)).background(K.Bg.copy(alpha = 0.75f)).padding(horizontal = 6.dp, vertical = 1.dp)).testTag("kfgraphvalue"))
             }
             // the value zoom beside the graph: up = finer, down = wider; a double tap fits the scale to the keyframes
-            GraphZoom(anim, height, onZoom = { range = zoomRange(range, it) }, onFit = { range = graphRange(anim.keys) })
+            if (zoomStrip) GraphZoom(anim, height, onZoom = { range = zoomRange(range, it) }, onFit = { range = graphRange(anim.keys) })
+            else Spacer(Modifier.width(trail))
         }
         // right under the graph (the clip sheet: the lanes' zoom bar)
         under()

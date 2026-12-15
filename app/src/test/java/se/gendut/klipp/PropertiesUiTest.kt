@@ -14,6 +14,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -409,7 +411,8 @@ class PropertiesUiTest {
         rule.onRoot().captureRoboImage("$dir/31a_graf.png")
         rule.onNodeWithTag("kfnext:scale").performClick()
         assertEquals(4f, st.playhead, 0.001f)
-        // the keyframe here (4 s, smooth) lights its ease; another ease is set from the row
+        // the keyframe here (4 s, smooth): its ease in the menu at the bottom, ticked; another ease is set from there
+        rule.onNodeWithTag("graph:ease").performClick(); rule.waitForIdle()
         rule.onNodeWithTag("graphEase:easy").assertIsSelected()
         rule.onNodeWithTag("graphEase:out").performClick()
         assertEquals("ease scale 400 out", fake.log.last())
@@ -589,6 +592,92 @@ class PropertiesUiTest {
         assertEquals(hi + shift, v.substringAfter('[').substringBefore(']').toDouble(), (hi - lo) * 0.03)
     }
 
+    /** A drag in the graph that the system takes away is undone: nothing saved, the live picture gone, the playhead back. */
+    @Test
+    fun aCancelledDragInTheGraphIsUndone() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf("scale" to listOf(
+                UiKf(0f, 0L, "Linear", listOf(50.0)), UiKf(4f, 400L, "Linear", listOf(100.0)),
+            )))
+        }
+        val st = state(fake).apply { playhead = 2f }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("kfgraphview:scale").performScrollTo()
+        val (lo, hi) = graphRange(fake.p.kf.getValue("scale"))
+        val n = fake.log.size
+        // the point at 4 s dragged down, then the gesture called off
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput {
+            val x = width * 4f / 8f
+            val y0 = (10f + (1 - (100.0 - lo) / (hi - lo)) * (height - 20f)).toFloat()
+            down(Offset(x, y0)); for (i in 1..10) moveTo(Offset(x, y0 + height * 0.3f * i / 10f))
+        }
+        rule.waitForIdle()
+        assertTrue("live while dragging", st.live != null)
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput { cancel() }
+        rule.waitForIdle()
+        assertEquals("nothing saved: ${fake.log.drop(n)}", n, fake.log.size)
+        assertEquals("the live picture gone", null, st.live)
+        // (the value in the corner is gone too: the point is back)
+        rule.onNodeWithTag("kfgraphvalue").assertTextEquals("")
+        // the playhead dragged along its line and called off: back where it was
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput {
+            val y = height * 0.5f; val x0 = width * 2f / 8f
+            down(Offset(x0, y)); for (i in 1..10) moveTo(Offset(x0 + width * 0.3f * i / 10f, y))
+        }
+        rule.waitForIdle()
+        assertTrue("moved while dragging: ${st.playhead}", st.playhead > 2.5f)
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput { cancel() }
+        rule.waitForIdle()
+        assertEquals(2f, st.playhead, 1e-4f)
+        assertEquals(n, fake.log.size)
+    }
+
+    /**
+     * Graph shows every animated property of the sheet (Blend's opacity under its tool's name), or – from the menu over
+     * it – one tool's, animated or not. In Values, X and Y each have a row of their own.
+     */
+    @Test
+    fun theGraphShowsAllAnimatedOrOneToolsProperties() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf(
+                "scale" to listOf(UiKf(1f, 100L, "Linear", listOf(50.0)), UiKf(4f, 400L, "Linear", listOf(100.0))),
+                "opacity" to listOf(UiKf(2f, 200L, "Linear", listOf(100.0)), UiKf(6f, 600L, "Linear", listOf(0.0))),
+            ))
+        }
+        val st = state(fake).apply { playhead = 2f }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.waitForIdle()
+        val x = rule.onNodeWithTag("prop:x").fetchSemanticsNode().boundsInRoot
+        val y = rule.onNodeWithTag("prop:y").fetchSemanticsNode().boundsInRoot
+        assertTrue("Y under X: $x $y", y.top >= x.bottom)
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("graph:filter").assertTextContains("Alla animerade", substring = true)
+        rule.onNodeWithTag("lane:scale").assertExists()
+        rule.onNodeWithTag("lane:opacity").assertExists()
+        rule.onNodeWithTag("graphGroup:propTab:blend").assertExists()
+        rule.onNodeWithTag("lane:position").assertDoesNotExist()
+        rule.onRoot().captureRoboImage("$dir/31g_graf_alla.png")
+        // opacity's lane tapped: it is chosen (its curve opens, the bar at the bottom says it) and the playhead goes there
+        rule.onNodeWithTag("lane:opacity").performTouchInput { click(Offset(width * 0.75f, height / 2f)) }
+        rule.waitForIdle()
+        assertEquals(6f, st.playhead, 0.05f)
+        rule.onNodeWithTag("kfgraphview:opacity").assertExists()
+        rule.onNode(androidx.compose.ui.test.hasTestTag("graph:value") and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Opacitet"))).assertExists()
+        // the menu: Position's properties only – the ones without keyframes too
+        rule.onNodeWithTag("graph:filter").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("graphFilter:propTab:motion").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("lane:position").assertExists()
+        rule.onNodeWithTag("lane:rotation").assertExists()
+        rule.onNodeWithTag("lane:opacity").assertDoesNotExist()
+        rule.onNodeWithTag("graph:filter").assertTextContains("Rörelse", substring = true)
+        // and back to all animated
+        rule.onNodeWithTag("graph:filter").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("graphFilter:all").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("lane:opacity").assertExists()
+        rule.onNodeWithTag("lane:position").assertDoesNotExist()
+    }
+
     @Test
     fun theGraphsScaleShowsOtherValuesAndFitsAgain() {
         val fake = FakeProps().apply {
@@ -652,26 +741,42 @@ class PropertiesUiTest {
         rule.waitForIdle()
         val (lo2, hi2) = graphRange(fake.p.kf.getValue("scale"))
         assertEquals(hi2, pointToTop(yOf(top, h, lo2, hi2)), (hi2 - lo2) * 0.03)
-        // the zoom beside the graph (+ −), dragged down by half the graph: a scale exp(dy / 90 dp) times as wide around
-        // its middle (dy from the touch slop on) – the point taken to the top goes to the wider scale's top
-        var zdy = 0f
-        rule.onNodeWithTag("kfgraphzoom:scale").performTouchInput {
-            zdy = height / 2f - viewConfiguration.touchSlop
-            down(Offset(width / 2f, height / 4f))
-            for (i in 1..10) moveTo(Offset(width / 2f, height / 4f + height / 2f * i / 10f))
-            up()
+        // two fingers one above the other pinched together (beside the points): the values zoom out around the middle,
+        // by how far apart the fingers were over how far they are – the point taken to the top goes to the wider scale's top
+        var far = 0f; var near = 0f
+        rule.onNodeWithTag("kfgraphview:scale").performTouchInput {
+            val x = width * 0.75f; val c = height / 2f
+            far = height * 0.9f; near = height * 0.5f
+            down(0, Offset(x, c - far / 2)); down(1, Offset(x, c + far / 2))
+            for (i in 1..20) {
+                val sp = far + (near - far) * i / 20f
+                updatePointerTo(0, Offset(x, c - sp / 2)); updatePointerTo(1, Offset(x, c + sp / 2))
+                move()
+            }
+            up(1); up(0)
         }
         rule.waitForIdle()
-        val f = kotlin.math.exp(zdy / (90f * rule.density.density)).toDouble()
-        val (lo3, hi3) = zoomRange(lo2 to hi2, f)
+        val (lo3, hi3) = zoomRange(lo2 to hi2, (far / near).toDouble())
         val wider = pointToTop(yOf(hi2, h, lo3, hi3))
         assertEquals(hi3, wider, (hi3 - lo3) * 0.03)
         assertTrue("$wider > $hi2", wider > hi2 + (hi2 - lo2) * 0.1)
-        // the lanes' zoom bar is right under the open graph (above its hint)
-        val graph = rule.onNodeWithTag("kfgraphview:scale").fetchSemanticsNode().boundsInRoot
-        val bar = rule.onNodeWithTag("kfzoom:scale").fetchSemanticsNode().boundsInRoot
-        assertTrue("$bar under $graph", bar.top >= graph.bottom && bar.top - graph.bottom < 40f * rule.density.density)
-        rule.onRoot().captureRoboImage("$dir/31f_graf_zoomlist.png")
+        // no zoom strip beside the graph and no zoom bar under it: Fit and − + over the lanes do it
+        rule.onNodeWithTag("kfgraphzoom:scale").assertDoesNotExist()
+        rule.onNodeWithTag("kfzoom:scale").assertDoesNotExist()
+        // + zooms the time around the playhead (2 s of 0–8 s: 1.5 times in, 2 s stays put): the keyframe at 4 s
+        // moves from half way to 5/8 of the lane – a tap there takes the playhead to it
+        rule.onNodeWithTag("graph:zoomIn").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("lane:scale").performTouchInput { click(Offset(width * 0.625f, height / 2f)) }
+        rule.waitForIdle()
+        assertEquals(4f, st.playhead, 1e-3f)
+        // Fit: the whole clip again (a tap at a quarter is 2 s, no keyframe there), and the values fitted to the keyframes
+        rule.onNodeWithTag("graph:fit").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("lane:scale").performTouchInput { click(Offset(width * 0.25f, height / 2f)) }
+        rule.waitForIdle()
+        assertEquals(2f, st.playhead, 0.02f)
+        val (lo4, hi4) = graphRange(fake.p.kf.getValue("scale"))
+        assertEquals(hi4, pointToTop(yOf(wider, h, lo4, hi4)), (hi4 - lo4) * 0.03)
+        rule.onRoot().captureRoboImage("$dir/31f_graf_anpassa.png")
     }
 
     @Test

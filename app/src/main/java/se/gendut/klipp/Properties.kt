@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -130,7 +131,11 @@ fun PropSlider(
     val dense = LocalClipSheet.current
     val trackH = if (dense) 32.dp else 44.dp
     Column(if (enabled) Modifier else Modifier.graphicsLayer { alpha = 0.45f }.semantics { disabled() }) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = LocalSliderInset.current)) {
+    // (the clip sheet: a thin line under each value's row, the track under the name – not under the stopwatch)
+    Column(Modifier.fillMaxWidth().then(if (dense) Modifier.drawBehind {
+        val x = 16.dp.toPx()
+        drawRect(K.OutlineVar.copy(alpha = 0.45f), Offset(x, size.height - 1f), Size(size.width - 2 * x, 1f))
+    } else Modifier).padding(horizontal = LocalSliderInset.current)) {
         // the name on the left and the value on the right, above the track (the track gets the whole width)
         val nav = anim != null && lane && anim.animated
         // a long press on the name: what the slider does
@@ -145,7 +150,7 @@ fun PropSlider(
             Text(format(v.value), color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, style = TextStyle(fontFeatureSettings = "tnum"))
         }
         Box(
-            Modifier.fillMaxWidth().height(trackH).testTag("prop:$tag")
+            Modifier.fillMaxWidth().padding(start = if (dense && anim != null) 34.dp else 0.dp).height(trackH).testTag("prop:$tag")
                 .then(if (enabled) Modifier else Modifier.semantics { disabled() })
                 .pointerInput(min, max, default, enabled, curve) {
                     if (!enabled) return@pointerInput
@@ -342,6 +347,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             onInfluence = { k, i, o, interp -> backend.setInfluence(p.id, key, k.mt, i, o, interp) },
             onValue = { k, v -> backend.setKeyframeValue(p.id, key, k.mt, v) },
             onLive = { ks -> if (ks == null) done() else live { it.keyedAt(key, ks, state.playhead, p.reverse) } },
+            onLiveDrop = { state.dropLive(p.id) },
             onDelete = { k -> backend.deleteKeyframe(p.id, key, k.mt) },
             reversed = p.reverse,
             format = when (key) {
@@ -428,7 +434,19 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             if (moving) DisabledReason(stringResource(R.string.simple_reason_motion_keys), "reason:motion")
             // back to the middle at full size, and ready-made movement: Scale keyframes over the whole clip (they can
             // still be changed; not for a title)
-            androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            if (LocalClipSheet.current) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                // the clip sheet: the ready-made movements on the left, Reset on its own at the right (48 dp to touch)
+                if (!p.isTitle) for ((zoomIn, label) in listOf(true to R.string.properties_preset_zoom_in, false to R.string.properties_preset_zoom_out)) {
+                    SpringChip(stringResource(label), false, { haptics.confirm(); backend.applyZoomPreset(p.id, zoomIn) }, Modifier.padding(end = 8.dp).testTag("preset:${if (zoomIn) "zoomIn" else "zoomOut"}"))
+                }
+                Spacer(Modifier.weight(1f))
+                Box(
+                    Modifier.height(48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) { haptics.confirm(); backend.resetMotion(p.id) }
+                        .padding(horizontal = 12.dp).testTag("motion:reset"),
+                    contentAlignment = Alignment.Center,
+                ) { Text(stringResource(R.string.properties_reset), color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+            }
+            else androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SpringChip(stringResource(R.string.properties_reset), false, { haptics.confirm(); backend.resetMotion(p.id) }, Modifier.testTag("motion:reset"))
                 if (!p.isTitle) for ((zoomIn, label) in listOf(true to R.string.properties_preset_zoom_in, false to R.string.properties_preset_zoom_out))
@@ -461,7 +479,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         // Graph: the keyframes of the tool's curves (simple mode has no keyframes; a crop's or a mask's keyframes have no
         // curve and stay under their sliders)
         val fmtPos = { v: Float -> "%.0f".format(v) }
-        val graphEntries = if (simple) emptyList() else when (tag) {
+        @Composable fun entriesFor(tag: String): List<GraphEntry> = if (simple) emptyList() else when (tag) {
             "propTab:motion", "titleTab:place" -> listOfNotNull(
                 anim("position")?.let { a -> GraphEntry(stringResource(R.string.design_position), a) { "${fmtPos(p.x ?: p.seqW / 2f)}, ${fmtPos(p.y ?: p.seqH / 2f)}" } },
                 anim("scale")?.let { a -> GraphEntry(stringResource(R.string.properties_scale), a) { fmtNum(p.scale, " %") } },
@@ -471,6 +489,11 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             "propTab:blend" -> listOfNotNull(anim("opacity")?.let { a -> GraphEntry(stringResource(R.string.properties_opacity), a) { fmtNum(p.opacity, " %") } })
             "propTab:volume" -> listOfNotNull(anim("level")?.let { a -> GraphEntry(stringResource(R.string.properties_volume), a) { "%+.1f dB".format(p.levelDb).replace('-', '−') } })
             else -> emptyList()
+        }
+        val graphEntries = entriesFor(tag)
+        // the graph can show the curves of every tool of the sheet (all animated ones), each under its tool's name
+        val graphGroups = if (graphEntries.isEmpty()) emptyList() else tabs.distinctBy { it.tag }.mapNotNull { t ->
+            entriesFor(t.tag).takeIf { it.isNotEmpty() }?.let { GraphGroup(t.tag, t.label, t.icon, it) }
         }
         // (kept while the tools are switched: a tool without curves shows its values, the next one with curves its graph)
         var graph by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -482,7 +505,7 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
             ClipScrubStrip(state, scrubClip, null, Modifier.fillMaxWidth().height(38.dp), gsNow)
         }
         CompositionLocalProvider(LocalClipSheet provides true) {
-        if (showGraph) ClipGraph(graphEntries, Modifier.weight(1f).fillMaxWidth())
+        if (showGraph) ClipGraph(graphGroups, tag, Modifier.weight(1f).fillMaxWidth())
         else Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
         when {
             p.isAudio -> when (current) {

@@ -194,6 +194,12 @@
     <string name="channel_layout_assumed">%1$s: filen anger inte var kanalerna hör hemma – Klipp antar %2$s. Ändra under klippets Egenskaper → Volym.</string>
     <string name="clipsheet_values">Värden</string>
     <string name="clipsheet_graph">Graf</string>
-    <string name="clipsheet_no_keys">Inga nyckelrutor än. Tryck ◆ för att lägga en vid spelhuvudet.</string>
-    <string name="clipsheet_key_at">nyckelruta %1$s</string>
+    <string name="clipsheet_no_keys">Inga nyckelrutor än. Tryck + för att lägga en vid spelhuvudet.</string>
+    <string name="clipsheet_all_animated">Alla animerade</string>
+    <string name="clipsheet_fit">Anpassa</string>
+    <string name="clipsheet_zoom_in">Zooma in på tiden</string>
+    <string name="clipsheet_zoom_out">Zooma ut på tiden</string>
+    <string name="clipsheet_ease">Övergång: %1$s</string>
+    <string name="clipsheet_show_curve">Visa kurvan</string>
+    <string name="clipsheet_hide_curve">Dölj kurvan</string>
 </resources>

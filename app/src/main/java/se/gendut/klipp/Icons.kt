@@ -146,6 +146,8 @@ object Ic {
     val Parade = stroke("parade", "M3 5v14h18", "M7 9v7", "M12 7v9", "M17 11v5")
     val Vectorscope = stroke("vectorscope", "M12 3a9 9 0 1 0 0.01 0", "M12 7v10", "M7 12h10")
     val ChevronDown = stroke("chevdown", "M6 9l6 6 6-6")
+    val ChevronRight = stroke("chevright", "M9 6l6 6-6 6")
+    val Minus = stroke("minus", "M5 12h14")
     val Download = shifted("download", 0f, 0.5f, "M12 4v11", "M7 10l5 5 5-5", "M5 19h14")
     val Freeze = stroke("freeze", "M12 3v18", "M4.2 7.5l15.6 9", "M4.2 16.5l15.6-9", "M9.5 4.5L12 6l2.5-1.5", "M9.5 19.5L12 18l2.5 1.5")
     val Reverse = shifted("reverse", -1f, 0f, "M19 7l-5 5 5 5", "M12 7l-5 5 5 5")

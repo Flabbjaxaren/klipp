@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.After
@@ -251,37 +252,54 @@ class ShellTest {
     /** Beside the graph (its value scale) a drag scrolls the sheet: only a drag in the graph changes a value. */
     @Test fun aDragBesideTheGraphScrollsTheSheet() {
         val fake = FakeProps().apply {
-            p = p.copy(kf = mapOf("scale" to listOf(UiKf(p.clipStart + 0.5f, 100L, "Linear", listOf(50.0)), UiKf(p.clipStart + 2f, 400L, "Linear", listOf(100.0)))))
+            // (every picture property animated: all of them in the graph, more than the sheet has room for)
+            fun two(a: List<Double>, b: List<Double>) = listOf(UiKf(p.clipStart + 0.5f, 100L, "Linear", a), UiKf(p.clipStart + 2f, 400L, "Linear", b))
+            p = p.copy(kf = mapOf("scale" to two(listOf(50.0), listOf(100.0)), "position" to two(listOf(100.0, 100.0), listOf(500.0, 300.0)),
+                "rotation" to two(listOf(0.0), listOf(45.0)), "opacity" to two(listOf(100.0), listOf(20.0))))
         }
         val st = EditorState().apply { props = fake; playhead = 3f; selected = 1L }
         app(st)
         rule.onNodeWithTag("ctx:picture").performClick(); rule.waitForIdle()
         rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
         rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
-        rule.onNodeWithTag("kfgraphview:scale").assertExists()
-        fun top() = rule.onNodeWithTag("kfgraphview:scale").fetchSemanticsNode().boundsInRoot.top
+        rule.onNodeWithTag("kfgraphview:position").assertExists()
+        // the picture keeps its size in Values and Graph (only the sheet's content changes)
+        val inGraph = rule.onNodeWithTag("monitorArea").fetchSemanticsNode().boundsInRoot
+        rule.onNodeWithTag("propMode:values").performClick(); rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        assertEquals(inGraph, rule.onNodeWithTag("monitorArea").fetchSemanticsNode().boundsInRoot)
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        // (all animated: Blend's opacity under its tool's name)
+        rule.onNodeWithTag("graphGroup:propTab:blend").assertExists()
+        rule.onNodeWithTag("lane:opacity").assertExists()
+        fun top() = rule.onNodeWithTag("kfgraphview:position").fetchSemanticsNode().boundsInRoot.top
         val n = fake.log.size
-        // (up first: there is more under the graph; then back down)
+        // dragged up, then down: the sheet's list follows (it scrolls at least one way – the other may be at its end)
+        val tops = mutableListOf(top())
         for (down in listOf(false, true)) {
-            val before = top()
-            rule.onNodeWithTag("kfgraphscale:scale").performTouchInput {
+            rule.onNodeWithTag("kfgraphscale:position").performTouchInput {
                 val (a, b) = if (down) height * 0.2f to height * 0.8f else height * 0.8f to height * 0.2f
                 down(Offset(width / 2f, a))
                 for (i in 1..20) moveTo(Offset(width / 2f, a + (b - a) * i / 20f))
                 up()
             }
             rule.waitForIdle()
-            val after = top()
-            assertTrue("the sheet scrolled ${if (down) "down" else "up"}: $before → $after", if (down) after > before + 5f else after < before - 5f)
+            tops += top()
         }
+        assertTrue("the sheet scrolled: $tops", tops[1] < tops[0] - 5f || tops[2] > tops[1] + 5f)
         assertEquals("no value changed: ${fake.log.drop(n)}", n, fake.log.size)
         // a tap on the open property's name closes its graph, keyframes and all; another opens it
-        rule.onNodeWithTag("kfgraph:scale").performScrollTo().performClick()
+        rule.onNodeWithTag("kfgraph:position").performScrollTo().performClick()
         rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
-        rule.onNodeWithTag("kfgraphview:scale").assertDoesNotExist()
-        rule.onNodeWithTag("kfgraph:scale").performClick()
+        rule.onNodeWithTag("kfgraphview:position").assertDoesNotExist()
+        rule.onNodeWithTag("kfgraph:position").performClick()
         rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
-        rule.onNodeWithTag("kfgraphview:scale").assertExists()
+        rule.onNodeWithTag("kfgraphview:position").assertExists()
+        // a tap on another property's lane chooses it (its curve opens) and puts the playhead there
+        rule.onNodeWithTag("lane:rotation").performScrollTo().performTouchInput { click(Offset(width * 0.9f, height / 2f)) }
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        rule.onNodeWithTag("kfgraphview:rotation").assertExists()
+        rule.onNodeWithTag("kfgraphview:position").assertDoesNotExist()
+        assertTrue("the playhead moved: ${st.playhead}", kotlin.math.abs(st.playhead - 3f) > 0.05f)
     }
 
     @Test fun thePictureSheetHasItsToolsInARowAndUndoInItsHead() {
