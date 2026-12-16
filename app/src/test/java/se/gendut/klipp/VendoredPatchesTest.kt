@@ -30,4 +30,15 @@ class VendoredPatchesTest {
         assertTrue("unit 0 after the composite", end > 0)
         assertTrue(src("KlippPrecision.java").contains("public static volatile boolean restoreTextureUnit = true;"))
     }
+
+    /**
+     * Titles and captions (SDR pictures, KlippSdrOverlay) are drawn on HDR video as text is, with their own matrix – taken
+     * for Ultra HDR pictures they needed a gain map and stopped an export that keeps HDR (GitHub #25, 2026-12-16).
+     */
+    @Test fun sdrPictureOverlaysAreDrawnAsTextOnHdr() {
+        val p = src("OverlayShaderProgram.java")
+        assertTrue("typed as text", p.contains("if (overlay instanceof TextOverlay || overlay instanceof KlippSdrOverlay) {"))
+        assertTrue("its own matrix", p.contains("luminanceMatrix = ((KlippSdrOverlay) overlay).sdrToHdrMatrix();"))
+        assertTrue(src("KlippSdrOverlay.java").contains("float[] sdrToHdrMatrix();"))
+    }
 }

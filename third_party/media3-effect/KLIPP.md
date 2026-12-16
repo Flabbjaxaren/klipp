@@ -83,3 +83,12 @@ unit 1 or above (Klipp's look and grade LUTs, a grade's curves, motion blur, a b
 left that unit active, and the next layer's frames went missing from the composite – with a timeline look over two
 layers, the upper layer was in the first 5 frames only (Android 12 and 14 emulators; A/B with the bridge's
 `film_test op=lookunit`). Guarded by `VendoredPatchesTest`.
+
+## SDR pictures on HDR video (2026-12-16)
+
+`KlippSdrOverlay.java` (new), `OverlayShaderProgram.java`: on HDR video every `BitmapOverlay` that isn't a `TextOverlay`
+was taken for an Ultra HDR picture and needed a gain map – the app's titles and captions (plain SDR pictures) stopped an
+export that keeps HDR at once (IllegalArgumentException; on Android 13 and older an IllegalStateException). An overlay
+implementing `KlippSdrOverlay` is drawn as a `TextOverlay` is, with its own matrix (linear BT.709 → the chain's linear
+BT.2020, SDR white at the HDR signal's reference white) in place of the text's luminance scale. Guarded by
+`VendoredPatchesTest`.

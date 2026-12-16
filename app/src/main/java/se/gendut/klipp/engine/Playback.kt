@@ -348,6 +348,8 @@ object CompositionBuilder {
         fullStills: Boolean = false,
         /** The composition's HDR mode: an HDR clip's freeze frame is the picture made with its tone mapping (FrameHolds.toneFor). */
         hdrMode: Int = androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR,
+        /** An export that keeps HDR: its empty stretches black in HDR ([HdrKeep]). */
+        hdrKeep: HdrKeep? = null,
     ): EditedMediaItemSequence? {
         val previewDownscale = outW > 0 && outH > 0
         val fw = if (previewDownscale) outW else plan.width
@@ -540,14 +542,14 @@ object CompositionBuilder {
                         .setRemoveAudio(true)
                         .setEffects(androidx.media3.transformer.Effects(emptyList(), listOf(fit)))
                         .build()
-                ) else videoGap(b, seg.start - t, multi || cfr, fps, fit, gapFill(t, seg.start))
+                ) else videoGap(b, seg.start - t, multi || cfr, fps, fit, gapFill(t, seg.start), hdrKeep, t) { a, z -> gapFill(a, z) }
             }
             b.addItem(edited)
             t = seg.end + (if (still == null) tailSec else 0.0)
             any = true
         }
         if (!any) return null
-        if (plan.total > t + 0.001) videoGap(b, plan.total - t, multi || cfr, fps, fit, gapFill(t, plan.total))
+        if (plan.total > t + 0.001) videoGap(b, plan.total - t, multi || cfr, fps, fit, gapFill(t, plan.total), hdrKeep, t) { a, z -> gapFill(a, z) }
         return b.build()
     }
 
@@ -564,7 +566,30 @@ object CompositionBuilder {
      * compositor was still using, and a later frame was drawn into it (traced on the vivo: a push's outgoing picture
      * missing for up to 5 frames in 2 of 6 renders, depending on timing). One size per layer, the pool is never rebuilt.
      */
-    private fun videoGap(b: EditedMediaItemSequence.Builder, sec: Double, multi: Boolean, fps: Double, fit: androidx.media3.common.Effect, fill: androidx.media3.common.Effect? = null) {
+    private fun videoGap(
+        b: EditedMediaItemSequence.Builder, sec: Double, multi: Boolean, fps: Double, fit: androidx.media3.common.Effect, fill: androidx.media3.common.Effect? = null,
+        /** An export that keeps HDR: the stretch (from [from], timeline seconds) as its black HDR video, the fill per piece from [fillOf]. */
+        hdr: HdrKeep? = null, from: Double = 0.0, fillOf: ((Double, Double) -> androidx.media3.common.Effect?)? = null,
+    ) {
+        val black = hdr?.black?.takeIf { multi && it.exists() }
+        if (black != null) {
+            // (the blank image is SDR, and an HDR chain refuses it – see HdrKeep; read as the clips are, 1 ms early)
+            val uri = Uri.fromFile(black)
+            var a = from
+            val end = from + sec
+            while (end - a > 1e-6) {
+                val len = minOf(end - a, hdr.pieceSec)
+                b.addItem(
+                    EditedMediaItem.Builder(clipped(uri, HdrKeep.BLACK_IN_S, len, 1.0, VIDEO_LEAD_US))
+                        .setDurationUs(mediaUs(hdr.blackSec, HdrKeep.BLACK_IN_S, len, 1.0, VIDEO_LEAD_US))
+                        .setRemoveAudio(true)
+                        .setEffects(androidx.media3.transformer.Effects(emptyList(), listOfNotNull(fit, if (fillOf != null) fillOf(a, a + len) else fill)))
+                        .build()
+                )
+                a += len
+            }
+            return
+        }
         val f = if (multi) BlankFrame.file() else null
         if (f == null) { b.addGap(us(sec)); return }
         b.addItem(
@@ -620,7 +645,9 @@ object CompositionBuilder {
         side: ProjectSide = ProjectSide.live(),
         /** The export's sound mixed by the continuous core (F68, test builds only): played instead of the pieces. */
         continuous: se.gendut.klipp.engine.mix.ContinuousExport.Mix? = null,
-    ): Composition? = buildFull(s, uriOf, look, master, overlays, grades = grades, fx = fx, hdrMode = hdrMode, output = output, side = side, continuous = continuous)?.composition
+        /** An export that keeps HDR: black and titles in HDR ([HdrKeep]). */
+        hdrKeep: HdrKeep? = null,
+    ): Composition? = buildFull(s, uriOf, look, master, overlays, grades = grades, fx = fx, hdrMode = hdrMode, output = output, side = side, continuous = continuous, hdrKeep = hdrKeep)?.composition
 
     /**
      * Playback's plan before the pre-render substitution (as [buildFull] makes it): same lengths, layers without a playable
@@ -764,9 +791,11 @@ object CompositionBuilder {
         planned: Planned? = null,
         /** The export's sound mixed by the continuous core (F68, test builds only, see [build]). */
         continuous: se.gendut.klipp.engine.mix.ContinuousExport.Mix? = null,
+        /** An export that keeps HDR (see [build]). */
+        hdrKeep: HdrKeep? = null,
     ): Built? {
         require(planned == null || (range == null && planned.transitions == transitions)) { "a planned snapshot is for the whole timeline with its own transitions" }
-        return buildPlayable(s.playable(), uriOf, look, master, overlays, forceSingle, grades, fx, meters, hdrMode, videoUriOf, liveGrades, output, nodeCache, previewShort, range, planTransform, transitions, visibleFrom, pick, outShort, side = side, liveLevel = liveLevel, planned = planned, continuous = continuous)
+        return buildPlayable(s.playable(), uriOf, look, master, overlays, forceSingle, grades, fx, meters, hdrMode, videoUriOf, liveGrades, output, nodeCache, previewShort, range, planTransform, transitions, visibleFrom, pick, outShort, side = side, liveLevel = liveLevel, planned = planned, continuous = continuous, hdrKeep = hdrKeep)
     }
 
     /** A source frame's time on the timeline (µs) for a file played at [speed] (0: the file's rate not known). */
@@ -805,6 +834,7 @@ object CompositionBuilder {
         liveLevel: ((Long) -> Float)? = null,
         planned: Planned? = null,
         continuous: se.gendut.klipp.engine.mix.ContinuousExport.Mix? = null,
+        hdrKeep: HdrKeep? = null,
     ): Built? {
         // the clips' in points on their own frames in the files this build reads (see FrameSnap)
         @Suppress("NAME_SHADOWING") val s = planned?.s ?: FrameSnap.snapshot(s, videoUriOf)
@@ -833,7 +863,7 @@ object CompositionBuilder {
         val (pw, ph) = if (plan == null || outShort <= 0) 0 to 0 else previewSize(plan.width, plan.height, outShort)
         // the size the effects compute at (the downscale before them): the preview's, also when the frames are larger
         val (ew, eh) = if (plan == null || previewShort <= 0) 0 to 0 else previewSize(plan.width, plan.height, previewShort)
-        plan?.layers?.forEach { l -> layerSequence(l, plan, videoUriOf, mdVideo, multi, clipTime, grades, liveGrades, nodeCache, uriOf, md, pw, ph, workW = ew, workH = eh, fps =  output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps, fillSlots = output != null, realStarts = realStarts, oneRenderer = output == null && LiveCuts.oneRenderer, hlg = output?.hlg == true, fullStills = output != null, hdrMode = hdrMode)?.let { seqs += it } }
+        plan?.layers?.forEach { l -> layerSequence(l, plan, videoUriOf, mdVideo, multi, clipTime, grades, liveGrades, nodeCache, uriOf, md, pw, ph, workW = ew, workH = eh, fps =  output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps, fillSlots = output != null, realStarts = realStarts, oneRenderer = output == null && LiveCuts.oneRenderer, hlg = output?.hlg == true, fullStills = output != null, hdrMode = hdrMode, hdrKeep = hdrKeep)?.let { seqs += it } }
         // text without a picture (titles only, the picture track hidden or its clips disabled, captions): a black base of
         // the timeline's size and length for the titles and captions to be drawn on – they are effects on the picture's
         // chain, and without a picture sequence there was none: the export failed ("the timeline is empty") or, with
@@ -875,10 +905,12 @@ object CompositionBuilder {
                 val toHlg = output?.hlg == true
                 // (an export's titles follow what its own project had them follow, see ProjectSide)
                 val shown = side.follow?.let { f -> plan.overlays.map { it.copy(follow = f) } } ?: plan.overlays
-                val titles = overlayLanes(shown.filter { it.overlay !is Overlay.Caption }).map { TimedOverlay(it, false, plan.width, plan.height, tb, toHlg) }
+                // (in an export that keeps HDR, they are drawn at the HDR signal's SDR white – HdrKeep)
+                val white = hdrKeep?.white ?: HdrKeep.HLG_WHITE
+                val titles = overlayLanes(shown.filter { it.overlay !is Overlay.Caption }).map { TimedOverlay(it, false, plan.width, plan.height, tb, toHlg, white) }
                 // captions of several tracks at the same time: each in its own overlay too (one overlay draws one item at a
                 // time – with a single one, only one of two simultaneous captions was played and exported)
-                val captions = overlayLanes(shown.filter { it.overlay is Overlay.Caption }).map { TimedOverlay(it, true, plan.width, plan.height, tb, toHlg) }
+                val captions = overlayLanes(shown.filter { it.overlay is Overlay.Caption }).map { TimedOverlay(it, true, plan.width, plan.height, tb, toHlg, white) }
                 fx += androidx.media3.effect.OverlayEffect(titles + captions)
             }
             // the timeline's frame rate in the preview too: a slowed 120 fps clip (30 frames a second at 25 %) played every
@@ -2038,7 +2070,11 @@ object Exporter {
         mix: se.gendut.klipp.engine.mix.ContinuousExport.Mix? = null,
     ): Result<Uri> {
         runCatching { FrameHolds.await(context, FrameHolds.holdsOf(s, uriOf), hdrMode) }.onFailure { return Result.failure(it) } // (A15-F23: this attempt's tone mapping)
-        val comp = CompositionBuilder.build(s, uriOf, look, master, grades = grades, fx = fx, hdrMode = hdrMode, output = settings, side = side, continuous = mix) ?: return Result.failure(IllegalStateException(Str.t(R.string.playback_timeline_empty)))
+        // keeping HDR: the titles at the signal's SDR white and the empty stretches black in HDR (HdrKeep; may encode once)
+        // (only the plan's HDR keeps it: an SDR export of SDR clips runs in the same mode, ExportPlan gives it hdr = false)
+        val hdrKeep = if (!settings.hdr || hdrMode != androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR) null else
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { HdrKeep.forExport(context, s, uriOf, settings.outputFps(s.fps)) }
+        val comp = CompositionBuilder.build(s, uriOf, look, master, grades = grades, fx = fx, hdrMode = hdrMode, output = settings, side = side, continuous = mix, hdrKeep = hdrKeep) ?: return Result.failure(IllegalStateException(Str.t(R.string.playback_timeline_empty)))
         // Auto: a fixed bitrate for the file's format (not Media3's guess from the source frame rate)
         val q = s.sequence
         var st = if (settings.bitrateMbps > 0f || q == null) settings else settings.copy(bitrateMbps = settings.videoMbps(q.width, q.height, s.fps).toFloat())
