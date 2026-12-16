@@ -515,6 +515,7 @@ private fun KlippAppContent(
         val graded = inUse.any { !it.isNeutral } || !lookOf(grade).isNeutral
         val anyHdr = remember(controller.revision) { se.gendut.klipp.engine.CompositionBuilder.anyHdr(context, controller.snapshot) { controller.uriOf(it) } }
         val stills = remember(controller.revision) { anyHdr && se.gendut.klipp.engine.CompositionBuilder.anyStills(controller.snapshot) { controller.uriOf(it) } }
+        val sdrVideo = remember(controller.revision) { if (!anyHdr) emptyList() else se.gendut.klipp.engine.CompositionBuilder.sdrVideoNames(context, controller.snapshot) { controller.uriOf(it) } }
         // 10-bit sources (Auto bit depth follows them) – read from the files, off the main thread
         val anyTen by androidx.compose.runtime.produceState<Boolean?>(null, controller.revision) {
             value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -533,9 +534,12 @@ private fun KlippAppContent(
             hdrBlocked = when {
                 graded -> stringResource(R.string.app_hdr_blocked)
                 stills -> stringResource(R.string.app_hdr_blocked_stills)
+                // SDR video can't go into an HDR export (Media3 refuses it): named, so it can be found
+                sdrVideo.isNotEmpty() -> stringResource(R.string.app_hdr_blocked_sdr_video, se.gendut.klipp.engine.ExportPlan.clipList(sdrVideo))
                 else -> null
             },
             hdrStills = !graded && stills,
+            hdrSdrVideo = if (graded || stills) emptyList() else sdrVideo,
             anyTenBit = anyTen,
             hlgReady = hlgReadyOf(inUse, lookOf(grade)),
             hlgWhyNot = hlgWhyNot(inUse, lookOf(grade)),

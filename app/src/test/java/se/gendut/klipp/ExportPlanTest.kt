@@ -3,6 +3,9 @@ package se.gendut.klipp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -133,6 +136,33 @@ class ExportPlanTest {
         assertFalse(p.hdr)
         assertEquals(Kind.HDR_STILLS, p.warnings.single().kind)
         assertTrue(ExportPlan.resolve(s, 3840, 2160, 30.0, true, false, false, caps, stills = false).hdr)
+    }
+
+    /**
+     * SDR video in a timeline with HDR: Media3 can't take it into an HDR export (it stopped with "Video frame processing
+     * error") – the export is SDR and says which clips (three named, then "…").
+     */
+    @Test fun hdrWithSdrVideoIsMadeSdrAndNamesTheClips() {
+        val s = ExportSettings(hdr = true, height = 1080)
+        val caps = Fake(mapOf(H264 to 2160, HEVC to 2160), hdr = Support.YES)
+        val p = ExportPlan.resolve(s, 3840, 2160, 30.0, true, false, false, caps, sdrVideo = listOf("a.mp4", "b.mp4"))
+        assertFalse(p.hdr)
+        assertEquals(Kind.HDR_SDR_VIDEO, p.warnings.single().kind)
+        assertEquals("a.mp4, b.mp4", p.warnings.single().names)
+        assertEquals("a, b, c, …", ExportPlan.clipList(listOf("a", "b", "c", "d")))
+        assertTrue(ExportPlan.resolve(s, 3840, 2160, 30.0, true, false, false, caps, sdrVideo = emptyList()).hdr)
+        // the options: HDR · keep can't be chosen, the clips are named, and the plan says the same
+        var st by androidx.compose.runtime.mutableStateOf(s)
+        val why = t(R.string.app_hdr_blocked_sdr_video, "a.mp4")
+        rule.setContent { KlippTheme { ExportOptions(st, 1920, 1080, 30.0, hdrPossible = true, hdrBlocked = why, caps = caps, hdrSdrVideo = listOf("a.mp4")) { st = it } } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("exp:issue:HDR_SDR_VIDEO").assertExists()
+        rule.onNodeWithTag("exp:issue:HDR_GRADED").assertDoesNotExist()
+        rule.onNodeWithTag("expTab:2").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("exp:hdr").assertIsNotEnabled()
+        rule.onNodeWithTag("exp:sdr").assertIsSelected()
+        rule.onAllNodesWithText(why).fetchSemanticsNodes().let { assertTrue("named: ${it.size}", it.isNotEmpty()) }
     }
 
     @Test fun hlgFromOpenDrtOnlyWhenTheGradeEndsInIt() {

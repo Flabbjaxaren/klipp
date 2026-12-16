@@ -719,6 +719,20 @@ object CompositionBuilder {
         else -> Headroom.decodeFor(itemUri)
     }
 
+    /**
+     * The names of the video clips whose files are SDR (pictures aside – see [anyStills]; titles are drawn into HDR). An
+     * export that keeps HDR can't take them: Media3 refuses SDR video in a chain with HDR output (checkColors) and the
+     * export stopped with "Video frame processing error" (see ExportPlan.Kind.HDR_SDR_VIDEO). A file not yet probed counts
+     * only with [probe] (not on the main thread), as in [anyHdr].
+     */
+    fun sdrVideoNames(context: Context, s: Snapshot, probe: Boolean = false, uriOf: (Long) -> Uri?): List<String> {
+        val q = s.playable().sequence ?: return emptyList()
+        return q.video.flatMap { it.clips }.filter { it.text == null }.mapNotNull { c ->
+            val u = uriOf(c.item)?.takeUnless { Stills.isStillFile(it) } ?: return@mapNotNull null
+            c.name.takeIf { (if (probe) Perf.isHdr(context, u) else Perf.cachedHdr(u)) == false }
+        }.distinct()
+    }
+
     /** Is there HDR material among the video clips? [probe] = probe files not yet probed (not on the main thread). */
     fun anyHdr(context: Context, s: Snapshot, probe: Boolean = false, uriOf: (Long) -> Uri?): Boolean {
         val q = s.playable().sequence ?: return false
@@ -2037,7 +2051,9 @@ object Exporter {
         val q0 = s.sequence
         // (a freeze frame or picture is SDR: never passed off as HDR – the dialog says so too, see ExportPlan.Kind.HDR_STILLS)
         val stills = withContext(Dispatchers.IO) { CompositionBuilder.anyStills(s, uriOf) }
-        val plan = ExportPlan.resolve(settings, q0?.width ?: 1920, q0?.height ?: 1080, s.fps, anyHdr, anyTen, graded = false, caps = PhoneEncoders, hlgReady = settings.hlg, stills = stills)
+        // (SDR video can't go into an HDR export either – the dialog names the clips, see ExportPlan.Kind.HDR_SDR_VIDEO)
+        val sdrVideo = if (!anyHdr) emptyList() else withContext(Dispatchers.IO) { CompositionBuilder.sdrVideoNames(context, s, probe = true, uriOf = uriOf) }
+        val plan = ExportPlan.resolve(settings, q0?.width ?: 1920, q0?.height ?: 1080, s.fps, anyHdr, anyTen, graded = false, caps = PhoneEncoders, hlgReady = settings.hlg, stills = stills, sdrVideo = sdrVideo)
         plan.errors.firstOrNull()?.let { return Result.failure(IllegalStateException(se.gendut.klipp.exportIssueText(it, plan))) }
         if (plan.warnings.isNotEmpty()) se.gendut.klipp.CrashReport.note("export plan: ${plan.warnings.joinToString { it.kind.name }} → ${plan.effective.codec}${if (plan.tenBit) " 10-bit" else ""}")
         if (plan.hlg) {

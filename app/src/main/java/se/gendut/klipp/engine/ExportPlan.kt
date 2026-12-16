@@ -84,7 +84,8 @@ data class ExportPlan(
     val ok: Boolean get() = errors.isEmpty()
 
     /** Something to tell about the plan; [fix] = settings that would avoid it (offered as a button). */
-    data class Issue(val kind: Kind, val codec: String? = null, val other: String? = null, val fix: ExportSettings? = null)
+    /** [names]: the clips it is about ([Kind.HDR_SDR_VIDEO]), as shown ([clipList]). */
+    data class Issue(val kind: Kind, val codec: String? = null, val other: String? = null, val fix: ExportSettings? = null, val names: String? = null)
 
     enum class Kind {
         /** No codec can make the size (error). */
@@ -108,6 +109,11 @@ data class ExportPlan(
          * tone-mapped, see FrameHolds) and are never passed off as HDR – the file is SDR.
          */
         HDR_STILLS,
+        /**
+         * HDR wanted, but the timeline has SDR video: Media3 can't take SDR video into an HDR export (it stopped with
+         * "Video frame processing error") – the file is SDR. [Issue.names] says which clips.
+         */
+        HDR_SDR_VIDEO,
         /** HLG from OpenDRT wanted, but not every graded clip ends in OpenDRT (or the phone can't encode HDR): SDR. */
         HLG_NOT_READY,
         /** Dolby Vision wanted, the phone has no Dolby Vision encoder: the HDR file is plain HEVC. */
@@ -115,6 +121,9 @@ data class ExportPlan(
     }
 
     companion object {
+        /** Clip names for a message: the first three, then "…". */
+        fun clipList(names: List<String>): String = names.take(3).joinToString(", ") + if (names.size > 3) ", …" else ""
+
         /**
          * @param anyHdr some video clip is HDR; [anyTenBit] some clip is 10-bit (null = not known yet: Auto stays
          *   8-bit in the plan); [graded] some clip or the timeline has a grade
@@ -126,6 +135,8 @@ data class ExportPlan(
             hlgReady: Boolean = false,
             /** The timeline shows a freeze frame or a picture (SDR images, see [Kind.HDR_STILLS]). */
             stills: Boolean = false,
+            /** The names of the timeline's SDR video clips (see [Kind.HDR_SDR_VIDEO]). */
+            sdrVideo: List<String> = emptyList(),
         ): ExportPlan {
             val errors = ArrayList<Issue>()
             val warnings = ArrayList<Issue>()
@@ -149,6 +160,7 @@ data class ExportPlan(
                 when {
                     graded -> warnings += Issue(Kind.HDR_GRADED)
                     stills -> warnings += Issue(Kind.HDR_STILLS)
+                    sdrVideo.isNotEmpty() -> warnings += Issue(Kind.HDR_SDR_VIDEO, names = clipList(sdrVideo))
                     caps.hdr == Support.NO -> warnings += Issue(Kind.HDR_TO_SDR)
                     else -> hdr = true
                 }

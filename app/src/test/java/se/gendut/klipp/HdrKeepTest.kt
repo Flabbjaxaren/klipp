@@ -120,6 +120,25 @@ class HdrKeepTest {
         assertEquals(listOf(0f), keyWhites(CompositionBuilder.build(s, uriOf, grades = grades, output = ExportSettings())!!).distinct())
     }
 
+    /** The SDR video clips are named (an HDR export can't take them, see ExportPlan.Kind.HDR_SDR_VIDEO); not yet probed: not counted. */
+    @Test fun sdrVideoClipsAreNamed() {
+        val s = snapshot(lastAt = 10.0, total = 40.0)
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val names = s.sequence!!.video[0].clips.associate { it.item to it.name }
+        try {
+            se.gendut.klipp.engine.Perf.hdrForTest(uriOf(1)!!, true)
+            se.gendut.klipp.engine.Perf.hdrForTest(uriOf(2)!!, false)
+            assertEquals(listOf(names[2L]), CompositionBuilder.sdrVideoNames(ctx, s, uriOf = uriOf))
+            se.gendut.klipp.engine.Perf.hdrForTest(uriOf(2)!!, true)
+            assertEquals(emptyList<String>(), CompositionBuilder.sdrVideoNames(ctx, s, uriOf = uriOf))
+            se.gendut.klipp.engine.Perf.hdrForTest(uriOf(2)!!, null)
+            assertEquals(emptyList<String>(), CompositionBuilder.sdrVideoNames(ctx, s, uriOf = uriOf))
+        } finally {
+            se.gendut.klipp.engine.Perf.hdrForTest(uriOf(1)!!, null)
+            se.gendut.klipp.engine.Perf.hdrForTest(uriOf(2)!!, null)
+        }
+    }
+
     @Test fun withoutHdrTheStretchesAreAsBefore() {
         val black = File.createTempFile("hdr_black", ".mp4").apply { writeBytes(ByteArray(16)); deleteOnExit() }
         val c = CompositionBuilder.build(snapshot(lastAt = 10.0, total = 40.0), uriOf, output = ExportSettings())!!
