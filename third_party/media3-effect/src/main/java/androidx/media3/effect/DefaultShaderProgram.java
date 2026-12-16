@@ -294,7 +294,8 @@ public final class DefaultShaderProgram extends BaseGlShaderProgram
         outputColorInfo,
         sdrWorkingColorSpace,
         sampleWithNearest,
-        /* klippSdrYuv= */ false);
+        /* klippSdrYuv= */ false,
+        /* klippFinalTransfer= */ outputColorInfo.colorTransfer);
   }
 
   /**
@@ -307,7 +308,8 @@ public final class DefaultShaderProgram extends BaseGlShaderProgram
       ColorInfo outputColorInfo,
       @WorkingColorSpace int sdrWorkingColorSpace,
       boolean sampleWithNearest,
-      boolean klippSdrYuv)
+      boolean klippSdrYuv,
+      @C.ColorTransfer int klippFinalTransfer)
       throws VideoFrameProcessingException {
     boolean isInputTransferHdr = ColorInfo.isTransferHdr(inputColorInfo);
     boolean isExpandingColorGamut =
@@ -350,6 +352,8 @@ public final class DefaultShaderProgram extends BaseGlShaderProgram
       glProgram.setIntUniform(
           "uApplyHdrToSdrToneMapping",
           outputColorInfo.colorSpace != C.COLOR_SPACE_BT2020 ? GL_TRUE : GL_FALSE);
+      glProgram.setIntUniform(
+          "uKlippOotf", klippOotf(inputColorInfo.colorTransfer, outputColorInfo, klippFinalTransfer));
     }
     glProgram.setExternalTexturesRequireNearestSampling(sampleWithNearest);
 
@@ -425,6 +429,23 @@ public final class DefaultShaderProgram extends BaseGlShaderProgram
         ImmutableList.copyOf(rgbMatrices),
         outputColorInfo.colorTransfer,
         outputIsHdr);
+  }
+
+  /**
+   * Klipp: HDR input into an HDR output of the other transfer goes through HLG's OOTF (BT.2100, 1000 cd/m², system
+   * gamma 1.2) – Media3 took PQ's display light as HLG's scene light (and the other way), so PQ's 203 cd/m² reference
+   * white became 70 % HLG instead of BT.2408's 75 % (mid tones about 28 % darker next to SDR clips and titles), and HLG
+   * in a PQ file came out brighter. 1 = PQ → HLG (the inverse OOTF), 2 = HLG → PQ (the OOTF), 0 = none. [output] is
+   * the sampling's own output; when that is linear (an HDR output's chain), [finalTransfer] is the file's.
+   */
+  static int klippOotf(
+      @C.ColorTransfer int inputTransfer, ColorInfo output, @C.ColorTransfer int finalTransfer) {
+    if (output.colorSpace != C.COLOR_SPACE_BT2020) return 0;
+    int target =
+        output.colorTransfer == C.COLOR_TRANSFER_LINEAR ? finalTransfer : output.colorTransfer;
+    if (inputTransfer == C.COLOR_TRANSFER_ST2084 && target == C.COLOR_TRANSFER_HLG) return 1;
+    if (inputTransfer == C.COLOR_TRANSFER_HLG && target == C.COLOR_TRANSFER_ST2084) return 2;
+    return 0;
   }
 
   private static DefaultShaderProgram createWithSampler(

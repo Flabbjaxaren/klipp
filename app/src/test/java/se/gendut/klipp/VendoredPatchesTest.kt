@@ -1,5 +1,6 @@
 package se.gendut.klipp
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -63,6 +64,21 @@ class VendoredPatchesTest {
         val vfp = File(dir, "DefaultVideoFrameProcessor.java").readText()
         assertTrue(vfp.contains("inputSwitcher.setKlippHlgPass(KlippHlgPass.marked(inputStreamInfo.effects));"))
         assertTrue(vfp.contains("((KlippHlgPass) klippE).sdrToHlg") && vfp.contains("((KlippHlgPass.Aware) klippE).forHlgSignal()"))
+    }
+
+    @Test fun pqAndHlgMeetThroughTheHlgOotf() {
+        val raw = listOf("../third_party/media3-effect/src/main/res/raw", "third_party/media3-effect/src/main/res/raw").map(::File).first { it.isDirectory }
+        val sh = File(raw, "fragment_shader_transformation_external_yuv_es3.glsl").readText()
+        assertTrue(sh.contains("uniform int uKlippOotf;") && sh.contains("vec4(klippOotf(scaleHdrLuminance(opticalColorBt2020)), 1.0)"))
+        val dir = File(raw.parentFile.parentFile, "java/androidx/media3/effect")
+        val dsp = File(dir, "DefaultShaderProgram.java").readText()
+        assertTrue(dsp.contains("\"uKlippOotf\", klippOotf(inputColorInfo.colorTransfer, outputColorInfo, klippFinalTransfer)"))
+        assertTrue(File(dir, "DefaultVideoFrameProcessor.java").readText().contains("inputSwitcher.setKlippFinalTransfer(outputColorInfo.colorTransfer);"))
+        // the math: PQ's 203 cd/m² reference white lands at BT.2408's 75 % HLG through the inverse OOTF (70 % without)
+        val a = 0.17883277; val b = 0.28466892; val c = 0.55991073
+        fun hlg(x: Double) = if (x <= 1.0 / 12) Math.sqrt(3 * x) else a * kotlin.math.ln(12 * x - b) + c
+        assertEquals(0.75, hlg(0.203 * Math.pow(0.203, 1 / 1.2 - 1)), 0.002)
+        assertEquals(0.697, hlg(0.203), 0.002)
     }
 
     @Test fun hdrLightIsHighPrecisionFromTheEotf() {

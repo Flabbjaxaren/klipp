@@ -124,3 +124,15 @@ straight to the HLG signal (`InputSwitcher.setKlippHlgPass`: the sampling progra
 tone mapping) and the marker is dropped; SDR input gets the conversion in the marker's place. Effects implementing
 `KlippHlgPass.Aware` (Klipp's chroma key) are swapped for their HLG-signal version for HDR input. Measured on a OnePlus:
 HLG source tiles within 3 codes, at 20 Mbit/s 0.4 codes from the source on average. Guarded by `VendoredPatchesTest`.
+
+## PQ and HLG through HLG's OOTF (2026-12-16)
+
+`fragment_shader_transformation_external_yuv_es3.glsl` (`uKlippOotf`, `klippOotf`), `DefaultShaderProgram.java`
+(`klippOotf`, a `klippFinalTransfer` parameter), `InputSwitcher.java` / `DefaultVideoFrameProcessor.java` (the output's
+transfer handed to the sampling, which itself writes linear light in an HDR chain): Media3 took PQ's display light as HLG's
+scene light and the other way round. PQ's 203 cd/m² reference white became 70 % HLG instead of BT.2408's 75 % – PQ clips
+in an HLG file (the HLG export, or an export that keeps HDR in HLG) were about 28 % darker in the mid tones than the SDR
+clips and titles beside them, and HLG clips in a PQ file brighter. An HDR input of the other transfer now goes through
+BT.2100's OOTF for a 1000 cd/m² display (system gamma 1.2, BT.2020 luma): PQ → HLG the inverse, HLG → PQ the OOTF. Same
+transfer in and out: unchanged. Measured on a OnePlus: PQ → HLG within 9 codes of BT.2100, HLG → PQ within 1.
+Guarded by `VendoredPatchesTest`.

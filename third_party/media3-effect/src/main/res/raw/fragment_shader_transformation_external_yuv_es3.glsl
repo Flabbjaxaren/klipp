@@ -41,6 +41,9 @@ uniform mat4 uRgbMatrix;
 // Only COLOR_TRANSFER_ST2084 and COLOR_TRANSFER_HLG are allowed.
 uniform int uInputColorTransfer;
 uniform int uApplyHdrToSdrToneMapping;
+// Klipp: 1 = PQ → HLG through the inverse HLG OOTF, 2 = HLG → PQ through the OOTF, 0 = none (see
+// DefaultShaderProgram.klippOotf)
+uniform int uKlippOotf;
 // C.java#ColorTransfer value.
 // Only COLOR_TRANSFER_LINEAR, COLOR_TRANSFER_GAMMA_2_2, COLOR_TRANSFER_ST2084,
 // and COLOR_TRANSFER_HLG are allowed.
@@ -297,6 +300,15 @@ highp vec3 scaleHdrLuminance(highp vec3 inputColor) {
   }
 }
 
+// Klipp: BT.2100's HLG OOTF on a 1000 cd/m² display (system gamma 1.2), in the chain's linear light (1 = 1000 cd/m²):
+// display = scene · Ys^0.2; its inverse scene = display · Yd^(1/1.2 − 1). Y with BT.2020's luma weights.
+highp vec3 klippOotf(highp vec3 c) {
+  highp float y = max(dot(c, vec3(0.2627, 0.6780, 0.0593)), 0.0);
+  if (uKlippOotf == 1) return y > 0.0 ? c * pow(y, 1.0 / 1.2 - 1.0) : vec3(0.0);
+  if (uKlippOotf == 2) return c * pow(y, 0.2);
+  return c;
+}
+
 void main() {
   vec3 srcYuv = texture(uTexSampler, vTexSamplingCoord).xyz;
   // Klipp: highp – PQ's linear light (1 = 10 000 cd/m²) is below mediump's smallest normal number under
@@ -305,7 +317,7 @@ void main() {
   highp vec4 opticalColor =
       (uApplyHdrToSdrToneMapping == 1)
           ? vec4(applyBt2020ToBt709Ootf(opticalColorBt2020), 1.0)
-          : vec4(scaleHdrLuminance(opticalColorBt2020), 1.0);
+          : vec4(klippOotf(scaleHdrLuminance(opticalColorBt2020)), 1.0);
   highp vec4 transformedColors = uRgbMatrix * opticalColor;
   highp vec3 clampedColors = (uApplyHdrToSdrToneMapping == 1)
                            ? clamp(transformedColors.rgb, 0.0, 1.0)

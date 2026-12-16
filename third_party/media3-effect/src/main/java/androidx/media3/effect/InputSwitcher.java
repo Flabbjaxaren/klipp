@@ -34,7 +34,9 @@ import android.content.Context;
 import android.util.SparseArray;
 import android.view.Surface;
 import androidx.annotation.Nullable;
+import androidx.media3.common.C;
 import androidx.media3.common.ColorInfo;
+import androidx.media3.common.Format;
 import androidx.media3.common.FrameInfo;
 import androidx.media3.common.GlObjectsProvider;
 import androidx.media3.common.GlTextureInfo;
@@ -63,6 +65,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
   private @MonotonicNonNull GlShaderProgram downstreamShaderProgram;
   // Klipp: the next input's effects carry KlippHlgPass
   private boolean klippHlgPass;
+  // Klipp: the transfer the chain's output is written in (the sampling may write linear light; see klippOotf)
+  private @C.ColorTransfer int klippFinalTransfer = Format.NO_VALUE;
   private @MonotonicNonNull TextureManager activeTextureManager;
 
   public InputSwitcher(
@@ -128,7 +132,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
                     : outputColorInfo,
                 sdrWorkingColorSpace,
                 experimentalAdjustSurfaceTextureTransformationMatrix,
-                /* klippSdrYuv= */ KlippYuv.use(glObjectsProvider));
+                /* klippSdrYuv= */ KlippYuv.use(glObjectsProvider),
+                klippFinalTransfer);
         break;
       case INPUT_TYPE_BITMAP:
       case INPUT_TYPE_TEXTURE_ID:
@@ -142,6 +147,11 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     samplingShaderProgram.setErrorListener(
         errorListenerExecutor, samplingShaderProgramErrorListener);
     return samplingShaderProgram;
+  }
+
+  /** Klipp: the transfer of the processor's output (see {@link DefaultShaderProgram#klippOotf}). */
+  public void setKlippFinalTransfer(@C.ColorTransfer int transfer) {
+    klippFinalTransfer = transfer;
   }
 
   /** Klipp: whether the next {@link #switchToInput} is for effects with {@link KlippHlgPass}. */

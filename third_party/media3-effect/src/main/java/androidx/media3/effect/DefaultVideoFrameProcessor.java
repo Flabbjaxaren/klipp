@@ -1045,6 +1045,7 @@ public final class DefaultVideoFrameProcessor implements VideoFrameProcessor {
             repeatLastRegisteredFrame,
             experimentalAdjustSurfaceTextureTransformationMatrix,
             experimentalRepeatInputBitmapWithoutResampling);
+    inputSwitcher.setKlippFinalTransfer(outputColorInfo.colorTransfer);
 
     FinalShaderProgramWrapper finalShaderProgramWrapper =
         new FinalShaderProgramWrapper(
