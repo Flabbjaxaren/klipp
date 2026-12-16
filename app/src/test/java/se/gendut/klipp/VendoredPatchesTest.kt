@@ -41,4 +41,16 @@ class VendoredPatchesTest {
         assertTrue("its own matrix", p.contains("luminanceMatrix = ((KlippSdrOverlay) overlay).sdrToHdrMatrix();"))
         assertTrue(src("KlippSdrOverlay.java").contains("float[] sdrToHdrMatrix();"))
     }
+
+    /**
+     * The compositor takes HDR input (an export that keeps HDR with clips on several layers; Media3 refused it), in
+     * floating point – its output textures and a blend mode's copy of the image so far (2026-12-16).
+     */
+    @Test fun theCompositorTakesHdrInFloatingPoint() {
+        val c = src("DefaultVideoCompositor.java")
+        assertTrue("no refusal", !c.contains("\"HDR input is not supported.\""))
+        assertTrue("float textures for HDR", c.contains("outputTexturePool.klippRequireHighPrecision();") && c.contains("compositorGlProgram.klippHdr = true;"))
+        assertTrue(src("TexturePool.java").contains("public void klippRequireHighPrecision() {"))
+        assertTrue(src("DefaultCompositorGlProgram.java").contains("GlUtil.createTexture(w, h, KlippPrecision.use(klippHdr))"))
+    }
 }

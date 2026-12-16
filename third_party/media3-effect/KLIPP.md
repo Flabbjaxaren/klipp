@@ -92,3 +92,13 @@ export that keeps HDR at once (IllegalArgumentException; on Android 13 and older
 implementing `KlippSdrOverlay` is drawn as a `TextOverlay` is, with its own matrix (linear BT.709 → the chain's linear
 BT.2020, SDR white at the HDR signal's reference white) in place of the text's luminance scale. Guarded by
 `VendoredPatchesTest`.
+
+## HDR input in the compositor (2026-12-16)
+
+`DefaultVideoCompositor.java`, `TexturePool.java`, `DefaultCompositorGlProgram.java`: Media3's compositor refused HDR input
+("HDR input is not supported"), so an export that keeps HDR stopped with a clip on any upper layer. The layers' chains
+already hand over their pictures in the output's own signal (HLG or PQ, BT.2020), as they do SDR in its gamma, and the
+stage after the compositor reads them so – the refusal is gone. With HDR input (seen on the first frame, before anything
+is composited) the compositor's output textures (`TexturePool.klippRequireHighPrecision`) and a blend mode's copy of the
+image so far (`klippHdr`) are floating point whatever `KlippPrecision` says. Layers are mixed in the signal, as in SDR.
+Guarded by `VendoredPatchesTest`.

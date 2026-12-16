@@ -52,6 +52,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
   private @MonotonicNonNull GlProgram klippCopyProgram;
   private @MonotonicNonNull GlProgram klippBlendProgram;
   private int klippScratchTex = -1;
+  /** Klipp: HDR input – the blend mode's copy of the image so far in floating point too (set before the first frame). */
+  /* package */ volatile boolean klippHdr;
   private int klippScratchFbo = -1;
   private int klippScratchW;
   private int klippScratchH;
@@ -198,7 +200,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       if (klippScratchTex != -1) {
         GlUtil.deleteTexture(klippScratchTex);
       }
-      klippScratchTex = GlUtil.createTexture(w, h, KlippPrecision.use(false));
+      klippScratchTex = GlUtil.createTexture(w, h, KlippPrecision.use(klippHdr));
       klippScratchFbo = GlUtil.createFboForTexture(klippScratchTex);
       klippScratchW = w;
       klippScratchH = h;

@@ -43,7 +43,8 @@ import java.util.Iterator;
   private final Deque<GlTextureInfo> freeTextures;
   private final Deque<GlTextureInfo> inUseTextures;
   private final int capacity;
-  private final boolean useHighPrecisionColorComponents;
+  // Klipp: not final – a compositor learns only from its first frame that its input is HDR (klippRequireHighPrecision)
+  private volatile boolean useHighPrecisionColorComponents;
 
   /**
    * Creates a {@code TexturePool} instance.
@@ -147,6 +148,14 @@ import java.util.Iterator;
     checkState(!inUseTextures.isEmpty());
     GlTextureInfo texture = inUseTextures.remove();
     freeTextures.add(texture);
+  }
+
+  /**
+   * Klipp: floating point for the textures made from now on, whatever KlippPrecision says – the compositor's HDR input
+   * (10 bits and more in 8 would band). Called before its first frame is composited, so before any texture is made.
+   */
+  public void klippRequireHighPrecision() {
+    useHighPrecisionColorComponents = true;
   }
 
   /** Free all in-use textures. */

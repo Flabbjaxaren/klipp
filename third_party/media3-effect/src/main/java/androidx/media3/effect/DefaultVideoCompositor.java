@@ -197,9 +197,15 @@ public final class DefaultVideoCompositor implements VideoCompositor {
 
     InputSource inputSource = inputSources.get(inputIndex);
     checkState(!inputSource.isInputEnded);
-    checkState(!ColorInfo.isTransferHdr(colorInfo), "HDR input is not supported.");
+    // Klipp: HDR input is composited too (an export that keeps HDR with clips on several layers – Media3 refused it). The
+    // layers' chains hand over their pictures in the output's own signal (HLG or PQ, BT.2020), as they do SDR in its
+    // gamma, and the stage after the compositor reads them so; only the textures must keep the precision.
     if (configuredColorInfo == null) {
       configuredColorInfo = colorInfo;
+      if (ColorInfo.isTransferHdr(colorInfo)) {
+        outputTexturePool.klippRequireHighPrecision();
+        compositorGlProgram.klippHdr = true;
+      }
     }
     checkState(
         configuredColorInfo.equals(colorInfo), "Mixing different ColorInfos is not supported.");
