@@ -856,6 +856,69 @@ class PropertiesUiTest {
      * move together (the choice with them), up or down their values move by as much – each change one call; their ease,
      * all of them chosen, and removed together; a tap beside the points lets them go.
      */
+    /**
+     * Points on top of each other (X and Y the same at a keyframe): the first tap marks one, the next tap the other, and so
+     * on; a drag there takes the marked one – Y could not be reached under X before.
+     */
+    @Test
+    fun tapsOnPointsOnTopOfEachOtherMarkEachInTurn() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf("position" to listOf(
+                UiKf(2f, 200L, "Linear", listOf(500.0, 500.0)), UiKf(6f, 600L, "Linear", listOf(100.0, 900.0)),
+            )))
+        }
+        val st = state(fake).apply { playhead = 4f }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        val graph = rule.onNodeWithTag("kfgraphview:position").performScrollTo()
+        val (lo, hi) = graphRange(fake.p.kf.getValue("position"))
+        fun yOf(v: Double, h: Float) = (10f + (1 - (v - lo) / (hi - lo)) * (h - 20f)).toFloat()
+        fun drag(to: Double) {
+            graph.performTouchInput {
+                val x = width * 2f / 8f
+                down(Offset(x, yOf(500.0, height.toFloat()))); for (i in 1..10) moveTo(Offset(x, yOf(500.0 + (to - 500.0) * i / 10, height.toFloat()))); up()
+            }
+            rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        }
+        fun tap() { graph.performTouchInput { click(Offset(width * 2f / 8f, yOf(500.0, height.toFloat()))) }; rule.mainClock.advanceTimeBy(100); rule.waitForIdle() }
+        // the first tap: X (and the playhead to the keyframe); the second: Y; the third X again, the fourth Y – quick
+        // taps, none of them a double tap (that makes the graph big)
+        tap()
+        assertEquals(2f, st.playhead, 1e-4f)
+        tap(); tap(); tap()
+        assertEquals(1, rule.onAllNodesWithTag("kfgraphview:position").fetchSemanticsNodes().size)
+        rule.onRoot().captureRoboImage("$dir/31m_graf_markerad_y.png")
+        // a drag there moves the marked one: Y
+        fake.log.clear()
+        drag(700.0)
+        assertEquals(1, fake.log.size)
+        assertTrue(fake.log[0], fake.log[0].startsWith("value position 200 [500.0, "))
+        assertTrue(fake.log[0], fake.log[0].substringAfter("[500.0, ").removeSuffix("]").toDouble() > 600.0)
+    }
+
+    /** Without a tap the first one (X) is taken where they lie on top of each other, as before. */
+    @Test
+    fun withoutATapTheFirstOfPointsOnTopIsTaken() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf("position" to listOf(
+                UiKf(2f, 200L, "Linear", listOf(500.0, 500.0)), UiKf(6f, 600L, "Linear", listOf(100.0, 900.0)),
+            )))
+        }
+        val st = state(fake).apply { playhead = 4f }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        val graph = rule.onNodeWithTag("kfgraphview:position").performScrollTo()
+        val (lo, hi) = graphRange(fake.p.kf.getValue("position"))
+        fun yOf(v: Double, h: Float) = (10f + (1 - (v - lo) / (hi - lo)) * (h - 20f)).toFloat()
+        graph.performTouchInput {
+            val x = width * 2f / 8f
+            down(Offset(x, yOf(500.0, height.toFloat()))); for (i in 1..10) moveTo(Offset(x, yOf(500.0 - 200.0 * i / 10, height.toFloat()))); up()
+        }
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        assertEquals(1, fake.log.size)
+        assertTrue(fake.log[0], fake.log[0].startsWith("value position 200 [") && fake.log[0].endsWith(", 500.0]"))
+    }
+
     @Test
     fun severalKeyframesAreChosenAndChangedTogether() {
         val fake = FakeProps().apply {

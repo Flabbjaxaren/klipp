@@ -785,6 +785,10 @@ internal fun KfGraph(
     var lift by remember { mutableStateOf<GroupLift?>(null) }
     // the box a long press beside the points draws (what is in it is chosen on release)
     var boxSel by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    // the point marked (its keyframe's media time, its component): where points lie on top of each other a tap marks the
+    // next of them, and a drag there takes the marked one
+    var marked by remember { mutableStateOf<Pair<Long, Int>?>(null) }
+    androidx.compose.runtime.LaunchedEffect(anim.key) { marked = null }
     androidx.compose.runtime.LaunchedEffect(anim.keys) { value = null; infl = null; retime = null; shift = null; lift = null }
     val sortedState = rememberUpdatedState(remember(anim.keys) { anim.keys.sortedBy { it.t } })
     // the value scale stays put while the graph is open (a dragged point moves, not the axis); it only grows when a
@@ -866,14 +870,26 @@ internal fun KfGraph(
                                     if (d < best) { best = d; handle = Triple(k, false, seg) }
                                 }
                             }
-                            // the nearest of points and handles wins (a point beats a handle at the same distance)
+                            // the nearest of points and handles wins (a point beats a handle at the same distance); points on
+                            // top of the nearest one (on the screen) are a stack: of those the marked one is taken
                             var point: Pair<UiKf, Int>? = null
                             var bestPoint = grab
+                            val hits = ArrayList<Triple<UiKf, Int, Float>>()
                             for (k in ks) for (c in k.v.indices) {
                                 val d = kotlin.math.hypot(g.x(k.t) - down.position.x, g.y(k.v[c]) - down.position.y)
-                                if (d < bestPoint) { bestPoint = d; point = k to c }
+                                if (d < grab) hits += Triple(k, c, d)
                             }
-                            if (point != null && bestPoint <= best) handle = null else point = null
+                            var stack: List<Pair<UiKf, Int>> = emptyList()
+                            hits.minByOrNull { it.third }?.let { n ->
+                                val at = Offset(g.x(n.first.t), g.y(n.first.v[n.second]))
+                                val on = STACK_DP.dp.toPx()
+                                stack = hits.filter { (Offset(g.x(it.first.t), g.y(it.first.v[it.second])) - at).getDistance() <= on }
+                                    .map { it.first to it.second }.sortedWith(compareBy({ it.first.t }, { it.second }))
+                                val m = marked
+                                point = stack.firstOrNull { m != null && it.first.mt == m.first && it.second == m.second } ?: (n.first to n.second)
+                                bestPoint = n.third
+                            }
+                            if (point != null && bestPoint <= best) handle = null else { point = null; stack = emptyList() }
                             // beside the points: on the playhead line a drag moves the playhead (it catches on the
                             // keyframes' times); anywhere else it moves the view – other times and values come into
                             // sight, with one finger or two. The graph keeps the drag: the panel scrolls beside it
@@ -1067,8 +1083,11 @@ internal fun KfGraph(
                             if (longPressed && !moved) return@awaitEachGesture
                             val h = handle; val pt = point
                             // a second tap close to the first one, soon after it: the double tap's (after the tap's own jump);
-                            // not while points are chosen – a tap there chooses
-                            if (!moved && double != null && chosenMts.isEmpty()) {
+                            // not while points are chosen – a tap there chooses – nor on points on top of each other: each tap
+                            // there marks the next
+                            val onStack = pt != null && stack.size > 1
+                            if (onStack) lastTap = 0L
+                            if (!moved && double != null && chosenMts.isEmpty() && !onStack) {
                                 val twice = upAt - lastTap < viewConfiguration.doubleTapTimeoutMillis && (down.position - lastTapAt).getDistance() < 40.dp.toPx()
                                 if (twice) {
                                     lastTap = 0L
@@ -1112,6 +1131,7 @@ internal fun KfGraph(
                                 }
                                 pt != null && moved -> value?.let { (_, c, nv) ->
                                     haptics.confirm()
+                                    marked = pt.first.mt to c
                                     if (abs(nv - pt.first.v[c]) < 1e-9) value = null
                                     else a.onValue?.invoke(pt.first, pt.first.v.toMutableList().also { it[c] = nv })
                                 }
@@ -1121,8 +1141,17 @@ internal fun KfGraph(
                                     chosenMts = if (pt.first.mt in chosenMts) chosenMts - pt.first.mt else chosenMts + pt.first.mt
                                     keepChosen()
                                 }
-                                pt != null -> { haptics.tick(); a.onJump(pt.first.t) }
-                                h == null && !moved -> { if (chosenMts.isNotEmpty()) a.view.clearSel(); a.onJump(g.t(down.position.x)) }
+                                pt != null -> {
+                                    haptics.tick()
+                                    // the point tapped is marked; tapped again where several lie on top of each other: the next of them
+                                    val m = marked
+                                    val again = m != null && m.first == pt.first.mt && m.second == pt.second
+                                    val i = stack.indexOfFirst { it.first.mt == pt.first.mt && it.second == pt.second }
+                                    val next = if (again && stack.size > 1 && i >= 0) stack[(i + 1) % stack.size] else pt
+                                    marked = next.first.mt to next.second
+                                    a.onJump(next.first.t)
+                                }
+                                h == null && !moved -> { if (chosenMts.isNotEmpty()) a.view.clearSel(); marked = null; a.onJump(g.t(down.position.x)) }
                             }
                             if (live) a.onLive?.invoke(null)
                         }
@@ -1168,15 +1197,19 @@ internal fun KfGraph(
                 val here = anim.atPlayhead?.mt
                 val chosenNow = if (choosing) anim.view.chosen(anim).map { it.mt }.toSet() else emptySet()
                 val half = 5.dp.toPx()
-                for (k in ks) for (c in k.v.indices.reversed()) {
+                // (the marked point last, on top of any under it: ringed)
+                val mk = marked?.let { m -> ks.firstOrNull { it.mt == m.first }?.takeIf { m.second < it.v.size }?.let { it to m.second } }
+                val order = ks.flatMap { k -> k.v.indices.reversed().map { k to it } }.let { l -> if (mk == null) l else l.filter { it.first.mt != mk.first.mt || it.second != mk.second } + mk }
+                for ((k, c) in order) {
                     val center = Offset(g.x(k.t), g.y(k.v[c]))
-                    val hc = half + under(c)
+                    val isMarked = mk != null && k.mt == mk.first.mt && c == mk.second
+                    val hc = if (isMarked) half + 1.dp.toPx() else half + under(c)
                     val tl = Offset(center.x - hc, center.y - hc)
                     val sq = Size(hc * 2, hc * 2)
                     val col = graphColor(c)
                     val on = k.mt in chosenNow
-                    drawRect(if (k.mt == here || on) col else K.Bg, tl, sq)
-                    drawRect(col, tl, sq, style = Stroke(2.dp.toPx()))
+                    drawRect(if (k.mt == here || on || isMarked) col else K.Bg, tl, sq)
+                    drawRect(if (isMarked) K.OnSurface else col, tl, sq, style = Stroke(2.dp.toPx()))
                     if (on) {
                         val o = 4.dp.toPx()
                         drawRect(K.OnSurface, Offset(tl.x - o, tl.y - o), Size(sq.width + 2 * o, sq.height + 2 * o), style = Stroke(1.5f.dp.toPx()))
@@ -1210,6 +1243,9 @@ internal fun KfGraph(
         under()
     }
 }
+
+/** Points closer than this on the screen lie on top of each other in a graph (a tap there marks the next of them). */
+private const val STACK_DP = 8f
 
 /**
  * The graph's value zoom, in the [GRAPH_TRAIL] beside it: a track with + (finer) at the top and − (wider) at the bottom.
