@@ -591,7 +591,10 @@ private fun LivePreviewOf(
                         cv.restoreToCount(saved)
                         if (alpha != null) {
                             // (the mask lies in the stabilized frame, as in playback's chain: after the stabilization)
-                            drawImage(alpha, dstOffset = dstOff, dstSize = dstSize, blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+                            // over the whole layer, its edge values carried on past the picture's edge: drawn only over the
+                            // picture, the picture's own soft edge pixels (partly covered) kept part of it – a faint line
+                            // along a cropped-away edge
+                            cv.drawRect(-iw / 2 - 1, -ih / 2 - 1, iw / 2 + 1, ih / 2 + 1, LayerAlpha.paint(alpha, dstOff, dstSize))
                             cv.restore()
                         }
                     }
@@ -717,6 +720,26 @@ internal object LayerAlpha {
         val out = runCatching { make(at, raw) }.getOrNull() ?: return null
         synchronized(cache) { cache[key] = out }
         return out
+    }
+
+    /**
+     * The paint that keeps of a layer what [alpha] keeps (DST_IN), the alpha image lying at [off] in size [size], its edge
+     * values going on outside it (clamped) – so a picture's soft edge pixels go where its edge is cut away and stay where
+     * it isn't.
+     */
+    fun paint(alpha: ImageBitmap, off: IntOffset, size: IntSize): android.graphics.Paint {
+        val b = alpha.asAndroidBitmap()
+        val shader = android.graphics.BitmapShader(b, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP).apply {
+            setLocalMatrix(android.graphics.Matrix().apply {
+                setRectToRect(android.graphics.RectF(0f, 0f, b.width.toFloat(), b.height.toFloat()),
+                    android.graphics.RectF(off.x.toFloat(), off.y.toFloat(), (off.x + size.width).toFloat(), (off.y + size.height).toFloat()),
+                    android.graphics.Matrix.ScaleToFit.FILL)
+            })
+        }
+        return android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply {
+            this.shader = shader
+            xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN)
+        }
     }
 
     internal fun make(fx: se.gendut.klipp.engine.LayerFx, raw: ImageBitmap): ImageBitmap {
