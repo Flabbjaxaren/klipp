@@ -85,7 +85,9 @@ object VideoStill {
      * (Composition.HDR_MODE_*, as the preview and an SDR export do it); KEEP_HDR for SDR files.
      */
     fun grabFrame(context: Context, uri: Uri, sec: Double, box: Int, waitMs: Long = WAIT_MS,
-                  hdrMode: Int = androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR): Frame? {
+                  hdrMode: Int = androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR,
+                  /** The HLG export's picture: the frame as HLG code values – an HDR file's signal as it is (hdrMode on the GPU), an SDR one through BT.2408 (KlippHlgPass). */
+                  hlg: Boolean = false): Frame? {
         check(Looper.myLooper() != Looper.getMainLooper())
         val app = context.applicationContext
         val latch = CountDownLatch(1)
@@ -106,7 +108,9 @@ object VideoStill {
                     // the proxy's headroom back first (as playback), the read, then a small picture for the encoder
                     // (whose output is thrown away)
                     .setEffects(androidx.media3.transformer.Effects(emptyList(), listOfNotNull(
-                        Headroom.decodeFor(uri), capture, androidx.media3.effect.Presentation.createForHeight(144),
+                        Headroom.decodeFor(uri),
+                        if (hlg) androidx.media3.effect.KlippHlgPass(GradeNodeEffect(GradeNode(Int.MIN_VALUE + 1, sdrToHlg = true).params())) else null,
+                        capture, androidx.media3.effect.Presentation.createForHeight(144),
                     )))
                     .build()
                 val t = Transformer.Builder(app)

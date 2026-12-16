@@ -90,6 +90,13 @@ object FrameHolds {
     private const val KEEP = androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR
 
     /**
+     * Klipp's own mode, not Media3's: the HLG export's freeze frame of an ungraded HDR clip – its HLG signal as it is, as
+     * the clip itself goes into that export (KlippHlgPass), not tone mapped to SDR and widened back. Its picture holds
+     * HLG code values; the export adds no SDR → HLG conversion to it.
+     */
+    const val HLG = -2
+
+    /**
      * A picture's key: the file (with its generation, F08), the frame's time (ms) and how a composition with [hdrMode]
      * brings the clip to the effects ([colourOf]).
      */
@@ -107,7 +114,7 @@ object FrameHolds {
      */
     fun colourOf(uri: Uri, hdrMode: Int = KEEP): String =
         "c" + (if (androidx.media3.effect.KlippPrecision.highPrecision) "f" else "8") + (if (androidx.media3.effect.KlippPrecision.sdrYuv) "y" else "") +
-            (toneOf(uri, hdrMode)?.let { "|tm$it" } ?: "")
+            (toneOf(uri, hdrMode)?.let { if (hdrMode == HLG) "|hlg" else "|tm$it" } ?: "")
 
     /**
      * The tone mapping an HDR clip's freeze frame is made with in a composition with [hdrMode]: the composition's own when
@@ -308,9 +315,11 @@ object FrameHolds {
     private fun take(c: Context, uri: Uri, sec: Double, side: Int, waitMs: Long, hdrMode: Int): Picture {
         taker?.let { return it(c, uri, sec, side, waitMs, hdrMode) }
         val hdr = Perf.isHdr(c, uri) == true
-        val tone = if (hdr) toneFor(hdrMode) else KEEP
-        VideoStill.grabFrame(c, uri, sec, side, waitMs, tone)?.let { f ->
-            return pictureOf(f, HoldImage.FROM_CHAIN or (if (hdr) HoldImage.TONE_MAPPED else 0), if (hdr) tone else 0)
+        // (HLG: the HDR file decoded as HDR – the GPU's tone mapping path, which the marker then skips)
+        val hlg = hdr && hdrMode == HLG
+        val tone = if (hlg) androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL else if (hdr) toneFor(hdrMode) else KEEP
+        VideoStill.grabFrame(c, uri, sec, side, waitMs, tone, hlg = hlg)?.let { f ->
+            return pictureOf(f, HoldImage.FROM_CHAIN or (if (hdr && !hlg) HoldImage.TONE_MAPPED else 0), if (hdr && !hlg) tone else 0)
         }
         se.gendut.klipp.CrashReport.note("freeze frame: no frame from the video chain for ${uri.lastPathSegment} at $sec s – Android's frame grabber (8 bits)")
         val r = MediaMetadataRetriever()
@@ -323,7 +332,8 @@ object FrameHolds {
                 bmp = Bitmap.createScaledBitmap(bmp, Math.round(bmp.width * k), Math.round(bmp.height * k), true)
             }
             if (bmp.config != Bitmap.Config.ARGB_8888) bmp = bmp.copy(Bitmap.Config.ARGB_8888, false)
-            // (an HDR file's frame: tone-mapped by Android)
+            // (an HDR file's frame: tone-mapped by Android; the HLG export's picture holds HLG code values: BT.2408)
+            if (hlg) bmp = SdrHlg.bitmap(bmp)
             return pictureOf(bmp, if (hdr) HoldImage.TONE_MAPPED else 0)
         } finally {
             r.release()

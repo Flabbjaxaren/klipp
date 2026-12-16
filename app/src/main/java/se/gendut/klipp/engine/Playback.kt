@@ -392,7 +392,12 @@ object CompositionBuilder {
             val holdSrc = seg.src as? SegSrc.Still
             // a picture in the project (Stills): the image itself, as a freeze frame is shown, whatever part of it plays
             val picture = (originalUriOf(seg.src.item) ?: uri).takeIf { Stills.isStillFile(it) }?.path?.let(::File)
-            val still = picture ?: holdSrc?.let { st -> (originalUriOf(st.item) ?: uri).let { u -> if (fullStills) FrameHolds.fullFile(u, st.sec, hdrMode) else FrameHolds.file(u, st.sec, hdrMode) } }
+            // (the HLG export: an ungraded HDR clip's freeze frame as its HLG signal, as the clip itself goes in – FrameHolds.HLG;
+            // it then gets no SDR → HLG conversion below)
+            val hlgHold = hlg && hdrMode == androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL && holdSrc != null && seg.clip?.let { cl -> grades[cl.id]?.chain?.all { it.isNeutral } != false } != false &&
+                Perf.cachedHdr(originalUriOf(seg.src.item) ?: uri) == true
+            val holdMode = if (hlgHold) FrameHolds.HLG else hdrMode
+            val still = picture ?: holdSrc?.let { st -> (originalUriOf(st.item) ?: uri).let { u -> if (fullStills) FrameHolds.fullFile(u, st.sec, holdMode) else FrameHolds.file(u, st.sec, holdMode) } }
             if (holdSrc != null && still == null) continue
             // live playback with one renderer: the freeze frame as video, read on into by the same renderer – its picture's
             // values over a carrier (see HoldVideos); made in the background – the image until it is there. Not next to HDR.
@@ -479,7 +484,7 @@ object CompositionBuilder {
                 // in the HLG export a clip whose grade doesn't end in OpenDRT (ungraded, a film last, a LUT) is SDR: to HLG (BT.2408)
                 // – an ungraded one only if its input is SDR: HDR input goes into the HLG file as it is, not tone mapped
                 // to SDR and widened back (KlippHlgPass; the export tone maps on the GPU so the input stays HDR)
-                listOfNotNull(if (hlg && c != null && grades[c.id]?.hlgReady != true) GradeNodeEffect(GradeNode(Int.MIN_VALUE + 1, sdrToHlg = true).params()).let { toHlg ->
+                listOfNotNull(if (hlg && c != null && !hlgHold && grades[c.id]?.hlgReady != true) GradeNodeEffect(GradeNode(Int.MIN_VALUE + 1, sdrToHlg = true).params()).let { toHlg ->
                     if (cachedPoint < 0 && grades[c.id]?.chain?.all { it.isNeutral } != false) androidx.media3.effect.KlippHlgPass(toHlg) else toHlg
                 } else null)
             // playback: 4K material is downscaled to the preview size before the nodes and the film (same
@@ -2098,6 +2103,10 @@ object Exporter {
         mix: se.gendut.klipp.engine.mix.ContinuousExport.Mix? = null,
     ): Result<Uri> {
         runCatching { FrameHolds.await(context, FrameHolds.holdsOf(s, uriOf), hdrMode) }.onFailure { return Result.failure(it) } // (A15-F23: this attempt's tone mapping)
+        // the HLG export: an HDR clip's freeze frames also as its HLG signal (an ungraded clip's, FrameHolds.HLG)
+        // (not in the attempt where the decoder tone maps: its clips come in as SDR, their freeze frames so too)
+        if (settings.hlg && hdrMode == androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL) runCatching { FrameHolds.await(context, FrameHolds.holdsOf(s, uriOf).filter { Perf.cachedHdr(it.first) == true }, FrameHolds.HLG) }
+            .onFailure { return Result.failure(it) }
         // keeping HDR: the titles at the signal's SDR white and the empty stretches black in HDR (HdrKeep; may encode once)
         // (only the plan's HDR keeps it: an SDR export of SDR clips runs in the same mode, ExportPlan gives it hdr = false)
         val hdrKeep = if (!settings.hdr || hdrMode != androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR) null else

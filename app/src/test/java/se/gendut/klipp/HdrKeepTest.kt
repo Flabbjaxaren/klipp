@@ -156,6 +156,24 @@ class HdrKeepTest {
     }
 
     /** The SDR video clips are named (an HDR export can't take them, see ExportPlan.Kind.HDR_SDR_VIDEO); not yet probed: not counted. */
+    @Test fun theHlgExportsFreezeFrameOfAnHdrClipIsAPictureOfItsOwn() {
+        // an HDR clip's freeze frame in the HLG export holds its HLG signal: another picture than the tone-mapped one
+        // (never shown for it, nor it for this); an SDR clip's is the same in every mode
+        val gl = androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
+        try {
+            se.gendut.klipp.engine.Perf.hdrForTest(uriOf(1)!!, true)
+            se.gendut.klipp.engine.Perf.hdrForTest(uriOf(2)!!, false)
+            val hlg = se.gendut.klipp.engine.FrameHolds.colourOf(uriOf(1)!!, se.gendut.klipp.engine.FrameHolds.HLG)
+            assertTrue(hlg, hlg.endsWith("|hlg"))
+            assertTrue(hlg != se.gendut.klipp.engine.FrameHolds.colourOf(uriOf(1)!!, gl))
+            assertTrue(se.gendut.klipp.engine.FrameHolds.key(uriOf(1)!!, 2.0, se.gendut.klipp.engine.FrameHolds.HLG) != se.gendut.klipp.engine.FrameHolds.key(uriOf(1)!!, 2.0, gl))
+            assertEquals(se.gendut.klipp.engine.FrameHolds.colourOf(uriOf(2)!!, gl), se.gendut.klipp.engine.FrameHolds.colourOf(uriOf(2)!!, se.gendut.klipp.engine.FrameHolds.HLG))
+        } finally {
+            se.gendut.klipp.engine.Perf.hdrForTest(uriOf(1)!!, null)
+            se.gendut.klipp.engine.Perf.hdrForTest(uriOf(2)!!, null)
+        }
+    }
+
     @Test fun sdrVideoClipsAreNamed() {
         val s = snapshot(lastAt = 10.0, total = 40.0)
         val ctx = org.robolectric.RuntimeEnvironment.getApplication()
