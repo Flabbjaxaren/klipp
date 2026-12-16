@@ -502,7 +502,7 @@ internal fun LaneTrack(
                             val near = stops.minByOrNull { abs(xOf(it) - c.position.x) }?.takeIf { abs(xOf(it) - c.position.x) <= 10.dp.toPx() }
                             if (near != null && near != caughtAt) haptics.tick()
                             caughtAt = near
-                            a.onJump(near ?: tOf(c.position.x)); c.consume()
+                            a.onJump(near ?: snapFrame(tOf(c.position.x))); c.consume()
                         }
                     } } catch (e: kotlin.coroutines.cancellation.CancellationException) { drag = null; v.snapAt = null; throw e }
                     val d = drag
@@ -512,7 +512,8 @@ internal fun LaneTrack(
                     when {
                         d != null -> { haptics.confirm(); a.onMove(d.first, d.second); a.onJump(d.second) }
                         hit != null && !moved -> { haptics.tick(); a.onJump(hit.t) }
-                        !moved -> a.onJump(tOf(down.position.x))
+                        // (on a whole frame, as the timeline puts it: a keyframe added there lies on the frame shown)
+                        !moved -> a.onJump(snapFrame(tOf(down.position.x)))
                     }
                     if (!moved) pick?.invoke()
                 }
@@ -1060,7 +1061,7 @@ internal fun KfGraph(
                                         // the playhead catches on a keyframe's time near the finger
                                         val k = ks.minByOrNull { abs(g.x(it.t) - ch.position.x) }?.takeIf { abs(g.x(it.t) - ch.position.x) <= snapPx }
                                         catch(k?.mt)
-                                        a.onJump(k?.t ?: g.t(ch.position.x))
+                                        a.onJump(k?.t ?: snapFrame(g.t(ch.position.x)))
                                     }
                                     else -> {
                                         if (!axisSet) {
@@ -1174,7 +1175,7 @@ internal fun KfGraph(
                                     marked = next.first.mt to next.second
                                     a.onJump(next.first.t)
                                 }
-                                h == null && !moved -> { if (chosenMts.isNotEmpty()) a.view.clearSel(); marked = null; a.onJump(g.t(down.position.x)) }
+                                h == null && !moved -> { if (chosenMts.isNotEmpty()) a.view.clearSel(); marked = null; a.onJump(snapFrame(g.t(down.position.x))) }
                             }
                             if (live) a.onLive?.invoke(null)
                         }

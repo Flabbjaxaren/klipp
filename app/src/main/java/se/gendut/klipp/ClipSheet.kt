@@ -672,7 +672,8 @@ private fun GraphRuler(anim: AnimUi, lead: Dp = GRAPH_NAMES,
                             val near = stops.minByOrNull { abs(xOf(it) - x) }?.takeIf { abs(xOf(it) - x) <= 10.dp.toPx() }
                             if (near != null && near != caught) haptics.tick()
                             caught = near
-                            a.onJump(near ?: tOf(x))
+                            // (on a whole frame, as the timeline puts it)
+                            a.onJump(near ?: snapFrame(tOf(x)))
                         }
                         // a tap puts it there when the finger lifts; a drag along scrubs; a pull down is the sheet's (to close it)
                         var scrubbing = false

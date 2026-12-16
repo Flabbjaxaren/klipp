@@ -65,6 +65,16 @@ object CompositionBuilder {
     private const val UPPER_TAIL = 0.2
 
     /**
+     * The slot (timeline µs) a frame at timeline time [tUs] is shown on in playback – the timeline's frame grid at [fps],
+     * FrameGrid's rule (the slot nearest it), not before [firstUs]; [first]: [tUs] is a segment's start – its first slot
+     * (at or after it).
+     */
+    internal fun previewSlotUs(tUs: Long, firstUs: Long, fps: Double, first: Boolean = false): Long {
+        val grid = FrameGrid(fps)
+        return if (first) grid.timeOf(grid.slotAtOrAfter(tUs)) else maxOf(grid.timeOf(grid.slotOf(tUs)), firstUs)
+    }
+
+    /**
      * The tail an upper layer's clip really gets: [room] (up to [UPPER_TAIL], or to the layer's next clip) – but no more
      * than the file has after the clip's end ([left], timeline seconds; null = not known), in whole frames less one (a
      * file's length may run a little past its last frame). A clip that plays to the end of its file has no material
@@ -438,9 +448,21 @@ object CompositionBuilder {
                 val g = grades[cl.id] ?: return@let null
                 if (g.needsClock || liveGrades) { pts: Long -> time.seconds(planner?.sourceOf(pts) ?: pts)?.let { t -> Reversals.originalTime(cl.item, cl.sourceAt(t)) } } else null
             }
-            // the source time at the slot itself: manual mask keyframes (animation) are taken there (LayerMask.atFor)
-            val slotClock: ((Long) -> Double?)? = if (clock == null || planner == null) null else c?.let { cl ->
-                { pts: Long -> time.seconds(pts)?.let { t -> Reversals.originalTime(cl.item, cl.sourceAt(t)) } }
+            // the source time at the slot itself: manual mask keyframes (animation) are taken there (LayerMask.atFor).
+            // Playback has no fill: the slot is the one the frame is shown on (FrameGrid's rule, as the export's planner
+            // keeps it) – at the frame's own time a keyframe that closes a crop still showed a sliver on its own frame
+            // (the camera's frame half a slot before the playhead), which the export doesn't
+            val slotClock: ((Long) -> Double?)? = if (clock == null) null else c?.let { cl ->
+                if (planner != null) { pts: Long -> time.seconds(pts)?.let { t -> Reversals.originalTime(cl.item, cl.sourceAt(t)) } }
+                else if (fps > 0.0) {
+                    // (the slot from the frame's timeline time, as the time base reads its timestamp; not before the
+                    // segment's first slot – its first frame is shown from there)
+                    val firstUs = previewSlotUs(Math.round(seg.start * 1e6), Long.MIN_VALUE, fps, first = true);
+                    { pts: Long ->
+                        time.seconds(pts)?.let { t -> previewSlotUs(Math.round(t * 1e6), firstUs, fps) / 1e6 }
+                            ?.let { t -> Reversals.originalTime(cl.item, cl.sourceAt(t)) }
+                    }
+                } else null
             }
             // the film's sizes in pixels follow the export's input – the original, unscaled (see FilmFx.Frame); at the
             // export itself that is this image, so the scale is 1 there

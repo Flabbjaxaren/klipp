@@ -1148,6 +1148,27 @@ class PropertiesUiTest {
         assertEquals("right stops", 0.4f, 1f - m.cx - m.w / 2f, 1e-4f)
     }
 
+    /**
+     * A tap in the graph (or along a lane) puts the playhead on a whole frame, as the timeline does: a keyframe added
+     * there lay between two frames, and the frame shown (taken at its slot) was a part of a frame before it.
+     */
+    @Test
+    fun aTapInTheGraphPutsThePlayheadOnAWholeFrame() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf("scale" to listOf(UiKf(1f, 100L, "Linear", listOf(50.0)), UiKf(6f, 600L, "Linear", listOf(100.0)))))
+        }
+        val st = state(fake).apply { playhead = 7f }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        for (f in listOf(2.517f, 3.333f, 4.71f)) {
+            rule.onNodeWithTag("kfgraphview:scale").performScrollTo().performTouchInput { click(Offset(width * f / 8f, height * 0.5f)) }
+            rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+            val frames = st.playhead * projectFps
+            assertEquals("$f → ${st.playhead}", Math.round(frames).toDouble(), frames, 1e-3)
+            assertEquals(f, st.playhead, 0.1f)
+        }
+    }
+
     /** A value let go that nothing keeps (the keyframes never change): what the drag showed goes a moment later. */
     @Test
     fun aValueNotKeptGoesAMomentLater() {
