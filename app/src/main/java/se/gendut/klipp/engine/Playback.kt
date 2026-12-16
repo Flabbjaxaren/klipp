@@ -2175,8 +2175,11 @@ object Exporter {
         if (st.bitrateMbps > 0f) v.setBitrate((st.bitrateMbps * 1_000_000).toInt())
         v.setBitrateMode(if (st.cbr) android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR else android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
         if (st.keyframeSec > 0f) v.setiFrameIntervalSeconds(st.keyframeSec)
-        // 10-bit in SDR: Main10 with the encoder's highest level (Media3 uses the profile only with a supported level)
-        val ten = if (tenBit) VideoPipeline.tenBitProfile(st.codec) else null
+        // 10-bit in SDR: Main10 with the encoder's highest level (Media3 uses the profile only with a supported level).
+        // Not in the HLG export: the encoder's format is HDR there (HlgEncoders) and Media3 sets the HDR profile itself,
+        // leaving the level to the encoder – with the highest level (6.2) the phone's encoder made 2.5–3 of 6 Mbit/s
+        // (VBR), the export that keeps HDR from the same pictures 5.8
+        val ten = if (tenBit && !st.hlg) VideoPipeline.tenBitProfile(st.codec) else null
         if (ten != null) {
             v.setEncodingProfileLevel(ten.first, ten.second)
         } else if (st.highProfile && st.codec == MimeTypes.VIDEO_H264 && !st.hdr && avcHighSupported) {
