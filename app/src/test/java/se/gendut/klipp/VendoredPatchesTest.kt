@@ -53,4 +53,15 @@ class VendoredPatchesTest {
         assertTrue(src("TexturePool.java").contains("public void klippRequireHighPrecision() {"))
         assertTrue(src("DefaultCompositorGlProgram.java").contains("GlUtil.createTexture(w, h, KlippPrecision.use(klippHdr))"))
     }
+
+    /** PQ's linear light in full precision from the EOTF on: in mediump Adreno made everything under 0.6 cd/m² black (2026-12-16). */
+    @Test fun hdrLightIsHighPrecisionFromTheEotf() {
+        val dir = listOf("../third_party/media3-effect/src/main/res/raw", "third_party/media3-effect/src/main/res/raw").map(::File).first { it.isDirectory }
+        for (name in listOf("fragment_shader_transformation_external_yuv_es3.glsl", "fragment_shader_transformation_hdr_internal_es3.glsl")) {
+            val s = File(dir, name).readText()
+            assertTrue(name, s.contains("highp vec3 scaleHdrLuminance(highp vec3 inputColor)"))
+            assertTrue(name, s.contains("highp vec3 opticalColorBt2020 =") && s.contains("highp vec4 opticalColor =") &&
+                s.contains("highp vec4 transformedColors =") && s.contains("highp vec3 clampedColors ="))
+        }
+    }
 }

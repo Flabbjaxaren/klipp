@@ -102,3 +102,12 @@ stage after the compositor reads them so – the refusal is gone. With HDR input
 is composited) the compositor's output textures (`TexturePool.klippRequireHighPrecision`) and a blend mode's copy of the
 image so far (`klippHdr`) are floating point whatever `KlippPrecision` says. Layers are mixed in the signal, as in SDR.
 Guarded by `VendoredPatchesTest`.
+
+## PQ shadows in full precision (2026-12-16)
+
+`fragment_shader_transformation_external_yuv_es3.glsl`, `fragment_shader_transformation_hdr_internal_es3.glsl`: the linear
+light after the EOTF was held in `mediump` (the shaders' default). PQ's EOTF gives 1 = 10 000 cd/m², and before
+`scaleHdrLuminance` takes it to the chain's 1 = 1000 everything under about 0.6 cd/m² is below half precision's smallest
+normal number – Adreno flushed it, and an export that keeps HDR from PQ footage lost its shadows (a channel at code 100 of
+1023 came out 0; HLG lost only codes under 14). The light is `highp` from the EOTF to the OETF. Guarded by
+`VendoredPatchesTest`.

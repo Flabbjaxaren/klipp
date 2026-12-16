@@ -272,7 +272,7 @@ highp vec3 applyOetf(highp vec3 linearColor) {
   }
 }
 
-vec3 scaleHdrLuminance(vec3 inputColor) {
+highp vec3 scaleHdrLuminance(highp vec3 inputColor) {
   const float PQ_MAX_LUMINANCE = 10000.0;
   const float HLG_MAX_LUMINANCE = 1000.0;
   if (uInputColorTransfer == COLOR_TRANSFER_ST2084) {
@@ -285,14 +285,16 @@ vec3 scaleHdrLuminance(vec3 inputColor) {
 }
 
 void main() {
-  vec3 opticalColorBt2020 =
+  // Klipp: highp – PQ's linear light (1 = 10 000 cd/m²) is below mediump's smallest normal number under
+  // 0.6 cd/m² before the scale to 1 = 1000; Adreno made those shadows black.
+  highp vec3 opticalColorBt2020 =
       applyEotf(texture(uTexSampler, vTexSamplingCoord).xyz);
-  vec4 opticalColor =
+  highp vec4 opticalColor =
       (uApplyHdrToSdrToneMapping == 1)
           ? vec4(applyBt2020ToBt709Ootf(opticalColorBt2020), 1.0)
           : vec4(scaleHdrLuminance(opticalColorBt2020), 1.0);
-  vec4 transformedColors = uRgbMatrix * opticalColor;
-  vec3 clampedColors = (uApplyHdrToSdrToneMapping == 1)
+  highp vec4 transformedColors = uRgbMatrix * opticalColor;
+  highp vec3 clampedColors = (uApplyHdrToSdrToneMapping == 1)
                            ? clamp(transformedColors.rgb, 0.0, 1.0)
                            : max(transformedColors.rgb, 0.0);
   outColor = vec4(applyOetf(clampedColors), 1.0);

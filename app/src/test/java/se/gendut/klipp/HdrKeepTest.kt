@@ -40,9 +40,9 @@ class HdrKeepTest {
     }
 
     @Test fun sdrWhiteIsTheSignalsReferenceWhite() {
-        // HLG: 75 % of the signal; PQ: 203 of 10 000 cd/m²
+        // HLG: 75 % of the signal; PQ: 203 cd/m² in the chain's light (1 = 1000 cd/m², Media3's scaleHdrLuminance)
         assertEquals(0.75, hlgOetf(HdrKeep.HLG_WHITE.toDouble()), 1e-4)
-        assertEquals(203.0 / 10000.0, HdrKeep.PQ_WHITE.toDouble(), 1e-9)
+        assertEquals(203.0 / 1000.0, HdrKeep.PQ_WHITE.toDouble(), 1e-7)
         // white stays white (BT.709 → BT.2020 keeps it neutral), at that level; alpha unchanged
         for (w in listOf(HdrKeep.HLG_WHITE, HdrKeep.PQ_WHITE)) {
             val m = HdrKeep.matrix(w)

@@ -20,7 +20,8 @@ import java.nio.ByteOrder
  * - Empty stretches (between clips, a layer's, a title after the last clip) are a short black HDR video ([black]) clipped
  *   to each – the blank image (SDR) stopped the export partway ("configured for HDR output, but received SDR input").
  *
- * [white]: where SDR white goes, BT.2408's 203 cd/m² – in HLG at 75 % of the signal, in PQ at 203 of 10 000 cd/m².
+ * [white]: where SDR white goes, BT.2408's 203 cd/m² – in HLG at 75 % of the signal, in PQ at 203 cd/m² (the chain's linear
+ * light is 1 = 1000 cd/m² for PQ too: Media3 scales PQ's EOTF by 10 on the way in and back on the way out).
  */
 class HdrKeep(val pq: Boolean, val black: File?, val blackSec: Double) {
     val white: Float get() = if (pq) PQ_WHITE else HLG_WHITE
@@ -34,8 +35,8 @@ class HdrKeep(val pq: Boolean, val black: File?, val blackSec: Double) {
             val a = 0.17883277; val b = 0.28466892; val c = 0.55991073
             ((b + kotlin.math.exp((0.75 - c) / a)) / 12.0).toFloat()
         }
-        /** PQ: 203 of 10 000 cd/m² (Media3's linear PQ: 1 = 10 000). */
-        const val PQ_WHITE = 0.0203f
+        /** PQ: 203 cd/m² in the chain's linear light, 1 = 1000 cd/m² (scaleHdrLuminance; 0.0203 made titles 20 cd/m²). */
+        const val PQ_WHITE = 0.203f
 
         /** Where an item starts reading the black file (seconds): a frame there, and 1 ms before it for the lead. */
         const val BLACK_IN_S = 1.0
