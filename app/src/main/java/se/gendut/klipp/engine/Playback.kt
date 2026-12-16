@@ -502,7 +502,7 @@ object CompositionBuilder {
             // motion); without a layer below the transparent parts become black
             val layer = c?.let { cl -> grades[cl.id]?.layer?.takeIf { it.hasAlpha } }
             val liveId = if (liveGrades) c?.id else null
-            val keyFx = layer?.key?.let { LayerFxEffect(layer, liveId, LayerFxEffect.KEY, LayerFxEffect.STRAIGHT) }
+            val keyFx = layer?.key?.let { LayerFxEffect(layer, liveId, LayerFxEffect.KEY, LayerFxEffect.STRAIGHT, hdrWhite = hdrKeep?.white ?: 0f) }
             val maskFx = layer?.let { LayerFxEffect(it, liveId, LayerFxEffect.MASK, if (upper) LayerFxEffect.STRAIGHT else LayerFxEffect.FLATTEN, clock, slotClock) }
             // (the fill after the downscale – it only resizes – and before everything that depends on the time)
             // a file stored with headroom (proxy, cache, reversed clip): its values back first (see Headroom)

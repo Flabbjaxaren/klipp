@@ -9,9 +9,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import se.gendut.klipp.engine.ChromaKey
+import se.gendut.klipp.engine.ClipGrade
 import se.gendut.klipp.engine.CompositionBuilder
 import se.gendut.klipp.engine.ExportSettings
 import se.gendut.klipp.engine.HdrKeep
+import se.gendut.klipp.engine.LayerFx
+import se.gendut.klipp.engine.LayerFxEffect
 import se.gendut.klipp.engine.Snapshot
 import se.gendut.klipp.engine.TimeBase
 import se.gendut.klipp.engine.TimedOverlay
@@ -84,6 +88,36 @@ class HdrKeepTest {
         assertTrue("a long stretch in several pieces: $lens", lens.size >= 3 && lens.all { it <= keep.pieceSec + 1e-6 })
         val gaps = (10.0 - (2.0 + 2.04)) + (40.0 - (10.0 + 2.04))
         assertEquals(gaps, lens.sum(), 0.01)
+    }
+
+    private fun field(e: LayerFxEffect, name: String) = LayerFxEffect::class.java.getDeclaredField(name).apply { isAccessible = true }
+
+    /** The key pass's SDR white (0: keyed on the chain's values as they are; the mask pass has no key). */
+    private fun keyWhites(c: androidx.media3.transformer.Composition): List<Float> =
+        c.sequences.flatMap { it.editedMediaItems }.flatMap { it.effects.videoEffects }.filterIsInstance<LayerFxEffect>()
+            .filter { field(it, "part").getInt(it) == LayerFxEffect.KEY }.map { field(it, "hdrWhite").getFloat(it) }
+
+    @Test fun theGreenScreenIsKeyedOnItsSdrValuesInAnExportThatKeepsHdr() {
+        // a green screen in HLG (signal 100/800/150 of 1023) is linear BT.2020 light in the chain: keyed on that, a quarter
+        // stayed (measured on the phone: 21 %); on what it is in SDR (the way back of the titles' matrix, sRGB's curve) it goes
+        val a = 0.17883277; val b = 0.28466892; val c = 0.55991073
+        fun lin(e: Double) = if (e <= 0.5) e * e / 3 else (b + Math.exp((e - c) / a)) / 12
+        val l = doubleArrayOf(lin(100 / 1023.0), lin(800 / 1023.0), lin(150 / 1023.0))
+        val to709 = arrayOf(doubleArrayOf(1.6605, -0.5876, -0.0728), doubleArrayOf(-0.1246, 1.1329, -0.0083), doubleArrayOf(-0.0182, -0.1006, 1.1187))
+        fun oetf(x0: Double): Double { val x = maxOf(x0, 0.0); return if (x <= 0.0031308) 12.92 * x else 1.055 * Math.pow(x, 1 / 2.4) - 0.055 }
+        val sdr = FloatArray(3) { i -> oetf((0..2).sumOf { j -> to709[i][j] * l[j] } / HdrKeep.HLG_WHITE).toFloat() }
+        val key = ChromaKey()
+        assertTrue("keyed on the linear light it stays", key.apply(FloatArray(3) { l[it].toFloat() }) > 0.2f)
+        assertEquals(0f, key.apply(sdr), 1e-6f)
+        // the export hands the key the export's white; without HDR (and in playback) 0
+        val s = snapshot(lastAt = 10.0, total = 40.0)
+        val grades = mapOf(14L to ClipGrade(layer = LayerFx(key = ChromaKey())))
+        for (pq in listOf(false, true)) {
+            val keep = HdrKeep(pq = pq, black = null, blackSec = HdrKeep.BLACK_LENGTH_S)
+            val withKeep = CompositionBuilder.build(s, uriOf, grades = grades, output = ExportSettings(hdr = true), hdrKeep = keep)!!
+            assertEquals(listOf(keep.white), keyWhites(withKeep).distinct())
+        }
+        assertEquals(listOf(0f), keyWhites(CompositionBuilder.build(s, uriOf, grades = grades, output = ExportSettings())!!).distinct())
     }
 
     @Test fun withoutHdrTheStretchesAreAsBefore() {

@@ -379,8 +379,14 @@ class LayerFxEffect(
     private val clock: ((Long) -> Double?)? = null,
     /** The source time at the frame's slot (manual keyframes – animation – are taken there; see LayerMask.atFor). Null: [clock]. */
     private val slotClock: ((Long) -> Double?)? = null,
+    /**
+     * An export that keeps HDR (HdrKeep.white; 0 = SDR): the chain's image is linear BT.2020 light there, and the key is
+     * decided on what that is in SDR – the key color is picked on the SDR picture and the math is made for its values
+     * (on the linear light a quarter of a green screen stayed).
+     */
+    private val hdrWhite: Float = 0f,
 ) : GlEffect {
-    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(fx, clip, part, out, clock, slotClock ?: clock, useHdr)
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(fx, clip, part, out, clock, slotClock ?: clock, useHdr, if (useHdr) hdrWhite else 0f)
 
     companion object {
         const val KEY = 0
@@ -390,7 +396,7 @@ class LayerFxEffect(
         const val PREMULTIPLIED = 2
     }
 
-    private class Program(private val fx0: LayerFx, private val clip: Long?, private val part: Int, private val out: Int, private val clock: ((Long) -> Double?)?, private val slotClock: ((Long) -> Double?)?, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
+    private class Program(private val fx0: LayerFx, private val clip: Long?, private val part: Int, private val out: Int, private val clock: ((Long) -> Double?)?, private val slotClock: ((Long) -> Double?)?, useHdr: Boolean, private val hdrWhite: Float) : BaseGlShaderProgram(useHdr, 1) {
         private val program = GlProgram(TetraShaders.VERTEX, Shaders.FRAGMENT).apply {
             setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
         }
@@ -414,6 +420,7 @@ class LayerFxEffect(
                 program.setFloatUniform("uSoft", k?.softness ?: 0f)
                 program.setFloatUniform("uSpill", k?.spill ?: 0f)
                 program.setFloatUniform("uDom", (k?.dominant ?: 1).toFloat())
+                program.setFloatUniform("uHdrWhite", hdrWhite)
                 // animated: the position at the frame's source time (without a clock, the first keyframe's)
                 val img = clock?.invoke(presentationTimeUs); val slot = slotClock?.invoke(presentationTimeUs)
                 val m = fx.mask?.takeIf { part == MASK }?.let { if (it.animated) (if (img == null && slot == null) it.at(it.keys.first().t) else it.atFor(img, slot)) else it }
@@ -445,7 +452,9 @@ class LayerFxEffect(
     }
 
     private object Shaders {
-        // same math as ChromaKey.apply and LayerMask.coverage
+        // same math as ChromaKey.apply and LayerMask.coverage (in an export that keeps HDR the key on the image's SDR values:
+        // linear BT.2020 → BT.709 (BT.2087's inverse) over the reference white, sRGB's curve – the way back of the titles'
+        // KlippSdrOverlay; the spill's change carried back to the linear light)
         const val FRAGMENT = """#version 100
 precision highp float;
 uniform sampler2D uTexSampler;
@@ -455,6 +464,7 @@ uniform float uTol;
 uniform float uSoft;
 uniform float uSpill;
 uniform float uDom;
+uniform float uHdrWhite;
 uniform float uCropOn;
 uniform vec2 uCropC;
 uniform vec2 uCropSize;
@@ -469,20 +479,32 @@ uniform float uAspect;
 uniform float uOut;
 varying vec2 vTexSamplingCoord;
 vec2 cbcr(vec3 c) { return vec2(-0.1146 * c.r - 0.3854 * c.g + 0.5 * c.b, 0.5 * c.r - 0.4542 * c.g - 0.0458 * c.b); }
+const mat3 TO709 = mat3(1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187);
+const mat3 TO2020 = mat3(0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0114, 0.8956);
+float oetf(float x) { x = max(x, 0.0); return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1.0 / 2.4) - 0.055; }
+float eotf(float e) { return e <= 0.04045 ? e / 12.92 : pow((e + 0.055) / 1.055, 2.4); }
 void main() {
   vec4 c = texture2D(uTexSampler, vTexSamplingCoord);
   vec3 rgb = c.rgb;
   float a = c.a;
   if (uKeyOn > 0.5) {
+    vec3 s = rgb;
+    if (uHdrWhite > 0.0) {
+      vec3 l = TO709 * rgb / uHdrWhite;
+      s = vec3(oetf(l.r), oetf(l.g), oetf(l.b));
+    }
+    vec3 s0 = s;
     vec2 k = cbcr(uKey);
-    vec2 p = cbcr(rgb);
+    vec2 p = cbcr(s);
     float kk = max(dot(k, k), 0.0025);
     float along = dot(p, k) / kk;
     float d = length(p - along * k) / sqrt(kk) / max(along, 0.2) + max(0.0, 0.6 - along);
     a *= smoothstep(uTol, uTol + uSoft + 0.0001, d);
-    if (uDom > 1.5) rgb.b = mix(rgb.b, min(rgb.b, max(rgb.r, rgb.g)), uSpill);
-    else if (uDom > 0.5) rgb.g = mix(rgb.g, min(rgb.g, max(rgb.r, rgb.b)), uSpill);
-    else rgb.r = mix(rgb.r, min(rgb.r, max(rgb.g, rgb.b)), uSpill);
+    if (uDom > 1.5) s.b = mix(s.b, min(s.b, max(s.r, s.g)), uSpill);
+    else if (uDom > 0.5) s.g = mix(s.g, min(s.g, max(s.r, s.b)), uSpill);
+    else s.r = mix(s.r, min(s.r, max(s.g, s.b)), uSpill);
+    if (uHdrWhite > 0.0) rgb += TO2020 * (vec3(eotf(s.r), eotf(s.g), eotf(s.b)) - vec3(eotf(s0.r), eotf(s0.g), eotf(s0.b))) * uHdrWhite;
+    else rgb = s;
   }
   if (uCropOn > 0.5) {
     vec2 q0 = vec2(vTexSamplingCoord.x, 1.0 - vTexSamplingCoord.y);
