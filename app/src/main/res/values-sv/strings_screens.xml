@@ -394,7 +394,7 @@
     <string name="videopicker_allow">Ge åtkomst</string>
     <string name="videopicker_none">Inga videor hittades på telefonen.</string>
     <string name="videopicker_clear">Rensa</string>
-    <string name="exportui_note_hlg">HLG (Rec.2100, 1000 nits). Klipp vars gradering slutar i en OpenDRT-nod får hela HDR-omfånget; allt annat – ograderade klipp, en film eller LUT sist, titlar och textningar – omvandlas från SDR (BT.2408, vitt på 75 %). 10-bitars HEVC. Förhandsvisningen förblir SDR.</string>
+    <string name="exportui_note_hlg">HLG (Rec.2100, 1000 nits). Klipp vars gradering slutar i en OpenDRT-nod får hela HDR-omfånget, och ograderade HDR-klipp går in som de är; allt annat – SDR-klipp, graderade HDR-klipp utan OpenDRT sist, en film eller LUT sist, titlar och textningar – omvandlas från SDR (BT.2408, vitt på 75 %). 10-bitars HEVC. Förhandsvisningen förblir SDR.</string>
     <string name="exportui_hlg_why_not">HLG: %1$s</string>
     <string name="exportplan_hlg_not_ready">HLG kräver en HDR-kodare och ingen look på tidslinjen – exporterar SDR.</string>
     <string name="videopicker_partial">Bara de videor du valde visas.</string>
