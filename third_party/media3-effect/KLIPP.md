@@ -109,5 +109,6 @@ Guarded by `VendoredPatchesTest`.
 light after the EOTF was held in `mediump` (the shaders' default). PQ's EOTF gives 1 = 10 000 cd/m², and before
 `scaleHdrLuminance` takes it to the chain's 1 = 1000 everything under about 0.6 cd/m² is below half precision's smallest
 normal number – Adreno flushed it, and an export that keeps HDR from PQ footage lost its shadows (a channel at code 100 of
-1023 came out 0; HLG lost only codes under 14). The light is `highp` from the EOTF to the OETF. Guarded by
-`VendoredPatchesTest`.
+1023 came out 0; HLG lost only codes under 14). The light is `highp` from the EOTF to the OETF. Left: under about
+0.06 cd/m² (the half precision of the chain's own textures, 1 = 1000) – raising the later passes to `highp` changed nothing
+measurable, so they stay as they are. Guarded by `VendoredPatchesTest`.

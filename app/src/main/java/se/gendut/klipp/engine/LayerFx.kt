@@ -503,7 +503,8 @@ void main() {
     if (uDom > 1.5) s.b = mix(s.b, min(s.b, max(s.r, s.g)), uSpill);
     else if (uDom > 0.5) s.g = mix(s.g, min(s.g, max(s.r, s.b)), uSpill);
     else s.r = mix(s.r, min(s.r, max(s.g, s.b)), uSpill);
-    if (uHdrWhite > 0.0) rgb += TO2020 * (vec3(eotf(s.r), eotf(s.g), eotf(s.b)) - vec3(eotf(s0.r), eotf(s0.g), eotf(s0.b))) * uHdrWhite;
+    // (not below 0: a bright screen's spill taken out of BT.709 reaches past BT.2020's edge – PQ's curve made that NaN)
+    if (uHdrWhite > 0.0) rgb = max(rgb + TO2020 * (vec3(eotf(s.r), eotf(s.g), eotf(s.b)) - vec3(eotf(s0.r), eotf(s0.g), eotf(s0.b))) * uHdrWhite, 0.0);
     else rgb = s;
   }
   if (uCropOn > 0.5) {
