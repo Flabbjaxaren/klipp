@@ -1112,6 +1112,66 @@ class PropertiesUiTest {
         assertTrue("top up", crop().cy - crop().h / 2f < 0.45f)
     }
 
+    /**
+     * A crop's edge dragged in the graph stops at the one across from it, as the crop keeps it (it was drawn where it was
+     * let go – 100 % – while 0 % was kept, until the graph was opened big).
+     */
+    @Test
+    fun aCropsEdgeInTheGraphStopsWhereItIsKept() {
+        val fake = FakeProps().apply { p = p.copy(clipStart = 0f, clipEnd = 8f) }
+        val st = state(fake).apply { playhead = 7f }
+        val gs = GradeState()
+        gs.clipInfo = { id -> if (id == 1L) ColorClip(1L, "c", 0f, 8f, null, 0.0, 0) else null }
+        // at 4 s: left 60 %, right 0 %
+        val k0 = se.gendut.klipp.engine.MaskKey(1.0, 0.5f, 0.5f, 1f, 1f)
+        val k1 = se.gendut.klipp.engine.MaskKey(4.0, 0.8f, 0.5f, 0.4f, 1f)
+        gs.set(1L, se.gendut.klipp.engine.ClipGrade(layer = se.gendut.klipp.engine.LayerFx(crop = se.gendut.klipp.engine.LayerMask(cx = 0.5f, cy = 0.5f, w = 1f, h = 1f, keys = listOf(k0, k1)))))
+        fun crop() = gs.of(1L).layer!!.crop!!
+        rule.setContent { KlippTheme { androidx.compose.runtime.CompositionLocalProvider(LocalGradeState provides gs) { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } } }
+        rule.onNodeWithTag("propTab:crop").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        val graph = rule.onNodeWithTag("kfgraphview:crop.lr").performScrollTo()
+        val ks = listOf(0.0, 60.0).map { v -> UiKf(0f, 0L, "Linear", listOf(v)) }
+        val (lo, hi) = graphRange(ks)
+        fun yOf(v: Double, h: Float) = (10f + (1 - (v - lo) / (hi - lo)) * (h - 20f)).toFloat()
+        // the right edge (0 %) dragged to the top: it stops at 40 % while dragged, and 40 % is kept
+        graph.performTouchInput {
+            val x = width * 4f / 8f
+            down(Offset(x, yOf(0.0, height.toFloat()))); for (i in 1..12) moveTo(Offset(x, yOf(0.0 + 75.0 * i / 12, height.toFloat())))
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("kfgraphvalue").assertTextEquals("40 %")
+        graph.performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+        val m = crop().keys[1]
+        assertEquals("left kept", 0.6f, m.cx - m.w / 2f, 1e-4f)
+        assertEquals("right stops", 0.4f, 1f - m.cx - m.w / 2f, 1e-4f)
+    }
+
+    /** A value let go that nothing keeps (the keyframes never change): what the drag showed goes a moment later. */
+    @Test
+    fun aValueNotKeptGoesAMomentLater() {
+        val fake = FakeProps().apply {
+            p = p.copy(clipStart = 0f, clipEnd = 8f, kf = mapOf("scale" to listOf(UiKf(1f, 100L, "Linear", listOf(50.0)), UiKf(4f, 400L, "Linear", listOf(100.0)))))
+        }
+        val st = state(fake).apply { playhead = 2f }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { PropertiesPanel(st) { } } } }
+        rule.onNodeWithTag("propMode:graph").performClick(); rule.waitForIdle()
+        val graph = rule.onNodeWithTag("kfgraphview:scale").performScrollTo()
+        val (lo, hi) = graphRange(fake.p.kf.getValue("scale"))
+        fun yOf(v: Double, h: Float) = (10f + (1 - (v - lo) / (hi - lo)) * (h - 20f)).toFloat()
+        graph.performTouchInput {
+            val x = width * 4f / 8f
+            down(Offset(x, yOf(100.0, height.toFloat()))); for (i in 1..10) moveTo(Offset(x, yOf(100.0 - 30.0 * i / 10, height.toFloat()))); up()
+        }
+        rule.mainClock.advanceTimeBy(200); rule.waitForIdle()
+        // (the fake backend logs it and keeps nothing)
+        assertTrue(fake.log.toString(), fake.log.any { it.startsWith("value scale 400") })
+        assertTrue("shown while waiting", rule.onNodeWithTag("kfgraphvalue").fetchSemanticsNode().config.toString().contains("%"))
+        rule.mainClock.advanceTimeBy(2000); rule.waitForIdle()
+        rule.onNodeWithTag("kfgraphvalue").assertTextEquals("")
+    }
+
     @Test
     fun aCropsChosenKeyframesMoveTogether() {
         val fake = FakeProps().apply { p = p.copy(clipStart = 0f, clipEnd = 8f) }

@@ -962,6 +962,8 @@ private fun boxGraphAnim(
             put(box.copy(keys = box.keys.map { m -> if (ks.any { it.mt == mt(m) }) m.copy(interp = to) else m }))
         },
         unit = " %",
+        // (as the box keeps them: a crop's edge stops at the one across from it)
+        keep = { k, v -> keyOf(k)?.let { m -> pair.write(m, v).let { w -> pair.read(w.cx, w.cy, w.w, w.h) } } ?: v },
         reversed = info.reverse,
         limits = pair.limits,
         eases = listOf(se.gendut.klipp.engine.KfEase.LINEAR, se.gendut.klipp.engine.KfEase.EASY, se.gendut.klipp.engine.KfEase.HOLD),

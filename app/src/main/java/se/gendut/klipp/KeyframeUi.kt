@@ -204,6 +204,11 @@ class AnimUi(
     val onEaseMany: ((List<UiKf>, String) -> Unit)? = null,
     /** The unit a typed value is in, as [format] writes it (" %", "°", " dB"; "" = none). */
     val unit: String = "",
+    /**
+     * Keyframe [UiKf]'s values [List] as they would be kept (a crop's edges stop at each other): a dragged point stops
+     * there – it showed where it was let go while the value kept was another. Null = as they are.
+     */
+    val keep: ((UiKf, List<Double>) -> List<Double>)? = null,
 ) {
     val animated get() = keys.isNotEmpty()
     /** The clip fraction of timeline time [t]. */
@@ -790,6 +795,17 @@ internal fun KfGraph(
     var marked by remember { mutableStateOf<Pair<Long, Int>?>(null) }
     androidx.compose.runtime.LaunchedEffect(anim.key) { marked = null }
     androidx.compose.runtime.LaunchedEffect(anim.keys) { value = null; infl = null; retime = null; shift = null; lift = null }
+    // a change let go is kept drawn until the keyframes arrive; nothing changed after all (a value the owner wouldn't
+    // keep, a refused move): what the drag showed goes a moment later – it stayed until something else changed
+    var settle by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(settle) {
+        if (settle == 0) return@LaunchedEffect
+        val v0 = value; val i0 = infl; val r0 = retime; val s0 = shift; val l0 = lift
+        kotlinx.coroutines.delay(1500)
+        // (only what that release left: a drag since has its own)
+        if (value === v0) value = null; if (infl === i0) infl = null; if (retime === r0) retime = null
+        if (shift === s0) shift = null; if (lift === l0) lift = null
+    }
     val sortedState = rememberUpdatedState(remember(anim.keys) { anim.keys.sortedBy { it.t } })
     // the value scale stays put while the graph is open (a dragged point moves, not the axis); it only grows when a
     // value leaves it, so the lowest point doesn't snap back to the bottom after every change
@@ -824,6 +840,8 @@ internal fun KfGraph(
             var n = k
             if (v != null && k.mt == v.first) n = n.copy(v = n.v.toMutableList().also { l -> if (v.second < l.size) l[v.second] = v.third })
             if (lf != null && k.mt in lf.mts) n = n.copy(v = n.v.toMutableList().also { l -> if (lf.c < l.size) l[lf.c] = lf.of(l[lf.c], a.limits) })
+            // (as they will be kept)
+            if (n.v != k.v) a.keep?.let { kp -> n = n.copy(v = kp(k, n.v)) }
             if (h != null && k.mt == h.first) {
                 n = if (h.second) n.copy(outInf = h.third) else n.copy(inInf = h.third)
                 // a side without ease eases while its handle is dragged (as it will after release)
@@ -1025,6 +1043,8 @@ internal fun KfGraph(
                                         catch(near)
                                         // (never past what the property can be: 100 % opacity is the top, a scale stops at 0)
                                         val nv = (near ?: g.v(y)).let { v0 -> a.limits?.let { v0.coerceIn(it) } ?: v0 }
+                                            // (where it will be kept: a crop's edge stops at the other one)
+                                            .let { v0 -> a.keep?.invoke(pt.first, pt.first.v.toMutableList().also { it[pt.second] = v0 })?.getOrNull(pt.second) ?: v0 }
                                         if (grp == null) {
                                             value = Triple(pt.first.mt, pt.second, nv)
                                             range = rangeShowing(range, nv)
@@ -1104,14 +1124,14 @@ internal fun KfGraph(
                                     val ease = se.gendut.klipp.engine.handleEase(mediaPrev(ks, ks.indexOf(h.first), a.reversed)?.interp, h.first.interp, out)
                                     val was = if (out) h.first.outInf else h.first.inInf
                                     if (abs(ni - was) < 1e-9 && (ease == null || ease == h.first.interp)) infl = null
-                                    else a.onInfluence?.invoke(h.first, if (out) null else ni, if (out) ni else null, ease)
+                                    else { a.onInfluence?.invoke(h.first, if (out) null else ni, if (out) ni else null, ease); settle++ }
                                 }
                                 pt != null && moved && sideways == true && shift != null -> shift?.let { s ->
                                     haptics.confirm()
                                     if (abs(s.dt) < 1e-6f) shift = null
                                     else {
                                         val members = ks.filter { it.mt in s.mts }
-                                        a.onEdits?.invoke(members.map { KfEdit(it.mt, t = it.t + s.dt) })
+                                        a.onEdits?.invoke(members.map { KfEdit(it.mt, t = it.t + s.dt) }); settle++
                                         // (the choice goes with them)
                                         a.view.select(a.key, members.map { it.t + s.dt })
                                         a.onJump(pt.first.t + s.dt)
@@ -1120,20 +1140,23 @@ internal fun KfGraph(
                                 pt != null && moved && lift != null -> lift?.let { l ->
                                     haptics.confirm()
                                     if (abs(l.dv) < 1e-9) lift = null
-                                    else a.onEdits?.invoke(ks.filter { it.mt in l.mts }.map { k ->
-                                        KfEdit(k.mt, v = k.v.toMutableList().also { vs -> if (l.c < vs.size) vs[l.c] = l.of(vs[l.c], a.limits) })
-                                    })
+                                    else {
+                                        a.onEdits?.invoke(ks.filter { it.mt in l.mts }.map { k ->
+                                            KfEdit(k.mt, v = k.v.toMutableList().also { vs -> if (l.c < vs.size) vs[l.c] = l.of(vs[l.c], a.limits) })
+                                        })
+                                        settle++
+                                    }
                                 }
                                 pt != null && moved && sideways == true -> retime?.let { (_, nt) ->
                                     haptics.confirm()
                                     if (abs(nt - pt.first.t) < 1e-6f) retime = null
-                                    else { a.onMove(pt.first, nt); a.onJump(nt) }
+                                    else { a.onMove(pt.first, nt); a.onJump(nt); settle++ }
                                 }
                                 pt != null && moved -> value?.let { (_, c, nv) ->
                                     haptics.confirm()
                                     marked = pt.first.mt to c
                                     if (abs(nv - pt.first.v[c]) < 1e-9) value = null
-                                    else a.onValue?.invoke(pt.first, pt.first.v.toMutableList().also { it[c] = nv })
+                                    else { a.onValue?.invoke(pt.first, pt.first.v.toMutableList().also { it[c] = nv }); settle++ }
                                 }
                                 // (while some are chosen: a tap on a point adds it or drops it)
                                 pt != null && chosenMts.isNotEmpty() -> {
