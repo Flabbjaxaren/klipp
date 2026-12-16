@@ -55,6 +55,16 @@ class VendoredPatchesTest {
     }
 
     /** PQ's linear light in full precision from the EOTF on: in mediump Adreno made everything under 0.6 cd/m² black (2026-12-16). */
+    @Test fun hdrClipsGoStraightIntoTheHlgExport() {
+        val dir = listOf("../third_party/media3-effect/src/main/java/androidx/media3/effect", "third_party/media3-effect/src/main/java/androidx/media3/effect").map(::File).first { it.isDirectory }
+        assertTrue(File(dir, "KlippHlgPass.java").isFile)
+        val sw = File(dir, "InputSwitcher.java").readText()
+        assertTrue(sw.contains("KlippHlgPass.applies(klippHlgPass, inputColorInfo, outputColorInfo)") && sw.contains("KlippHlgPass.HLG_OUT"))
+        val vfp = File(dir, "DefaultVideoFrameProcessor.java").readText()
+        assertTrue(vfp.contains("inputSwitcher.setKlippHlgPass(KlippHlgPass.marked(inputStreamInfo.effects));"))
+        assertTrue(vfp.contains("((KlippHlgPass) klippE).sdrToHlg") && vfp.contains("((KlippHlgPass.Aware) klippE).forHlgSignal()"))
+    }
+
     @Test fun hdrLightIsHighPrecisionFromTheEotf() {
         val dir = listOf("../third_party/media3-effect/src/main/res/raw", "third_party/media3-effect/src/main/res/raw").map(::File).first { it.isDirectory }
         for (name in listOf("fragment_shader_transformation_external_yuv_es3.glsl", "fragment_shader_transformation_hdr_internal_es3.glsl")) {

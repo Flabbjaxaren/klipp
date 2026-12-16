@@ -1218,8 +1218,23 @@ public final class DefaultVideoFrameProcessor implements VideoFrameProcessor {
         intermediateGlShaderPrograms.clear();
         long klippT1 = System.nanoTime();
 
-        ImmutableList.Builder<Effect> effectsListBuilder =
-            new ImmutableList.Builder<Effect>().addAll(inputStreamInfo.effects);
+        ImmutableList.Builder<Effect> effectsListBuilder = new ImmutableList.Builder<Effect>();
+        // Klipp: the HLG marker – nothing for HDR input (sampled to HLG), its SDR conversion for SDR input; the
+        // effects that need to know get their HLG-signal version (KlippHlgPass.Aware)
+        boolean klippHlgIn =
+            KlippHlgPass.applies(
+                KlippHlgPass.marked(inputStreamInfo.effects),
+                inputStreamInfo.format.colorInfo,
+                outputColorInfo);
+        for (Effect klippE : inputStreamInfo.effects) {
+          if (klippE instanceof KlippHlgPass) {
+            if (!klippHlgIn) effectsListBuilder.add(((KlippHlgPass) klippE).sdrToHlg);
+          } else if (klippHlgIn && klippE instanceof KlippHlgPass.Aware) {
+            effectsListBuilder.add(((KlippHlgPass.Aware) klippE).forHlgSignal());
+          } else {
+            effectsListBuilder.add(klippE);
+          }
+        }
         if (debugViewProvider != DebugViewProvider.NONE) {
           effectsListBuilder.add(new DebugViewEffect(debugViewProvider, outputColorInfo));
         }
@@ -1266,6 +1281,7 @@ public final class DefaultVideoFrameProcessor implements VideoFrameProcessor {
         frameCache.onNewInputStream();
       }
 
+      inputSwitcher.setKlippHlgPass(KlippHlgPass.marked(inputStreamInfo.effects));
       inputSwitcher.switchToInput(
           inputStreamInfo.inputType,
           new FrameInfo(inputStreamInfo.format, inputStreamInfo.offsetToAddUs));

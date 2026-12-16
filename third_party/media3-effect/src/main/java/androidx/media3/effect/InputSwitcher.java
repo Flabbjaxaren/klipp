@@ -61,6 +61,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
   private final boolean experimentalAdjustSurfaceTextureTransformationMatrix;
 
   private @MonotonicNonNull GlShaderProgram downstreamShaderProgram;
+  // Klipp: the next input's effects carry KlippHlgPass
+  private boolean klippHlgPass;
   private @MonotonicNonNull TextureManager activeTextureManager;
 
   public InputSwitcher(
@@ -120,7 +122,10 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
             DefaultShaderProgram.createWithExternalSampler(
                 context,
                 inputColorInfo,
-                outputColorInfo,
+                // Klipp: a marked HDR input in an SDR chain (the HLG export): straight to HLG, not tone mapped
+                KlippHlgPass.applies(klippHlgPass, inputColorInfo, outputColorInfo)
+                    ? KlippHlgPass.HLG_OUT
+                    : outputColorInfo,
                 sdrWorkingColorSpace,
                 experimentalAdjustSurfaceTextureTransformationMatrix,
                 /* klippSdrYuv= */ KlippYuv.use(glObjectsProvider));
@@ -137,6 +142,11 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     samplingShaderProgram.setErrorListener(
         errorListenerExecutor, samplingShaderProgramErrorListener);
     return samplingShaderProgram;
+  }
+
+  /** Klipp: whether the next {@link #switchToInput} is for effects with {@link KlippHlgPass}. */
+  public void setKlippHlgPass(boolean marked) {
+    klippHlgPass = marked;
   }
 
   /** Sets the {@link GlShaderProgram} that {@code InputSwitcher} outputs to. */

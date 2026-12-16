@@ -13,6 +13,7 @@ import se.gendut.klipp.engine.ChromaKey
 import se.gendut.klipp.engine.ClipGrade
 import se.gendut.klipp.engine.CompositionBuilder
 import se.gendut.klipp.engine.ExportSettings
+import se.gendut.klipp.engine.GradeNode
 import se.gendut.klipp.engine.HdrKeep
 import se.gendut.klipp.engine.LayerFx
 import se.gendut.klipp.engine.LayerFxEffect
@@ -118,6 +119,40 @@ class HdrKeepTest {
             assertEquals(listOf(keep.white), keyWhites(withKeep).distinct())
         }
         assertEquals(listOf(0f), keyWhites(CompositionBuilder.build(s, uriOf, grades = grades, output = ExportSettings())!!).distinct())
+    }
+
+    @Test fun inTheHlgExportAnUngradedClipIsMarkedSoHdrInputGoesInAsItIs() {
+        // clip 14 (item 2) graded, without OpenDRT last: SDR to HLG after its grade, as before. Clips 11 and 16 (item 1)
+        // ungraded: the marker, which Media3 resolves by the input – HDR straight to HLG, SDR with the same conversion
+        val s = snapshot(lastAt = 10.0, total = 40.0)
+        val grades = mapOf(14L to ClipGrade(nodes = listOf(GradeNode(1, sat = 1.4f)), layer = LayerFx(key = ChromaKey())))
+        val c = CompositionBuilder.build(s, uriOf, grades = grades, output = ExportSettings(hlg = true))!!
+        val items = c.sequences[0].editedMediaItems // (the sound's sequence has no picture effects)
+        fun of(item: Long) = items.filter { it.mediaItem.localConfiguration?.uri == uriOf(item) }.map { it.effects.videoEffects }
+        assertTrue(of(1).isNotEmpty())
+        for (fx in of(1)) {
+            val marks = fx.filterIsInstance<androidx.media3.effect.KlippHlgPass>()
+            assertEquals(1, marks.size)
+            assertTrue("the SDR input's conversion", marks[0].sdrToHlg is se.gendut.klipp.engine.GradeNodeEffect)
+            assertTrue("not converted twice", fx.none { it is se.gendut.klipp.engine.GradeNodeEffect })
+        }
+        assertTrue(of(2).isNotEmpty())
+        for (fx in of(2)) {
+            assertTrue(fx.none { it is androidx.media3.effect.KlippHlgPass })
+            assertTrue(fx.any { it is se.gendut.klipp.engine.GradeNodeEffect })
+        }
+        val graded = of(2).first()
+        // the key, when its clip comes in as the HLG signal: decoded and keyed at the HLG white; the mask is the same
+        val key = graded.filterIsInstance<LayerFxEffect>().first { field(it, "part").getInt(it) == LayerFxEffect.KEY }
+        val hk = key.forHlgSignal() as LayerFxEffect
+        assertEquals(HdrKeep.HLG_WHITE, field(hk, "hdrWhite").getFloat(hk), 0f)
+        assertTrue(field(hk, "hlgSignal").getBoolean(hk))
+        assertEquals(0f, field(key, "hdrWhite").getFloat(key), 0f)
+        val mask = LayerFxEffect(LayerFx(key = ChromaKey()), null, LayerFxEffect.MASK, LayerFxEffect.STRAIGHT)
+        assertTrue(mask.forHlgSignal() === mask)
+        // not in the SDR export
+        assertTrue(CompositionBuilder.build(s, uriOf, grades = grades, output = ExportSettings())!!.sequences.flatMap { it.editedMediaItems }
+            .flatMap { it.effects.videoEffects }.none { it is androidx.media3.effect.KlippHlgPass })
     }
 
     /** The SDR video clips are named (an HDR export can't take them, see ExportPlan.Kind.HDR_SDR_VIDEO); not yet probed: not counted. */

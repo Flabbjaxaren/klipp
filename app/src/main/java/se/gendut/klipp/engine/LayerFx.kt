@@ -385,8 +385,20 @@ class LayerFxEffect(
      * (on the linear light a quarter of a green screen stayed).
      */
     private val hdrWhite: Float = 0f,
-) : GlEffect {
-    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(fx, clip, part, out, clock, slotClock ?: clock, useHdr, if (useHdr) hdrWhite else 0f)
+    /**
+     * The HLG export (an SDR chain): an HDR clip that reaches the chain as the HLG signal (KlippHlgPass) – the key
+     * decodes it to linear light and decides on its SDR values as in an export that keeps HDR, then encodes it back.
+     */
+    private val hlgSignal: Boolean = false,
+) : GlEffect, androidx.media3.effect.KlippHlgPass.Aware {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        val hlg = hlgSignal && !useHdr
+        return Program(fx, clip, part, out, clock, slotClock ?: clock, useHdr, if (useHdr || hlg) hdrWhite else 0f, hlg)
+    }
+
+    /** The key, when the clip reaches it as the HLG signal (see [hlgSignal]); the mask only shapes – the same. */
+    override fun forHlgSignal(): androidx.media3.common.Effect =
+        if (part == KEY) LayerFxEffect(fx, clip, part, out, clock, slotClock, HdrKeep.HLG_WHITE, hlgSignal = true) else this
 
     companion object {
         const val KEY = 0
@@ -396,7 +408,7 @@ class LayerFxEffect(
         const val PREMULTIPLIED = 2
     }
 
-    private class Program(private val fx0: LayerFx, private val clip: Long?, private val part: Int, private val out: Int, private val clock: ((Long) -> Double?)?, private val slotClock: ((Long) -> Double?)?, useHdr: Boolean, private val hdrWhite: Float) : BaseGlShaderProgram(useHdr, 1) {
+    private class Program(private val fx0: LayerFx, private val clip: Long?, private val part: Int, private val out: Int, private val clock: ((Long) -> Double?)?, private val slotClock: ((Long) -> Double?)?, useHdr: Boolean, private val hdrWhite: Float, private val hlg: Boolean = false) : BaseGlShaderProgram(useHdr || hlg, 1) {
         private val program = GlProgram(TetraShaders.VERTEX, Shaders.FRAGMENT).apply {
             setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
         }
@@ -421,6 +433,7 @@ class LayerFxEffect(
                 program.setFloatUniform("uSpill", k?.spill ?: 0f)
                 program.setFloatUniform("uDom", (k?.dominant ?: 1).toFloat())
                 program.setFloatUniform("uHdrWhite", hdrWhite)
+                program.setFloatUniform("uHlg", if (hlg) 1f else 0f)
                 // animated: the position at the frame's source time (without a clock, the first keyframe's)
                 val img = clock?.invoke(presentationTimeUs); val slot = slotClock?.invoke(presentationTimeUs)
                 val m = fx.mask?.takeIf { part == MASK }?.let { if (it.animated) (if (img == null && slot == null) it.at(it.keys.first().t) else it.atFor(img, slot)) else it }
@@ -465,6 +478,7 @@ uniform float uSoft;
 uniform float uSpill;
 uniform float uDom;
 uniform float uHdrWhite;
+uniform float uHlg;
 uniform float uCropOn;
 uniform vec2 uCropC;
 uniform vec2 uCropSize;
@@ -483,11 +497,15 @@ const mat3 TO709 = mat3(1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0
 const mat3 TO2020 = mat3(0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0114, 0.8956);
 float oetf(float x) { x = max(x, 0.0); return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1.0 / 2.4) - 0.055; }
 float eotf(float e) { return e <= 0.04045 ? e / 12.92 : pow((e + 0.055) / 1.055, 2.4); }
+// HLG signal ↔ scene light (BT.2100; as the HDR chain's linear light: SDR white at 75 % = 0.2647)
+float hlgLin(float e) { e = max(e, 0.0); return e <= 0.5 ? e * e / 3.0 : (exp((e - 0.55991073) / 0.17883277) + 0.28466892) / 12.0; }
+float hlgSig(float x) { x = max(x, 0.0); return x <= 1.0 / 12.0 ? sqrt(3.0 * x) : 0.17883277 * log(12.0 * x - 0.28466892) + 0.55991073; }
 void main() {
   vec4 c = texture2D(uTexSampler, vTexSamplingCoord);
   vec3 rgb = c.rgb;
   float a = c.a;
   if (uKeyOn > 0.5) {
+    if (uHlg > 0.5) rgb = vec3(hlgLin(rgb.r), hlgLin(rgb.g), hlgLin(rgb.b));
     vec3 s = rgb;
     if (uHdrWhite > 0.0) {
       vec3 l = TO709 * rgb / uHdrWhite;
@@ -506,6 +524,7 @@ void main() {
     // (not below 0: a bright screen's spill taken out of BT.709 reaches past BT.2020's edge – PQ's curve made that NaN)
     if (uHdrWhite > 0.0) rgb = max(rgb + TO2020 * (vec3(eotf(s.r), eotf(s.g), eotf(s.b)) - vec3(eotf(s0.r), eotf(s0.g), eotf(s0.b))) * uHdrWhite, 0.0);
     else rgb = s;
+    if (uHlg > 0.5) rgb = vec3(hlgSig(rgb.r), hlgSig(rgb.g), hlgSig(rgb.b));
   }
   if (uCropOn > 0.5) {
     vec2 q0 = vec2(vTexSamplingCoord.x, 1.0 - vTexSamplingCoord.y);

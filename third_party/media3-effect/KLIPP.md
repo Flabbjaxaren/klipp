@@ -112,3 +112,15 @@ normal number – Adreno flushed it, and an export that keeps HDR from PQ footag
 1023 came out 0; HLG lost only codes under 14). The light is `highp` from the EOTF to the OETF. Left: under about
 0.06 cd/m² (the half precision of the chain's own textures, 1 = 1000) – raising the later passes to `highp` changed nothing
 measurable, so they stay as they are. Guarded by `VendoredPatchesTest`.
+
+## HDR clips straight into the HLG export (2026-12-16)
+
+`KlippHlgPass.java` (new), `InputSwitcher.java`, `DefaultVideoFrameProcessor.java`: the HLG export runs an SDR chain (the
+encoder alone is told BT.2020 / HLG). An HDR clip was tone mapped to SDR at sampling and Klipp widened it back with
+BT.2408 – an HLG source came out about as dark and flat as its SDR version (a tile at 849/100/243 became 613/211/134).
+Klipp now puts a `KlippHlgPass` marker in an ungraded clip's effects, carrying the BT.2408 conversion. When the stream is
+registered, the processor resolves it by the input: HDR input (decoded as HDR – the export tone maps on the GPU) is sampled
+straight to the HLG signal (`InputSwitcher.setKlippHlgPass`: the sampling program is made for an HLG BT.2020 output, no
+tone mapping) and the marker is dropped; SDR input gets the conversion in the marker's place. Effects implementing
+`KlippHlgPass.Aware` (Klipp's chroma key) are swapped for their HLG-signal version for HDR input. Measured on a OnePlus:
+HLG source tiles within 3 codes, at 20 Mbit/s 0.4 codes from the source on average. Guarded by `VendoredPatchesTest`.

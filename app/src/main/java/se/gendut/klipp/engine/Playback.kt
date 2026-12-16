@@ -477,7 +477,11 @@ object CompositionBuilder {
                 else g.effects(if (liveGrades) cl.id else null, main = liveGrades, clock = clock, filmRef = filmRef, hlg = hlg && g.hlgReady)
             }.orEmpty() +
                 // in the HLG export a clip whose grade doesn't end in OpenDRT (ungraded, a film last, a LUT) is SDR: to HLG (BT.2408)
-                listOfNotNull(if (hlg && c != null && grades[c.id]?.hlgReady != true) GradeNodeEffect(GradeNode(Int.MIN_VALUE + 1, sdrToHlg = true).params()) else null)
+                // – an ungraded one only if its input is SDR: HDR input goes into the HLG file as it is, not tone mapped
+                // to SDR and widened back (KlippHlgPass; the export tone maps on the GPU so the input stays HDR)
+                listOfNotNull(if (hlg && c != null && grades[c.id]?.hlgReady != true) GradeNodeEffect(GradeNode(Int.MIN_VALUE + 1, sdrToHlg = true).params()).let { toHlg ->
+                    if (cachedPoint < 0 && grades[c.id]?.chain?.all { it.isNeutral } != false) androidx.media3.effect.KlippHlgPass(toHlg) else toHlg
+                } else null)
             // playback: 4K material is downscaled to the preview size before the nodes and the film (same
             // image on screen, a fraction of the work). The size of the file being played: the original (the node cache
             // has its size) or the proxy (its short side)
@@ -2060,7 +2064,15 @@ object Exporter {
             // HLG from the grades' OpenDRT: the chain stays SDR (log footage in, HLG code values out of the last node)
             // into a 10-bit surface; only the encoder and the file are told BT.2020 / HLG (see HlgEncoders)
             se.gendut.klipp.CrashReport.note("export: HLG from OpenDRT")
-            return ExportAttempts.saved(exportOnce(context, s, uriOf, name, look, master, grades, fx, VideoPipeline.toneMapMode(anyHdr, false), plan.effective, true, side, onProgress, mix))
+            // HDR clips: tone mapped on the GPU, so an ungraded one reaches the chain as HDR and goes in as HLG
+            // (KlippHlgPass); if that fails, the phone's decoder tone maps (every clip then as SDR, BT.2408)
+            val gl = androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
+            val first = if (anyHdr) gl else VideoPipeline.toneMapMode(false, false)
+            val r = exportOnce(context, s, uriOf, name, look, master, grades, fx, first, plan.effective, true, side, onProgress, mix)
+            if (!anyHdr || android.os.Build.VERSION.SDK_INT < 33 || !ExportAttempts.retryable(r)) return ExportAttempts.saved(r)
+            se.gendut.klipp.CrashReport.note("HLG export with GPU tone mapping failed (${r.exceptionOrNull()?.message}) – decoder tone mapping")
+            fx.free(fx.takeAll())
+            return ExportAttempts.saved(exportOnce(context, s, uriOf, name, look, master, grades, fx, androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC, plan.effective, true, side, onProgress, mix))
         }
         if (plan.hdr) {
             return ExportAttempts.saved(exportOnce(context, s, uriOf, name, look, master, grades, fx, androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR, plan.effective, false, side, onProgress, mix))

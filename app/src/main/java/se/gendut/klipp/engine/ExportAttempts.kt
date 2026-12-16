@@ -21,13 +21,16 @@ internal object ExportAttempts {
 
     /** [st]: the plan's settings ([ExportPlan.effective]), [tenBit] the plan's; [once] makes one attempt. */
     suspend fun <T> run(st: ExportSettings, tenBit: Boolean, anyHdr: Boolean, once: suspend (Attempt) -> Result<T>): Outcome<T> {
-        fun again(r: Result<T>) = r.exceptionOrNull().let { it != null && it !is kotlinx.coroutines.CancellationException && it !is SaveFailed }
+        fun again(r: Result<T>) = retryable(r)
         var r = once(Attempt(st, tenBit, hdrFallback = false))
         if (again(r) && anyHdr) r = once(Attempt(st, tenBit, hdrFallback = true))
         val eightBit = again(r) && tenBit
         if (eightBit) r = once(Attempt(st.copy(hdr = false, hlg = false, dolby = false, bitDepth = 8), false, hdrFallback = false))
         return Outcome(saved(r), eightBit)
     }
+
+    /** [r] failed in making the file (not cancelled, not in saving it): another attempt may help. */
+    fun retryable(r: Result<*>): Boolean = r.exceptionOrNull().let { it != null && it !is kotlinx.coroutines.CancellationException && it !is SaveFailed }
 
     /** [r] with a failed save's own error (the cause [SaveFailed] carries). */
     fun <T> saved(r: Result<T>): Result<T> = (r.exceptionOrNull() as? SaveFailed)?.let { Result.failure(it.cause ?: it) } ?: r
