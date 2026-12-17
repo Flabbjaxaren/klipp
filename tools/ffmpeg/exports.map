@@ -1,8 +1,9 @@
-/* libklipp_prores.so exports only its JNI entry points; FFmpeg stays hidden inside */
+/* libklipp_prores.so exports only its JNI entry points (ProRes import, AC-3 decoder); FFmpeg stays hidden inside */
 {
   global:
     JNI_OnLoad;
     Java_se_gendut_klipp_engine_ProResNative_*;
+    Java_se_gendut_klipp_engine_Ac3Native_*;
   local:
     *;
 };

@@ -1,6 +1,7 @@
 /*
- * libklipp_prores.so: the JNI side of Klipp's ProRes import (se.gendut.klipp.engine.ProResNative). Errors come back
- * to Kotlin as java.io.IOException with FFmpeg's or Klipp's message – never a crash. See prores_core.h and build.sh.
+ * libklipp_prores.so: the JNI side of Klipp's ProRes import (se.gendut.klipp.engine.ProResNative) and of its AC-3
+ * decoder (se.gendut.klipp.engine.Ac3Native, ac3_core.h). Errors come back to Kotlin as java.io.IOException with
+ * FFmpeg's or Klipp's message – never a crash. See prores_core.h and build.sh.
  */
 #include <jni.h>
 #include <android/log.h>
@@ -136,4 +137,49 @@ JNIEXPORT void JNICALL Java_se_gendut_klipp_engine_ProResNative_finish(JNIEnv *e
 JNIEXPORT void JNICALL Java_se_gendut_klipp_engine_ProResNative_close(JNIEnv *env, jclass cls, jlong h) {
     (void)env; (void)cls;
     kp_close(of(h));
+}
+
+/* ---------------------------------------------------------------- AC-3 / E-AC-3 (se.gendut.klipp.engine.Ac3Native, ac3_core.h) */
+#include "ac3_core.h"
+
+static Ka *ka_of(jlong h) { return (Ka *)(intptr_t)h; }
+
+JNIEXPORT jlong JNICALL Java_se_gendut_klipp_engine_Ac3Native_open(JNIEnv *env, jclass cls, jboolean eac3) {
+    (void)cls;
+    Ka *a = ka_open(eac3 ? 1 : 0);
+    if (!a) { throw_io(env, "AC-3: the decoder can't be opened"); return 0; }
+    return (jlong)(intptr_t)a;
+}
+
+/*
+ * One packet (size bytes of the direct buffer in; 0: the end) into the direct buffer out as interleaved float. info gets
+ * the sample rate, the channel count and Android's channel mask (0 when not known). Returns the sample frames written;
+ * an IOException when out is too small or the decoder fails.
+ */
+JNIEXPORT jint JNICALL Java_se_gendut_klipp_engine_Ac3Native_decode(JNIEnv *env, jclass cls, jlong h, jobject in, jint size,
+                                                                    jobject out, jintArray info) {
+    (void)cls;
+    Ka *a = ka_of(h);
+    const uint8_t *src = size > 0 ? (const uint8_t *)(*env)->GetDirectBufferAddress(env, in) : NULL;
+    float *dst = (float *)(*env)->GetDirectBufferAddress(env, out);
+    jlong cap = (*env)->GetDirectBufferCapacity(env, out) / (jlong)sizeof(float);
+    if ((size > 0 && !src) || !dst || cap <= 0) { throw_io(env, "AC-3: not a direct buffer"); return 0; }
+    int n = ka_decode(a, src, size, dst, cap > 0x7fffffff ? 0x7fffffff : (int)cap);
+    if (n == -1) { throw_io(env, "AC-3: the output buffer is too small"); return 0; }
+    if (n < 0) { throw_io(env, "AC-3: the decoder failed"); return 0; }
+    /* FFmpeg's channel mask is WAVE's; Android's has the same speakers two bits up (CHANNEL_OUT_FRONT_LEFT = 0x4) */
+    jint v[3] = { a->rate, a->channels, (jint)((a->mask & 0x3FFFFull) << 2) };
+    if (a->mask & ~0x3FFFFull) v[2] = 0;
+    (*env)->SetIntArrayRegion(env, info, 0, 3, v);
+    return n;
+}
+
+JNIEXPORT void JNICALL Java_se_gendut_klipp_engine_Ac3Native_flush(JNIEnv *env, jclass cls, jlong h) {
+    (void)env; (void)cls;
+    ka_flush(ka_of(h));
+}
+
+JNIEXPORT void JNICALL Java_se_gendut_klipp_engine_Ac3Native_close(JNIEnv *env, jclass cls, jlong h) {
+    (void)env; (void)cls;
+    ka_close(ka_of(h));
 }

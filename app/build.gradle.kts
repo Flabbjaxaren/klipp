@@ -110,7 +110,7 @@ android {
         create("designTest") {
             initWith(getByName("release"))
             applicationIdSuffix = ".designtest"
-            versionNameSuffix = "-designtest.515"
+            versionNameSuffix = "-designtest.516"
             // the export's test points (the copy's latch, a refused foreground start, the time limit): this build only
             buildConfigField("boolean", "TEST_HOOKS", "true")
             manifestPlaceholders["appLabel"] = "Klipp test"
@@ -119,7 +119,7 @@ android {
             if (instrumentDesignTest) {
                 isMinifyEnabled = false
                 isShrinkResources = false
-                versionNameSuffix = "-designtest.515-instrumented"
+                versionNameSuffix = "-designtest.516-instrumented"
             }
         }
     }
@@ -278,7 +278,7 @@ val checkNativeLibs = tasks.register<CheckNativeLibs>("checkNativeLibs") {
     dir.set(layout.projectDirectory.dir("src/main/jniLibs/arm64-v8a"))
     val root = rootProject.layout.projectDirectory
     bridgeSources.from(root.dir("rust/src"), root.dir("rust/models"), root.file("rust/Cargo.toml"), root.file("rust/Cargo.lock"))
-    proresSources.from(listOf("klipp_prores.c", "prores_core.h", "exports.map", "build.sh").map { root.file("tools/ffmpeg/$it") })
+    proresSources.from(listOf("klipp_prores.c", "prores_core.h", "ac3_core.h", "exports.map", "build.sh").map { root.file("tools/ffmpeg/$it") })
 }
 tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkNativeLibs) }
 

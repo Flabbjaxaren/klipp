@@ -5,9 +5,10 @@
 #
 #   tools/ffmpeg/build.sh            # the Android library (arm64-v8a, API 29) into app/src/main/jniLibs
 #   tools/ffmpeg/build.sh --host     # the same FFmpeg configuration for this computer + tools/ffmpeg/build/bench
-#                                    # (decode speed check, see bench.c)
+#                                    # (decode speed check, see bench.c) and build/ac3_check (see ac3_check.c)
 #
-# What is in it: FFmpeg's ProRes decoder, the PCM decoders, the MOV/MP4 demuxer and the MOV muxer – nothing else
+# What is in it: FFmpeg's ProRes and CineForm decoders, the PCM decoders, the AC-3 and E-AC-3 decoders (engine/Ac3Decoder.kt,
+# ac3_core.h – the phone's own levels the sound), the MOV/MP4 demuxer and the MOV muxer – nothing else
 # (--disable-everything, no programs, no network, no external libraries). LGPL-2.1-or-later build: no --enable-gpl,
 # no --enable-nonfree, no --enable-version3. FFmpeg is linked statically into libklipp_prores.so; anyone can relink it
 # with a modified FFmpeg by editing FFMPEG_* below or pointing FFMPEG_TARBALL at their own tree's tarball and running
@@ -61,6 +62,8 @@ COMMON=(
   --enable-decoder=cfhd
   # camera audio beside ProRes: PCM in every width and byte order a MOV carries
   --enable-decoder=pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_s8,pcm_u8
+  # AC-3 and E-AC-3 sound, decoded as coded (ac3_core.h): the phone's decoder compresses and limits it
+  --enable-decoder=ac3,eac3
   --enable-demuxer=mov
   # the intermediate file (HEVC from the phone's encoder + the mixed PCM) is written as MOV
   --enable-muxer=mov
@@ -68,16 +71,20 @@ COMMON=(
 
 if [ "$HOST" = 1 ]; then
   OUT="$WORK/host"
-  if [ ! -f "$OUT/lib/libavformat.a" ]; then
+  HSTAMP="$OUT/.config-$(echo "${COMMON[*]} $FFMPEG_VERSION" | cksum | cut -d' ' -f1)"
+  if [ ! -f "$HSTAMP" ]; then
     unpack
     rm -rf "$WORK/obj-host" && mkdir -p "$WORK/obj-host"
     (cd "$WORK/obj-host" && "$SRC/configure" --prefix="$OUT" "${COMMON[@]}" --extra-cflags="-O3" && make -j"$JOBS" && make install) > "$WORK/host.log" 2>&1 \
       || { tail -40 "$WORK/host.log"; exit 1; }
+    touch "$HSTAMP"
     rm -rf "$WORK/obj-host" "$SRC"
   fi
   cc -O3 -I"$OUT/include" -I"$HERE" -o "$WORK/bench" "$HERE/bench.c" \
     "$OUT/lib/libavformat.a" "$OUT/lib/libavcodec.a" "$OUT/lib/libavutil.a" -lm -lpthread
-  echo "== $WORK/bench"
+  cc -O2 -I"$OUT/include" -I"$HERE" -o "$WORK/ac3_check" "$HERE/ac3_check.c" \
+    "$OUT/lib/libavcodec.a" "$OUT/lib/libavutil.a" -lm -lpthread
+  echo "== $WORK/bench, $WORK/ac3_check"
   exit 0
 fi
 

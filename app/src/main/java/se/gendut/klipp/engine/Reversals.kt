@@ -463,13 +463,13 @@ object Reversals {
     private fun decodePcm(c: Context, j: Job, raw: File, float32: Boolean = false, onMask: (Int) -> Unit = {}): Pair<Int, Int> {
         // (Android's extractor, or the player's for what Android doesn't read – AC-3 in Matroska)
         val ex = AudioExtractor.open(c, j.uri)
-        var dec: MediaCodec? = null
+        var dec: MediaDecoder? = null
         try {
             val track = audioTrackIndex((0 until ex.trackCount).map { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME) }, j.stream)
                 ?: error("the file has no audio stream ${j.stream}")
             ex.selectTrack(track)
             val fmt = ex.getTrackFormat(track)
-            val codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).also { dec = it }
+            val codec = MediaDecoder.audio(fmt.getString(MediaFormat.KEY_MIME)!!).also { dec = it }
             codec.configure(fmt, null, null, 0)
             codec.start()
             val a = Math.round(j.a * 1_000_000); val b = Math.round(j.b * 1_000_000)

@@ -419,14 +419,14 @@ object SoundFx {
      */
     internal fun decodeToWav(src: String, out: File, t0: Double = 0.0, t1: Double = Double.MAX_VALUE, gainDb: Float = 0f, fade: Double = 0.0) {
         val ex = MediaExtractor()
-        var codec: MediaCodec? = null
+        var codec: MediaDecoder? = null
         val tmp = File(out.path + ".tmp")
         try {
             ex.setDataSource(src)
             val t = (0 until ex.trackCount).first { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
             ex.selectTrack(t)
             val f = ex.getTrackFormat(t)
-            val dec = MediaCodec.createDecoderByType(f.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
+            val dec = MediaDecoder.audio(f.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
             dec.configure(f, null, null, 0)
             dec.start()
             var rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)

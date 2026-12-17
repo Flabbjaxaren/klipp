@@ -69,11 +69,12 @@ The release APK contains, under `assets/licenses/` (copied from `LICENSES/` at b
 The fonts' and spektrafilm's license files ship in their own asset folders. Symphonia (MPL-2.0): the APK says where
 its source is (crates.io, and Klipp's source package) – MPL-2.0 §3.2(a).
 
-## FFmpeg (LGPL) in the ProRes import
+## FFmpeg (LGPL) in the ProRes import and the AC-3 decoder
 
-`lib/arm64-v8a/libklipp_prores.so` is Klipp's ProRes import: Klipp's JNI wrapper (`tools/ffmpeg/klipp_prores.c`,
-`prores_core.h` – Klipp's own code) linked statically with a minimal FFmpeg (only the ProRes decoder, the PCM decoders,
-the MOV demuxer and the MOV muxer). FFmpeg is **LGPL-2.1-or-later**; it is configured without `--enable-gpl`,
+`lib/arm64-v8a/libklipp_prores.so` is Klipp's ProRes import and AC-3 decoder: Klipp's JNI wrapper
+(`tools/ffmpeg/klipp_prores.c`, `prores_core.h`, `ac3_core.h` – Klipp's own code) linked statically with a minimal FFmpeg
+(only the ProRes and CineForm decoders, the PCM decoders, the AC-3 and E-AC-3 decoders, the MOV demuxer and the MOV
+muxer). FFmpeg is **LGPL-2.1-or-later**; it is configured without `--enable-gpl`,
 `--enable-nonfree` and `--enable-version3`, so no GPL or non-free FFmpeg code is in it. LGPL-2.1-or-later code may be
 combined with Klipp's GPL-3.0 (LGPL-2.1 §3 lets it be used under the GPL; version 3 of the GPL is compatible), and the
 whole stays offered under GPL-3.0-only.
@@ -85,7 +86,7 @@ What the LGPL asks of a statically linked binary, and how it is met:
 - **Relinking with a modified FFmpeg** (LGPL-2.1 §6): Klipp's complete source is published, and
   `tools/ffmpeg/build.sh` rebuilds `libklipp_prores.so` from any FFmpeg tree (`FFMPEG_TARBALL`, or edit
   `FFMPEG_VERSION`/`FFMPEG_SHA256`). A user can replace the library in their own build of the app; it is reached only
-  through its JNI functions (`engine/ProResNative.kt`).
+  through its JNI functions (`engine/ProResNative.kt`, `engine/Ac3Decoder.kt`).
 - **Notices**: `COPYING.LGPLv2.1`, FFmpeg's `LICENSE.md` and `CREDITS`, and `SOURCE.txt` (version, configuration, where
   the source is, the Independent JPEG Group credit that `libavcodec/jrevdct.c` asks for) ship in the APK under
   `assets/licenses/third-party/ffmpeg/`; the About screen lists FFmpeg from the inventory.

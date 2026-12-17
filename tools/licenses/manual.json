@@ -170,7 +170,7 @@
   },
   {
    "id": "ffmpeg",
-   "component": "FFmpeg (ProRes decoder, PCM decoders, MOV demuxer and muxer)",
+   "component": "FFmpeg (ProRes, CineForm, PCM, AC-3 and E-AC-3 decoders, MOV demuxer and muxer)",
    "version": "9.0.2",
    "kind": "vendored-source",
    "category": "code",

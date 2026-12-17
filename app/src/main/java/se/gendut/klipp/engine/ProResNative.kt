@@ -3,8 +3,8 @@ package se.gendut.klipp.engine
 import java.nio.ByteBuffer
 
 /**
- * libklipp_prores.so (tools/ffmpeg: FFmpeg's ProRes decoder, PCM decoders and MOV demuxer/muxer, LGPL-2.1-or-later,
- * plus Klipp's wrapper). Every call that can fail throws java.io.IOException with the reason; a handle is used from
+ * libklipp_prores.so (tools/ffmpeg: FFmpeg's ProRes, CineForm, PCM and AC-3 decoders and MOV demuxer/muxer,
+ * LGPL-2.1-or-later, plus Klipp's wrapper; the AC-3 decoder's calls are [Ac3Native]). Every call that can fail throws java.io.IOException with the reason; a handle is used from
  * one thread at a time and must be [close]d.
  */
 object ProResNative {

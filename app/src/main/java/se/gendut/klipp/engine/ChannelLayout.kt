@@ -185,7 +185,7 @@ object ChannelLayouts {
 
     private fun probeNow(c: Context, uri: Uri, stream: Int, count: Int): ChannelLayout? {
         val ex = AudioExtractor.open(c, uri)
-        var codec: MediaCodec? = null
+        var codec: MediaDecoder? = null
         try {
             val tracks = (0 until ex.trackCount).filter { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
             val track = tracks.getOrNull(stream) ?: return null
@@ -193,7 +193,7 @@ object ChannelLayouts {
             if (fmt.containsKey(MediaFormat.KEY_CHANNEL_MASK)) fromMask(fmt.getInteger(MediaFormat.KEY_CHANNEL_MASK), count)?.let { return it }
             ex.selectTrack(track)
             if (android.os.Build.VERSION.SDK_INT >= 32) fmt.setInteger(MediaFormat.KEY_MAX_OUTPUT_CHANNEL_COUNT, count.coerceIn(1, 8))
-            val dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
+            val dec = MediaDecoder.audio(fmt.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
             dec.configure(fmt, null, null, 0)
             dec.start()
             val feed = CodecInput(dec)

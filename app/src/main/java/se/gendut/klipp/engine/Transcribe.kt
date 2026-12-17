@@ -199,7 +199,7 @@ object SpeechAudio {
             val byTime = byTime(context, uri)
             ex.selectTrack(track)
             val fmt = ex.getTrackFormat(track)
-            val codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
+            val codec = MediaDecoder.audio(fmt.getString(MediaFormat.KEY_MIME)!!)
             val out = FloatArrayBuilder(((to - from).coerceAtLeast(0.0) * target).toInt() + target)
             try {
                 codec.configure(fmt, null, null, 0)

@@ -837,12 +837,12 @@ object AudioStreams {
         // the first stream by the player's reading (Media3's: the times it plays the file by, F90/F91), the device's when
         // the player can't read it; a stream ≥ 1 by the device's (whose order numbers the streams)
         val ex = if (stream == 0) playerSrc(c, uri) ?: Src(c, uri, player = false) else Src(c, uri, player = false)
-        var dec: MediaCodec? = null
+        var dec: MediaDecoder? = null
         try {
             val track = ex.audioTrack(stream) ?: error("the file has no audio stream $stream")
             ex.selectTrack(track)
             val fmt = ex.getTrackFormat(track)
-            val codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).also { dec = it }
+            val codec = MediaDecoder.audio(fmt.getString(MediaFormat.KEY_MIME)!!).also { dec = it }
             // every channel of the stream (a decoder may otherwise fold 6 down to 2, and a clip's channel pick then misses)
             if (android.os.Build.VERSION.SDK_INT >= 32) fmt.setInteger(MediaFormat.KEY_MAX_OUTPUT_CHANNEL_COUNT, (if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2).coerceIn(1, 8))
             codec.configure(fmt, null, null, 0)

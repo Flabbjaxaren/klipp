@@ -13,7 +13,9 @@ import java.nio.ByteBuffer
  * buffer of a decoder that has stopped is refused with an exception – the caller's own failure path – and the window
  * left is one short copy instead of a file read.
  */
-class CodecInput(private val codec: MediaCodec) {
+class CodecInput(private val codec: MediaDecoder) {
+    constructor(codec: MediaCodec) : this(MediaDecoder.Device(codec))
+
     private var own: ByteBuffer? = null
 
     /** A buffer of ours as large as the decoder's input buffer [index], empty, for the extractor to read into. */

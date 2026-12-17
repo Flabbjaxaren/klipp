@@ -140,7 +140,7 @@ object Peaks {
     private fun decodeNow(context: Context, uri: Uri, channels: List<Int>): FloatArray? {
         // (Android's extractor, or the player's for what Android doesn't read – AC-3 in Matroska)
         val ex = try { AudioExtractor.open(context, uri) } catch (e: Exception) { return null }
-        var codec: MediaCodec? = null
+        var codec: MediaDecoder? = null
         try {
             val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: return null
             ex.selectTrack(track)
@@ -148,7 +148,7 @@ object Peaks {
             val mime = fmt.getString(MediaFormat.KEY_MIME)!!
             val durUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
             val acc = PeakAccumulator(fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE), fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT), durUs, FINE_RATE, channels)
-            val c = MediaCodec.createDecoderByType(mime)
+            val c = MediaDecoder.audio(mime)
             codec = c
             c.configure(fmt, null, null, 0)
             c.start()

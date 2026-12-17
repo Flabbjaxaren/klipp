@@ -330,9 +330,9 @@ internal class Media3Extractor(context: Context, uri: Uri) : AudioExtractor {
     override fun close() = ex.release()
 }
 
-/** The device's decoder for [mime]. */
+/** The device's decoder for [mime] (Klipp's own for AC-3 and E-AC-3, see [se.gendut.klipp.engine.Ac3Decoder]). */
 internal class DeviceCodec(mime: String) : AudioCodec {
-    private val c = MediaCodec.createDecoderByType(mime)
+    private val c = se.gendut.klipp.engine.MediaDecoder.audio(mime)
     // (read into a buffer of ours, copied into the decoder's when queued – see CodecInput)
     private val feed = se.gendut.klipp.engine.CodecInput(c)
     override fun configure(format: MediaFormat) = c.configure(format, null, null, 0)

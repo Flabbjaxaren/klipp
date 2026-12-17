@@ -210,7 +210,7 @@ object ImportCheck {
         val key = listOf("a", f.mime(), f.int(MediaFormat.KEY_PROFILE), f.int(MediaFormat.KEY_SAMPLE_RATE), f.int(MediaFormat.KEY_CHANNEL_COUNT),
             f.int(MediaFormat.KEY_PCM_ENCODING), csd(f)).joinToString("|")
         known[key]?.let { return it }
-        val codec = runCatching { MediaCodec.createDecoderByType(f.mime()) }.getOrNull() ?: return false.also { known[key] = it }
+        val codec = runCatching { MediaDecoder.audio(f.mime()) }.getOrNull() ?: return false.also { known[key] = it }
         try {
             try {
                 codec.configure(f, null, null, 0)
@@ -234,7 +234,10 @@ object ImportCheck {
      * [lossless] sound is decoded further, ~[LOSSLESS_BLOCKS] blocks: nothing but zeros out of packets averaging more
      * than [SILENT_PACKET] bytes – digital silence packs into a few bytes a packet in a lossless codec – is false.
      */
-    private fun trial(codec: MediaCodec, ex: MediaExtractorCompat, track: Int, video: Boolean, lossless: Boolean): Boolean? {
+    private fun trial(codec: MediaCodec, ex: MediaExtractorCompat, track: Int, video: Boolean, lossless: Boolean): Boolean? =
+        trial(MediaDecoder.Device(codec), ex, track, video, lossless)
+
+    private fun trial(codec: MediaDecoder, ex: MediaExtractorCompat, track: Int, video: Boolean, lossless: Boolean): Boolean? {
         for (i in 0 until ex.trackCount) ex.unselectTrack(i)
         ex.selectTrack(track)
         ex.seekTo(0, MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
