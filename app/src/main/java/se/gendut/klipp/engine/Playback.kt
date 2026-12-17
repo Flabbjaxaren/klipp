@@ -2062,7 +2062,9 @@ object Exporter {
         val stills = withContext(Dispatchers.IO) { CompositionBuilder.anyStills(s, uriOf) }
         // (SDR video can't go into an HDR export either – the dialog names the clips, see ExportPlan.Kind.HDR_SDR_VIDEO)
         val sdrVideo = if (!anyHdr) emptyList() else withContext(Dispatchers.IO) { CompositionBuilder.sdrVideoNames(context, s, probe = true, uriOf = uriOf) }
-        val plan = ExportPlan.resolve(settings, q0?.width ?: 1920, q0?.height ?: 1080, s.fps, anyHdr, anyTen, graded = false, caps = PhoneEncoders, hlgReady = settings.hlg, stills = stills, sdrVideo = sdrVideo)
+        // (Dolby Vision 8.4 is HLG underneath: not for an export that keeps PQ, see ExportPlan.Kind.DV_PQ)
+        val hdrPq = settings.hdr && settings.dolby && anyHdr && withContext(Dispatchers.IO) { HdrKeep.keepsPq(context, s, uriOf) }
+        val plan = ExportPlan.resolve(settings, q0?.width ?: 1920, q0?.height ?: 1080, s.fps, anyHdr, anyTen, graded = false, caps = PhoneEncoders, hlgReady = settings.hlg, stills = stills, sdrVideo = sdrVideo, hdrPq = hdrPq)
         plan.errors.firstOrNull()?.let { return Result.failure(IllegalStateException(se.gendut.klipp.exportIssueText(it, plan))) }
         if (plan.warnings.isNotEmpty()) se.gendut.klipp.CrashReport.note("export plan: ${plan.warnings.joinToString { it.kind.name }} → ${plan.effective.codec}${if (plan.tenBit) " 10-bit" else ""}")
         if (plan.hlg) {

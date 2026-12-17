@@ -118,6 +118,11 @@ data class ExportPlan(
         HLG_NOT_READY,
         /** Dolby Vision wanted, the phone has no Dolby Vision encoder: the HDR file is plain HEVC. */
         DV_NONE,
+        /**
+         * Dolby Vision wanted for an export that keeps HDR as PQ (its first HDR clip is PQ): Dolby Vision 8.4 is HLG
+         * underneath, and the phone's encoder silently made a plain HDR10 file – the file is HEVC, and it is said.
+         */
+        DV_PQ,
     }
 
     companion object {
@@ -137,6 +142,8 @@ data class ExportPlan(
             stills: Boolean = false,
             /** The names of the timeline's SDR video clips (see [Kind.HDR_SDR_VIDEO]). */
             sdrVideo: List<String> = emptyList(),
+            /** Keeping HDR keeps PQ: the first HDR clip is PQ (see HdrKeep.keepsPq and [Kind.DV_PQ]). */
+            hdrPq: Boolean = false,
         ): ExportPlan {
             val errors = ArrayList<Issue>()
             val warnings = ArrayList<Issue>()
@@ -168,7 +175,7 @@ data class ExportPlan(
             if (hdr) {
                 // the clips' own HDR (e.g. a Dolby Vision recording's HLG base, cut) – as Dolby Vision the encoder makes
                 // new dynamic metadata from the exported frames
-                val dv = dolbyVision(s, caps, warnings)
+                val dv = if (s.dolby && hdrPq) { warnings += Issue(Kind.DV_PQ); false } else dolbyVision(s, caps, warnings)
                 val st = s.copy(hlg = false, dolby = dv, codec = if (dv) MimeTypes.VIDEO_DOLBY_VISION else MimeTypes.VIDEO_H265)
                 if (caps.size(st.codec, w, h) == Support.NO) errors += Issue(Kind.SIZE_NONE, st.codec)
                 return ExportPlan(st, w, h, fps, tenBit = false, hdr = true, errors, warnings)

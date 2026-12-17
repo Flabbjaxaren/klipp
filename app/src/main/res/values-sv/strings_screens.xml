@@ -473,6 +473,7 @@
     <string name="exportui_hdr_format_dv">Dolby Vision 8.4</string>
     <string name="exportui_note_dv">Dolby Vision profil 8.4: samma HLG-bild, kodad av telefonens Dolby Vision-kodare, som gör den dynamiska metadatan från de exporterade bildrutorna – så klippta och graderade klipp får metadata som stämmer med det som finns i filen. Spelas som HLG där Dolby Vision saknas.</string>
     <string name="exportplan_dv_none">Telefonen har ingen Dolby Vision-kodare – exporterar HEVC.</string>
+    <string name="exportplan_dv_pq">Dolby Vision 8.4 bygger på HLG, och exporten behåller HDR som PQ (HDR10) eftersom det första HDR-klippet är PQ – filen blir HEVC HDR10.</string>
     <string name="playback_copy_not_whole">Den sparade filen blev inte hel (%1$d av %2$d byte) – den togs bort</string>
     <string name="playback_copy_unreadable">Den sparade filen går inte att läsa som video – den togs bort</string>
     <string name="playback_sync_failed">Filen kunde inte skrivas säkert till lagringen (%1$s) – inget sparades</string>

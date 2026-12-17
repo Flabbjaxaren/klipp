@@ -60,16 +60,23 @@ class HdrKeep(val pq: Boolean, val black: File?, val blackSec: Double) {
          * else any track's) – Media3 keeps the first input's; the black file in that transfer at the export's frame rate.
          */
         fun forExport(context: Context, s: Snapshot, uriOf: (Long) -> Uri?, fps: Double): HdrKeep {
-            val q = s.sequence
-            val clips = q?.video.orEmpty().withIndex().flatMap { (i, t) -> t.clips.filter { it.text == null }.map { i to it } }
-                .sortedWith(compareBy({ it.first }, { it.second.start })).map { it.second }
-            val kind = clips.asSequence().mapNotNull { uriOf(it.item) }.distinct()
-                .mapNotNull { runCatching { VideoHdr.of(context, it) }.getOrNull() }.firstOrNull()
-            val pq = kind == VideoHdr.Kind.PQ
+            val pq = keepsPq(context, s, uriOf)
             val rate = Math.round(fps.takeIf { it.isFinite() && it >= 1.0 } ?: 30.0).toInt().coerceIn(1, 240)
             val f = black(context, pq, rate)
             se.gendut.klipp.CrashReport.note("export: keeps HDR in ${if (pq) "PQ" else "HLG"}; black for empty stretches ${if (f != null) "made" else "NOT made"}")
             return HdrKeep(pq, f, BLACK_LENGTH_S)
+        }
+
+        /**
+         * Blocking (probes). An export that keeps HDR keeps PQ: the first HDR clip (the bottom track's first, else any
+         * track's) is PQ – Media3 keeps the first input's transfer.
+         */
+        fun keepsPq(context: Context, s: Snapshot, uriOf: (Long) -> Uri?): Boolean {
+            val clips = s.sequence?.video.orEmpty().withIndex().flatMap { (i, t) -> t.clips.filter { it.text == null }.map { i to it } }
+                .sortedWith(compareBy({ it.first }, { it.second.start })).map { it.second }
+            val kind = clips.asSequence().mapNotNull { uriOf(it.item) }.distinct()
+                .mapNotNull { runCatching { VideoHdr.of(context, it) }.getOrNull() }.firstOrNull()
+            return kind == VideoHdr.Kind.PQ
         }
 
         /** The black file (made once per transfer and frame rate, kept in the cache); null when the phone can't make it. */

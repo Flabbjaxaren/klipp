@@ -213,6 +213,24 @@ class ExportPlanTest {
         assertEquals(SimpleQuality.GOOD, SimpleQuality.of(good, se.gendut.klipp.engine.ExportPreset.of(good, 3840, 2160, 30.0, caps)))
     }
 
+    @Test fun dolbyVisionIsNotOfferedForAnExportThatKeepsPq() {
+        val DV = MimeTypes.VIDEO_DOLBY_VISION
+        val caps = Fake(mapOf(H264 to 2160, HEVC to 2160, DV to 2160), hdr = Support.YES, dolbyVision = Support.YES)
+        // the export keeps the first HDR clip's transfer; Dolby Vision 8.4 is HLG underneath, and the phone's encoder made
+        // a plain HDR10 file from PQ while the dialog said Dolby Vision: it is HEVC, and said
+        val pq = ExportPlan.resolve(ExportSettings(hdr = true, dolby = true, height = 1080), 3840, 2160, 30.0, true, false, false, caps, hdrPq = true)
+        assertTrue(pq.hdr)
+        assertFalse(pq.effective.dolby)
+        assertEquals(HEVC, pq.effective.codec)
+        assertEquals(Kind.DV_PQ, pq.warnings.single().kind)
+        // HLG made from the grade is HLG whatever the clips are: Dolby Vision as before
+        val hlg = ExportPlan.resolve(ExportSettings(hlg = true, dolby = true, height = 1080), 3840, 2160, 30.0, true, false, graded = true, caps = caps, hlgReady = true, hdrPq = true)
+        assertTrue(hlg.effective.dolby)
+        assertEquals(DV, hlg.effective.codec)
+        // PQ kept without Dolby Vision asked for: nothing to say
+        assertTrue(ExportPlan.resolve(ExportSettings(hdr = true, height = 1080), 3840, 2160, 30.0, true, false, false, caps, hdrPq = true).warnings.isEmpty())
+    }
+
     @Test fun dolbyVisionIsEitherHdrFileOnAPhoneWithTheEncoder() {
         val DV = MimeTypes.VIDEO_DOLBY_VISION
         val caps = Fake(mapOf(H264 to 2160, HEVC to 2160, DV to 2160), hdr = Support.YES, dolbyVision = Support.YES)

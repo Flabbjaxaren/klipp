@@ -516,6 +516,8 @@ private fun KlippAppContent(
         val anyHdr = remember(controller.revision) { se.gendut.klipp.engine.CompositionBuilder.anyHdr(context, controller.snapshot) { controller.uriOf(it) } }
         val stills = remember(controller.revision) { anyHdr && se.gendut.klipp.engine.CompositionBuilder.anyStills(controller.snapshot) { controller.uriOf(it) } }
         val sdrVideo = remember(controller.revision) { if (!anyHdr) emptyList() else se.gendut.klipp.engine.CompositionBuilder.sdrVideoNames(context, controller.snapshot) { controller.uriOf(it) } }
+        // keeping HDR keeps the first HDR clip's transfer: PQ can't be Dolby Vision 8.4 (HLG underneath)
+        val hdrPq = remember(controller.revision) { anyHdr && se.gendut.klipp.engine.HdrKeep.keepsPq(context, controller.snapshot) { controller.uriOf(it) } }
         // 10-bit sources (Auto bit depth follows them) – read from the files, off the main thread
         val anyTen by androidx.compose.runtime.produceState<Boolean?>(null, controller.revision) {
             value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -540,6 +542,7 @@ private fun KlippAppContent(
             },
             hdrStills = !graded && stills,
             hdrSdrVideo = if (graded || stills) emptyList() else sdrVideo,
+            hdrPq = hdrPq,
             anyTenBit = anyTen,
             hlgReady = hlgReadyOf(inUse, lookOf(grade)),
             hlgWhyNot = hlgWhyNot(inUse, lookOf(grade)),
