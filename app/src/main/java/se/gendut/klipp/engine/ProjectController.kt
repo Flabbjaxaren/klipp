@@ -520,6 +520,9 @@ class ProjectController(
         val used = HashSet<Int>()
         var preparationFailures = 0
         var firstFailure: String? = null
+        // files refused by the import check, and files let in with a word (ImportCheck): said after the import
+        var firstRefusal: String? = null
+        val warnings = mutableListOf<String>()
         try {
             withContext(Dispatchers.IO) {
                 for (pickedUri in picked) {
@@ -531,16 +534,38 @@ class ProjectController(
                         // developing takes a while (seconds per second of 4K): say so, once per import
                         if (craw != null && developed.isEmpty()) onMessage(Str.t(R.string.craw_developing))
                         // a picture: upright, at most 4096 px, in a format the engine reads (see Stills)
-                        val image = craw == null && Stills.isImage(context, pickedUri)
+                        val image = craw == null && Stills.isImage(context, pickedUri, name)
+                        // (Klipp's own files – developed RAW video, placeholders – play as they were made)
+                        val own = pickedUri.scheme == "file" && pickedUri.path.orEmpty().startsWith(context.filesDir.path + "/")
+                        // a bare AC-3 stream: put into a Matroska sound file (RawAc3)
+                        val ac3 = craw == null && !image && !own && RawAc3.isRaw(context, pickedUri)
+                        // a file the phone can't play, or an MPEG transport stream: refused, said why (ImportCheck)
+                        if (craw == null && !image && !own && !ac3) when (val v = ImportCheck.check(context, pickedUri, name)) {
+                            is ImportCheck.Refused -> throw ImportRefused(v.why)
+                            is ImportCheck.SoundWarning -> warnings += v.why
+                            ImportCheck.Fine -> {}
+                        }
                         val converted = craw?.let {
                             val output = newDevelopedFile(project)
                             developed += output
                             CrawImport.convert(context, pickedUri, output, it.settings)
                             output
-                        } ?: if (image) Stills.normalize(context, pickedUri, mediaDirOf(project)).first.also { developed += it } else null
+                        } ?: when {
+                            image -> normalizePicture(pickedUri, name, mediaDirOf(project)).also { developed += it }
+                            ac3 -> File(mediaDirOf(project).also { check(it.isDirectory || it.mkdirs()) { "Cannot create project media folder" } },
+                                "${java.util.UUID.randomUUID()}.mka").also { developed += it; RawAc3.remux(context, pickedUri, it) }
+                            else -> null
+                        }
+                        // (the sound of an AC-3 stream needs the phone's AC-3 decoder: asked of the file it became)
+                        if (ac3 && converted != null) when (val v = ImportCheck.check(context, Uri.fromFile(converted), name)) {
+                            is ImportCheck.Refused -> throw ImportRefused(v.why)
+                            is ImportCheck.SoundWarning -> throw ImportRefused(Str.t(R.string.import_sound_undecodable, name, "AC-3"))
+                            ImportCheck.Fine -> {}
+                        }
                         val uri = converted?.let(Uri::fromFile) ?: pickedUri
                         val mime = when {
                             converted != null && image -> if (converted.name.endsWith(".png")) "image/png" else "image/jpeg"
+                            converted != null && ac3 -> "audio/x-matroska"
                             converted != null -> "video/mp4"
                             else -> context.contentResolver.getType(uri)
                         }
@@ -550,12 +575,14 @@ class ProjectController(
                         throw e
                     } catch (e: Exception) {
                         preparationFailures++
-                        if (firstFailure == null) firstFailure = "$name: ${e.message.orEmpty()}"
+                        if (e is ImportRefused) { if (firstRefusal == null) firstRefusal = e.message }
+                        else if (firstFailure == null) firstFailure = "$name: ${e.message.orEmpty()}"
                     }
                 }
             }
             if (opened.isEmpty()) {
-                onMessage(firstFailure?.let { Str.t(R.string.projectcontroller_import_failed, it) }
+                onMessage(firstRefusal?.let { refusalText(it, preparationFailures - 1) }
+                    ?: firstFailure?.let { Str.t(R.string.projectcontroller_import_failed, it) }
                     ?: Str.t(R.string.projectcontroller_files_open_failed))
                 return@launch
             }
@@ -612,11 +639,14 @@ class ProjectController(
                 refresh()
                 if (added > 0) state.playhead = snapshot.playhead.toFloat()
             }
-            onMessage(when {
+            val said = when {
+                firstRefusal != null -> refusalText(firstRefusal!!, errors - 1)
                 errors > 0 -> Str.p(R.plurals.projectcontroller_files_import_failed, errors, errors)
+                warnings.isNotEmpty() -> null
                 added > 0 -> Str.p(R.plurals.projectcontroller_clips_added, added, added)
                 else -> Str.p(R.plurals.projectcontroller_clips_imported, count, count)
-            })
+            }
+            onMessage(listOfNotNull(said, warnings.firstOrNull()).joinToString("\n"))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -635,6 +665,24 @@ class ProjectController(
             developed.filterNot { it in retained }.forEach { it.delete() }
             busyJobs--
         }
+    }
+
+    /** A file the import check refused: [message] is said as it is. */
+    private class ImportRefused(message: String) : Exception(message)
+
+    /** The first refusal, and how many more files weren't imported. */
+    private fun refusalText(first: String, more: Int) = if (more <= 0) first else Str.p(R.plurals.import_more_refused, more, first, more)
+
+    /**
+     * A picked picture made the project's own ([Stills.normalize]); one the phone can't decode, or a TIFF Klipp doesn't
+     * read, is refused with its name and why – it said "Import failed:" and the decoder's own words.
+     */
+    private fun normalizePicture(uri: Uri, name: String, dir: File): File = try {
+        Stills.normalize(context, uri, dir).first
+    } catch (e: TiffDecoder.Unsupported) {
+        throw ImportRefused(Str.t(R.string.import_tiff_unsupported, name, e.what))
+    } catch (e: android.graphics.ImageDecoder.DecodeException) {
+        throw ImportRefused(Str.t(R.string.import_picture_unsupported, name))
     }
 
     private suspend fun dropDeveloped(old: Uri?, project: String) {

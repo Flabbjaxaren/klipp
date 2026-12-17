@@ -272,4 +272,15 @@
     <string name="projectcontroller_pack_importing">Importing %1$s</string>
     <string name="projectcontroller_pack_saving_kept">Saving a kept package</string>
     <string name="source_changed">%1$s has changed – what was made of the old file (proxies, waveforms, renders) is made again; its transcript, stabilization, motion blur and tracking were removed</string>
+    <string name="import_mpeg_stream">%1$s can\'t be imported: MPEG transport and program streams (.ts, .mts, .m2ts, .mpg) aren\'t supported. Convert the file to MP4 first.</string>
+    <string name="import_unreadable_file">%1$s can\'t be imported: Klipp can\'t read this kind of file.</string>
+    <string name="import_picture_unsupported">%1$s can\'t be imported: this picture format isn\'t supported. Save it as JPEG, PNG or TIFF.</string>
+    <string name="import_tiff_unsupported">%1$s can\'t be imported: this kind of TIFF isn\'t supported (%2$s). Save it as JPEG, PNG or an uncompressed TIFF.</string>
+    <string name="import_video_undecodable">%1$s can\'t be imported: the phone can\'t decode its video (%2$s).</string>
+    <string name="import_sound_undecodable">%1$s can\'t be imported: the phone can\'t decode its sound (%2$s).</string>
+    <string name="import_sound_warning">The phone can\'t decode the sound of %1$s (%2$s). The picture works; mute the clip\'s sound before you export.</string>
+    <plurals name="import_more_refused">
+        <item quantity="one">%1$s (and %2$d more file wasn\'t imported)</item>
+        <item quantity="other">%1$s (and %2$d more files weren\'t imported)</item>
+    </plurals>
 </resources>
