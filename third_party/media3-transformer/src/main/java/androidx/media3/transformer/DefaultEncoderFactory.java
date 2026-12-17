@@ -235,6 +235,12 @@ public final class DefaultEncoderFactory implements Codec.EncoderFactory {
    */
   public volatile boolean ignoreBitrateCap = false;
 
+  /**
+   * Klipp: called with the video encoder's name and its format right before the encoder is made (keys of its own, e.g.
+   * a quality floor for an encoder whose rate control starves), or null.
+   */
+  public volatile java.util.function.BiConsumer<String, MediaFormat> videoFormatHook = null;
+
   private DefaultEncoderFactory(Builder builder) {
     this.context = builder.context;
     this.videoEncoderSelector = builder.videoEncoderSelector;
@@ -427,6 +433,18 @@ public final class DefaultEncoderFactory implements Codec.EncoderFactory {
     if (operatingRate == VideoEncoderSettings.NO_VALUE
         && priority == VideoEncoderSettings.NO_VALUE) {
       adjustMediaFormatForEncoderPerformanceSettings(mediaFormat);
+      // Klipp: "as fast as possible" (MAX_VALUE, or 1000) only as fast as the encoder lists for this size
+      if (!klippKeepOperatingRate && mediaFormat.containsKey(MediaFormat.KEY_OPERATING_RATE)) {
+        int asked = mediaFormat.getInteger(MediaFormat.KEY_OPERATING_RATE);
+        int rate =
+            klippOperatingRate(
+                asked,
+                klippListedMaxFps(encoderInfo, mimeType, encoderSupportedFormat.width, encoderSupportedFormat.height),
+                round(encoderSupportedFormat.frameRate));
+        if (rate != asked) {
+          mediaFormat.setInteger(MediaFormat.KEY_OPERATING_RATE, rate);
+        }
+      }
     } else {
       if (operatingRate != VideoEncoderSettings.RATE_UNSET) {
         mediaFormat.setInteger(MediaFormat.KEY_OPERATING_RATE, operatingRate);
@@ -475,6 +493,11 @@ public final class DefaultEncoderFactory implements Codec.EncoderFactory {
             String.format(Locale.ROOT, "android.generic.%d", numNonBidirectionalTemporalLayers);
       }
       mediaFormat.setString(MediaFormat.KEY_TEMPORAL_LAYERING, temporalSchema);
+    }
+
+    java.util.function.BiConsumer<String, MediaFormat> hook = videoFormatHook;
+    if (hook != null) {
+      hook.accept(encoderInfo.getName(), mediaFormat);
     }
 
     return new DefaultCodec(
@@ -812,6 +835,44 @@ public final class DefaultEncoderFactory implements Codec.EncoderFactory {
    *
    * <p>The adjustment is applied in-place to {@code mediaFormat}.
    */
+  /** Klipp, test builds: leave the operating rate as Media3 sets it (to compare). */
+  public static volatile boolean klippKeepOperatingRate = false;
+
+  /**
+   * Klipp: the operating rate for an encoder asked to go as fast as possible ([asked] = Integer.MAX_VALUE, or 1000 on
+   * some chips): the fastest frame rate the encoder lists for the size ([listed]; NaN = unknown), never below the
+   * film's own [fps]. A phone's HEVC encoder (VBR) given MAX_VALUE or 1000 never found its bitrate again after a black
+   * stretch – a gap or a fade to black, and the rest of the film came out at a tenth of its bitrate, blurred; at the
+   * rate it lists (480 there) the bitrate comes back at once, and the export is as fast. A rate at or below the listed
+   * one is kept.
+   */
+  public static int klippOperatingRate(int asked, double listed, int fps) {
+    if (Double.isNaN(listed) || listed < 1.0) {
+      return asked;
+    }
+    int top = max(max((int) Math.floor(listed), fps), 1);
+    return asked > top ? top : asked;
+  }
+
+  /** The fastest frame rate [encoderInfo] lists for [mimeType] at width × height (NaN = it doesn't say). */
+  private static double klippListedMaxFps(
+      MediaCodecInfo encoderInfo, String mimeType, int width, int height) {
+    try {
+      MediaCodecInfo.VideoCapabilities caps =
+          encoderInfo.getCapabilitiesForType(mimeType).getVideoCapabilities();
+      if (caps == null) {
+        return Double.NaN;
+      }
+      try {
+        return caps.getSupportedFrameRatesFor(width, height).getUpper();
+      } catch (IllegalArgumentException e) {
+        return caps.getSupportedFrameRates().getUpper();
+      }
+    } catch (RuntimeException e) {
+      return Double.NaN;
+    }
+  }
+
   private static void adjustMediaFormatForEncoderPerformanceSettings(MediaFormat mediaFormat) {
     if (SDK_INT < 25) {
       // Not setting priority and operating rate achieves better encoding performance.

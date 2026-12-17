@@ -2215,7 +2215,10 @@ object Exporter {
             .setEnableFallback(true)
             .setRequestedVideoEncoderSettings(v.build())
             .setRequestedAudioEncoderSettings(androidx.media3.transformer.AudioEncoderSettings.Builder().setBitrate(st.audioKbps * 1000).build())
-            .build().also { it.ignoreBitrateCap = st.uncapped }
+            .build().also {
+                it.ignoreBitrateCap = st.uncapped
+                it.videoFormatHook = java.util.function.BiConsumer { name, f -> EncoderTuning.apply(name, f, st) }
+            }
     }
 
     private val avcHighSupported: Boolean by lazy {

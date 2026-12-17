@@ -76,3 +76,10 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
   the app all along). After the close every per-sample call through the wrapper answers "not now" (no input buffer,
   not queued, try again later), which the asset loaders handle until they are released right after.
   `TransformerShutdownTest` (app tests): an injected first error and a cancel, each followed by late calls.
+- `DefaultEncoderFactory.java` (new `klippOperatingRate`, `klippListedMaxFps`, `videoFormatHook`): a video encoder
+  asked to run as fast as possible (Media3's `Integer.MAX_VALUE`, or 1000 on some chips) gets the fastest frame rate
+  it lists for the size instead (never below the film's). The OnePlus's HEVC encoder in VBR, given `MAX_VALUE` or 1000,
+  never found its bitrate again after a black stretch (a gap, a fade to black): the rest of an export came out at
+  0.1–1 of 7 Mbit/s, blurred. At 240 or 480 (what it lists) the bitrate comes back at once and the export is as fast;
+  H.264 and AV1 were the same either way. `videoFormatHook`: the app sees (and in test builds adds to) the encoder's
+  format before the encoder is made. `OperatingRateTest` (app tests).
