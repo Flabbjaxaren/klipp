@@ -151,7 +151,10 @@ highp vec3 applyPqBt2020ToBt709Ootf(highp vec3 linearRgbBt2020) {
   const float maxOutputLuminance = sdrMaxLuminance;
 
   linearRgbBt2020 = linearRgbBt2020 * pqMaxLuminance;  // Scale luminance.
-  float nits = linearRgbBt2020.y;
+  // Klipp: the luminance (BT.2020's luma weights), not the green channel: a pixel without green (a saturated blue, red
+  // or magenta – LEDs, neon) had 0 nits and was scaled by 0 / 0 below – NaN, drawn black.
+  highp float luminance = max(dot(linearRgbBt2020, vec3(0.2627, 0.6780, 0.0593)), 0.0);
+  float nits = luminance;
 
   nits = clamp(nits, 0.0, maxInputLuminance);
 
@@ -187,8 +190,8 @@ highp vec3 applyPqBt2020ToBt709Ootf(highp vec3 linearRgbBt2020) {
         (maxOutputLuminance * (3.0 - 2.0 * t) + h23 * m3 * (t - 1.0)) * t * t;
   }
 
-  // linearRgbBt2020.y is greater than 0 and is thus non-zero.
-  linearRgbBt2020 = linearRgbBt2020 * (nits / linearRgbBt2020.y);
+  // Klipp: black (luminance 0) stays black instead of 0 / 0.
+  linearRgbBt2020 = luminance > 0.0 ? linearRgbBt2020 * (nits / luminance) : vec3(0.0);
   linearRgbBt2020 = linearRgbBt2020 / sdrMaxLuminance;  // Normalize luminance.
   vec3 linearRgbBt709 = XYZ_TO_RGB_BT709 * RGB_BT2020_TO_XYZ * linearRgbBt2020;
   return linearRgbBt709;

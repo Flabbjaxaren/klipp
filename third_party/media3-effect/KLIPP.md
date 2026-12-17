@@ -151,3 +151,14 @@ offset is now 0 for a full-range input. Measured on a OnePlus with a full-range 
 of its own in its place for HDR input too (and nothing for SDR input). The HLG export's graded HDR clip uses it: its HLG
 signal goes to SDR values with BT.2408's exact inverse before the grade and back after it.
 
+
+## PQ → SDR tone mapping by luminance (2026-12-17)
+
+`fragment_shader_transformation_external_yuv_es3.glsl`, `fragment_shader_transformation_hdr_internal_es3.glsl`
+(`applyPqBt2020ToBt709Ootf`): Media3 took the green channel of linear BT.2020 RGB as the luminance it tone maps (its
+reference works in XYZ, where `.y` is luminance) and scaled the pixel by tone-mapped / green. A pixel without green – a
+saturated blue, red or magenta: LEDs, neon, a test pattern's bars – got 0 / 0 = NaN and was drawn black, in the SDR
+export of PQ footage and in playback on an SDR screen; bright saturated colours were scaled by the wrong amount (a yellow
+went green). The curve now takes BT.2020 luminance (`dot` with 0.2627, 0.6780, 0.0593) and black stays black. Under the
+curve's knee (375 cd/m²) the curve is the identity, so ordinary pictures are unchanged. Found by the full test of
+2026-12-17 (a PQ test pattern's blue and magenta bars came out black). Guarded by `VendoredPatchesTest`.
