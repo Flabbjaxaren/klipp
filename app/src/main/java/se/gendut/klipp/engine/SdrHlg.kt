@@ -47,6 +47,120 @@ object SdrHlg {
         rgb[0] = oetf(max(0f, r * k)); rgb[1] = oetf(max(0f, g * k)); rgb[2] = oetf(max(0f, b * k))
     }
 
+    // BT.2020 → BT.709 (linear light): the exact inverse of [M], so a neutral round trip comes back unchanged
+    private val MI: FloatArray by lazy {
+        val m = DoubleArray(9) { M[it].toDouble() }
+        val a = m[0]; val b = m[1]; val c = m[2]; val d = m[3]; val e = m[4]; val f = m[5]; val g = m[6]; val h = m[7]; val k = m[8]
+        val det = a * (e * k - f * h) - b * (d * k - f * g) + c * (d * h - e * g)
+        doubleArrayOf(
+            e * k - f * h, c * h - b * k, b * f - c * e,
+            f * g - d * k, a * k - c * g, c * d - a * f,
+            d * h - e * g, b * g - a * h, a * e - b * d,
+        ).map { (it / det).toFloat() }.toFloatArray()
+    }
+
+    private fun inverseOetf(h: Float): Float {
+        val x = h.coerceAtLeast(0f)
+        return if (x <= 0.5f) x * x / 3f else (kotlin.math.exp((x - C) / A) + B) / 12f
+    }
+
+    private fun signedPow(x: Float, p: Float): Float = if (x < 0f) -(-x).pow(p) else x.pow(p)
+
+    /**
+     * The inverse of [apply], unclamped: HLG code values (0..1) → SDR code values, reference white (75 % HLG) at 1 and
+     * what is brighter above it, colors outside BT.709 negative. The HLG export's graded HDR clip ([Effect]): the grade
+     * works on SDR values, and a neutral one comes back as the clip's own signal with [wide]. [rgb] is overwritten.
+     */
+    fun toSdr(rgb: FloatArray) {
+        val r = inverseOetf(rgb[0]); val g = inverseOetf(rgb[1]); val b = inverseOetf(rgb[2])
+        // OOTF: display light = scene light · Ys^(γ − 1)
+        val ys = 0.2627f * r + 0.6780f * g + 0.0593f * b
+        val k = if (ys > 0f) ys.pow(GAMMA - 1f) / REF_WHITE else 0f
+        val dr = r * k; val dg = g * k; val db = b * k
+        rgb[0] = signedPow(MI[0] * dr + MI[1] * dg + MI[2] * db, 1f / 2.4f)
+        rgb[1] = signedPow(MI[3] * dr + MI[4] * dg + MI[5] * db, 1f / 2.4f)
+        rgb[2] = signedPow(MI[6] * dr + MI[7] * dg + MI[8] * db, 1f / 2.4f)
+    }
+
+    /** [apply] without the clamp to 0..1: SDR code values above white and below black (see [toSdr]). [rgb] is overwritten. */
+    fun wide(rgb: FloatArray) {
+        val r0 = signedPow(rgb[0], 2.4f); val g0 = signedPow(rgb[1], 2.4f); val b0 = signedPow(rgb[2], 2.4f)
+        val r = (M[0] * r0 + M[1] * g0 + M[2] * b0) * REF_WHITE
+        val g = (M[3] * r0 + M[4] * g0 + M[5] * b0) * REF_WHITE
+        val b = (M[6] * r0 + M[7] * g0 + M[8] * b0) * REF_WHITE
+        val yd = 0.2627f * r + 0.6780f * g + 0.0593f * b
+        val k = if (yd > 0f) yd.pow(1f / GAMMA - 1f) else 0f
+        rgb[0] = oetf(max(0f, r * k)); rgb[1] = oetf(max(0f, g * k)); rgb[2] = oetf(max(0f, b * k))
+    }
+
+    /**
+     * [toSdr] ([toSdr] = true) or [wide] on the GPU, for the HLG export's graded HDR clip: its HLG signal (KlippHlgPass)
+     * to SDR values before the grade and back after it. The way through SDR used to be the decoder path's tone mapping
+     * (HDR peak at SDR white) and BT.2408 back, which don't undo each other: a grade of +5 % saturation took the clip's
+     * mean from 0.65 to 0.41 HLG and its peak to 0.74. Both ways are the same formulas, so a neutral grade is the clip.
+     */
+    class Effect(private val toSdr: Boolean) : androidx.media3.effect.GlEffect {
+        override fun toGlShaderProgram(context: android.content.Context, useHdr: Boolean): androidx.media3.effect.GlShaderProgram = Program(toSdr, useHdr)
+
+        @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+        private class Program(toSdr: Boolean, useHdr: Boolean) : androidx.media3.effect.BaseGlShaderProgram(useHdr, 1) {
+            private val program = androidx.media3.common.util.GlProgram(TetraShaders.VERTEX, shader(toSdr)).apply {
+                setBufferAttribute("aFramePosition", androidx.media3.common.util.GlUtil.getNormalizedCoordinateBounds(), androidx.media3.common.util.GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
+            }
+
+            override fun configure(inputWidth: Int, inputHeight: Int) = androidx.media3.common.util.Size(inputWidth, inputHeight)
+
+            override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+                try {
+                    program.use()
+                    program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+                    program.bindAttributesAndUniforms()
+                    android.opengl.GLES20.glDrawArrays(android.opengl.GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                    androidx.media3.common.util.GlUtil.checkGlError()
+                } catch (e: Exception) {
+                    throw androidx.media3.common.VideoFrameProcessingException(e, presentationTimeUs)
+                }
+            }
+
+            override fun release() {
+                super.release()
+                try { program.delete() } catch (e: Exception) { throw androidx.media3.common.VideoFrameProcessingException(e) }
+            }
+        }
+    }
+
+    /** GLSL mat3 (column-major) of a row-major 3×3. */
+    private fun mat3(m: FloatArray) = "mat3(" + (0..2).joinToString(", ") { c -> (0..2).joinToString(", ") { r -> "%.9f".format(java.util.Locale.ROOT, m[r * 3 + c]) } } + ")"
+
+    /** The shader of [Effect] (the same math as [toSdr] / [wide]). */
+    internal fun shader(toSdr: Boolean): String = """#version 100
+precision highp float;
+uniform sampler2D uTexSampler;
+varying vec2 vTexSamplingCoord;
+const float A = $A;
+const float B = $B;
+const float C = $C;
+const float W = $REF_WHITE;
+const vec3 L = vec3(0.2627, 0.6780, 0.0593);
+float oetf(float x) { x = max(x, 0.0); return x <= 1.0 / 12.0 ? sqrt(3.0 * x) : A * log(12.0 * x - B) + C; }
+float ioetf(float h) { h = max(h, 0.0); return h <= 0.5 ? h * h / 3.0 : (exp((h - C) / A) + B) / 12.0; }
+vec3 spow(vec3 v, float p) { return sign(v) * pow(abs(v), vec3(p)); }
+void main() {
+  vec4 c = texture2D(uTexSampler, vTexSamplingCoord);
+""" + (if (toSdr) """
+  vec3 s = vec3(ioetf(c.r), ioetf(c.g), ioetf(c.b));
+  float ys = dot(s, L);
+  vec3 d = ys > 0.0 ? s * (pow(ys, ${GAMMA - 1f}) / W) : vec3(0.0);
+  gl_FragColor = vec4(spow(${mat3(MI)} * d, 1.0 / 2.4), c.a);
+}
+""" else """
+  vec3 d = ${mat3(M)} * spow(c.rgb, 2.4) * W;
+  float yd = dot(d, L);
+  vec3 s = yd > 0.0 ? d * pow(yd, ${1f / GAMMA - 1f}) : vec3(0.0);
+  gl_FragColor = vec4(oetf(s.r), oetf(s.g), oetf(s.b), c.a);
+}
+""")
+
     /** As a 33³ LUT for a clip's chain ([GradeNode.sdrToHlg]). */
     val lut: CubeLut by lazy {
         val n = 33

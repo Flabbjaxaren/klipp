@@ -1220,7 +1220,7 @@ public final class DefaultVideoFrameProcessor implements VideoFrameProcessor {
         long klippT1 = System.nanoTime();
 
         ImmutableList.Builder<Effect> effectsListBuilder = new ImmutableList.Builder<Effect>();
-        // Klipp: the HLG marker – nothing for HDR input (sampled to HLG), its SDR conversion for SDR input; the
+        // Klipp: the HLG marker – its HLG-signal effect (if any) for HDR input (sampled to HLG), its SDR conversion for SDR input; the
         // effects that need to know get their HLG-signal version (KlippHlgPass.Aware)
         boolean klippHlgIn =
             KlippHlgPass.applies(
@@ -1229,7 +1229,9 @@ public final class DefaultVideoFrameProcessor implements VideoFrameProcessor {
                 outputColorInfo);
         for (Effect klippE : inputStreamInfo.effects) {
           if (klippE instanceof KlippHlgPass) {
-            if (!klippHlgIn) effectsListBuilder.add(((KlippHlgPass) klippE).sdrToHlg);
+            Effect klippIn =
+                klippHlgIn ? ((KlippHlgPass) klippE).hlgSignal : ((KlippHlgPass) klippE).sdrToHlg;
+            if (klippIn != null) effectsListBuilder.add(klippIn);
           } else if (klippHlgIn && klippE instanceof KlippHlgPass.Aware) {
             effectsListBuilder.add(((KlippHlgPass.Aware) klippE).forHlgSignal());
           } else {

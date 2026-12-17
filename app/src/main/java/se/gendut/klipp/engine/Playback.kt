@@ -394,7 +394,10 @@ object CompositionBuilder {
             val picture = (originalUriOf(seg.src.item) ?: uri).takeIf { Stills.isStillFile(it) }?.path?.let(::File)
             // (the HLG export: an ungraded HDR clip's freeze frame as its HLG signal, as the clip itself goes in – FrameHolds.HLG;
             // it then gets no SDR → HLG conversion below)
-            val hlgHold = hlg && hdrMode == androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL && holdSrc != null && seg.clip?.let { cl -> grades[cl.id]?.chain?.all { it.isNeutral } != false } != false &&
+            // (a graded clip's too where its grade doesn't render HLG itself and has no key: it is graded on SDR values made
+            // from that signal and back, see hlgGraded)
+            val hlgHold = hlg && hdrMode == androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL && holdSrc != null && seg.clip?.let { cl ->
+                grades[cl.id]?.let { g -> g.chain.all { it.isNeutral } || (!g.hlgReady && g.layer?.key == null) } != false } != false &&
                 Perf.cachedHdr(originalUriOf(seg.src.item) ?: uri) == true
             val holdMode = if (hlgHold) FrameHolds.HLG else hdrMode
             val still = picture ?: holdSrc?.let { st -> (originalUriOf(st.item) ?: uri).let { u -> if (fullStills) FrameHolds.fullFile(u, st.sec, holdMode) else FrameHolds.file(u, st.sec, holdMode) } }
@@ -475,7 +478,14 @@ object CompositionBuilder {
             // export itself that is this image, so the scale is 1 there
             // (a freeze frame: the image made from the original, which the export runs the film on – its own size)
             val filmRef = if (still != null) FrameHolds.shortSide(still) ?: 0 else filmRefOf(originalUriOf(src.item))
-            val grade = c?.let { cl ->
+            // the HLG export's graded clip whose grade doesn't render HLG itself (no OpenDRT last): an HDR input – the clip's
+            // HLG signal (KlippHlgPass) or its freeze frame's – goes to SDR values with BT.2408's exact inverse before the
+            // grade and back after it (SdrHlg.Effect), so a neutral grade is the clip itself. (Before, it was tone mapped
+            // to SDR and widened back with BT.2408, which don't undo each other: +5 % saturation made it far darker.)
+            // An SDR input – or HDR the decoder tone maps – is SDR already: nothing before, BT.2408 after, as before.
+            val hlgGraded = hlg && c != null && cachedPoint < 0 && grades[c.id]?.let { g -> !g.hlgReady && !g.chain.all { it.isNeutral } } == true
+            val grade = (if (!hlgGraded) emptyList() else if (hlgHold) listOf(SdrHlg.Effect(toSdr = true))
+                else listOf(androidx.media3.effect.KlippHlgPass(null, SdrHlg.Effect(toSdr = true)))) + c?.let { cl ->
                 val g = grades[cl.id] ?: return@let null
                 if (cachedPoint >= 0) g.effectsAfter(cachedPoint, if (liveGrades) cl.id else null, clock, main = liveGrades, filmRef = filmRef)
                 // (HLG from the grade only where it ends in OpenDRT – a clip that goes on after it, e.g. a film, is SDR and converted below)
@@ -484,7 +494,10 @@ object CompositionBuilder {
                 // in the HLG export a clip whose grade doesn't end in OpenDRT (ungraded, a film last, a LUT) is SDR: to HLG (BT.2408)
                 // – an ungraded one only if its input is SDR: HDR input goes into the HLG file as it is, not tone mapped
                 // to SDR and widened back (KlippHlgPass; the export tone maps on the GPU so the input stays HDR)
-                listOfNotNull(if (hlg && c != null && !hlgHold && grades[c.id]?.hlgReady != true) GradeNodeEffect(GradeNode(Int.MIN_VALUE + 1, sdrToHlg = true).params()).let { toHlg ->
+                listOfNotNull(if (hlg && c != null && hlgGraded) {
+                    if (hlgHold) SdrHlg.Effect(toSdr = false)
+                    else androidx.media3.effect.KlippHlgPass(GradeNodeEffect(GradeNode(Int.MIN_VALUE + 1, sdrToHlg = true).params()), SdrHlg.Effect(toSdr = false))
+                } else if (hlg && c != null && !hlgHold && grades[c.id]?.hlgReady != true) GradeNodeEffect(GradeNode(Int.MIN_VALUE + 1, sdrToHlg = true).params()).let { toHlg ->
                     if (cachedPoint < 0 && grades[c.id]?.chain?.all { it.isNeutral } != false) androidx.media3.effect.KlippHlgPass(toHlg) else toHlg
                 } else null)
             // playback: 4K material is downscaled to the preview size before the nodes and the film (same

@@ -122,8 +122,10 @@ class HdrKeepTest {
     }
 
     @Test fun inTheHlgExportAnUngradedClipIsMarkedSoHdrInputGoesInAsItIs() {
-        // clip 14 (item 2) graded, without OpenDRT last: SDR to HLG after its grade, as before. Clips 11 and 16 (item 1)
-        // ungraded: the marker, which Media3 resolves by the input – HDR straight to HLG, SDR with the same conversion
+        // clip 14 (item 2) graded, without OpenDRT last: a marker before its grade (HDR input: its HLG signal to SDR values,
+        // BT.2408 undone; SDR input: nothing) and one after it (HDR input: back to HLG with the same formula; SDR input:
+        // SDR to HLG, as before). Clips 11 and 16 (item 1) ungraded: the marker, which Media3 resolves by the input – HDR
+        // straight to HLG, SDR with the same conversion
         val s = snapshot(lastAt = 10.0, total = 40.0)
         val grades = mapOf(14L to ClipGrade(nodes = listOf(GradeNode(1, sat = 1.4f)), layer = LayerFx(key = ChromaKey())))
         val c = CompositionBuilder.build(s, uriOf, grades = grades, output = ExportSettings(hlg = true))!!
@@ -138,8 +140,15 @@ class HdrKeepTest {
         }
         assertTrue(of(2).isNotEmpty())
         for (fx in of(2)) {
-            assertTrue(fx.none { it is androidx.media3.effect.KlippHlgPass })
-            assertTrue(fx.any { it is se.gendut.klipp.engine.GradeNodeEffect })
+            val marks = fx.filterIsInstance<androidx.media3.effect.KlippHlgPass>()
+            assertEquals(2, marks.size)
+            val (front, back) = marks
+            assertTrue(front.sdrToHlg == null && front.hlgSignal is se.gendut.klipp.engine.SdrHlg.Effect)
+            assertTrue(back.sdrToHlg is se.gendut.klipp.engine.GradeNodeEffect && back.hlgSignal is se.gendut.klipp.engine.SdrHlg.Effect)
+            // the key, then the way to SDR values, the grade, the way back
+            val node = fx.indexOfFirst { it is se.gendut.klipp.engine.GradeNodeEffect }
+            assertTrue(fx.indexOfFirst { it is LayerFxEffect } < fx.indexOf(front))
+            assertTrue(fx.indexOf(front) < node && node < fx.indexOf(back))
         }
         val graded = of(2).first()
         // the key, when its clip comes in as the HLG signal: decoded and keyed at the HLG white; the mask is the same

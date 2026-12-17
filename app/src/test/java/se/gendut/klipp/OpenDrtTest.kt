@@ -182,4 +182,35 @@ class OpenDrtTest {
         assertTrue(g[0] in 0.3f..0.6f)
         assertEquals(g[0], g[1], 1e-4f); assertEquals(g[0], g[2], 1e-4f)
     }
+
+    /**
+     * The HLG export's graded HDR clip goes to SDR values and back (SdrHlg.toSdr / wide, the shader's math): a neutral
+     * grade gives the clip's own HLG signal back – highlights above SDR white and colors outside BT.709 included – and
+     * the way to SDR is BT.2408 undone (75 % HLG = SDR white).
+     */
+    @Test
+    fun hlgThroughSdrValuesAndBackIsTheSignal() {
+        val e = se.gendut.klipp.engine.SdrHlg
+        var worst = 0f
+        val steps = 12
+        for (r in 0..steps) for (g in 0..steps) for (b in 0..steps) {
+            val x = floatArrayOf(r / steps.toFloat(), g / steps.toFloat(), b / steps.toFloat())
+            val y = x.copyOf().also { e.toSdr(it); e.wide(it) }
+            for (k in 0..2) worst = maxOf(worst, abs(y[k] - x[k]))
+        }
+        // (within a 10-bit code: float rounding through the exp/log/pow)
+        assertTrue("worst $worst", worst < 1f / 1023f)
+        val w = floatArrayOf(0.75f, 0.75f, 0.75f).also { e.toSdr(it) }
+        for (k in 0..2) assertEquals(1f, w[k], 0.01f)
+        val peak = floatArrayOf(1f, 1f, 1f).also { e.toSdr(it) }
+        assertTrue("peak ${peak[0]}", peak[0] > 1.5f)
+        // SDR values that BT.2408 takes to HLG come back
+        for (v in listOf(0.05f, 0.2f, 0.5f, 0.8f, 1f)) {
+            val sdr = floatArrayOf(v, v * 0.7f, v * 0.3f)
+            val back = sdr.copyOf().also { e.apply(it); e.toSdr(it) }
+            for (k in 0..2) assertEquals(sdr[k], back[k], 2e-4f)
+        }
+        val shader = e.shader(true) + e.shader(false)
+        assertTrue(shader.contains("mat3(") && !shader.contains("NaN"))
+    }
 }

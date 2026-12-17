@@ -136,3 +136,18 @@ clips and titles beside them, and HLG clips in a PQ file brighter. An HDR input 
 BT.2100's OOTF for a 1000 cd/m² display (system gamma 1.2, BT.2020 luma): PQ → HLG the inverse, HLG → PQ the OOTF. Same
 transfer in and out: unchanged. Measured on a OnePlus: PQ → HLG within 9 codes of BT.2100, HLG → PQ within 1.
 Guarded by `VendoredPatchesTest`.
+
+## Full-range HDR input keeps its black (2026-12-17)
+
+`fragment_shader_transformation_external_yuv_es3.glsl` (`uKlippFullRange`), `DefaultShaderProgram.java`: the HDR
+sampling picked the full-range matrix for a full-range input but still took the limited range's black (0.0625) off it, so
+a full-range HDR file (a phone's PQ recording) came out 64 codes (10-bit) too dark – in every export and in playback. The
+offset is now 0 for a full-range input. Measured on a OnePlus with a full-range PQ recording. Guarded by
+`VendoredPatchesTest`.
+
+## The HLG marker's HDR-input effect (2026-12-17)
+
+`KlippHlgPass.java` (`hlgSignal`, a nullable `sdrToHlg`), `DefaultVideoFrameProcessor.java`: the marker can put an effect
+of its own in its place for HDR input too (and nothing for SDR input). The HLG export's graded HDR clip uses it: its HLG
+signal goes to SDR values with BT.2408's exact inverse before the grade and back after it.
+

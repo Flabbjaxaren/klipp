@@ -63,7 +63,16 @@ class VendoredPatchesTest {
         assertTrue(sw.contains("KlippHlgPass.applies(klippHlgPass, inputColorInfo, outputColorInfo)") && sw.contains("KlippHlgPass.HLG_OUT"))
         val vfp = File(dir, "DefaultVideoFrameProcessor.java").readText()
         assertTrue(vfp.contains("inputSwitcher.setKlippHlgPass(KlippHlgPass.marked(inputStreamInfo.effects));"))
-        assertTrue(vfp.contains("((KlippHlgPass) klippE).sdrToHlg") && vfp.contains("((KlippHlgPass.Aware) klippE).forHlgSignal()"))
+        assertTrue(vfp.contains("((KlippHlgPass) klippE).hlgSignal : ((KlippHlgPass) klippE).sdrToHlg") && vfp.contains("((KlippHlgPass.Aware) klippE).forHlgSignal()"))
+    }
+
+    /** A full-range HDR file's black is 0: upstream took the limited range's 0.0625 off it too – 64 codes too dark (2026-12-17). */
+    @Test fun fullRangeHdrKeepsItsBlack() {
+        val raw = listOf("../third_party/media3-effect/src/main/res/raw", "third_party/media3-effect/src/main/res/raw").map(::File).first { it.isDirectory }
+        val sh = File(raw, "fragment_shader_transformation_external_yuv_es3.glsl").readText()
+        assertTrue(sh.contains("vec3 yuvOffset = vec3(uKlippFullRange == 1 ? 0.0 : 0.0625, 0.5, 0.5);"))
+        val dir = listOf("../third_party/media3-effect/src/main/java/androidx/media3/effect", "third_party/media3-effect/src/main/java/androidx/media3/effect").map(::File).first { it.isDirectory }
+        assertTrue(File(dir, "DefaultShaderProgram.java").readText().contains("\"uKlippFullRange\", inputColorInfo.colorRange == C.COLOR_RANGE_FULL ? 1 : 0);"))
     }
 
     @Test fun pqAndHlgMeetThroughTheHlgOotf() {

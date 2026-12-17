@@ -13,16 +13,25 @@ import java.util.List;
  * encoder is told BT.2020 / HLG). Where the clip's input is HDR (HLG or PQ, not tone mapped by the decoder), it is
  * sampled straight to HLG BT.2020 code values ({@link InputSwitcher}) instead of being tone mapped to SDR and then
  * widened back with BT.2408 – which left HDR clips about as dark and flat as their SDR versions. The marker itself
- * is no shader: {@link DefaultVideoFrameProcessor} drops it for HDR input and puts {@link #sdrToHlg} in its place for
- * SDR input (the BT.2408 conversion the clip had before).
+ * is no shader: {@link DefaultVideoFrameProcessor} puts {@link #hlgSignal} in its place for HDR input and {@link
+ * #sdrToHlg} for SDR input (the BT.2408 conversion the clip had before); either may be absent (nothing in its place).
  */
 @UnstableApi
 public final class KlippHlgPass implements GlEffect {
-  /** The conversion an SDR input gets in the marker's place. */
-  public final Effect sdrToHlg;
+  /** The conversion an SDR input gets in the marker's place (null: none). */
+  @androidx.annotation.Nullable public final Effect sdrToHlg;
+
+  /** What a marked HDR input – the HLG signal – gets in the marker's place (null: none). */
+  @androidx.annotation.Nullable public final Effect hlgSignal;
 
   public KlippHlgPass(Effect sdrToHlg) {
+    this(sdrToHlg, null);
+  }
+
+  public KlippHlgPass(
+      @androidx.annotation.Nullable Effect sdrToHlg, @androidx.annotation.Nullable Effect hlgSignal) {
     this.sdrToHlg = sdrToHlg;
+    this.hlgSignal = hlgSignal;
   }
 
   @Override
