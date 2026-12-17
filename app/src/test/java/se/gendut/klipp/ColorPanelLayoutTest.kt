@@ -91,6 +91,23 @@ class ColorPanelLayoutTest {
         tap("adj:part:1"); has("prop:sat", "prop:hue", "prop:density", "prop:denoise", "prop:mix"); shot("3b_farg_finish")
     }
 
+    @Test fun aToolsMainControlLeavesTheDockAsSoonAsAnotherToolIsChosen() {
+        screen()
+        tap("editor:Justera")
+        inDock("adj:wb")
+        // LUT with no LUT chosen has nothing in the dock: white balance must go at once, not when Adjust has faded out
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag("editor:LUT").performClick()
+        rule.mainClock.advanceTimeByFrame(); rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithTag("adj:wb", useUnmergedTree = true).assertDoesNotExist()
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        rule.onNodeWithTag("adj:wb", useUnmergedTree = true).assertDoesNotExist()
+        // and back: Adjust's main control comes back into the dock
+        tap("editor:Justera")
+        inDock("adj:wb")
+    }
+
     @Test fun lutQualifierWindowFilm() {
         val gs = screen(ClipGrade(listOf(GradeNode(1, "", lut = se.gendut.klipp.engine.LutStore.TEAL_ORANGE))))
         tap("editor:LUT")

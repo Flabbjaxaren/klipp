@@ -918,6 +918,8 @@ private fun NodeTools(
         CompositionLocalProvider(LocalToolViewport provides maxHeight, LocalSliderInset provides 0.dp) {
         Column(Modifier.fillMaxSize().verticalScroll(scroll).testTag("colorScroll").padding(start = 8.dp, end = 12.dp, bottom = 4.dp)) {
             AnimatedContent(editor, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "editor") { e ->
+                // the tool fading out gives up the dock at once (the next tool may have nothing to put there)
+                CompositionLocalProvider(LocalToolShown provides (transition.targetState == androidx.compose.animation.EnterExitState.Visible)) {
                 when (e) {
                     0 -> Column { WheelsPanel(node, onLive = ::live, onCommit = ::commit, log = part(0) == 1, setLog = { setPart(0, if (it) 1 else 0) }, canPaste = canPaste, onCopyPaste = ::copyOrPaste) }
                     1 -> CurvesEditor(node, onLive = ::live, onCommit = ::commit, picking = gs.pick != null, mode = part(1) - 1, setMode = { setPart(1, it + 1) }, onPick = { got ->
@@ -968,6 +970,7 @@ private fun NodeTools(
                             seek = { state.playing = false; state.playhead = it }, part = part(5), setPart = { setPart(5, it) })
                     }
                     else -> Column { AdjustPanel(node, ::live, ::commit, part(2), { setPart(2, it) }, wbOn, ::pickWb) }
+                }
                 }
             }
         }

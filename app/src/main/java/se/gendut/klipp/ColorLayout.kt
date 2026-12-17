@@ -90,6 +90,12 @@ val LocalToolViewport = compositionLocalOf { Dp.Unspecified }
 val LocalColorDock = staticCompositionLocalOf<ColorDock?> { null }
 
 /**
+ * False for a tool on its way out (it fades out while the next one fades in): its main control leaves the dock at
+ * once, so it doesn't stay there under a tool that has none of its own.
+ */
+val LocalToolShown = compositionLocalOf { true }
+
+/**
  * Where the tool's scrolling ends: above the bar where the dock shows the tool's main control (nothing scrolls behind
  * it), else at the page's bottom.
  */
@@ -109,7 +115,9 @@ fun ToolFooter(content: @Composable () -> Unit) {
         return
     }
     val latest = rememberUpdatedState(content)
-    DisposableEffect(dock) {
+    val shown = LocalToolShown.current
+    DisposableEffect(dock, shown) {
+        if (!shown) return@DisposableEffect onDispose { }
         val c: @Composable () -> Unit = { latest.value() }
         dock.content = c
         onDispose { if (dock.content === c) dock.content = null }
