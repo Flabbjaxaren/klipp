@@ -1950,7 +1950,7 @@ data class LookValues(val exposure: Float, val contrast: Float, val temp: Float,
  * Blocking (probes, cached). What the HLG export makes of the enabled video clips that don't end in OpenDRT: the grades
  * of those that go in as SDR (first), and whether some clip goes in as HDR (second) – an HDR clip ungraded (its signal
  * as it is), or graded on SDR values made from its signal and back (SdrHlg.Effect; in the floating-point chain only –
- * 8-bit textures cut it at SDR white – and without a film, whose print is SDR). See hlgSdrNote.
+ * 8-bit textures cut it at SDR white – and without a film, a LUT or HSL curves, which stop at SDR white). See hlgSdrNote.
  */
 fun hlgInputs(context: android.content.Context, s: se.gendut.klipp.engine.Snapshot, grades: Map<Long, se.gendut.klipp.engine.ClipGrade>, uriOf: (Long) -> android.net.Uri?): Pair<List<se.gendut.klipp.engine.ClipGrade>, Boolean> {
     val clips = s.sequence?.video.orEmpty().flatMap { it.clips }.filter { it.enabled }
@@ -1960,7 +1960,7 @@ fun hlgInputs(context: android.content.Context, s: se.gendut.klipp.engine.Snapsh
     var hdrIn = false
     val sdr = clips.mapNotNull { c ->
         val g = grades[c.id]
-        val asHdr = c.text == null && (g == null || g.isNeutral || (float && !g.hlgReady && g.chain.none { it.film != null })) && isHdr(c.item)
+        val asHdr = c.text == null && (g == null || g.isNeutral || (float && !g.hlgReady && g.chain.none { it.film != null || it.hasLut || it.hasHsl })) && isHdr(c.item)
         if (asHdr && g?.hlgReady != true) hdrIn = true
         if (asHdr) null else g
     }
