@@ -733,7 +733,30 @@ object McpBridge {
                 else -> error("op: status, run")
             }
         },
-        if (!BuildConfig.TEST_HOOKS) null else Tool("lut_import", "Test build only (TEST_HOOKS): imports the .cube files at paths as the LUT picker " +
+        if (!BuildConfig.TEST_HOOKS) null else Tool("encoder_keys", "Test build only (TEST_HOOKS): extra MediaFormat keys on the next exports' video encoders " +
+            "(ints, floats, strings by their JSON type); keys null clears. The encoder's whole format is logged under KlippEnc.",
+            JSONObject().put("keys", prop("object", "key → value, or null")).put("media3_rate", prop("boolean", "true: keep Media3's operating rate (compare)")), listOf()) { a ->
+            se.gendut.klipp.engine.EncoderTuning.testKeys = a.optJSONObject("keys")
+            if (a.has("media3_rate")) androidx.media3.transformer.DefaultEncoderFactory.klippKeepOperatingRate = a.getBoolean("media3_rate")
+            texts((se.gendut.klipp.engine.EncoderTuning.testKeys?.toString() ?: "none") + " media3_rate=" + androidx.media3.transformer.DefaultEncoderFactory.klippKeepOperatingRate)
+        },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("export_settings", "Test build only (TEST_HOOKS): the open project's saved export settings " +
+            "(what the export dialog opens with), as JSON (ExportSettings.toJson's keys). op=get, op=set (settings: the keys to change, the rest kept). " +
+            "float: turns the floating point pipeline setting on or off. Always returns the settings and the float setting.",
+            JSONObject().put("op", prop("string", "get | set")).put("settings", prop("object", "keys to change (h, fps, codec, mbps, hdr, bits, hlg, dv, audio, …)"))
+                .put("float", prop("boolean", "the floating point pipeline setting")), listOf("op")) { a ->
+            val ctx = activity ?: error("no activity")
+            val id = ctl().currentId
+            val vp = se.gendut.klipp.engine.VideoPipeline
+            if (a.has("float")) vp.setHighPrecision(ctx, a.getBoolean("float"))
+            if (a.getString("op") == "set") {
+                val o = se.gendut.klipp.engine.ExportSettings.load(ctx, id).toJson()
+                a.optJSONObject("settings")?.let { s -> s.keys().forEach { k -> o.put(k, s.get(k)) } }
+                se.gendut.klipp.engine.ExportSettings.save(ctx, id, se.gendut.klipp.engine.ExportSettings.fromJson(o))
+            }
+            texts(JSONObject().put("settings", se.gendut.klipp.engine.ExportSettings.load(ctx, id).toJson()).put("float", vp.highPrecision).toString())
+        },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("lut_import","Test build only (TEST_HOOKS): imports the .cube files at paths as the LUT picker " +
             "does (LutStore.importAll; a file's name comes from its path here, so import under the same name to replace one); returns the names, " +
             "the LUT generation and each name's cache id (its content).",
             JSONObject().put("paths", JSONObject().put("type", "array").put("items", prop("string", "absolute path"))).put("look", prop("boolean", "the first into the timeline look")), listOf("paths")) { a ->
