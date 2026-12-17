@@ -30,6 +30,14 @@ class HlgSdrNoteTest {
 
     @Test fun nothingGradedIsSdrInHlgToo() = assertEquals(Str.t(R.string.app_hlg_none_graded), hlgSdrNote(emptyList()))
 
+    @Test fun ungradedHdrClipsAreNotCalledSdr() {
+        // since 496 an ungraded HDR clip goes in as it is: "everything goes in as SDR" was wrong for it
+        assertNull(hlgSdrNote(emptyList(), ungradedHdr = true))
+        // a graded clip without OpenDRT beside it is still SDR, and counted
+        val n = hlgSdrNote(listOf(sat), ungradedHdr = true)!!
+        assertTrue(n, n.startsWith("1 "))
+    }
+
     @Test fun aFilmClipBesideOpenDrtIsCountedWithItsReason() {
         val n = hlgSdrNote(listOf(drt, film, drt))!!
         assertTrue(n, n.startsWith("1 "))

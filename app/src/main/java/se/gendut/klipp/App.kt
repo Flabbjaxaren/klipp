@@ -517,6 +517,7 @@ private fun KlippAppContent(
         val stills = remember(controller.revision) { anyHdr && se.gendut.klipp.engine.CompositionBuilder.anyStills(controller.snapshot) { controller.uriOf(it) } }
         val sdrVideo = remember(controller.revision) { if (!anyHdr) emptyList() else se.gendut.klipp.engine.CompositionBuilder.sdrVideoNames(context, controller.snapshot) { controller.uriOf(it) } }
         // keeping HDR keeps the first HDR clip's transfer: PQ can't be Dolby Vision 8.4 (HLG underneath)
+        val ungradedHdr = remember(controller.revision) { anyHdr && ungradedHdrInUse(context, controller.snapshot, gs.grades) { controller.uriOf(it) } }
         val hdrPq = remember(controller.revision) { anyHdr && se.gendut.klipp.engine.HdrKeep.keepsPq(context, controller.snapshot) { controller.uriOf(it) } }
         // 10-bit sources (Auto bit depth follows them) – read from the files, off the main thread
         val anyTen by androidx.compose.runtime.produceState<Boolean?>(null, controller.revision) {
@@ -546,7 +547,7 @@ private fun KlippAppContent(
             anyTenBit = anyTen,
             hlgReady = hlgReadyOf(inUse, lookOf(grade)),
             hlgWhyNot = hlgWhyNot(inUse, lookOf(grade)),
-            hlgSdrNote = hlgSdrNote(inUse),
+            hlgSdrNote = hlgSdrNote(inUse, ungradedHdr),
             // (a Mono project exports one channel – said in the options, see CompositionBuilder)
             projectMono = q?.mono == true,
             onDismiss = { exportAsk = false },
@@ -1944,6 +1945,11 @@ data class LookValues(val exposure: Float, val contrast: Float, val temp: Float,
  * deleted clips (for undo) and of its other sequences – those must not decide what the export can be: one of them
  * without OpenDRT kept HLG greyed out for good, and one with any grade blocked keeping HDR.
  */
+/** Blocking (probes, cached). Some enabled video clip is HDR and ungraded: the HLG export takes it in as it is (see hlgSdrNote). */
+fun ungradedHdrInUse(context: android.content.Context, s: se.gendut.klipp.engine.Snapshot, grades: Map<Long, se.gendut.klipp.engine.ClipGrade>, uriOf: (Long) -> android.net.Uri?): Boolean =
+    s.sequence?.video.orEmpty().flatMap { it.clips }.filter { it.enabled && it.text == null && grades[it.id]?.isNeutral != false }
+        .mapNotNull { uriOf(it.item) }.distinct().any { runCatching { se.gendut.klipp.engine.VideoHdr.of(context, it) != null }.getOrDefault(false) }
+
 fun gradesInUse(s: se.gendut.klipp.engine.Snapshot, grades: Map<Long, se.gendut.klipp.engine.ClipGrade>): List<se.gendut.klipp.engine.ClipGrade> =
     s.sequence?.video.orEmpty().flatMap { it.clips }.filter { it.enabled }.mapNotNull { grades[it.id] }
 
@@ -1965,11 +1971,12 @@ fun hlgWhyNot(grades: Collection<se.gendut.klipp.engine.ClipGrade>, look: se.gen
 
 /**
  * What an HLG export makes of the grades (null = every graded clip is rendered in HLG by its OpenDRT): no clip ends in
- * OpenDRT (all of it is SDR in an HLG file), or how many graded clips are converted from SDR and why, for one of them.
+ * OpenDRT and no ungraded HDR clip goes in as it is (all of it is SDR in an HLG file), or how many graded clips are
+ * converted from SDR and why, for one of them. [ungradedHdr]: some clip in use is HDR and ungraded – it goes in as HLG.
  */
-fun hlgSdrNote(grades: Collection<se.gendut.klipp.engine.ClipGrade>): String? {
+fun hlgSdrNote(grades: Collection<se.gendut.klipp.engine.ClipGrade>, ungradedHdr: Boolean = false): String? {
     val graded = grades.filter { g -> g.chain.any { !it.isNeutral } }
-    if (graded.none { it.hlgReady }) return Str.t(R.string.app_hlg_none_graded)
+    if (graded.none { it.hlgReady } && !ungradedHdr) return Str.t(R.string.app_hlg_none_graded)
     val bad = graded.filter { !it.hlgReady }
     if (bad.isEmpty()) return null
     val g = bad.first()
