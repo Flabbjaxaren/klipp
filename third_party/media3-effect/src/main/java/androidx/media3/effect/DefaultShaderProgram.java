@@ -348,6 +348,9 @@ public final class DefaultShaderProgram extends BaseGlShaderProgram
           inputColorInfo.colorRange == C.COLOR_RANGE_FULL
               ? BT2020_FULL_RANGE_YUV_TO_RGB_COLOR_TRANSFORM_MATRIX
               : BT2020_LIMITED_RANGE_YUV_TO_RGB_COLOR_TRANSFORM_MATRIX);
+      // Klipp: the full range's black is 0 (see uKlippFullRange)
+      glProgram.setIntUniform(
+          "uKlippFullRange", inputColorInfo.colorRange == C.COLOR_RANGE_FULL ? 1 : 0);
       glProgram.setIntUniform("uInputColorTransfer", inputColorInfo.colorTransfer);
       glProgram.setIntUniform(
           "uApplyHdrToSdrToneMapping",

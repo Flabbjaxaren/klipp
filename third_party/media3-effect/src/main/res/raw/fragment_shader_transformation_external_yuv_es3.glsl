@@ -283,8 +283,12 @@ highp vec3 applyOetf(highp vec3 linearColor) {
   }
 }
 
+// Klipp: 1 = the input is full range. Upstream took the limited range's black (0.0625) off every input, also off a
+// full-range one with the full-range matrix – a full-range HDR file came out 64 codes (10-bit) too dark.
+uniform int uKlippFullRange;
+
 vec3 yuvToRgb(vec3 yuv) {
-  const vec3 yuvOffset = vec3(0.0625, 0.5, 0.5);
+  vec3 yuvOffset = vec3(uKlippFullRange == 1 ? 0.0 : 0.0625, 0.5, 0.5);
   return clamp(uYuvToRgbColorTransform * (yuv - yuvOffset), 0.0, 1.0);
 }
 
