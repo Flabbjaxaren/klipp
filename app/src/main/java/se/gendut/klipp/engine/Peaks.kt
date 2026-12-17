@@ -152,6 +152,7 @@ object Peaks {
             codec = c
             c.configure(fmt, null, null, 0)
             c.start()
+            val feed = CodecInput(c)
             val info = MediaCodec.BufferInfo()
             var inDone = false
             var outDone = false
@@ -162,10 +163,9 @@ object Peaks {
                 if (!inDone) {
                     val i = c.dequeueInputBuffer(10_000)
                     if (i >= 0) {
-                        val buf = c.getInputBuffer(i)!!
-                        val n = ex.readSampleData(buf, 0)
+                        val n = ex.readSampleData(feed.buffer(i), 0)
                         if (n < 0) { c.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
-                        else { c.queueInputBuffer(i, 0, n, ex.sampleTime, 0); ex.advance() }
+                        else { feed.queue(i, n, ex.sampleTime, 0); ex.advance() }
                     }
                 }
                 val o = c.dequeueOutputBuffer(info, 10_000)

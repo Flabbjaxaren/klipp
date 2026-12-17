@@ -23,6 +23,7 @@
     <string name="audio_timing_failed">The timing of the sound in “%1$s” couldn\'t be checked (%2$s) – the clip plays without sound.</string>
     <string name="audio_timing_item">the sound of %1$s, put in time (%2$s)</string>
     <string name="audio_timing_unreadable">the file\'s sound can\'t be read</string>
+    <string name="audio_unreadable_export">The export stopped: the phone can\'t read the sound of %1$s. Mute the clip\'s sound, or export without sound.</string>
     <string name="audio_standin_too_long">the sound is too long to be put in time (at most %1$s hours of it)</string>
     <string name="audio_standin_no_space">not enough free space: %1$d MB needed, %2$d MB free</string>
     <string name="audio_timing_unchecked_item">the sound of %1$s, whose times couldn\'t be checked (%2$s)</string>

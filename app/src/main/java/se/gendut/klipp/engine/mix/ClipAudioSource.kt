@@ -314,7 +314,7 @@ internal interface AudioCodec {
 
 /** The player's extractor (Media3's, as playback reads the file). */
 internal class Media3Extractor(context: Context, uri: Uri) : AudioExtractor {
-    private val ex = MediaExtractorCompat(androidx.media3.extractor.DefaultExtractorsFactory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
+    private val ex = MediaExtractorCompat(se.gendut.klipp.engine.PlayerExtractors.factory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
 
     init {
         try { ex.setDataSource(uri, 0) } catch (e: Throwable) { runCatching { ex.release() }.onFailure { e.addSuppressed(it) }; throw e }
@@ -333,12 +333,14 @@ internal class Media3Extractor(context: Context, uri: Uri) : AudioExtractor {
 /** The device's decoder for [mime]. */
 internal class DeviceCodec(mime: String) : AudioCodec {
     private val c = MediaCodec.createDecoderByType(mime)
+    // (read into a buffer of ours, copied into the decoder's when queued – see CodecInput)
+    private val feed = se.gendut.klipp.engine.CodecInput(c)
     override fun configure(format: MediaFormat) = c.configure(format, null, null, 0)
     override fun start() = c.start()
     override fun dequeueInput(timeoutUs: Long) = c.dequeueInputBuffer(timeoutUs)
-    override fun inputBuffer(i: Int): ByteBuffer = c.getInputBuffer(i)!!
+    override fun inputBuffer(i: Int): ByteBuffer = feed.buffer(i)
     override fun queueInput(i: Int, size: Int, timeUs: Long, end: Boolean) =
-        c.queueInputBuffer(i, 0, size, timeUs, if (end) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
+        feed.queue(i, size, timeUs, if (end) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
     override fun dequeueOutput(info: MediaCodec.BufferInfo, timeoutUs: Long) = c.dequeueOutputBuffer(info, timeoutUs)
     override val outputFormat: MediaFormat get() = c.outputFormat
     override fun outputBuffer(i: Int): ByteBuffer = c.getOutputBuffer(i)!!

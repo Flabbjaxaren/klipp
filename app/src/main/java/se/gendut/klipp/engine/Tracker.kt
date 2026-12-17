@@ -117,7 +117,7 @@ object WindowTracker {
     internal fun open(context: Context, uri: Uri): Video {
         // same extractors and data source as the player (DefaultMediaSourceFactory). Not setDataSource(context, uri, …):
         // it closes the file descriptor for content:// URIs right after opening, and then nothing can be read
-        val ex = MediaExtractorCompat(androidx.media3.extractor.DefaultExtractorsFactory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
+        val ex = MediaExtractorCompat(se.gendut.klipp.engine.PlayerExtractors.factory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
         // if the file can't be read, the reader is released (otherwise it leaked – and the file was held open)
         val t: Int
         val f: MediaFormat
@@ -150,6 +150,7 @@ object WindowTracker {
             runCatching { codec.configure(MediaFormat(fmt).apply { setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt()) }, null, null, 0) }
                 .onFailure { codec.reset(); codec.configure(fmt, null, null, 0) }
             codec.start()
+            val feed = CodecInput(codec)
             v.ex.seekTo((from * 1e6).toLong().coerceAtLeast(0), MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
             val info = MediaCodec.BufferInfo()
             var inputDone = false
@@ -160,14 +161,13 @@ object WindowTracker {
                 if (!inputDone) {
                     val i = codec.dequeueInputBuffer(5_000)
                     if (i >= 0) {
-                        val buf = codec.getInputBuffer(i)!!
-                        val n = v.ex.readSampleData(buf, 0)
+                        val n = v.ex.readSampleData(feed.buffer(i), 0)
                         val st = v.ex.sampleTime
                         if (n < 0 || st > ((to + 0.25) * 1e6).toLong()) {
                             codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
-                            codec.queueInputBuffer(i, 0, n, st, 0)
+                            feed.queue(i, n, st, 0)
                             v.ex.advance()
                         }
                     }

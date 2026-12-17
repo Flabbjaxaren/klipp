@@ -45,7 +45,7 @@ class AudioExtractor private constructor(
             if (opened == null && hasAudio(a.trackCount) { a.getTrackFormat(it).getString(MediaFormat.KEY_MIME) }) return AudioExtractor(a, null)
             val m = runCatching {
                 androidx.media3.inspector.MediaExtractorCompat(
-                    androidx.media3.extractor.DefaultExtractorsFactory(), androidx.media3.datasource.DefaultDataSource.Factory(c),
+                    se.gendut.klipp.engine.PlayerExtractors.factory(), androidx.media3.datasource.DefaultDataSource.Factory(c),
                 ).also { e -> try { e.setDataSource(uri, 0) } catch (t: Throwable) { e.release(); throw t } }
             }.getOrNull()
             if (m != null && hasAudio(m.trackCount) { m.getTrackFormat(it).getString(MediaFormat.KEY_MIME) }) { a.release(); return AudioExtractor(null, m) }

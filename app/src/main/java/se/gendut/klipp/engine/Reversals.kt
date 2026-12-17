@@ -474,10 +474,12 @@ object Reversals {
             codec.start()
             val a = Math.round(j.a * 1_000_000); val b = Math.round(j.b * 1_000_000)
             ex.seekTo(a, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            // (read into a buffer of ours, copied into the decoder's when queued – see CodecInput)
+            val feed = CodecInput(codec)
             val io = object : PcmDecoder {
                 override fun dequeueInputBuffer(timeoutUs: Long) = codec.dequeueInputBuffer(timeoutUs)
-                override fun inputBuffer(index: Int): ByteBuffer = codec.getInputBuffer(index)!!
-                override fun queueInputBuffer(index: Int, size: Int, timeUs: Long, flags: Int) = codec.queueInputBuffer(index, 0, size, timeUs, flags)
+                override fun inputBuffer(index: Int): ByteBuffer = feed.buffer(index)
+                override fun queueInputBuffer(index: Int, size: Int, timeUs: Long, flags: Int) = feed.queue(index, size, timeUs, flags)
                 override fun dequeueOutputBuffer(info: MediaCodec.BufferInfo, timeoutUs: Long) = codec.dequeueOutputBuffer(info, timeoutUs)
                 override fun outputFormat(): Triple<Int, Int, Boolean> {
                     val f = codec.outputFormat

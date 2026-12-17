@@ -23,6 +23,7 @@
     <string name="audio_timing_failed">Tiderna i ljudet i ”%1$s” kunde inte kontrolleras (%2$s) – klippet spelas utan ljud.</string>
     <string name="audio_timing_item">ljudet i %1$s, lagt rätt i tid (%2$s)</string>
     <string name="audio_timing_unreadable">filens ljud går inte att läsa</string>
+    <string name="audio_unreadable_export">Exporten stoppades: telefonen kan inte läsa ljudet i %1$s. Stäng av klippets ljud eller exportera utan ljud.</string>
     <string name="audio_standin_too_long">ljudet är för långt för att läggas rätt i tid (högst %1$s timmar)</string>
     <string name="audio_standin_no_space">för lite ledigt utrymme: %1$d MB behövs, %2$d MB ledigt</string>
     <string name="audio_timing_unchecked_item">ljudet i %1$s, vars tider inte gick att kontrollera (%2$s)</string>

@@ -673,7 +673,11 @@ object AudioStreams {
 
     /** Stand-ins the export needs that couldn't be made: (the media's name, the stream, why). */
     class MissingStreamsException(val missing: List<Triple<String, Int, String>>) : IllegalStateException(
-        Str.t(R.string.audio_streams_missing, missing.joinToString("; ") { (name, k, why) ->
+        // files whose sound neither reader can read (a format the phone doesn't read): space or another try won't help –
+        // the clip's sound muted, or no sound, will
+        if (missing.isNotEmpty() && missing.all { (_, k, why) -> k < 0 && why == Str.t(R.string.audio_timing_unreadable) })
+            Str.t(R.string.audio_unreadable_export, ExportPlan.clipList(missing.map { it.first }.distinct()))
+        else Str.t(R.string.audio_streams_missing, missing.joinToString("; ") { (name, k, why) ->
             // (stream 0 needs a stand-in only when its timing is off: the sound of the file, put in time; −1: a file
             // whose sound couldn't be checked)
             when {
@@ -858,6 +862,7 @@ object AudioStreams {
             var lastPct = -1
             var float = false
             val info = MediaCodec.BufferInfo()
+            val feed = CodecInput(codec)
             var inDone = false
             var idle = 0
             RandomAccessFile(out, "rw").use { raf ->
@@ -869,9 +874,9 @@ object AudioStreams {
                     if (!inDone) {
                         val i = codec.dequeueInputBuffer(10_000)
                         if (i >= 0) {
-                            val n = ex.readSampleData(codec.getInputBuffer(i)!!, 0)
+                            val n = ex.readSampleData(feed.buffer(i), 0)
                             if (n < 0) { codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
-                            else { codec.queueInputBuffer(i, 0, n, ex.sampleTime, 0); ex.advance() }
+                            else { feed.queue(i, n, ex.sampleTime, 0); ex.advance() }
                         }
                     }
                     val o = codec.dequeueOutputBuffer(info, 10_000)
@@ -933,7 +938,7 @@ object AudioStreams {
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private class Src(c: Context, uri: Uri, player: Boolean) {
         private val a: MediaExtractor? = if (player) null else MediaExtractor().also { e -> try { e.setSource(c, uri) } catch (t: Throwable) { e.release(); throw t } }
-        private val m = if (!player) null else androidx.media3.inspector.MediaExtractorCompat(androidx.media3.extractor.DefaultExtractorsFactory(),
+        private val m = if (!player) null else androidx.media3.inspector.MediaExtractorCompat(se.gendut.klipp.engine.PlayerExtractors.factory(),
             androidx.media3.datasource.DefaultDataSource.Factory(c)).also { e -> try { e.setDataSource(uri, 0) } catch (t: Throwable) { e.release(); throw t } }
         val trackCount: Int get() = a?.trackCount ?: m!!.trackCount
         fun getTrackFormat(i: Int): MediaFormat = a?.getTrackFormat(i) ?: m!!.getTrackFormat(i)

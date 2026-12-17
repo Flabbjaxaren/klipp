@@ -189,7 +189,7 @@ object SpeechAudio {
      */
     suspend fun decode(context: Context, uri: Uri, from: Double, to: Double, target: Int = RATE, picks: List<Int> = emptyList(),
                        layout: ChannelLayout? = null): FloatArray = withContext(Dispatchers.Default) {
-        val ex = MediaExtractorCompat(androidx.media3.extractor.DefaultExtractorsFactory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
+        val ex = MediaExtractorCompat(se.gendut.klipp.engine.PlayerExtractors.factory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
         try {
             ex.setDataSource(uri, 0)
             // (no sound: no speech – nothing to wait for)
@@ -204,6 +204,7 @@ object SpeechAudio {
             try {
                 codec.configure(fmt, null, null, 0)
                 codec.start()
+                val feed = CodecInput(codec)
                 ex.seekTo((from * 1e6).toLong().coerceAtLeast(0), MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
                 var rate = runCatching { fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) }.getOrDefault(48_000)
                 var channels = runCatching { fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(2)
@@ -223,14 +224,13 @@ object SpeechAudio {
                     if (!inputDone) {
                         val i = codec.dequeueInputBuffer(5_000)
                         if (i >= 0) {
-                            val buf = codec.getInputBuffer(i)!!
-                            val n = ex.readSampleData(buf, 0)
+                            val n = ex.readSampleData(feed.buffer(i), 0)
                             val st = ex.sampleTime
                             if (n < 0 || st > ((to + 0.1) * 1e6).toLong()) {
                                 codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                 inputDone = true
                             } else {
-                                codec.queueInputBuffer(i, 0, n, st, 0)
+                                feed.queue(i, n, st, 0)
                                 ex.advance()
                             }
                         }

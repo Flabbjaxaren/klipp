@@ -196,13 +196,14 @@ object ChannelLayouts {
             val dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
             dec.configure(fmt, null, null, 0)
             dec.start()
+            val feed = CodecInput(dec)
             val info = MediaCodec.BufferInfo()
             repeat(400) {
                 val i = dec.dequeueInputBuffer(10_000)
                 if (i >= 0) {
-                    val n = ex.readSampleData(dec.getInputBuffer(i)!!, 0)
+                    val n = ex.readSampleData(feed.buffer(i), 0)
                     if (n < 0) dec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                    else { dec.queueInputBuffer(i, 0, n, ex.sampleTime, 0); ex.advance() }
+                    else { feed.queue(i, n, ex.sampleTime, 0); ex.advance() }
                 }
                 val o = dec.dequeueOutputBuffer(info, 10_000)
                 if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED || o >= 0) {

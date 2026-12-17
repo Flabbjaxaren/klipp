@@ -316,7 +316,7 @@ object AudioTiming {
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun media3(context: Context, uri: Uri): Reader {
-        val ex = androidx.media3.inspector.MediaExtractorCompat(androidx.media3.extractor.DefaultExtractorsFactory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
+        val ex = androidx.media3.inspector.MediaExtractorCompat(se.gendut.klipp.engine.PlayerExtractors.factory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
         try { ex.setDataSource(uri, 0) } catch (e: Exception) { ex.release(); throw CantOpen("the file can't be opened (${e.message ?: e.javaClass.simpleName})") }
         return object : Reader {
             override val trackCount get() = ex.trackCount

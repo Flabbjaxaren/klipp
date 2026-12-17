@@ -79,7 +79,7 @@ object MediaProbe {
 
     private fun read(context: Context, uri: Uri): Info? =
         runCatching {
-            val ex = MediaExtractorCompat(androidx.media3.extractor.DefaultExtractorsFactory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
+            val ex = MediaExtractorCompat(se.gendut.klipp.engine.PlayerExtractors.factory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
             try {
                 ex.setDataSource(uri, 0)
                 var dur = 0L

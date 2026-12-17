@@ -259,13 +259,14 @@ internal object DngSeq : RawLib {
                 fmt.setInteger(MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
                 encoding = android.media.AudioFormat.ENCODING_PCM_16BIT
                 c.configure(fmt, null, null, 0); c.start()
+                val feed = CodecInput(c)
                 val info = MediaCodec.BufferInfo()
                 CodecLoop.run(
                     dequeueIn = { c.dequeueInputBuffer(10_000) },
                     input = { ii ->
-                        val n = ex.readSampleData(c.getInputBuffer(ii)!!, 0)
+                        val n = ex.readSampleData(feed.buffer(ii), 0)
                         if (n < 0) { c.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); true }
-                        else { c.queueInputBuffer(ii, 0, n, ex.sampleTime, 0); ex.advance(); false }
+                        else { feed.queue(ii, n, ex.sampleTime, 0); ex.advance(); false }
                     },
                     dequeueOut = { c.dequeueOutputBuffer(info, 10_000) },
                     output = { oi ->

@@ -432,6 +432,7 @@ object SoundFx {
             var rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             val info = MediaCodec.BufferInfo()
+            val feed = CodecInput(dec)
             var inDone = false
             RandomAccessFile(tmp, "rw").use { raf ->
                 raf.setLength(0)
@@ -442,9 +443,9 @@ object SoundFx {
                     if (!inDone) {
                         val i = dec.dequeueInputBuffer(10_000)
                         if (i >= 0) {
-                            val n = ex.readSampleData(dec.getInputBuffer(i)!!, 0)
+                            val n = ex.readSampleData(feed.buffer(i), 0)
                             if (n < 0) { dec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
-                            else { dec.queueInputBuffer(i, 0, n, ex.sampleTime, 0); ex.advance() }
+                            else { feed.queue(i, n, ex.sampleTime, 0); ex.advance() }
                         }
                     }
                     val o = dec.dequeueOutputBuffer(info, 10_000)
