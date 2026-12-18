@@ -110,7 +110,12 @@ object VideoPipeline {
     fun previewShortForSession(v: Int) { previewShort = v.takeIf { it in PREVIEW_SIZES } ?: 1080 }
 
     fun setPreviewShort(c: Context, v: Int) { previewShort = v.takeIf { it in PREVIEW_SIZES } ?: 1080; prefs(c).edit().putInt("videoPreviewShort", previewShort).apply() }
-    fun setHdrToneMap(c: Context, v: Int) { hdrToneMap = v.coerceIn(0, 1); prefs(c).edit().putInt("videoToneMap", hdrToneMap).apply() }
+    fun setHdrToneMap(c: Context, v: Int) {
+        val was = hdrToneMap
+        hdrToneMap = v.coerceIn(0, 1); prefs(c).edit().putInt("videoToneMap", hdrToneMap).apply()
+        // (the HDR proxies are tone mapped: made again the new way, see Proxies.sig)
+        if (hdrToneMap != was) Proxies.toneMappingChanged(c)
+    }
 
     /** The frame processor for an export/proxy: [tenBit] = encoder input RGBA_1010102. */
     fun processorFactory(tenBit: Boolean, sdrYuv: Boolean? = null): DefaultVideoFrameProcessor.Factory =
@@ -139,8 +144,21 @@ object VideoPipeline {
 
     /** The file's bit depth (8 or 10) from the profile and color info. Not on the main thread. */
     fun bitDepth(context: Context, uri: Uri): Int {
-        cachedBitDepth(uri)?.let { return it }
-        val d = runCatching {
+        // (the key fixed before the file is read: a file replaced while it is probed gets a new generation, and what was
+        // read of the old one is kept under the old key – never as the new file's depth)
+        val key = depthKey(uri)
+        synchronized(depthCache) { depthCache[key] }?.let { return it }
+        val d = (depthReader ?: ::readDepth)(context, uri)
+        // (a file that couldn't be read: 8 for now, read again next time)
+        if (d != null) synchronized(depthCache) { depthCache[key] = d }
+        return d ?: 8
+    }
+
+    /** Tests: reads a file's bit depth in place of [readDepth] (null: the file couldn't be read). */
+    @androidx.annotation.VisibleForTesting internal var depthReader: ((Context, Uri) -> Int?)? = null
+
+    private fun readDepth(context: Context, uri: Uri): Int? =
+        runCatching {
             val ex = MediaExtractor()
             try {
                 ex.setSource(context, uri)
@@ -150,10 +168,6 @@ object VideoPipeline {
                 ex.release()
             }
         }.getOrNull()
-        // (a file that couldn't be read: 8 for now, read again next time)
-        if (d != null) synchronized(depthCache) { depthCache[depthKey(uri)] = d }
-        return d ?: 8
-    }
 
     /** The bit depth for a track format (8 or 10). */
     fun depthOf(f: MediaFormat): Int {

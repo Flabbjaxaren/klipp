@@ -350,6 +350,8 @@ object CompositionBuilder {
         hdrMode: Int = androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR,
         /** An export that keeps HDR: its empty stretches black in HDR ([HdrKeep]). */
         hdrKeep: HdrKeep? = null,
+        /** The HLG export: what the build made of the HDR clips, for the receipt ([HlgBuildNotes]). */
+        hlgNotes: HlgBuildNotes? = null,
     ): EditedMediaItemSequence? {
         val previewDownscale = outW > 0 && outH > 0
         val fw = if (previewDownscale) outW else plan.width
@@ -392,16 +394,21 @@ object CompositionBuilder {
             val holdSrc = seg.src as? SegSrc.Still
             // a picture in the project (Stills): the image itself, as a freeze frame is shown, whatever part of it plays
             val picture = (originalUriOf(seg.src.item) ?: uri).takeIf { Stills.isStillFile(it) }?.path?.let(::File)
-            // (the HLG export: an ungraded HDR clip's freeze frame as its HLG signal, as the clip itself goes in – FrameHolds.HLG;
-            // it then gets no SDR → HLG conversion below)
-            // (a graded clip's too where its grade doesn't render HLG itself and has no key: it is graded on SDR values made
-            // from that signal and back, see hlgGraded)
-            val hlgHold = hlg && hdrMode == androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL && holdSrc != null && seg.clip?.let { cl ->
-                grades[cl.id]?.let { g -> g.chain.all { it.isNeutral } || (!g.hlgReady && g.layer?.key == null) } != false } != false &&
-                Perf.cachedHdr(originalUriOf(seg.src.item) ?: uri) == true
+            // the HLG export: how the clip goes in (HlgRoute – the export dialog's note decides by the same rule). Its freeze
+            // frames and transition handles go the same way as the clip itself: where its HDR range is kept (ungraded, or
+            // graded on SDR values made from the signal and back – see hlgGraded) the picture is its HLG signal
+            // (FrameHolds.HLG; a key decides on it as on the clip's, see keyFx); where the clip is tone mapped to SDR before
+            // its grade, the picture is tone mapped as the composition does it (its own key, FrameHolds.colourOf) – never
+            // one picture taken for the other
+            val route = if (hlg) HlgRoute.of(seg.clip?.let { grades[it.id] }) else null
+            val hdrIn = hlg && Perf.cachedHdr(originalUriOf(seg.src.item) ?: uri) == true
+            val hlgHold = hdrIn && hdrMode == androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL && holdSrc != null && route?.keepsHdr == true
             val holdMode = if (hlgHold) FrameHolds.HLG else hdrMode
             val still = picture ?: holdSrc?.let { st -> (originalUriOf(st.item) ?: uri).let { u -> if (fullStills) FrameHolds.fullFile(u, st.sec, holdMode) else FrameHolds.file(u, st.sec, holdMode) } }
             if (holdSrc != null && still == null) continue
+            // (the receipt: the HDR clips' freeze frames this build uses – one Android's grabber made is said, HlgBuildNotes)
+            if (hdrIn && holdSrc != null && still != null && picture == null) hlgNotes?.holdPictures?.add(still)
+            if (hdrIn && route == HlgRoute.TONE_MAPPED) seg.clip?.let { hlgNotes?.toneMapped?.add(it.id) }
             // live playback with one renderer: the freeze frame as video, read on into by the same renderer – its picture's
             // values over a carrier (see HoldVideos); made in the background – the image until it is there. Not next to HDR.
             val holdVideo = if (still == null || !oneRenderer || multi || cfr || Perf.cachedHdr(originalUriOf(seg.src.item) ?: uri) == true) null
@@ -483,7 +490,10 @@ object CompositionBuilder {
             // grade and back after it (SdrHlg.Effect), so a neutral grade is the clip itself. (Before, it was tone mapped
             // to SDR and widened back with BT.2408, which don't undo each other: +5 % saturation made it far darker.)
             // An SDR input – or HDR the decoder tone maps – is SDR already: nothing before, BT.2408 after, as before.
-            val hlgGraded = hlg && c != null && cachedPoint < 0 && grades[c.id]?.let { g -> !g.hlgReady && !g.chain.all { it.isNeutral } } == true
+            // Only where the chain keeps what is above SDR white (HlgRoute.EXACT: floating point, no film, LUT, HSL curves or
+            // OpenDRT before the end); otherwise (TONE_MAPPED) the clip has no marker – the GPU tone maps it to SDR as the
+            // preview does – and gets BT.2408 after its grade, as an SDR clip
+            val hlgGraded = hlg && c != null && cachedPoint < 0 && route == HlgRoute.EXACT
             val grade = (if (!hlgGraded) emptyList() else if (hlgHold) listOf(SdrHlg.Effect(toSdr = true))
                 else listOf(androidx.media3.effect.KlippHlgPass(null, SdrHlg.Effect(toSdr = true)))) + c?.let { cl ->
                 val g = grades[cl.id] ?: return@let null
@@ -498,7 +508,7 @@ object CompositionBuilder {
                     if (hlgHold) SdrHlg.Effect(toSdr = false)
                     else androidx.media3.effect.KlippHlgPass(GradeNodeEffect(GradeNode(Int.MIN_VALUE + 1, sdrToHlg = true).params()), SdrHlg.Effect(toSdr = false))
                 } else if (hlg && c != null && !hlgHold && grades[c.id]?.hlgReady != true) GradeNodeEffect(GradeNode(Int.MIN_VALUE + 1, sdrToHlg = true).params()).let { toHlg ->
-                    if (cachedPoint < 0 && grades[c.id]?.chain?.all { it.isNeutral } != false) androidx.media3.effect.KlippHlgPass(toHlg) else toHlg
+                    if (cachedPoint < 0 && route == HlgRoute.SIGNAL) androidx.media3.effect.KlippHlgPass(toHlg) else toHlg
                 } else null)
             // playback: 4K material is downscaled to the preview size before the nodes and the film (same
             // image on screen, a fraction of the work). The size of the file being played: the original (the node cache
@@ -524,7 +534,10 @@ object CompositionBuilder {
             // motion); without a layer below the transparent parts become black
             val layer = c?.let { cl -> grades[cl.id]?.layer?.takeIf { it.hasAlpha } }
             val liveId = if (liveGrades) c?.id else null
+            // (a freeze frame holding the HLG signal: the key decides on it as on the moving clip's, which the HLG pass hands
+            // the signal – KlippHlgPass.Aware; the picture is an image, which the pass doesn't mark)
             val keyFx = layer?.key?.let { LayerFxEffect(layer, liveId, LayerFxEffect.KEY, LayerFxEffect.STRAIGHT, hdrWhite = hdrKeep?.white ?: 0f) }
+                ?.let { k -> if (hlgHold) k.forHlgSignal() else k }
             val maskFx = layer?.let { LayerFxEffect(it, liveId, LayerFxEffect.MASK, if (upper) LayerFxEffect.STRAIGHT else LayerFxEffect.FLATTEN, clock, slotClock) }
             // (the fill after the downscale – it only resizes – and before everything that depends on the time)
             // a file stored with headroom (proxy, cache, reversed clip): its values back first (see Headroom)
@@ -675,7 +688,9 @@ object CompositionBuilder {
         continuous: se.gendut.klipp.engine.mix.ContinuousExport.Mix? = null,
         /** An export that keeps HDR: black and titles in HDR ([HdrKeep]). */
         hdrKeep: HdrKeep? = null,
-    ): Composition? = buildFull(s, uriOf, look, master, overlays, grades = grades, fx = fx, hdrMode = hdrMode, output = output, side = side, continuous = continuous, hdrKeep = hdrKeep)?.composition
+        /** The HLG export: filled with what the build made of the HDR clips ([HlgBuildNotes]). */
+        hlgNotes: HlgBuildNotes? = null,
+    ): Composition? = buildFull(s, uriOf, look, master, overlays, grades = grades, fx = fx, hdrMode = hdrMode, output = output, side = side, continuous = continuous, hdrKeep = hdrKeep, hlgNotes = hlgNotes)?.composition
 
     /**
      * Playback's plan before the pre-render substitution (as [buildFull] makes it): same lengths, layers without a playable
@@ -835,9 +850,11 @@ object CompositionBuilder {
         continuous: se.gendut.klipp.engine.mix.ContinuousExport.Mix? = null,
         /** An export that keeps HDR (see [build]). */
         hdrKeep: HdrKeep? = null,
+        /** The HLG export's notes (see [build]). */
+        hlgNotes: HlgBuildNotes? = null,
     ): Built? {
         require(planned == null || (range == null && planned.transitions == transitions)) { "a planned snapshot is for the whole timeline with its own transitions" }
-        return buildPlayable(s.playable(), uriOf, look, master, overlays, forceSingle, grades, fx, meters, hdrMode, videoUriOf, liveGrades, output, nodeCache, previewShort, range, planTransform, transitions, visibleFrom, pick, outShort, side = side, liveLevel = liveLevel, planned = planned, continuous = continuous, hdrKeep = hdrKeep)
+        return buildPlayable(s.playable(), uriOf, look, master, overlays, forceSingle, grades, fx, meters, hdrMode, videoUriOf, liveGrades, output, nodeCache, previewShort, range, planTransform, transitions, visibleFrom, pick, outShort, side = side, liveLevel = liveLevel, planned = planned, continuous = continuous, hdrKeep = hdrKeep, hlgNotes = hlgNotes)
     }
 
     /** A source frame's time on the timeline (µs) for a file played at [speed] (0: the file's rate not known). */
@@ -877,6 +894,7 @@ object CompositionBuilder {
         planned: Planned? = null,
         continuous: se.gendut.klipp.engine.mix.ContinuousExport.Mix? = null,
         hdrKeep: HdrKeep? = null,
+        hlgNotes: HlgBuildNotes? = null,
     ): Built? {
         // the clips' in points on their own frames in the files this build reads (see FrameSnap)
         @Suppress("NAME_SHADOWING") val s = planned?.s ?: FrameSnap.snapshot(s, videoUriOf)
@@ -905,7 +923,7 @@ object CompositionBuilder {
         val (pw, ph) = if (plan == null || outShort <= 0) 0 to 0 else previewSize(plan.width, plan.height, outShort)
         // the size the effects compute at (the downscale before them): the preview's, also when the frames are larger
         val (ew, eh) = if (plan == null || previewShort <= 0) 0 to 0 else previewSize(plan.width, plan.height, previewShort)
-        plan?.layers?.forEach { l -> layerSequence(l, plan, videoUriOf, mdVideo, multi, clipTime, grades, liveGrades, nodeCache, uriOf, md, pw, ph, workW = ew, workH = eh, fps =  output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps, fillSlots = output != null, realStarts = realStarts, oneRenderer = output == null && LiveCuts.oneRenderer, hlg = output?.hlg == true, fullStills = output != null, hdrMode = hdrMode, hdrKeep = hdrKeep)?.let { seqs += it } }
+        plan?.layers?.forEach { l -> layerSequence(l, plan, videoUriOf, mdVideo, multi, clipTime, grades, liveGrades, nodeCache, uriOf, md, pw, ph, workW = ew, workH = eh, fps =  output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps, fillSlots = output != null, realStarts = realStarts, oneRenderer = output == null && LiveCuts.oneRenderer, hlg = output?.hlg == true, fullStills = output != null, hdrMode = hdrMode, hdrKeep = hdrKeep, hlgNotes = hlgNotes)?.let { seqs += it } }
         // text without a picture (titles only, the picture track hidden or its clips disabled, captions): a black base of
         // the timeline's size and length for the titles and captions to be drawn on – they are effects on the picture's
         // chain, and without a picture sequence there was none: the export failed ("the timeline is empty") or, with
@@ -2095,12 +2113,15 @@ object Exporter {
             val gl = androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
             val first = if (anyHdr) gl else VideoPipeline.toneMapMode(false, false)
             val r = exportOnce(context, s, uriOf, name, look, master, grades, fx, first, plan.effective, true, side, onProgress, mix)
-            if (!anyHdr || android.os.Build.VERSION.SDK_INT < 33 || !ExportAttempts.retryable(r)) return ExportAttempts.saved(r)
+            if (!anyHdr || android.os.Build.VERSION.SDK_INT < 33 || !ExportAttempts.retryable(r)) return ExportAttempts.saved(r).also { if (it.isSuccess) hlgReceipt(fallback = false) }
             se.gendut.klipp.CrashReport.note("HLG export with GPU tone mapping failed (${r.exceptionOrNull()?.message}) – decoder tone mapping")
             fx.free(fx.takeAll())
             val again = ExportAttempts.saved(exportOnce(context, s, uriOf, name, look, master, grades, fx, androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC, plan.effective, true, side, onProgress, mix))
             // (the file is HLG, but its HDR clips came in tone mapped to SDR: said in the receipt, as the 8-bit one is)
-            if (again.isSuccess) lastResult = listOfNotNull(lastResult, Str.t(R.string.playback_hlg_via_sdr)).joinToString(" · ")
+            if (again.isSuccess) {
+                lastResult = listOfNotNull(lastResult, Str.t(R.string.playback_hlg_via_sdr)).joinToString(" · ")
+                hlgReceipt(fallback = true)
+            }
             return again
         }
         if (plan.hdr) {
@@ -2121,6 +2142,26 @@ object Exporter {
         return o.result
     }
 
+    /** The last [exportOnce]'s build notes (an HLG export's; see [hlgReceipt]). */
+    @Volatile private var lastHlgNotes: HlgBuildNotes? = null
+
+    /**
+     * The HLG export's receipt, after the attempt that made the file – what its build used, nothing from an attempt that
+     * failed or a picture that is only in the cache. Three things kept apart, none saying the whole file is SDR: HDR clips
+     * the plan sent through SDR (HlgRoute.TONE_MAPPED – not said after the [fallback], whose own line says every HDR
+     * clip went that way), and freeze frames Android's frame grabber made (the video chain gave no frame).
+     */
+    private fun hlgReceipt(fallback: Boolean) {
+        val n = lastHlgNotes ?: return
+        val toneMapped = if (fallback) 0 else n.toneMapped.size
+        val grabbed = n.grabbed()
+        lastResult = listOfNotNull(
+            lastResult,
+            if (toneMapped > 0) Str.p(R.plurals.playback_hlg_tone_mapped, toneMapped, toneMapped) else null,
+            if (grabbed > 0) Str.p(R.plurals.playback_hlg_hold_grabbed, grabbed, grabbed) else null,
+        ).joinToString(" · ")
+    }
+
     private suspend fun exportOnce(
         context: Context, s: Snapshot, uriOf: (Long) -> Uri?, name: String, look: Look, master: Float,
         grades: Map<Long, ClipGrade>, fx: FxRegistry, hdrMode: Int, settings: ExportSettings, tenBit: Boolean, side: ProjectSide, onProgress: (Int) -> Unit,
@@ -2135,8 +2176,10 @@ object Exporter {
         // (only the plan's HDR keeps it: an SDR export of SDR clips runs in the same mode, ExportPlan gives it hdr = false)
         val hdrKeep = if (!settings.hdr || hdrMode != androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR) null else
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { HdrKeep.forExport(context, s, uriOf, settings.outputFps(s.fps)) }
+        val notes = HlgBuildNotes().takeIf { settings.hlg }
+        lastHlgNotes = notes
         val comp = try {
-            CompositionBuilder.build(s, uriOf, look, master, grades = grades, fx = fx, hdrMode = hdrMode, output = settings, side = side, continuous = mix, hdrKeep = hdrKeep)
+            CompositionBuilder.build(s, uriOf, look, master, grades = grades, fx = fx, hdrMode = hdrMode, output = settings, side = side, continuous = mix, hdrKeep = hdrKeep, hlgNotes = notes)
         } catch (e: CompositionBuilder.HdrBlackMissing) { return Result.failure(IllegalStateException(Str.t(R.string.playback_hdr_black_missing))) } ?: return Result.failure(IllegalStateException(Str.t(R.string.playback_timeline_empty)))
         // Auto: a fixed bitrate for the file's format (not Media3's guess from the source frame rate)
         val q = s.sequence

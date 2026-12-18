@@ -72,8 +72,13 @@ object Proxies {
     /** HDR sources where the first tone mapping failed – the next attempt uses the other one (VideoPipeline.toneMapMode). */
     private val glTried = HashSet<String>()
 
-    /** A finished proxy and its signature (resolution-quality-bitdepth). */
-    class Entry(val file: File, val sig: String)
+    /**
+     * A finished proxy and its signature (resolution-quality-bitdepth, an HDR source's tone mapping and colour version).
+     * [madeTone]: the tone mapping an HDR proxy was actually made with (Composition.HDR_MODE_*; null: SDR, or not known –
+     * made before it was kept) – the other one when the asked one failed on the phone. The signature keeps the asked
+     * one, so such a proxy is not made again and again for the difference.
+     */
+    class Entry(val file: File, val sig: String, val madeTone: Int? = null)
 
     /** Finished proxy files. Also read from background threads (scrub frames, tracking) – hence thread-safe. */
     private val ready = java.util.concurrent.ConcurrentHashMap<String, Entry>()
@@ -81,7 +86,7 @@ object Proxies {
     private val checked = HashSet<String>()
 
     /** A proxy to make: its format ([short], [quality], [depth], headroom) fixed when queued, as its [sig] says. */
-    private class Job(val uri: Uri, val hdr: Boolean, val depth: Int, val short: Int, val sig: String, val quality: Int)
+    private class Job(val uri: Uri, val hdr: Boolean, val depth: Int, val short: Int, val sig: String, val quality: Int, val tone: Int? = null)
 
     /** The queued jobs' signatures (tests). */
     internal fun queuedSigs(): List<String> = queue.map { it.sig }
@@ -140,7 +145,7 @@ object Proxies {
      */
     internal fun fileName(key: String, sig: String): String {
         val h = java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }.take(32)
-        return "p_" + h + "_" + sig + (if (sig.endsWith("h")) Headroom.SUFFIX else ".mp4")
+        return "p_" + h + "_" + sig + (if (headroomOf(sig)) Headroom.SUFFIX else ".mp4")
     }
 
     /**
@@ -153,8 +158,33 @@ object Proxies {
     /** The signature of proxy files from older versions (1080p, 12 Mbit/s H.264, 8-bit). */
     private const val LEGACY_SIG = "1080-1-8"
 
-    /** "short-quality-depth", with "h" when the proxy keeps super-whites and sub-blacks ([Headroom]). */
-    fun sig(short: Int, quality: Int, depth: Int, headroom: Boolean = Headroom.active) = "$short-$quality-$depth" + if (headroom) "h" else ""
+    /**
+     * An HDR proxy's colour handling: raise it when the tone mapping or the chain's colour math a proxy is made with
+     * changes – every HDR proxy made before is then made again (in the background, the old one used meanwhile). SDR
+     * proxies are not touched by it.
+     */
+    const val HDR_COLOUR_VERSION = 1
+
+    /**
+     * "short-quality-depth", with "h" when the proxy keeps super-whites and sub-blacks ([Headroom]); an HDR source's
+     * proxy also "~" + the tone mapping asked for ([tone], Composition.HDR_MODE_*) and [HDR_COLOUR_VERSION]: a proxy made
+     * with another tone mapping setting, or before a change of the colour handling, is made again – the preview showed
+     * it tone mapped the old way while the export went the new one.
+     */
+    fun sig(short: Int, quality: Int, depth: Int, headroom: Boolean = Headroom.active, tone: Int? = null) =
+        "$short-$quality-$depth" + (if (headroom) "h" else "") + (tone?.let { "~" + toneName(it) + "c" + HDR_COLOUR_VERSION } ?: "")
+
+    private fun toneName(t: Int) = when (t) {
+        Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL -> "gl"
+        Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC -> "mc"
+        else -> "t$t"
+    }
+
+    /** The signature's proxy keeps super-whites and sub-blacks ([Headroom]). */
+    internal fun headroomOf(sig: String) = sig.substringBefore('~').endsWith("h")
+
+    /** The tone mapping an HDR source's proxy is asked to be made with: the setting's first path. */
+    private fun askedTone(hdr: Boolean): Int? = if (hdr) VideoPipeline.toneMapMode(true, false) else null
 
     private fun prefs(c: Context) = c.getSharedPreferences("klipp", Context.MODE_PRIVATE)
 
@@ -176,7 +206,8 @@ object Proxies {
                 val e = o.optJSONObject(k)
                 val f = File(e?.optString("f") ?: o.getString(k))
                 val sg = e?.optString("s")?.ifBlank { null } ?: LEGACY_SIG
-                if (f.exists() && f.length() > 0) ready[k] = Entry(f, sg)
+                val made = e?.takeIf { it.has("t") }?.optInt("t")
+                if (f.exists() && f.length() > 0) ready[k] = Entry(f, sg, made)
             }
             // a file two sources shared (old names): dropped, both made again
             for (k in shared(ready.mapValues { it.value.file })) ready.remove(k)?.file?.delete()
@@ -199,6 +230,15 @@ object Proxies {
         bitDepth = if (bits == 8 || bits == 10) bits else 0
         prefs(context).edit().putInt("proxyShort", shortSide).putInt("proxyQuality", this.quality).putInt("proxyBits", bitDepth).apply()
         failed.clear()
+        restartPending(context)
+    }
+
+    /**
+     * The HDR tone mapping setting changed (VideoPipeline.setHdrToneMap): HDR proxies made the other way are made again
+     * in the background, each first with the new setting's path (the session's failed paths forgotten).
+     */
+    fun toneMappingChanged(context: Context) {
+        glTried.clear()
         restartPending(context)
     }
 
@@ -258,8 +298,9 @@ object Proxies {
                 if (!needs(m, hdr, Perf.heavy(codec), short)) return@mapNotNull null
                 val depth = depthFor(context, u, hdr)
                 val target = minOf(short, minOf(m.width, m.height).takeIf { it > 0 } ?: short)
-                val sg = sig(short, q, depth)
-                if (ready[key(u)]?.sig == sg) null else Job(u, hdr, depth, target, sg, q)
+                val tone = askedTone(hdr)
+                val sg = sig(short, q, depth, tone = tone)
+                if (ready[key(u)]?.sig == sg) null else Job(u, hdr, depth, target, sg, q, tone)
             }
             main.post {
                 // (probed for a format that has changed since: the new format's probe queues them)
@@ -359,10 +400,12 @@ object Proxies {
         val item = EditedMediaItem.Builder(MediaItem.fromUri(u))
             .setRemoveAudio(true) // audio plays from the original
             .setEffects(androidx.media3.transformer.Effects(emptyList(), listOfNotNull(androidx.media3.effect.Presentation.createForShortSide(job.short),
-                if (job.sig.endsWith("h")) Headroom.encodeEffect() else null)))
+                if (headroomOf(job.sig)) Headroom.encodeEffect() else null)))
             .build()
+        // (an HDR source: the asked path, or the other one after it failed here – kept with the proxy, see Entry.madeTone)
+        val hdrMode = VideoPipeline.toneMapMode(job.hdr, k in glTried)
         val comp = Composition.Builder(EditedMediaItemSequence.Builder(setOf(androidx.media3.common.C.TRACK_TYPE_VIDEO)).addItem(item).build())
-            .setHdrMode(VideoPipeline.toneMapMode(job.hdr, k in glTried))
+            .setHdrMode(hdrMode)
             .build()
         progress[k] = 0
         se.gendut.klipp.CrashReport.note("proxy starting: ${u.lastPathSegment} hdr=${job.hdr} ${job.short}p ${job.depth}-bit ${mime.substringAfter('/')} quality ${job.quality} (${job.sig})")
@@ -381,7 +424,7 @@ object Proxies {
                     if (tmp.renameTo(out)) {
                         se.gendut.klipp.CrashReport.note("proxy done: ${u.lastPathSegment} (${job.sig}) ${out.length() shr 20} MB")
                         val old = ready[k]
-                        ready[k] = Entry(out, job.sig)
+                        ready[k] = Entry(out, job.sig, hdrMode.takeIf { job.hdr })
                         // (the old file only if no other source's entry points at it)
                         if (old != null && old.file != out && ready.values.none { it.file == old.file }) old.file.delete()
                         save(c)
@@ -406,7 +449,7 @@ object Proxies {
                     }
                     if (job.depth == 10) {
                         // 10-bit didn't work on the phone: 8-bit (H.264)
-                        val j8 = Job(u, job.hdr, 8, job.short, sig(job.sig.substringBefore('-').toInt(), job.quality, 8, job.sig.endsWith("h")), job.quality)
+                        val j8 = Job(u, job.hdr, 8, job.short, sig(job.sig.substringBefore('-').toInt(), job.quality, 8, headroomOf(job.sig), job.tone), job.quality, job.tone)
                         queue.addFirst(j8)
                         progress[k] = -1
                         next()
@@ -433,7 +476,7 @@ object Proxies {
     private fun save(c: Context) {
         runCatching {
             val o = JSONObject()
-            ready.forEach { (k, e) -> o.put(k, JSONObject().put("f", e.file.absolutePath).put("s", e.sig)) }
+            ready.forEach { (k, e) -> o.put(k, JSONObject().put("f", e.file.absolutePath).put("s", e.sig).apply { e.madeTone?.let { put("t", it) } }) }
             index(c).writeText(o.toString())
         }
     }
@@ -452,9 +495,18 @@ object Proxies {
     }
 
     /** Tests: [uri]'s finished proxy is [file] at [sig] (null: it has none). */
-    internal fun putReadyForTest(uri: Uri, file: File, sig: String?) {
-        if (sig == null) ready.remove(key(uri)) else ready[key(uri)] = Entry(file, sig)
+    internal fun putReadyForTest(uri: Uri, file: File, sig: String?, madeTone: Int? = null) {
+        if (sig == null) ready.remove(key(uri)) else ready[key(uri)] = Entry(file, sig, madeTone)
     }
+
+    /** Tests: the signature [ensure] signs an [hdr] source's proxy with now (the format and tone mapping set). */
+    internal fun sigForTest(hdr: Boolean, depth: Int): String = sig(shortSide, quality, depth, tone = askedTone(hdr))
+
+    /** Tests: [uri]'s finished proxy's entry. */
+    internal fun entryForTest(uri: Uri): Entry? = ready[key(uri)]
+
+    /** Tests: the index written as now. */
+    internal fun saveForTest(context: Context) = save(context)
 
     /** Proxy status for a file, for diagnostics. */
     fun statusOf(uri: Uri): String {
@@ -463,7 +515,8 @@ object Proxies {
         return when {
             progress[k]?.let { it >= 0 } == true -> "creating ${progress[k]} %" + (e?.let { " (previous in use: ${it.sig})" } ?: "")
             progress.containsKey(k) -> "queued" + (e?.let { " (previous in use: ${it.sig})" } ?: "")
-            e != null -> (if (enabled) "in use" else "ready but disabled") + " (${e.sig.replace('-', ' ')})"
+            e != null -> (if (enabled) "in use" else "ready but disabled") + " (${e.sig.replace('-', ' ')})" +
+                (e.madeTone?.let { m -> if (e.sig.contains("~" + toneName(m))) "" else " – made with ${toneName(m)} tone mapping (the asked one failed)" } ?: "")
             k in failed -> "failed (see the trace report)"
             else -> "none (not needed)"
         }

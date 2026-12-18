@@ -529,8 +529,9 @@ object McpBridge {
     ) + listOfNotNull(if (!BuildConfig.TEST_HOOKS) null else
         Tool("export_latch", "Test build only (TEST_HOOKS): op=arm holds the next export's copy into Movies halfway (at=copy) or right after its file is published, before the export has noted it (at=published) – until op=release, " +
             "a cancel or seconds (default 60); op=status: idle, armed, held <bytes>, released, cancelled or timed out; op=fail_encode: the next export's encoder fails at 5 %; op=deny_start: the next " +
-            "export's foreground start is refused; op=timeout: Android's time limit reached now for the running export service.",
-            JSONObject().put("op", prop("string", "arm | release | status | fail_encode | deny_start | timeout")).put("seconds", prop("number", "how long arm holds at most")).put("at", prop("string", "copy | published")), listOf("op")) { a ->
+            "export's foreground start is refused; op=timeout: Android's time limit reached now for the running export service; op=grab_holds (on): freeze frames taken from now on " +
+            "come from Android's frame grabber, as when the video chain fails.",
+            JSONObject().put("op", prop("string", "arm | release | status | fail_encode | deny_start | timeout | grab_holds")).put("seconds", prop("number", "how long arm holds at most")).put("at", prop("string", "copy | published")).put("on", prop("boolean", "grab_holds: on or off")), listOf("op")) { a ->
             val l = se.gendut.klipp.engine.ExportLatch
             when (a.getString("op")) {
                 "arm" -> l.arm(a.optLong("seconds", 60), a.optString("at", "copy"))
@@ -539,7 +540,8 @@ object McpBridge {
                 "fail_encode" -> { se.gendut.klipp.engine.ExportTestPoints.failNextEncode(); return@Tool texts("the next export's encoder fails at 5 %") }
                 "deny_start" -> { se.gendut.klipp.engine.ExportTestPoints.refuseNextStart(); return@Tool texts("the next foreground start is refused") }
                 "timeout" -> { onMain { se.gendut.klipp.engine.ExportTestPoints.timeout() }; return@Tool texts("onTimeout called") }
-                else -> error("op is arm, release, status, deny_start or timeout")
+                "grab_holds" -> { se.gendut.klipp.engine.FrameHolds.grabberForTest = a.optBoolean("on", true); return@Tool texts("freeze frames from the frame grabber: ${se.gendut.klipp.engine.FrameHolds.grabberForTest}") }
+                else -> error("op is arm, release, status, fail_encode, deny_start, timeout or grab_holds")
             }
             texts(l.state)
         },

@@ -1,0 +1,327 @@
+package se.gendut.klipp
+
+import android.net.Uri
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import se.gendut.klipp.engine.ChromaKey
+import se.gendut.klipp.engine.ClipGrade
+import se.gendut.klipp.engine.CompositionBuilder
+import se.gendut.klipp.engine.Drt
+import se.gendut.klipp.engine.ExportSettings
+import se.gendut.klipp.engine.Film
+import se.gendut.klipp.engine.FrameHolds
+import se.gendut.klipp.engine.GradeNode
+import se.gendut.klipp.engine.GradeNodeEffect
+import se.gendut.klipp.engine.HdrKeep
+import se.gendut.klipp.engine.HlgBuildNotes
+import se.gendut.klipp.engine.HlgRoute
+import se.gendut.klipp.engine.HoldImage
+import se.gendut.klipp.engine.HslCurve
+import se.gendut.klipp.engine.HslCurves
+import se.gendut.klipp.engine.LayerFx
+import se.gendut.klipp.engine.LayerFxEffect
+import se.gendut.klipp.engine.MediaProbe
+import se.gendut.klipp.engine.MediaInfo
+import se.gendut.klipp.engine.Perf
+import se.gendut.klipp.engine.Proxies
+import se.gendut.klipp.engine.SdrHlg
+import se.gendut.klipp.engine.Snapshot
+import se.gendut.klipp.engine.SourceIds
+import se.gendut.klipp.engine.VideoPipeline
+import se.gendut.klipp.engine.VideoStill
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/**
+ * The HLG export's one rule (the 517 HDR review): the dialog and the render decide alike how an HDR clip goes in – its
+ * HDR range kept where the chain keeps what is above SDR white, otherwise tone mapped to SDR before its grade (before,
+ * the render sent it the HDR way anyway and the 8-bit textures or a film cut its highlights hard); its freeze frames
+ * the way the clip goes; what a node does decides, not what a field holds.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class HlgRouteTest {
+    private val ctx get() = RuntimeEnvironment.getApplication()
+    private val gl = androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
+    private val codec = androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC
+
+    /** Item 1: an HLG file (its colour box says so – what the dialog reads); item 2: SDR. */
+    private lateinit var hlgFile: File
+    private val uriOf: (Long) -> Uri? = { if (it == 1L) Uri.fromFile(hlgFile) else Uri.parse("file:///media/$it.mp4") }
+
+    @Before fun setUp() {
+        se.gendut.klipp.engine.AudioStreams.timingForTest = { se.gendut.klipp.engine.AudioStreams.Timing.REGULAR }
+        hlgFile = File(kotlin.io.path.createTempDirectory("hlg_route").toFile(), "hlg.mov")
+        val colr = byteArrayOf(0, 0, 0, 19) + "colr".toByteArray() + "nclx".toByteArray() + byteArrayOf(0, 9, 0, 18, 0, 9, 0)
+        hlgFile.writeBytes(byteArrayOf(0, 0, 0, (8 + colr.size).toByte()) + "moov".toByteArray() + colr)
+        Perf.hdrForTest(uriOf(1)!!, true)
+        Perf.hdrForTest(uriOf(2)!!, false)
+        FrameHolds.init(ctx)
+    }
+
+    @After fun tearDown() {
+        se.gendut.klipp.engine.AudioStreams.timingForTest = null
+        Perf.hdrForTest(uriOf(1)!!, null)
+        Perf.hdrForTest(uriOf(2)!!, null)
+        androidx.media3.effect.KlippPrecision.highPrecision = true
+        VideoPipeline.depthReader = null
+        SourceIds.resetForTest()
+    }
+
+    private fun snapshot(): Snapshot = Snapshot.parse(JSONObject(javaClass.classLoader!!.getResource("snapshot.json")!!.readText()))
+
+    // clip 11 and 16: item 1 (HDR), clip 14: item 2 (SDR)
+    private fun node(vararg n: GradeNode) = ClipGrade(nodes = n.toList())
+    private val sat = GradeNode(1, sat = 1.2f)
+    private val film = GradeNode(1, film = Film())
+    private val hsl = HslCurves().with(se.gendut.klipp.engine.HslKind.HUE_SAT, HslCurve(listOf(0f to 0.5f, 0.3f to 0.8f, 1f to 0.5f)))
+
+    @Test fun theRouteGoesByWhatActs() {
+        assertEquals(HlgRoute.SIGNAL, HlgRoute.of(null))
+        assertEquals(HlgRoute.SIGNAL, HlgRoute.of(ClipGrade()))
+        assertEquals(HlgRoute.EXACT, HlgRoute.of(node(sat), float = true))
+        assertEquals(HlgRoute.TONE_MAPPED, HlgRoute.of(node(sat), float = false))
+        // a film, a LUT, HSL curves, an OpenDRT before the end – each where it acts
+        assertEquals(HlgRoute.TONE_MAPPED, HlgRoute.of(node(film)))
+        assertEquals(HlgRoute.TONE_MAPPED, HlgRoute.of(node(GradeNode(1, sat = 1.2f, lut = "x.cube"))))
+        assertEquals(HlgRoute.TONE_MAPPED, HlgRoute.of(node(GradeNode(1, hsl = hsl))))
+        assertEquals(HlgRoute.TONE_MAPPED, HlgRoute.of(node(GradeNode(1, drt = Drt()), GradeNode(2, sat = 1.2f))))
+        assertEquals(HlgRoute.OWN, HlgRoute.of(node(GradeNode(1, sat = 1.2f), GradeNode(2, drt = Drt()))))
+        // what doesn't act doesn't count: a film's node turned off, at zero mix, a film turned off, a LUT at zero mix,
+        // flat HSL curves – the other node's grade goes the HDR way
+        assertEquals(HlgRoute.EXACT, HlgRoute.of(node(film.copy(enabled = false), GradeNode(2, sat = 1.2f))))
+        assertEquals(HlgRoute.EXACT, HlgRoute.of(node(film.copy(mix = 0f), GradeNode(2, sat = 1.2f))))
+        assertEquals(HlgRoute.EXACT, HlgRoute.of(node(GradeNode(1, sat = 1.2f, filmOff = Film()))))
+        assertEquals(HlgRoute.EXACT, HlgRoute.of(node(GradeNode(1, sat = 1.2f, lut = "x.cube", lutMix = 0f))))
+        assertEquals(HlgRoute.EXACT, HlgRoute.of(node(GradeNode(1, sat = 1.2f, hsl = HslCurves()))))
+        // only a film's node, off: ungraded
+        assertEquals(HlgRoute.SIGNAL, HlgRoute.of(node(film.copy(enabled = false))))
+        assertTrue(HlgRoute.SIGNAL.keepsHdr && HlgRoute.EXACT.keepsHdr && !HlgRoute.TONE_MAPPED.keepsHdr && !HlgRoute.OWN.keepsHdr)
+    }
+
+    private fun effectsOf(c: androidx.media3.transformer.Composition, uri: Uri) =
+        c.sequences[0].editedMediaItems.filter { it.mediaItem.localConfiguration?.uri == uri }.map { it.effects.videoEffects }
+
+    private fun build(s: Snapshot, grades: Map<Long, ClipGrade>, notes: HlgBuildNotes? = null, hdrMode: Int = gl) =
+        CompositionBuilder.build(s, uriOf, grades = grades, hdrMode = hdrMode, output = ExportSettings(hlg = true), hlgNotes = notes)!!
+
+    private fun isToHlg(e: androidx.media3.common.Effect) = e is GradeNodeEffect
+
+    @Test fun theDialogAndTheRenderDecideAlike() {
+        val s = snapshot()
+        val variants = listOf(
+            "ungraded" to emptyMap(),
+            "saturation" to mapOf(11L to node(sat)),
+            "film" to mapOf(11L to node(film)),
+            "film off" to mapOf(11L to node(film.copy(enabled = false), GradeNode(2, sat = 1.2f))),
+            "HSL" to mapOf(16L to node(GradeNode(1, hsl = hsl))),
+            "OpenDRT then more" to mapOf(11L to node(GradeNode(1, drt = Drt()), GradeNode(2, sat = 1.2f))),
+            "both" to mapOf(11L to node(sat), 16L to node(film)),
+        )
+        for (float in listOf(true, false)) {
+            androidx.media3.effect.KlippPrecision.highPrecision = float
+            for ((name, grades) in variants) {
+                val dialog = hlgInputs(ctx, s, grades, uriOf)
+                val notes = HlgBuildNotes()
+                val c = build(s, grades, notes)
+                val fx = effectsOf(c, uriOf(1)!!)
+                assertEquals(2, fx.size)
+                // the render: the HDR way = the HLG marker on the clip; tone mapped = none, BT.2408 after the grade
+                val hdrWay = fx.count { e -> e.any { it is androidx.media3.effect.KlippHlgPass } }
+                val toneMapped = fx.count { e -> e.none { it is androidx.media3.effect.KlippHlgPass || it is SdrHlg.Effect } && e.any(::isToHlg) }
+                val at = "$name, float $float"
+                assertEquals(at, 2, hdrWay + toneMapped)
+                assertEquals(at, dialog.toneMapped, toneMapped)
+                assertEquals(at, dialog.toneMapped, notes.toneMapped.size)
+                assertEquals(at, hdrWay > 0, dialog.hdrIn)
+                assertEquals(at, toneMapped > 0 && !float, dialog.eightBit)
+                assertTrue(at, (hlgToneMappedNote(dialog) != null) == (toneMapped > 0))
+            }
+        }
+    }
+
+    @Test fun withFloatingPointOffAGradedHdrClipIsToneMappedNotCut() {
+        val s = snapshot()
+        val grades = mapOf(11L to node(sat))
+        androidx.media3.effect.KlippPrecision.highPrecision = false
+        val off = effectsOf(build(s, grades), uriOf(1)!!).first()
+        assertTrue("no marker: the GPU tone maps it", off.none { it is androidx.media3.effect.KlippHlgPass })
+        assertTrue(off.none { it is SdrHlg.Effect })
+        androidx.media3.effect.KlippPrecision.highPrecision = true
+        val on = effectsOf(build(s, grades), uriOf(1)!!).first()
+        assertEquals(2, on.count { it is androidx.media3.effect.KlippHlgPass })
+    }
+
+    private fun frame(w: Int = 8, h: Int = 4): VideoStill.Frame {
+        val hi = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+        val lo = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+        val u = HoldImage.sample(0.5f)
+        for (i in 0 until w * h * 4) { hi.put(i, (u ushr 8).toByte()); lo.put(i, u.toByte()) }
+        return VideoStill.Frame(w, h, hi, lo)
+    }
+
+    /** Clip 11 as a freeze frame at 1 s; both its pictures made (the HLG signal's and the tone-mapped one). */
+    private fun withHold(grabbed: Boolean = false): Pair<Snapshot, Pair<File, File>> {
+        val s0 = snapshot()
+        val q = s0.sequence!!
+        val s = s0.copy(sequence = q.copy(video = q.video.mapIndexed { i, t -> if (i == 0) t.copy(clips = t.clips.map { c -> if (c.id == 11L) c.copy(hold = 1.0) else c }) else t }))
+        val u = uriOf(1)!!
+        val signal = FrameHolds.fullFor(u, 1.0, FrameHolds.HLG)!!.also { FrameHolds.storeChain(frame(), it, if (grabbed) HoldImage.FROM_GRABBER or HoldImage.TONE_MAPPED else HoldImage.FROM_CHAIN) }
+        val toned = FrameHolds.fullFor(u, 1.0, gl)!!.also { FrameHolds.storeChain(frame(), it, HoldImage.FROM_CHAIN or HoldImage.TONE_MAPPED, gl) }
+        assertNotEquals(signal, toned)
+        return s to (signal to toned)
+    }
+
+    private fun field(e: LayerFxEffect, name: String) = LayerFxEffect::class.java.getDeclaredField(name).apply { isAccessible = true }
+
+    @Test fun aFreezeFrameGoesTheWayItsClipGoes() {
+        val (s, pics) = withHold()
+        val (signal, toned) = pics
+        fun used(c: androidx.media3.transformer.Composition) =
+            effectsOf(c, Uri.fromFile(signal)).singleOrNull()?.let { "signal" to it } ?: effectsOf(c, Uri.fromFile(toned)).single().let { "toned" to it }
+        // ungraded: its HLG signal, nothing converted
+        used(build(s, emptyMap())).let { (pic, fx) -> assertEquals("signal", pic); assertTrue(fx.none { it is SdrHlg.Effect || isToHlg(it) }) }
+        // graded the HDR way, with a key: its HLG signal to SDR values and back; the key decides on the signal as the
+        // moving clip's does (it was the tone-mapped picture before, keyed on SDR values)
+        val keyed = node(sat).copy(layer = LayerFx(key = ChromaKey()))
+        used(build(s, mapOf(11L to keyed))).let { (pic, fx) ->
+            assertEquals("signal", pic)
+            assertEquals(2, fx.count { it is SdrHlg.Effect })
+            val key = fx.filterIsInstance<LayerFxEffect>().first { field(it, "part").getInt(it) == LayerFxEffect.KEY }
+            assertTrue(field(key, "hlgSignal").getBoolean(key))
+            assertEquals(HdrKeep.HLG_WHITE, field(key, "hdrWhite").getFloat(key), 0f)
+        }
+        // tone mapped before its grade (a film; floating point off): the tone-mapped picture – never the signal's
+        for (setup in listOf<() -> Map<Long, ClipGrade>>({ mapOf(11L to node(film)) }, { androidx.media3.effect.KlippPrecision.highPrecision = false; mapOf(11L to node(sat)) })) {
+            val grades = setup()
+            val (_, pics2) = withHold() // (the key holds the precision: the pictures again for it)
+            val notes = HlgBuildNotes()
+            val c = build(s, grades, notes)
+            val fx = effectsOf(c, Uri.fromFile(pics2.second)).single()
+            assertTrue(effectsOf(c, Uri.fromFile(pics2.first)).isEmpty())
+            assertTrue(fx.none { it is SdrHlg.Effect || it is androidx.media3.effect.KlippHlgPass })
+            assertTrue(fx.any(::isToHlg))
+            assertTrue(11L in notes.toneMapped)
+            androidx.media3.effect.KlippPrecision.highPrecision = true
+        }
+    }
+
+    @Test fun onlyAGrabbedFreezeFrameTheExportUsesIsSaid() {
+        // the HDR way uses the signal's picture: grabbed → said
+        val (s, pics) = withHold(grabbed = true)
+        HlgBuildNotes().also { n -> build(s, emptyMap(), n); assertEquals(setOf(pics.first), n.holdPictures.toSet()); assertEquals(1, n.grabbed()) }
+        // tone mapped (a film): the other picture, made by the chain – the grabbed one is only in the cache: not said
+        HlgBuildNotes().also { n -> build(s, mapOf(11L to node(film)), n); assertEquals(setOf(pics.second), n.holdPictures.toSet()); assertEquals(0, n.grabbed()) }
+        // an SDR export notes nothing
+        HlgBuildNotes().also { n -> CompositionBuilder.build(s, uriOf, hdrMode = gl, output = ExportSettings(), hlgNotes = n); assertTrue(n.holdPictures.isEmpty() && n.toneMapped.isEmpty()) }
+    }
+
+    @Test fun anHdrProxyCarriesItsToneMappingAndColourVersion() {
+        // SDR proxies as before; an HDR one with the tone mapping asked and the colour version – its headroom still read
+        assertEquals("1440-2-10", Proxies.sig(1440, 2, 10, headroom = false))
+        val hdr = Proxies.sig(1080, 1, 10, headroom = true, tone = gl)
+        assertEquals("1080-1-10h~glc" + Proxies.HDR_COLOUR_VERSION, hdr)
+        assertNotEquals(hdr, Proxies.sig(1080, 1, 10, headroom = true, tone = codec))
+        assertTrue(Proxies.headroomOf(hdr))
+        assertFalse(Proxies.headroomOf(Proxies.sig(1080, 1, 10, headroom = false, tone = gl)))
+        assertTrue(Proxies.fileName("content://x/1", hdr).endsWith(".h.mp4"))
+    }
+
+    private fun waitAndIdle() {
+        val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        val until = System.currentTimeMillis() + 5000
+        while (looper.isIdle && System.currentTimeMillis() < until) Thread.sleep(5)
+        looper.idle()
+    }
+
+    @Test fun anHdrProxyIsMadeAgainForANewToneMappingButNotForItsFallback() {
+        val c = ctx
+        val u = Uri.parse("file:///m/hdr_proxy.mp4")
+        Perf.hdrForTest(u, true)
+        VideoPipeline.depthReader = { _, _ -> 10 }
+        val tone = VideoPipeline.hdrToneMap
+        val media = listOf(u to MediaInfo(1, "hdr", null, 10.0, true, false, 3840, 2160, 30.0, null, null))
+        Proxies.init(c)
+        Proxies.setFormat(c, quality = 1, bits = 0)
+        Proxies.hold(true)
+        try {
+            Proxies.ensure(c, media)
+            waitAndIdle()
+            val asked = Proxies.queuedSigs().single { "~" in it }
+            val askedTone = VideoPipeline.toneMapMode(true, false)
+            val other = VideoPipeline.toneMapMode(true, true)
+            assertNotEquals(askedTone, other)
+            // made with the other path (the asked one failed): under the asked signature – not made again for the difference
+            val f = File(c.filesDir, "proxies/test_hdr.mp4").apply { parentFile!!.mkdirs(); writeBytes(byteArrayOf(1)) }
+            Proxies.putReadyForTest(u, f, asked, madeTone = other)
+            Proxies.setFormat(c, quality = 1, bits = 0)
+            waitAndIdle()
+            assertTrue(Proxies.queuedSigs().toString(), Proxies.queuedSigs().none { "~" in it })
+            // kept in the index with the path it was made with
+            Proxies.saveForTest(c)
+            val saved = JSONObject(File(c.filesDir, "proxies/index.json").readText())
+            assertEquals(other, saved.keys().asSequence().map { saved.getJSONObject(it) }.single { it.getString("s") == asked }.getInt("t"))
+            assertEquals(other, Proxies.entryForTest(u)?.madeTone)
+            // the setting changed: made again the new way
+            VideoPipeline.setHdrToneMap(c, 1 - tone)
+            waitAndIdle()
+            val again = Proxies.queuedSigs().single { "~" in it }
+            assertNotEquals(asked, again)
+        } finally {
+            VideoPipeline.setHdrToneMap(c, tone)
+            Proxies.clear(c)
+            Proxies.hold(false)
+            Perf.hdrForTest(u, null)
+        }
+    }
+
+    @Test fun aBitDepthReadWhileTheFileWasReplacedIsKeptAsTheOldFiles() {
+        val c = ctx
+        val u = Uri.parse("file:///m/depth.mp4")
+        SourceIds.resetForTest()
+        var cheap = 5L to 1L
+        SourceIds.cheapForTest = { cheap }
+        SourceIds.checkCheap(c, u)
+        // replaced while it is read: what was read is the old file's
+        VideoPipeline.depthReader = { cc, uu -> cheap = 6L to 2L; SourceIds.checkCheap(cc, uu); 10 }
+        assertEquals(10, VideoPipeline.bitDepth(c, u))
+        assertNull("the new file's depth isn't known", VideoPipeline.cachedBitDepth(u))
+        VideoPipeline.depthReader = { _, _ -> 8 }
+        assertEquals(8, VideoPipeline.bitDepth(c, u))
+        assertEquals(8, VideoPipeline.cachedBitDepth(u))
+    }
+
+    @Test fun aFilesLastFrameIsReadThroughTheChainFromAFrameEarlier() {
+        val info = MediaProbe.Info(4.0, 0.0, 30.0)
+        val frame = VideoStill.Frame(1, 1, java.nio.ByteBuffer.allocate(8), java.nio.ByteBuffer.allocate(8))
+        val asked = mutableListOf<Double>()
+        // the file's last frame starts at 3.9667: a read from 3.999 finds none, one a frame earlier finds it
+        val got = FrameHolds.lastFrameAgain(info, 3.999) { at -> asked += at; if (at <= 3.9667) frame else null }
+        assertSame(frame, got)
+        assertEquals(1, asked.size)
+        assertEquals(3.999 - 1.0 / 30.0, asked[0], 1e-9)
+        // not near the end: nothing is read again (an earlier start would give an earlier frame)
+        asked.clear()
+        assertNull(FrameHolds.lastFrameAgain(info, 2.0) { at -> asked += at; frame })
+        assertTrue(asked.isEmpty())
+        // nothing anywhere: three tries, then the frame grabber's turn
+        asked.clear()
+        assertNull(FrameHolds.lastFrameAgain(info, 3.999) { at -> asked += at; null })
+        assertEquals(3, asked.size)
+        // no rate known: no guessing
+        assertNull(FrameHolds.lastFrameAgain(MediaProbe.Info(4.0, 0.0, null), 3.999) { frame })
+    }
+}

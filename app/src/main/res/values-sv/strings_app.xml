@@ -218,6 +218,12 @@
         <item quantity="one">%1$d graderat klipp läggs in som SDR (vitt på 75 %%) – %2$s</item>
         <item quantity="other">%1$d graderade klipp läggs in som SDR (vitt på 75 %%) – t.ex. %2$s</item>
     </plurals>
+    <plurals name="app_hlg_tone_mapped">
+        <item quantity="one">%1$d HDR-klipp tonmappas till SDR före sin gradering (%2$s): filen är HLG, men dess högdagrar stannar vid SDR-vitt.</item>
+        <item quantity="other">%1$d HDR-klipp tonmappas till SDR före sin gradering (%2$s): filen är HLG, men deras högdagrar stannar vid SDR-vitt.</item>
+    </plurals>
+    <string name="app_hlg_tm_8bit">videokedjan är 8-bitars – Flyttal är av i Inställningar</string>
+    <string name="app_hlg_tm_nodes">en film, en LUT, HSL-kurvor eller en OpenDRT före sista noden stannar vid SDR-vitt</string>
     <string name="app_export_prores_failed">%1$s kunde inte konverteras från ProRes och kan därför inte exporteras: %2$s</string>
     <string name="app_source_still_converting">%1$s konverteras fortfarande – den öppnas när den är klar</string>
     <string name="app_loop">Loopa: spela filmen igen från början</string>

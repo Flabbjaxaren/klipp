@@ -56,7 +56,15 @@
     <string name="playback_write_file_failed">Kunde inte skriva filen</string>
     <string name="playback_place_unreachable">%1$s gick inte att nå – sparad i Filmer/Klipp i stället</string>
     <string name="playback_made_8bit">gjord i 8 bitar – 10-bitarskodaren misslyckades</string>
-    <string name="playback_hlg_via_sdr">HDR-klippen gjordes SDR först – deras högdagrar stannar vid SDR-vitt (grafikprocessorns tonmappning misslyckades)</string>
+    <string name="playback_hlg_via_sdr">filen är HLG, men grafikprocessorns tonmappning misslyckades och telefonens avkodare tonmappade alla HDR-klipp till SDR först – deras ursprungliga HDR-högdagrar bevarades inte</string>
+    <plurals name="playback_hlg_tone_mapped">
+        <item quantity="one">filen är HLG, men %1$d HDR-klipp tonmappades till SDR före sin gradering (planerat för dess effekter) – dess ursprungliga HDR-högdagrar bevarades inte</item>
+        <item quantity="other">filen är HLG, men %1$d HDR-klipp tonmappades till SDR före sin gradering (planerat för deras effekter) – deras ursprungliga HDR-högdagrar bevarades inte</item>
+    </plurals>
+    <plurals name="playback_hlg_hold_grabbed">
+        <item quantity="one">%1$d HDR-frysruta togs från telefonens tonmappade bildtagning (8 bitar) – dess HDR-omfång bevarades inte; övriga klipp påverkades inte</item>
+        <item quantity="other">%1$d HDR-frysrutor togs från telefonens tonmappade bildtagning (8 bitar) – deras HDR-omfång bevarades inte; övriga klipp påverkades inte</item>
+    </plurals>
     <string name="playback_hdr_black_missing">Telefonen kunde inte göra svart HDR-video till tidslinjens tomma partier. Ta bort luckorna eller exportera i HLG eller SDR.</string>
     <!-- ProRes import (engine/ProRes.kt) -->
     <string name="prores_converting">%1$s konverteras från ProRes – telefonen kan inte spela ProRes som den är</string>

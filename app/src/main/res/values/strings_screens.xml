@@ -394,7 +394,7 @@
     <string name="videopicker_allow">Allow access</string>
     <string name="videopicker_none">No videos found on the phone.</string>
     <string name="videopicker_clear">Clear</string>
-    <string name="exportui_note_hlg">HLG (Rec.2100, 1000 nits). Clips whose grade ends in an OpenDRT node get the full HDR range. Other HDR clips keep theirs, graded or not – a film, a LUT or HSL curves in the grade stop at SDR white. SDR clips, titles and captions are converted from SDR (BT.2408, white at 75 %). 10-bit HEVC. The preview stays SDR.</string>
+    <string name="exportui_note_hlg">HLG (Rec.2100, 1000 nits). Clips whose grade ends in an OpenDRT node get the full HDR range. Other HDR clips keep theirs, graded or not – except where a film, a LUT or HSL curves in the grade, or an 8-bit video chain (Floating point off), would stop at SDR white: those are tone mapped to SDR before their grade. SDR clips, titles and captions are converted from SDR (BT.2408, white at 75 %). 10-bit HEVC. The preview stays SDR.</string>
     <string name="exportui_hlg_why_not">HLG: %1$s</string>
     <string name="exportplan_hlg_not_ready">HLG needs an HDR encoder and no look on the timeline – exporting SDR.</string>
     <string name="videopicker_partial">Only the videos you chose are shown.</string>

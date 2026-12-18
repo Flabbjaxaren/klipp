@@ -54,11 +54,13 @@ object FrameHolds {
      * The pictures' version, in their names: 3 = the chain's values in 16 bits over −1..2, 4 = over −1.5..2.5 (every
      * value the chain's read gives, see [HoldImage.LO]; 3 cut the brightest saturated blues), 5 = keyed by the decoding
      * and the tone mapping they were made with ([colourOf]; 4 always assumed the first tone mapping), and played live
-     * from the picture's own values ([HoldVideos]; 4's videos cut them to −0.07..1.09). Pictures of earlier versions
-     * (8-bit PNG made from a clamped copy, a range that cut values, a key without the decoding) and their videos are
-     * deleted when the app starts ([clean]) and made again when a timeline needs them.
+     * from the picture's own values ([HoldVideos]; 4's videos cut them to −0.07..1.09), 6 = a file's last frame (a
+     * transition's handle past a clip's end) read through the chain ([lastFrameAgain]) – 5 took it from Android's frame
+     * grabber, 8 bits and the phone's tone mapping. Pictures of earlier versions (8-bit PNG made from a clamped copy, a
+     * range that cut values, a key without the decoding, a grabbed last frame) and their videos are deleted when the
+     * app starts ([clean]) and made again when a timeline needs them.
      */
-    internal const val VERSION = 5
+    internal const val VERSION = 6
     internal const val PREFIX = "h${VERSION}_"
     private const val PART = ".part"
 
@@ -307,6 +309,9 @@ object FrameHolds {
      */
     internal var taker: ((Context, Uri, Double, Int, Long, Int) -> Picture)? = null
 
+    /** Test builds (the bridge): pictures taken from now on come from Android's frame grabber, as when the chain fails. */
+    @Volatile var grabberForTest = false
+
     /**
      * The frame at [sec] (closest, as the player shows it), at most [side] pixels: through the video chain ([VideoStill],
      * waiting at most [waitMs]) – an HDR file tone-mapped as a composition with [hdrMode] does it ([toneFor]) – else
@@ -318,7 +323,8 @@ object FrameHolds {
         // (HLG: the HDR file decoded as HDR – the GPU's tone mapping path, which the marker then skips)
         val hlg = hdr && hdrMode == HLG
         val tone = if (hlg) androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL else if (hdr) toneFor(hdrMode) else KEEP
-        VideoStill.grabFrame(c, uri, sec, side, waitMs, tone, hlg = hlg)?.let { f ->
+        val read = { at: Double -> VideoStill.grabFrame(c, uri, at, side, waitMs, tone, hlg = hlg) }
+        (if (grabberForTest) null else read(sec) ?: lastFrameAgain(MediaProbe.probe(c, uri), sec, read))?.let { f ->
             return pictureOf(f, HoldImage.FROM_CHAIN or (if (hdr && !hlg) HoldImage.TONE_MAPPED else 0), if (hdr && !hlg) tone else 0)
         }
         se.gendut.klipp.CrashReport.note("freeze frame: no frame from the video chain for ${uri.lastPathSegment} at $sec s – Android's frame grabber (8 bits)")
@@ -338,6 +344,26 @@ object FrameHolds {
         } finally {
             r.release()
         }
+    }
+
+    /**
+     * A transition's handle past a clip's end holds the file's last frame (Layers: the file's length less 1 ms). The
+     * chain's read starts 1 ms before the time asked – after that frame's own start – and found no frame, so the picture
+     * came from Android's frame grabber (8 bits, the phone's tone mapping): in the HLG export a dissolve out of an HDR
+     * clip dimmed it by up to a fifth of the signal (measured 2026-12-18, test 518). Near the end ([info]'s length, within
+     * a frame and a half) it is read again from one frame earlier, then two, then three: a read that found nothing found
+     * no frame after its start, so the first frame a read from earlier finds is the file's last one. Elsewhere nothing
+     * is read again (an earlier start would give an earlier frame).
+     */
+    internal fun lastFrameAgain(info: MediaProbe.Info?, sec: Double, read: (Double) -> VideoStill.Frame?): VideoStill.Frame? {
+        val step = info?.fps?.takeIf { it >= 1.0 }?.let { 1.0 / it } ?: return null
+        if (info.duration <= 0.0 || sec < info.duration - 1.5 * step) return null
+        for (k in 1..3) {
+            val at = sec - k * step
+            if (at < 0.0) return null
+            read(at)?.let { return it }
+        }
+        return null
     }
 
     /**

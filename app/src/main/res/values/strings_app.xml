@@ -218,6 +218,12 @@
         <item quantity="one">%1$d graded clip goes in as SDR (white at 75 %%) – %2$s</item>
         <item quantity="other">%1$d graded clips go in as SDR (white at 75 %%) – e.g. %2$s</item>
     </plurals>
+    <plurals name="app_hlg_tone_mapped">
+        <item quantity="one">%1$d HDR clip is tone mapped to SDR before its grade (%2$s): the file is HLG, but its highlights stop at SDR white.</item>
+        <item quantity="other">%1$d HDR clips are tone mapped to SDR before their grade (%2$s): the file is HLG, but their highlights stop at SDR white.</item>
+    </plurals>
+    <string name="app_hlg_tm_8bit">the video chain is 8-bit – Floating point is off in Settings</string>
+    <string name="app_hlg_tm_nodes">a film, a LUT, HSL curves or an OpenDRT before the last node stop at SDR white</string>
     <string name="app_export_prores_failed">%1$s couldn\'t be converted from ProRes, so it can\'t be exported: %2$s</string>
     <string name="app_source_still_converting">%1$s is still being converted – it opens when it\'s ready</string>
     <string name="app_loop">Loop: play the film again from the start</string>
