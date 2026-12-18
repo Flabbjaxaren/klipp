@@ -17,12 +17,17 @@ object VideoHdr {
     private val cache = ConcurrentHashMap<String, Any>()
     private object None
 
-    /** Blocking – off the main thread. */
+    /**
+     * Blocking – off the main thread. Kept per file content ([SourceIds.tag]: a file replaced under the same name is read
+     * again); "SDR" only kept when the file could be read – a moment it couldn't is no answer.
+     */
     fun of(context: Context, uri: Uri): Kind? {
-        val k = uri.toString()
+        val k = "$uri|${SourceIds.tag(uri)}"
         cache[k]?.let { return it as? Kind }
-        val r = fromExtractor(context, uri) ?: ends(context, uri).firstNotNullOfOrNull { colr(it) }
-        cache[k] = r ?: None
+        val (read, kind) = fromExtractor(context, uri)
+        val parts = if (kind != null) emptyList() else ends(context, uri)
+        val r = kind ?: parts.firstNotNullOfOrNull { colr(it) }
+        if (r != null || read || parts.isNotEmpty()) cache[k] = r ?: None
         return r
     }
 
@@ -32,23 +37,24 @@ object VideoHdr {
         else -> null
     }
 
-    private fun fromExtractor(context: Context, uri: Uri): Kind? = runCatching {
+    /** (could the file be read, the transfer it says) */
+    private fun fromExtractor(context: Context, uri: Uri): Pair<Boolean, Kind?> = runCatching {
         val ex = MediaExtractor()
         try {
-            ex.setDataSource(context, uri, null)
+            with(QtMeta) { ex.setSource(context, uri) }
             val f = (0 until ex.trackCount).map { ex.getTrackFormat(it) }.firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
-            if (f != null && f.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) kindOf(f.getInteger(MediaFormat.KEY_COLOR_TRANSFER)) else null
+            true to (if (f != null && f.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) kindOf(f.getInteger(MediaFormat.KEY_COLOR_TRANSFER)) else null)
         } finally {
             ex.release()
         }
-    }.getOrNull()
+    }.getOrDefault(false to null)
 
     /** What a file's boxes say besides the colour: a Dolby Vision configuration, Xiaomi's log switch. */
     data class Extra(val dolby: Boolean, val xiaomiLog: Boolean, val gopro: OpenDrt.Input? = null)
 
     /** Blocking – the file's first and last 256 kB (the moov is at one end); cached with the rest. */
     fun extra(context: Context, uri: Uri): Extra {
-        val k = "extra:" + uri.toString()
+        val k = "extra:$uri|${SourceIds.tag(uri)}"
         (cache[k] as? Extra)?.let { return it }
         val parts = ends(context, uri)
         // (the file's own bytes: a box that doesn't add up reads as nothing, never as an error)
@@ -58,7 +64,8 @@ object VideoHdr {
             // a GoPro's colour profile in its GPMF box (GP-Log2)
             gopro = parts.firstNotNullOfOrNull { b -> runCatching { CameraLog.gopro(b) }.getOrNull() },
         )
-        cache[k] = e
+        // (a file that couldn't be read is read again next time)
+        if (parts.isNotEmpty()) cache[k] = e
         return e
     }
 

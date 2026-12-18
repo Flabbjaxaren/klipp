@@ -577,6 +577,20 @@ fun Snapshot.playable(): Snapshot {
     return copy(sequence = q.copy(video = q.video.map { it.on(false) }, audio = q.audio.map { it.on(true) }))
 }
 
+/**
+ * The video tracks the picture is made of: a hidden one (eye off) is left out of it (LayerPlanner), so it is left out of
+ * what is decided about the picture too – HDR or SDR, PQ or HLG, 10 bits, stills. A hidden SDR clip turned an export that
+ * keeps HDR into SDR, a hidden PQ clip greyed out Dolby Vision.
+ */
+fun SequenceSnap.seenVideo(): List<TrackSnap> = if (video.all { it.enabled }) video else video.filter { it.enabled }
+
+/** [playable] with only the [seenVideo] tracks: what the picture's colour decisions go by. */
+fun Snapshot.visibleVideo(): Snapshot {
+    val p = playable()
+    val q = p.sequence ?: return p
+    return if (q.video.all { it.enabled }) p else p.copy(sequence = q.copy(video = q.seenVideo()))
+}
+
 data class Snapshot(
     val playhead: Double,
     val fps: Double,

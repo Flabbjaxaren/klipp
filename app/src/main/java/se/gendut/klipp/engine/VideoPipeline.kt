@@ -132,7 +132,10 @@ object VideoPipeline {
     private val depthCache = HashMap<String, Int>()
 
     /** Already probed bit depth (8 or 10), otherwise null. */
-    fun cachedBitDepth(uri: Uri): Int? = synchronized(depthCache) { depthCache[uri.toString()] }
+    fun cachedBitDepth(uri: Uri): Int? = synchronized(depthCache) { depthCache[depthKey(uri)] }
+
+    /** (kept per file content, [SourceIds.tag]: a file replaced under the same name is probed again) */
+    private fun depthKey(uri: Uri) = "$uri|${SourceIds.tag(uri)}"
 
     /** The file's bit depth (8 or 10) from the profile and color info. Not on the main thread. */
     fun bitDepth(context: Context, uri: Uri): Int {
@@ -146,9 +149,10 @@ object VideoPipeline {
             } finally {
                 ex.release()
             }
-        }.getOrDefault(8)
-        synchronized(depthCache) { depthCache[uri.toString()] = d }
-        return d
+        }.getOrNull()
+        // (a file that couldn't be read: 8 for now, read again next time)
+        if (d != null) synchronized(depthCache) { depthCache[depthKey(uri)] = d }
+        return d ?: 8
     }
 
     /** The bit depth for a track format (8 or 10). */

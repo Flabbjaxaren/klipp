@@ -114,7 +114,9 @@ class HdrKeepTest {
         val s = snapshot(lastAt = 10.0, total = 40.0)
         val grades = mapOf(14L to ClipGrade(layer = LayerFx(key = ChromaKey())))
         for (pq in listOf(false, true)) {
-            val keep = HdrKeep(pq = pq, black = null, blackSec = HdrKeep.BLACK_LENGTH_S)
+            // (the empty stretch after the second clip: the black HDR video, as an export that keeps HDR has it)
+            val black = File.createTempFile("hdr_black", ".mp4").apply { writeBytes(ByteArray(16)); deleteOnExit() }
+            val keep = HdrKeep(pq = pq, black = black, blackSec = HdrKeep.BLACK_LENGTH_S)
             val withKeep = CompositionBuilder.build(s, uriOf, grades = grades, output = ExportSettings(hdr = true), hdrKeep = keep)!!
             assertEquals(listOf(keep.white), keyWhites(withKeep).distinct())
         }

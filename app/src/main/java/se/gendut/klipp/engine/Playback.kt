@@ -588,6 +588,9 @@ object CompositionBuilder {
      * compositor was still using, and a later frame was drawn into it (traced on the vivo: a push's outgoing picture
      * missing for up to 5 frames in 2 of 6 renders, depending on timing). One size per layer, the pool is never rebuilt.
      */
+    /** An export that keeps HDR has empty stretches but no black HDR video for them (see [videoGap], HdrKeep.black). */
+    internal class HdrBlackMissing : IllegalStateException("no black HDR video for an empty stretch")
+
     private fun videoGap(
         b: EditedMediaItemSequence.Builder, sec: Double, multi: Boolean, fps: Double, fit: androidx.media3.common.Effect, fill: androidx.media3.common.Effect? = null,
         /** An export that keeps HDR: the stretch (from [from], timeline seconds) as its black HDR video, the fill per piece from [fillOf]. */
@@ -612,6 +615,9 @@ object CompositionBuilder {
             }
             return
         }
+        // (no black HDR video: the blank image is SDR and the HDR chain refuses it – Media3's "Video frame processing
+        // error"; said what it is instead)
+        if (hdr != null && multi) throw HdrBlackMissing()
         val f = if (multi) BlankFrame.file() else null
         if (f == null) { b.addGap(us(sec)); return }
         b.addItem(
@@ -715,7 +721,7 @@ object CompositionBuilder {
 
     /** Is there 10-bit material among the video clips (the original files)? Probes the files – not on the main thread. */
     fun anyTenBit(context: Context, s: Snapshot, uriOf: (Long) -> Uri?): Boolean {
-        val q = s.playable().sequence ?: return false
+        val q = s.visibleVideo().sequence ?: return false
         return q.video.flatMap { it.clips }.filter { it.text == null }.mapNotNull { uriOf(it.item) }.distinct()
             .any { VideoPipeline.bitDepth(context, it) >= 10 }
     }
@@ -725,9 +731,9 @@ object CompositionBuilder {
      * picture? Those are SDR images: an HDR export can't carry them (A15-F23, see ExportPlan.Kind.HDR_STILLS).
      */
     fun anyStills(s: Snapshot, uriOf: (Long) -> Uri?): Boolean {
-        val q = s.playable().sequence ?: return false
+        val q = s.visibleVideo().sequence ?: return false
         if (q.video.flatMap { it.clips }.any { it.text == null && Stills.isStillFile(uriOf(it.item)) }) return true
-        return FrameHolds.holdsOf(s.playable(), uriOf).isNotEmpty()
+        return FrameHolds.holdsOf(s.visibleVideo(), uriOf).isNotEmpty()
     }
 
     /**
@@ -748,7 +754,7 @@ object CompositionBuilder {
      * only with [probe] (not on the main thread), as in [anyHdr].
      */
     fun sdrVideoNames(context: Context, s: Snapshot, probe: Boolean = false, uriOf: (Long) -> Uri?): List<String> {
-        val q = s.playable().sequence ?: return emptyList()
+        val q = s.visibleVideo().sequence ?: return emptyList()
         return q.video.flatMap { it.clips }.filter { it.text == null }.mapNotNull { c ->
             val u = uriOf(c.item)?.takeUnless { Stills.isStillFile(it) } ?: return@mapNotNull null
             c.name.takeIf { (if (probe) Perf.isHdr(context, u) else Perf.cachedHdr(u)) == false }
@@ -757,7 +763,7 @@ object CompositionBuilder {
 
     /** Is there HDR material among the video clips? [probe] = probe files not yet probed (not on the main thread). */
     fun anyHdr(context: Context, s: Snapshot, probe: Boolean = false, uriOf: (Long) -> Uri?): Boolean {
-        val q = s.playable().sequence ?: return false
+        val q = s.visibleVideo().sequence ?: return false
         return q.video.flatMap { it.clips }.filter { it.text == null }.mapNotNull { uriOf(it.item) }.distinct()
             .any { (if (probe) Perf.isHdr(context, it) else Perf.cachedHdr(it)) == true }
     }
@@ -2092,7 +2098,10 @@ object Exporter {
             if (!anyHdr || android.os.Build.VERSION.SDK_INT < 33 || !ExportAttempts.retryable(r)) return ExportAttempts.saved(r)
             se.gendut.klipp.CrashReport.note("HLG export with GPU tone mapping failed (${r.exceptionOrNull()?.message}) – decoder tone mapping")
             fx.free(fx.takeAll())
-            return ExportAttempts.saved(exportOnce(context, s, uriOf, name, look, master, grades, fx, androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC, plan.effective, true, side, onProgress, mix))
+            val again = ExportAttempts.saved(exportOnce(context, s, uriOf, name, look, master, grades, fx, androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC, plan.effective, true, side, onProgress, mix))
+            // (the file is HLG, but its HDR clips came in tone mapped to SDR: said in the receipt, as the 8-bit one is)
+            if (again.isSuccess) lastResult = listOfNotNull(lastResult, Str.t(R.string.playback_hlg_via_sdr)).joinToString(" · ")
+            return again
         }
         if (plan.hdr) {
             return ExportAttempts.saved(exportOnce(context, s, uriOf, name, look, master, grades, fx, androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR, plan.effective, false, side, onProgress, mix))
@@ -2126,7 +2135,9 @@ object Exporter {
         // (only the plan's HDR keeps it: an SDR export of SDR clips runs in the same mode, ExportPlan gives it hdr = false)
         val hdrKeep = if (!settings.hdr || hdrMode != androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR) null else
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { HdrKeep.forExport(context, s, uriOf, settings.outputFps(s.fps)) }
-        val comp = CompositionBuilder.build(s, uriOf, look, master, grades = grades, fx = fx, hdrMode = hdrMode, output = settings, side = side, continuous = mix, hdrKeep = hdrKeep) ?: return Result.failure(IllegalStateException(Str.t(R.string.playback_timeline_empty)))
+        val comp = try {
+            CompositionBuilder.build(s, uriOf, look, master, grades = grades, fx = fx, hdrMode = hdrMode, output = settings, side = side, continuous = mix, hdrKeep = hdrKeep)
+        } catch (e: CompositionBuilder.HdrBlackMissing) { return Result.failure(IllegalStateException(Str.t(R.string.playback_hdr_black_missing))) } ?: return Result.failure(IllegalStateException(Str.t(R.string.playback_timeline_empty)))
         // Auto: a fixed bitrate for the file's format (not Media3's guess from the source frame rate)
         val q = s.sequence
         var st = if (settings.bitrateMbps > 0f || q == null) settings else settings.copy(bitrateMbps = settings.videoMbps(q.width, q.height, s.fps).toFloat())

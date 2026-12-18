@@ -56,6 +56,8 @@
     <string name="playback_write_file_failed">Could not write the file</string>
     <string name="playback_place_unreachable">%1$s could not be reached – saved to Movies/Klipp instead</string>
     <string name="playback_made_8bit">made in 8-bit – the 10-bit encoder failed</string>
+    <string name="playback_hlg_via_sdr">HDR clips made SDR first – their highlights stop at SDR white (the GPU\'s tone mapping failed)</string>
+    <string name="playback_hdr_black_missing">The phone couldn\'t make black HDR video for the timeline\'s empty stretches. Close the gaps, or export in HLG or SDR.</string>
     <!-- ProRes import (engine/ProRes.kt) -->
     <string name="prores_converting">Converting %1$s from ProRes – the phone can\'t play ProRes as it is</string>
     <string name="prores_ready">%1$s is converted and ready to edit</string>

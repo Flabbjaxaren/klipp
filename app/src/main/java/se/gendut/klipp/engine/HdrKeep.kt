@@ -68,11 +68,12 @@ class HdrKeep(val pq: Boolean, val black: File?, val blackSec: Double) {
         }
 
         /**
-         * Blocking (probes). An export that keeps HDR keeps PQ: the first HDR clip (the bottom track's first, else any
-         * track's) is PQ – Media3 keeps the first input's transfer.
+         * Blocking (probes). An export that keeps HDR keeps PQ: the first HDR clip (the bottom seen track's first, else any
+         * seen track's; disabled clips left out) is PQ – Media3 keeps the first input's transfer.
          */
         fun keepsPq(context: Context, s: Snapshot, uriOf: (Long) -> Uri?): Boolean {
-            val clips = s.sequence?.video.orEmpty().withIndex().flatMap { (i, t) -> t.clips.filter { it.text == null }.map { i to it } }
+            // (the tracks and clips the picture is made of: a hidden track's or a disabled clip's file isn't an input)
+            val clips = s.visibleVideo().sequence?.video.orEmpty().withIndex().flatMap { (i, t) -> t.clips.filter { it.text == null }.map { i to it } }
                 .sortedWith(compareBy({ it.first }, { it.second.start })).map { it.second }
             val kind = clips.asSequence().mapNotNull { uriOf(it.item) }.distinct()
                 .mapNotNull { runCatching { VideoHdr.of(context, it) }.getOrNull() }.firstOrNull()

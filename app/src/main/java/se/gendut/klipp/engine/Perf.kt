@@ -150,11 +150,14 @@ object Perf {
         private set
 
     /** Only what's already probed (null = not yet) – never blocks. */
-    fun cachedHdr(uri: Uri): Boolean? = synchronized(hdrCache) { hdrCache[uri.toString()] }
+    fun cachedHdr(uri: Uri): Boolean? = synchronized(hdrCache) { hdrCache[hdrKey(uri)] }
+
+    /** (kept per file content, [SourceIds.tag]: a file replaced under the same name is probed again) */
+    private fun hdrKey(uri: Uri) = "$uri|${SourceIds.tag(uri)}"
 
     /** Tests: [uri] as probed [hdr] (null: not probed). */
     @androidx.annotation.VisibleForTesting
-    internal fun hdrForTest(uri: Uri, hdr: Boolean?) = synchronized(hdrCache) { if (hdr == null) hdrCache.remove(uri.toString()) else hdrCache[uri.toString()] = hdr }
+    internal fun hdrForTest(uri: Uri, hdr: Boolean?) = synchronized(hdrCache) { if (hdr == null) hdrCache.remove(hdrKey(uri)) else hdrCache[hdrKey(uri)] = hdr }
 
     /** Files [prefetchHdr] is reading now. */
     private val hdrPending: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -177,10 +180,10 @@ object Perf {
 
     /**
      * Is the file HDR (PQ/HDR10/HDR10+ or HLG)? Phones often record like that. null = unknown. The result
-     * is cached per file (probing takes a few milliseconds the first time).
+     * is cached per file content (probing takes a few milliseconds the first time).
      */
     fun isHdr(context: Context, uri: Uri): Boolean? {
-        val key = uri.toString()
+        val key = hdrKey(uri)
         synchronized(hdrCache) { hdrCache[key]?.let { return it } }
         val r = runCatching {
             val ex = MediaExtractor()
@@ -188,7 +191,13 @@ object Perf {
                 ex.setSource(context, uri)
                 val f = (0 until ex.trackCount).map { ex.getTrackFormat(it) }.firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
                     ?: return@runCatching false
-                hdrFormat(f)
+                when {
+                    hdrFormat(f) -> true
+                    // no transfer from the phone's extractor (a MOV's colour box it doesn't read): the file's own box, as
+                    // VideoHdr and Media3's own extractor read it – the chain gets that file as HDR
+                    !f.containsKey(MediaFormat.KEY_COLOR_TRANSFER) -> VideoHdr.of(context, uri) != null
+                    else -> false
+                }
             } finally {
                 ex.release()
             }

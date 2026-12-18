@@ -95,6 +95,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.collectLatest
 import se.gendut.klipp.engine.playable
+import se.gendut.klipp.engine.seenVideo
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -1953,7 +1954,7 @@ data class LookValues(val exposure: Float, val contrast: Float, val temp: Float,
  * 8-bit textures cut it at SDR white – and without a film, a LUT or HSL curves, which stop at SDR white). See hlgSdrNote.
  */
 fun hlgInputs(context: android.content.Context, s: se.gendut.klipp.engine.Snapshot, grades: Map<Long, se.gendut.klipp.engine.ClipGrade>, uriOf: (Long) -> android.net.Uri?): Pair<List<se.gendut.klipp.engine.ClipGrade>, Boolean> {
-    val clips = s.sequence?.video.orEmpty().flatMap { it.clips }.filter { it.enabled }
+    val clips = s.sequence?.seenVideo().orEmpty().flatMap { it.clips }.filter { it.enabled }
     val hdr = HashMap<android.net.Uri, Boolean>()
     fun isHdr(item: Long) = uriOf(item)?.let { u -> hdr.getOrPut(u) { runCatching { se.gendut.klipp.engine.VideoHdr.of(context, u) != null }.getOrDefault(false) } } == true
     val float = androidx.media3.effect.KlippPrecision.highPrecision
@@ -1968,7 +1969,7 @@ fun hlgInputs(context: android.content.Context, s: se.gendut.klipp.engine.Snapsh
 }
 
 fun gradesInUse(s: se.gendut.klipp.engine.Snapshot, grades: Map<Long, se.gendut.klipp.engine.ClipGrade>): List<se.gendut.klipp.engine.ClipGrade> =
-    s.sequence?.video.orEmpty().flatMap { it.clips }.filter { it.enabled }.mapNotNull { grades[it.id] }
+    s.sequence?.seenVideo().orEmpty().flatMap { it.clips }.filter { it.enabled }.mapNotNull { grades[it.id] }
 
 /**
  * HLG can be made: the phone has an HDR encoder and the timeline has no look (it would work on the HLG code values).
