@@ -404,7 +404,7 @@ object CompositionBuilder {
             val hdrIn = hlg && Perf.cachedHdr(originalUriOf(seg.src.item) ?: uri) == true
             val hlgHold = hdrIn && hdrMode == androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL && holdSrc != null && route?.keepsHdr == true
             val holdMode = if (hlgHold) FrameHolds.HLG else hdrMode
-            val still = picture ?: holdSrc?.let { st -> (originalUriOf(st.item) ?: uri).let { u -> if (fullStills) FrameHolds.fullFile(u, st.sec, holdMode) else FrameHolds.file(u, st.sec, holdMode) } }
+            val still = picture ?: holdSrc?.let { st -> (originalUriOf(st.item) ?: uri).let { u -> if (fullStills) FrameHolds.fullFile(u, st.sec, holdMode, st.pick) else FrameHolds.file(u, st.sec, holdMode, st.pick) } }
             if (holdSrc != null && still == null) continue
             // (the receipt: the HDR clips' freeze frames this build uses – one Android's grabber made is said, HlgBuildNotes)
             if (hdrIn && holdSrc != null && still != null && picture == null) hlgNotes?.holdPictures?.add(still)
@@ -2191,7 +2191,7 @@ object Exporter {
         runCatching { FrameHolds.await(context, FrameHolds.holdsOf(s, uriOf), hdrMode) }.onFailure { return Result.failure(it) } // (A15-F23: this attempt's tone mapping)
         // the HLG export: an HDR clip's freeze frames also as its HLG signal (an ungraded clip's, FrameHolds.HLG)
         // (not in the attempt where the decoder tone maps: its clips come in as SDR, their freeze frames so too)
-        if (settings.hlg && hdrMode == androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL) runCatching { FrameHolds.await(context, FrameHolds.holdsOf(s, uriOf).filter { Perf.cachedHdr(it.first) == true }, FrameHolds.HLG) }
+        if (settings.hlg && hdrMode == androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL) runCatching { FrameHolds.await(context, FrameHolds.holdsOf(s, uriOf).filter { Perf.cachedHdr(it.uri) == true }, FrameHolds.HLG) }
             .onFailure { return Result.failure(it) }
         // keeping HDR: the titles at the signal's SDR white and the empty stretches black in HDR (HdrKeep; may encode once)
         // (only the plan's HDR keeps it: an SDR export of SDR clips runs in the same mode, ExportPlan gives it hdr = false)

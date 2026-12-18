@@ -198,10 +198,10 @@ object HoldVideos {
         runCatching { t.start(comp, tmp.absolutePath) }.onFailure { done(false) }
     }
 
-    /** Whether a freeze frame from [uri] (original) at [sec] in source time, [dur] long, plays as video now. */
-    fun playable(uri: Uri?, sec: Double, dur: Double): Boolean {
+    /** Whether a freeze frame from [uri] (original) at [sec] in source time, chosen by [pick], [dur] long, plays as video now. */
+    fun playable(uri: Uri?, sec: Double, pick: HoldPick, dur: Double): Boolean {
         if (!LiveCuts.oneRenderer || uri == null || Perf.cachedHdr(uri) == true) return false
-        val still = FrameHolds.file(uri, sec) ?: return false
+        val still = FrameHolds.file(uri, sec, pick = pick) ?: return false
         return file(still, dur) != null
     }
 }

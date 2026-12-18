@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.foundation.verticalScroll
@@ -123,6 +124,41 @@ class ExportDialogTest {
     }
 
     @Test fun savedHdrWithoutHdrClipsShowsSdr() = colourChips(ExportSettings(hdr = true), "exp:hdr")
+
+    /**
+     * Review of 520: HDR · keep is offered only when the phone encodes the transfer the export keeps – a phone with an
+     * HLG encoder and no PQ one offered it for PQ clips, and the plan then made SDR. The button itself, and why.
+     */
+    @Test fun keepingHdrIsOfferedOnlyForATransferThePhoneEncodes() {
+        val hlgOnly = object : EncoderInfo {
+            override val codecs get() = listOf(MimeTypes.VIDEO_H264, MimeTypes.VIDEO_H265)
+            override fun size(mime: String, w: Int, h: Int) = Support.YES
+            override fun rate(mime: String, w: Int, h: Int, fps: Double) = Support.YES
+            override fun tenBit(mime: String) = Support.YES
+            override val hdr = Support.YES
+            override fun keeps(pq: Boolean) = if (pq) Support.NO else Support.YES
+        }
+        var pq by mutableStateOf(true)
+        var started: ExportSettings? = null
+        rule.setContent {
+            KlippTheme { ExportDialog(ExportSettings(hdr = true, codec = MimeTypes.VIDEO_H265), "film", 1920, 1080, 30.0, 10.0, hdrPossible = true, hdrBlocked = null,
+                anyTenBit = true, caps = hlgOnly, hdrPq = pq, onDismiss = {}) { s, _ -> started = s } }
+        }
+        rule.onNodeWithTag("expTab:2").performScrollTo().performClick()
+        rule.waitForIdle()
+        // PQ clips: not offered, said why, and what is made is SDR
+        rule.onNodeWithTag("exp:hdr").assertIsNotEnabled().assertIsNotSelected()
+        rule.onNodeWithTag("exp:sdr").assertIsSelected()
+        rule.onNodeWithText(Str.t(R.string.exportui_note_hdr_no_pq)).assertExists()
+        // HLG clips: offered (the saved choice applies)
+        pq = false
+        rule.waitForIdle()
+        rule.onNodeWithTag("exp:hdr").assertIsEnabled().assertIsSelected()
+        rule.onNodeWithText(Str.t(R.string.exportui_note_hdr_no_pq)).assertDoesNotExist()
+        rule.onNodeWithText(Str.t(R.string.exportui_note_hdr_no_hlg)).assertDoesNotExist()
+        rule.onNodeWithTag("exp:go").assertIsEnabled().performClick()
+        assertEquals(true, started?.hdr)
+    }
     @Test fun savedHlgThatCantBeMadeShowsSdr() = colourChips(ExportSettings(hlg = true), "exp:hlg")
 
     /** A saved HLG choice: Best compatibility makes an 8-bit H.264 SDR file, not HEVC HLG; with HLG on it isn't offered as chosen. */

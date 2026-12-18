@@ -57,7 +57,9 @@ private val KEYFRAMES = listOf(0f, 0.5f, 1f, 2f, 5f)
  * All export options (also used as the default when a project is created): resolution, frame rate, codec,
  * bitrate (levels or custom), CBR/VBR, keyframes, profile, SDR/HDR and audio.
  *
- * @param hdrPossible the sources are HDR and the phone can encode HDR; [hdrBlocked] = why it still isn't possible (grade)
+ * @param hdrPossible the sources are HDR and the phone can encode HDR; [hdrBlocked] = why it still isn't possible (grade).
+ *   Keeping HDR is offered only when [caps] can encode the transfer the export keeps ([hdrPq]: PQ, else HLG) – review of
+ *   520: a phone with HLG but no PQ encoder offered it for PQ clips and the plan made SDR of it.
  * @param hlgReady HLG can be made (an HDR encoder, no timeline look – see hlgReadyOf)
  */
 @Composable
@@ -244,15 +246,18 @@ fun ExportOptions(
         2 -> {
     // the chips show what will be made (the plan), not a saved choice that can't apply to this project – a saved
     // "keep HDR" showed selected in a project without HDR clips while the file was SDR
+    // (keeping HDR keeps the first HDR clip's transfer: the phone must encode that one, not just some HDR)
+    val keepsTransfer = caps.keeps(hdrPq) != se.gendut.klipp.engine.Support.NO
     Chips {
         Choice("SDR · Rec.709", !plan.hdr && !plan.hlg, true, "exp:sdr") { onChange(s.copy(hdr = false, hlg = false)) }
-        Choice(stringResource(R.string.exportui_hdr_keep), plan.hdr, hdrPossible && hdrBlocked == null, "exp:hdr") { onChange(s.copy(hdr = true, hlg = false, codec = MimeTypes.VIDEO_H265)) }
+        Choice(stringResource(R.string.exportui_hdr_keep), plan.hdr, hdrPossible && hdrBlocked == null && keepsTransfer, "exp:hdr") { onChange(s.copy(hdr = true, hlg = false, codec = MimeTypes.VIDEO_H265)) }
         Choice("HLG · Rec.2100", plan.hlg, hlgReady && se.gendut.klipp.engine.EncoderCaps.hlgSupported, "exp:hlg") { onChange(s.copy(hdr = false, hlg = true, codec = MimeTypes.VIDEO_H265)) }
     }
     Note(when {
         plan.hlg -> stringResource(R.string.exportui_note_hlg)
         plan.hdr -> stringResource(R.string.exportui_note_hdr)
         hdrBlocked != null -> hdrBlocked
+        hdrPossible && !keepsTransfer -> stringResource(if (hdrPq) R.string.exportui_note_hdr_no_pq else R.string.exportui_note_hdr_no_hlg)
         !hdrPossible -> stringResource(R.string.exportui_note_hdr_impossible)
         else -> stringResource(R.string.exportui_note_sdr)
     })

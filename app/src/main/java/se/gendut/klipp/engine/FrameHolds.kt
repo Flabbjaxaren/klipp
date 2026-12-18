@@ -55,13 +55,18 @@ object FrameHolds {
      * value the chain's read gives, see [HoldImage.LO]; 3 cut the brightest saturated blues), 5 = keyed by the decoding
      * and the tone mapping they were made with ([colourOf]; 4 always assumed the first tone mapping), and played live
      * from the picture's own values ([HoldVideos]; 4's videos cut them to −0.07..1.09), 6 = a file's last frame (a
-     * transition's handle past a clip's end) read through the chain ([chainFrame]) – 5 took it from Android's frame
+     * transition's handle past a clip's end) read through the chain – 5 took it from Android's frame
      * grabber, 8 bits and the phone's tone mapping; 7 = that frame read up to the time and only from a whole read (6
-     * re-read from 1–3 nominal frames earlier and could take an earlier frame after a failed read). Pictures of earlier versions (8-bit PNG made from a clamped copy, a
+     * re-read from 1–3 nominal frames earlier and could take an earlier frame after a failed read); 8 = the frame chosen
+     * first from the file's frame times by playback's rule ([HoldPick], [HoldTarget]) and keyed by how it was chosen – 7
+     * took the first frame from the freeze frame's time on, which in a variable-frame-rate file, at another speed or another
+     * frame rate than the timeline's could be the frame after the one playback showed there, and its second read the one
+     * before it (review of 520); 9 = an item's last frames presented at their own times, after their slots, count for the
+     * slot (8 took the frame before a clip's last frame at its last slot; test builds only). Pictures of earlier versions (8-bit PNG made from a clamped copy, a
      * range that cut values, a key without the decoding, a grabbed last frame) and their videos are deleted when the
      * app starts ([clean]) and made again when a timeline needs them.
      */
-    internal const val VERSION = 7
+    internal const val VERSION = 9
     internal const val PREFIX = "h${VERSION}_"
     private const val PART = ".part"
 
@@ -99,13 +104,16 @@ object FrameHolds {
      */
     const val HLG = -2
 
+    /** A freeze frame a timeline needs: the file, the source time and how its frame is chosen ([HoldPick]). */
+    data class Hold(val uri: Uri, val sec: Double, val pick: HoldPick = HoldPick.From)
+
     /**
-     * A picture's key: the file (with its generation, F08), the frame's time (ms) and how a composition with [hdrMode]
-     * brings the clip to the effects ([colourOf]).
+     * A picture's key: the file (with its generation, F08), the frame's time (ms), how the frame is chosen ([pick]) and
+     * how a composition with [hdrMode] brings the clip to the effects ([colourOf]).
      */
-    internal fun key(uri: Uri, sec: Double, hdrMode: Int = KEEP): String =
+    internal fun key(uri: Uri, sec: Double, hdrMode: Int = KEEP, pick: HoldPick = HoldPick.From): String =
         // (with the source's generation, F08: a freeze frame of an older file is never shown for the new one)
-        MessageDigest.getInstance("SHA-1").digest(("v$VERSION|$uri|${SourceIds.tag(uri)}@${Math.round(sec * 1000)}|" + colourOf(uri, hdrMode)).toByteArray())
+        MessageDigest.getInstance("SHA-1").digest(("v$VERSION|$uri|${SourceIds.tag(uri)}@${Math.round(sec * 1000)}|" + colourOf(uri, hdrMode) + "|" + pick.tag).toByteArray())
             .joinToString("") { "%02x".format(it) }
 
     /**
@@ -138,8 +146,8 @@ object FrameHolds {
     private fun quickName(k: String) = "$PREFIX$k.q.png"
     private fun ready(f: File) = f.exists() && f.length() > 0
 
-    internal fun fullFor(uri: Uri, sec: Double, hdrMode: Int = KEEP): File? = dir?.let { File(it, fullName(key(uri, sec, hdrMode))) }
-    internal fun quickFor(uri: Uri, sec: Double, hdrMode: Int = KEEP): File? = dir?.let { File(it, quickName(key(uri, sec, hdrMode))) }
+    internal fun fullFor(uri: Uri, sec: Double, hdrMode: Int = KEEP, pick: HoldPick = HoldPick.From): File? = dir?.let { File(it, fullName(key(uri, sec, hdrMode, pick))) }
+    internal fun quickFor(uri: Uri, sec: Double, hdrMode: Int = KEEP, pick: HoldPick = HoldPick.From): File? = dir?.let { File(it, quickName(key(uri, sec, hdrMode, pick))) }
 
     private val sizes = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
@@ -151,12 +159,12 @@ object FrameHolds {
     }.takeIf { it > 0 }
 
     /**
-     * The picture for [uri] at [sec] for playback in a composition with [hdrMode]: the full one, else the quick one
-     * meanwhile (null: none yet).
+     * The picture for [uri] at [sec] chosen by [pick] for playback in a composition with [hdrMode]: the full one, else
+     * the quick one meanwhile (null: none yet).
      */
-    fun file(uri: Uri, sec: Double, hdrMode: Int = KEEP): File? {
+    fun file(uri: Uri, sec: Double, hdrMode: Int = KEEP, pick: HoldPick = HoldPick.From): File? {
         val d = dir ?: return null
-        val k = key(uri, sec, hdrMode)
+        val k = key(uri, sec, hdrMode, pick)
         return File(d, fullName(k)).takeIf(::ready) ?: File(d, quickName(k)).takeIf(::ready)
     }
 
@@ -164,9 +172,9 @@ object FrameHolds {
      * The export's and the pre-render's picture in a composition with [hdrMode]: only the one from the original at full
      * size (null: not made yet).
      */
-    fun fullFile(uri: Uri, sec: Double, hdrMode: Int = KEEP): File? {
+    fun fullFile(uri: Uri, sec: Double, hdrMode: Int = KEEP, pick: HoldPick = HoldPick.From): File? {
         val d = dir ?: return null
-        return File(d, fullName(key(uri, sec, hdrMode))).takeIf(::ready)
+        return File(d, fullName(key(uri, sec, hdrMode, pick))).takeIf(::ready)
     }
 
     /** The quick picture's longest side (the preview plays at most this size). */
@@ -185,11 +193,11 @@ object FrameHolds {
     internal var proxyOf: (Uri) -> Uri? = { u -> Proxies.videoUri(u).takeIf { it != u } }
 
     /** Make the missing pictures for a composition with [hdrMode], in the background. */
-    fun ensure(context: Context, holds: Collection<Pair<Uri, Double>>, hdrMode: Int = KEEP) {
+    fun ensure(context: Context, holds: Collection<Hold>, hdrMode: Int = KEEP) {
         val app = context.applicationContext
         val d = dir(app)
-        for ((uri, sec) in holds) {
-            val k = key(uri, sec, hdrMode)
+        for ((uri, sec, pick) in holds) {
+            val k = key(uri, sec, hdrMode, pick)
             val full = File(d, fullName(k))
             // (the quick one is no longer read: this is called before playback builds again)
             if (ready(full)) { dropQuick(d, k); continue }
@@ -197,14 +205,14 @@ object FrameHolds {
             // first a quick one (the proxy, the preview's size), so playback has the freeze frame at once
             val quick = File(d, quickName(k))
             if (!ready(quick) && quickTried.add("$k|${proxy ?: uri}")) quickWorker.execute {
-                val ok = runCatching { extractQuick(app, proxy ?: uri, proxy != null, sec, quick, hdrMode) }
+                val ok = runCatching { extractQuick(app, proxy ?: uri, proxy != null, sec, pick, quick, hdrMode) }
                     .onFailure { se.gendut.klipp.CrashReport.note("freeze frame (quick): ${it.message}") }.isSuccess
                 if (ok && !ready(full)) main.post { revision++ }
             }
             if (k in failed) continue
             synchronized(pending) { if (!pending.add(k)) continue }
             worker.execute {
-                val ok = runCatching { extractFull(app, uri, sec, full, hdrMode) }
+                val ok = runCatching { extractFull(app, uri, sec, pick, full, hdrMode) }
                     .onFailure { if (failed.add(k)) se.gendut.klipp.CrashReport.note("freeze frame: ${it.message}") }
                     .isSuccess
                 synchronized(pending) { pending.remove(k) }
@@ -218,15 +226,15 @@ object FrameHolds {
      * pre-render): missing ones are taken from the original now. One the original can't give is an error – never the
      * proxy's picture in its place.
      */
-    suspend fun await(context: Context, holds: Collection<Pair<Uri, Double>>, hdrMode: Int = KEEP) = withContext(Dispatchers.IO) {
+    suspend fun await(context: Context, holds: Collection<Hold>, hdrMode: Int = KEEP) = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         val d = dir(app)
-        for ((uri, sec) in holds) {
-            val k = key(uri, sec, hdrMode)
+        for ((uri, sec, pick) in holds) {
+            val k = key(uri, sec, hdrMode, pick)
             val f = File(d, fullName(k))
             if (ready(f)) continue
             try {
-                extractFull(app, uri, sec, f, hdrMode)
+                extractFull(app, uri, sec, pick, f, hdrMode)
                 failed.remove(k)
             } catch (e: Exception) {
                 se.gendut.klipp.CrashReport.note("freeze frame for the export: ${uri.lastPathSegment} at $sec s (${e.message})")
@@ -245,30 +253,32 @@ object FrameHolds {
     private fun lockOf(out: File): Any = locks.getOrPut(out.path) { Any() }
 
     /** The full picture: from the original only, at full size (an HDR clip tone-mapped as a composition with [hdrMode] does). */
-    private fun extractFull(c: Context, uri: Uri, sec: Double, out: File, hdrMode: Int) = synchronized(lockOf(out)) {
+    private fun extractFull(c: Context, uri: Uri, sec: Double, pick: HoldPick, out: File, hdrMode: Int) = synchronized(lockOf(out)) {
         // the background extraction and a render's/the export's await can ask for the same picture at once
         if (ready(out)) return@synchronized
-        store(take(c, uri, sec, MAX_SIDE, FULL_WAIT_MS, hdrMode), out)
+        store(take(c, uri, sec, pick, MAX_SIDE, FULL_WAIT_MS, hdrMode), out)
     }
 
     /** The quick picture: from [source] (the proxy when [fromProxy], marked so), at the preview's size. */
-    private fun extractQuick(c: Context, source: Uri, fromProxy: Boolean, sec: Double, out: File, hdrMode: Int) = synchronized(lockOf(out)) {
+    private fun extractQuick(c: Context, source: Uri, fromProxy: Boolean, sec: Double, pick: HoldPick, out: File, hdrMode: Int) = synchronized(lockOf(out)) {
         if (ready(out)) return@synchronized
-        val p = take(c, source, sec, QUICK_SIDE, QUICK_WAIT_MS, hdrMode)
+        // (the proxy's own frame times, chosen by the same rule: what the preview shows from it)
+        val p = take(c, source, sec, pick, QUICK_SIDE, QUICK_WAIT_MS, hdrMode)
         store(if (fromProxy) p.marked(HoldImage.FROM_PROXY) else p, out)
     }
 
     /**
-     * The freeze frames in a timeline: (file, source time) – freeze-frame clips and the transitions' padding where a clip's
-     * file runs out (first/last frame, see LayerPlanner.handleSegs).
+     * The freeze frames in a timeline: (file, source time, how the frame is chosen) – freeze-frame clips (their picks from
+     * the same function as the plan's, [HoldPicks]) and the transitions' padding where a clip's file runs out (first/last
+     * frame, see LayerPlanner.handleSegs).
      */
-    fun holdsOf(s: Snapshot, uriOf: (Long) -> Uri?): List<Pair<Uri, Double>> {
+    fun holdsOf(s: Snapshot, uriOf: (Long) -> Uri?): List<Hold> {
         val q = s.sequence ?: return emptyList()
-        val holds = q.video.flatMap { it.clips }.mapNotNull { c -> c.hold?.let { h -> uriOf(c.item)?.let { it to h } } }
+        val holds = q.video.flatMap { t -> t.clips.mapNotNull { c -> c.hold?.let { h -> uriOf(c.item)?.let { Hold(it, h, HoldPicks.forClip(s.fps, t.clips, c)) } } } }
         // same lengths as playback's plan (Playback.buildPlayable)
         val durs = s.media.associate { it.id to it.duration.takeIf { d -> d > 0 } }
         val plan = runCatching { LayerPlanner.plan(s) { MediaProbe.length(uriOf(it), durs[it]) } }.getOrNull()
-        val handles = LayerPlanner.stillsOf(plan).mapNotNull { (item, sec) -> uriOf(item)?.let { it to sec } }
+        val handles = LayerPlanner.stillSrcsOf(plan).mapNotNull { st -> uriOf(st.item)?.let { Hold(it, st.sec, st.pick) } }
         return (holds + handles).distinct()
     }
 
@@ -312,29 +322,51 @@ object FrameHolds {
 
     /** Test builds (the bridge): pictures taken from now on come from Android's frame grabber, as when the chain fails. */
     @Volatile var grabberForTest = false
-    /** Test builds: freeze frames read only the second way (the last frame up to the time, [chainFrame]) – to compare it with the first. */
-    @Volatile var upToForTest = false
+    /** Test builds (the bridge): the first read of every picture from now on gives no frame, as when it times out. */
+    @Volatile var failFirstReadForTest = false
+
+    /** One picture taken: which frame and how long it took (test builds read it through the bridge). */
+    class Taken(val name: String, val sec: Double, val pick: String, val targetUs: Long, val findMs: Long, val reads: Int, val readMs: Long, val tries: Int, val chain: Boolean)
+    private val taken = java.util.ArrayDeque<Taken>()
+    /** The latest pictures taken (newest last, at most 32). */
+    fun takenForTest(): List<Taken> = synchronized(taken) { taken.toList() }
+    private fun note(t: Taken) = synchronized(taken) { taken.addLast(t); while (taken.size > 32) taken.removeFirst() }
 
     /**
-     * The frame at [sec] (closest, as the player shows it), at most [side] pixels: through the video chain ([VideoStill],
-     * waiting at most [waitMs]) – an HDR file tone-mapped as a composition with [hdrMode] does it ([toneFor]) – else
-     * Android's frame grabber.
+     * The frame [pick] names at [sec] ([HoldTarget]: from the file's frame times, by playback's rule), at most [side]
+     * pixels: through the video chain ([VideoStill], waiting at most [waitMs], once more after a read that gave no frame)
+     * – an HDR file tone-mapped as a composition with [hdrMode] does it ([toneFor]) – else Android's frame grabber, at
+     * that frame's time. Every read is of that one frame: the chain's read is taken only when its frame has that time
+     * ([VideoStill.Frame.ptsUs]), so a read cut short or a frame from another time is no frame, never another one.
      */
-    private fun take(c: Context, uri: Uri, sec: Double, side: Int, waitMs: Long, hdrMode: Int): Picture {
+    private fun take(c: Context, uri: Uri, sec: Double, pick: HoldPick, side: Int, waitMs: Long, hdrMode: Int): Picture {
         taker?.let { return it(c, uri, sec, side, waitMs, hdrMode) }
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        val found = targetOf(c, uri, sec, pick)
+        val target = found.us
+        val t1 = android.os.SystemClock.elapsedRealtime()
         val hdr = Perf.isHdr(c, uri) == true
         // (HLG: the HDR file decoded as HDR – the GPU's tone mapping path, which the marker then skips)
         val hlg = hdr && hdrMode == HLG
         val tone = if (hlg) androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL else if (hdr) toneFor(hdrMode) else KEEP
-        val read = { upTo: Boolean -> VideoStill.grabFrame(c, uri, sec, side, waitMs, tone, hlg = hlg, upTo = upTo) }
-        (if (grabberForTest) null else if (upToForTest) read(true) else chainFrame(read))?.let { f ->
-            return pictureOf(f, HoldImage.FROM_CHAIN or (if (hdr && !hlg) HoldImage.TONE_MAPPED else 0), if (hdr && !hlg) tone else 0)
+        var tries = 0
+        val read = {
+            tries++
+            if (failFirstReadForTest && tries == 1) null
+            else VideoStill.grabFrame(c, uri, target / 1e6, side, waitMs, tone, hlg = hlg, startUs = found.readFromUs)?.takeIf { f ->
+                (f.ptsUs == target).also { if (!it) se.gendut.klipp.CrashReport.note("freeze frame: the chain gave the frame at ${f.ptsUs} µs for ${target} µs (${uri.lastPathSegment})") }
+            }
         }
+        val f = if (grabberForTest) null else read() ?: read()
+        val t2 = android.os.SystemClock.elapsedRealtime()
+        note(Taken(uri.lastPathSegment ?: "", sec, pick.toString(), target, t1 - t0, found.reads, t2 - t1, tries, f != null))
+        f?.let { return pictureOf(it, HoldImage.FROM_CHAIN or (if (hdr && !hlg) HoldImage.TONE_MAPPED else 0), if (hdr && !hlg) tone else 0) }
         se.gendut.klipp.CrashReport.note("freeze frame: no frame from the video chain for ${uri.lastPathSegment} at $sec s – Android's frame grabber (8 bits)")
         val r = MediaMetadataRetriever()
         try {
             r.setSource(c, uri)
-            var bmp = Headroom.fix(uri, r.getFrameAtTime((sec * 1_000_000).toLong(), MediaMetadataRetriever.OPTION_CLOSEST)) ?: error("no frame at $sec s")
+            // (the chosen frame's own time: the closest frame is that frame)
+            var bmp = Headroom.fix(uri, r.getFrameAtTime(target, MediaMetadataRetriever.OPTION_CLOSEST)) ?: error("no frame at $sec s")
             val longest = maxOf(bmp.width, bmp.height)
             if (longest > side) {
                 val k = side.toFloat() / longest
@@ -349,16 +381,30 @@ object FrameHolds {
         }
     }
 
+    /** The frame to read ([us]) and where the chain's read of it starts ([readFromUs]: just after the frame before it, at most 1 ms early). */
+    class Target(val us: Long, val readFromUs: Long, val reads: Int)
+
     /**
-     * The chain's frame for a freeze picture: the first frame from the time on (1 ms early, as playback), else the last
-     * frame before the time + 1 ms ([VideoStill.grabFrame] upTo: the same 1 ms). A transition's handle past a clip's end holds the file's last frame (Layers: the
-     * file's length less 1 ms), which starts before the time asked: the first read finds no frame there, and the picture
-     * used to come from Android's frame grabber (8 bits, the phone's tone mapping) – in the HLG export a dissolve out of
-     * an HDR clip dimmed by up to a fifth of the signal (measured 2026-12-18, test 518). The second read goes through
-     * the frames up to the time and is taken only when it got to the end, so a read cut short (a timeout, an error) is
-     * no frame, never an earlier one (review of 518: 518 read again from 1–3 nominal frames earlier and took what came).
+     * Which frame of [uri] [pick] names at [sec] ([HoldTarget], the file's frame times as the render reads them). For a
+     * freeze-frame clip the moving clip's in point is put on its first frame by [FrameSnap]'s own reading of this file,
+     * as playback and the export put it, and the segment starts with playback's nominal frame time (Playback.nominalUs).
      */
-    internal fun chainFrame(read: (upTo: Boolean) -> VideoStill.Frame?): VideoStill.Frame? = read(false) ?: read(true)
+    internal fun targetOf(c: Context, uri: Uri, sec: Double, pick: HoldPick): Target {
+        val samples = HoldTarget.media3(c, uri)
+        val secUs = Math.round(sec * 1e6)
+        var snapped = 0L
+        var nominal = 0L
+        if (pick is HoldPick.Shown) {
+            val inRaw = (secUs - Math.round(pick.backUs * pick.speed)).coerceAtLeast(0L)
+            snapped = FrameSnap.firstFrameUs(c, uri, inRaw) ?: inRaw
+            nominal = MediaProbe.cached(uri)?.fps?.takeIf { it > 0.0 }?.let { Math.round(1e6 / (it * pick.speed)) } ?: 0L
+        }
+        val found = HoldTarget.find(pick, secUs, snapped, nominal, samples)
+        // the frame before it (a read from 1 ms early must not take that one)
+        val before = runCatching { samples.read((found.us - 1000).coerceAtLeast(0L), found.us).times.lastOrNull { it < found.us } }.getOrNull()
+        val from = maxOf((found.us - 1000).coerceAtLeast(0L), (before ?: Long.MIN_VALUE) + 1)
+        return Target(found.us, from, found.reads)
+    }
 
     /**
      * Stores [p] in [out]: written to a part file of its own (two extractions of the same picture shared one temporary

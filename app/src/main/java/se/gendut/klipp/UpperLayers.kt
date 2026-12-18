@@ -100,7 +100,7 @@ fun UpperLayers(
                 Handoff.layer(base, oneRenderer, gapPlayed = { p, n ->
                     se.gendut.klipp.engine.LiveCuts.gapAsVideo(n.start - (p?.end ?: 0.0), p?.let { controller.uriOf(it.src.item) }, controller.uriOf(n.src.item))
                 }, stillPlayed = { sg ->
-                    (sg.src as? se.gendut.klipp.engine.SegSrc.Still)?.let { st -> se.gendut.klipp.engine.HoldVideos.playable(controller.uriOf(st.item), st.sec, sg.dur) } == true
+                    (sg.src as? se.gendut.klipp.engine.SegSrc.Still)?.let { st -> se.gendut.klipp.engine.HoldVideos.playable(controller.uriOf(st.item), st.sec, st.pick, sg.dur) } == true
                 }) { s ->
                     val u = controller.uriOf(s.src.item) ?: return@layer false
                     // (diagnostics: CutTrace.stabHandoff lets clips with motion blur in, to measure them first)

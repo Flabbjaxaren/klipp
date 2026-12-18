@@ -335,7 +335,7 @@ object RenderCache {
                             u?.let { sources[it] = srcOf(it) }
                             sb.append("M").append(u).append(u?.let { SourceIds.tag(it) }).append(proxyKey(u, srcOf)).append(refKey(u)).append(',').append(r(s.srcIn)).append(',').append(s.speed)
                         }
-                        is SegSrc.Still -> { sb.append(stillKey(uriOf(s.item), s.sec)); heavy = true }
+                        is SegSrc.Still -> { sb.append(stillKey(uriOf(s.item), s.sec, s.pick)); heavy = true }
                     }
                     // ramps and transition windows only where they apply in the chunk (a transition further on does not change this one)
                     sg.ramp?.takeIf { it.t1 > a + 1e-6 && it.t0 < b - 1e-6 }?.let { sb.append(",R").append(it); heavy = true }
@@ -446,7 +446,7 @@ object RenderCache {
      * picture is made with (FrameHolds.colourOf: the chain's decoding and, for an HDR clip, the render's tone mapping – a
      * part rendered from a picture made another way is made again).
      */
-    internal fun stillKey(u: Uri?, sec: Double): String = "S" + u + (u?.let { SourceIds.tag(it) } ?: "") + refKey(u) + "," + r(sec) + ",h" + FrameHolds.VERSION +
+    internal fun stillKey(u: Uri?, sec: Double, pick: HoldPick = HoldPick.From): String = "S" + u + (u?.let { SourceIds.tag(it) } ?: "") + refKey(u) + "," + r(sec) + ",p" + pick.tag + ",h" + FrameHolds.VERSION +
         (u?.let { "," + FrameHolds.colourOf(it, hdrModeFor(true)) } ?: "")
 
     /**

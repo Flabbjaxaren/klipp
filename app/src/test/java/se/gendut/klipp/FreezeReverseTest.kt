@@ -53,7 +53,10 @@ class FreezeReverseTest {
         val held = s.sequence!!.video[0].clips[1]
         val segs = base.filter { it.clip?.id == held.id }
         assertTrue(segs.isNotEmpty())
-        for (seg in segs) assertEquals(SegSrc.Still(held.item, 7.25), seg.src)
+        // (the frame chosen as playback shows it where the clip moved through, 521: HoldPicks)
+        val pick = se.gendut.klipp.engine.HoldPicks.forClip(s.fps, s.sequence!!.video[0].clips, held)
+        assertTrue(pick is se.gendut.klipp.engine.HoldPick.Shown)
+        for (seg in segs) assertEquals(SegSrc.Still(held.item, 7.25, pick), seg.src)
         // the cross dissolve into the freeze frame: the freeze frame sits in the track for the whole transition, the outgoing (moving) clip
         // as video above, fading out (a still in an upper layer gets the wrong frame in Media3's compositor)
         val x = s.sequence!!.video[0].transitions.first { it.to == held.id }

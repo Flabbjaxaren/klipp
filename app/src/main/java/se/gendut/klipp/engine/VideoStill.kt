@@ -72,7 +72,9 @@ object VideoStill {
      * A frame as the read gives it: each value's 16 bits over [LO]..[HI] as two byte planes (high and low byte, RGBA,
      * OpenGL's rows bottom up). [sample] gives the values top row first.
      */
-    class Frame(val width: Int, val height: Int, val hi: ByteBuffer, val lo: ByteBuffer) {
+    class Frame(val width: Int, val height: Int, val hi: ByteBuffer, val lo: ByteBuffer,
+                /** The frame's time in the file (µs): the read's start plus the time Media3 gave it in the clipped read; −1 not known. */
+                val ptsUs: Long = -1L) {
         /** Channel [c]'s 16-bit sample at [x], [y] (top row first) – [HoldImage]'s sample for the same value. */
         fun sample(x: Int, y: Int, c: Int): Int {
             val i = ((height - 1 - y) * width + x) * 4 + c
@@ -89,13 +91,11 @@ object VideoStill {
                   /** The HLG export's picture: the frame as HLG code values – an HDR file's signal as it is (hdrMode on the GPU), an SDR one through BT.2408 (KlippHlgPass). */
                   hlg: Boolean = false,
                   /**
-                   * The frame shown at [sec]: the last one that starts before [sec] + 1 ms – the same 1 ms the first read
-                   * starts early by (as playback's items), so both reads agree on a frame that starts within it – read
-                   * through every frame of the second before [sec] (see [window]) and taken only when the read reached its
-                   * end, so a read cut short gives no frame rather than an earlier one. Without it: the first frame from
-                   * [sec] − 1 ms on.
+                   * Where the read starts (µs in the file; null: 1 ms before [sec], as playback's items). A freeze frame
+                   * starts it just after the frame before the one it wants ([FrameHolds.targetOf]), so the first frame
+                   * read is that one; its time is then checked ([Frame.ptsUs]).
                    */
-                  upTo: Boolean = false): Frame? {
+                  startUs: Long? = null): Frame? {
         check(Looper.myLooper() != Looper.getMainLooper())
         val app = context.applicationContext
         val latch = CountDownLatch(1)
@@ -103,13 +103,13 @@ object VideoStill {
         var transformer: Transformer? = null
         // (a file of its own: a freeze frame and the colour page's still may be read at the same time)
         val out = File.createTempFile("still", ".mp4", File(app.cacheDir, "videostill").apply { mkdirs() })
-        val capture = Capture(box, last = upTo) { b -> result = b; latch.countDown() }
-        val (startUs, endUs) = window(sec, upTo)
+        val (from, endUs) = window(sec, startUs)
+        val capture = Capture(box, from) { b -> result = b; latch.countDown() }
         main.post {
             runCatching {
                 val item = EditedMediaItem.Builder(
                     MediaItem.Builder().setUri(uri).setClippingConfiguration(
-                        MediaItem.ClippingConfiguration.Builder().setStartPositionUs(startUs).setEndPositionUs(endUs).build(),
+                        MediaItem.ClippingConfiguration.Builder().setStartPositionUs(from).setEndPositionUs(endUs).build(),
                     ).build(),
                 ).setRemoveAudio(true)
                     // the proxy's headroom back first (as playback), the read, then a small picture for the encoder
@@ -145,41 +145,30 @@ object VideoStill {
     }
 
     /**
-     * The read's span of the file (µs, clipping start and end). The first frame from [sec] on: from 1 ms early (as
-     * playback's items), 300 ms. [upTo] (the last frame before [sec] + 1 ms): the second before [sec] up to 1 ms after it
-     * – a frame starting less than 1 ms after [sec] is read, as the first read (1 ms early) takes it too; none later is
-     * decoded. The last one read is the one shown at [sec], whatever the frame rate (a file's last frame, held past its
-     * end by a transition, starts up to a frame before the time asked). (The review of 519 asked whether that 1 ms lets a
-     * frame after the time in: it does, on purpose – the same tolerance as the first read and playback.)
+     * The read's span of the file (µs, clipping start and end): from [startUs] (null: 1 ms before [sec], as playback's
+     * items) for 300 ms; the first frame read is the one taken. Which frame a freeze frame holds is decided before the read,
+     * from the file's frame times ([HoldTarget]) – the read only fetches it.
      */
-    internal fun window(sec: Double, upTo: Boolean): Pair<Long, Long> {
-        val at = Math.round(sec * 1e6)
-        return if (upTo) (at - UP_TO_US).coerceAtLeast(0) to at + 1000
-        else (at - 1000).coerceAtLeast(0).let { it to it + 300_000 }
+    internal fun window(sec: Double, startUs: Long? = null): Pair<Long, Long> {
+        val from = (startUs ?: (Math.round(sec * 1e6) - 1000)).coerceAtLeast(0)
+        return from to from + 300_000
     }
 
-    private const val UP_TO_US = 1_000_000L
-
     /**
-     * Reads the first frame it gets (fitted within [box]) as 16-bit values ([Frame]); passes every frame on unchanged.
-     * [last]: keeps a copy of each frame (floating point, on the GPU) and reads the last one when its stream ends – the
-     * read is given only then, so a read that stops early gives nothing.
+     * Reads the first frame it gets (fitted within [box]) as 16-bit values ([Frame], its time in the file: [fromUs], where
+     * the clipped read starts, plus the time Media3 gives it – Media3 counts a clipped item's frames from its start);
+     * passes every frame on unchanged.
      */
-    private class Capture(private val box: Int, private val last: Boolean = false, private val onRead: (Frame?) -> Unit) : GlEffect {
-        override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(box, last, onRead, useHdr)
+    private class Capture(private val box: Int, private val fromUs: Long, private val onRead: (Frame?) -> Unit) : GlEffect {
+        override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(box, fromUs, onRead, useHdr)
 
-        private class Program(private val box: Int, private val last: Boolean, private val onRead: (Frame?) -> Unit, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
+        private class Program(private val box: Int, private val fromUs: Long, private val onRead: (Frame?) -> Unit, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
             private val copy = program(COPY)
             // built before any use() (see GlProgram build is current)
             private val encode = program(ENCODE)
             private var w = 0
             private var h = 0
             private var done = false
-            // [last]: the copy of the latest frame (texture, its framebuffer, its size)
-            private var keepTex = -1
-            private var keepFbo = -1
-            private var keepW = 0
-            private var keepH = 0
 
             private fun program(frag: String) = GlProgram(TetraShaders.VERTEX, frag).apply {
                 setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
@@ -189,10 +178,9 @@ object VideoStill {
 
             override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
                 try {
-                    if (last) { if (w > 0 && h > 0) keep(inputTexId) }
-                    else if (!done && w > 0 && h > 0) {
+                    if (!done && w > 0 && h > 0) {
                         done = true
-                        onRead(runCatching { read(inputTexId) }.onFailure { se.gendut.klipp.CrashReport.note("video still read: ${it.message}") }.getOrNull())
+                        onRead(runCatching { read(inputTexId, fromUs + presentationTimeUs) }.onFailure { se.gendut.klipp.CrashReport.note("video still read: ${it.message}") }.getOrNull())
                     }
                     copy.use()
                     copy.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
@@ -208,7 +196,7 @@ object VideoStill {
              * The frame at the output size into an 8-bit buffer twice – the high and the low byte of each value's 16 bits
              * over [LO]..[HI] (readable on every GPU, unlike floating-point buffers).
              */
-            private fun read(tex: Int): Frame {
+            private fun read(tex: Int, ptsUs: Long): Frame {
                 val k = minOf(1.0, box.toDouble() / maxOf(w, h))
                 val ow = maxOf(1, Math.round(w * k).toInt()); val oh = maxOf(1, Math.round(h * k).toInt())
                 val prevFbo = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, prevFbo, 0)
@@ -239,48 +227,12 @@ object VideoStill {
                 GLES20.glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3])
                 GLES20.glDeleteFramebuffers(1, f, 0)
                 GLES20.glDeleteTextures(1, t, 0)
-                return Frame(ow, oh, bytes[0], bytes[1])
-            }
-
-            /** [last]: the frame copied into [keepTex] (floating point: the chain's values beyond 0..1 kept), replacing the one before. */
-            private fun keep(tex: Int) {
-                val prevFbo = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, prevFbo, 0)
-                val prevVp = IntArray(4); GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, prevVp, 0)
-                if (keepTex < 0 || keepW != w || keepH != h) {
-                    dropKept()
-                    keepTex = GlUtil.createTexture(w, h, /* useHighPrecisionColorComponents= */ true)
-                    keepFbo = GlUtil.createFboForTexture(keepTex)
-                    keepW = w; keepH = h
-                }
-                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, keepFbo)
-                GLES20.glViewport(0, 0, w, h)
-                copy.use()
-                copy.setSamplerTexIdUniform("uTexSampler", tex, 0)
-                copy.bindAttributesAndUniforms()
-                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-                GlUtil.checkGlError()
-                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, prevFbo[0])
-                GLES20.glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3])
-            }
-
-            private fun dropKept() {
-                if (keepFbo >= 0) runCatching { GlUtil.deleteFbo(keepFbo) }
-                if (keepTex >= 0) runCatching { GlUtil.deleteTexture(keepTex) }
-                keepFbo = -1; keepTex = -1
-            }
-
-            // [last]: the stream ended – every frame up to the time asked was seen; the last one is the read
-            override fun signalEndOfCurrentInputStream() {
-                if (last && !done) {
-                    done = true
-                    onRead(if (keepTex < 0) null else runCatching { read(keepTex) }.onFailure { se.gendut.klipp.CrashReport.note("video still read: ${it.message}") }.getOrNull())
-                }
-                super.signalEndOfCurrentInputStream()
+                return Frame(ow, oh, bytes[0], bytes[1], ptsUs)
             }
 
             override fun release() {
                 super.release()
-                try { dropKept(); copy.delete(); encode.delete() } catch (e: Exception) { throw VideoFrameProcessingException(e) }
+                try { copy.delete(); encode.delete() } catch (e: Exception) { throw VideoFrameProcessingException(e) }
             }
         }
     }

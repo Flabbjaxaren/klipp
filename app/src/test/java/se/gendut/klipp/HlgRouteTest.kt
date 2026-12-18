@@ -179,8 +179,10 @@ class HlgRouteTest {
         val q = s0.sequence!!
         val s = s0.copy(sequence = q.copy(video = q.video.mapIndexed { i, t -> if (i == 0) t.copy(clips = t.clips.map { c -> if (c.id == 11L) c.copy(hold = 1.0) else c }) else t }))
         val u = uriOf(1)!!
-        val signal = FrameHolds.fullFor(u, 1.0, FrameHolds.HLG)!!.also { FrameHolds.storeChain(frame(), it, if (grabbed) HoldImage.FROM_GRABBER or HoldImage.TONE_MAPPED else HoldImage.FROM_CHAIN) }
-        val toned = FrameHolds.fullFor(u, 1.0, gl)!!.also { FrameHolds.storeChain(frame(), it, HoldImage.FROM_CHAIN or HoldImage.TONE_MAPPED, gl) }
+        // (the frame chosen as playback shows it, 521: the plan's pick)
+        val pick = se.gendut.klipp.engine.HoldPicks.of(s).getValue(11L)
+        val signal = FrameHolds.fullFor(u, 1.0, FrameHolds.HLG, pick)!!.also { FrameHolds.storeChain(frame(), it, if (grabbed) HoldImage.FROM_GRABBER or HoldImage.TONE_MAPPED else HoldImage.FROM_CHAIN) }
+        val toned = FrameHolds.fullFor(u, 1.0, gl, pick)!!.also { FrameHolds.storeChain(frame(), it, HoldImage.FROM_CHAIN or HoldImage.TONE_MAPPED, gl) }
         assertNotEquals(signal, toned)
         return s to (signal to toned)
     }
@@ -304,24 +306,13 @@ class HlgRouteTest {
         assertEquals(8, VideoPipeline.cachedBitDepth(u))
     }
 
-    @Test fun aFreezeFrameIsTheChainsFirstFrameElseTheLastOneUpToTheTime() {
-        val frame = VideoStill.Frame(1, 1, ByteBuffer.allocate(8), ByteBuffer.allocate(8))
-        val asked = mutableListOf<Boolean>()
-        // the frame from the time on: no second read
-        assertSame(frame, FrameHolds.chainFrame { upTo -> asked += upTo; frame })
-        assertEquals(listOf(false), asked)
-        // none from the time on (a file's last frame starts before it): the read up to the time
-        asked.clear()
-        assertSame(frame, FrameHolds.chainFrame { upTo -> asked += upTo; if (upTo) frame else null })
-        assertEquals(listOf(false, true), asked)
-        // that read cut short gives nothing (the frame grabber's turn, said in the receipt) – never an earlier frame
-        assertNull(FrameHolds.chainFrame { null })
-        // its span: the second before the time up to 1 ms after it – no frame after the time is decoded, whatever the
-        // frame rate; from the file's start when the time is within the first second
-        assertEquals(3_999_000L + 1000, VideoStill.window(3.999, upTo = true).second)
-        assertEquals(2_999_000L, VideoStill.window(3.999, upTo = true).first)
-        assertEquals(0L to 501_000L, VideoStill.window(0.5, upTo = true))
-        assertEquals(1_499_000L to 1_799_000L, VideoStill.window(1.5, upTo = false))
+    @Test fun aFreezeFramesReadStartsWhereItIsTold() {
+        // (which frame is decided before the read, from the file's frame times – HoldPickTest; the read fetches it)
+        // a still read from 1 ms early, 300 ms
+        assertEquals(1_499_000L to 1_799_000L, VideoStill.window(1.5))
+        assertEquals(0L to 300_000L, VideoStill.window(0.0005))
+        // a freeze frame: from just after the frame before the one it wants
+        assertEquals(1_480_001L to 1_780_001L, VideoStill.window(1.5, 1_480_001L))
     }
 
     @Test fun onlyTheLastOpenDrtRendersHlg() {

@@ -70,7 +70,7 @@ class FrameHoldsTest {
         FrameHolds.proxyOf = { u -> if (u == original) proxy else null }
         // the original can't be read (as MediaMetadataRetriever with APV), the proxy can
         FrameHolds.taker = { _, uri, _, _, _, _ -> if (uri == original) error("no decoder") else FrameHolds.pictureOf(frame(), HoldImage.FROM_CHAIN or HoldImage.FROM_PROXY) }
-        val r = runCatching { kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(original to 1.0)) } }
+        val r = runCatching { kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(FrameHolds.Hold(original, 1.0))) } }
         assertTrue("the export stops instead of using the proxy's picture", r.isFailure)
         assertNull(FrameHolds.fullFile(original, 1.0)?.takeIf { it.exists() })
     }
@@ -85,11 +85,13 @@ class FrameHoldsTest {
         }))
         val uriOf: (Long) -> Uri? = { Uri.parse("file:///m/$it.mp4") }
         val u = uriOf(first.item)!!
+        // (the frame chosen as playback shows it, 521: the plan's pick)
+        val pick = se.gendut.klipp.engine.HoldPicks.of(s).getValue(first.id)
         // only the quick picture is there (the full one is still being made)
-        val quick = FrameHolds.quickFor(u, 3.0)!!
+        val quick = FrameHolds.quickFor(u, 3.0, pick = pick)!!
         FrameHolds.storeChain(frame(), quick, HoldImage.FROM_CHAIN or HoldImage.FROM_PROXY)
-        assertEquals(quick, FrameHolds.file(u, 3.0))
-        assertNull("not the export's", FrameHolds.fullFile(u, 3.0)?.takeIf { it.exists() })
+        assertEquals(quick, FrameHolds.file(u, 3.0, pick = pick))
+        assertNull("not the export's", FrameHolds.fullFile(u, 3.0, pick = pick)?.takeIf { it.exists() })
         fun stills(c: androidx.media3.transformer.Composition) = c.sequences.flatMap { it.editedMediaItems }
             .mapNotNull { it.mediaItem.localConfiguration?.uri }.filter { it.scheme == "file" && it.path?.contains("/holds/") == true }
         val preview = CompositionBuilder.buildFull(s, uriOf, forceSingle = true)!!.composition
@@ -140,7 +142,7 @@ class FrameHoldsTest {
             FrameHolds.proxyOf = { u -> if (u == original) proxy else null }
             val asked = ArrayList<Uri>()
             FrameHolds.taker = { _, uri, _, _, _, _ -> synchronized(asked) { asked += uri }; FrameHolds.pictureOf(frame()) }
-            kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(original to 1.0)) }
+            kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(FrameHolds.Hold(original, 1.0))) }
             assertEquals(listOf(original), asked)
             val now = FrameHolds.fullFile(original, 1.0)
             assertNotNull(now)
@@ -190,7 +192,7 @@ class FrameHoldsTest {
     @Test fun aSaveThatFailsLeavesNothingBehind() {
         val out = FrameHolds.fullFor(original, 2.0)!!
         FrameHolds.taker = { _, _, _, _, _, _ -> error("the chain stopped") }
-        runCatching { kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(original to 2.0)) } }
+        runCatching { kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(FrameHolds.Hold(original, 2.0))) } }
         assertFalse(out.exists())
         assertTrue(out.parentFile!!.listFiles().orEmpty().none { it.name.endsWith(".part") || it.name.endsWith(".tmp") })
     }
@@ -226,13 +228,13 @@ class FrameHoldsTest {
                 synchronized(asked) { asked += tone }
                 FrameHolds.pictureOf(frame(), HoldImage.FROM_CHAIN or HoldImage.TONE_MAPPED, tone)
             }
-            kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(original to 1.0), first) }
+            kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(FrameHolds.Hold(original, 1.0)), first) }
             val a = FrameHolds.fullFile(original, 1.0, first)
             assertNotNull(a)
             assertNull("the fallback's export has no picture yet – not the first path's", FrameHolds.fullFile(original, 1.0, fallback))
             assertNull("nor the preview after its first path failed", FrameHolds.file(original, 1.0, fallback))
             // the fallback attempt's await takes it with the fallback's path
-            kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(original to 1.0), fallback) }
+            kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(FrameHolds.Hold(original, 1.0)), fallback) }
             val b = FrameHolds.fullFile(original, 1.0, fallback)
             assertNotNull(b)
             assertNotEquals(a, b)
@@ -334,6 +336,9 @@ class FrameHoldsTest {
         return Triple(s, uriOf, uriOf(first.item)!!)
     }
 
+    /** The frozen timeline's freeze frame's pick (521: as the plan chooses its frame). */
+    private fun pickOf(s: se.gendut.klipp.engine.Snapshot) = se.gendut.klipp.engine.HoldPicks.of(s).values.single()
+
     /** The freeze frames' pictures a composition reads as images. */
     private fun stillsOf(c: androidx.media3.transformer.Composition) = c.sequences.flatMap { it.editedMediaItems }
         .mapNotNull { it.mediaItem.localConfiguration?.uri }.filter { it.scheme == "file" && it.path?.contains("/holds/") == true }
@@ -348,8 +353,8 @@ class FrameHoldsTest {
         val (s, uriOf, u) = frozenTimeline()
         se.gendut.klipp.engine.Perf.hdrForTest(u, true)
         try {
-            val a = FrameHolds.fullFor(u, 3.0, first)!!.also { FrameHolds.storeChain(frame(), it, HoldImage.FROM_CHAIN or HoldImage.TONE_MAPPED, first) }
-            val b = FrameHolds.fullFor(u, 3.0, fallback)!!.also { FrameHolds.storeChain(frame(), it, HoldImage.FROM_CHAIN or HoldImage.TONE_MAPPED, fallback) }
+            val a = FrameHolds.fullFor(u, 3.0, first, pickOf(s))!!.also { FrameHolds.storeChain(frame(), it, HoldImage.FROM_CHAIN or HoldImage.TONE_MAPPED, first) }
+            val b = FrameHolds.fullFor(u, 3.0, fallback, pickOf(s))!!.also { FrameHolds.storeChain(frame(), it, HoldImage.FROM_CHAIN or HoldImage.TONE_MAPPED, fallback) }
             assertNotEquals(a, b)
             assertEquals("the export's first attempt", listOf(Uri.fromFile(a)), stillsOf(CompositionBuilder.build(s, uriOf, hdrMode = first, output = ExportSettings())!!))
             assertEquals("its fallback attempt", listOf(Uri.fromFile(b)), stillsOf(CompositionBuilder.build(s, uriOf, hdrMode = fallback, output = ExportSettings())!!))
@@ -370,7 +375,7 @@ class FrameHoldsTest {
     @Test fun theOneRendererPlaysAFreezeFrameFromItsPictureOverTheCarrier() {
         val (s, uriOf, u) = frozenTimeline()
         assertTrue(LiveCuts.oneRenderer)
-        val still = FrameHolds.fullFor(u, 3.0)!!.also { FrameHolds.storeChain(frame(64, 36), it) }
+        val still = FrameHolds.fullFor(u, 3.0, pick = pickOf(s))!!.also { FrameHolds.storeChain(frame(64, 36), it) }
         val f = HoldVideos.frameFor(still)
         HoldFrames.write(still, HoldFrames.factorFor(FrameHolds.shortSide(still)!!, se.gendut.klipp.engine.VideoPipeline.previewShort), f)
         val items = CompositionBuilder.buildFull(s, uriOf, forceSingle = true)!!.composition.sequences.flatMap { it.editedMediaItems }

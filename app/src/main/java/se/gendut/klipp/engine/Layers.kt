@@ -84,8 +84,8 @@ sealed interface SegSrc {
     val item: Long
     /** A piece of a media file: source time and speed. */
     data class Media(override val item: Long, val srcIn: Double, val speed: Double) : SegSrc
-    /** Freeze frame: the frame at source time [sec] for the whole segment. */
-    data class Still(override val item: Long, val sec: Double) : SegSrc
+    /** Freeze frame: the frame at source time [sec] for the whole segment, chosen as [pick] says ([HoldPick]). */
+    data class Still(override val item: Long, val sec: Double, val pick: HoldPick = HoldPick.From) : SegSrc
 }
 
 /** The piece of clip [c] starting [offset] s after the clip's start (negative: before, for a transition). */
@@ -322,9 +322,20 @@ object LayerPlanner {
             }
         }
         if (layers.isEmpty() && overlays.isEmpty()) return null
+        // the freeze-frame clips' frames: chosen as playback shows them where the clip moved through (HoldPicks – the same
+        // function the freeze frames' list uses, FrameHolds.holdsOf)
+        val picks = HashMap<Long, HoldPick>()
+        for (t in q.video) for (c in t.clips) if (c.hold != null) picks[c.id] = HoldPicks.forClip(s.fps, t.clips, c)
+        val picked = if (picks.isEmpty()) layers else layers.map { l ->
+            l.copy(segs = l.segs.map { sg ->
+                val st = sg.src as? SegSrc.Still
+                val pick = sg.clip?.takeIf { st != null && it.hold != null }?.let { picks[it.id] }
+                if (st != null && pick != null) sg.copy(src = st.copy(pick = pick)) else sg
+            })
+        }
         // simple path: fades to black are done as an effect on the whole image
-        val fades = if (layers.size == 1) layers[0].segs.mapNotNull { it.ramp }.distinct() else emptyList()
-        return LayerPlan(q.width.coerceAtLeast(2), q.height.coerceAtLeast(2), q.duration, layers, overlays.sortedBy { it.start }, fades)
+        val fades = if (picked.size == 1) picked[0].segs.mapNotNull { it.ramp }.distinct() else emptyList()
+        return LayerPlan(q.width.coerceAtLeast(2), q.height.coerceAtLeast(2), q.duration, picked, overlays.sortedBy { it.start }, fades)
     }
 
     /**
@@ -379,12 +390,12 @@ object LayerPlanner {
         val out = ArrayList<Seg>()
         // before the file's start: the first frame
         val tA = start + (a - s0) / sp
-        if (tA - start > EPS) out += Seg(start, (tA - start).coerceAtMost(len), SegSrc.Still(c.item, 0.0), c, ramp, fx)
+        if (tA - start > EPS) out += Seg(start, (tA - start).coerceAtMost(len), SegSrc.Still(c.item, 0.0, HoldPick.From), c, ramp, fx)
         if (b - a > EPS) out += Seg(tA, (b - a) / sp, SegSrc.Media(c.item, a, c.speed), c, ramp, fx)
         // after the file's end: the last frame (just before the end – there is no frame there)
         if (md != null && s1 > md + EPS) {
             val tB = maxOf(start + (md - s0) / sp, start)
-            if (start + len - tB > EPS) out += Seg(tB, start + len - tB, SegSrc.Still(c.item, (md - LAST_FRAME).coerceAtLeast(0.0)), c, ramp, fx)
+            if (start + len - tB > EPS) out += Seg(tB, start + len - tB, SegSrc.Still(c.item, (md - LAST_FRAME).coerceAtLeast(0.0), HoldPick.Last), c, ramp, fx)
         }
         return out
     }
@@ -393,8 +404,11 @@ object LayerPlanner {
     private const val LAST_FRAME = 0.001
 
     /** The freeze frames the plan needs (freeze frames and the transitions' padding where the file runs out): (media item, source time). */
-    fun stillsOf(plan: LayerPlan?): List<Pair<Long, Double>> =
-        plan?.layers.orEmpty().flatMap { l -> l.segs.mapNotNull { (it.src as? SegSrc.Still)?.let { st -> st.item to st.sec } } }.distinct()
+    fun stillsOf(plan: LayerPlan?): List<Pair<Long, Double>> = stillSrcsOf(plan).map { it.item to it.sec }.distinct()
+
+    /** [stillsOf] with how each frame is chosen. */
+    fun stillSrcsOf(plan: LayerPlan?): List<SegSrc.Still> =
+        plan?.layers.orEmpty().flatMap { l -> l.segs.mapNotNull { it.src as? SegSrc.Still } }.distinct()
 
     private fun shift(src: SegSrc, by: Double): SegSrc = when (src) {
         is SegSrc.Media -> src.copy(srcIn = src.srcIn + by * src.speed)

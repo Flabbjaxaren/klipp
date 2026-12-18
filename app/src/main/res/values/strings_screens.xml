@@ -124,6 +124,8 @@
     <string name="exportui_hdr_keep">HDR · keep (HLG/HDR10)</string>
     <string name="exportui_note_hdr">10-bit HDR with HEVC – for HDR displays. SDR displays show it darker/paler.</string>
     <string name="exportui_note_hdr_impossible">HDR is only possible when the clips were shot in HDR and the phone can encode HDR.</string>
+    <string name="exportui_note_hdr_no_pq">HDR can\'t be kept: these clips keep PQ (HDR10), and the phone\'s encoder can\'t encode PQ.</string>
+    <string name="exportui_note_hdr_no_hlg">HDR can\'t be kept: these clips keep HLG, and the phone\'s encoder can\'t encode HLG.</string>
     <string name="exportui_note_sdr">Rec.709 (sRGB gamma): looks right everywhere. HDR clips are tone mapped.</string>
     <string name="exportui_audio">Audio</string>
     <string name="exportui_with_audio">With audio</string>
