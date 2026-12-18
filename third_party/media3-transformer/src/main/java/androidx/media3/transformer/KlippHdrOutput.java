@@ -16,6 +16,7 @@
 package androidx.media3.transformer;
 
 import androidx.annotation.Nullable;
+import androidx.media3.common.C;
 import androidx.media3.common.util.UnstableApi;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -28,10 +29,32 @@ import java.util.concurrent.ConcurrentHashMap;
  * Vision 8.4 can be made), so it names it here for the file it writes, and {@code TransformerInternal} uses it in place
  * of the first input's transfer – only for HDR · keep and when that input is HDR. Every input is still converted from
  * its own transfer (the OOTF between PQ and HLG, see the effect module's {@code uKlippOotf}).
+ *
+ * <p>The first input's static HDR metadata (mastering display, MaxCLL/MaxFALL) is replaced there too ({@link
+ * #staticInfoFor}): it describes that source, not the composition – other clips, titles, blends and grades change the
+ * light levels, and no measurement of the finished picture is made. "Unknown" is valid HDR; a wrong value misleads the
+ * display's tone mapping.
  */
 @UnstableApi
 public final class KlippHdrOutput {
   private static final ConcurrentHashMap<String, Integer> transfers = new ConcurrentHashMap<>();
+
+  /**
+   * Test builds: no encoder can keep HDR, as on a phone whose encoders can't take the chosen transfer – Media3 then falls
+   * back from HDR_MODE_KEEP_HDR to tone mapping, which the app must refuse (see the app's export).
+   */
+  public static volatile boolean noHdrEncoderForTest = false;
+
+  /**
+   * The static HDR metadata given to the encoder for a file of [transfer]: for PQ every value 0 – "unknown" in CTA-861.3
+   * and SMPTE ST 2086 (given none, the phone's encoder writes values of its own: measured on a OnePlus, BT.2020 primaries,
+   * 1000 nits, MaxCLL 1000, MaxFALL 200 – a claim about the picture nobody measured); for HLG none (no such metadata).
+   */
+  @Nullable
+  public static byte[] staticInfoFor(int transfer) {
+    // (the MediaFormat layout: descriptor type 0, then 12 little-endian 16-bit values)
+    return transfer == C.COLOR_TRANSFER_ST2084 ? new byte[25] : null;
+  }
 
   private KlippHdrOutput() {}
 

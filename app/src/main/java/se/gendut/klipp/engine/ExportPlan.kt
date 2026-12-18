@@ -18,6 +18,8 @@ interface EncoderInfo {
     fun tenBit(mime: String): Support
     /** HDR (HLG/PQ, 10-bit HEVC). */
     val hdr: Support
+    /** HDR kept as PQ ([pq]) or HLG – checked for the transfer the file gets, not just either (review of 519). */
+    fun keeps(pq: Boolean): Support = hdr
     /** Dolby Vision 8.4 (an HLG base layer). */
     val dolbyVision: Support get() = Support.NO
 }
@@ -51,6 +53,7 @@ object PhoneEncoders : EncoderInfo {
     }
 
     override val hdr: Support get() = if (EncoderCaps.hdrSupported) Support.YES else Support.NO
+    override fun keeps(pq: Boolean): Support = if (EncoderCaps.keeps(pq)) Support.YES else Support.NO
 
     override val dolbyVision: Support get() = if (EncoderCaps.dolbyVisionSupported) Support.YES else Support.NO
 }
@@ -153,7 +156,7 @@ data class ExportPlan(
 
             // HLG from the grades' OpenDRT: HEVC Main10, BT.2020 / HLG
             if (s.hlg) {
-                if (hlgReady && caps.hdr != Support.NO) {
+                if (hlgReady && caps.keeps(pq = false) != Support.NO) {
                     val dv = dolbyVision(s, caps, warnings)
                     val st = s.copy(hdr = false, dolby = dv, codec = if (dv) MimeTypes.VIDEO_DOLBY_VISION else MimeTypes.VIDEO_H265, bitDepth = 10)
                     if (caps.size(st.codec, w, h) == Support.NO) errors += Issue(Kind.SIZE_NONE, st.codec)
@@ -168,7 +171,8 @@ data class ExportPlan(
                     graded -> warnings += Issue(Kind.HDR_GRADED)
                     stills -> warnings += Issue(Kind.HDR_STILLS)
                     sdrVideo.isNotEmpty() -> warnings += Issue(Kind.HDR_SDR_VIDEO, names = clipList(sdrVideo))
-                    caps.hdr == Support.NO -> warnings += Issue(Kind.HDR_TO_SDR)
+                    // (the transfer the file keeps: a phone may encode HLG but not PQ – Media3 then tone mapped unasked)
+                    caps.keeps(hdrPq) == Support.NO -> warnings += Issue(Kind.HDR_TO_SDR)
                     else -> hdr = true
                 }
             }

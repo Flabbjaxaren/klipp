@@ -89,3 +89,9 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
   layer's first clip (measured on a OnePlus, build 518: PQ under HLG gave an HLG file, HLG under PQ a PQ file), while the
   app had placed titles, the black for empty stretches and its Dolby Vision decision for the bottom track's first HDR
   clip. Only with `HDR_MODE_KEEP_HDR` and an HDR first input; each input is still converted from its own transfer.
+  Since build 520 the same place also replaces the first input's static HDR metadata (mastering display, MaxCLL/MaxFALL,
+  which describe one source, not the composition): PQ gets every value 0 – "unknown" in CTA-861.3/ST 2086 – and HLG none
+  (`KlippHdrOutput.staticInfoFor`). Given none for PQ, a OnePlus encoder wrote values of its own (BT.2020, 1000 nits,
+  MaxCLL 1000, MaxFALL 200). `TransformerUtil.getOutputMimeTypeAndHdrModeAfterFallback` reads
+  `KlippHdrOutput.noHdrEncoderForTest` (test builds: no HDR encoder, so Media3's fallback from keeping HDR to tone mapping
+  happens and the app can be shown to refuse it).

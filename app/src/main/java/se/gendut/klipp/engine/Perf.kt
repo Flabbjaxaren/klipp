@@ -145,8 +145,17 @@ object Perf {
     // ------------------------------------------------------------------ HDR
 
     private val hdrCache = HashMap<String, Boolean>()
+    /** An HDR file's transfer, by the same key (the transfer an export keeping HDR keeps, see HdrKeep.keepsPq). */
+    private val hdrKinds = HashMap<String, VideoHdr.Kind>()
     /** Incremented when an HDR probe has finished (playback may need rebuilding). */
     var hdrRevision by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+    /**
+     * Incremented when any file's HDR answer was found (HDR or SDR) – what the export dialog's HDR facts are computed
+     * again on (an answer arriving after the dialog opened changed nothing there, review of 519; [hdrRevision] stays
+     * for HDR found, as playback rebuilds on it).
+     */
+    var hdrAnswers by androidx.compose.runtime.mutableIntStateOf(0)
         private set
 
     /** Only what's already probed (null = not yet) – never blocks. */
@@ -157,7 +166,11 @@ object Perf {
 
     /** Tests: [uri] as probed [hdr] (null: not probed). */
     @androidx.annotation.VisibleForTesting
-    internal fun hdrForTest(uri: Uri, hdr: Boolean?) = synchronized(hdrCache) { if (hdr == null) hdrCache.remove(hdrKey(uri)) else hdrCache[hdrKey(uri)] = hdr }
+    internal fun hdrForTest(uri: Uri, hdr: Boolean?, kind: VideoHdr.Kind = VideoHdr.Kind.HLG) = synchronized(hdrCache) {
+        val k = hdrKey(uri)
+        hdrKinds.remove(k)
+        if (hdr == null) hdrCache.remove(k) else { hdrCache[k] = hdr; if (hdr) hdrKinds[k] = kind }
+    }
 
     /** Files [prefetchHdr] is reading now. */
     private val hdrPending: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -170,49 +183,80 @@ object Perf {
         val todo = uris.filter { cachedHdr(it) == null && hdrPending.add(it.toString()) }
         if (todo.isEmpty()) return
         var any = false
+        var answered = false
         try {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { for (u in todo) if (isHdr(context, u) == true) any = true }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { for (u in todo) when (isHdr(context, u)) { true -> { any = true; answered = true }; false -> answered = true; null -> Unit } }
         } finally {
             todo.forEach { hdrPending.remove(it.toString()) }
         }
         if (any) hdrRevision++
+        if (answered) hdrAnswers++
     }
 
     /**
-     * Is the file HDR (PQ/HDR10/HDR10+ or HLG)? Phones often record like that. null = unknown (neither the phone's
-     * extractor nor the file's own boxes could be read). The result is cached per file content (probing takes a few
-     * milliseconds the first time).
+     * Is the file HDR (PQ/HDR10/HDR10+ or HLG)? Phones often record like that. null = unknown. The result is cached per
+     * file content (probing takes a few milliseconds the first time).
      *
-     * HDR when the phone's extractor says so, or when the file's own colour box does ([VideoHdr]: Media3 reads the box
-     * itself, and the chain gets such a file as HDR even where the phone's extractor gives no transfer, an SDR one, or
-     * can't read the file). This is the one answer the export dialog, the plan, the render, the freeze frames and the
-     * receipt go by – they asked VideoHdr and this apart until the review of 518 found them disagreeing.
+     * Read with Media3's own extractors – the reader the render and the player use, with their defaults: the file's
+     * `colr` box, else the HEVC stream's own colour description; a video track that says no HDR transfer is SDR, as the
+     * render takes it. Only a video track read gives an answer: bytes that could be read but hold no video track Media3
+     * understands are unknown, not SDR (review of 519: the phone's extractor and Klipp's own box reading answered for
+     * files the render reads otherwise, and "some bytes read" counted as SDR). A picture (a still file, or a file whose
+     * only picture track is an image) is SDR. This is the one answer the export dialog, the plan, the render, the freeze
+     * frames and the receipt go by.
      */
     fun isHdr(context: Context, uri: Uri): Boolean? {
         val key = hdrKey(uri)
         synchronized(hdrCache) { hdrCache[key]?.let { return it } }
-        // (null: the phone's extractor couldn't read it)
-        val fromExtractor = runCatching {
-            val ex = MediaExtractor()
-            try {
-                ex.setSource(context, uri)
-                // (no track at all: nothing was read – a file that isn't there, or isn't a media file)
-                if (ex.trackCount == 0) return@runCatching null
-                val f = (0 until ex.trackCount).map { ex.getTrackFormat(it) }.firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
-                f != null && hdrFormat(f)
-            } finally {
-                ex.release()
-            }
-        }.getOrNull()
-        val r = when {
-            fromExtractor == true -> true
-            runCatching { VideoHdr.of(context, uri) }.getOrNull() != null -> true
-            fromExtractor == false || VideoHdr.known(uri) -> false
-            else -> return null
+        val kind: VideoHdr.Kind? = if (Stills.isStillFile(uri)) null else when (val r = media3Read(context, uri)) {
+            null -> return null
+            is Media3Read.Video -> r.kind
+            Media3Read.Image -> null
         }
-        synchronized(hdrCache) { hdrCache[key] = r }
-        return r
+        // (kept for the content it was read from: a file replaced while it was read is asked again, its answer isn't
+        // filed under the new content)
+        synchronized(hdrCache) {
+            if (hdrKey(uri) == key) { hdrCache[key] = kind != null; if (kind != null) hdrKinds[key] = kind }
+        }
+        return kind != null
     }
+
+    /** The file's HDR transfer (null: SDR or unknown) – the same reading as [isHdr]. Blocking. */
+    fun hdrKind(context: Context, uri: Uri): VideoHdr.Kind? {
+        if (isHdr(context, uri) != true) return null
+        return synchronized(hdrCache) { hdrKinds[hdrKey(uri)] }
+    }
+
+    private sealed interface Media3Read {
+        /** A video track; its transfer (null: none said or an SDR one). */
+        data class Video(val kind: VideoHdr.Kind?) : Media3Read
+        /** No video track but a picture (an image file). */
+        data object Image : Media3Read
+    }
+
+    /** What Media3's extractors make of the file; null = nothing read (no such file, or no track it understands). */
+    @OptIn(UnstableApi::class)
+    private fun media3Read(context: Context, uri: Uri): Media3Read? = runCatching {
+        val m = androidx.media3.inspector.MediaExtractorCompat(
+            androidx.media3.extractor.DefaultExtractorsFactory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
+        try {
+            m.setDataSource(uri, 0)
+            val formats = (0 until m.trackCount).map { m.getTrackFormat(it) }
+            val video = formats.firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+            when {
+                video != null -> Media3Read.Video(
+                    if (!video.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) null else when (video.getInteger(MediaFormat.KEY_COLOR_TRANSFER)) {
+                        MediaFormat.COLOR_TRANSFER_HLG -> VideoHdr.Kind.HLG
+                        MediaFormat.COLOR_TRANSFER_ST2084 -> VideoHdr.Kind.PQ
+                        else -> null
+                    })
+                formats.any { it.getString(MediaFormat.KEY_MIME)?.startsWith("image/") == true } -> Media3Read.Image
+                else -> null
+            }
+        } finally {
+            m.release()
+        }
+    }.getOrNull()
 
     // ------------------------------------------------------------------ heavy codecs (APV, ProRes …)
 

@@ -110,7 +110,7 @@ fun ExportOptions(
             QualityCard(stringResource(k.label), stringResource(k.hint, minOf(w2, h2).let { if (it >= 2160) "4K" else if (it == 1080) "Full HD" else "${it}p" }) + size,
                 q == k, k == SimpleQuality.GOOD, px.ok, "exp:quality:${k.name}") { onChange(x) }
         }
-        if (hlgReady && se.gendut.klipp.engine.EncoderCaps.hdrSupported) Row(
+        if (hlgReady && se.gendut.klipp.engine.EncoderCaps.hlgSupported) Row(
             Modifier.fillMaxWidth().clickable { onChange(if (plan.hlg) s.copy(hdr = false, hlg = false) else s.copy(hdr = false, hlg = true, codec = MimeTypes.VIDEO_H265)) }
                 .padding(horizontal = 16.dp, vertical = 10.dp).testTag("exp:simpleHlg"),
             verticalAlignment = Alignment.CenterVertically,
@@ -247,7 +247,7 @@ fun ExportOptions(
     Chips {
         Choice("SDR · Rec.709", !plan.hdr && !plan.hlg, true, "exp:sdr") { onChange(s.copy(hdr = false, hlg = false)) }
         Choice(stringResource(R.string.exportui_hdr_keep), plan.hdr, hdrPossible && hdrBlocked == null, "exp:hdr") { onChange(s.copy(hdr = true, hlg = false, codec = MimeTypes.VIDEO_H265)) }
-        Choice("HLG · Rec.2100", plan.hlg, hlgReady && se.gendut.klipp.engine.EncoderCaps.hdrSupported, "exp:hlg") { onChange(s.copy(hdr = false, hlg = true, codec = MimeTypes.VIDEO_H265)) }
+        Choice("HLG · Rec.2100", plan.hlg, hlgReady && se.gendut.klipp.engine.EncoderCaps.hlgSupported, "exp:hlg") { onChange(s.copy(hdr = false, hlg = true, codec = MimeTypes.VIDEO_H265)) }
     }
     Note(when {
         plan.hlg -> stringResource(R.string.exportui_note_hlg)
@@ -320,6 +320,10 @@ fun ExportDialog(
     hdrSdrVideo: List<String> = emptyList(),
     /** Keeping HDR keeps PQ (see [ExportOptions]). */
     hdrPq: Boolean = false,
+    /** The clips' HDR facts are still being worked out: said, and Export can't be pressed yet. */
+    hdrChecking: Boolean = false,
+    /** Clips whose HDR can't be told (their files couldn't be read): said, and Export can't be pressed. */
+    hdrUnknown: List<String> = emptyList(),
     onDismiss: () -> Unit,
     /** Simple mode's *Save and share*: the same export, then the phone's share sheet for the file (null: not offered). */
     onShare: ((ExportSettings, String) -> Unit)? = null,
@@ -331,6 +335,8 @@ fun ExportDialog(
     val plan = se.gendut.klipp.engine.ExportPlan.resolve(s, seqW, seqH, projectFps, hdrPossible, anyTenBit, hdrBlocked != null && !hdrStills && hdrSdrVideo.isEmpty(), caps, hlgReady, stills = hdrStills, sdrVideo = hdrSdrVideo, hdrPq = hdrPq)
     val ow = plan.width
     val oh = plan.height
+    // (the export would stop on clips it can't tell HDR or SDR; until the facts are in, nothing is started on half of them)
+    val canGo = plan.ok && !hdrChecking && hdrUnknown.isEmpty()
     // the estimate and the summary are for what is actually made (the codec may have been swapped)
     val mb = plan.effective.estimateMb(seqW, seqH, projectFps, seconds)
     AlertDialog(
@@ -368,6 +374,10 @@ fun ExportDialog(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("exp:srcDirectNote"))
                     ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, hlgSdrNote, projectMono, hdrStills, hdrSdrVideo, hdrPq) { s = it }
                 }
+                if (hdrChecking) Text(stringResource(R.string.exportui_hdr_checking), color = K.OnSurfaceVar, fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp).testTag("exp:hdrChecking"))
+                else if (hdrUnknown.isNotEmpty()) Text(stringResource(R.string.playback_hdr_unknown, hdrUnknown.joinToString(", ")), color = K.Error, fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp).testTag("exp:hdrUnknown"))
                 Text(
                     "${ow}×$oh · ${stringResource(R.string.exportui_fps_value, fpsLabel(plan.fps))} · ${codecName(plan.effective.codec)}" +
                         (if (plan.effective.dolby) "" else if (plan.hlg) " HLG" else if (plan.hdr) " HDR" else if (plan.tenBit) " 10-bit" else "") + " · " +
@@ -378,10 +388,10 @@ fun ExportDialog(
                 // (in the scrolling column on a low window, so they can always be reached)
                 // simple mode: the mockup's two big buttons – to the gallery, or saved and then shared
                 if (simple) Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BigButton(stringResource(R.string.simple_export_gallery), { if (plan.ok) onExport(s, name.ifBlank { defaultName }) }, color = K.Primary, textColor = K.OnPrimary,
-                        modifier = Modifier.fillMaxWidth().testTag("exp:go"), enabled = plan.ok)
-                    if (onShare != null) BigButton(stringResource(R.string.simple_export_share), { if (plan.ok) onShare(s, name.ifBlank { defaultName }) },
-                        modifier = Modifier.fillMaxWidth().testTag("exp:share"), enabled = plan.ok)
+                    BigButton(stringResource(R.string.simple_export_gallery), { if (canGo) onExport(s, name.ifBlank { defaultName }) }, color = K.Primary, textColor = K.OnPrimary,
+                        modifier = Modifier.fillMaxWidth().testTag("exp:go"), enabled = canGo)
+                    if (onShare != null) BigButton(stringResource(R.string.simple_export_share), { if (canGo) onShare(s, name.ifBlank { defaultName }) },
+                        modifier = Modifier.fillMaxWidth().testTag("exp:share"), enabled = canGo)
                     Text(stringResource(R.string.simple_export_keep_editing), color = K.OnSurfaceVar, fontSize = 12.sp,
                         modifier = Modifier.align(Alignment.CenterHorizontally))
                 }
@@ -393,7 +403,7 @@ fun ExportDialog(
         confirmButton = {
             // (simple mode: the save buttons are in the dialog; Cancel alone here)
             if (simple) FlatTextButton(onClick = onDismiss) { Text(stringResource(R.string.exportui_cancel)) }
-            else AccentButton(onClick = { if (plan.ok) onExport(s, name.ifBlank { defaultName }) }, enabled = plan.ok, modifier = Modifier.testTag("exp:go")) {
+            else AccentButton(onClick = { if (canGo) onExport(s, name.ifBlank { defaultName }) }, enabled = canGo, modifier = Modifier.testTag("exp:go")) {
                 Text(stringResource(R.string.exportui_go))
             }
         },

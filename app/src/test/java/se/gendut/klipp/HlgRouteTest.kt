@@ -59,15 +59,14 @@ class HlgRouteTest {
     private val gl = androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
     private val codec = androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC
 
-    /** Item 1: an HLG file (its colour box says so – what the dialog reads); item 2: SDR. */
+    /** Item 1: an HLG file (a real HEVC clip, its colour box says HLG – what Media3 reads); item 2: SDR. */
     private lateinit var hlgFile: File
     private val uriOf: (Long) -> Uri? = { if (it == 1L) Uri.fromFile(hlgFile) else Uri.parse("file:///media/$it.mp4") }
 
     @Before fun setUp() {
         se.gendut.klipp.engine.AudioStreams.timingForTest = { se.gendut.klipp.engine.AudioStreams.Timing.REGULAR }
-        hlgFile = File(kotlin.io.path.createTempDirectory("hlg_route").toFile(), "hlg.mov")
-        val colr = byteArrayOf(0, 0, 0, 19) + "colr".toByteArray() + "nclx".toByteArray() + byteArrayOf(0, 9, 0, 18, 0, 9, 0)
-        hlgFile.writeBytes(byteArrayOf(0, 0, 0, (8 + colr.size).toByte()) + "moov".toByteArray() + colr)
+        hlgFile = File(kotlin.io.path.createTempDirectory("hlg_route").toFile(), "hlg.mp4")
+        hlgFile.writeBytes(javaClass.classLoader!!.getResource("hdr/hlg_colr.mp4")!!.readBytes())
         Perf.hdrForTest(uriOf(1)!!, true)
         Perf.hdrForTest(uriOf(2)!!, false)
         FrameHolds.init(ctx)
@@ -342,38 +341,118 @@ class HlgRouteTest {
         assertSame(g.chain[2].params(false), g.effects(hlg = false).filterIsInstance<GradeNodeEffect>()[2].p)
     }
 
-    @Test fun hdrIsOneAnswerFromTheFileAndUnknownIsNotSdr() {
+    /** A test clip from resources/hdr (64×64 HEVC 10-bit made with ffmpeg) copied to a file of its own. */
+    private fun clip(name: String, `as`: String = name): Uri =
+        Uri.fromFile(File(hlgFile.parentFile, `as`).apply { writeBytes(this@HlgRouteTest.javaClass.classLoader!!.getResource("hdr/$name")!!.readBytes()) })
+
+    @Test fun hdrIsMedia3sReadingAndUnknownIsNotSdr() {
         val c = ctx
-        val hlg = uriOf(1)!!
-        Perf.hdrForTest(hlg, null)
-        // the phone's extractor can't read it here; the file's own colour box says HLG – what Media3 reads too
-        assertEquals(true, Perf.isHdr(c, hlg))
-        // a readable file without HDR: SDR
-        val sdrFile = File(hlgFile.parentFile, "sdr.mov").apply { writeBytes(byteArrayOf(0, 0, 0, 8) + "moov".toByteArray()) }
-        val sdr = Uri.fromFile(sdrFile)
-        assertEquals(false, Perf.isHdr(c, sdr))
-        // a file that can't be read: unknown, not SDR – and not kept
+        // Media3's extractors, the render's reader: the colr box, else the HEVC stream's own colour description (no colr
+        // box at all); a video track saying BT.709 is SDR
+        for ((name, kind) in listOf("hlg_colr.mp4" to se.gendut.klipp.engine.VideoHdr.Kind.HLG, "hlg_vui.mp4" to se.gendut.klipp.engine.VideoHdr.Kind.HLG,
+                "pq.mov" to se.gendut.klipp.engine.VideoHdr.Kind.PQ, "sdr.mp4" to null)) {
+            val u = clip(name)
+            Perf.hdrForTest(u, null)
+            assertEquals(name, kind != null, Perf.isHdr(c, u))
+            assertEquals(name, kind, Perf.hdrKind(c, u))
+            assertEquals(name, kind != null, Perf.cachedHdr(u))
+            Perf.hdrForTest(u, null)
+        }
+        // bytes that can be read but hold no video track: unknown, not SDR, and nothing kept (519 kept SDR for them)
+        val junk = clip("junk.mp4")
+        assertNull(Perf.isHdr(c, junk))
+        assertNull(Perf.cachedHdr(junk))
+        // a description with only a colour box and no track: no video Media3 reads – unknown (519: HDR by the box)
+        val boxOnly = File(hlgFile.parentFile, "box.mov").apply {
+            val colr = byteArrayOf(0, 0, 0, 19) + "colr".toByteArray() + "nclx".toByteArray() + byteArrayOf(0, 9, 0, 18, 0, 9, 0)
+            writeBytes(byteArrayOf(0, 0, 0, (8 + colr.size).toByte()) + "moov".toByteArray() + colr)
+        }.let(Uri::fromFile)
+        assertNull(Perf.isHdr(c, boxOnly))
+        // a file that isn't there: unknown
         val gone = Uri.fromFile(File(hlgFile.parentFile, "gone.mov"))
         assertNull(Perf.isHdr(c, gone))
         assertNull(Perf.cachedHdr(gone))
+        // a picture: SDR, without a video track
+        val pic = Uri.fromFile(File(hlgFile.parentFile, "still.png").apply { writeBytes(byteArrayOf(1, 2, 3)) })
+        assertEquals(false, Perf.isHdr(c, pic))
+        Perf.hdrForTest(pic, null)
         // the export asks every clip, not only up to the first HDR one, and names the ones it can't tell
         val s = snapshot()
+        val hlg = uriOf(1)!!
         val map: (Long) -> Uri? = { if (it == 1L) hlg else gone }
         Perf.hdrForTest(hlg, null)
         assertTrue(CompositionBuilder.anyHdr(c, s, probe = true, uriOf = map))
         assertEquals(true, Perf.cachedHdr(hlg))
         val names = CompositionBuilder.hdrUnknownNames(c, s, map)
         assertTrue(names.toString(), names.isNotEmpty())
+        // (junk too: readable bytes are no answer)
+        assertTrue(CompositionBuilder.hdrUnknownNames(c, s) { if (it == 1L) hlg else junk }.isNotEmpty())
+        val sdr = clip("sdr.mp4")
         val sdrMap: (Long) -> Uri? = { if (it == 1L) hlg else sdr }
         // (past the first HDR clip too: the SDR one after it has its answer kept for the build and the receipt)
         Perf.hdrForTest(hlg, null); Perf.hdrForTest(sdr, null)
         assertTrue(CompositionBuilder.anyHdr(c, s, probe = true, uriOf = sdrMap))
         assertEquals(false, Perf.cachedHdr(sdr))
         assertTrue(CompositionBuilder.hdrUnknownNames(c, s, sdrMap).isEmpty())
-        // and the dialog counts as the render does, from the same answer
+        // and the dialog counts as the render does, from the same answer – its facts by the export's own functions
         Perf.hdrForTest(hlg, null)
         assertEquals(true, hlgInputs(c, s, emptyMap(), sdrMap).hdrIn)
+        Perf.hdrForTest(hlg, null); Perf.hdrForTest(sdr, null)
+        val f = exportHdrFacts(c, s, emptyMap(), "key 1", sdrMap)
+        assertEquals("key 1", f.key)
+        assertTrue(f.anyHdr)
+        assertTrue(f.unknown.isEmpty())
+        assertEquals(CompositionBuilder.sdrVideoNames(c, s, probe = true, uriOf = sdrMap), f.sdrVideo)
+        assertTrue(f.sdrVideo.isNotEmpty())
+        assertTrue(exportHdrFacts(c, s, emptyMap(), "key 2", map).unknown.isNotEmpty())
         Perf.hdrForTest(sdr, null)
+    }
+
+    /** The transfer kept: the bottom seen track's first HDR clip's, as Media3 reads it (PQ from a PQ file). */
+    @Test fun theKeptTransferIsMedia3sReadingOfTheFirstHdrClip() {
+        val c = ctx
+        val s = snapshot()
+        val pq = clip("pq.mov")
+        val hlg = uriOf(1)!!
+        Perf.hdrForTest(pq, null); Perf.hdrForTest(hlg, null)
+        assertTrue(HdrKeep.keepsPq(c, s) { pq })
+        assertFalse(HdrKeep.keepsPq(c, s) { hlg })
+        Perf.hdrForTest(pq, null)
+    }
+
+    /** An answer is kept for the content it was read from: a file replaced (a new generation) is read again. */
+    @Test fun anHdrAnswerBelongsToTheContentItWasReadFrom() {
+        val c = ctx
+        SourceIds.resetForTest(c.filesDir)
+        try {
+            val u = clip("hlg_colr.mp4", "replaced.mp4")
+            SourceIds.accept(c, u, "first")
+            Perf.hdrForTest(u, null)
+            assertEquals(true, Perf.isHdr(c, u))
+            // the same name, other content: a new generation – asked again, SDR now
+            File(u.path!!).writeBytes(javaClass.classLoader!!.getResource("hdr/sdr.mp4")!!.readBytes())
+            assertEquals(2, SourceIds.accept(c, u, "second"))
+            assertNull(Perf.cachedHdr(u))
+            assertEquals(false, Perf.isHdr(c, u))
+            assertNull(Perf.hdrKind(c, u))
+            Perf.hdrForTest(u, null)
+        } finally {
+            SourceIds.resetForTest()
+        }
+    }
+
+    /** Test builds: Media3 finds no encoder that keeps HDR – it falls back to tone mapping (what the export refuses). */
+    @Test fun theNoHdrEncoderTestPointMakesMedia3FallBack() {
+        val hlgColor = androidx.media3.common.ColorInfo.Builder().setColorSpace(androidx.media3.common.C.COLOR_SPACE_BT2020)
+            .setColorRange(androidx.media3.common.C.COLOR_RANGE_LIMITED).setColorTransfer(androidx.media3.common.C.COLOR_TRANSFER_HLG).build()
+        androidx.media3.transformer.KlippHdrOutput.noHdrEncoderForTest = true
+        try {
+            val r = androidx.media3.transformer.TransformerUtil.getOutputMimeTypeAndHdrModeAfterFallback(
+                androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR, androidx.media3.common.MimeTypes.VIDEO_H265, hlgColor)
+            assertEquals(gl, r.second)
+        } finally {
+            androidx.media3.transformer.KlippHdrOutput.noHdrEncoderForTest = false
+        }
     }
 
     @Test fun aRequestedProxyOfAnHdrFileIsSignedAsAnHdrOne() {

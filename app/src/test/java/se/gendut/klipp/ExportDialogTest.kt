@@ -59,6 +59,33 @@ class ExportDialogTest {
         assertEquals(MimeTypes.VIDEO_H264, started?.codec)
     }
 
+    /**
+     * Until the clips' HDR facts are worked out, Export can't be pressed and the dialog says it is checking; clips whose
+     * HDR can't be told are named and Export stays off (review of 519: the dialog kept facts from before the probes).
+     */
+    @Test fun exportWaitsForTheClipsHdrFacts() {
+        var checking by mutableStateOf(true)
+        var unknown by mutableStateOf(emptyList<String>())
+        var started: ExportSettings? = null
+        rule.setContent {
+            KlippTheme { ExportDialog(ExportSettings(), "film", 1920, 1080, 30.0, 10.0, false, null, anyTenBit = false,
+                caps = Phone(mapOf(MimeTypes.VIDEO_H264 to 2160)), hdrChecking = checking, hdrUnknown = unknown, onDismiss = {}) { s, _ -> started = s } }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("exp:hdrChecking").assertExists()
+        rule.onNodeWithTag("exp:go").assertIsNotEnabled().performClick()
+        assertNull(started)
+        unknown = listOf("A001.mov")
+        checking = false
+        rule.waitForIdle()
+        rule.onNodeWithTag("exp:hdrUnknown").assertTextContains("A001.mov", substring = true)
+        rule.onNodeWithTag("exp:go").assertIsNotEnabled()
+        unknown = emptyList()
+        rule.waitForIdle()
+        rule.onNodeWithTag("exp:go").assertIsEnabled().performClick()
+        assertEquals(MimeTypes.VIDEO_H264, started?.codec)
+    }
+
     /** Simple mode's Save video: Good or Best, and the two big buttons – to the gallery, or saved and shared. */
     @Test fun simpleSaveVideoSavesOrShares() {
         var started: ExportSettings? = null

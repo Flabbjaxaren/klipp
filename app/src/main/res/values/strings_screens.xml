@@ -146,6 +146,7 @@
     <string name="exportui_place_default">Movies/Klipp</string>
     <string name="exportui_place_phone">Phone storage</string>
     <string name="exportui_place_failed">That folder can’t be used for saving</string>
+    <string name="exportui_hdr_checking">Checking the clips (HDR or SDR)…</string>
     <string name="exportui_go">Export</string>
     <string name="exportui_cancel">Cancel</string>
     <string name="projectsscreen_preset_landscape_hd">Landscape HD</string>

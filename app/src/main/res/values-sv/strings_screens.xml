@@ -146,6 +146,7 @@
     <string name="exportui_place_default">Filmer/Klipp</string>
     <string name="exportui_place_phone">Telefonens lagring</string>
     <string name="exportui_place_failed">Den mappen går inte att spara i</string>
+    <string name="exportui_hdr_checking">Kontrollerar klippen (HDR eller SDR)…</string>
     <string name="exportui_go">Exportera</string>
     <string name="exportui_cancel">Avbryt</string>
     <string name="projectsscreen_preset_landscape_hd">Liggande HD</string>

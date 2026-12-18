@@ -788,8 +788,8 @@ object CompositionBuilder {
     }
 
     /**
-     * Blocking (probes). The seen video clips whose file can't be told HDR or SDR (Perf.isHdr null: neither the phone's
-     * extractor nor the file's own boxes could be read) – their names. An export doesn't take such a clip as SDR without
+     * Blocking (probes). The seen video clips whose file can't be told HDR or SDR (Perf.isHdr null: Media3's extractors,
+     * the render's reader, found no video track in it) – their names. An export doesn't take such a clip as SDR without
      * a word: it stops and names it (a file that can't be read can't be exported anyway).
      */
     fun hdrUnknownNames(context: Context, s: Snapshot, uriOf: (Long) -> Uri?): List<String> {
@@ -2119,8 +2119,9 @@ object Exporter {
         val stills = withContext(Dispatchers.IO) { CompositionBuilder.anyStills(s, uriOf) }
         // (SDR video can't go into an HDR export either – the dialog names the clips, see ExportPlan.Kind.HDR_SDR_VIDEO)
         val sdrVideo = if (!anyHdr) emptyList() else withContext(Dispatchers.IO) { CompositionBuilder.sdrVideoNames(context, s, probe = true, uriOf = uriOf) }
-        // (Dolby Vision 8.4 is HLG underneath: not for an export that keeps PQ, see ExportPlan.Kind.DV_PQ)
-        val hdrPq = settings.hdr && settings.dolby && anyHdr && withContext(Dispatchers.IO) { HdrKeep.keepsPq(context, s, uriOf) }
+        // (keeping HDR keeps PQ or HLG: the encoder is checked for that one, and Dolby Vision 8.4 is HLG underneath – not
+        // for an export that keeps PQ, see ExportPlan.Kind.DV_PQ)
+        val hdrPq = settings.hdr && anyHdr && withContext(Dispatchers.IO) { HdrKeep.keepsPq(context, s, uriOf) }
         val plan = ExportPlan.resolve(settings, q0?.width ?: 1920, q0?.height ?: 1080, s.fps, anyHdr, anyTen, graded = false, caps = PhoneEncoders, hlgReady = settings.hlg, stills = stills, sdrVideo = sdrVideo, hdrPq = hdrPq)
         plan.errors.firstOrNull()?.let { return Result.failure(IllegalStateException(se.gendut.klipp.exportIssueText(it, plan))) }
         if (plan.warnings.isNotEmpty()) se.gendut.klipp.CrashReport.note("export plan: ${plan.warnings.joinToString { it.kind.name }} → ${plan.effective.codec}${if (plan.tenBit) " 10-bit" else ""}")
@@ -2395,6 +2396,7 @@ object Exporter {
             suspendCancellableCoroutine { cont ->
                 // Snapdragon: the encoding threads on the big cores while the job runs (see Perf.Boost)
                 val boost = Perf.Boost(context)
+                var fellBack = false
                 val transformer = Transformer.Builder(context)
                     .setAssetLoaderFactory(Perf.assetLoaderFactory(context))
                     .setVideoMimeType(st.codec)
@@ -2406,8 +2408,20 @@ object Exporter {
                     // floating point in the whole chain; with 10-bit an RGBA_1010102 surface into the encoder
                     .setVideoFrameProcessorFactory(VideoPipeline.processorFactory(tenBit))
                     .addListener(object : Transformer.Listener {
+                        // keeping HDR: Media3 falls back to tone mapping when no encoder takes the transfer – a file the
+                        // user didn't choose, with titles placed for HDR. Refused: stopped, nothing saved (review of 519;
+                        // the plan checks the encoder first, this is what a phone answering otherwise gets)
+                        override fun onFallbackApplied(composition: Composition, original: androidx.media3.transformer.TransformationRequest, fallback: androidx.media3.transformer.TransformationRequest) {
+                            if (original.hdrMode != Composition.HDR_MODE_KEEP_HDR || fallback.hdrMode == Composition.HDR_MODE_KEEP_HDR) return
+                            se.gendut.klipp.CrashReport.note("export: Media3 fell back from keeping HDR (mode ${fallback.hdrMode}) – stopped")
+                            // (stopped by the progress poll below, as the test build's encoder failure is)
+                            fellBack = true
+                        }
+
                         override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                             boost.close()
+                            // (a short export can end before the poll saw the fallback: still refused, the file not saved)
+                            if (fellBack) { if (cont.isActive) cont.resume(Result.failure(IllegalStateException(Str.t(R.string.playback_hdr_fallback)))); return }
                             // what the file actually became (the encoder's choice when it cannot do exactly what was requested)
                             val r = exportResult
                             if (note) lastResult = shownSize(expect, r.width, r.height).let { (w, h) -> "${w}×$h" } + (if (r.averageVideoBitrate > 0) " · ${"%.0f".format(r.averageVideoBitrate / 1e6)} Mbit/s" else "") +
@@ -2430,6 +2444,12 @@ object Exporter {
                 val poll = object : Runnable {
                     override fun run() {
                         if (!cont.isActive) return
+                        // (Media3 fell back from keeping HDR: stopped, nothing saved – see onFallbackApplied)
+                        if (fellBack) {
+                            transformer.cancel(); boost.close()
+                            cont.resume(Result.failure(IllegalStateException(Str.t(R.string.playback_hdr_fallback))))
+                            return
+                        }
                         if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
                             // (the test build's encoder failure: Transformer stopped and the export failed, as onError does)
                             if (note && ExportTestPoints.takeFailure(holder.progress)) {

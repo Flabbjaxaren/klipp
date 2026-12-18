@@ -211,14 +211,22 @@ object EncoderCaps {
     }
 
     /** Can the phone encode HDR (HLG or PQ, 10-bit) with HEVC? */
-    val hdrSupported: Boolean by lazy {
-        runCatching {
-            listOf(C.COLOR_TRANSFER_HLG, C.COLOR_TRANSFER_ST2084).any { tr ->
-                val ci = ColorInfo.Builder().setColorSpace(C.COLOR_SPACE_BT2020).setColorRange(C.COLOR_RANGE_LIMITED).setColorTransfer(tr).build()
-                EncoderUtil.getSupportedEncodersForHdrEditing(MimeTypes.VIDEO_H265, ci).isNotEmpty()
-            }
-        }.getOrDefault(false)
-    }
+    val hdrSupported: Boolean get() = hlgSupported || pqSupported
+
+    /**
+     * Per transfer – an export is checked for the one it writes ([keeps]): a phone that can encode HLG but not PQ passed
+     * [hdrSupported], and Media3 then fell back from keeping HDR to tone mapping without a word (review of 519).
+     */
+    val hlgSupported: Boolean by lazy { encodes(C.COLOR_TRANSFER_HLG) }
+    val pqSupported: Boolean by lazy { encodes(C.COLOR_TRANSFER_ST2084) }
+
+    /** Can the phone keep HDR as PQ ([pq]) or HLG with HEVC? */
+    fun keeps(pq: Boolean): Boolean = if (pq) pqSupported else hlgSupported
+
+    private fun encodes(transfer: Int): Boolean = runCatching {
+        val ci = ColorInfo.Builder().setColorSpace(C.COLOR_SPACE_BT2020).setColorRange(C.COLOR_RANGE_LIMITED).setColorTransfer(transfer).build()
+        EncoderUtil.getSupportedEncodersForHdrEditing(MimeTypes.VIDEO_H265, ci).isNotEmpty()
+    }.getOrDefault(false)
 }
 
 /**

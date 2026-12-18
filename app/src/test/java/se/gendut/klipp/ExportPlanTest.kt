@@ -46,7 +46,10 @@ class ExportPlanTest {
         val unknown: Set<String> = emptySet(),
         val maxFps: Double = 240.0,
         override val dolbyVision: Support = Support.NO,
+        /** PQ kept (null: as [hdr]) – a phone may encode HLG but not PQ. */
+        val pq: Support? = null,
     ) : EncoderInfo {
+        override fun keeps(pq: Boolean): Support = if (pq) this.pq ?: hdr else hdr
         override val codecs: List<String> get() = maxShort.keys.toList()
         override fun size(mime: String, w: Int, h: Int): Support = when {
             mime in unknown -> Support.UNKNOWN
@@ -59,6 +62,24 @@ class ExportPlanTest {
 
     private fun plan(s: ExportSettings, caps: EncoderInfo, anyHdr: Boolean = false, anyTen: Boolean? = false, graded: Boolean = false) =
         ExportPlan.resolve(s, 3840, 2160, 30.0, anyHdr, anyTen, graded, caps)
+
+    /**
+     * Keeping HDR is checked for the transfer the file keeps (review of 519): a phone with HLG but no PQ encoder keeps an
+     * HLG export and says a PQ one becomes SDR – before, "either" passed and Media3 tone mapped the PQ one unasked.
+     */
+    @Test fun keepingHdrIsCheckedForTheTransferKept() {
+        val caps = Fake(mapOf(H264 to 2160, HEVC to 2160), ten = setOf(HEVC), hdr = Support.YES, pq = Support.NO)
+        val s = ExportSettings(hdr = true, codec = HEVC)
+        val hlg = ExportPlan.resolve(s, 3840, 2160, 30.0, true, true, false, caps, hdrPq = false)
+        assertTrue(hlg.hdr)
+        val pq = ExportPlan.resolve(s, 3840, 2160, 30.0, true, true, false, caps, hdrPq = true)
+        assertFalse(pq.hdr)
+        assertTrue(pq.warnings.any { it.kind == Kind.HDR_TO_SDR })
+        // the HLG export from OpenDRT goes by the HLG encoder
+        val noHlg = Fake(mapOf(H264 to 2160, HEVC to 2160), ten = setOf(HEVC), hdr = Support.NO, pq = Support.YES)
+        assertFalse(ExportPlan.resolve(ExportSettings(hlg = true), 3840, 2160, 30.0, false, false, false, noHlg, hlgReady = true).hlg)
+        assertTrue(ExportPlan.resolve(ExportSettings(hlg = true), 3840, 2160, 30.0, false, false, false, caps, hlgReady = true).hlg)
+    }
 
     @Test fun anOrdinaryExportHasNothingToSay() {
         val p = plan(ExportSettings(height = 1080), Fake(mapOf(H264 to 2160, HEVC to 2160)))

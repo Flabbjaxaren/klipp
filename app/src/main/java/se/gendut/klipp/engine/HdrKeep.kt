@@ -76,7 +76,7 @@ class HdrKeep(val pq: Boolean, val black: File?, val blackSec: Double) {
             val clips = s.visibleVideo().sequence?.video.orEmpty().withIndex().flatMap { (i, t) -> t.clips.filter { it.text == null }.map { i to it } }
                 .sortedWith(compareBy({ it.first }, { it.second.start })).map { it.second }
             val kind = clips.asSequence().mapNotNull { uriOf(it.item) }.distinct()
-                .mapNotNull { runCatching { VideoHdr.of(context, it) }.getOrNull() }.firstOrNull()
+                .mapNotNull { Perf.hdrKind(context, it) }.firstOrNull()
             return kind == VideoHdr.Kind.PQ
         }
 

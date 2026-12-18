@@ -89,9 +89,11 @@ object VideoStill {
                   /** The HLG export's picture: the frame as HLG code values – an HDR file's signal as it is (hdrMode on the GPU), an SDR one through BT.2408 (KlippHlgPass). */
                   hlg: Boolean = false,
                   /**
-                   * The frame shown at [sec]: the last one that starts at or before it – read through every frame of the
-                   * second before [sec] (see [window]) and taken only when the read reached its end, so a read cut short
-                   * gives no frame rather than an earlier one. Without it: the first frame from [sec] on (1 ms early).
+                   * The frame shown at [sec]: the last one that starts before [sec] + 1 ms – the same 1 ms the first read
+                   * starts early by (as playback's items), so both reads agree on a frame that starts within it – read
+                   * through every frame of the second before [sec] (see [window]) and taken only when the read reached its
+                   * end, so a read cut short gives no frame rather than an earlier one. Without it: the first frame from
+                   * [sec] − 1 ms on.
                    */
                   upTo: Boolean = false): Frame? {
         check(Looper.myLooper() != Looper.getMainLooper())
@@ -144,9 +146,11 @@ object VideoStill {
 
     /**
      * The read's span of the file (µs, clipping start and end). The first frame from [sec] on: from 1 ms early (as
-     * playback's items), 300 ms. [upTo] (the last frame at or before [sec]): the second before [sec] up to 1 ms after it
-     * – no frame after [sec] is decoded, and the last one read is the one shown at [sec], whatever the frame rate (a
-     * file's last frame, held past its end by a transition, starts up to a frame before the time asked).
+     * playback's items), 300 ms. [upTo] (the last frame before [sec] + 1 ms): the second before [sec] up to 1 ms after it
+     * – a frame starting less than 1 ms after [sec] is read, as the first read (1 ms early) takes it too; none later is
+     * decoded. The last one read is the one shown at [sec], whatever the frame rate (a file's last frame, held past its
+     * end by a transition, starts up to a frame before the time asked). (The review of 519 asked whether that 1 ms lets a
+     * frame after the time in: it does, on purpose – the same tolerance as the first read and playback.)
      */
     internal fun window(sec: Double, upTo: Boolean): Pair<Long, Long> {
         val at = Math.round(sec * 1e6)

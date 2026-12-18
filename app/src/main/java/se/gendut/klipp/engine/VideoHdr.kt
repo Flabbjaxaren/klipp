@@ -9,7 +9,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * A video's HDR transfer, HLG or PQ (null = SDR or not said) – from the phone's extractor, else from the
  * file's own colour box (QuickTime / MP4 `colr`, nclx or nclc: transfer 18 = HLG, 16 = PQ), which a MOV the phone
- * can't read still has (MotionCam's ProRes in HLG). Read once per file, cached.
+ * can't read still has (MotionCam's ProRes in HLG). Read once per file, cached. For the media picker's tags; whether a
+ * clip is HDR for the export, the render and the dialog is Perf.isHdr (Media3's reading, as the render's).
  */
 object VideoHdr {
     enum class Kind(val tag: String) { HLG("HLG"), PQ("PQ") }
@@ -30,9 +31,6 @@ object VideoHdr {
         if (r != null || read || parts.isNotEmpty()) cache[k] = r ?: None
         return r
     }
-
-    /** [of] has an answer kept for [uri] as it is now (HDR or SDR) – false: not asked yet, or the file couldn't be read. */
-    fun known(uri: Uri): Boolean = cache.containsKey("$uri|${SourceIds.tag(uri)}")
 
     private fun kindOf(transfer: Int): Kind? = when (transfer) {
         MediaFormat.COLOR_TRANSFER_HLG -> Kind.HLG

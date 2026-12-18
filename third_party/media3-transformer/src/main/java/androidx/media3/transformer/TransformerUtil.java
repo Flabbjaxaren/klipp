@@ -318,10 +318,15 @@ public final class TransformerUtil {
     // HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL.
     if (hdrMode == HDR_MODE_KEEP_HDR && isTransferHdr(colorInfo)) {
       ImmutableList<MediaCodecInfo> hdrEncoders =
-          getSupportedEncodersForHdrEditing(requestedOutputMimeType, colorInfo);
+          KlippHdrOutput.noHdrEncoderForTest
+              ? ImmutableList.of()
+              : getSupportedEncodersForHdrEditing(requestedOutputMimeType, colorInfo);
       if (hdrEncoders.isEmpty()) {
         // Fallback H.265/HEVC codecs for HDR content to avoid tonemapping.
-        hdrEncoders = getSupportedEncodersForHdrEditing(MimeTypes.VIDEO_H265, colorInfo);
+        hdrEncoders =
+            KlippHdrOutput.noHdrEncoderForTest
+                ? ImmutableList.of()
+                : getSupportedEncodersForHdrEditing(MimeTypes.VIDEO_H265, colorInfo);
         if (!hdrEncoders.isEmpty()) {
           requestedOutputMimeType = MimeTypes.VIDEO_H265;
         } else {

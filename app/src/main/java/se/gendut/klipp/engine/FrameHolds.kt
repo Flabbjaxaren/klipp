@@ -312,6 +312,8 @@ object FrameHolds {
 
     /** Test builds (the bridge): pictures taken from now on come from Android's frame grabber, as when the chain fails. */
     @Volatile var grabberForTest = false
+    /** Test builds: freeze frames read only the second way (the last frame up to the time, [chainFrame]) – to compare it with the first. */
+    @Volatile var upToForTest = false
 
     /**
      * The frame at [sec] (closest, as the player shows it), at most [side] pixels: through the video chain ([VideoStill],
@@ -325,7 +327,7 @@ object FrameHolds {
         val hlg = hdr && hdrMode == HLG
         val tone = if (hlg) androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL else if (hdr) toneFor(hdrMode) else KEEP
         val read = { upTo: Boolean -> VideoStill.grabFrame(c, uri, sec, side, waitMs, tone, hlg = hlg, upTo = upTo) }
-        (if (grabberForTest) null else chainFrame(read))?.let { f ->
+        (if (grabberForTest) null else if (upToForTest) read(true) else chainFrame(read))?.let { f ->
             return pictureOf(f, HoldImage.FROM_CHAIN or (if (hdr && !hlg) HoldImage.TONE_MAPPED else 0), if (hdr && !hlg) tone else 0)
         }
         se.gendut.klipp.CrashReport.note("freeze frame: no frame from the video chain for ${uri.lastPathSegment} at $sec s – Android's frame grabber (8 bits)")
@@ -348,8 +350,8 @@ object FrameHolds {
     }
 
     /**
-     * The chain's frame for a freeze picture: the first frame from the time on, else the last frame at or before it
-     * ([VideoStill.grabFrame] upTo). A transition's handle past a clip's end holds the file's last frame (Layers: the
+     * The chain's frame for a freeze picture: the first frame from the time on (1 ms early, as playback), else the last
+     * frame before the time + 1 ms ([VideoStill.grabFrame] upTo: the same 1 ms). A transition's handle past a clip's end holds the file's last frame (Layers: the
      * file's length less 1 ms), which starts before the time asked: the first read finds no frame there, and the picture
      * used to come from Android's frame grabber (8 bits, the phone's tone mapping) – in the HLG export a dissolve out of
      * an HDR clip dimmed by up to a fifth of the signal (measured 2026-12-18, test 518). The second read goes through

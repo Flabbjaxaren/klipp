@@ -514,13 +514,26 @@ private fun KlippAppContent(
         val q = controller.snapshot.sequence
         val inUse = gradesInUse(controller.snapshot, gs.grades)
         val graded = inUse.any { !it.isNeutral } || !lookOf(grade).isNeutral
-        val anyHdr = remember(controller.revision) { se.gendut.klipp.engine.CompositionBuilder.anyHdr(context, controller.snapshot) { controller.uriOf(it) } }
-        val stills = remember(controller.revision) { anyHdr && se.gendut.klipp.engine.CompositionBuilder.anyStills(controller.snapshot) { controller.uriOf(it) } }
-        val sdrVideo = remember(controller.revision) { if (!anyHdr) emptyList() else se.gendut.klipp.engine.CompositionBuilder.sdrVideoNames(context, controller.snapshot) { controller.uriOf(it) } }
+        // the clips' HDR facts, worked out off the main thread by the export's own probes (every file read, as the export
+        // reads it) – once for this project state, these grades and the floating-point setting, and again when an HDR
+        // answer arrives; one worked out for an older state is never used (its key differs), and until this state's is
+        // there Export can't be pressed (review of 519: the dialog kept what it computed before the probes were done)
+        val snap = controller.snapshot
+        val gradesNow = gs.grades.toMap()
+        val hdrKey = listOf(controller.revision, se.gendut.klipp.engine.Perf.hdrAnswers, gradesNow, androidx.media3.effect.KlippPrecision.highPrecision)
+        val factsNow by androidx.compose.runtime.produceState<ExportHdrFacts?>(null, hdrKey) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { exportHdrFacts(context, snap, gradesNow, hdrKey) { controller.uriOf(it) } }.getOrNull()
+            }
+        }
+        val facts = factsNow?.takeIf { it.key == hdrKey }
+        val anyHdr = facts?.anyHdr == true
+        val stills = facts?.stills == true
+        val sdrVideo = facts?.sdrVideo.orEmpty()
         // keeping HDR keeps the first HDR clip's transfer: PQ can't be Dolby Vision 8.4 (HLG underneath)
         // (what HLG makes of the clips: HDR clips without a film go in as HDR, graded or not – see hlgInputs)
-        val hlgIn = remember(controller.revision) { if (!anyHdr) HlgInputs(inUse, false) else hlgInputs(context, controller.snapshot, gs.grades) { controller.uriOf(it) } }
-        val hdrPq = remember(controller.revision) { anyHdr && se.gendut.klipp.engine.HdrKeep.keepsPq(context, controller.snapshot) { controller.uriOf(it) } }
+        val hlgIn = facts?.hlgIn ?: HlgInputs(inUse, false)
+        val hdrPq = facts?.hdrPq == true
         // 10-bit sources (Auto bit depth follows them) – read from the files, off the main thread
         val anyTen by androidx.compose.runtime.produceState<Boolean?>(null, controller.revision) {
             value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -546,6 +559,8 @@ private fun KlippAppContent(
             hdrStills = !graded && stills,
             hdrSdrVideo = if (graded || stills) emptyList() else sdrVideo,
             hdrPq = hdrPq,
+            hdrChecking = facts == null,
+            hdrUnknown = facts?.unknown.orEmpty(),
             anyTenBit = anyTen,
             hlgReady = hlgReadyOf(inUse, lookOf(grade)),
             hlgWhyNot = hlgWhyNot(inUse, lookOf(grade)),
@@ -1953,6 +1968,31 @@ data class LookValues(val exposure: Float, val contrast: Float, val temp: Float,
  * keeps its HDR range (HlgRoute.keepsHdr); [toneMapped]: HDR clips tone mapped to SDR before their grade
  * (HlgRoute.TONE_MAPPED), [eightBit]: because the chain is 8-bit (floating point off) rather than for their nodes.
  */
+/** What the export dialog shows about the clips' HDR (see exportHdrFacts); [key]: the state it was worked out for. */
+data class ExportHdrFacts(
+    val key: Any, val anyHdr: Boolean, val stills: Boolean, val sdrVideo: List<String>, val hlgIn: HlgInputs, val hdrPq: Boolean,
+    /** Seen clips whose HDR can't be told (the export stops on them, see CompositionBuilder.hdrUnknownNames). */
+    val unknown: List<String>,
+)
+
+/**
+ * Blocking (probes every file, as the export does). The clips' HDR facts for the export dialog – by the export's own
+ * functions, so the dialog and the export decide alike.
+ */
+fun exportHdrFacts(
+    context: android.content.Context, s: se.gendut.klipp.engine.Snapshot, grades: Map<Long, se.gendut.klipp.engine.ClipGrade>, key: Any,
+    uriOf: (Long) -> android.net.Uri?,
+): ExportHdrFacts {
+    val cb = se.gendut.klipp.engine.CompositionBuilder
+    val anyHdr = cb.anyHdr(context, s, probe = true, uriOf = uriOf)
+    val unknown = cb.hdrUnknownNames(context, s, uriOf)
+    val stills = anyHdr && cb.anyStills(s, uriOf)
+    val sdrVideo = if (!anyHdr) emptyList() else cb.sdrVideoNames(context, s, probe = true, uriOf = uriOf)
+    val hlgIn = if (!anyHdr) HlgInputs(gradesInUse(s, grades), false) else hlgInputs(context, s, grades, uriOf)
+    val hdrPq = anyHdr && se.gendut.klipp.engine.HdrKeep.keepsPq(context, s, uriOf)
+    return ExportHdrFacts(key, anyHdr, stills, sdrVideo, hlgIn, hdrPq, unknown)
+}
+
 data class HlgInputs(
     val sdr: List<se.gendut.klipp.engine.ClipGrade>, val hdrIn: Boolean,
     val toneMapped: Int = 0, val eightBit: Boolean = false,
@@ -2012,7 +2052,7 @@ fun hlgReadyOf(grades: Collection<se.gendut.klipp.engine.ClipGrade>, look: se.ge
 /** Why HLG can't be made (null = it can) – shown under the export's color choices. */
 @Suppress("UNUSED_PARAMETER")
 fun hlgWhyNot(grades: Collection<se.gendut.klipp.engine.ClipGrade>, look: se.gendut.klipp.engine.Look): String? {
-    if (!se.gendut.klipp.engine.EncoderCaps.hdrSupported) return Str.t(R.string.app_hlg_no_encoder)
+    if (!se.gendut.klipp.engine.EncoderCaps.hlgSupported) return Str.t(R.string.app_hlg_no_encoder)
     if (!look.isNeutral) return Str.t(R.string.app_hlg_look)
     return null
 }

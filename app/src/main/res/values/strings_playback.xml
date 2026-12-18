@@ -57,6 +57,7 @@
     <string name="playback_place_unreachable">%1$s could not be reached – saved to Movies/Klipp instead</string>
     <string name="playback_made_8bit">made in 8-bit – the 10-bit encoder failed</string>
     <string name="playback_hlg_via_sdr">the file is HLG, but the GPU\'s tone mapping failed and the phone\'s decoder tone mapped every HDR clip to SDR first – their original HDR highlights weren\'t kept</string>
+    <string name="playback_hdr_fallback">The phone\'s encoder can\'t keep this HDR – the export was stopped instead of turning it into SDR. Choose SDR or HLG and export again.</string>
     <string name="playback_hdr_unknown">Can\'t tell whether these clips are HDR or SDR – their files couldn\'t be read: %1$s. Check that the files are still there and try again.</string>
     <plurals name="playback_hlg_tone_mapped">
         <item quantity="one">the file is HLG, but %1$d HDR clip was tone mapped to SDR before its grade (as planned for its effects) – its original HDR highlights weren\'t kept</item>

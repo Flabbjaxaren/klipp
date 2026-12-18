@@ -754,12 +754,19 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
               getDecoderOutputColor(
                   getValidColor(firstAssetLoaderInputFormat.colorInfo),
                   isMediaCodecToneMappingRequested);
-          // Klipp: the transfer the app chose for this file, not the first input's (see KlippHdrOutput)
+          // Klipp: the transfer the app chose for this file, not the first input's, and its static HDR
+          // metadata said unknown – the first input's mastering display and light levels don't describe the
+          // composition (see KlippHdrOutput)
           @Nullable Integer klippTransfer = KlippHdrOutput.transferFor(muxerWrapper.klippOutputPath());
           if (klippTransfer != null
               && transformationRequest.hdrMode == HDR_MODE_KEEP_HDR
               && ColorInfo.isTransferHdr(decoderOutputColor)) {
-            decoderOutputColor = decoderOutputColor.buildUpon().setColorTransfer(klippTransfer).build();
+            decoderOutputColor =
+                decoderOutputColor
+                    .buildUpon()
+                    .setColorTransfer(klippTransfer)
+                    .setHdrStaticInfo(KlippHdrOutput.staticInfoFor(klippTransfer))
+                    .build();
           }
           firstFormat =
               firstAssetLoaderInputFormat.buildUpon().setColorInfo(decoderOutputColor).build();
