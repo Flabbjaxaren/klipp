@@ -6,6 +6,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -304,24 +305,99 @@ class HlgRouteTest {
         assertEquals(8, VideoPipeline.cachedBitDepth(u))
     }
 
-    @Test fun aFilesLastFrameIsReadThroughTheChainFromAFrameEarlier() {
-        val info = MediaProbe.Info(4.0, 0.0, 30.0)
-        val frame = VideoStill.Frame(1, 1, java.nio.ByteBuffer.allocate(8), java.nio.ByteBuffer.allocate(8))
-        val asked = mutableListOf<Double>()
-        // the file's last frame starts at 3.9667: a read from 3.999 finds none, one a frame earlier finds it
-        val got = FrameHolds.lastFrameAgain(info, 3.999) { at -> asked += at; if (at <= 3.9667) frame else null }
-        assertSame(frame, got)
-        assertEquals(1, asked.size)
-        assertEquals(3.999 - 1.0 / 30.0, asked[0], 1e-9)
-        // not near the end: nothing is read again (an earlier start would give an earlier frame)
+    @Test fun aFreezeFrameIsTheChainsFirstFrameElseTheLastOneUpToTheTime() {
+        val frame = VideoStill.Frame(1, 1, ByteBuffer.allocate(8), ByteBuffer.allocate(8))
+        val asked = mutableListOf<Boolean>()
+        // the frame from the time on: no second read
+        assertSame(frame, FrameHolds.chainFrame { upTo -> asked += upTo; frame })
+        assertEquals(listOf(false), asked)
+        // none from the time on (a file's last frame starts before it): the read up to the time
         asked.clear()
-        assertNull(FrameHolds.lastFrameAgain(info, 2.0) { at -> asked += at; frame })
-        assertTrue(asked.isEmpty())
-        // nothing anywhere: three tries, then the frame grabber's turn
-        asked.clear()
-        assertNull(FrameHolds.lastFrameAgain(info, 3.999) { at -> asked += at; null })
-        assertEquals(3, asked.size)
-        // no rate known: no guessing
-        assertNull(FrameHolds.lastFrameAgain(MediaProbe.Info(4.0, 0.0, null), 3.999) { frame })
+        assertSame(frame, FrameHolds.chainFrame { upTo -> asked += upTo; if (upTo) frame else null })
+        assertEquals(listOf(false, true), asked)
+        // that read cut short gives nothing (the frame grabber's turn, said in the receipt) – never an earlier frame
+        assertNull(FrameHolds.chainFrame { null })
+        // its span: the second before the time up to 1 ms after it – no frame after the time is decoded, whatever the
+        // frame rate; from the file's start when the time is within the first second
+        assertEquals(3_999_000L + 1000, VideoStill.window(3.999, upTo = true).second)
+        assertEquals(2_999_000L, VideoStill.window(3.999, upTo = true).first)
+        assertEquals(0L to 501_000L, VideoStill.window(0.5, upTo = true))
+        assertEquals(1_499_000L to 1_799_000L, VideoStill.window(1.5, upTo = false))
+    }
+
+    @Test fun onlyTheLastOpenDrtRendersHlg() {
+        // an OpenDRT, a node after it, the grade's own OpenDRT last: the first renders its SDR picture as in the preview
+        val g = node(GradeNode(1, drt = Drt()), GradeNode(2, sat = 1.2f), GradeNode(3, drt = Drt()))
+        assertEquals(HlgRoute.OWN, HlgRoute.of(g))
+        val fx = g.effects(hlg = true).filterIsInstance<GradeNodeEffect>()
+        assertEquals(3, fx.size)
+        assertSame(g.chain[0].params(false), fx[0].p)
+        assertSame(g.chain[1].params(false), fx[1].p)
+        assertSame(g.chain[2].params(true), fx[2].p)
+        assertNotSame(g.chain[2].params(false), fx[2].p)
+        // a neutral node after the last OpenDRT: that OpenDRT is still the one that renders HLG
+        val h = node(GradeNode(1, drt = Drt()), GradeNode(2))
+        assertSame(h.chain[0].params(true), h.effects(hlg = true).filterIsInstance<GradeNodeEffect>().single().p)
+        // no HLG asked: none renders it
+        assertSame(g.chain[2].params(false), g.effects(hlg = false).filterIsInstance<GradeNodeEffect>()[2].p)
+    }
+
+    @Test fun hdrIsOneAnswerFromTheFileAndUnknownIsNotSdr() {
+        val c = ctx
+        val hlg = uriOf(1)!!
+        Perf.hdrForTest(hlg, null)
+        // the phone's extractor can't read it here; the file's own colour box says HLG – what Media3 reads too
+        assertEquals(true, Perf.isHdr(c, hlg))
+        // a readable file without HDR: SDR
+        val sdrFile = File(hlgFile.parentFile, "sdr.mov").apply { writeBytes(byteArrayOf(0, 0, 0, 8) + "moov".toByteArray()) }
+        val sdr = Uri.fromFile(sdrFile)
+        assertEquals(false, Perf.isHdr(c, sdr))
+        // a file that can't be read: unknown, not SDR – and not kept
+        val gone = Uri.fromFile(File(hlgFile.parentFile, "gone.mov"))
+        assertNull(Perf.isHdr(c, gone))
+        assertNull(Perf.cachedHdr(gone))
+        // the export asks every clip, not only up to the first HDR one, and names the ones it can't tell
+        val s = snapshot()
+        val map: (Long) -> Uri? = { if (it == 1L) hlg else gone }
+        Perf.hdrForTest(hlg, null)
+        assertTrue(CompositionBuilder.anyHdr(c, s, probe = true, uriOf = map))
+        assertEquals(true, Perf.cachedHdr(hlg))
+        val names = CompositionBuilder.hdrUnknownNames(c, s, map)
+        assertTrue(names.toString(), names.isNotEmpty())
+        val sdrMap: (Long) -> Uri? = { if (it == 1L) hlg else sdr }
+        // (past the first HDR clip too: the SDR one after it has its answer kept for the build and the receipt)
+        Perf.hdrForTest(hlg, null); Perf.hdrForTest(sdr, null)
+        assertTrue(CompositionBuilder.anyHdr(c, s, probe = true, uriOf = sdrMap))
+        assertEquals(false, Perf.cachedHdr(sdr))
+        assertTrue(CompositionBuilder.hdrUnknownNames(c, s, sdrMap).isEmpty())
+        // and the dialog counts as the render does, from the same answer
+        Perf.hdrForTest(hlg, null)
+        assertEquals(true, hlgInputs(c, s, emptyMap(), sdrMap).hdrIn)
+        Perf.hdrForTest(sdr, null)
+    }
+
+    @Test fun aRequestedProxyOfAnHdrFileIsSignedAsAnHdrOne() {
+        val c = ctx
+        val u = Uri.parse("file:///m/hdr_request.mp4")
+        Perf.hdrForTest(u, true)
+        VideoPipeline.depthReader = { _, _ -> 10 }
+        Proxies.init(c)
+        Proxies.setFormat(c, quality = 1, bits = 0)
+        Proxies.hold(true)
+        try {
+            // (what an earlier format change queued is left out: only this request's job)
+            waitAndIdle()
+            Proxies.clear(c)
+            Proxies.request(c, u)
+            val until = System.currentTimeMillis() + 5000
+            while (Proxies.queuedSigs().isEmpty() && System.currentTimeMillis() < until) waitAndIdle()
+            val sig = Proxies.queuedSigs().single()
+            assertTrue(sig, "~" in sig)
+            assertTrue(sig, sig.endsWith("c" + Proxies.HDR_COLOUR_VERSION))
+        } finally {
+            Proxies.clear(c)
+            Proxies.hold(false)
+            Perf.hdrForTest(u, null)
+        }
     }
 }

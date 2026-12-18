@@ -55,12 +55,13 @@ object FrameHolds {
      * value the chain's read gives, see [HoldImage.LO]; 3 cut the brightest saturated blues), 5 = keyed by the decoding
      * and the tone mapping they were made with ([colourOf]; 4 always assumed the first tone mapping), and played live
      * from the picture's own values ([HoldVideos]; 4's videos cut them to −0.07..1.09), 6 = a file's last frame (a
-     * transition's handle past a clip's end) read through the chain ([lastFrameAgain]) – 5 took it from Android's frame
-     * grabber, 8 bits and the phone's tone mapping. Pictures of earlier versions (8-bit PNG made from a clamped copy, a
+     * transition's handle past a clip's end) read through the chain ([chainFrame]) – 5 took it from Android's frame
+     * grabber, 8 bits and the phone's tone mapping; 7 = that frame read up to the time and only from a whole read (6
+     * re-read from 1–3 nominal frames earlier and could take an earlier frame after a failed read). Pictures of earlier versions (8-bit PNG made from a clamped copy, a
      * range that cut values, a key without the decoding, a grabbed last frame) and their videos are deleted when the
      * app starts ([clean]) and made again when a timeline needs them.
      */
-    internal const val VERSION = 6
+    internal const val VERSION = 7
     internal const val PREFIX = "h${VERSION}_"
     private const val PART = ".part"
 
@@ -323,8 +324,8 @@ object FrameHolds {
         // (HLG: the HDR file decoded as HDR – the GPU's tone mapping path, which the marker then skips)
         val hlg = hdr && hdrMode == HLG
         val tone = if (hlg) androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL else if (hdr) toneFor(hdrMode) else KEEP
-        val read = { at: Double -> VideoStill.grabFrame(c, uri, at, side, waitMs, tone, hlg = hlg) }
-        (if (grabberForTest) null else read(sec) ?: lastFrameAgain(MediaProbe.probe(c, uri), sec, read))?.let { f ->
+        val read = { upTo: Boolean -> VideoStill.grabFrame(c, uri, sec, side, waitMs, tone, hlg = hlg, upTo = upTo) }
+        (if (grabberForTest) null else chainFrame(read))?.let { f ->
             return pictureOf(f, HoldImage.FROM_CHAIN or (if (hdr && !hlg) HoldImage.TONE_MAPPED else 0), if (hdr && !hlg) tone else 0)
         }
         se.gendut.klipp.CrashReport.note("freeze frame: no frame from the video chain for ${uri.lastPathSegment} at $sec s – Android's frame grabber (8 bits)")
@@ -347,24 +348,15 @@ object FrameHolds {
     }
 
     /**
-     * A transition's handle past a clip's end holds the file's last frame (Layers: the file's length less 1 ms). The
-     * chain's read starts 1 ms before the time asked – after that frame's own start – and found no frame, so the picture
-     * came from Android's frame grabber (8 bits, the phone's tone mapping): in the HLG export a dissolve out of an HDR
-     * clip dimmed it by up to a fifth of the signal (measured 2026-12-18, test 518). Near the end ([info]'s length, within
-     * a frame and a half) it is read again from one frame earlier, then two, then three: a read that found nothing found
-     * no frame after its start, so the first frame a read from earlier finds is the file's last one. Elsewhere nothing
-     * is read again (an earlier start would give an earlier frame).
+     * The chain's frame for a freeze picture: the first frame from the time on, else the last frame at or before it
+     * ([VideoStill.grabFrame] upTo). A transition's handle past a clip's end holds the file's last frame (Layers: the
+     * file's length less 1 ms), which starts before the time asked: the first read finds no frame there, and the picture
+     * used to come from Android's frame grabber (8 bits, the phone's tone mapping) – in the HLG export a dissolve out of
+     * an HDR clip dimmed by up to a fifth of the signal (measured 2026-12-18, test 518). The second read goes through
+     * the frames up to the time and is taken only when it got to the end, so a read cut short (a timeout, an error) is
+     * no frame, never an earlier one (review of 518: 518 read again from 1–3 nominal frames earlier and took what came).
      */
-    internal fun lastFrameAgain(info: MediaProbe.Info?, sec: Double, read: (Double) -> VideoStill.Frame?): VideoStill.Frame? {
-        val step = info?.fps?.takeIf { it >= 1.0 }?.let { 1.0 / it } ?: return null
-        if (info.duration <= 0.0 || sec < info.duration - 1.5 * step) return null
-        for (k in 1..3) {
-            val at = sec - k * step
-            if (at < 0.0) return null
-            read(at)?.let { return it }
-        }
-        return null
-    }
+    internal fun chainFrame(read: (upTo: Boolean) -> VideoStill.Frame?): VideoStill.Frame? = read(false) ?: read(true)
 
     /**
      * Stores [p] in [out]: written to a part file of its own (two extractions of the same picture shared one temporary

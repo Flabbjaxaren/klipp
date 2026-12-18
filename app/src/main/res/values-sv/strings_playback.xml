@@ -57,6 +57,7 @@
     <string name="playback_place_unreachable">%1$s gick inte att nå – sparad i Filmer/Klipp i stället</string>
     <string name="playback_made_8bit">gjord i 8 bitar – 10-bitarskodaren misslyckades</string>
     <string name="playback_hlg_via_sdr">filen är HLG, men grafikprocessorns tonmappning misslyckades och telefonens avkodare tonmappade alla HDR-klipp till SDR först – deras ursprungliga HDR-högdagrar bevarades inte</string>
+    <string name="playback_hdr_unknown">Det går inte att avgöra om de här klippen är HDR eller SDR – deras filer kunde inte läsas: %1$s. Kontrollera att filerna finns kvar och försök igen.</string>
     <plurals name="playback_hlg_tone_mapped">
         <item quantity="one">filen är HLG, men %1$d HDR-klipp tonmappades till SDR före sin gradering (planerat för dess effekter) – dess ursprungliga HDR-högdagrar bevarades inte</item>
         <item quantity="other">filen är HLG, men %1$d HDR-klipp tonmappades till SDR före sin gradering (planerat för deras effekter) – deras ursprungliga HDR-högdagrar bevarades inte</item>

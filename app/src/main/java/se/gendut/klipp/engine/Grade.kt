@@ -941,11 +941,16 @@ data class ClipGrade(
     fun effects(clip: Long? = null, main: Boolean = false,
                 /** The short side of the clip's original (the film's sizes in pixels follow it, see [FilmFx.Frame]); 0 = unknown. */
                 filmRef: Int = 0,
-                /** The export in HLG: the nodes' OpenDRT renders Rec.2100 HLG (see [hlgReady]). */
+                /**
+                 * The export in HLG: the last active node's OpenDRT renders Rec.2100 HLG (see [hlgReady]). Only that one –
+                 * an OpenDRT earlier in the chain renders its SDR display picture as in the preview, and the nodes after
+                 * it read that; given HLG it handed them HLG code values in BT.2020 instead (review of 518).
+                 */
                 hlg: Boolean = false,
-                clock: ((Long) -> Double?)? = null): List<androidx.media3.common.Effect> =
-        chain.filter { !it.isNeutral }.flatMapIndexed<GradeNode, androidx.media3.common.Effect> { i, n ->
-            val p = n.params(hlg)
+                clock: ((Long) -> Double?)? = null): List<androidx.media3.common.Effect> {
+        val active = chain.filter { !it.isNeutral }
+        return active.flatMapIndexed<GradeNode, androidx.media3.common.Effect> { i, n ->
+            val p = n.params(hlg && i == active.lastIndex)
             val key = clip?.let { c -> c to n.id }
             // a node with film: its key (window, qualifier) is handed to the film pass, which applies only there
             val link = if (p.film != null) NodeKeyLink() else null
@@ -954,6 +959,7 @@ data class ClipGrade(
             // stabilization last (the windows are in the source image's coordinates)
             listOfNotNull(stab?.takeIf { clock != null }?.let { StabMatrix(it, clock!!) }) +
             listOfNotNull(mblur?.takeIf { clock != null }?.let { MotionBlurEffect(it, stab, clock!!) })
+    }
 
     /** The node cache point: the last enabled node with cache on (−1 = none). */
     val cachePoint: Int get() = nodes.indexOfLast { it.cache && it.enabled }

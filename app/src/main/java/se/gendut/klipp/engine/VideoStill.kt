@@ -87,7 +87,13 @@ object VideoStill {
     fun grabFrame(context: Context, uri: Uri, sec: Double, box: Int, waitMs: Long = WAIT_MS,
                   hdrMode: Int = androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR,
                   /** The HLG export's picture: the frame as HLG code values – an HDR file's signal as it is (hdrMode on the GPU), an SDR one through BT.2408 (KlippHlgPass). */
-                  hlg: Boolean = false): Frame? {
+                  hlg: Boolean = false,
+                  /**
+                   * The frame shown at [sec]: the last one that starts at or before it – read through every frame of the
+                   * second before [sec] (see [window]) and taken only when the read reached its end, so a read cut short
+                   * gives no frame rather than an earlier one. Without it: the first frame from [sec] on (1 ms early).
+                   */
+                  upTo: Boolean = false): Frame? {
         check(Looper.myLooper() != Looper.getMainLooper())
         val app = context.applicationContext
         val latch = CountDownLatch(1)
@@ -95,14 +101,13 @@ object VideoStill {
         var transformer: Transformer? = null
         // (a file of its own: a freeze frame and the colour page's still may be read at the same time)
         val out = File.createTempFile("still", ".mp4", File(app.cacheDir, "videostill").apply { mkdirs() })
-        val capture = Capture(box) { b -> result = b; latch.countDown() }
-        // the clip starts 1 ms early (as playback's items): the frame at exactly [sec] is the first one
-        val startUs = (Math.round(sec * 1e6) - 1000).coerceAtLeast(0)
+        val capture = Capture(box, last = upTo) { b -> result = b; latch.countDown() }
+        val (startUs, endUs) = window(sec, upTo)
         main.post {
             runCatching {
                 val item = EditedMediaItem.Builder(
                     MediaItem.Builder().setUri(uri).setClippingConfiguration(
-                        MediaItem.ClippingConfiguration.Builder().setStartPositionUs(startUs).setEndPositionUs(startUs + 300_000).build(),
+                        MediaItem.ClippingConfiguration.Builder().setStartPositionUs(startUs).setEndPositionUs(endUs).build(),
                     ).build(),
                 ).setRemoveAudio(true)
                     // the proxy's headroom back first (as playback), the read, then a small picture for the encoder
@@ -137,17 +142,40 @@ object VideoStill {
         return result
     }
 
-    /** Reads the first frame it gets (fitted within [box]) as 16-bit values ([Frame]); passes every frame on unchanged. */
-    private class Capture(private val box: Int, private val onRead: (Frame?) -> Unit) : GlEffect {
-        override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(box, onRead, useHdr)
+    /**
+     * The read's span of the file (µs, clipping start and end). The first frame from [sec] on: from 1 ms early (as
+     * playback's items), 300 ms. [upTo] (the last frame at or before [sec]): the second before [sec] up to 1 ms after it
+     * – no frame after [sec] is decoded, and the last one read is the one shown at [sec], whatever the frame rate (a
+     * file's last frame, held past its end by a transition, starts up to a frame before the time asked).
+     */
+    internal fun window(sec: Double, upTo: Boolean): Pair<Long, Long> {
+        val at = Math.round(sec * 1e6)
+        return if (upTo) (at - UP_TO_US).coerceAtLeast(0) to at + 1000
+        else (at - 1000).coerceAtLeast(0).let { it to it + 300_000 }
+    }
 
-        private class Program(private val box: Int, private val onRead: (Frame?) -> Unit, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
+    private const val UP_TO_US = 1_000_000L
+
+    /**
+     * Reads the first frame it gets (fitted within [box]) as 16-bit values ([Frame]); passes every frame on unchanged.
+     * [last]: keeps a copy of each frame (floating point, on the GPU) and reads the last one when its stream ends – the
+     * read is given only then, so a read that stops early gives nothing.
+     */
+    private class Capture(private val box: Int, private val last: Boolean = false, private val onRead: (Frame?) -> Unit) : GlEffect {
+        override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(box, last, onRead, useHdr)
+
+        private class Program(private val box: Int, private val last: Boolean, private val onRead: (Frame?) -> Unit, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
             private val copy = program(COPY)
             // built before any use() (see GlProgram build is current)
             private val encode = program(ENCODE)
             private var w = 0
             private var h = 0
             private var done = false
+            // [last]: the copy of the latest frame (texture, its framebuffer, its size)
+            private var keepTex = -1
+            private var keepFbo = -1
+            private var keepW = 0
+            private var keepH = 0
 
             private fun program(frag: String) = GlProgram(TetraShaders.VERTEX, frag).apply {
                 setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
@@ -157,7 +185,8 @@ object VideoStill {
 
             override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
                 try {
-                    if (!done && w > 0 && h > 0) {
+                    if (last) { if (w > 0 && h > 0) keep(inputTexId) }
+                    else if (!done && w > 0 && h > 0) {
                         done = true
                         onRead(runCatching { read(inputTexId) }.onFailure { se.gendut.klipp.CrashReport.note("video still read: ${it.message}") }.getOrNull())
                     }
@@ -209,9 +238,45 @@ object VideoStill {
                 return Frame(ow, oh, bytes[0], bytes[1])
             }
 
+            /** [last]: the frame copied into [keepTex] (floating point: the chain's values beyond 0..1 kept), replacing the one before. */
+            private fun keep(tex: Int) {
+                val prevFbo = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, prevFbo, 0)
+                val prevVp = IntArray(4); GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, prevVp, 0)
+                if (keepTex < 0 || keepW != w || keepH != h) {
+                    dropKept()
+                    keepTex = GlUtil.createTexture(w, h, /* useHighPrecisionColorComponents= */ true)
+                    keepFbo = GlUtil.createFboForTexture(keepTex)
+                    keepW = w; keepH = h
+                }
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, keepFbo)
+                GLES20.glViewport(0, 0, w, h)
+                copy.use()
+                copy.setSamplerTexIdUniform("uTexSampler", tex, 0)
+                copy.bindAttributesAndUniforms()
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                GlUtil.checkGlError()
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, prevFbo[0])
+                GLES20.glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3])
+            }
+
+            private fun dropKept() {
+                if (keepFbo >= 0) runCatching { GlUtil.deleteFbo(keepFbo) }
+                if (keepTex >= 0) runCatching { GlUtil.deleteTexture(keepTex) }
+                keepFbo = -1; keepTex = -1
+            }
+
+            // [last]: the stream ended – every frame up to the time asked was seen; the last one is the read
+            override fun signalEndOfCurrentInputStream() {
+                if (last && !done) {
+                    done = true
+                    onRead(if (keepTex < 0) null else runCatching { read(keepTex) }.onFailure { se.gendut.klipp.CrashReport.note("video still read: ${it.message}") }.getOrNull())
+                }
+                super.signalEndOfCurrentInputStream()
+            }
+
             override fun release() {
                 super.release()
-                try { copy.delete(); encode.delete() } catch (e: Exception) { throw VideoFrameProcessingException(e) }
+                try { dropKept(); copy.delete(); encode.delete() } catch (e: Exception) { throw VideoFrameProcessingException(e) }
             }
         }
     }

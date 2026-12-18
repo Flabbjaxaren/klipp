@@ -24,6 +24,7 @@ import static androidx.media3.effect.DebugTraceUtil.COMPONENT_TRANSFORMER_INTERN
 import static androidx.media3.effect.DebugTraceUtil.EVENT_START;
 import static androidx.media3.transformer.AssetLoader.SUPPORTED_OUTPUT_TYPE_DECODED;
 import static androidx.media3.transformer.AssetLoader.SUPPORTED_OUTPUT_TYPE_ENCODED;
+import static androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR;
 import static androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC;
 import static androidx.media3.transformer.ExportException.ERROR_CODE_FAILED_RUNTIME_CHECK;
 import static androidx.media3.transformer.ExportException.ERROR_CODE_MUXING_FAILED;
@@ -753,6 +754,13 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
               getDecoderOutputColor(
                   getValidColor(firstAssetLoaderInputFormat.colorInfo),
                   isMediaCodecToneMappingRequested);
+          // Klipp: the transfer the app chose for this file, not the first input's (see KlippHdrOutput)
+          @Nullable Integer klippTransfer = KlippHdrOutput.transferFor(muxerWrapper.klippOutputPath());
+          if (klippTransfer != null
+              && transformationRequest.hdrMode == HDR_MODE_KEEP_HDR
+              && ColorInfo.isTransferHdr(decoderOutputColor)) {
+            decoderOutputColor = decoderOutputColor.buildUpon().setColorTransfer(klippTransfer).build();
+          }
           firstFormat =
               firstAssetLoaderInputFormat.buildUpon().setColorInfo(decoderOutputColor).build();
         } else if (MimeTypes.isImage(assetLoaderOutputFormat.sampleMimeType)) {

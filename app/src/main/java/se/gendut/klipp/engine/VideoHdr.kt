@@ -31,6 +31,9 @@ object VideoHdr {
         return r
     }
 
+    /** [of] has an answer kept for [uri] as it is now (HDR or SDR) – false: not asked yet, or the file couldn't be read. */
+    fun known(uri: Uri): Boolean = cache.containsKey("$uri|${SourceIds.tag(uri)}")
+
     private fun kindOf(transfer: Int): Kind? = when (transfer) {
         MediaFormat.COLOR_TRANSFER_HLG -> Kind.HLG
         MediaFormat.COLOR_TRANSFER_ST2084 -> Kind.PQ
@@ -43,7 +46,8 @@ object VideoHdr {
         try {
             with(QtMeta) { ex.setSource(context, uri) }
             val f = (0 until ex.trackCount).map { ex.getTrackFormat(it) }.firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
-            true to (if (f != null && f.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) kindOf(f.getInteger(MediaFormat.KEY_COLOR_TRANSFER)) else null)
+            // (no track at all: nothing was read – a file that isn't there, or isn't a media file)
+            (ex.trackCount > 0) to (if (f != null && f.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) kindOf(f.getInteger(MediaFormat.KEY_COLOR_TRANSFER)) else null)
         } finally {
             ex.release()
         }

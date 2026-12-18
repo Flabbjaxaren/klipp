@@ -776,11 +776,28 @@ object CompositionBuilder {
         }.distinct()
     }
 
-    /** Is there HDR material among the video clips? [probe] = probe files not yet probed (not on the main thread). */
+    /**
+     * Is there HDR material among the video clips? [probe] = probe files not yet probed (not on the main thread) – every
+     * file, not only up to the first HDR one: the build and the receipt then read each clip's answer from the cache
+     * (Perf.cachedHdr), and one that was never asked counted as SDR there (review of 518).
+     */
     fun anyHdr(context: Context, s: Snapshot, probe: Boolean = false, uriOf: (Long) -> Uri?): Boolean {
         val q = s.visibleVideo().sequence ?: return false
         return q.video.flatMap { it.clips }.filter { it.text == null }.mapNotNull { uriOf(it.item) }.distinct()
-            .any { (if (probe) Perf.isHdr(context, it) else Perf.cachedHdr(it)) == true }
+            .map { (if (probe) Perf.isHdr(context, it) else Perf.cachedHdr(it)) == true }.any { it }
+    }
+
+    /**
+     * Blocking (probes). The seen video clips whose file can't be told HDR or SDR (Perf.isHdr null: neither the phone's
+     * extractor nor the file's own boxes could be read) – their names. An export doesn't take such a clip as SDR without
+     * a word: it stops and names it (a file that can't be read can't be exported anyway).
+     */
+    fun hdrUnknownNames(context: Context, s: Snapshot, uriOf: (Long) -> Uri?): List<String> {
+        val q = s.visibleVideo().sequence ?: return emptyList()
+        return q.video.flatMap { it.clips }.filter { it.text == null && it.enabled }.mapNotNull { c ->
+            val u = uriOf(c.item)?.takeUnless { Stills.isStillFile(it) } ?: return@mapNotNull null
+            c.name.takeIf { Perf.isHdr(context, u) == null }
+        }.distinct()
     }
 
     /**
@@ -2092,6 +2109,9 @@ object Exporter {
         mix: se.gendut.klipp.engine.mix.ContinuousExport.Mix?,
     ): Result<Uri> {
         val anyHdr = withContext(Dispatchers.IO) { CompositionBuilder.anyHdr(context, s, probe = true, uriOf = uriOf) }
+        // (every clip's HDR answer is known before the plan: one that can't be read isn't passed as SDR – see hdrUnknownNames)
+        withContext(Dispatchers.IO) { CompositionBuilder.hdrUnknownNames(context, s, uriOf) }.takeIf { it.isNotEmpty() }
+            ?.let { return Result.failure(IllegalStateException(Str.t(R.string.playback_hdr_unknown, it.joinToString(", ")))) }
         val anyTen = withContext(Dispatchers.IO) { CompositionBuilder.anyTenBit(context, s, uriOf) }
         // what is made: the same plan the export dialog showed (HDR or SDR, 8 or 10 bits, the codec for the size)
         val q0 = s.sequence
@@ -2207,6 +2227,10 @@ object Exporter {
                 ?.let { uriOf(it.item) }?.let { recordedAt(context, it) }
         }.getOrNull()
         val date = if (st.exportDate) System.currentTimeMillis() else firstDate
+        // keeping HDR: the file's transfer is the one decided above (HdrKeep.keepsPq – the titles' white, the black, Dolby
+        // Vision go by it), not Media3's pick of the upper layer's first clip (review of 518; measured: PQ under HLG made
+        // an HLG file while the titles were placed for PQ)
+        hdrKeep?.let { androidx.media3.transformer.KlippHdrOutput.set(out.absolutePath, if (it.pq) androidx.media3.common.C.COLOR_TRANSFER_ST2084 else androidx.media3.common.C.COLOR_TRANSFER_HLG) }
         try {
             val r = exportTo(context, comp, out, name, st, tenBit, expect, onProgress, date)
             val e = r.exceptionOrNull() as? androidx.media3.transformer.ExportException
@@ -2217,6 +2241,7 @@ object Exporter {
             }
             return r
         } finally {
+            androidx.media3.transformer.KlippHdrOutput.clear(out.absolutePath)
             out.delete()
         }
     }

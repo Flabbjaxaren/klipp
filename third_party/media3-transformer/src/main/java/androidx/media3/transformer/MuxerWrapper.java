@@ -147,6 +147,11 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
   private static final long MAX_TRACK_WRITE_AHEAD_US = Util.msToUs(500);
 
   private final String outputPath;
+
+  /** Klipp: the file this writes (see {@link KlippHdrOutput}). */
+  /* package */ String klippOutputPath() {
+    return outputPath;
+  }
   private final Muxer.Factory muxerFactory;
   private final Listener listener;
   private final boolean dropSamplesBeforeFirstVideoSample;

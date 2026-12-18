@@ -179,29 +179,37 @@ object Perf {
     }
 
     /**
-     * Is the file HDR (PQ/HDR10/HDR10+ or HLG)? Phones often record like that. null = unknown. The result
-     * is cached per file content (probing takes a few milliseconds the first time).
+     * Is the file HDR (PQ/HDR10/HDR10+ or HLG)? Phones often record like that. null = unknown (neither the phone's
+     * extractor nor the file's own boxes could be read). The result is cached per file content (probing takes a few
+     * milliseconds the first time).
+     *
+     * HDR when the phone's extractor says so, or when the file's own colour box does ([VideoHdr]: Media3 reads the box
+     * itself, and the chain gets such a file as HDR even where the phone's extractor gives no transfer, an SDR one, or
+     * can't read the file). This is the one answer the export dialog, the plan, the render, the freeze frames and the
+     * receipt go by – they asked VideoHdr and this apart until the review of 518 found them disagreeing.
      */
     fun isHdr(context: Context, uri: Uri): Boolean? {
         val key = hdrKey(uri)
         synchronized(hdrCache) { hdrCache[key]?.let { return it } }
-        val r = runCatching {
+        // (null: the phone's extractor couldn't read it)
+        val fromExtractor = runCatching {
             val ex = MediaExtractor()
             try {
                 ex.setSource(context, uri)
+                // (no track at all: nothing was read – a file that isn't there, or isn't a media file)
+                if (ex.trackCount == 0) return@runCatching null
                 val f = (0 until ex.trackCount).map { ex.getTrackFormat(it) }.firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
-                    ?: return@runCatching false
-                when {
-                    hdrFormat(f) -> true
-                    // no transfer from the phone's extractor (a MOV's colour box it doesn't read): the file's own box, as
-                    // VideoHdr and Media3's own extractor read it – the chain gets that file as HDR
-                    !f.containsKey(MediaFormat.KEY_COLOR_TRANSFER) -> VideoHdr.of(context, uri) != null
-                    else -> false
-                }
+                f != null && hdrFormat(f)
             } finally {
                 ex.release()
             }
-        }.getOrNull() ?: return null
+        }.getOrNull()
+        val r = when {
+            fromExtractor == true -> true
+            runCatching { VideoHdr.of(context, uri) }.getOrNull() != null -> true
+            fromExtractor == false || VideoHdr.known(uri) -> false
+            else -> return null
+        }
         synchronized(hdrCache) { hdrCache[key] = r }
         return r
     }

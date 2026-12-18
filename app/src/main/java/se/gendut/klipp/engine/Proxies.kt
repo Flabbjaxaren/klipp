@@ -319,23 +319,27 @@ object Proxies {
     /**
      * A file known to need a proxy (a MotionCam develop: 4K, 60 fps, 10-bit) is queued now, without waiting for its
      * media info – a relinked file's info can still be empty when [ensure] runs, and it was then marked as checked and
-     * never got a proxy (playback used the 4K original and froze).
+     * never got a proxy (playback used the 4K original and froze). HDR is asked as [ensure] asks it (Perf.isHdr) and
+     * the proxy signed the same way – tone mapping and colour version in its signature, the path used kept with it;
+     * until the review of 518 a requested file was always taken as SDR.
      */
     fun request(context: Context, u: Uri) {
         init(context)
         val k = key(u)
         val gen = clearGen
         Thread({
-            val depth = depthFor(context, u, false)
+            val hdr = Perf.isHdr(context, u) == true
+            val depth = depthFor(context, u, hdr)
             main.post {
                 if (gen != clearGen) return@post
                 // (signed on the main thread: the format then, not the one when the thread began)
-                val sg = sig(shortSide, quality, depth)
+                val tone = askedTone(hdr)
+                val sg = sig(shortSide, quality, depth, tone = tone)
                 checked += k
                 failed.remove(k)
                 if (ready[k]?.sig == sg || progress.containsKey(k)) return@post
                 progress[k] = -1
-                queue.addLast(Job(u, false, depth, shortSide, sg, quality))
+                queue.addLast(Job(u, hdr, depth, shortSide, sg, quality, tone))
                 next()
             }
         }, "proxy-request").apply { isDaemon = true }.start()

@@ -83,3 +83,9 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
   0.1–1 of 7 Mbit/s, blurred. At 240 or 480 (what it lists) the bitrate comes back at once and the export is as fast;
   H.264 and AV1 were the same either way. `videoFormatHook`: the app sees (and in test builds adds to) the encoder's
   format before the encoder is made. `OperatingRateTest` (app tests).
+- New `KlippHdrOutput.java`, `TransformerInternal.createDecodedSampleExporter`, `MuxerWrapper.klippOutputPath`: an export
+  that keeps HDR writes the transfer the app names for its output file, not the first input format's. Media3 takes the
+  output colour from whichever sequence's first input reaches the sample exporter first – with several layers the upper
+  layer's first clip (measured on a OnePlus, build 518: PQ under HLG gave an HLG file, HLG under PQ a PQ file), while the
+  app had placed titles, the black for empty stretches and its Dolby Vision decision for the bottom track's first HDR
+  clip. Only with `HDR_MODE_KEEP_HDR` and an HDR first input; each input is still converted from its own transfer.

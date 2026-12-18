@@ -1966,7 +1966,8 @@ data class HlgInputs(
 fun hlgInputs(context: android.content.Context, s: se.gendut.klipp.engine.Snapshot, grades: Map<Long, se.gendut.klipp.engine.ClipGrade>, uriOf: (Long) -> android.net.Uri?): HlgInputs {
     val clips = s.sequence?.seenVideo().orEmpty().flatMap { it.clips }.filter { it.enabled }
     val hdr = HashMap<android.net.Uri, Boolean>()
-    fun isHdr(item: Long) = uriOf(item)?.let { u -> hdr.getOrPut(u) { runCatching { se.gendut.klipp.engine.VideoHdr.of(context, u) != null }.getOrDefault(false) } } == true
+    // (the same answer the render and the receipt use: Perf.isHdr – see there)
+    fun isHdr(item: Long) = uriOf(item)?.let { u -> hdr.getOrPut(u) { runCatching { se.gendut.klipp.engine.Perf.isHdr(context, u) == true }.getOrDefault(false) } } == true
     val float = androidx.media3.effect.KlippPrecision.highPrecision
     var hdrIn = false
     var toneMapped = 0
