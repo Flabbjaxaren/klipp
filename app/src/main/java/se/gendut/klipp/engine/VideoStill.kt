@@ -99,12 +99,20 @@ object VideoStill {
         check(Looper.myLooper() != Looper.getMainLooper())
         val app = context.applicationContext
         val latch = CountDownLatch(1)
+        // the read's result is taken under [lock] and the read closed with it: a frame the chain hands over after the wait
+        // (a late callback of a read that took too long) is never this read's result – nor a later one's
+        val lock = Any()
+        var open = true
         var result: Frame? = null
         var transformer: Transformer? = null
         // (a file of its own: a freeze frame and the colour page's still may be read at the same time)
         val out = File.createTempFile("still", ".mp4", File(app.cacheDir, "videostill").apply { mkdirs() })
         val (from, endUs) = window(sec, startUs)
-        val capture = Capture(box, from) { b -> result = b; latch.countDown() }
+        val attempt = Attempt(nextAttempt.incrementAndGet(), uri.lastPathSegment ?: "", from, waitMs, android.os.SystemClock.elapsedRealtime(), Thread.currentThread().id)
+        noteAttempt(attempt)
+        val capture = Capture(box, from, attempt) { b ->
+            synchronized(lock) { if (open) { result = b; latch.countDown() } else attempt.late.incrementAndGet() }
+        }
         main.post {
             runCatching {
                 val item = EditedMediaItem.Builder(
@@ -135,14 +143,69 @@ object VideoStill {
                 transformer = t
                 t.start(Composition.Builder(EditedMediaItemSequence.Builder(setOf(androidx.media3.common.C.TRACK_TYPE_VIDEO)).addItem(item).build())
                     .setHdrMode(hdrMode).build(), out.absolutePath)
+                attempt.startedMs = android.os.SystemClock.elapsedRealtime()
             }.onFailure { se.gendut.klipp.CrashReport.note("video still: ${it.message}"); latch.countDown() }
         }
         val done = latch.await(waitMs, TimeUnit.MILLISECONDS)
-        // read (or failed, or too slow): the rest of the clip is not needed
-        main.post { runCatching { transformer?.cancel() }; out.delete() }
+        val got = synchronized(lock) { open = false; result }
+        attempt.endedMs = android.os.SystemClock.elapsedRealtime()
+        attempt.timedOut = !done
+        attempt.ptsUs = got?.ptsUs ?: -1L
+        // read (or failed, or too slow): the rest of the clip is not needed. The job is stopped and its file deleted before
+        // this returns – Transformer.cancel() returns once the job is released – so a next read (a freeze frame's second
+        // try) never runs beside it. (Before, both were only posted: the second try could start while the first ran on.)
+        val cleaned = CountDownLatch(1)
+        main.post {
+            try {
+                transformer?.let { tr -> attempt.progressState = runCatching { tr.getProgress(androidx.media3.transformer.ProgressHolder()) }.getOrDefault(-1) }
+                runCatching { transformer?.cancel() }
+            } finally {
+                out.delete()
+                attempt.tempLeft = out.exists()
+                attempt.cleanedMs = android.os.SystemClock.elapsedRealtime()
+                cleaned.countDown()
+            }
+        }
+        if (!cleaned.await(CLEANUP_WAIT_MS, TimeUnit.MILLISECONDS)) se.gendut.klipp.CrashReport.note("video still: not stopped within $CLEANUP_WAIT_MS ms")
         if (!done) se.gendut.klipp.CrashReport.note("video still: took longer than $waitMs ms")
-        return result
+        return got
     }
+
+    /** How long a read waits for its job to be stopped and its file deleted (the main thread does it). */
+    private const val CLEANUP_WAIT_MS = 5_000L
+
+    /**
+     * One read through the chain, for tests and the bridge: when it was asked for ([createdMs]), its job started
+     * ([startedMs]: Transformer.start returned) and the wait ended ([endedMs], [timedOut]); whether the chain had been set up
+     * ([configured]) and drawn frames ([drawn]) by then – a read that timed out with its job running; the job's progress
+     * state when it was stopped ([progressState], Transformer.PROGRESS_STATE_*; −1 none); when it was stopped and its file
+     * deleted ([cleanedMs], [tempLeft]); frames the chain handed over after the wait ([late]: never taken).
+     */
+    class Attempt(val id: Int, val name: String, val fromUs: Long, val waitMs: Long, val createdMs: Long,
+                  /** The thread that asked (a picture's tries run one after the other on one thread). */
+                  val thread: Long = -1L) {
+        @Volatile var startedMs = -1L
+        @Volatile var endedMs = -1L
+        @Volatile var timedOut = false
+        @Volatile var ptsUs = -1L
+        @Volatile var configured = false
+        @Volatile var configuredMs = -1L
+        val drawn = java.util.concurrent.atomic.AtomicInteger()
+        @Volatile var progressState = -1
+        @Volatile var cleanedMs = -1L
+        @Volatile var tempLeft = false
+        val late = java.util.concurrent.atomic.AtomicInteger()
+    }
+
+    private val nextAttempt = java.util.concurrent.atomic.AtomicInteger()
+    private val attempts = java.util.concurrent.ConcurrentLinkedDeque<Attempt>()
+    private fun noteAttempt(a: Attempt) { attempts.addLast(a); while (attempts.size > 64) attempts.pollFirst() }
+
+    /** The latest reads (test builds' bridge). */
+    fun attemptsForTest(): List<Attempt> = attempts.toList()
+
+    /** The read files still in the cache folder (test builds' bridge: none once every read has returned). */
+    fun tempFilesForTest(context: Context): Int = File(context.applicationContext.cacheDir, "videostill").listFiles()?.size ?: 0
 
     /**
      * The read's span of the file (µs, clipping start and end): from [startUs] (null: 1 ms before [sec], as playback's
@@ -159,10 +222,10 @@ object VideoStill {
      * the clipped read starts, plus the time Media3 gives it – Media3 counts a clipped item's frames from its start);
      * passes every frame on unchanged.
      */
-    private class Capture(private val box: Int, private val fromUs: Long, private val onRead: (Frame?) -> Unit) : GlEffect {
-        override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(box, fromUs, onRead, useHdr)
+    private class Capture(private val box: Int, private val fromUs: Long, private val attempt: Attempt, private val onRead: (Frame?) -> Unit) : GlEffect {
+        override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(box, fromUs, attempt, onRead, useHdr)
 
-        private class Program(private val box: Int, private val fromUs: Long, private val onRead: (Frame?) -> Unit, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
+        private class Program(private val box: Int, private val fromUs: Long, private val attempt: Attempt, private val onRead: (Frame?) -> Unit, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
             private val copy = program(COPY)
             // built before any use() (see GlProgram build is current)
             private val encode = program(ENCODE)
@@ -174,9 +237,14 @@ object VideoStill {
                 setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
             }
 
-            override fun configure(inputWidth: Int, inputHeight: Int): Size { w = inputWidth; h = inputHeight; return Size(inputWidth, inputHeight) }
+            override fun configure(inputWidth: Int, inputHeight: Int): Size {
+                w = inputWidth; h = inputHeight
+                if (!attempt.configured) { attempt.configured = true; attempt.configuredMs = android.os.SystemClock.elapsedRealtime() }
+                return Size(inputWidth, inputHeight)
+            }
 
             override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+                attempt.drawn.incrementAndGet()
                 try {
                     if (!done && w > 0 && h > 0) {
                         done = true

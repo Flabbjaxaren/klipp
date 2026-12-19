@@ -154,6 +154,10 @@ class SourceSampler(fps: Double) {
     }
 
     /** The frame at [tauUs] (timeline): its presentation time (a slot, µs), or null when it is shown on no slot. */
+    /** [TauTrace]: the slot the last frame was given (before a slot already shown drops it). */
+    var lastCForTrace = Long.MIN_VALUE
+        private set
+
     fun next(tauUs: Long): Long? {
         var c = grid.slotOf(tauUs)
         if (k0 != Long.MIN_VALUE) {
@@ -162,6 +166,7 @@ class SourceSampler(fps: Double) {
             if (pin && first && c > k0 && tauUs < segStart + firstTime) c = k0
             if (pin && c < k0) c = k0
         }
+        lastCForTrace = c
         first = false
         // a later frame of a slot already shown (slots only rise with τ: the frame before had this one)
         if (lastSlot != Long.MIN_VALUE && c <= lastSlot) return null
@@ -259,7 +264,10 @@ class FillPlanner(
     override fun next(ptsUs: Long): LongArray {
         val tl = ptsUs + originUs
         if (!started) { sampler.startSegment(tl, nominalUs, itemEndUs, pinFirst); started = true }
-        val at = sampler.next(tl) ?: return LongArray(0).also { CutTrace.log("fill", "seg=$segStartUs in=$ptsUs drop") }
+        val at = sampler.next(tl) ?: return LongArray(0).also {
+            CutTrace.log("fill", "seg=$segStartUs in=$ptsUs drop")
+            if (TauTrace.on) TauTrace.log("fill segStart=$segStartUs origin=$originUs in=$ptsUs tl=$tl slot=${sampler.lastCForTrace} out=drop")
+        }
         val slot = Math.round(at / grid.stepUs)
         val out = ArrayList<Long>()
         if (last != Long.MIN_VALUE) for (k in last + 1 until slot) grid.timeOf(k).let { if (filled(it)) out += it - originUs }
@@ -271,6 +279,7 @@ class FillPlanner(
         keptPts = ptsUs
         last = slot
         CutTrace.log("fill", "seg=$segStartUs in=$ptsUs out=$out")
+        if (TauTrace.on) TauTrace.log("fill segStart=$segStartUs origin=$originUs in=$ptsUs tl=$tl slot=${sampler.lastCForTrace} out=${out.joinToString(",")}")
         return out.toLongArray()
     }
 

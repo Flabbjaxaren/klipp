@@ -322,8 +322,16 @@ object FrameHolds {
 
     /** Test builds (the bridge): pictures taken from now on come from Android's frame grabber, as when the chain fails. */
     @Volatile var grabberForTest = false
-    /** Test builds (the bridge): the first read of every picture from now on gives no frame, as when it times out. */
+    /**
+     * Test builds (the bridge): the first read of every picture from now on is skipped and gives no frame – a simulated
+     * missing result (no job runs); [shortWaitForTest] makes a real timeout.
+     */
     @Volatile var failFirstReadForTest = false
+    /**
+     * Test builds (the bridge): the first `second` reads of every picture wait only `first` ms – a real timeout, its job
+     * still running (see VideoStill.Attempt for what it had done by then).
+     */
+    @Volatile var shortWaitForTest: Pair<Long, Int>? = null
 
     /** One picture taken: which frame and how long it took (test builds read it through the bridge). */
     class Taken(val name: String, val sec: Double, val pick: String, val targetUs: Long, val findMs: Long, val reads: Int, val readMs: Long, val tries: Int, val chain: Boolean)
@@ -352,8 +360,9 @@ object FrameHolds {
         var tries = 0
         val read = {
             tries++
+            val w = shortWaitForTest?.takeIf { tries <= it.second }?.first ?: waitMs
             if (failFirstReadForTest && tries == 1) null
-            else VideoStill.grabFrame(c, uri, target / 1e6, side, waitMs, tone, hlg = hlg, startUs = found.readFromUs)?.takeIf { f ->
+            else VideoStill.grabFrame(c, uri, target / 1e6, side, w, tone, hlg = hlg, startUs = found.readFromUs)?.takeIf { f ->
                 (f.ptsUs == target).also { if (!it) se.gendut.klipp.CrashReport.note("freeze frame: the chain gave the frame at ${f.ptsUs} µs for ${target} µs (${uri.lastPathSegment})") }
             }
         }
@@ -381,6 +390,34 @@ object FrameHolds {
         }
     }
 
+    /** The clip's in point and source frame time on the timeline (µs) the rule needs for a freeze frame at [secUs]. */
+    private fun ruleInputs(c: Context, uri: Uri, secUs: Long, pick: HoldPick.Shown): Pair<Long, Long> {
+        val inRaw = (secUs - Math.round(pick.backUs * pick.speed)).coerceAtLeast(0L)
+        // the clip's in point as playback and the export have it – FrameSnap's own answer for that clip (read, or the
+        // raw in point when its file couldn't be read there), not a reading of its own: a failed read threw here and
+        // ended the freeze frame (review of 521), and a different answer would freeze another frame than the clip shows
+        val snapped = FrameSnap.inPointUs(c, uri, inRaw, nearUs = inPointNearUs(pick.speed))
+        val nominal = MediaProbe.cached(uri)?.fps?.takeIf { it > 0.0 }?.let { Math.round(1e6 / (it * pick.speed)) } ?: 0L
+        return snapped to nominal
+    }
+
+    /**
+     * Test builds (the bridge): how the rule chose a freeze frame's picture – the clip's in point, and every frame from the
+     * clip's start to the slot with its time relative to the segment's start into and out of the rule (to set beside what
+     * playback's rule got, [TauTrace]); the slot relative to the segment's start; the frame chosen.
+     */
+    internal fun explainForTest(c: Context, uri: Uri, sec: Double, pick: HoldPick.Shown): Pair<Long, Triple<List<HoldTarget.ShownRule.Row>, Long, HoldTarget.ShownRule.Choice?>> {
+        val (snapped, nominal) = ruleInputs(c, uri, Math.round(sec * 1e6), pick)
+        return snapped to HoldTarget.ShownRule(pick, snapped, nominal).explain(HoldTarget.media3(c, uri))
+    }
+
+    /**
+     * How far (µs) a freeze frame's in point – its source time less the time back to the piece's start times the speed –
+     * may lie from the clip's own (both from the same tick times): each rounding is half a µs, the time back's is
+     * multiplied by the speed.
+     */
+    private fun inPointNearUs(speed: Double) = 2L + Math.ceil(speed).toLong()
+
     /** The frame to read ([us]) and where the chain's read of it starts ([readFromUs]: just after the frame before it, at most 1 ms early). */
     class Target(val us: Long, val readFromUs: Long, val reads: Int)
 
@@ -389,16 +426,9 @@ object FrameHolds {
      * freeze-frame clip the moving clip's in point is put on its first frame by [FrameSnap]'s own reading of this file,
      * as playback and the export put it, and the segment starts with playback's nominal frame time (Playback.nominalUs).
      */
-    internal fun targetOf(c: Context, uri: Uri, sec: Double, pick: HoldPick): Target {
-        val samples = HoldTarget.media3(c, uri)
+    internal fun targetOf(c: Context, uri: Uri, sec: Double, pick: HoldPick, samples: HoldTarget.Samples = HoldTarget.media3(c, uri)): Target {
         val secUs = Math.round(sec * 1e6)
-        var snapped = 0L
-        var nominal = 0L
-        if (pick is HoldPick.Shown) {
-            val inRaw = (secUs - Math.round(pick.backUs * pick.speed)).coerceAtLeast(0L)
-            snapped = FrameSnap.firstFrameUs(c, uri, inRaw) ?: inRaw
-            nominal = MediaProbe.cached(uri)?.fps?.takeIf { it > 0.0 }?.let { Math.round(1e6 / (it * pick.speed)) } ?: 0L
-        }
+        val (snapped, nominal) = if (pick is HoldPick.Shown) ruleInputs(c, uri, secUs, pick) else 0L to 0L
         val found = HoldTarget.find(pick, secUs, snapped, nominal, samples)
         // the frame before it (a read from 1 ms early must not take that one)
         val before = runCatching { samples.read((found.us - 1000).coerceAtLeast(0L), found.us).times.lastOrNull { it < found.us } }.getOrNull()

@@ -38,12 +38,52 @@ object FrameSnap {
     private const val LEAD_US = 1_000L
     private const val NONE = Long.MIN_VALUE
 
-    /** "uri|in point µs" → the first frame's time (µs), [NONE] when it couldn't be read. */
+    /**
+     * "uri|generation|in point µs" → the first frame's time (µs), [NONE] when it was read and couldn't be (the file can't
+     * be opened, has no video, or no frame there). The file's generation ([SourceIds.tag]): a file changed under the same
+     * address is read again – an answer belongs to the content it was read from.
+     */
     private val cache = ConcurrentHashMap<String, Long>()
     private val pending = ConcurrentHashMap.newKeySet<String>()
 
-    private fun key(uri: Uri, inUs: Long) = "$uri|$inUs"
+    private fun key(uri: Uri, inUs: Long) = "$uri|${SourceIds.tag(uri)}|$inUs"
     private fun us(sec: Double) = Math.round(sec * 1e6)
+
+    /** What is known of the first frame for an in point: read ([At]), read and failed ([Failed]), or not read yet ([NotRead]). */
+    sealed interface Answer {
+        data class At(val us: Long) : Answer
+        data object Failed : Answer
+        data object NotRead : Answer
+    }
+
+    /** The answer for in point [inUs] (µs) in [uri] (its current generation), as playback and the export use it. */
+    fun answer(uri: Uri, inUs: Long): Answer = when (val v = cache[key(uri, inUs)]) {
+        null -> Answer.NotRead
+        NONE -> Answer.Failed
+        else -> Answer.At(v)
+    }
+
+    /**
+     * The in point (µs) a clip with in point [inUs] in [uri] plays from – the same answer [clip] gives playback and the
+     * export: the first frame's time, or [inUs] itself when it couldn't be read. Not read yet: read now, as [await] does,
+     * and kept for them. [nearUs]: an in point computed another way (a freeze frame's, from its time and the pieces before
+     * it) may lie that many µs off the clip's own (both round the same tick time): an answer read for one of those is
+     * that clip's and is taken. Not on the main thread.
+     */
+    fun inPointUs(context: Context, uri: Uri, inUs: Long, nearUs: Long = 0L): Long {
+        val known = (sequenceOf(0L) + (1..nearUs).asSequence().flatMap { sequenceOf(it, -it) })
+            .map { d -> answer(uri, inUs + d) }.firstOrNull { it !is Answer.NotRead }
+        val a = known ?: run { read(context.applicationContext, uri, inUs); answer(uri, inUs) }
+        return (a as? Answer.At)?.us ?: inUs
+    }
+
+    /** Tests: how a file's first frame at an in point is read (null: none). */
+    @androidx.annotation.VisibleForTesting
+    internal var probe: (Context, Uri, Long) -> Long? = { c, u, t -> firstFrameUs(c, u, t) }
+
+    /** Tests: forget every answer. */
+    @androidx.annotation.VisibleForTesting
+    internal fun clearForTest() { cache.clear(); pending.clear() }
 
     /** The clips whose in point is moved: moving pictures read forwards from a file. */
     private fun applies(c: ClipSnap) = c.text == null && c.hold == null && !c.reverse && c.speed > 0.0
@@ -51,8 +91,7 @@ object FrameSnap {
     /** [c] with its in point on its first frame in [uri] (the file its picture is read from) – unchanged while that isn't known. */
     fun clip(c: ClipSnap, uri: Uri?): ClipSnap {
         if (uri == null || !applies(c)) return c
-        val t = cache[key(uri, us(c.sourceIn))] ?: return c
-        if (t == NONE) return c
+        val t = (answer(uri, us(c.sourceIn)) as? Answer.At)?.us ?: return c
         val sec = t / 1e6
         return if (sec == c.sourceIn) c else c.copy(sourceIn = sec)
     }
@@ -92,7 +131,7 @@ object FrameSnap {
     }
 
     private fun read(context: Context, uri: Uri, inUs: Long) {
-        val v = runCatching { firstFrameUs(context, uri, inUs) }.getOrNull()
+        val v = runCatching { probe(context, uri, inUs) }.getOrNull()
         cache[key(uri, inUs)] = v ?: NONE
     }
 

@@ -260,16 +260,18 @@ class FrameRateEffect(
     val pick: PausedPick? = null,
     /** See [Streams]. */
     val cutsUs: LongArray = LongArray(0),
+    /** Which build the rule runs in (play, export, render) – for [TauTrace] only. */
+    val traceLabel: String = "",
 ) : androidx.media3.effect.GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): androidx.media3.effect.GlShaderProgram =
-        Program(Streams(fps, startsUs, originUs, nominalUs, itemEnds && startsUs.isNotEmpty(), cutAtStart, cutsUs), pick)
+        Program(Streams(fps, startsUs, originUs, nominalUs, itemEnds && startsUs.isNotEmpty(), cutAtStart, cutsUs), pick, traceLabel, originUs)
 
     /**
      * Frames that aren't needed are handed back at once – as Media3's own frame dropping does: the input texture is
      * released to the stage before and the next frame is asked for (the frame never reaches the output, so this stage
      * holds nothing). The others pass through unchanged (only the timestamp changes).
      */
-    private class Program(private val rule: Streams, private val pick: PausedPick?) : androidx.media3.effect.PassthroughShaderProgram() {
+    private class Program(private val rule: Streams, private val pick: PausedPick?, private val label: String = "", private val originUs: Long = 0L) : androidx.media3.effect.PassthroughShaderProgram() {
         override fun queueInputFrame(gl: androidx.media3.common.GlObjectsProvider, tex: androidx.media3.common.GlTextureInfo, presentationTimeUs: Long) {
             val ruled = rule.next(presentationTimeUs)
             // a paused seek: the rule runs over every frame, only the slot's frame is shown (at its own presented time);
@@ -281,6 +283,8 @@ class FrameRateEffect(
             }
             // (diagnostics: every frame's time into and out of the rule, the cut trace)
             if (CutTrace.on) CutTrace.log("rate", "in=$presentationTimeUs out=${out ?: "drop"}")
+            // (test builds: the same with the rule's segment and slot – read after it decided)
+            if (TauTrace.on) TauTrace.log("rate $label in=$presentationTimeUs origin=$originUs seg=${rule.segForTrace} segStart=${rule.segStartForTrace} slot=${rule.slotForTrace} ruled=${ruled ?: "drop"} out=${out ?: "drop"}")
             if (out == null) {
                 inputListener.onInputFrameProcessed(tex)
                 inputListener.onReadyToAcceptInputFrame()
@@ -324,6 +328,11 @@ class FrameRateEffect(
         private var lastOut = Long.MIN_VALUE
 
         fun reset() { sampler.reset(); seg = Int.MIN_VALUE; prevIn = Long.MIN_VALUE; lastOut = Long.MIN_VALUE }
+
+        /** [TauTrace]: the segment the last frame was counted in (−1 before the first start), its start (µs), and its slot. */
+        val segForTrace: Int get() = seg
+        val segStartForTrace: Long get() = if (seg < 0) 0L else startsUs[seg]
+        val slotForTrace: Long get() = sampler.lastCForTrace
 
         fun next(tUs: Long): Long? {
             // the segment the frame belongs to (its first frame is read up to LEAD early); a new one starts a new stream

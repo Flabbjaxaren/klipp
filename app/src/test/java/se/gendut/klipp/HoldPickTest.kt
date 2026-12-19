@@ -12,6 +12,8 @@ import se.gendut.klipp.engine.ClipSnap
 import se.gendut.klipp.engine.FrameGrid
 import se.gendut.klipp.engine.FrameHolds
 import se.gendut.klipp.engine.FrameRateEffect
+import se.gendut.klipp.engine.SourceIds
+import se.gendut.klipp.engine.FrameSnap
 import se.gendut.klipp.engine.HoldPick
 import se.gendut.klipp.engine.HoldPicks
 import se.gendut.klipp.engine.HoldTarget
@@ -53,8 +55,10 @@ class HoldPickTest {
      * Playback's frame at the slot of timeline time [tUs] for a clip that starts at [segStartUs] with in point [inRawUs]
      * (FrameSnap: on its first frame), at [speed], ending at [segEndUs]: every frame from the clip's start through the rule.
      */
-    private fun truth(f: File, fps: Double, speed: Double, segStartUs: Long, inRawUs: Long, tUs: Long, segEndUs: Long, nominalUs: Long): Long? {
-        val snapped = f.times.firstOrNull { it >= inRawUs - 1000 } ?: return null
+    private fun truth(f: File, fps: Double, speed: Double, segStartUs: Long, inRawUs: Long, tUs: Long, segEndUs: Long, nominalUs: Long,
+                      /** false: the in point as it is (FrameSnap had no answer – the file couldn't be read there). */
+                      snap: Boolean = true): Long? {
+        val snapped = if (!snap) inRawUs else f.times.firstOrNull { it >= inRawUs - 1000 } ?: return null
         val lead = minOf(1000L, snapped)
         val clipStart = snapped - lead
         val grid = FrameGrid(fps)
@@ -188,6 +192,131 @@ class HoldPickTest {
         val ntsc = cfr(30_000.0 / 1001, 10.0)
         check("29.97 on 30", ntsc, 30.0, 1.0, 0L, 0L, slots(30.0, 0L, 8_000_000L))
         check("30 on 29.97", f30, 30_000.0 / 1001, 1.0, 0L, 0L, slots(30_000.0 / 1001, 0L, 8_000_000L))
+    }
+
+    /**
+     * 522 (review of 521): the freeze frame's in point is FrameSnap's own answer for the clip – what playback and the export
+     * play the clip from – not a reading of its own, which threw when Android's reader failed on a file Media3 reads. Read
+     * now when not read yet; a failed read keeps the raw in point, as the clip has it, and is not read again; an answer
+     * belongs to the file's generation. Each time the freeze frame is the frame the moving clip shows.
+     */
+    @Test fun theInPointIsFrameSnapsOwnAnswer() {
+        val c = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        SourceIds.resetForTest(c.filesDir)
+        FrameSnap.clearForTest()
+        val u = Uri.parse("file:///nowhere/snap.mp4")
+        // frames 0.6 of a slot after the slots: on the in point's first frame they lie on the slots, from the raw in point
+        // each lies past the middle – the slot then shows another frame
+        val f = cfr(30.0, 6.0, 20_000L)
+        val segStart = 2_000_000L
+        val inRaw = 500_000L
+        val t = 2_266_667L
+        val p = pick(30.0, 1.0, segStart, t, 3_000_000L)
+        val secUs = inRaw + (t - segStart)
+        val snappedFrame = truth(f, 30.0, 1.0, segStart, inRaw, t, 3_000_000L, 0L)
+        val rawFrame = truth(f, 30.0, 1.0, segStart, inRaw, t, 3_000_000L, 0L, snap = false)
+        assertNotEquals("the case tells the two in points apart", snappedFrame, rawFrame)
+        // the moving clip's frame: its in point as playback's FrameSnap.clip gives it, then the rule
+        fun moving(): Long? {
+            val clip = ClipSnap(1, 7, "a", segStart / 1e6, 1.0, inRaw / 1e6, 1.0, null)
+            val inUs = Math.round(FrameSnap.clip(clip, u).sourceIn * 1e6)
+            return truth(f, 30.0, 1.0, segStart, inUs, t, 3_000_000L, 0L, snap = false)
+        }
+        fun frozen() = FrameHolds.targetOf(c, u, secUs / 1e6, p, f.samples).us
+        var calls = 0
+        val firstFrame = f.times.first { it >= inRaw - 1000 }
+        val reads = { _: android.content.Context, _: Uri, _: Long -> calls++; firstFrame }
+        val fails = { _: android.content.Context, _: Uri, _: Long -> calls++; throw java.io.IOException("the phone's reader can't open it") }
+        try {
+            // not read yet: read now (once), kept – playback then has the same in point
+            FrameSnap.probe = reads
+            assertEquals(FrameSnap.Answer.NotRead, FrameSnap.answer(u, inRaw))
+            assertEquals(snappedFrame, frozen())
+            assertEquals(1, calls)
+            assertEquals(snappedFrame, moving())
+            assertEquals(snappedFrame, frozen())
+            assertEquals("read once", 1, calls)
+            // a read that throws: the raw in point, as the clip plays – and not read again (playback keeps the failure too)
+            FrameSnap.clearForTest(); calls = 0
+            FrameSnap.probe = fails
+            assertEquals(rawFrame, frozen())
+            assertEquals(FrameSnap.Answer.Failed, FrameSnap.answer(u, inRaw))
+            assertEquals(rawFrame, moving())
+            FrameSnap.probe = reads
+            assertEquals("a failure kept", rawFrame, frozen())
+            assertEquals(1, calls)
+            // the file changed (a new generation): read again
+            SourceIds.accept(c, u, "a")
+            FrameSnap.clearForTest(); calls = 0
+            FrameSnap.probe = fails
+            assertEquals(rawFrame, frozen())
+            SourceIds.accept(c, u, "b")
+            assertEquals(FrameSnap.Answer.NotRead, FrameSnap.answer(u, inRaw))
+            FrameSnap.probe = reads
+            assertEquals(snappedFrame, frozen())
+            assertEquals(snappedFrame, moving())
+            assertEquals(2, calls)
+            // the clip's own answer, read for its in point a µs away (both round the same tick time): taken, not read again
+            FrameSnap.clearForTest(); calls = 0
+            assertEquals(firstFrame, FrameSnap.inPointUs(c, u, inRaw + 1))
+            FrameSnap.probe = fails
+            assertEquals(snappedFrame, frozen())
+            assertEquals(1, calls)
+        } finally {
+            FrameSnap.probe = { cx, uu, tt -> FrameSnap.firstFrameUs(cx, uu, tt) }
+            FrameSnap.clearForTest()
+            SourceIds.resetForTest()
+        }
+    }
+
+    /**
+     * 522 diagnosis (no rule change): the 60→30 freeze frame that differed on the phone (N521 n30, clip n_60 from 0.5 s at
+     * 50.733333 s, freeze at slot 1537 = 51.233333 s). The freeze frame's rule (ShownRule) takes frame 60 (1.000000 s);
+     * the moving clip shows frame 59 when its frames reach the frame rule 2 µs late – the trace on the phone saw them
+     * 2 µs late (the composition began the item at 50733335, Klipp's start for it is 50733333). Here: which frame the
+     * moving clip shows when its frames come δ µs off Klipp's start, at the three slot phases of 60→30 and late in a
+     * long film. Documents the tie's margin; it changes nothing.
+     */
+    @Test fun aSixtyToThirtyTieTurnsOnMicroseconds() {
+        // the file's frame times as Media3 reads them (time base 1/15360, scaled down to whole µs)
+        val f = File(LongArray(240) { k -> k * 256L * 1_000_000L / 15_360L })
+        val fps = 30.0
+        fun moving(segStartUs: Long, inUs: Long, tUs: Long, deltaUs: Long): Long? {
+            val clipStart = inUs - minOf(1000L, inUs)
+            val rule = FrameRateEffect.Streams(fps, LongArray(0), segStartUs, longArrayOf(0L, 0L), itemEnds = false)
+            var best: Long? = null
+            for (s in f.times) {
+                if (s < clipStart) continue
+                val tau = segStartUs + (s - clipStart) + deltaUs
+                val out = rule.next(tau - segStartUs) ?: continue
+                if (out + segStartUs <= tUs) best = s
+            }
+            return best
+        }
+        val deltas = longArrayOf(-50, -10, -2, -1, 0, 1, 2, 10, 50)
+        val table = StringBuilder("segStart in t | ShownRule | moving clip at δ = ${deltas.joinToString(" ")} µs\n")
+        // (segment start, in point, freeze frame's slot): the phone's case, its neighbours one and two slots on (the
+        // other two phases of 60→30), and the same an hour later
+        val cases = listOf(
+            Triple(50_733_333L, 500_000L, 51_233_333L), Triple(50_766_667L, 500_000L, 51_266_667L), Triple(50_800_000L, 500_000L, 51_300_000L),
+            Triple(3_650_733_333L, 500_000L, 3_651_233_333L),
+        )
+        val flips = ArrayList<Long?>()
+        for ((segStart, inUs, t) in cases) {
+            val p = pick(fps, 1.0, segStart, t, Long.MAX_VALUE)
+            val secUs = inUs + (t - segStart)
+            val shownRule = HoldTarget.find(p, secUs, inUs, 0L, f.samples).us
+            val row = deltas.map { moving(segStart, inUs, t, it) }
+            table.append("$segStart $inUs $t | $shownRule | ${row.joinToString(" ")}\n")
+            // with the time bases alike the two rules agree
+            assertEquals("δ = 0 at $t", shownRule, row[deltas.indexOf(0)])
+            flips += deltas.filter { it >= 0 }.firstOrNull { moving(segStart, inUs, t, it) != shownRule }
+        }
+        println(table)
+        // the phone's case: one µs late still shows frame 60, two µs late frame 59 – the trace's 2 µs
+        assertEquals(1_000_000L, moving(50_733_333L, 500_000L, 51_233_333L, 1))
+        assertEquals(983_333L, moving(50_733_333L, 500_000L, 51_233_333L, 2))
+        assertEquals("the same margin an hour later (nothing in the rule adds up)", flips[0], flips[3])
     }
 
     @Test fun aClipsFirstFramesAndItsEnd() {

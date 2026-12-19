@@ -388,6 +388,8 @@ object CompositionBuilder {
             return upperTail((next - layer.segs[i].end).coerceIn(0.0, UPPER_TAIL), left, fps)
         }
         val layerSegs = layer.segs
+        // (TauTrace: which layer the items belong to; the loop's own `layer` is a clip's layer effect)
+        val traceLayer = if (TauTrace.on) plan.layers.indexOfFirst { it === layer } else -1
         for ((index, seg) in layer.segs.withIndex()) {
             val uri = uriOf(seg.src.item) ?: continue
             // freeze frame: the frame as an image (from the original, see FrameHolds); not ready yet = a gap until it is
@@ -569,9 +571,12 @@ object CompositionBuilder {
                 .apply { if (speed != null) setSpeed(speed) }
                 .build()
             if (seg.start > t + 0.001) {
+                if (TauTrace.on) TauTrace.log("gap layer=$traceLayer before=$index from=$t to=${seg.start}")
                 // live playback with one renderer: the stretch as a black video, read on into by the same renderer (see LiveCuts)
                 val before = layerSegs.getOrNull(index - 1)?.let { p -> originalUriOf(p.src.item) }
-                if (oneRenderer && !multi && !cfr && LiveCuts.gapAsVideo(seg.start - t, before, originalUriOf(seg.src.item))) b.addItem(
+                val gapVideo = oneRenderer && !multi && !cfr && LiveCuts.gapAsVideo(seg.start - t, before, originalUriOf(seg.src.item))
+                if (gapVideo && TauTrace.on) TauTrace.log("gapitem kind=gapvideo sec=${seg.start - t} clipEndUs=${us(seg.start - t)}")
+                if (gapVideo) b.addItem(
                     EditedMediaItem.Builder(clipped(LiveCuts.GAP_URI, 0.0, seg.start - t, 1.0, keyFrameStart = true))
                         .setDurationUs(us(LiveCuts.GAP_LENGTH_S))
                         .setRemoveAudio(true)
@@ -580,6 +585,13 @@ object CompositionBuilder {
                 ) else videoGap(b, seg.start - t, multi || cfr, fps, fit, gapFill(t, seg.start), hdrKeep, t) { a, z -> gapFill(a, z) }
             }
             b.addItem(edited)
+            // (test builds: each item as Media3 gets it – see TauTrace)
+            if (TauTrace.on) {
+                val cc = edited.mediaItem.clippingConfiguration
+                val kind = if (holdVideo != null) "holdvideo" else if (still != null) "image" else "clip"
+                TauTrace.log("item layer=$traceLayer seg=$index clip=${c?.id} kind=$kind segStart=${seg.start} segEnd=${seg.end} clipStartUs=${cc.startPositionUs} clipEndUs=${cc.endPositionUs} " +
+                    "speed=${src.speed} durUs=${edited.durationUs} imageMs=${edited.mediaItem.localConfiguration?.imageDurationMs} tail=$tailSec")
+            }
             t = seg.end + (if (still == null) tailSec else 0.0)
             any = true
         }
@@ -632,6 +644,7 @@ object CompositionBuilder {
         // error"; said what it is instead)
         if (hdr != null && multi) throw HdrBlackMissing()
         val f = if (multi) BlankFrame.file() else null
+        if (TauTrace.on) TauTrace.log("gapitem kind=${if (f == null) "gap" else "image"} sec=$sec gapUs=${us(sec)} imageMs=${Math.round(sec * 1000).coerceAtLeast(1)}")
         if (f == null) { b.addGap(us(sec)); return }
         b.addItem(
             EditedMediaItem.Builder(MediaItem.Builder().setUri(Uri.fromFile(f)).setImageDurationMs(Math.round(sec * 1000).coerceAtLeast(1)).build())
@@ -996,9 +1009,18 @@ object CompositionBuilder {
             // item too) start the rule over, as the export's rebuilt chain does (composition time = timeline − origin)
             // (the segments, with their source frame times, are the same in the export: one rule, see SourceSampler)
             val (starts, nominals) = streamSegments(plan, videoUriOf)
+            // (test builds: what the rule is told – see TauTrace)
+            val traceLabel = if (output == null) "play" else if (range != null) "render" else "export"
+            if (TauTrace.on) {
+                TauTrace.log("plan $traceLabel origin=${Math.round(plan.origin * 1e6)} fps=${s.fps} out=${output?.outputFps(s.fps)} starts=${starts.joinToString(",")} nominals=${nominals.joinToString(",")}")
+                for ((k, sg) in plan.layers.lastOrNull()?.segs.orEmpty().withIndex()) {
+                    val src = when (val x = sg.src) { is SegSrc.Media -> "media item=${x.item} in=${x.srcIn} speed=${x.speed}"; is SegSrc.Still -> "still item=${x.item} sec=${x.sec} pick=${x.pick.tag}" }
+                    TauTrace.log("seg $traceLabel k=$k clip=${sg.clip?.id} start=${sg.start} end=${sg.end} startUs=${Math.round((sg.start - plan.origin) * 1e6)} endUs=${Math.round((sg.end - plan.origin) * 1e6)} cut=${sg.cut} $src")
+                }
+            }
             // (a live clip after a pre-rendered piece begins at a cut: not pinned, see Seg.cut)
             val cutStarts = plan.layers.lastOrNull()?.segs.orEmpty().filter { it.cut }.map { Math.round((it.start - plan.origin) * 1e6) }.toLongArray()
-            if (output == null && s.fps > 0.0) fx += FrameRateEffect(s.fps, starts, nominals, itemEnds = true, originUs = Math.round(plan.origin * 1e6), pick = pick, cutsUs = cutStarts)
+            if (output == null && s.fps > 0.0) fx += FrameRateEffect(s.fps, starts, nominals, itemEnds = true, originUs = Math.round(plan.origin * 1e6), pick = pick, cutsUs = cutStarts, traceLabel = traceLabel)
             // test builds: the output frame readable before the screen's scaling (see FrameProbe)
             if (output == null && se.gendut.klipp.BuildConfig.TEST_HOOKS) fx += FrameProbe.Effect()
             // the export's frame rate and size last (titles and captions are already drawn at the project size)
@@ -1006,7 +1028,7 @@ object CompositionBuilder {
                 // always: clips can have a different (or variable) frame rate than the project – the file gets a constant one
                 val outFps = output.outputFps(s.fps)
                 val cut = range != null && plan.layers.lastOrNull()?.segs?.firstOrNull()?.let { Math.round(it.start * 1e6) !in realStarts } == true
-                if (outFps > 0.0) fx += FrameRateEffect(outFps, starts, nominals, itemEnds = false, originUs = Math.round(plan.origin * 1e6), cutAtStart = cut)
+                if (outFps > 0.0) fx += FrameRateEffect(outFps, starts, nominals, itemEnds = false, originUs = Math.round(plan.origin * 1e6), cutAtStart = cut, traceLabel = traceLabel)
                 // a part of the timeline (pre-rendering): its first frame on its first slot (see StartPinPlanner)
                 if (outFps > 0.0 && range != null) fx += androidx.media3.effect.KlippFrameFill(
                     StartPinPlanner(outFps, Math.round(plan.origin * 1e6), Math.round((visibleFrom ?: plan.origin) * 1e6), starts))

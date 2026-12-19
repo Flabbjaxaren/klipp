@@ -530,8 +530,10 @@ object McpBridge {
         Tool("export_latch", "Test build only (TEST_HOOKS): op=arm holds the next export's copy into Movies halfway (at=copy) or right after its file is published, before the export has noted it (at=published) – until op=release, " +
             "a cancel or seconds (default 60); op=status: idle, armed, held <bytes>, released, cancelled or timed out; op=fail_encode: the next export's encoder fails at 5 %; op=deny_start: the next " +
             "export's foreground start is refused; op=timeout: Android's time limit reached now for the running export service; op=grab_holds (on): freeze frames taken from now on " +
-            "come from Android's frame grabber, as when the video chain fails; op=no_hdr_encoder (on): Media3 finds no encoder that keeps HDR, as on a phone whose encoders answer otherwise than the dialog's check; op=fail_first_hold_read (on): every freeze frame's first read from now on gives no frame (as a timeout), so the second read takes it.",
-            JSONObject().put("op", prop("string", "arm | release | status | fail_encode | deny_start | timeout | grab_holds | no_hdr_encoder | fail_first_hold_read")).put("seconds", prop("number", "how long arm holds at most")).put("at", prop("string", "copy | published")).put("on", prop("boolean", "grab_holds: on or off")), listOf("op")) { a ->
+            "come from Android's frame grabber, as when the video chain fails; op=no_hdr_encoder (on): Media3 finds no encoder that keeps HDR, as on a phone whose encoders answer otherwise than the dialog's check; op=fail_first_hold_read (on): every freeze frame's first read from now on is skipped – no job runs, a simulated missing result – so the second read takes it; " +
+            "op=hold_short_wait (on, ms, tries): the first `tries` reads of every freeze frame wait only `ms` – a real timeout with the job running (film_test op=holds lists the reads).",
+            JSONObject().put("op", prop("string", "arm | release | status | fail_encode | deny_start | timeout | grab_holds | no_hdr_encoder | fail_first_hold_read | hold_short_wait")).put("seconds", prop("number", "how long arm holds at most")).put("at", prop("string", "copy | published")).put("on", prop("boolean", "grab_holds: on or off"))
+                .put("ms", prop("number", "hold_short_wait: the wait (ms)")).put("tries", prop("number", "hold_short_wait: how many first reads")), listOf("op")) { a ->
             val l = se.gendut.klipp.engine.ExportLatch
             when (a.getString("op")) {
                 "arm" -> l.arm(a.optLong("seconds", 60), a.optString("at", "copy"))
@@ -542,8 +544,12 @@ object McpBridge {
                 "timeout" -> { onMain { se.gendut.klipp.engine.ExportTestPoints.timeout() }; return@Tool texts("onTimeout called") }
                 "grab_holds" -> { se.gendut.klipp.engine.FrameHolds.grabberForTest = a.optBoolean("on", true); return@Tool texts("freeze frames from the frame grabber: ${se.gendut.klipp.engine.FrameHolds.grabberForTest}") }
                 "no_hdr_encoder" -> { androidx.media3.transformer.KlippHdrOutput.noHdrEncoderForTest = a.optBoolean("on", true); return@Tool texts("no HDR encoder for Media3: ${androidx.media3.transformer.KlippHdrOutput.noHdrEncoderForTest}") }
-                "fail_first_hold_read" -> { se.gendut.klipp.engine.FrameHolds.failFirstReadForTest = a.optBoolean("on", true); return@Tool texts("every freeze frame's first read gives no frame: ${se.gendut.klipp.engine.FrameHolds.failFirstReadForTest}") }
-                else -> error("op is arm, release, status, fail_encode, deny_start, timeout, grab_holds, no_hdr_encoder or fail_first_hold_read")
+                "fail_first_hold_read" -> { se.gendut.klipp.engine.FrameHolds.failFirstReadForTest = a.optBoolean("on", true); return@Tool texts("every freeze frame's first read is skipped (no job, a simulated missing result): ${se.gendut.klipp.engine.FrameHolds.failFirstReadForTest}") }
+                "hold_short_wait" -> {
+                    se.gendut.klipp.engine.FrameHolds.shortWaitForTest = if (a.optBoolean("on", true)) a.optLong("ms", 40L) to a.optInt("tries", 1) else null
+                    return@Tool texts("freeze frames' first reads wait only: ${se.gendut.klipp.engine.FrameHolds.shortWaitForTest}")
+                }
+                else -> error("op is arm, release, status, fail_encode, deny_start, timeout, grab_holds, no_hdr_encoder, fail_first_hold_read or hold_short_wait")
             }
             texts(l.state)
         },
@@ -941,7 +947,9 @@ object McpBridge {
         if (!BuildConfig.TEST_HOOKS) null else Tool("film_test", "Test build only (TEST_HOOKS): op=unscaled with on=true plays the film unscaled (as before N1: reference 0) " +
             "and rebuilds the player; on=false back to normal. op=preview with short sets the preview size for this session only (0 = full). " +
             "op=proxies with on turns proxies on/off for this session only. op=late with clip and delay_ms forgets the clip's source size and gives it back after the delay. " +
-            "op=holds: the freeze frames' pictures (16-bit, how many full/quick) and the values' range of the latest one a player read (below 0 / above 1 = kept); " +
+            "op=holds: the freeze frames' pictures (16-bit, how many full/quick) and the values' range of the latest one a player read (below 0 / above 1 = kept), the pictures taken lately (taken), " +
+            "the chain's reads (attempts: job started, timed out, stopped, late frames refused) and read files left (temp_files); with clip and explain=true the rule's frames for that freeze frame; " +
+            "op=tau_start / tau_stop / tau_read (from, max): the frame rule's trace (every frame into and out of it, with its segment and slot, and each build's plan and items); " +
             "with clip (a freeze-frame clip): its picture's header (flags chain/tone-mapped/proxy/grabber, size) and value range. " +
             "op=look: where the timeline's look is applied in the preview (path NONE/MAIN/SCREEN/RENDERED, the program stack's tag, API level, the GPU path), " +
             "the stretches with an upper layer and those still waiting for their render (RENDERED: shown only rendered).",
@@ -970,6 +978,13 @@ object McpBridge {
                     Thread({ Thread.sleep(a.optLong("delay_ms", 4000)); se.gendut.klipp.engine.SourceSizes.probed(u, m.width, m.height) }, "late-size").start()
                     texts("size of ${u.lastPathSegment} forgotten; back in ${a.optLong("delay_ms", 4000)} ms")
                 }
+                // 522: the frame rule's trace (TauTrace) – start (clears), stop, read lines from a number on
+                "tau_start" -> { se.gendut.klipp.engine.TauTrace.start(); texts("tau trace on") }
+                "tau_stop" -> { se.gendut.klipp.engine.TauTrace.stop(); texts("tau trace off") }
+                "tau_read" -> {
+                    val (lines, next) = se.gendut.klipp.engine.TauTrace.read(a.optInt("from", 0), a.optInt("max", 5000))
+                    texts(JSONObject().put("next", next).put("lines", JSONArray(lines)).toString())
+                }
                 // A15-F23: what the freeze frames hold (device check: a clip with super-whites frozen → hi above 1)
                 "holds" -> {
                     val out = JSONObject().put("summary", se.gendut.klipp.engine.FrameHolds.describe().trim())
@@ -978,6 +993,15 @@ object McpBridge {
                         JSONObject().put("name", t.name).put("sec", t.sec).put("pick", t.pick).put("target_us", t.targetUs).put("find_ms", t.findMs)
                             .put("reads", t.reads).put("read_ms", t.readMs).put("tries", t.tries).put("chain", t.chain)
                     }))
+                    // 522: every read through the chain – when its job started, whether it timed out with the job running, when
+                    // it was stopped and its file deleted, late frames refused – and the read files left
+                    out.put("attempts", JSONArray(se.gendut.klipp.engine.VideoStill.attemptsForTest().map { r ->
+                        JSONObject().put("id", r.id).put("thread", r.thread).put("name", r.name).put("from_us", r.fromUs).put("wait_ms", r.waitMs).put("created_ms", r.createdMs)
+                            .put("started_ms", r.startedMs).put("configured", r.configured).put("configured_ms", r.configuredMs).put("drawn", r.drawn.get())
+                            .put("ended_ms", r.endedMs).put("timed_out", r.timedOut).put("pts_us", r.ptsUs).put("progress_state", r.progressState)
+                            .put("cleaned_ms", r.cleanedMs).put("temp_left", r.tempLeft).put("late", r.late.get())
+                    }))
+                    out.put("temp_files", se.gendut.klipp.engine.VideoStill.tempFilesForTest(activity ?: error("no activity")))
                     if (a.has("clip")) {
                         val c = ctl()
                         val track = c.snapshot.sequence?.video?.firstOrNull { t -> t.clips.any { it.id == a.getLong("clip") } } ?: error("no such clip")
@@ -986,6 +1010,13 @@ object McpBridge {
                         val u = c.uriOf(cl.item) ?: error("no file")
                         val pick = se.gendut.klipp.engine.HoldPicks.forClip(c.snapshot.fps, track.clips, cl)
                         out.put("pick", pick.toString()).put("pick_tag", pick.tag)
+                        // 522: the rule's frames for this freeze frame, relative to its segment's start (beside TauTrace)
+                        if (pick is se.gendut.klipp.engine.HoldPick.Shown && a.optBoolean("explain", false)) {
+                            val (inUs, ex) = se.gendut.klipp.engine.FrameHolds.explainForTest(activity ?: error("no activity"), u, sec, pick)
+                            out.put("rule", JSONObject().put("in_us", inUs).put("slot_rel_us", ex.second)
+                                .put("chosen_us", (ex.third as? se.gendut.klipp.engine.HoldTarget.ShownRule.Choice.Frame)?.us ?: JSONObject.NULL)
+                                .put("rows", JSONArray(ex.first.map { r -> JSONArray().put(r.sourceUs).put(r.tauRelUs).put(r.outRelUs ?: JSONObject.NULL) })))
+                        }
                         val full = se.gendut.klipp.engine.FrameHolds.fullFile(u, sec, pick = pick)
                         val f = full ?: se.gendut.klipp.engine.FrameHolds.file(u, sec, pick = pick) ?: error("no picture yet")
                         val info = f.inputStream().use { se.gendut.klipp.engine.HoldImage.info(it) } ?: error("not a 16-bit freeze frame: ${f.name}")

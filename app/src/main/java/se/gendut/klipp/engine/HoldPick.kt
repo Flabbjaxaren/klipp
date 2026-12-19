@@ -184,7 +184,7 @@ object HoldTarget {
          * The frame shown at the slot from [times] (sorted), read completely from [fromUs] on – [complete]: from the
          * clip's start (or the file's). [Choice.Earlier]: frames before [fromUs] could change the choice.
          */
-        fun choose(times: LongArray, fromUs: Long, complete: Boolean): Choice? {
+        fun choose(times: LongArray, fromUs: Long, complete: Boolean, trace: ((sourceUs: Long, tauUs: Long, outUs: Long?) -> Unit)? = null): Choice? {
             val rule = FrameRateEffect.Streams(p.fps, if (segEnd == Long.MAX_VALUE) LongArray(0) else longArrayOf(segEnd - segStart),
                 segStart, longArrayOf(nominalUs.coerceAtLeast(0L), 0L), itemEnds = true)
             val considered = times.filter { it >= clipStart && it >= fromUs }
@@ -194,7 +194,9 @@ object HoldTarget {
                 val tau = tau(s)
                 // (past the slot, or past the clip's end: Media3's clipped item reads no frame from there)
                 if (tau > lastTau || tau >= segEnd) break
-                val out = rule.next(tau - segStart) ?: continue
+                val out = rule.next(tau - segStart)
+                trace?.invoke(s, tau, out)
+                if (out == null) continue
                 if (out + segStart <= t0 + ownUs) best = s
             }
             if (!complete) {
@@ -207,6 +209,17 @@ object HoldTarget {
             }
             // none at or before the slot (a clip whose first frame lies more than a frame after its start): its first frame
             return (best ?: first)?.let { Choice.Frame(it) }
+        }
+
+        /** One frame through the rule, for comparing with what playback's rule got ([TauTrace]): times relative to the segment's start. */
+        class Row(val sourceUs: Long, val tauRelUs: Long, val outRelUs: Long?)
+
+        /** Every frame of the clip up to the slot through the rule, read from the clip's start; the slot ([t0]) and the segment's start. */
+        fun explain(samples: Samples): Triple<List<Row>, Long, Choice?> {
+            val r = samples.read(clipStart, lastSource)
+            val rows = ArrayList<Row>()
+            val c = choose(r.times, r.fromUs, complete = true) { s, tau, out -> rows += Row(s, tau - segStart, out) }
+            return Triple(rows, t0 - segStart, c)
         }
 
         fun find(samples: Samples): Found {
