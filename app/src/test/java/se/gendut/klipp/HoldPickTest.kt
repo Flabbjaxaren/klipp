@@ -613,48 +613,130 @@ class HoldPickTest {
     }
 
     /**
-     * 523 diagnosis (no rule change): the freeze frame's rule is evaluated at a normalized slot (ShownRule.K0) instead of
-     * the real one. The slots' times are rounded on the absolute grid, so relative to the freeze frame's slot they can lie
-     * 1 µs otherwise at K0 than at the real slot (30, 24, 60, 29.97 fps: the step isn't a whole µs; 25 and 50: it is).
-     * Here: the same freeze frames chosen at K0, at the real slot, and by playback's rule run over every frame from the
-     * clip's start (truth), at clip starts on all three slot phases – how often K0 alone takes another frame.
+     * 525 (review of 523/524): the freeze frame's rule runs at its own slot on the project's grid ([HoldPick.Shown.slot]).
+     * 522–524 ran it at a normalized slot (ShownRule.K0); the slots' times are rounded to whole µs on the absolute grid, so
+     * relative to the freeze frame they lay 1 µs otherwise there (30, 24, 60, 29.97 as the number: the step isn't a whole µs
+     * nor periodic with a short period). Here, through the timeline's own path (clips → HoldPicks.forClip → HoldTarget.find),
+     * freeze frames at clip starts on every slot phase against playback's rule run over every frame from the clip's start
+     * (truth): none may differ. The normalized slot's choices are counted beside them, for the record (60p on 30p and on
+     * 29.97: 832 of 5760).
      */
-    @Test fun theNormalizedSlotAgainstTheRealOne() {
-        val table = StringBuilder("fps file | cases | K0 ≠ truth | real slot ≠ truth | first K0 case (segStart in t: K0 real truth)\n")
+    @Test fun theFreezeFramesOwnSlotIsPlaybacksChoice() {
+        val table = StringBuilder("fps file | cases | own slot ≠ truth | K0 ≠ truth | first K0 case (segStart in t: K0 own truth)\n")
         fun run(fps: Double, fileName: String, times: LongArray): Pair<Int, Int> {
             val f = File(times)
             val g = FrameGrid(fps)
-            var n = 0; var k0Off = 0; var realOff = 0; var first: String? = null
+            var n = 0; var k0Off = 0; var ownOff = 0; var first: String? = null
             for (m in 30L..35L) for (i in 0 until 40) for (j in 1L..24L) {
                 val segStart = g.timeOf(m)
                 val inRaw = f.times[i] + 1000
                 val t = g.timeOf(m + j)
-                val snapped = f.times.first { it >= inRaw - 1000 }
-                val p = HoldPick.Shown(fps, 1.0, 0L, t - segStart, Long.MAX_VALUE, inRaw)
-                val atK0 = HoldTarget.ShownRule(p, snapped, 0L).find(f.samples).us
-                val atReal = HoldTarget.ShownRule(p, snapped, 0L, slot = m + j).find(f.samples).us
+                val p = pick(fps, 1.0, segStart, t, Long.MAX_VALUE, inRaw)
+                assertEquals("the pick's slot is the freeze frame's own", m + j, p.slot)
+                val snapped = f.times.first { it >= p.inUs - 1000 }
+                val own = HoldTarget.find(p, inRaw + (t - segStart), snapped, 0L, f.samples).us
+                val atK0 = HoldTarget.ShownRule(p, snapped, 0L, slot = HoldTarget.ShownRule.K0).find(f.samples).us
                 val want = truth(f, fps, 1.0, segStart, inRaw, t, Long.MAX_VALUE, 0L)
                 n++
-                if (atK0 != want) { k0Off++; if (first == null) first = "$segStart $inRaw $t: $atK0 $atReal $want" }
-                if (atReal != want) realOff++
+                if (own != want) ownOff++
+                if (atK0 != want) { k0Off++; if (first == null) first = "$segStart $inRaw $t: $atK0 $own $want" }
             }
-            table.append("$fps $fileName | $n | $k0Off | $realOff | ${first ?: "-"}\n")
-            return k0Off to realOff
+            table.append("$fps $fileName | $n | $ownOff | $k0Off | ${first ?: "-"}\n")
+            return ownOff to k0Off
         }
         val f60us = LongArray(600) { k -> Math.round(k * 1e6 / 60) }
         val f60tb = LongArray(600) { k -> k * 256L * 1_000_000L / 15_360L }
         val f48 = LongArray(600) { k -> Math.round(k * 1e6 / 48) }
         val f50 = LongArray(600) { k -> k * 20_000L }
         val f5994 = LongArray(600) { k -> Math.round(k * 1001e6 / 60_000) }
-        val r30a = run(30.0, "60p µs", f60us)
-        val r30b = run(30.0, "60p tb15360", f60tb)
-        val r24 = run(24.0, "48p", f48)
-        val r25 = run(25.0, "50p", f50)
-        val r2997 = run(30_000.0 / 1001, "59.94p", f5994)
+        val rows = listOf(
+            run(30.0, "60p µs", f60us), run(30.0, "60p tb15360", f60tb), run(24.0, "48p", f48), run(25.0, "50p", f50),
+            run(30_000.0 / 1001, "59.94p", f5994),
+            // a project's 29.97 is often the number itself (FRAME_RATES, standardFps), not 30000/1001: another grid
+            run(29.97, "59.94p", f5994),
+        )
         println(table)
-        // evaluated at the real slot the rule is playback's (the normalization is the only difference)
-        for (r in listOf(r30a, r30b, r24, r25, r2997)) assertEquals(0, r.second)
-        // 25 fps: a whole-µs step, K0 changes nothing
-        assertEquals(0, r25.first)
+        for (r in rows) assertEquals("own slot ≠ truth\n$table", 0, r.first)
+        // the cases the normalized slot got wrong are among those checked (the test would have caught it)
+        assertTrue("K0 cases present\n$table", rows[0].second > 0 && rows[5].second > 0)
+    }
+
+    /**
+     * 525: a freeze frame moved by a frame has another pick and another picture (its rule runs at another slot) – each
+     * playback's frame at its place; moved back, the first pick and picture again. Both 29.97s.
+     */
+    @Test fun aFreezeFrameMovedAFrameAndBack() {
+        for ((fps, f) in listOf(30.0 to cfr(60.0, 20.0), 29.97 to File(LongArray(1200) { k -> Math.round(k * 1001e6 / 60_000) }),
+                30_000.0 / 1001 to File(LongArray(1200) { k -> Math.round(k * 1001e6 / 60_000) }))) {
+            val g = FrameGrid(fps)
+            val u = Uri.parse("file:///nowhere/moved.mp4")
+            val inRaw = f.times[7] + 1000
+            fun at(m: Long, j: Long): Pair<HoldPick.Shown, Long> {
+                val segStart = g.timeOf(m); val t = g.timeOf(m + j)
+                val p = pick(fps, 1.0, segStart, t, Long.MAX_VALUE, inRaw)
+                val snapped = f.times.first { it >= p.inUs - 1000 }
+                val got = HoldTarget.find(p, inRaw + (t - segStart), snapped, 0L, f.samples).us
+                assertEquals("$fps at slot ${m + j}", truth(f, fps, 1.0, segStart, inRaw, t, Long.MAX_VALUE, 0L), got)
+                return p to got
+            }
+            for (m in 30L..32L) {
+                val (p0, _) = at(m, 10)
+                // the whole of it a frame later (the moving piece and the freeze frame): another slot, another picture
+                val (p1, _) = at(m + 1, 10)
+                assertNotEquals(p0.slot, p1.slot)
+                assertNotEquals(p0.tag, p1.tag)
+                assertNotEquals(FrameHolds.key(u, 1.0, pick = p0), FrameHolds.key(u, 1.0, pick = p1))
+                // the freeze frame a frame later in the same piece
+                val (p2, _) = at(m, 11)
+                assertNotEquals(FrameHolds.key(u, 1.0, pick = p0), FrameHolds.key(u, 1.0, pick = p2))
+                // back: the same pick and the same picture as before
+                val (back, _) = at(m, 10)
+                assertEquals(p0, back)
+                assertEquals(FrameHolds.key(u, 1.0, pick = p0), FrameHolds.key(u, 1.0, pick = back))
+            }
+        }
+    }
+
+    /** 525: the project's frame rate changed – the same clips, another grid: another pick, each its rate's playback frame. */
+    @Test fun theProjectRateChangesThePick() {
+        val f = cfr(60.0, 20.0)
+        val u = Uri.parse("file:///nowhere/rate.mp4")
+        val inRaw = f.times[5] + 1000
+        val segStart = 1_000_000L; val t = 1_400_000L
+        val picks = listOf(30.0, 25.0, 29.97, 30_000.0 / 1001, 24.0).map { fps ->
+            val p = pick(fps, 1.0, segStart, t, Long.MAX_VALUE, inRaw)
+            val snapped = f.times.first { it >= p.inUs - 1000 }
+            assertEquals("$fps", truth(f, fps, 1.0, segStart, inRaw, t, Long.MAX_VALUE, 0L), HoldTarget.find(p, inRaw + (t - segStart), snapped, 0L, f.samples).us)
+            p
+        }
+        assertEquals("every rate its own picture", picks.size, picks.map { FrameHolds.key(u, 1.4, pick = it) }.toSet().size)
+    }
+
+    /**
+     * 525: a part render (a pre-rendered piece, LayerPlanner.slice: its composition starts at the part's start, its origin)
+     * holds the same pick as the whole timeline, the freeze frames' list and every other part – whatever the origin, on a
+     * slot or between two. The slot is the project's, counted from the timeline's 0.
+     */
+    @Test fun aPartRenderPicksAsTheWholeTimeline() {
+        for (fps in listOf(30.0, 29.97, 30_000.0 / 1001, 25.0)) {
+            fun clip(id: Long, start: Double, dur: Double, sourceIn: Double, hold: Double? = null) =
+                ClipSnap(id, 7, "a", start, dur, sourceIn, 1.0, null, hold = hold)
+            val g = FrameGrid(fps)
+            val cut = g.timeOf(61) / 1e6
+            val s = Snapshot(0.0, fps, false, false, listOf(MediaInfo(7, "a", "/a.mp4", 60.0, true, false, 1920, 1080, 60.0, null, null)),
+                SequenceSnap(1920, 1080, 10.0, listOf(TrackSnap(1, "V1", false, false,
+                    listOf(clip(1, 0.0, cut, 1.0005), clip(2, cut, 1.0, 1.0005 + cut, hold = 1.0005 + cut), clip(3, cut + 1.0, 2.0, 1.0005 + cut)))), emptyList()))
+            val whole = LayerPlanner.plan(s) { 60.0 }!!
+            val wholePicks = LayerPlanner.stillSrcsOf(whole).map { it.pick }.distinct()
+            assertEquals(1, wholePicks.size)
+            val p = wholePicks[0] as HoldPick.Shown
+            assertEquals("the project's slot", 61L, p.slot)
+            assertEquals(listOf(p), FrameHolds.holdsOf(s) { Uri.parse("file:///nowhere/a.mp4") }.map { it.pick }.distinct())
+            // parts starting on the timeline's 0, on a slot, between two slots, at the freeze frame's start and inside it
+            for (a in listOf(0.0, g.timeOf(45) / 1e6, g.timeOf(45) / 1e6 + 0.0123, cut, cut + 0.3)) {
+                val part = LayerPlanner.slice(whole, a, cut + 0.9)
+                assertEquals("origin $a at $fps", listOf<HoldPick>(p), LayerPlanner.stillSrcsOf(part).map { it.pick }.distinct())
+            }
+        }
     }
 }

@@ -64,11 +64,13 @@ object FrameHolds {
      * before it (review of 520); 9 = an item's last frames presented at their own times, after their slots, count for the
      * slot (8 took the frame before a clip's last frame at its last slot; test builds only); 10 = the moving clip's in point
      * its own, as the timeline has it, in the pick and its key ([HoldPick.Shown.inUs]; 9 worked it out from the freeze
-     * frame's time and took an answer read for an in point a few µs away – another clip's, review of 522). Pictures of earlier versions (8-bit PNG made from a clamped copy, a
+     * frame's time and took an answer read for an in point a few µs away – another clip's, review of 522); 11 = the rule run at
+     * the freeze frame's own slot on the project's grid, which is in the pick and its key ([HoldPick.Shown.slot]; 10 ran it
+     * at a normalized slot, where the slots' rounding to whole µs fell otherwise – review of 523). Pictures of earlier versions (8-bit PNG made from a clamped copy, a
      * range that cut values, a key without the decoding, a grabbed last frame) and their videos are deleted when the
      * app starts ([clean]) and made again when a timeline needs them.
      */
-    internal const val VERSION = 10
+    internal const val VERSION = 11
     internal const val PREFIX = "h${VERSION}_"
     private const val PART = ".part"
 

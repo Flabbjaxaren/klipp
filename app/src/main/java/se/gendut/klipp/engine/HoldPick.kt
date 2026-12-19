@@ -23,7 +23,11 @@ sealed interface HoldPick {
      * What playback's rule ([FrameRateEffect.Streams], [SourceSampler]) needs:
      * - the timeline's frame rate [fps];
      * - the clip's speed [speed];
-     * - where the freeze frame starts against the slots, [phaseUs]: its start less its first slot's time (µs);
+     * - the freeze frame's first slot [slot] on the project's grid (absolute: counted from the timeline's 0, whatever part
+     *   of it a composition renders) and where the freeze frame starts against it, [phaseUs]: its start less that slot's
+     *   time (µs). The rule runs at that slot itself (review of 523: run at a normalized slot, the slots' rounding to whole
+     *   µs fell otherwise – another frame in 832 of 5760 cases of 60p on 30p and on 29.97 as the number); moved by a
+     *   frame, a freeze frame has another pick and its picture is made again;
      * - where the moving clip began, [backUs] before the freeze frame (timeline µs; 0 = no piece before it: the clip began
      *   there, its first frame pinned to its first slot);
      * - where it ended, [aheadUs] after the freeze frame (timeline µs). Long.MAX_VALUE when no piece follows it, or one
@@ -34,9 +38,9 @@ sealed interface HoldPick {
      *   FrameSnap gives the clip for exactly that one, as playback and the export ask (review of 522: worked out from the
      *   freeze frame's time it could lie a few µs off, and an answer read for another clip's in point was taken).
      */
-    data class Shown(val fps: Double, val speed: Double, val phaseUs: Long, val backUs: Long, val aheadUs: Long, val inUs: Long) : HoldPick {
+    data class Shown(val fps: Double, val speed: Double, val phaseUs: Long, val backUs: Long, val aheadUs: Long, val inUs: Long, val slot: Long) : HoldPick {
         override val tag: String get() = "S" + String.format(java.util.Locale.ROOT, "%.6f/%.9f/", fps, speed) + phaseUs + "/" + backUs + "/" +
-            (if (aheadUs == Long.MAX_VALUE) "-" else aheadUs.toString()) + "/i" + inUs
+            (if (aheadUs == Long.MAX_VALUE) "-" else aheadUs.toString()) + "/i" + inUs + "/k" + slot
     }
 
     /**
@@ -81,11 +85,14 @@ object HoldPicks {
         val after = track.filter { moving(it) && abs(it.start - c.end) < EDGE }.minByOrNull { it.start }
         val t = us(c.start)
         val grid = FrameGrid(fps)
-        val phase = t - grid.timeOf(grid.slotAtOrAfter(t - FrameGrid.LEAD_US))
+        // (the timeline's own time: plans, the list and every composition take their picks from the whole timeline – a
+        // part render's origin never enters, see LayerPlanner.slice)
+        val slot = grid.slotAtOrAfter(t - FrameGrid.LEAD_US)
+        val phase = t - grid.timeOf(slot)
         val back = before?.let { t - us(it.start) } ?: 0L
         val ahead = after?.let { us(it.duration) }?.takeIf { it <= AHEAD_CAP_US } ?: Long.MAX_VALUE
         val inUs = before?.let { us(it.rawSourceIn) } ?: us(c.hold)
-        return HoldPick.Shown(fps, c.speed, phase, back, ahead, inUs)
+        return HoldPick.Shown(fps, c.speed, phase, back, ahead, inUs, slot)
     }
 
     /** Every freeze-frame clip's pick in [s] (clip id → pick), every track. */
@@ -144,7 +151,7 @@ object HoldTarget {
     }
 
     /**
-     * [HoldPick.Shown]'s rule on a normalized timeline: slot [K0] is the freeze frame's first slot, its start [t] lies
+     * [HoldPick.Shown]'s rule at the freeze frame's own first slot ([HoldPick.Shown.slot]) on the project's grid: its start [t] lies
      * [HoldPick.Shown.phaseUs] after it, the moving clip began [HoldPick.Shown.backUs] before it ([segStart]). A frame at
      * source time s is at τ = segStart + (s − clipStart) / speed on the timeline, clipStart = the in point less playback's
      * read-ahead (Playback.clipped: 1 ms, less at the file's start), as Media3 places a clipped item at the clip's speed.
@@ -153,8 +160,8 @@ object HoldTarget {
      * before it.
      */
     internal class ShownRule(private val p: HoldPick.Shown, snappedInUs: Long, private val nominalUs: Long,
-                             /** The slot it is evaluated at ([K0]; tests: the real slot, to show what the normalization changes – 523). */
-                             slot: Long = K0) {
+                             /** The slot it is evaluated at: the freeze frame's own (tests: [K0], to show what 522–524's normalization changed). */
+                             slot: Long = p.slot) {
         private val v = p.speed
         private val grid = FrameGrid(p.fps)
         private val step = grid.stepUs
@@ -247,7 +254,11 @@ object HoldTarget {
         }
 
         companion object {
-            /** The freeze frame's slot on the normalized timeline (any slot: the rule depends only on times relative to it). */
+            /**
+             * The normalized slot 522–524 ran the rule at, assuming any slot gives the same choice – it doesn't: the slots'
+             * times are rounded to whole µs on the absolute grid, so relative to the freeze frame they lie 1 µs otherwise at
+             * another slot. Only for the test that shows the difference.
+             */
             const val K0 = 1_000_000L
             /** An item's end changes frames no further than this before it (FrameGrid.nearEnd: 1.5 × 200 ms + the read-ahead). */
             const val NEAR_END_US = 302_000L
