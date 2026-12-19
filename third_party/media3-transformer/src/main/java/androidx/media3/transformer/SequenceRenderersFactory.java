@@ -450,6 +450,26 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
           getOffsetToCompositionTimeUs(getTimeline(), mediaPeriodId, offsetUs);
       pendingEffects = editedMediaItem.effects.videoEffects;
       klippStreams.put(offsetUs, new KlippStream(offsetToCompositionTimeUs, pendingEffects));
+      // Klipp (test builds): the stream's times as formed here (see KlippTimeTrace)
+      if (KlippTimeTrace.on()) {
+        Timeline.Period period =
+            getTimeline().getPeriodByUid(mediaPeriodId.periodUid, new Timeline.Period());
+        KlippTimeTrace.log(
+            "stream play period="
+                + getTimeline().getIndexOfPeriod(mediaPeriodId.periodUid)
+                + " rendererOffset="
+                + offsetUs
+                + " startPosition="
+                + startPositionUs
+                + " positionInWindow="
+                + period.positionInWindowUs
+                + " offsetToComposition="
+                + offsetToCompositionTimeUs
+                + " clipStart="
+                + editedMediaItem.mediaItem.clippingConfiguration.startPositionUs
+                + " clipEnd="
+                + editedMediaItem.mediaItem.clippingConfiguration.endPositionUs);
+      }
       targetFrameRateHelper.onStreamChanged(editedMediaItem);
       super.onStreamChanged(formats, startPositionUs, offsetUs, mediaPeriodId);
     }
@@ -562,6 +582,20 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
           && bufferPresentationTimeUs + stream.offsetToCompositionTimeUs < stream.prerollStartUs) {
         skipOutputBuffer(checkNotNull(codec), bufferIndex, presentationTimeUs);
         return true;
+      }
+      // Klipp (test builds): the frame's times – the renderer's buffer time, the stream's own (less the renderer
+      // offset) and the composition's (as getBufferTimestampAdjustmentUs gives it)
+      if (KlippTimeTrace.on() && !isDecodeOnlyBuffer) {
+        KlippTimeTrace.log(
+            "buf play rendererOffset="
+                + outputStreamOffsetUs
+                + " bufferPts="
+                + bufferPresentationTimeUs
+                + " local="
+                + presentationTimeUs
+                + " composition="
+                + (bufferPresentationTimeUs
+                    + (stream != null ? stream.offsetToCompositionTimeUs : offsetToCompositionTimeUs)));
       }
       if (super.processOutputBuffer(
           positionUs,

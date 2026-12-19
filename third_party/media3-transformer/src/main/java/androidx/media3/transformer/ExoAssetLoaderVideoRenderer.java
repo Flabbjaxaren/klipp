@@ -194,6 +194,16 @@ import org.checkerframework.checker.nullness.qual.RequiresNonNull;
       decoder.releaseOutputBuffer(/* render= */ false);
       return true;
     }
+    // Klipp (test builds): the frame's decoder time and the item's own time (see KlippTimeTrace)
+    if (KlippTimeTrace.on()) {
+      KlippTimeTrace.log(
+          "dec export decoderPts="
+              + decoderOutputBufferInfo.presentationTimeUs
+              + " streamStart="
+              + streamStartPositionUs
+              + " local="
+              + presentationTimeUs);
+    }
 
     if (shouldDropFrameToMaintainTargetFrameRate(
         presentationTimeUs, nextDecoderOutputExpectedTimestampUs)) {

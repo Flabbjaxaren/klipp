@@ -68,6 +68,22 @@ import java.util.concurrent.atomic.AtomicLong;
           editedMediaItem.effects.videoEffects,
           /* offsetToAddUs= */ initialTimestampOffsetUs + mediaItemOffsetUs.get());
     }
+    // Klipp (test builds): the item's offset as added to its frames, and the length the next one starts after
+    if (KlippTimeTrace.on()) {
+      KlippTimeTrace.log(
+          "itemin export input="
+              + inputIndex
+              + " offsetToAdd="
+              + (initialTimestampOffsetUs + mediaItemOffsetUs.get())
+              + " duration="
+              + durationUs
+              + " decoded="
+              + (decodedFormat != null)
+              + " clipStart="
+              + editedMediaItem.mediaItem.clippingConfiguration.startPositionUs
+              + " clipEnd="
+              + editedMediaItem.mediaItem.clippingConfiguration.endPositionUs);
+    }
     mediaItemOffsetUs.addAndGet(durationUs);
   }
 

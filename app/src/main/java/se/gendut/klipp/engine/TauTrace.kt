@@ -17,8 +17,18 @@ object TauTrace {
 
     private const val MAX = 400_000
 
-    fun start() { synchronized(lock) { lines.clear(); dropped = 0 }; on = true }
-    fun stop() { on = false }
+    /** Media3's own times (525: the preview renderer's streams and frames, the export's items and decoded frames) go here too. */
+    private val media3 = androidx.media3.transformer.KlippTimeTrace.Sink { log(it) }
+
+    fun start() {
+        synchronized(lock) { lines.clear(); dropped = 0 }
+        on = true
+        androidx.media3.transformer.KlippTimeTrace.sink = media3
+    }
+    fun stop() {
+        on = false
+        androidx.media3.transformer.KlippTimeTrace.sink = null
+    }
 
     fun log(line: String) {
         if (!on) return

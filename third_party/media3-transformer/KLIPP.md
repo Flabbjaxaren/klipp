@@ -95,3 +95,9 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
   MaxCLL 1000, MaxFALL 200). `TransformerUtil.getOutputMimeTypeAndHdrModeAfterFallback` reads
   `KlippHdrOutput.noHdrEncoderForTest` (test builds: no HDR encoder, so Media3's fallback from keeping HDR to tone mapping
   happens and the app can be shown to refuse it).
+- New `KlippTimeTrace.java`, log points in `SequenceRenderersFactory` (`SequenceVideoRenderer.onStreamChanged`,
+  `processOutputBuffer`), `ExoAssetLoaderVideoRenderer.feedConsumerFromDecoder` and `VideoEncoderGraphInput.onMediaItemChanged`
+  (test builds, 525): each item's and frame's times as Media3 forms them – the preview's renderer offset, period position
+  and composition offset per stream and each frame's buffer, stream and composition time; the export's decoder time per
+  frame and the offset it adds per item – for measuring an item's start against the timeline's. Only read; off (no sink)
+  unless the app's trace is on.
