@@ -115,7 +115,8 @@ object VideoStill {
                   startUs: Long? = null): Frame? {
         check(Looper.myLooper() != Looper.getMainLooper())
         val app = context.applicationContext
-        val latch = CountDownLatch(1)
+        // (one per round at the gate: a round whose start found a stop unconfirmed started nothing – the next gets its own)
+        val latchRef = java.util.concurrent.atomic.AtomicReference(CountDownLatch(1))
         // the read's result is taken under [lock] and the read closed with it: a frame the chain hands over after the wait
         // (a late callback of a read that took too long) is never this read's result – nor a later one's
         val lock = Any()
@@ -127,22 +128,15 @@ object VideoStill {
         val (from, endUs) = window(sec, startUs)
         val attempt = Attempt(nextAttempt.incrementAndGet(), uri.lastPathSegment ?: "", from, waitMs, android.os.SystemClock.elapsedRealtime(), Thread.currentThread().id)
         noteAttempt(attempt)
-        // no job of this read's while an earlier one's is being stopped or could not be confirmed stopped
-        try {
-            gate.enter(attempt.id, GATE_WAIT_MS)
-        } catch (e: StopGate.Unstopped) {
-            attempt.refused = e.message
-            out.delete()
-            se.gendut.klipp.CrashReport.note("video still: ${e.message}")
-            throw e
-        }
-        attempt.enteredMs = android.os.SystemClock.elapsedRealtime()
         val capture = Capture(box, from, attempt) { b ->
-            synchronized(lock) { if (open) { result = b; latch.countDown() } else attempt.late.incrementAndGet() }
+            synchronized(lock) { if (open) { result = b; latchRef.get().countDown() } else attempt.late.incrementAndGet() }
         }
-        main.post {
+        // set on the main thread before the round's latch is counted down: this round's start found a stop unconfirmed
+        var blocked = false
+        val start = Runnable {
             // (the wait already ended – the main thread was busy that long: no job is started for a read that gave up)
-            if (!synchronized(lock) { open }) return@post
+            if (!synchronized(lock) { open }) return@Runnable
+            val latch = latchRef.get()
             runCatching {
                 val item = EditedMediaItem.Builder(
                     MediaItem.Builder().setUri(uri).setClippingConfiguration(
@@ -169,13 +163,43 @@ object VideoStill {
                         }
                     })
                     .build()
-                transformer = t
-                t.start(Composition.Builder(EditedMediaItemSequence.Builder(setOf(androidx.media3.common.C.TRACK_TYPE_VIDEO)).addItem(item).build())
-                    .setHdrMode(hdrMode).build(), out.absolutePath)
-                attempt.startedMs = android.os.SystemClock.elapsedRealtime()
+                // the start decided under the gate's lock, together with the start itself (review of 523): a stop that came
+                // after this read was let through and before here is seen – nothing is started beside it
+                val began = gate.startIfClear(attempt.id) {
+                    transformer = t
+                    t.start(Composition.Builder(EditedMediaItemSequence.Builder(setOf(androidx.media3.common.C.TRACK_TYPE_VIDEO)).addItem(item).build())
+                        .setHdrMode(hdrMode).build(), out.absolutePath)
+                    attempt.startedMs = android.os.SystemClock.elapsedRealtime()
+                }
+                if (!began) {
+                    attempt.startBlocked++
+                    attempt.blockedBy = gate.describe()
+                    blocked = true
+                    latch.countDown()
+                }
             }.onFailure { se.gendut.klipp.CrashReport.note("video still: ${it.message}"); latch.countDown() }
         }
-        val done = latch.await(waitMs, TimeUnit.MILLISECONDS)
+        // no job of this read's while an earlier one's is being stopped or could not be confirmed stopped – checked when the
+        // read is let through and again, atomically, when its job starts (a stop between the two sends it back to the gate)
+        var done = false
+        try {
+            gate.admit(attempt.id, GATE_WAIT_MS) {
+                if (attempt.enteredMs < 0) attempt.enteredMs = android.os.SystemClock.elapsedRealtime()
+                attempt.startRounds++
+                blocked = false
+                val latch = CountDownLatch(1).also { latchRef.set(it) }
+                val holdMs = holdStartForTest.takeIf { it > 0 && attempt.startRounds == 1 && holdStartReads.getAndUpdate { n -> if (n > 0) n - 1 else 0 } > 0 }
+                holdMs?.let { attempt.startHeldMs = it; main.postDelayed(start, it) } ?: main.post(start)
+                done = latch.await(waitMs, TimeUnit.MILLISECONDS)
+                !(done && blocked)
+            }
+        } catch (e: StopGate.Unstopped) {
+            attempt.refused = e.message
+            synchronized(lock) { open = false }
+            out.delete()
+            se.gendut.klipp.CrashReport.note("video still: ${e.message}")
+            throw e
+        }
         val got = synchronized(lock) { open = false; result }
         attempt.endedMs = android.os.SystemClock.elapsedRealtime()
         attempt.timedOut = !done
@@ -236,6 +260,10 @@ object VideoStill {
      * Test builds (the bridge): the stops of the next [holdStopReads] reads are posted this many ms late (0: at once) – a
      * stop that doesn't come in time.
      */
+    /** Test builds (the bridge): the first start of the next [holdStartReads] reads is posted this many ms late (0: at once). */
+    @Volatile var holdStartForTest = 0L
+    val holdStartReads = java.util.concurrent.atomic.AtomicInteger()
+
     @Volatile var holdStopForTest = 0L
     val holdStopReads = java.util.concurrent.atomic.AtomicInteger()
     /** Test builds (the bridge): every read's cancel is reported failed (the job is cancelled all the same). */
@@ -266,6 +294,13 @@ object VideoStill {
         @Volatile var refused: String? = null
         /** When it was let through (−1: refused, or not yet). */
         @Volatile var enteredMs = -1L
+        /** Rounds at the gate (review of 523): 1 normally; one more each time its start found a stop unconfirmed. */
+        @Volatile var startRounds = 0
+        /** How often its start found a stop unconfirmed and started nothing, and what held it the last time. */
+        @Volatile var startBlocked = 0
+        @Volatile var blockedBy: String? = null
+        /** Test builds: its first start was posted this many ms late (0: not). */
+        @Volatile var startHeldMs = 0L
         /** Its cancel returned (false: threw, or not called yet). */
         @Volatile var cancelOk = false
         /** The job's progress state after the cancel (Transformer.PROGRESS_STATE_*; −1 not known). */

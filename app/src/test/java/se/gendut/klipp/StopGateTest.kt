@@ -96,4 +96,123 @@ class StopGateTest {
         assertEquals("the refused read left no mark", before, g.describe())
         try { g.enter(3, 10); fail() } catch (e: StopGate.Unstopped) { assertTrue(e.message!!.contains("read 1")) }
     }
+
+    /**
+     * Review of 523: a read let through ([StopGate.enter]) whose job is started later, on another thread (the main thread,
+     * as [se.gendut.klipp.engine.VideoStill.grabFrame] does). [read] is that read: it passes the gate, posts its start to
+     * [main] and waits for the start's decision; the start starts a "job" ([jobs]) only through [StopGate.startIfClear].
+     * Returns the read's rounds at the gate; throws [StopGate.Unstopped] when refused.
+     */
+    private fun read(g: StopGate, id: Int, main: java.util.concurrent.ExecutorService, jobs: AtomicInteger, waitMs: Long,
+                     passed: CountDownLatch? = null, hold: CountDownLatch? = null): Int {
+        var rounds = 0
+        g.admit(id, waitMs) {
+            rounds++
+            passed?.countDown()
+            val decided = CountDownLatch(1)
+            var began = false
+            main.execute {
+                if (rounds == 1) hold?.await(5, TimeUnit.SECONDS)
+                began = g.startIfClear(id) { jobs.incrementAndGet() }
+                decided.countDown()
+            }
+            assertTrue(decided.await(5, TimeUnit.SECONDS))
+            began
+        }
+        return rounds
+    }
+
+    @Test fun aStopBetweenAReadsPassageAndItsStartStartsNoJob() {
+        val g = StopGate()
+        val main = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val jobs = AtomicInteger()
+        val passed = CountDownLatch(1)
+        val hold = CountDownLatch(1)
+        val outcome = java.util.concurrent.atomic.AtomicReference<Any>()
+        // B passes the gate while it is clear; its start is held between the passage and the job's start
+        val b = Thread { outcome.set(runCatching { read(g, 2, main, jobs, 300, passed, hold) }.let { it.getOrNull() ?: it.exceptionOrNull() }) }
+        b.start()
+        assertTrue(passed.await(2, TimeUnit.SECONDS))
+        // A's wait ends: its stop is pending, then not confirmed in time
+        g.stopping(1)
+        assertTrue(g.late(1, "not stopped within 5000 ms"))
+        // B's start goes on: no new job beside A's unconfirmed one – B goes back to the gate and is refused
+        hold.countDown()
+        b.join(5_000)
+        assertEquals("no job was started", 0, jobs.get())
+        val e = outcome.get()
+        assertTrue("B refused, was $e", e is StopGate.Unstopped)
+        assertTrue((e as StopGate.Unstopped).message!!.contains("read 1"))
+        // A's stop is confirmed late: reads start again
+        g.stopped(1)
+        assertEquals(1, read(g, 3, main, jobs, 300))
+        assertEquals(1, jobs.get())
+        main.shutdown()
+    }
+
+    @Test fun aReadSentBackByAStopStartsOnceTheStopIsConfirmed() {
+        val g = StopGate()
+        val main = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val jobs = AtomicInteger()
+        val passed = CountDownLatch(1)
+        val hold = CountDownLatch(1)
+        val rounds = AtomicInteger(-1)
+        val b = Thread { rounds.set(read(g, 2, main, jobs, 5_000, passed, hold)) }
+        b.start()
+        assertTrue(passed.await(2, TimeUnit.SECONDS))
+        g.stopping(1)
+        hold.countDown()
+        // B's start found A's stop pending: nothing started, B waits at the gate
+        Thread.sleep(200)
+        assertEquals(0, jobs.get())
+        assertTrue(b.isAlive)
+        g.stopped(1)
+        b.join(5_000)
+        assertEquals("started in its second round, after the stop", 2, rounds.get())
+        assertEquals(1, jobs.get())
+        main.shutdown()
+    }
+
+    @Test fun aStopMarkedWhileAJobStartsWaitsUntilTheStartIsDone() {
+        val g = StopGate()
+        val inStart = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val order = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val starter = Thread {
+            g.startIfClear(2) { inStart.countDown(); finish.await(5, TimeUnit.SECONDS); order += "job started" }
+        }
+        starter.start()
+        assertTrue(inStart.await(2, TimeUnit.SECONDS))
+        // A's stop is marked while B's job is being started: it lands after the start, never between decision and start
+        val stopper = Thread { g.stopping(1); order += "stop marked" }
+        stopper.start()
+        Thread.sleep(150)
+        assertTrue("the stop waited for the start", order.isEmpty())
+        finish.countDown()
+        starter.join(2_000); stopper.join(2_000)
+        assertEquals(listOf("job started", "stop marked"), order.toList())
+        // and a start after the mark starts nothing
+        assertFalse(g.startIfClear(3) { order += "second job" })
+        assertEquals(2, order.size)
+    }
+
+    @Test fun aReadSentBackEveryRoundIsRefusedAfterTheRounds() {
+        val g = StopGate()
+        var rounds = 0
+        try {
+            g.admit(2, 1_000) {
+                rounds++
+                // a stop comes (and is confirmed right after) between each passage and the start
+                g.stopping(10 + rounds)
+                val began = g.startIfClear(2) { fail("no job beside a pending stop") }
+                g.stopped(10 + rounds)
+                began
+            }
+            fail("refused")
+        } catch (e: StopGate.Unstopped) {
+            assertTrue(e.message!!.contains("${StopGate.START_ROUNDS} times"))
+        }
+        assertEquals(StopGate.START_ROUNDS, rounds)
+        assertFalse(g.closed())
+    }
 }

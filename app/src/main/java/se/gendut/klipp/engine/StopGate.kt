@@ -38,6 +38,31 @@ internal class StopGate {
         }
     }
 
+    /**
+     * Read [id]'s job start, decided under the gate's lock together with the start itself (review of 523): [start] (which
+     * starts the job) runs only if no job is unconfirmed stopped at this moment, and a stop marked meanwhile ([stopping],
+     * from another thread) waits until [start] returned – that job then counts as one already running when the stop came.
+     * False: a stop came after the read was let through ([enter]) and before its start – nothing was started.
+     */
+    fun startIfClear(id: Int, start: () -> Unit): Boolean = synchronized(lock) {
+        if (open.isNotEmpty()) false else { start(); true }
+    }
+
+    /**
+     * A read's way to its job: [enter] (waits at most [waitMs] for unconfirmed stops, else [Unstopped]), then [round] –
+     * which hands the start to the thread that starts jobs (through [startIfClear]) and waits for it. [round] returns true
+     * when the read is done with the gate (its job started, or the start failed or never came in time), false when the start
+     * found a stop unconfirmed and started nothing: the read goes back to the gate – at most [rounds] times, then it is
+     * refused ([Unstopped]).
+     */
+    fun admit(id: Int, waitMs: Long, rounds: Int = START_ROUNDS, nowMs: () -> Long = { System.nanoTime() / 1_000_000L }, round: () -> Boolean) {
+        repeat(rounds) {
+            enter(id, waitMs, nowMs)
+            if (round()) return
+        }
+        throw Unstopped("read $id refused: a stop came between its passage and its start $rounds times")
+    }
+
     /** Read [id]'s job is being stopped (its wait ended): new reads wait until it is confirmed. */
     fun stopping(id: Int) = synchronized(lock) { open[id] = "stopping" }
 
@@ -73,4 +98,9 @@ internal class StopGate {
 
     /** [l] runs (on the confirming thread) when the reads may go on again after a late or failed stop was cleared. */
     fun onReopened(l: () -> Unit) { reopened += l }
+
+    companion object {
+        /** How many times a read goes back to the gate because a stop came between its passage and its start. */
+        const val START_ROUNDS = 3
+    }
 }

@@ -532,9 +532,9 @@ object McpBridge {
             "export's foreground start is refused; op=timeout: Android's time limit reached now for the running export service; op=grab_holds (on): freeze frames taken from now on " +
             "come from Android's frame grabber, as when the video chain fails; op=no_hdr_encoder (on): Media3 finds no encoder that keeps HDR, as on a phone whose encoders answer otherwise than the dialog's check; op=fail_first_hold_read (on): every freeze frame's first read from now on is skipped – no job runs, a simulated missing result – so the second read takes it; " +
             "op=hold_short_wait (on, ms, tries): the first `tries` reads of every freeze frame wait only `ms` – a real timeout with the job running (film_test op=holds lists the reads); " +
-            "op=hold_stop (ms, reads): the next `reads` (default 1) chain reads' stops are posted `ms` late (0 = at once) – a stop that doesn't come in time; op=cancel_fails (on): every chain read's cancel is reported failed (the job is cancelled all the same) – the reads stay refused until the app restarts.",
-            JSONObject().put("op", prop("string", "arm | release | status | fail_encode | deny_start | timeout | grab_holds | no_hdr_encoder | fail_first_hold_read | hold_short_wait | hold_stop | cancel_fails")).put("seconds", prop("number", "how long arm holds at most")).put("at", prop("string", "copy | published")).put("on", prop("boolean", "grab_holds: on or off"))
-                .put("ms", prop("number", "hold_short_wait: the wait (ms); hold_stop: how late (ms)")).put("reads", prop("number", "hold_stop: how many reads")).put("tries", prop("number", "hold_short_wait: how many first reads")), listOf("op")) { a ->
+            "op=hold_stop (ms, reads): the next `reads` (default 1) chain reads' stops are posted `ms` late (0 = at once) – a stop that doesn't come in time; op=cancel_fails (on): every chain read's cancel is reported failed (the job is cancelled all the same) – the reads stay refused until the app restarts; op=hold_start (ms, reads): the first start of the next `reads` (default 1) chain reads is posted `ms` late – a read let through whose job starts after another read's stop began.",
+            JSONObject().put("op", prop("string", "arm | release | status | fail_encode | deny_start | timeout | grab_holds | no_hdr_encoder | fail_first_hold_read | hold_short_wait | hold_stop | cancel_fails | hold_start")).put("seconds", prop("number", "how long arm holds at most")).put("at", prop("string", "copy | published")).put("on", prop("boolean", "grab_holds: on or off"))
+                .put("ms", prop("number", "hold_short_wait: the wait (ms); hold_stop, hold_start: how late (ms)")).put("reads", prop("number", "hold_stop, hold_start: how many reads")).put("tries", prop("number", "hold_short_wait: how many first reads")), listOf("op")) { a ->
             val l = se.gendut.klipp.engine.ExportLatch
             when (a.getString("op")) {
                 "arm" -> l.arm(a.optLong("seconds", 60), a.optString("at", "copy"))
@@ -555,11 +555,16 @@ object McpBridge {
                     se.gendut.klipp.engine.VideoStill.holdStopReads.set(a.optInt("reads", 1))
                     return@Tool texts("the next ${se.gendut.klipp.engine.VideoStill.holdStopReads.get()} chain reads' stops posted late by: ${se.gendut.klipp.engine.VideoStill.holdStopForTest} ms")
                 }
+                "hold_start" -> {
+                    se.gendut.klipp.engine.VideoStill.holdStartForTest = a.optLong("ms", 0L).coerceAtLeast(0L)
+                    se.gendut.klipp.engine.VideoStill.holdStartReads.set(a.optInt("reads", 1))
+                    return@Tool texts("the next ${se.gendut.klipp.engine.VideoStill.holdStartReads.get()} chain reads' first starts posted late by: ${se.gendut.klipp.engine.VideoStill.holdStartForTest} ms")
+                }
                 "cancel_fails" -> {
                     se.gendut.klipp.engine.VideoStill.cancelFailsForTest = a.optBoolean("on", true)
                     return@Tool texts("chain reads' cancel reported failed: ${se.gendut.klipp.engine.VideoStill.cancelFailsForTest}")
                 }
-                else -> error("op is arm, release, status, fail_encode, deny_start, timeout, grab_holds, no_hdr_encoder, fail_first_hold_read, hold_short_wait, hold_stop or cancel_fails")
+                else -> error("op is arm, release, status, fail_encode, deny_start, timeout, grab_holds, no_hdr_encoder, fail_first_hold_read, hold_short_wait, hold_stop, cancel_fails or hold_start")
             }
             texts(l.state)
         },
@@ -1013,6 +1018,7 @@ object McpBridge {
                             // 523: refused at the gate, let through, the stop confirmed or why not, the frame given up
                             .put("refused", r.refused ?: JSONObject.NULL).put("entered_ms", r.enteredMs).put("cancel_ok", r.cancelOk)
                             .put("progress_after", r.progressAfter).put("stop_error", r.stopError ?: JSONObject.NULL).put("unconfirmed", r.unconfirmed).put("stop_held_ms", r.stopHeldMs)
+                            .put("start_rounds", r.startRounds).put("start_blocked", r.startBlocked).put("blocked_by", r.blockedBy ?: JSONObject.NULL).put("start_held_ms", r.startHeldMs)
                     }))
                     out.put("gate", se.gendut.klipp.engine.VideoStill.gateState()).put("now_ms", android.os.SystemClock.elapsedRealtime())
                     out.put("temp_files", se.gendut.klipp.engine.VideoStill.tempFilesForTest(activity ?: error("no activity")))
