@@ -325,7 +325,7 @@ object LayerPlanner {
         // the freeze-frame clips' frames: chosen as playback shows them where the clip moved through (HoldPicks – the same
         // function the freeze frames' list uses, FrameHolds.holdsOf)
         val picks = HashMap<Long, HoldPick>()
-        for (t in q.video) for (c in t.clips) if (c.hold != null) picks[c.id] = HoldPicks.forClip(s.fps, t.clips, c)
+        for (t in q.video) for (c in t.clips) if (c.hold != null) picks[c.id] = HoldPicks.forClip(s.fps, t.clips, c, HoldPicks.media3Speed(s))
         val picked = if (picks.isEmpty()) layers else layers.map { l ->
             l.copy(segs = l.segs.map { sg ->
                 val st = sg.src as? SegSrc.Still

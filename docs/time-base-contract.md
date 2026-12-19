@@ -149,7 +149,7 @@ Stegen nedan är [kod] utom där annat står.
 
 - Exportens Sₙ räknas som `τ − ℓ` där `τ = offsetToAddUs + ℓ`. Att Sₙ blir `offsetToAddUs` är därför till stor del **en följd av metoden**, inte ett oberoende bevis för exportkedjan.
 - Det oberoende stödet är att varje sådant τ också finns bland `fill in=` i Klipps egen fyllnad, som får tidsstämpeln efter Media3:s påläggning (alla rutor i båda fallen). Det är en mängdkontroll, inte en ruta-för-ruta-jämförelse.
-- Exportens avkodningsrader grupperades i 525 efter närmast föregående `itemin`-rad. Det fungerade i minifallet (ett lager, en läsare i taget) men var för skört när flera läsare eller lager loggar samtidigt. **Sedan 526** bär `dec export`- och `itemin export`-raderna objektets id (`item=`), och analysen (`ana526.py`) knyter varje avkodad ruta till sitt objekts `offsetToAdd` via id:t. Mängdkontrollen ovan är fortfarande ingen ruta-för-ruta-jämförelse.
+- Exportens avkodningsrader grupperades i 525 efter närmast föregående `itemin`-rad. Det fungerade i minifallet (ett lager, en läsare i taget) men var för skört när flera läsare eller lager loggar samtidigt. **Sedan 526** bär `dec export`- och `itemin export`-raderna objektets id (`item=`), och analysen (`ana526.py`) knyter varje avkodad ruta till sitt objekts `offsetToAdd` via id:t. Mängdkontrollen ovan är fortfarande ingen ruta-för-ruta-jämförelse; en sådan mellan vägarna görs i prototypkörningarna (avsnitt 6).
 - Formeln för Sₙ är **verifierad i dessa fall**, inte allmänt (se avsnitt 2).
 
 ## 5. Rättelse av TIDSBAS-524
@@ -157,5 +157,47 @@ Stegen nedan är [kod] utom där annat står.
 - 524 avsnitt 2.1 sade att förhandsvisningens Sₙ avläses som `offsetToCompositionTimeUs` (`SequenceRenderersFactory.java:289`, 691). **Det är fel.** Den är konstant över alla strömmar och är förskjutningen från periodtid till fönstertid. Den uppmätta förhandsvisningsstarten är `positionInWindowUs + (startPosition − rendererOffset)` (avsnitt 2).
 - Mitt svar om 524 sade att Sₙ = `positionInWindowUs + clipStart`. Det stämmer bara för objekt 0.
 - Påståendet om "period 3 för 29,97" var fel, vilket redan rättades i svaret om 524. 29,97 bokstavligt har perioden 2997 slotar och 30000/1001 perioden 3 (1001·10⁶/30000 = 33 366,67 µs per slot).
-- Resten av förslaget i 524, alltså `C = Kₙ + (τ − Sₙ)` med Sₙ avläst per väg, står som förslag och är **inte byggt**. Mätningen visar att Sₙ går att läsa ut per objekt och väg och att den är lika i båda vägarna i de uppmätta fallen.
+- Resten av förslaget i 524, alltså `C = Kₙ + (τ − Sₙ)` med Sₙ avläst per väg, var i 525 bara ett förslag. I 526 finns det som **avstängd prototyp** för bildrutevalet (avsnitt 6). Mätningen visar att Sₙ går att läsa ut per objekt och väg och att den är lika i båda vägarna i de uppmätta fallen.
 - (Efter granskningen av 525) Avsnitt 3 sade att huvudspelarens klocka ligger 1 ms **före** rutans egen tid. Riktningen var fel: den ligger cirka 1 ms **efter** (se `clock` i avsnitt 3). Definitionen av τ sade att alla effekter får τ; efter fyllning och omläggning får de σ eller sloten.
+
+## 6. Prototyp: bildrutevalet på kanonisk tid (526, av som standard)
+
+Testbyggen, `engine/TimeMap.kt`. Slås på och av med bryggans `film_test` `op=timemap` (`on=true/false`) och gäller från nästa bygge av kompositionen. Utan påslag finns ingen körning, inga rapporter från renderaren (`KlippFrameTimes.sink` är null) och inga mappningar; koden går samma väg som i 525.
+
+**Kontrakt med prototypen på:**
+
+| Användning | Tid |
+|---|---|
+| Bildruteval: förhandsvisningens `FrameRateEffect` (segment och slot), exportens och delrenderingens `FillPlanner` (slot), frysbildens `HoldPick` | Kanonisk tid **C = Kₙ + (τ − Sₙ)**, per objekt ur objektets egen mappning |
+| Befintliga effektklockor | Oförändrat: förhandsvisningen τ, exporten σ och `FillPlanner.sourceOf(σ)` = den **valda** rutans egen τ (inte C) |
+| Utgående presentation | Oförändrad: slotregeln; ett objekts sista rutor behålls på sin egen tid (`lastFrameAt`, `nearEnd`, `step` räknas på τ), så Media3 kan avsluta objektet |
+
+**Mappningen:**
+- Förhandsvisning: renderaren rapporterar varje ruta innan den lämnas vidare, med objektets nyckel (objektets egen `PrerollDrop`, skapad för just det objektet i just det bygget), renderarens id, antal återställningar, period och periodens `positionInWindowUs`. Sₙ = 0 för period 0, annars `positionInWindowUs` (avsnitt 2.0). Posten ligger i byggets egen körning (`TimeMap.Run`), nycklad på τ, och tas bort när regeln tar rutan; äldre poster rensas samtidigt. En sökning eller flush (`onPositionReset`) och `onDisabled` tar bort renderarens poster. Två olika poster för samma τ räknas som konflikt.
+- Export och delrendering: `VideoEncoderGraphInput.onMediaItemChanged` ger varje objekts `KlippFrameFill` den förskjutning Media3 lägger på objektets rutor, innan objektets första ruta. Valet görs på `Kₙ + (pts − förskjutning) + origin`; `sources[]` behåller rutans egen τ.
+- Frysbild: `HoldPick.Shown.media3Speed` (taggen får `/f`) räknar rutans tid i objektet som Media3: hastigheten som float, ingen hastighet under 0,1 % från 1×, Javas avrundning. Alla anropare (bildlistan, lagerplanen, bryggan) frågar `HoldPicks.media3Speed(s)`.
+- Saknad mappning: rutan räknas (`missing`), loggas (systemloggen och spåret) och väljs på sin egen τ, och **körningen underkänns** (`failed`). Ingen "senaste förskjutning" används.
+- Ej stödda byggen får ingen mappning alls och statusen säger varför: mer än ett videolager (frysbilden får då ingen `/f`), ett objekt utan nyckel i förhandsvisningen (bild), tomma sträckor som video eller Media3-lucka, svart bas utan bild. **Övre lager är inte täckta.**
+
+**Mätt på OnePlus (minifallet, 2× och 1×, bygge 526):**
+
+| | 2× av | 2× på | 1× av | 1× på |
+|---|---|---|---|---|
+| Slot 47: paus / export / frysbild | 59 / 59 / 60 | **60 / 60 / 60** | 60 / 60 / 60 | 60 / 60 / 60 |
+| Slot 24 (2×-biten): paus / export / frysbild | 31 / 31 / 31 | 31 / 31 / 31 | 23 / 23 / 23 | 23 / 23 / 23 |
+| Uppspelning från 0 mot export (62 slotar) | 0 skiljer | 0 | 0 | 0 |
+| Pausad sökning till 1,3 s, sedan spela, mot export (23 slotar) | 1 skiljer (slot 39) | 0 | 0 | 0 |
+| Delrendering 1,2 s– mot helrendering (26 slotar) | 26 skiljer | 0 | 0 | 0 |
+| Helrendering mot export | 0 | 0 | 0 | 0 |
+| Exportens PTS på slotarna | ja | ja | ja | ja |
+| Uppspelningen når slutet över båda skarvarna (från 0 och efter sökning) | ja | ja | ja | ja |
+| Prototypens status: saknade / konflikter | – | 0 / 0 | – | 0 / 0 |
+
+- Med flaggan på är varje rutas `c` i spåret exakt `Kₙ + ℓ` (alla rutor, uppspelning från 0 och efter sökning).
+- 2×: med flaggan på byter exporten ruta på slot 33–61 (n_60-objektet) till nästa 60-fps-ruta: `30 + 2·(k − 32)`, källans egen takt. Slot 32 (objektets första ruta) är oförändrad. PTS är identiska. 1×: exporten med flaggan på är byte för byte lika med flaggan av.
+- Flaggan av: exporten byte för byte lika med 525 (2× och 1×).
+- Ljud och bild (egna markörklipp: vit ruta och 10 ms 1 kHz-puls var 0,5 s i källan; 2×, 2×, 1×): det avkodade ljudet är lika med flaggan av och på (MD5). Alla par blixt–puls har samma Δ = +9,35 ms i båda. Med flaggan av saknas blixten vid 1,567 s helt (källruta 60 visas aldrig); med flaggan på finns den, med samma Δ. Tolerans: Δ lika inom en ljudsampel (21 µs) mellan av och på. Den fasta förskjutningen på +9,35 ms finns också med flaggan av och är inte undersökt här.
+- Två videolager: uppspelningens och exportens körningar säger "more than one video layer" och mappar inget; frysbilden får ingen `/f`.
+
+**Inte täckt:** övre lager och flera lager, bilder och tomma sträckor i förhandsvisningen, omvända klipp, filslut med kortad längd, fler hastigheter än 2× och 1×, andra projekt-fps än 30, Vivo.
+

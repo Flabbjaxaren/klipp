@@ -63,6 +63,12 @@ public final class KlippFrameFill implements GlEffect {
 
     /** A seek or a new item. */
     void reset();
+
+    /**
+     * Klipp (test builds' prototype, 526): the offset the export adds to this item's frames (Media3's start of the item,
+     * composition µs), told where it is added, before the item's first frame. Default: not used.
+     */
+    default void onItemOffset(long offsetToAddUs) {}
   }
 
   /** What the queue asks of the GL side. */
@@ -157,6 +163,11 @@ public final class KlippFrameFill implements GlEffect {
   }
 
   private final Planner planner;
+
+  /** Klipp (test builds' prototype): see {@link Planner#onItemOffset}. */
+  public void klippItemOffset(long offsetToAddUs) {
+    planner.onItemOffset(offsetToAddUs);
+  }
 
   public KlippFrameFill(Planner planner) {
     this.planner = planner;

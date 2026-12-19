@@ -352,6 +352,8 @@ object CompositionBuilder {
         hdrKeep: HdrKeep? = null,
         /** The HLG export: what the build made of the HDR clips, for the receipt ([HlgBuildNotes]). */
         hlgNotes: HlgBuildNotes? = null,
+        /** Test builds' prototype (TimeMap, off by default: null): the build's run – each item gets its mapping. */
+        timeMap: TimeMap.Run? = null,
     ): EditedMediaItemSequence? {
         val previewDownscale = outW > 0 && outH > 0
         val fw = if (previewDownscale) outW else plan.width
@@ -378,9 +380,11 @@ object CompositionBuilder {
          * frame only (variable frame rate, animation only where the source had a frame).
          */
         val cfr = fillSlots && fps > 0.0
+        // (the prototype, TimeMap: each item's start in Klipp, composition µs – the item gets its mapping)
+        fun mapItem(startSec: Double): TimeMap.Item? = timeMap?.item(Math.round((startSec - plan.origin) * 1e6))
         fun gapFill(from: Double, to: Double): androidx.media3.common.Effect? = if (!cfr) null else
             androidx.media3.effect.KlippFrameFill(FillPlanner(fps, Math.round(plan.origin * 1e6), Math.round(to * 1e6),
-                listOf(Long.MIN_VALUE..Long.MAX_VALUE), Math.round(from * 1e6)))
+                listOf(Long.MIN_VALUE..Long.MAX_VALUE), Math.round(from * 1e6), timeMap = mapItem(from)))
         // (left: what the item's file has after the clip's end, timeline seconds – see upperTail)
         fun tail(i: Int, left: Double?): Double {
             if (!upper) return 0.0
@@ -460,7 +464,8 @@ object CompositionBuilder {
             // the export's fill (see cfr): a frame for every slot, first in the chain
             val planner = if (!cfr) null else FillPlanner(fps, Math.round(plan.origin * 1e6), Math.round(seg.end * 1e6),
                 listOf(Long.MIN_VALUE..Long.MAX_VALUE), Math.round(seg.start * 1e6), nominalUs(itemUri, src.speed),
-                Math.round((seg.end + tailSec) * 1e6), pinFirst = realStarts == null || Math.round(seg.start * 1e6) in realStarts)
+                Math.round((seg.end + tailSec) * 1e6), pinFirst = realStarts == null || Math.round(seg.start * 1e6) in realStarts,
+                timeMap = mapItem(seg.start))
             // playback (live): always the clock – a window tracked afterwards then follows without a rebuild
             // (the source time of the picture: with the fill, the held frame's own – not the slot's)
             val clock: ((Long) -> Double?)? = c?.let { cl ->
@@ -550,6 +555,8 @@ object CompositionBuilder {
             // one renderer across the items (LiveCuts): the item's frames from its keyframe on reach the chain – those
             // before its start are dropped first, before any work is done on them
             val preroll = if (oneRenderer && (still == null || holdVideo != null)) PrerollDrop(Math.round((seg.start - plan.origin) * 1e6)) else null
+            // (the prototype in playback: the item is known by its PrerollDrop – an item without one can't be mapped)
+            if (timeMap != null && !cfr) { if (preroll != null) preroll.timeMap = mapItem(seg.start) else timeMap.unsupported("playback: an item without a key (picture, or one renderer off)") }
             val effects = listOfNotNull(preroll, holdVideo?.let(HoldVideos::frameEffect), scaleDown, fill, decodeFix, headroomFix, keyFx) + grade + listOfNotNull(maskFx) + (if (multi) listOf(fit) else single) + listOfNotNull(transition)
             val edited = if (holdVideo != null) {
                 EditedMediaItem.Builder(clipped(HoldVideos.carrierOf(holdVideo), 0.0, seg.dur, 1.0, VIDEO_LEAD_US, keyFrameStart = true))
@@ -576,13 +583,17 @@ object CompositionBuilder {
                 val before = layerSegs.getOrNull(index - 1)?.let { p -> originalUriOf(p.src.item) }
                 val gapVideo = oneRenderer && !multi && !cfr && LiveCuts.gapAsVideo(seg.start - t, before, originalUriOf(seg.src.item))
                 if (gapVideo && TauTrace.on) TauTrace.log("gapitem kind=gapvideo sec=${seg.start - t} clipEndUs=${us(seg.start - t)}")
+                if (gapVideo) timeMap?.unsupported("playback: an empty stretch played as video")
                 if (gapVideo) b.addItem(
                     EditedMediaItem.Builder(clipped(LiveCuts.GAP_URI, 0.0, seg.start - t, 1.0, keyFrameStart = true))
                         .setDurationUs(us(LiveCuts.GAP_LENGTH_S))
                         .setRemoveAudio(true)
                         .setEffects(androidx.media3.transformer.Effects(emptyList(), listOf(fit)))
                         .build()
-                ) else videoGap(b, seg.start - t, multi || cfr, fps, fit, gapFill(t, seg.start), hdrKeep, t) { a, z -> gapFill(a, z) }
+                ) else {
+                    if (!(multi || cfr)) timeMap?.unsupported("playback: an empty stretch (Media3's gap)")
+                    videoGap(b, seg.start - t, multi || cfr, fps, fit, gapFill(t, seg.start), hdrKeep, t) { a, z -> gapFill(a, z) }
+                }
             }
             b.addItem(edited)
             // (test builds: each item as Media3 gets it – see TauTrace)
@@ -596,7 +607,10 @@ object CompositionBuilder {
             any = true
         }
         if (!any) return null
-        if (plan.total > t + 0.001) videoGap(b, plan.total - t, multi || cfr, fps, fit, gapFill(t, plan.total), hdrKeep, t) { a, z -> gapFill(a, z) }
+        if (plan.total > t + 0.001) {
+            if (!(multi || cfr)) timeMap?.unsupported("playback: an empty stretch (Media3's gap)")
+            videoGap(b, plan.total - t, multi || cfr, fps, fit, gapFill(t, plan.total), hdrKeep, t) { a, z -> gapFill(a, z) }
+        }
         return b.build()
     }
 
@@ -942,6 +956,9 @@ object CompositionBuilder {
         val realStarts = plan?.layers.orEmpty().flatMap { l -> l.segs.map { Math.round(it.start * 1e6) } }.toSet()
         if (plan != null && range != null) plan = LayerPlanner.slice(plan, range.start, range.endInclusive)
         if (plan != null && planTransform != null) plan = planTransform(plan)
+        // the prototype (TimeMap, off by default): one run per build; only one video layer is covered
+        val timeRun = TimeMap.run(if (output == null) "play" else if (range != null) "render" else "export", playback = output == null)
+        if (timeRun != null && (!TimeMap.supports(s) || (plan?.layers?.size ?: 0) > 1)) timeRun.unsupported("more than one video layer")
         if (plan != null && forceSingle && plan.layers.size > 1) {
             val base = plan.layers.last()
             plan = plan.copy(layers = listOf(base), blackFades = base.segs.mapNotNull { it.ramp }.distinct())
@@ -953,12 +970,12 @@ object CompositionBuilder {
         val (pw, ph) = if (plan == null || outShort <= 0) 0 to 0 else previewSize(plan.width, plan.height, outShort)
         // the size the effects compute at (the downscale before them): the preview's, also when the frames are larger
         val (ew, eh) = if (plan == null || previewShort <= 0) 0 to 0 else previewSize(plan.width, plan.height, previewShort)
-        plan?.layers?.forEach { l -> layerSequence(l, plan, videoUriOf, mdVideo, multi, clipTime, grades, liveGrades, nodeCache, uriOf, md, pw, ph, workW = ew, workH = eh, fps =  output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps, fillSlots = output != null, realStarts = realStarts, oneRenderer = output == null && LiveCuts.oneRenderer, hlg = output?.hlg == true, fullStills = output != null, hdrMode = hdrMode, hdrKeep = hdrKeep, hlgNotes = hlgNotes)?.let { seqs += it } }
+        plan?.layers?.forEach { l -> layerSequence(l, plan, videoUriOf, mdVideo, multi, clipTime, grades, liveGrades, nodeCache, uriOf, md, pw, ph, workW = ew, workH = eh, fps =  output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps, fillSlots = output != null, realStarts = realStarts, oneRenderer = output == null && LiveCuts.oneRenderer, hlg = output?.hlg == true, fullStills = output != null, hdrMode = hdrMode, hdrKeep = hdrKeep, hlgNotes = hlgNotes, timeMap = timeRun)?.let { seqs += it } }
         // text without a picture (titles only, the picture track hidden or its clips disabled, captions): a black base of
         // the timeline's size and length for the titles and captions to be drawn on – they are effects on the picture's
         // chain, and without a picture sequence there was none: the export failed ("the timeline is empty") or, with
         // sound, made a sound-only file
-        if (needsBlankBase(plan, seqs.size, range, output != null)) seqs += blankBase(plan!!, output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps)
+        if (needsBlankBase(plan, seqs.size, range, output != null)) { timeRun?.unsupported("a black base without a picture"); seqs += blankBase(plan!!, output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps) }
         val hasVideo = seqs.isNotEmpty()
         // export without audio (and pre-render): no audio sequences
         val audio = if (output?.audio == false || range != null) emptyList() else q.audio
@@ -1020,7 +1037,7 @@ object CompositionBuilder {
             }
             // (a live clip after a pre-rendered piece begins at a cut: not pinned, see Seg.cut)
             val cutStarts = plan.layers.lastOrNull()?.segs.orEmpty().filter { it.cut }.map { Math.round((it.start - plan.origin) * 1e6) }.toLongArray()
-            if (output == null && s.fps > 0.0) fx += FrameRateEffect(s.fps, starts, nominals, itemEnds = true, originUs = Math.round(plan.origin * 1e6), pick = pick, cutsUs = cutStarts, traceLabel = traceLabel)
+            if (output == null && s.fps > 0.0) fx += FrameRateEffect(s.fps, starts, nominals, itemEnds = true, originUs = Math.round(plan.origin * 1e6), pick = pick, cutsUs = cutStarts, traceLabel = traceLabel, timeMap = timeRun)
             // test builds: the output frame readable before the screen's scaling (see FrameProbe)
             if (output == null && se.gendut.klipp.BuildConfig.TEST_HOOKS) fx += FrameProbe.Effect()
             // the export's frame rate and size last (titles and captions are already drawn at the project size)

@@ -965,10 +965,12 @@ object McpBridge {
             "op=holds: the freeze frames' pictures (16-bit, how many full/quick) and the values' range of the latest one a player read (below 0 / above 1 = kept), the pictures taken lately (taken), " +
             "the chain's reads (attempts: job started, timed out, stopped, late frames refused) and read files left (temp_files); with clip and explain=true the rule's frames for that freeze frame; " +
             "op=tau_start / tau_stop / tau_read (from, max): the frame rule's trace (every frame into and out of it, with its segment and slot, and each build's plan and items); " +
+            "op=timemap: the frame choice on Klipp's item starts (prototype, off by default) – with on=true/false switched (takes effect at the next build: rebuild the player), " +
+            "always its status per build (play/export/render: supported or why not, frames mapped, missing, conflicts – failed if any is missing); " +
             "with clip (a freeze-frame clip): its picture's header (flags chain/tone-mapped/proxy/grabber, size) and value range. " +
             "op=look: where the timeline's look is applied in the preview (path NONE/MAIN/SCREEN/RENDERED, the program stack's tag, API level, the GPU path), " +
             "the stretches with an upper layer and those still waiting for their render (RENDERED: shown only rendered).",
-            JSONObject().put("op", prop("string", "unscaled | preview | proxies | late | holds | look | lookunit")).put("on", prop("boolean", "")).put("short", prop("number", "")).put("clip", prop("number", "op=late"))
+            JSONObject().put("op", prop("string", "unscaled | preview | proxies | late | holds | look | lookunit | tau_start | tau_stop | tau_read | timemap")).put("on", prop("boolean", "")).put("short", prop("number", "")).put("clip", prop("number", "op=late"))
                 .put("delay_ms", prop("number", "op=late")), listOf("op")) { a ->
             when (a.getString("op")) {
                 "unscaled" -> {
@@ -995,6 +997,11 @@ object McpBridge {
                 }
                 // 522: the frame rule's trace (TauTrace) – start (clears), stop, read lines from a number on
                 "tau_start" -> { se.gendut.klipp.engine.TauTrace.start(); texts("tau trace on") }
+                // 526: the prototype's switch and status (TimeMap)
+                "timemap" -> {
+                    if (a.has("on")) { if (a.optBoolean("on")) se.gendut.klipp.engine.TimeMap.on() else se.gendut.klipp.engine.TimeMap.off() }
+                    texts(se.gendut.klipp.engine.TimeMap.status().toString())
+                }
                 "tau_stop" -> { se.gendut.klipp.engine.TauTrace.stop(); texts("tau trace off") }
                 "tau_read" -> {
                     val (lines, next) = se.gendut.klipp.engine.TauTrace.read(a.optInt("from", 0), a.optInt("max", 5000))
@@ -1028,7 +1035,7 @@ object McpBridge {
                         val cl = track.clips.first { it.id == a.getLong("clip") }
                         val sec = cl.hold ?: error("not a freeze frame")
                         val u = c.uriOf(cl.item) ?: error("no file")
-                        val pick = se.gendut.klipp.engine.HoldPicks.forClip(c.snapshot.fps, track.clips, cl)
+                        val pick = se.gendut.klipp.engine.HoldPicks.forClip(c.snapshot.fps, track.clips, cl, se.gendut.klipp.engine.HoldPicks.media3Speed(c.snapshot))
                         out.put("pick", pick.toString()).put("pick_tag", pick.tag)
                         // 522: the rule's frames for this freeze frame, relative to its segment's start (beside TauTrace)
                         if (pick is se.gendut.klipp.engine.HoldPick.Shown && a.optBoolean("explain", false)) {

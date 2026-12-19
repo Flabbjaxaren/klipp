@@ -57,6 +57,14 @@ import java.util.concurrent.atomic.AtomicLong;
       @IntRange(from = 0) long positionOffsetUs) {
     boolean isSurfaceAssetLoaderMediaItem = isMediaItemForSurfaceAssetLoader(editedMediaItem);
     durationUs = editedMediaItem.getDurationAfterEffectsApplied(durationUs);
+    // Klipp (test builds' prototype, 526): each fill of the item is told the offset added to its frames, here where it is
+    // added, before the item's stream is registered (KlippFrameFill.Planner#onItemOffset; the default planner ignores it)
+    for (int i = 0; i < editedMediaItem.effects.videoEffects.size(); i++) {
+      if (editedMediaItem.effects.videoEffects.get(i) instanceof androidx.media3.effect.KlippFrameFill) {
+        ((androidx.media3.effect.KlippFrameFill) editedMediaItem.effects.videoEffects.get(i))
+            .klippItemOffset(initialTimestampOffsetUs + mediaItemOffsetUs.get());
+      }
+    }
     if (decodedFormat != null) {
       decodedFormat = applyDecoderRotation(decodedFormat);
       videoGraph.registerInputStream(

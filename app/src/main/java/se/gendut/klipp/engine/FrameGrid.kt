@@ -245,6 +245,11 @@ class FillPlanner(
     private val itemEndUs: Long = endUs,
     /** False: the segment only begins at [segStartUs] in this render (see SourceSampler.startSegment). */
     private val pinFirst: Boolean = true,
+    /**
+     * Test builds' prototype (TimeMap, off by default: null): the item in its run – the frame is CHOSEN at its canonical
+     * time (the item's start in Klipp + its time in the item as Media3 gives it); everything else keeps the frame's own.
+     */
+    private val timeMap: TimeMap.Item? = null,
 ) : androidx.media3.effect.KlippFrameFill.Planner {
     private val grid = FrameGrid(fps)
     private val sampler = SourceSampler(fps).also { if (segStartUs != Long.MIN_VALUE) it.startSegment(segStartUs, nominalUs, itemEndUs, pinFirst) }
@@ -261,12 +266,27 @@ class FillPlanner(
 
     private fun filled(t: Long) = windows.any { t in it }
 
+    /** Where Media3 starts this item (composition µs) – told by the export where it adds it (see TimeMap); unknown: MIN_VALUE. */
+    @Volatile private var mediaStartUs = Long.MIN_VALUE
+
+    override fun onItemOffset(offsetToAddUs: Long) { mediaStartUs = offsetToAddUs }
+
+    /** The timeline time the frame is chosen at: its own, or with the prototype its canonical one (see [timeMap]). */
+    private fun choiceTime(ptsUs: Long, tl: Long): Long {
+        val m = timeMap?.takeIf { it.run.active } ?: return tl
+        val s = mediaStartUs
+        if (s == Long.MIN_VALUE) { m.run.miss("export item ${m.n}: no offset for the frame at $ptsUs"); return tl }
+        m.run.exportMapped()
+        return m.startUs + (ptsUs - s) + originUs
+    }
+
     override fun next(ptsUs: Long): LongArray {
         val tl = ptsUs + originUs
         if (!started) { sampler.startSegment(tl, nominalUs, itemEndUs, pinFirst); started = true }
-        val at = sampler.next(tl) ?: return LongArray(0).also {
+        val sel = choiceTime(ptsUs, tl)
+        val at = sampler.next(sel) ?: return LongArray(0).also {
             CutTrace.log("fill", "seg=$segStartUs in=$ptsUs drop")
-            if (TauTrace.on) TauTrace.log("fill segStart=$segStartUs origin=$originUs in=$ptsUs tl=$tl slot=${sampler.lastCForTrace} out=drop")
+            if (TauTrace.on) TauTrace.log("fill segStart=$segStartUs origin=$originUs in=$ptsUs tl=$tl sel=$sel slot=${sampler.lastCForTrace} out=drop")
         }
         val slot = Math.round(at / grid.stepUs)
         val out = ArrayList<Long>()
@@ -279,7 +299,7 @@ class FillPlanner(
         keptPts = ptsUs
         last = slot
         CutTrace.log("fill", "seg=$segStartUs in=$ptsUs out=$out")
-        if (TauTrace.on) TauTrace.log("fill segStart=$segStartUs origin=$originUs in=$ptsUs tl=$tl slot=${sampler.lastCForTrace} out=${out.joinToString(",")}")
+        if (TauTrace.on) TauTrace.log("fill segStart=$segStartUs origin=$originUs in=$ptsUs tl=$tl sel=$sel slot=${sampler.lastCForTrace} out=${out.joinToString(",")}")
         return out.toLongArray()
     }
 

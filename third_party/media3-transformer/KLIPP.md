@@ -105,3 +105,10 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
   item, the item's key (its `KlippPreroll` effect object) and the period's place in the window (`positionInWindowUs`),
   `onPositionReset` logs a `reset` line, the export's item and decoder lines name the item – so a frame can be tied to its
   item and stream without the stream's own line. Only read; no timestamp changes.
+- New `KlippFrameTimes.java` (test builds' prototype, 526, off by default): with a sink set,
+  `SequenceVideoRenderer.processOutputBuffer` reports each frame it hands on – the item's key, the renderer, its reset
+  count, the period, the period's place in the window and the frame's composition time – before the frame goes on, and
+  `onPositionReset`/`onDisabled` report the renderer's reset (its reported frames are gone). `VideoEncoderGraphInput.
+  onMediaItemChanged` tells each `KlippFrameFill` among the item's effects the offset it adds to that item's frames
+  (`klippItemOffset`), before the item's input stream is registered. Nothing changes a timestamp: with no sink and the
+  default planner the code paths are Media3's.

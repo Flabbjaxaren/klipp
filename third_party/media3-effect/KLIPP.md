@@ -162,3 +162,12 @@ export of PQ footage and in playback on an SDR screen; bright saturated colours 
 went green). The curve now takes BT.2020 luminance (`dot` with 0.2627, 0.6780, 0.0593) and black stays black. Under the
 curve's knee (375 cd/m²) the curve is the identity, so ordinary pictures are unchanged. Found by the full test of
 2026-12-17 (a PQ test pattern's blue and magenta bars came out black). Guarded by `VendoredPatchesTest`.
+
+
+## Item offset to the fill (2026-12-19, test builds)
+
+`KlippFrameFill.klippItemOffset` and `Planner.onItemOffset` (default: nothing): the transformer's
+`VideoEncoderGraphInput` tells an item's fill the offset Media3 adds to that item's frames, before the item's first
+frame. Klipp's test builds use it for a prototype (off by default) that chooses an export frame at the item's start in
+Klipp's timeline instead of Media3's; the frame's timestamp, the slots it fills and the time given to later effects
+(`sourceOf`) are unchanged.

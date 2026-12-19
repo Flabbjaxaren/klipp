@@ -38,9 +38,15 @@ sealed interface HoldPick {
      *   FrameSnap gives the clip for exactly that one, as playback and the export ask (review of 522: worked out from the
      *   freeze frame's time it could lie a few µs off, and an answer read for another clip's in point was taken).
      */
-    data class Shown(val fps: Double, val speed: Double, val phaseUs: Long, val backUs: Long, val aheadUs: Long, val inUs: Long, val slot: Long) : HoldPick {
+    data class Shown(val fps: Double, val speed: Double, val phaseUs: Long, val backUs: Long, val aheadUs: Long, val inUs: Long, val slot: Long,
+                     /**
+                      * Test builds' prototype (TimeMap, off by default): the frame's time in its piece as Media3 gives it – the
+                      * speed as the float Media3 plays it at (none below 0.1 % off 1×), Math.round – so the freeze frame is
+                      * chosen at the same canonical time as playback and the export with the prototype on. Off: as before.
+                      */
+                     val media3Speed: Boolean = false) : HoldPick {
         override val tag: String get() = "S" + String.format(java.util.Locale.ROOT, "%.6f/%.9f/", fps, speed) + phaseUs + "/" + backUs + "/" +
-            (if (aheadUs == Long.MAX_VALUE) "-" else aheadUs.toString()) + "/i" + inUs + "/k" + slot
+            (if (aheadUs == Long.MAX_VALUE) "-" else aheadUs.toString()) + "/i" + inUs + "/k" + slot + (if (media3Speed) "/f" else "")
     }
 
     /**
@@ -77,7 +83,7 @@ object HoldPicks {
      * piece doesn't count: the timeline that plays leaves it out ([playable]), and the freeze frames' list, which reads
      * the timeline as it is, must decide alike.
      */
-    fun forClip(fps: Double, track: List<ClipSnap>, c: ClipSnap): HoldPick {
+    fun forClip(fps: Double, track: List<ClipSnap>, c: ClipSnap, media3Speed: Boolean = false): HoldPick {
         if (c.hold == null || c.reverse || c.reversedFile || !(c.speed > 0.0) || !(fps > 0.0) || !fps.isFinite()) return HoldPick.From
         fun moving(o: ClipSnap) = o.id != c.id && o.enabled && o.hold == null && o.text == null && !o.reverse && !o.reversedFile &&
             o.item == c.item && abs(o.speed - c.speed) < 1e-9
@@ -92,12 +98,18 @@ object HoldPicks {
         val back = before?.let { t - us(it.start) } ?: 0L
         val ahead = after?.let { us(it.duration) }?.takeIf { it <= AHEAD_CAP_US } ?: Long.MAX_VALUE
         val inUs = before?.let { us(it.rawSourceIn) } ?: us(c.hold)
-        return HoldPick.Shown(fps, c.speed, phase, back, ahead, inUs, slot)
+        return HoldPick.Shown(fps, c.speed, phase, back, ahead, inUs, slot, media3Speed)
     }
 
     /** Every freeze-frame clip's pick in [s] (clip id → pick), every track. */
-    fun of(s: Snapshot): Map<Long, HoldPick> = s.sequence?.video.orEmpty()
-        .flatMap { t -> t.clips.filter { it.hold != null }.map { it.id to forClip(s.fps, t.clips, it) } }.toMap()
+    /** The prototype (TimeMap, test builds, off by default) for this timeline: only where it applies – one video layer. */
+    fun media3Speed(s: Snapshot): Boolean = TimeMap.enabled && TimeMap.supports(s)
+
+    fun of(s: Snapshot): Map<Long, HoldPick> {
+        val m3 = media3Speed(s)
+        return s.sequence?.video.orEmpty()
+            .flatMap { t -> t.clips.filter { it.hold != null }.map { it.id to forClip(s.fps, t.clips, it, m3) } }.toMap()
+    }
 }
 
 /**
@@ -183,7 +195,11 @@ object HoldTarget {
          */
         private val ownUs = Math.round(step / 2) + FrameGrid.LEAD_US
 
-        fun tau(s: Long): Long = segStart + Math.round((s - clipStart) / v)
+        /** The speed Media3 plays the piece at (the prototype, see [HoldPick.Shown.media3Speed]): none below 0.1 % off 1×, else the float. */
+        private val mediaSpeed: Double = if (abs(v - 1.0) <= 0.001) 1.0 else v.toFloat().toDouble()
+
+        fun tau(s: Long): Long = segStart + if (!p.media3Speed) Math.round((s - clipStart) / v)
+            else if (mediaSpeed == 1.0) s - clipStart else Math.round((s - clipStart).toDouble() / mediaSpeed)
         private fun sourceAt(tau: Long): Long = clipStart + Math.round((tau - segStart) * v)
         /** The source time up to which frames must be read. */
         val lastSource: Long get() = sourceAt(lastTau) + 1

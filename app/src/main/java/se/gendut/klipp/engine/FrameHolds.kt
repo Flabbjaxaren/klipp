@@ -302,7 +302,7 @@ object FrameHolds {
      */
     fun holdsOf(s: Snapshot, uriOf: (Long) -> Uri?): List<Hold> {
         val q = s.sequence ?: return emptyList()
-        val holds = q.video.flatMap { t -> t.clips.mapNotNull { c -> c.hold?.let { h -> uriOf(c.item)?.let { Hold(it, h, HoldPicks.forClip(s.fps, t.clips, c)) } } } }
+        val holds = q.video.flatMap { t -> t.clips.mapNotNull { c -> c.hold?.let { h -> uriOf(c.item)?.let { Hold(it, h, HoldPicks.forClip(s.fps, t.clips, c, HoldPicks.media3Speed(s))) } } } }
         // same lengths as playback's plan (Playback.buildPlayable)
         val durs = s.media.associate { it.id to it.duration.takeIf { d -> d > 0 } }
         val plan = runCatching { LayerPlanner.plan(s) { MediaProbe.length(uriOf(it), durs[it]) } }.getOrNull()

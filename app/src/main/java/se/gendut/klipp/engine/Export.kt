@@ -262,18 +262,27 @@ class FrameRateEffect(
     val cutsUs: LongArray = LongArray(0),
     /** Which build the rule runs in (play, export, render) – for [TauTrace] only. */
     val traceLabel: String = "",
+    /**
+     * Test builds' prototype (TimeMap, off by default: null), playback: each frame is CHOSEN at its canonical time, from
+     * its item's own mapping reported by the renderer; its timestamp in and the output rule stay as they are.
+     */
+    val timeMap: TimeMap.Run? = null,
 ) : androidx.media3.effect.GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): androidx.media3.effect.GlShaderProgram =
-        Program(Streams(fps, startsUs, originUs, nominalUs, itemEnds && startsUs.isNotEmpty(), cutAtStart, cutsUs), pick, traceLabel, originUs)
+        Program(Streams(fps, startsUs, originUs, nominalUs, itemEnds && startsUs.isNotEmpty(), cutAtStart, cutsUs), pick, traceLabel, originUs, timeMap)
 
     /**
      * Frames that aren't needed are handed back at once – as Media3's own frame dropping does: the input texture is
      * released to the stage before and the next frame is asked for (the frame never reaches the output, so this stage
      * holds nothing). The others pass through unchanged (only the timestamp changes).
      */
-    private class Program(private val rule: Streams, private val pick: PausedPick?, private val label: String = "", private val originUs: Long = 0L) : androidx.media3.effect.PassthroughShaderProgram() {
+    private class Program(private val rule: Streams, private val pick: PausedPick?, private val label: String = "", private val originUs: Long = 0L,
+                          private val timeMap: TimeMap.Run? = null) : androidx.media3.effect.PassthroughShaderProgram() {
         override fun queueInputFrame(gl: androidx.media3.common.GlObjectsProvider, tex: androidx.media3.common.GlTextureInfo, presentationTimeUs: Long) {
-            val ruled = rule.next(presentationTimeUs)
+            // (the prototype: the time the frame is chosen at – its own unless its item's mapping is on; a frame without one
+            // is counted and the run failed, never decided on another item's offset)
+            val choice = if (timeMap == null || !timeMap.active) presentationTimeUs else timeMap.take(presentationTimeUs) ?: presentationTimeUs
+            val ruled = rule.next(presentationTimeUs, choice)
             // a paused seek: the rule runs over every frame, only the slot's frame is shown (at its own presented time);
             // a held frame goes back without the next one asked for (the seek's flush asks again)
             val out = if (pick == null || !pick.active) ruled else when (pick.onFrame(presentationTimeUs, ruled)) {
@@ -284,7 +293,7 @@ class FrameRateEffect(
             // (diagnostics: every frame's time into and out of the rule, the cut trace)
             if (CutTrace.on) CutTrace.log("rate", "in=$presentationTimeUs out=${out ?: "drop"}")
             // (test builds: the same with the rule's segment and slot – read after it decided)
-            if (TauTrace.on) TauTrace.log("rate $label in=$presentationTimeUs origin=$originUs seg=${rule.segForTrace} segStart=${rule.segStartForTrace} slot=${rule.slotForTrace} ruled=${ruled ?: "drop"} out=${out ?: "drop"}")
+            if (TauTrace.on) TauTrace.log("rate $label in=$presentationTimeUs c=$choice origin=$originUs seg=${rule.segForTrace} segStart=${rule.segStartForTrace} slot=${rule.slotForTrace} ruled=${ruled ?: "drop"} out=${out ?: "drop"}")
             if (out == null) {
                 inputListener.onInputFrameProcessed(tex)
                 inputListener.onReadyToAcceptInputFrame()
@@ -334,10 +343,15 @@ class FrameRateEffect(
         val segStartForTrace: Long get() = if (seg < 0) 0L else startsUs[seg]
         val slotForTrace: Long get() = sampler.lastCForTrace
 
-        fun next(tUs: Long): Long? {
+        /**
+         * [cUs]: the time the frame is CHOSEN at – its own ([tUs]) unless the prototype gives its canonical time (TimeMap):
+         * the segment and the slot follow it; the frame's own time still decides an item's last frames (kept at or after
+         * it, for Media3's end of the item).
+         */
+        fun next(tUs: Long, cUs: Long = tUs): Long? {
             // the segment the frame belongs to (its first frame is read up to LEAD early); a new one starts a new stream
             var i = -1
-            while (i + 1 < startsUs.size && tUs >= startsUs[i + 1] - FrameGrid.LEAD_US) i++
+            while (i + 1 < startsUs.size && cUs >= startsUs[i + 1] - FrameGrid.LEAD_US) i++
             if (i != seg) {
                 val fresh = seg != Int.MIN_VALUE
                 sampler.startSegment((if (i < 0) 0L else startsUs[i]) + originUs, nominalUs.getOrElse(i + 1) { 0L },
@@ -349,7 +363,7 @@ class FrameRateEffect(
             val step = if (prevIn != Long.MIN_VALUE && tUs > prevIn) tUs - prevIn else 0L
             prevIn = tUs
             val end = if (i + 1 < startsUs.size) startsUs[i + 1] else Long.MAX_VALUE
-            val out = sampler.next(tUs + originUs)?.let { it - originUs }
+            val out = sampler.next(cUs + originUs)?.let { it - originUs }
             val at = if (itemEnds && step > 0 && FrameGrid.nearEnd(tUs, end, step)) FrameGrid.lastFrameAt(tUs, out, end, lastOut, grid.stepUs, originUs) else out
             if (at != null) lastOut = at
             return at

@@ -295,9 +295,9 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     int traceItem;
     /** The composition time before which the stream's frames are pre-roll ({@link KlippPreroll}), or C.TIME_UNSET. */
     final long prerollStartUs;
-    /** The item's own KlippPreroll object (the app's key for the item; the trace's key=), or null. */
+    /** The item's own KlippPreroll object (the app's key for the item, see KlippFrameTimes), or null. */
     @Nullable final Object itemKey;
-    /** The stream's period's position in the composition's window (the trace). */
+    /** The stream's period's position in the composition's window (KlippFrameTimes, the trace). */
     long positionInWindowUs = C.TIME_UNSET;
 
     KlippStream(long offsetToCompositionTimeUs, ImmutableList<Effect> effects) {
@@ -420,6 +420,11 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     @Override
     protected void onDisabled() {
       super.onDisabled();
+      // Klipp (test builds' prototype, KlippFrameTimes): none of the renderer's frames come any more
+      @Nullable KlippFrameTimes.Sink frameTimes = KlippFrameTimes.sink;
+      if (frameTimes != null) {
+        frameTimes.onReset(klippTraceId);
+      }
       klippStreams.clear();
       klippQueued.clear();
       klippPreroll.clear();
@@ -449,6 +454,11 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       klippPreroll.clear();
       // Klipp (test builds): a seek or flush, counted, so frames before and after it can be told apart
       klippTraceResets++;
+      // Klipp (test builds' prototype, KlippFrameTimes): the frames reported before the reset are gone
+      @Nullable KlippFrameTimes.Sink frameTimes = KlippFrameTimes.sink;
+      if (frameTimes != null) {
+        frameTimes.onReset(klippTraceId);
+      }
       if (KlippTimeTrace.on()) {
         KlippTimeTrace.log(
             "reset play renderer="
@@ -652,6 +662,19 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
                 + " composition="
                 + (bufferPresentationTimeUs
                     + (stream != null ? stream.offsetToCompositionTimeUs : offsetToCompositionTimeUs)));
+      }
+      // Klipp (test builds' prototype, KlippFrameTimes): the frame's item, period and composition time – reported before
+      // it is handed on, so the app has it before the frame reaches its frame rule (no stream known: no item, no key)
+      @Nullable KlippFrameTimes.Sink frameTimes = KlippFrameTimes.sink;
+      if (frameTimes != null && !isDecodeOnlyBuffer) {
+        frameTimes.onFrame(
+            stream != null ? stream.itemKey : null,
+            klippTraceId,
+            klippTraceResets,
+            stream != null ? stream.tracePeriod : C.INDEX_UNSET,
+            stream != null ? stream.positionInWindowUs : C.TIME_UNSET,
+            bufferPresentationTimeUs
+                + (stream != null ? stream.offsetToCompositionTimeUs : offsetToCompositionTimeUs));
       }
       if (super.processOutputBuffer(
           positionUs,
