@@ -411,7 +411,7 @@ public final class ExoPlayerAssetLoader implements AssetLoader {
                 decoderFactory, mediaClock, assetLoaderListener, logSessionId));
       }
       if (!editedMediaItem.removeVideo) {
-        renderers.add(
+        ExoAssetLoaderVideoRenderer videoRenderer =
             new ExoAssetLoaderVideoRenderer(
                 editedMediaItem.flattenForSlowMotion,
                 decoderFactory,
@@ -419,7 +419,10 @@ public final class ExoPlayerAssetLoader implements AssetLoader {
                 mediaClock,
                 assetLoaderListener,
                 logSessionId,
-                editedMediaItem.frameRate));
+                editedMediaItem.frameRate);
+        // Klipp (test builds' trace): which item the renderer's frames belong to
+        videoRenderer.klippTraceItem = System.identityHashCode(editedMediaItem);
+        renderers.add(videoRenderer);
       }
       return renderers.toArray(new Renderer[0]);
     }

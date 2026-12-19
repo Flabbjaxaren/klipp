@@ -1,4 +1,4 @@
-# Tidsbaser i Klipps videokedja – kontrakt och mätning (525)
+# Tidsbaser i Klipps videokedja – kontrakt och mätning (525, mätningen utökad i 526)
 
 Den här omgången innehåller bara kontrakt och mätning. Inget beteende har ändrats: ingen metadataändring, ingen toleransregel, inga flyttade klippslut och ingen prototyp.
 
@@ -47,6 +47,27 @@ Startformelns kandidater, prövade mot de mätta värdena:
 | Export `offsetToAddUs` | 0 | = Sₙ | **Stämmer för alla sex.** |
 
 Startformeln är alltså **verifierad i två fall (2× och 1×, tre objekt vardera)**, inte allmänt. Fall som inte är mätta: omvända klipp, filslut med kortad längd, borttagna luckor ≤ 1 ms, objekt efter en bild eller frysbild, och flera lager.
+
+### 2.0 Sₙ ur tidslinjen, mätt om i 526 (uppspelning, sökning, paus, export)
+
+526 lade till id:n i spåret: varje `stream play`- och `buf play`-rad bär renderare, strömserie, antal återställningar (`resets`), period, objekt, Klipps objektnyckel (`key`, objektets `PrerollDrop`) och periodens plats i fönstret (`positionInWindow`). `onPositionReset` skriver en `reset`-rad. En ruta kan därför knytas till sitt objekt även när strömmens egen rad loggades innan spåret slogs på. Skript: `mini526m.py`, `mini526cd.py`, `ana526.py` (526:s mätpaket). Flaggan för prototypen var **av**.
+
+Regel som prövades för varje ruta: **Sₙ = 0 för period 0, periodens `positionInWindowUs` för period n ≥ 1**, jämförd med `τ − ℓ` ur filens rutlista. [kod] `ConcatenatingMediaSource2` ger första fönstrets period förskjutningen `−positionInFirstPeriodUs` (objekt 0 behåller filens tid: `B − R = c + ℓ`) och varje senare period en tidsförskjutning så att klippstarten blir periodtid 0 (`B − R = ℓ`). Värdet läses ur tidslinjen och beror inte på var spelaren sökte.
+
+| Scenario | 2×: rutor / enligt regeln | 1×: rutor / enligt regeln |
+|---|---|---|
+| A: uppspelning från 0 efter ombyggnad | 950 / 950 | 701 / 701 |
+| B: pausade sökningar in i C (slot 47 och 56) | 81 / 81 | 82 / 82 |
+| C: pausad sökning till 1,3 s (in i C), sedan spela till slutet; spåret på före sökningen | 162 / 162 | 178 / 178 |
+| D: spela från 0, tryck på linjalen vid 1,4 s (stoppar uppspelningen), spela vidare till slutet | 567 / 567 | 400 / 400 |
+| E: export (Media3:s `offsetToAdd` per objekt) | 163 / 163 | 115 / 115 |
+
+- Uppmätta starter: 2× 0 / 533 334 / 1 066 668, 1× 0 / 533 333 / 1 066 666. Samma i alla scenarier och i exporten. [mätt]
+- Alla rutor i förhandsvisningen bar objektnyckeln (`key` ≠ 0). [mätt]
+- `startPosition − rendererOffset` var c för period 0 och 0 för senare perioder i varje ström, **också när sökningen landade mitt i C**: strömmen för C började då med `startPosition = rendererOffset`, inte på sökpositionen. `startPosition` är alltså periodens början i renderarens tid, inte objektets start och inte sökpositionen; den används inte. [mätt]
+- En sökning syns som en `reset`-rad (renderarens `onPositionReset`) och inte som en ny ström, när objektet redan spelas. [mätt]
+- Med flaggan av är exporten **byte för byte** lika med 525:s (2× och 1×), förhandsvisningens val in → ut lika för alla 124 rutor (2×), och pausrutan på slot 47 densamma (59 vid 2×, 60 vid 1×). [mätt]
+- Inte mätt: lägen och fall utanför minifallet (avsnitt 2, sista stycket).
 
 ### 2.1 Minifallet från 522, kört om på 525 utan kompensation
 
@@ -128,7 +149,7 @@ Stegen nedan är [kod] utom där annat står.
 
 - Exportens Sₙ räknas som `τ − ℓ` där `τ = offsetToAddUs + ℓ`. Att Sₙ blir `offsetToAddUs` är därför till stor del **en följd av metoden**, inte ett oberoende bevis för exportkedjan.
 - Det oberoende stödet är att varje sådant τ också finns bland `fill in=` i Klipps egen fyllnad, som får tidsstämpeln efter Media3:s påläggning (alla rutor i båda fallen). Det är en mängdkontroll, inte en ruta-för-ruta-jämförelse.
-- Exportens avkodningsrader grupperas efter närmast föregående `itemin`-rad. Det fungerar i minifallet (ett lager, en läsare i taget) men är för skört när flera läsare eller lager loggar samtidigt. Nästa omgång bör ge raderna ett entydigt objekt-/ström-id.
+- Exportens avkodningsrader grupperades i 525 efter närmast föregående `itemin`-rad. Det fungerade i minifallet (ett lager, en läsare i taget) men var för skört när flera läsare eller lager loggar samtidigt. **Sedan 526** bär `dec export`- och `itemin export`-raderna objektets id (`item=`), och analysen (`ana526.py`) knyter varje avkodad ruta till sitt objekts `offsetToAdd` via id:t. Mängdkontrollen ovan är fortfarande ingen ruta-för-ruta-jämförelse.
 - Formeln för Sₙ är **verifierad i dessa fall**, inte allmänt (se avsnitt 2).
 
 ## 5. Rättelse av TIDSBAS-524

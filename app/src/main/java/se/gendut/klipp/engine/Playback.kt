@@ -589,7 +589,7 @@ object CompositionBuilder {
             if (TauTrace.on) {
                 val cc = edited.mediaItem.clippingConfiguration
                 val kind = if (holdVideo != null) "holdvideo" else if (still != null) "image" else "clip"
-                TauTrace.log("item layer=$traceLayer seg=$index clip=${c?.id} kind=$kind segStart=${seg.start} segEnd=${seg.end} clipStartUs=${cc.startPositionUs} clipEndUs=${cc.endPositionUs} " +
+                TauTrace.log("item layer=$traceLayer seg=$index clip=${c?.id} kind=$kind media3=${System.identityHashCode(edited)} segStart=${seg.start} segEnd=${seg.end} clipStartUs=${cc.startPositionUs} clipEndUs=${cc.endPositionUs} " +
                     "speed=${src.speed} durUs=${edited.durationUs} imageMs=${edited.mediaItem.localConfiguration?.imageDurationMs} tail=$tailSec")
             }
             t = seg.end + (if (still == null) tailSec else 0.0)

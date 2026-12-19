@@ -101,3 +101,7 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
   and composition offset per stream and each frame's buffer, stream and composition time; the export's decoder time per
   frame and the offset it adds per item – for measuring an item's start against the timeline's. Only read; off (no sink)
   unless the app's trace is on.
+- 526 (test builds): the trace's ids – each stream and frame line names its renderer, stream serial, reset count, period,
+  item, the item's key (its `KlippPreroll` effect object) and the period's place in the window (`positionInWindowUs`),
+  `onPositionReset` logs a `reset` line, the export's item and decoder lines name the item – so a frame can be tied to its
+  item and stream without the stream's own line. Only read; no timestamp changes.

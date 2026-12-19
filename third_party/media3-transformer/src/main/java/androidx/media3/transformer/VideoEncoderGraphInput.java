@@ -71,8 +71,12 @@ import java.util.concurrent.atomic.AtomicLong;
     // Klipp (test builds): the item's offset as added to its frames, and the length the next one starts after
     if (KlippTimeTrace.on()) {
       KlippTimeTrace.log(
-          "itemin export input="
+          "itemin export graph="
+              + System.identityHashCode(this)
+              + " input="
               + inputIndex
+              + " item="
+              + System.identityHashCode(editedMediaItem)
               + " offsetToAdd="
               + (initialTimestampOffsetUs + mediaItemOffsetUs.get())
               + " duration="
