@@ -101,15 +101,12 @@ object HoldPicks {
         return HoldPick.Shown(fps, c.speed, phase, back, ahead, inUs, slot, media3Speed)
     }
 
-    /** Every freeze-frame clip's pick in [s] (clip id → pick), every track. */
-    /** The prototype (TimeMap, test builds, off by default) for this timeline: only where it applies – one video layer. */
-    fun media3Speed(s: Snapshot): Boolean = TimeMap.enabled && TimeMap.supports(s)
-
-    fun of(s: Snapshot): Map<Long, HoldPick> {
-        val m3 = media3Speed(s)
-        return s.sequence?.video.orEmpty()
-            .flatMap { t -> t.clips.filter { it.hold != null }.map { it.id to forClip(s.fps, t.clips, it, m3) } }.toMap()
-    }
+    /**
+     * Every freeze-frame clip's pick in [s] (clip id → pick), every track; [media3Speed]: the plan's decision for the test
+     * builds' prototype (LayerPlan.timeMap – the plan is where it is made).
+     */
+    fun of(s: Snapshot, media3Speed: Boolean = false): Map<Long, HoldPick> = s.sequence?.video.orEmpty()
+        .flatMap { t -> t.clips.filter { it.hold != null }.map { it.id to forClip(s.fps, t.clips, it, media3Speed) } }.toMap()
 }
 
 /**

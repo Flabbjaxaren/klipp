@@ -73,6 +73,10 @@ object ExportSources {
     /** The original a copy stands for; null when [u] is no copy. */
     fun originalOf(u: Uri): Uri? = aliases[u.toString()]
 
+    /** Tests: [copy] as a copy of [original] (null: forgotten). */
+    @androidx.annotation.VisibleForTesting
+    internal fun aliasForTest(copy: Uri, original: Uri?) { if (original == null) aliases.remove(copy.toString()) else aliases[copy.toString()] = original }
+
     fun dir(c: Context): File = File(c.noBackupFilesDir, "export-src")
 
     /** A file of Klipp's own (its private folders): nothing else writes it – not copied. */

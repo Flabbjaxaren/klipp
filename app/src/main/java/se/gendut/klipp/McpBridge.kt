@@ -457,6 +457,8 @@ object McpBridge {
                 // the timeline live: nothing rendered and nothing being rendered, until "resume"
                 "live" -> { se.gendut.klipp.engine.RenderCache.hold = true; se.gendut.klipp.engine.RenderCache.clear(); texts("live: renders deleted, rendering held") }
                 "resume" -> { se.gendut.klipp.engine.RenderCache.hold = false; texts("rendering resumed") }
+                // (test runs: the whole timeline rendered – as the project settings' "Render timeline")
+                "all" -> { onMain { se.gendut.klipp.engine.RenderCache.halted = false; se.gendut.klipp.engine.RenderCache.renderAll = true }; texts("rendering the timeline") }
                 // (test runs: hold rendering without deleting anything – the renders of every project stay)
                 // (test runs: what is still being made – the pre-render, proxies, node caches)
                 "status" -> texts(onMain {
@@ -489,7 +491,7 @@ object McpBridge {
                     val passes = if (count) " passes ${se.gendut.klipp.engine.PassTimes.counts().toSortedMap()}" else ""
                     texts(r.fold({ "rendered ${out.path} (${out.length()} bytes) in $ms ms$passes" }, { "failed: ${it.message}" + generateSequence(it.cause) { c -> c.cause }.take(6).joinToString("") { c -> "\n  caused by ${c.javaClass.name}: ${c.message}\n    at " + c.stackTrace.take(6).joinToString("\n    at ") } }))
                 }
-                else -> error("op is live, resume, chunks, copy or render")
+                else -> error("op is live, resume, all, hold, status, rebuild, chunks, copy or render")
             }
         },
         Tool("gpu_grade", "The preview's GPU grading (GpuGrade): a clip's grade on a test image through the GPU and the CPU, the whole " +
@@ -997,9 +999,17 @@ object McpBridge {
                 }
                 // 522: the frame rule's trace (TauTrace) – start (clears), stop, read lines from a number on
                 "tau_start" -> { se.gendut.klipp.engine.TauTrace.start(); texts("tau trace on") }
-                // 526: the prototype's switch and status (TimeMap)
+                // 526: the prototype's switch and status (TimeMap); 527: its test hooks – "inject" {kind: miss|conflict|late,
+                // label: play|export|render, frame: n, current} for the label's next prototype run (current: its latest, from
+                // now), "invalidate": a label's latest run
                 "timemap" -> {
                     if (a.has("on")) { if (a.optBoolean("on")) se.gendut.klipp.engine.TimeMap.on() else se.gendut.klipp.engine.TimeMap.off() }
+                    a.optJSONObject("inject")?.let { j ->
+                        val kind = j.getString("kind")
+                        require(kind in setOf("miss", "conflict", "late")) { "inject kind: miss, conflict or late" }
+                        se.gendut.klipp.engine.TimeMap.inject(se.gendut.klipp.engine.TimeMap.Inject(kind, j.getString("label"), j.optInt("frame", 1), j.optBoolean("current", false)))
+                    }
+                    if (a.has("invalidate")) se.gendut.klipp.engine.TimeMap.invalidateLatest(a.getString("invalidate"), "the bridge") ?: error("no run of ${a.getString("invalidate")}")
                     texts(se.gendut.klipp.engine.TimeMap.status().toString())
                 }
                 "tau_stop" -> { se.gendut.klipp.engine.TauTrace.stop(); texts("tau trace off") }
@@ -1035,8 +1045,10 @@ object McpBridge {
                         val cl = track.clips.first { it.id == a.getLong("clip") }
                         val sec = cl.hold ?: error("not a freeze frame")
                         val u = c.uriOf(cl.item) ?: error("no file")
-                        val pick = se.gendut.klipp.engine.HoldPicks.forClip(c.snapshot.fps, track.clips, cl, se.gendut.klipp.engine.HoldPicks.media3Speed(c.snapshot))
-                        out.put("pick", pick.toString()).put("pick_tag", pick.tag)
+                        // (the test builds' prototype: the pick follows the plan's decision, as the plan's own)
+                        val decision = se.gendut.klipp.engine.CompositionBuilder.previewPlan(c.snapshot, c::uriOf)?.timeMap
+                        val pick = se.gendut.klipp.engine.HoldPicks.forClip(c.snapshot.fps, track.clips, cl, decision?.prototype == true)
+                        out.put("pick", pick.toString()).put("pick_tag", pick.tag).put("timemap", decision?.reason ?: JSONObject.NULL)
                         // 522: the rule's frames for this freeze frame, relative to its segment's start (beside TauTrace)
                         if (pick is se.gendut.klipp.engine.HoldPick.Shown && a.optBoolean("explain", false)) {
                             val (inUs, ex) = se.gendut.klipp.engine.FrameHolds.explainForTest(activity ?: error("no activity"), u, sec, pick)

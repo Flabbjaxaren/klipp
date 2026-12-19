@@ -46,6 +46,8 @@ data class LayerPlan(
     val origin: Double = 0.0,
     /** Pre-rendered parts ([RenderCache]): there the image already has its fades (BlackFade skips them). */
     val rendered: List<ClosedFloatingPointRange<Double>> = emptyList(),
+    /** Test builds' prototype: what the plan was made under ([TimeMap.decide]; off = the code paths of before). */
+    val timeMap: TimeMap.Decision = TimeMap.Decision.OFF,
 ) {
     /** The composition's length (s). */
     val length get() = total - origin
@@ -177,9 +179,15 @@ object LayerPlanner {
     fun plan(s: Snapshot, transitions: Boolean = true,
              /** The transitions' motion blur (from, to → amount): the open project's unless given (see ProjectSide). */
              blur: (Long?, Long?) -> Float = TransitionLooks::blurOf,
+             /**
+              * The items' original files, for the test builds' prototype's decision (TimeMap.decide: its freeze frames'
+              * readiness); null: a timeline with a freeze frame is then not in its scope.
+              */
+             uriOf: ((Long) -> android.net.Uri?)? = null,
              mediaDur: (Long) -> Double?): LayerPlan? {
         planCalls.incrementAndGet()
-        val q = s.playable().sequence ?: return null
+        val sp = s.playable()
+        val q = sp.sequence ?: return null
         val layers = ArrayList<Layer>()
         val overlays = ArrayList<OverlayItem>()
         // tracks top to bottom (… V3, V2, V1): all of them – the preview keeps its live players to the overlaps it can carry (RenderCache.liveLanes)
@@ -322,10 +330,12 @@ object LayerPlanner {
             }
         }
         if (layers.isEmpty() && overlays.isEmpty()) return null
+        // (test builds' prototype, off by default: the plan's decision – every path that plans the snapshot gets the same)
+        val timeMap = TimeMap.decide(sp, layers.size, uriOf)
         // the freeze-frame clips' frames: chosen as playback shows them where the clip moved through (HoldPicks – the same
-        // function the freeze frames' list uses, FrameHolds.holdsOf)
+        // function the freeze frames' list uses, FrameHolds.holdsOf); with the prototype, on Media3's own speed
         val picks = HashMap<Long, HoldPick>()
-        for (t in q.video) for (c in t.clips) if (c.hold != null) picks[c.id] = HoldPicks.forClip(s.fps, t.clips, c, HoldPicks.media3Speed(s))
+        for (t in q.video) for (c in t.clips) if (c.hold != null) picks[c.id] = HoldPicks.forClip(s.fps, t.clips, c, timeMap.prototype)
         val picked = if (picks.isEmpty()) layers else layers.map { l ->
             l.copy(segs = l.segs.map { sg ->
                 val st = sg.src as? SegSrc.Still
@@ -335,7 +345,7 @@ object LayerPlanner {
         }
         // simple path: fades to black are done as an effect on the whole image
         val fades = if (picked.size == 1) picked[0].segs.mapNotNull { it.ramp }.distinct() else emptyList()
-        return LayerPlan(q.width.coerceAtLeast(2), q.height.coerceAtLeast(2), q.duration, picked, overlays.sortedBy { it.start }, fades)
+        return LayerPlan(q.width.coerceAtLeast(2), q.height.coerceAtLeast(2), q.duration, picked, overlays.sortedBy { it.start }, fades, timeMap = timeMap)
     }
 
     /**

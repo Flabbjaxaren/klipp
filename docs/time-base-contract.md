@@ -160,9 +160,66 @@ Stegen nedan är [kod] utom där annat står.
 - Resten av förslaget i 524, alltså `C = Kₙ + (τ − Sₙ)` med Sₙ avläst per väg, var i 525 bara ett förslag. I 526 finns det som **avstängd prototyp** för bildrutevalet (avsnitt 6). Mätningen visar att Sₙ går att läsa ut per objekt och väg och att den är lika i båda vägarna i de uppmätta fallen.
 - (Efter granskningen av 525) Avsnitt 3 sade att huvudspelarens klocka ligger 1 ms **före** rutans egen tid. Riktningen var fel: den ligger cirka 1 ms **efter** (se `clock` i avsnitt 3). Definitionen av τ sade att alla effekter får τ; efter fyllning och omläggning får de σ eller sloten.
 
-## 6. Prototyp: bildrutevalet på kanonisk tid (526, av som standard)
+## 6. Prototyp: bildrutevalet på kanonisk tid (526–527, av som standard)
 
-Testbyggen, `engine/TimeMap.kt`. Slås på och av med bryggans `film_test` `op=timemap` (`on=true/false`) och gäller från nästa bygge av kompositionen. Utan påslag finns ingen körning, inga rapporter från renderaren (`KlippFrameTimes.sink` är null) och inga mappningar; koden går samma väg som i 525.
+Testbyggen, `engine/TimeMap.kt`. Slås på och av med bryggans `film_test` `op=timemap` (`on=true/false`) och gäller från nästa plan. Utan påslag finns ingen körning, inga rapporter från renderaren (`KlippFrameTimes.sink` är null) och inga mappningar; koden går samma väg som i 525. Avsnitt 6.1–6.3 är 527:s livscykel; tabellerna längre ned är 526:s mätning.
+
+### 6.1 Ett beslut per plan (527)
+
+`TimeMap.decide` fattas i `LayerPlanner.plan` och följer planen (`LayerPlan.timeMap`). Alla vägar som planerar ögonblicksbilden får samma beslut: förhandsvisningen, exporten, delrenderingen, frysbildernas val (`HoldPicks.forClip(…, plan.timeMap.prototype)` i planen, i `FrameHolds.holdsOf` och i bryggans `holds`) och de förrenderade bitarnas nycklar (`|tm1` i nyckeln och `Chunk.timeMap`). Beslutet bygger på ögonblicksbilden, inställningen för en renderare och frysbildernas filer:
+
+| Utanför scope (baslinje i alla vägar, ingen `/f`, samma skäl) |
+|---|
+| Mer än en renderare i förhandsvisningen (inga objektnycklar) |
+| Ingen bildfrekvens |
+| Mer än ett bildlager: de synliga spårens påslagna klipp som inte är titlar |
+| En övergång mellan två klipp (exporten får ett extra kompositionslager; en toning till eller från svart gör det inte) |
+| Ett omvänt klipp (inte mätt) |
+| Okänd, olöst eller offline källa, eller en källa som inte är video med bildfrekvens (bild i projektet, syntetiskt) |
+| Tom sträcka från 0 till tidslinjens slut |
+| Planen har inte exakt ett bildlager |
+| Frysbild: källan måste vara känd SDR, och med en frysbild alla bildkällor (en HDR-källas frysbild spelas som bild, och förhandsvisningens bilder görs för dess tonmappning); längden måste rymmas i frysbildens video |
+| Frysbild vars bild eller video inte är gjord än: **väntar** (baslinje med skälet `waiting`); förhandsvisningen beställer prototypens bild och video, och planen blir prototyp när de finns |
+
+Frysbildernas filer söks alltid för **originalet**. Exporten läser sina egna kopior av källorna (`ExportSources`), och via en kopia var svaret "inte gjord". Det uppmättes på telefonen i det första 527-bygget: exporten beslutade `waiting` medan förhandsvisningen spelade prototypen. `ExportSources.originalOf` ger originalet, och beslutet är detsamma i alla vägar (enhetstest).
+
+Ett brutet antagande efter att beslutet sagt ja (ett objekt utan nyckel, en tom sträcka, en svart bas, fler bildlager i bygget) gör körningen ogiltig (6.2). Det blir aldrig tyst baslinje.
+
+### 6.2 Ogiltigt försök (527)
+
+En prototypkörning blir **permanent ogiltig** vid första saknade mappning, konflikt eller brutet antagande. Den första orsaken sparas. Därefter gäller:
+
+- Ingen ruta från körningen lämnas vidare. Förhandsvisningens bildregel lämnar tillbaka rutan som tappad, och exportens `FillPlanner` kastar `InvalidAttempt` för den rutan och alla senare, så Transformer avbryts.
+- Nya planer blir baslinje (`baseline_after`) tills omkopplaren slås på igen. En redan pågående körning, till exempel en export medan förhandsvisningen fallerar, behåller sitt eget beslut.
+- Förhandsvisningen pausas och byggs om en gång, med en ny körning i uttryckligt baslinjeläge. En baslinjekörning kan inte bli ogiltig, så det blir ingen slinga, och den gamla körningen återaktiveras aldrig.
+- Export, delrendering och förrenderad bit kontrolleras igen efter kodningen och före publicering eller installation (`Run.publishable`). Ett ogiltigt försök sparas aldrig och installeras inte i rendercachen.
+- Exportens försök görs inte om (`ExportAttempts.retryable`): ett nytt försök skulle göras i baslinjen och sparas som om prototypen gjort det.
+- En bit vars nyckel gjordes under ett annat beslut än byggets installeras inte (`RenderCache.keyMatches`).
+
+Testkrokar i bryggan (`op=timemap`):
+- `inject` `{kind: miss|conflict|late, label: play|export|render, frame: n}` gäller nästa prototypkörning med etiketten. Med `current: true` gäller den etikettens senaste körning, från den n:te rutan räknat från nu (en förhandsvisning som redan spelar). En injicerad miss håller sin τ utan post även när samma buffert rapporteras igen.
+- `render_diag` `all` renderar hela tidslinjen, som projektinställningarnas "Rendera tidslinjen".
+- `invalidate: <label>` gör den senaste körningen med etiketten ogiltig.
+
+### 6.3 Generationer i förhandsvisningen: Media3:s ordning och kontrollen (527)
+
+Media3:s ordning, läst i den vendrade koden:
+
+1. Renderaren rapporterar en ruta i `processOutputBuffer` på uppspelningstråden, före `super.processOutputBuffer`, som registrerar rutan i videografen i samma anrop.
+2. En sökning: `MediaCodecVideoRenderer.onPositionReset` anropar `videoSink.flush(true)` på samma tråd, före kodekens flush. `PlaybackVideoGraphWrapper` anropar då `DefaultVideoFrameProcessor.flush()`. Den kastar registrerade inkommande rutor, tömmer uppgiftskön, flushar varje shaderprogram från slutet till början (bildregelns `flush` ingår) och **väntar** på detta (latch). Först därefter rapporteras renderarens återställning (`KlippFrameTimes.onReset`) och nya rutor.
+3. Att tappa till en nyckelbild (`maybeDropBuffersToKeyframe`) flushar sänkan utan sökning, på samma sätt.
+4. Klipp använder inte Media3:s `redraw` (ingen återspelbar cache). Omritning är en sökning (`nudge`).
+
+Kontraktet i Klipp:
+- En post lever lika länge som kedjan den hör till. Bildregelns `flush` tömmer körningens poster och startar en ny generation. Varje post som rapporterades före flushen hör till en ruta som samma flush kastade.
+- En renderares återställning eller avstängning räknas men rensar inget. En avstängning utan flush lämnar rutor i kedjan, till exempel vid ett objektbyte där nästa objekts rutor rapporteras innan det gamla programmet släpps.
+- Extra flushar räknas som generationer.
+- Att programmet byggs om vid ett objektbyte rensar inget.
+
+Kontrollen litar inte på ordningen:
+- En ruta som når regeln utan sin post i den aktuella generationen gör körningen ogiltig.
+- Samma τ rapporterad igen med ett annat objekt eller en annan förskjutning gör också körningen ogiltig. Antagandet "samma τ, samma objekt och förskjutning" kontrolleras över hela körningen.
+- En ruta kan därför aldrig väljas på en annan rutas mappning.
 
 **Kontrakt med prototypen på:**
 
@@ -173,11 +230,24 @@ Testbyggen, `engine/TimeMap.kt`. Slås på och av med bryggans `film_test` `op=t
 | Utgående presentation | Oförändrad: slotregeln; ett objekts sista rutor behålls på sin egen tid (`lastFrameAt`, `nearEnd`, `step` räknas på τ), så Media3 kan avsluta objektet |
 
 **Mappningen:**
-- Förhandsvisning: renderaren rapporterar varje ruta innan den lämnas vidare, med objektets nyckel (objektets egen `PrerollDrop`, skapad för just det objektet i just det bygget), renderarens id, antal återställningar, period och periodens `positionInWindowUs`. Sₙ = 0 för period 0, annars `positionInWindowUs` (avsnitt 2.0). Posten ligger i byggets egen körning (`TimeMap.Run`), nycklad på τ, och tas bort när regeln tar rutan; äldre poster rensas samtidigt. En sökning eller flush (`onPositionReset`) och `onDisabled` tar bort renderarens poster. Två olika poster för samma τ räknas som konflikt.
+- Förhandsvisning: renderaren rapporterar varje ruta innan den lämnas vidare, med:
+  - objektets nyckel (objektets egen `PrerollDrop`, skapad för just det objektet i just det bygget)
+  - renderarens id
+  - antal återställningar
+  - period och periodens `positionInWindowUs`
+
+  Sₙ = 0 för period 0, annars `positionInWindowUs` (avsnitt 2.0). Posten ligger i byggets egen körning (`TimeMap.Run`), nycklad på τ, och tas bort när regeln tar rutan; äldre poster rensas samtidigt. Från 527 rensas posterna vid bildregelns kedjeflush, inte vid renderarens återställning (6.3). Två olika poster för samma τ gör körningen ogiltig.
 - Export och delrendering: `VideoEncoderGraphInput.onMediaItemChanged` ger varje objekts `KlippFrameFill` den förskjutning Media3 lägger på objektets rutor, innan objektets första ruta. Valet görs på `Kₙ + (pts − förskjutning) + origin`; `sources[]` behåller rutans egen τ.
-- Frysbild: `HoldPick.Shown.media3Speed` (taggen får `/f`) räknar rutans tid i objektet som Media3: hastigheten som float, ingen hastighet under 0,1 % från 1×, Javas avrundning. Alla anropare (bildlistan, lagerplanen, bryggan) frågar `HoldPicks.media3Speed(s)`.
-- Saknad mappning: rutan räknas (`missing`), loggas (systemloggen och spåret) och väljs på sin egen τ, och **körningen underkänns** (`failed`). Ingen "senaste förskjutning" används.
-- Ej stödda byggen får ingen mappning alls och statusen säger varför: mer än ett videolager (frysbilden får då ingen `/f`), ett objekt utan nyckel i förhandsvisningen (bild), tomma sträckor som video eller Media3-lucka, svart bas utan bild. **Övre lager är inte täckta.**
+- Frysbild: `HoldPick.Shown.media3Speed` (taggen får `/f`) räknar rutans tid i objektet som Media3:
+  - hastigheten som float
+  - ingen hastighet under 0,1 % från 1×
+  - Javas avrundning
+
+  Från 527 följer den planens beslut (6.1).
+- Saknad mappning:
+  - 526 räknade rutan och valde den på sin egen τ.
+  - Från 527 är försöket ogiltigt (6.2). Ingen "senaste förskjutning" används.
+- Byggen utanför scope får ingen mappning alls, och statusen säger varför (6.1). **Övre lager är inte täckta.**
 
 **Mätt på OnePlus (minifallet, 2× och 1×, bygge 526):**
 
@@ -199,5 +269,54 @@ Testbyggen, `engine/TimeMap.kt`. Slås på och av med bryggans `film_test` `op=t
 - Ljud och bild (egna markörklipp: vit ruta och 10 ms 1 kHz-puls var 0,5 s i källan; 2×, 2×, 1×): det avkodade ljudet är lika med flaggan av och på (MD5). Alla par blixt–puls har samma Δ = +9,35 ms i båda. Med flaggan av saknas blixten vid 1,567 s helt (källruta 60 visas aldrig); med flaggan på finns den, med samma Δ. Tolerans: Δ lika inom en ljudsampel (21 µs) mellan av och på. Den fasta förskjutningen på +9,35 ms finns också med flaggan av och är inte undersökt här.
 - Två videolager: uppspelningens och exportens körningar säger "more than one video layer" och mappar inget; frysbilden får ingen `/f`.
 
-**Inte täckt:** övre lager och flera lager, bilder och tomma sträckor i förhandsvisningen, omvända klipp, filslut med kortad längd, fler hastigheter än 2× och 1×, andra projekt-fps än 30, Vivo.
+**Mätt på OnePlus, bygge 527 (slutlig kod, `klipp-designtest-527.apk` sha256 d9bc38fc…):**
+
+Minifallet kört om. Varje värde är detsamma som i 526-tabellen ovan:
+
+| | 2× av | 2× på | 1× av | 1× på |
+|---|---|---|---|---|
+| Slot 47: paus / export / frysbild | 59 / 59 / 60 | **60 / 60 / 60** | 60 / 60 / 60 | 60 / 60 / 60 |
+| Slot 24: paus | 31 | 31 | 23 | 23 |
+| Uppspelning från 0 mot export (62 slotar) | 0 skiljer | 0 | 0 | 0 |
+| Sökning till 1,3 s, sedan spela, mot export (23 slotar) | 1 (slot 39) | 0 | 0 | 0 |
+| Delrendering mot helrendering (26 slotar) | 26 | 0 | 0 | 0 |
+| Helrendering mot export | 0 | 0 | 0 | 0 |
+| Exportens video | = 525 (MD5 och paket-PTS) | = 526 på | = 525 (MD5 och paket-PTS) | = 526 på |
+| Körningar | inga | alla prototyp, giltiga, 0 tappade | inga | alla prototyp, giltiga, 0 tappade |
+
+1× av kördes två gånger. Första gången spelade förhandsvisningen en förrenderad bit från injektionstestet: samma innehåll, baslinjens nyckel, så bitar delas mellan projekt. Analysen jämför mot källfilens rutor och gav därför fel värden. Efter tömda renderingar blev värdena de ovan.
+
+**Epokordningen** mättes i spåren för uppspelning från 0, paus, sökning och spela samt sökningar under uppspelning, 2× och 1× med flaggan på:
+
+| Mått | Värde |
+|---|---|
+| Rapporterade rutor | 2821 (samma buffert rapporteras igen medan sänkan väntar, med samma τ och mappning) |
+| Beslutade rutor | 568 |
+| Bildregelns flush | 65 |
+| Flush följd av renderarens återställning | 65 |
+| Extra flush utan återställning | 0 |
+| Rutor rapporterade mellan flush och återställning | 0 |
+| Återställningar | 101, varav 36 utan flush (objektbyte, avstängning) |
+| Beslutade rutor utan post i den aktuella generationen | **0** |
+
+Mätningen stämmer med Media3:s ordning (6.3). Den bevisar inte att ordningen alltid gäller. Därför är kontrollen kvar: en avvikelse blir ett ogiltigt försök och aldrig ett felval. Ordningen och de avvikande fallen (extra flush, avstängning utan flush, programombyggnad, bruten ordning) är tester i `TimeMapTest`.
+
+**Injicerade fel** (1×-projektet med två frysbilder):
+
+| Fall | Resultat |
+|---|---|
+| Förhandsvisning, miss i pågående körning | Körningen blev ogiltig vid τ 1 633 333. 5 rutor lämnades inte vidare, uppspelningen pausades och en baslinjekörning byggdes. Inga nya körningar kom efter uppspelning igen. |
+| Förhandsvisning, konflikt i pågående körning | Körningen blev ogiltig vid τ 1 700 000 ("two mappings"). Ingen ruta beslutades efter det, uppspelningen pausades och en baslinjekörning byggdes. Körningarna var desamma efter 10 s och efter uppspelning igen. |
+| Export, miss vid ruta 30 | Misslyckades, ingen fil sparades, en körning utan nytt försök |
+| Export, konflikt vid ruta 30 | Misslyckades, ingen fil sparades, en körning utan nytt försök |
+| Export, ogiltig efter kodningen | Misslyckades ("made invalid after encoding, before publishing"), ingen fil sparades |
+| Delrendering, ogiltig efter kodningen | Misslyckades, ingen fil på telefonen |
+| Förrenderad bit, ogiltig efter kodningen | Inte installerad: prototypnyckeln 9dc8… var fortfarande inte klar när prototypen slogs på igen. Därefter gjordes nya nycklar i baslinjen, och alla 7 bitar installerades av baslinjekörningar. |
+| Förhandsvisningen ogiltig medan en export kör | Exportens körning förblev prototyp och giltig, filen sparades och var lika med referensexporten (bild och ljud, MD5). Förhandsvisningen fick en ombyggnad i baslinjen; en export ger annars alltid en ombyggnad när den är klar. Körningarna var desamma efter 10 och 20 s. |
+
+Exportens fel visas som Media3:s allmänna "Video frame processing error". Orsaken finns i körningens status och i loggen.
+
+**Scope** (en tom sträcka och en bild i projektet, var med en frysbild i en 2×-bit): samma baslinjeskäl i uppspelning, export, delrendering och frysbildens val, ingen `/f`, och exporten med flaggan på var lika med flaggan av (bild och ljud).
+
+**Inte täckt:** övre lager och flera lager (baslinje), omvända klipp (baslinje), filslut med kortad längd, fler hastigheter än 2× och 1×, andra projekt-fps än 30, Vivo.
 

@@ -264,7 +264,8 @@ class FrameRateEffect(
     val traceLabel: String = "",
     /**
      * Test builds' prototype (TimeMap, off by default: null), playback: each frame is CHOSEN at its canonical time, from
-     * its item's own mapping reported by the renderer; its timestamp in and the output rule stay as they are.
+     * its item's own mapping reported by the renderer; its timestamp in and the output rule stay as they are. A frame of
+     * a prototype run without its mapping, and every frame after it, is not passed on (the run is invalid).
      */
     val timeMap: TimeMap.Run? = null,
 ) : androidx.media3.effect.GlEffect {
@@ -279,9 +280,14 @@ class FrameRateEffect(
     private class Program(private val rule: Streams, private val pick: PausedPick?, private val label: String = "", private val originUs: Long = 0L,
                           private val timeMap: TimeMap.Run? = null) : androidx.media3.effect.PassthroughShaderProgram() {
         override fun queueInputFrame(gl: androidx.media3.common.GlObjectsProvider, tex: androidx.media3.common.GlTextureInfo, presentationTimeUs: Long) {
-            // (the prototype: the time the frame is chosen at – its own unless its item's mapping is on; a frame without one
-            // is counted and the run failed, never decided on another item's offset)
-            val choice = if (timeMap == null || !timeMap.active) presentationTimeUs else timeMap.take(presentationTimeUs) ?: presentationTimeUs
+            // (the prototype: the time the frame is chosen at – its own unless the run maps; a prototype run's frame without
+            // its mapping makes the run invalid, and none of its frames is passed on from then: handed back as dropped)
+            val choice = if (timeMap == null || !timeMap.prototype) presentationTimeUs else timeMap.take(presentationTimeUs) ?: run {
+                if (TauTrace.on) TauTrace.log("rate $label in=$presentationTimeUs dropped: run invalid")
+                inputListener.onInputFrameProcessed(tex)
+                inputListener.onReadyToAcceptInputFrame()
+                return
+            }
             val ruled = rule.next(presentationTimeUs, choice)
             // a paused seek: the rule runs over every frame, only the slot's frame is shown (at its own presented time);
             // a held frame goes back without the next one asked for (the seek's flush asks again)
@@ -310,6 +316,8 @@ class FrameRateEffect(
         override fun flush() {
             rule.reset()
             pick?.onFlush()
+            // (the prototype: every frame queued before the flush is dropped by it – their entries go, a new generation)
+            timeMap?.takeIf { it.prototype }?.let { m -> m.onChainFlush(); if (TauTrace.on) TauTrace.log("map ${m.label}#${m.id} flush rule") }
             super.flush()
         }
     }

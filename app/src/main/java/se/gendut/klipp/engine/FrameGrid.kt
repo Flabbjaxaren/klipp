@@ -248,6 +248,8 @@ class FillPlanner(
     /**
      * Test builds' prototype (TimeMap, off by default: null): the item in its run – the frame is CHOSEN at its canonical
      * time (the item's start in Klipp + its time in the item as Media3 gives it); everything else keeps the frame's own.
+     * A frame without the item's offset, or of a run made invalid, fails the export or render ([TimeMap.InvalidAttempt]):
+     * no frame of an invalid run is decided.
      */
     private val timeMap: TimeMap.Item? = null,
 ) : androidx.media3.effect.KlippFrameFill.Planner {
@@ -269,14 +271,22 @@ class FillPlanner(
     /** Where Media3 starts this item (composition µs) – told by the export where it adds it (see TimeMap); unknown: MIN_VALUE. */
     @Volatile private var mediaStartUs = Long.MIN_VALUE
 
-    override fun onItemOffset(offsetToAddUs: Long) { mediaStartUs = offsetToAddUs }
+    override fun onItemOffset(offsetToAddUs: Long) {
+        // (the prototype: one item, one offset – told again with another, the run is invalid)
+        val before = mediaStartUs
+        if (timeMap != null && before != Long.MIN_VALUE && before != offsetToAddUs) timeMap.run.invalidate("export item ${timeMap.n}: two offsets, $before and $offsetToAddUs")
+        mediaStartUs = offsetToAddUs
+    }
 
     /** The timeline time the frame is chosen at: its own, or with the prototype its canonical one (see [timeMap]). */
     private fun choiceTime(ptsUs: Long, tl: Long): Long {
-        val m = timeMap?.takeIf { it.run.active } ?: return tl
+        val m = timeMap ?: return tl
+        val r = m.run
+        r.checkValid()
         val s = mediaStartUs
-        if (s == Long.MIN_VALUE) { m.run.miss("export item ${m.n}: no offset for the frame at $ptsUs"); return tl }
-        m.run.exportMapped()
+        if (s == Long.MIN_VALUE) { r.invalidate("export item ${m.n}: no offset for the frame at $ptsUs"); r.checkValid() }
+        r.exportFrame()
+        r.checkValid()
         return m.startUs + (ptsUs - s) + originUs
     }
 

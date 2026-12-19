@@ -29,8 +29,14 @@ internal object ExportAttempts {
         return Outcome(saved(r), eightBit)
     }
 
-    /** [r] failed in making the file (not cancelled, not in saving it): another attempt may help. */
-    fun retryable(r: Result<*>): Boolean = r.exceptionOrNull().let { it != null && it !is kotlinx.coroutines.CancellationException && it !is SaveFailed }
+    /**
+     * [r] failed in making the file (not cancelled, not in saving it): another attempt may help. Not an invalid attempt of
+     * the test builds' prototype (TimeMap): the export stops with its error – another attempt would be made in the
+     * baseline and saved as if the prototype had made it.
+     */
+    fun retryable(r: Result<*>): Boolean = r.exceptionOrNull().let {
+        it != null && it !is kotlinx.coroutines.CancellationException && it !is SaveFailed && !TimeMap.isInvalidAttempt(it)
+    }
 
     /** [r] with a failed save's own error (the cause [SaveFailed] carries). */
     fun <T> saved(r: Result<T>): Result<T> = (r.exceptionOrNull() as? SaveFailed)?.let { Result.failure(it.cause ?: it) } ?: r

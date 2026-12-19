@@ -300,14 +300,23 @@ object FrameHolds {
      * the same function as the plan's, [HoldPicks]) and the transitions' padding where a clip's file runs out (first/last
      * frame, see LayerPlanner.handleSegs).
      */
-    fun holdsOf(s: Snapshot, uriOf: (Long) -> Uri?): List<Hold> {
+    fun holdsOf(s: Snapshot, uriOf: (Long) -> Uri?): List<Hold> = holdsOf(s, uriOf, waiting = false)
+
+    /** The preview's [holdsOf]: with the freeze frames the test builds' prototype waits for (see TimeMap.decide). */
+    fun previewHoldsOf(s: Snapshot, uriOf: (Long) -> Uri?): List<Hold> = holdsOf(s, uriOf, waiting = true)
+
+    private fun holdsOf(s: Snapshot, uriOf: (Long) -> Uri?, waiting: Boolean): List<Hold> {
         val q = s.sequence ?: return emptyList()
-        val holds = q.video.flatMap { t -> t.clips.mapNotNull { c -> c.hold?.let { h -> uriOf(c.item)?.let { Hold(it, h, HoldPicks.forClip(s.fps, t.clips, c, HoldPicks.media3Speed(s))) } } } }
         // same lengths as playback's plan (Playback.buildPlayable)
         val durs = s.media.associate { it.id to it.duration.takeIf { d -> d > 0 } }
-        val plan = runCatching { LayerPlanner.plan(s) { MediaProbe.length(uriOf(it), durs[it]) } }.getOrNull()
+        val plan = runCatching { LayerPlanner.plan(s, uriOf = uriOf) { MediaProbe.length(uriOf(it), durs[it]) } }.getOrNull()
+        // (the test builds' prototype: the picks follow the plan's decision, made where the plan is)
+        val m3 = plan?.timeMap?.prototype == true
+        val holds = q.video.flatMap { t -> t.clips.mapNotNull { c -> c.hold?.let { h -> uriOf(c.item)?.let { Hold(it, h, HoldPicks.forClip(s.fps, t.clips, c, m3)) } } } }
         val handles = LayerPlanner.stillSrcsOf(plan).mapNotNull { st -> uriOf(st.item)?.let { Hold(it, st.sec, st.pick) } }
-        return (holds + handles).distinct()
+        // (and the freeze frames the prototype waits for, with its picks: made too, so that it can start once they are)
+        val wanted = if (!waiting) emptyList() else plan?.timeMap?.waiting.orEmpty().map { Hold(it.uri, it.sec, it.pick) }
+        return (holds + handles + wanted).distinct()
     }
 
     // ------------------------------------------------------------------------------------------- taking and storing

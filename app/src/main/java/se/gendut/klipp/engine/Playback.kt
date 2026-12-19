@@ -556,7 +556,8 @@ object CompositionBuilder {
             // before its start are dropped first, before any work is done on them
             val preroll = if (oneRenderer && (still == null || holdVideo != null)) PrerollDrop(Math.round((seg.start - plan.origin) * 1e6)) else null
             // (the prototype in playback: the item is known by its PrerollDrop – an item without one can't be mapped)
-            if (timeMap != null && !cfr) { if (preroll != null) preroll.timeMap = mapItem(seg.start) else timeMap.unsupported("playback: an item without a key (picture, or one renderer off)") }
+            // (a prototype run whose item has no key: the scope said every item would have one – the run is invalid)
+            if (timeMap != null && timeMap.prototype && !cfr) { if (preroll != null) preroll.timeMap = mapItem(seg.start) else timeMap.broken("playback: an item without a key (${if (still != null) "a picture" else "one renderer off"})") }
             val effects = listOfNotNull(preroll, holdVideo?.let(HoldVideos::frameEffect), scaleDown, fill, decodeFix, headroomFix, keyFx) + grade + listOfNotNull(maskFx) + (if (multi) listOf(fit) else single) + listOfNotNull(transition)
             val edited = if (holdVideo != null) {
                 EditedMediaItem.Builder(clipped(HoldVideos.carrierOf(holdVideo), 0.0, seg.dur, 1.0, VIDEO_LEAD_US, keyFrameStart = true))
@@ -583,7 +584,7 @@ object CompositionBuilder {
                 val before = layerSegs.getOrNull(index - 1)?.let { p -> originalUriOf(p.src.item) }
                 val gapVideo = oneRenderer && !multi && !cfr && LiveCuts.gapAsVideo(seg.start - t, before, originalUriOf(seg.src.item))
                 if (gapVideo && TauTrace.on) TauTrace.log("gapitem kind=gapvideo sec=${seg.start - t} clipEndUs=${us(seg.start - t)}")
-                if (gapVideo) timeMap?.unsupported("playback: an empty stretch played as video")
+                if (gapVideo) timeMap?.broken("playback: an empty stretch played as video")
                 if (gapVideo) b.addItem(
                     EditedMediaItem.Builder(clipped(LiveCuts.GAP_URI, 0.0, seg.start - t, 1.0, keyFrameStart = true))
                         .setDurationUs(us(LiveCuts.GAP_LENGTH_S))
@@ -591,7 +592,7 @@ object CompositionBuilder {
                         .setEffects(androidx.media3.transformer.Effects(emptyList(), listOf(fit)))
                         .build()
                 ) else {
-                    if (!(multi || cfr)) timeMap?.unsupported("playback: an empty stretch (Media3's gap)")
+                    if (!(multi || cfr)) timeMap?.broken("playback: an empty stretch (Media3's gap)")
                     videoGap(b, seg.start - t, multi || cfr, fps, fit, gapFill(t, seg.start), hdrKeep, t) { a, z -> gapFill(a, z) }
                 }
             }
@@ -608,7 +609,7 @@ object CompositionBuilder {
         }
         if (!any) return null
         if (plan.total > t + 0.001) {
-            if (!(multi || cfr)) timeMap?.unsupported("playback: an empty stretch (Media3's gap)")
+            if (!(multi || cfr)) timeMap?.broken("playback: an empty stretch at the end (Media3's gap)")
             videoGap(b, plan.total - t, multi || cfr, fps, fit, gapFill(t, plan.total), hdrKeep, t) { a, z -> gapFill(a, z) }
         }
         return b.build()
@@ -702,7 +703,9 @@ object CompositionBuilder {
     }
 
     /** The composition, whether it needs the multi-layer compositor, and the time interpreters (for calibration against the player). */
-    class Built(val composition: Composition, val multi: Boolean, val plan: LayerPlan?, val times: List<TimeBase>)
+    class Built(val composition: Composition, val multi: Boolean, val plan: LayerPlan?, val times: List<TimeBase>,
+                /** Test builds' prototype: the build's run (null with it off) – checked before a file is published or installed. */
+                val run: TimeMap.Run? = null)
 
     fun build(
         s: Snapshot, uriOf: (Long) -> Uri?, look: Look = Look.NONE, master: Float = 1f, overlays: Boolean = true, grades: Map<Long, ClipGrade> = emptyMap(),
@@ -727,7 +730,7 @@ object CompositionBuilder {
         // the clips' in points on their own frames in the files the preview reads (see FrameSnap)
         val s = FrameSnap.snapshot(s0) { id -> uriOf(id)?.let { Proxies.videoUri(it) } }
         val durs = s.media.associate { it.id to it.duration.takeIf { d -> d > 0 } }
-        val plan = LayerPlanner.plan(s, transitions) { MediaProbe.length(uriOf(it), durs[it]) } ?: return null
+        val plan = LayerPlanner.plan(s, transitions, uriOf = uriOf) { MediaProbe.length(uriOf(it), durs[it]) } ?: return null
         return plan.copy(layers = plan.layers.filter { l -> l.segs.any { seg -> uriOf(seg.src.item) != null } })
     }
 
@@ -751,12 +754,12 @@ object CompositionBuilder {
     fun planned(s0: Snapshot, uriOf: (Long) -> Uri?, videoUriOf: (Long) -> Uri? = uriOf, transitions: Boolean = true, side: ProjectSide = ProjectSide.live()): Planned {
         val s = FrameSnap.snapshot(s0.playable(), videoUriOf)
         val durs = s.media.associate { it.id to it.duration.takeIf { d -> d > 0 } }
-        return Planned(s, layerPlan(s, transitions, side, videoUriOf) { MediaProbe.length(uriOf(it), durs[it]) }, transitions)
+        return Planned(s, layerPlan(s, transitions, side, videoUriOf, uriOf) { MediaProbe.length(uriOf(it), durs[it]) }, transitions)
     }
 
     /** The layers of [s] (already FrameSnap'ed), those without a playable file left out. */
-    private fun layerPlan(s: Snapshot, transitions: Boolean, side: ProjectSide, videoUriOf: (Long) -> Uri?, md: (Long) -> Double?): LayerPlan? {
-        val plan = LayerPlanner.plan(s, transitions, side.blurOf, md) ?: return null
+    private fun layerPlan(s: Snapshot, transitions: Boolean, side: ProjectSide, videoUriOf: (Long) -> Uri?, uriOf: (Long) -> Uri?, md: (Long) -> Double?): LayerPlan? {
+        val plan = LayerPlanner.plan(s, transitions, side.blurOf, uriOf, md) ?: return null
         // layers without a playable file do not count
         return plan.copy(layers = plan.layers.filter { l -> l.segs.any { seg -> videoUriOf(seg.src.item) != null } })
     }
@@ -951,14 +954,18 @@ object CompositionBuilder {
         val md: (Long) -> Double? = { MediaProbe.length(uriOf(it), durs[it]) }
         val mdVideo: (Long) -> Double? = { MediaProbe.cached(videoUriOf(it))?.duration ?: durs[it] }
         val mdAudio: (Long) -> Double? = { MediaProbe.cached(uriOf(it))?.duration ?: durs[it] }
-        var plan = if (planned != null) planned.plan else layerPlan(s, transitions, side, videoUriOf, md)
+        var plan = if (planned != null) planned.plan else layerPlan(s, transitions, side, videoUriOf, uriOf, md)
         // where segments really begin (a render of a part cuts the ones running across its start: those aren't pinned)
         val realStarts = plan?.layers.orEmpty().flatMap { l -> l.segs.map { Math.round(it.start * 1e6) } }.toSet()
         if (plan != null && range != null) plan = LayerPlanner.slice(plan, range.start, range.endInclusive)
         if (plan != null && planTransform != null) plan = planTransform(plan)
         // the prototype (TimeMap, off by default): one run per build; only one video layer is covered
-        val timeRun = TimeMap.run(if (output == null) "play" else if (range != null) "render" else "export", playback = output == null)
-        if (timeRun != null && (!TimeMap.supports(s) || (plan?.layers?.size ?: 0) > 1)) timeRun.unsupported("more than one video layer")
+        // (under its plan's decision, TimeMap.decide – the same for every path that plans the snapshot; a build assumption
+        // that breaks after the decision said yes makes the run invalid, never the baseline in silence)
+        val timeRun = plan?.let { TimeMap.run(if (output == null) "play" else if (range != null) "render" else "export", playback = output == null, it.timeMap) }
+        if (timeRun != null && timeRun.prototype && plan.layers.size != 1) timeRun.broken("the build has ${plan.layers.size} picture layers")
+        // (the preview: the freeze frames the prototype waits for get their videos made – their pictures come with the holds)
+        if (output == null) plan?.timeMap?.waiting?.forEach { w -> FrameHolds.file(w.uri, w.sec, pick = w.pick)?.let { HoldVideos.ensure(it, w.dur) } }
         if (plan != null && forceSingle && plan.layers.size > 1) {
             val base = plan.layers.last()
             plan = plan.copy(layers = listOf(base), blackFades = base.segs.mapNotNull { it.ramp }.distinct())
@@ -975,7 +982,7 @@ object CompositionBuilder {
         // the timeline's size and length for the titles and captions to be drawn on – they are effects on the picture's
         // chain, and without a picture sequence there was none: the export failed ("the timeline is empty") or, with
         // sound, made a sound-only file
-        if (needsBlankBase(plan, seqs.size, range, output != null)) { timeRun?.unsupported("a black base without a picture"); seqs += blankBase(plan!!, output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps) }
+        if (needsBlankBase(plan, seqs.size, range, output != null)) { timeRun?.broken("a black base without a picture"); seqs += blankBase(plan!!, output?.outputFps(s.fps)?.takeIf { it > 0.0 } ?: s.fps) }
         val hasVideo = seqs.isNotEmpty()
         // export without audio (and pre-render): no audio sequences
         val audio = if (output?.audio == false || range != null) emptyList() else q.audio
@@ -1068,7 +1075,7 @@ object CompositionBuilder {
         // and the export have an output and no playback audio here.)
         if (output == null && q.mono) audioFx += ProjectMix.downmix(2)
         if (videoFx.isNotEmpty() || audioFx.isNotEmpty()) b.setEffects(androidx.media3.transformer.Effects(audioFx, videoFx))
-        return Built(b.build(), multi, plan, times)
+        return Built(b.build(), multi, plan, times, timeRun)
     }
 }
 
@@ -1469,6 +1476,22 @@ class ProgramPlayback(private val context: Context) {
     /** A timeout or runtime-check error has just been reloaded (once per shown frame – not in a loop). */
     private var timeoutRetried = false
     var onError: (String) -> Unit = {}
+
+    /** Test builds' prototype (TimeMap): the run of the composition playing (null with it off). */
+    @Volatile private var timeRun: TimeMap.Run? = null
+
+    /**
+     * The playing composition's prototype run was made invalid: none of its frames is shown any more (the frame rule drops
+     * them). Paused and built again ONCE – the new plan's decision is the baseline (TimeMap.baselineAfter), a new run that
+     * can't be made invalid; the old run stays invalid. An older composition's run is not this one's concern.
+     */
+    private fun onTimeMapInvalid(r: TimeMap.Run) {
+        if (r !== timeRun) return
+        se.gendut.klipp.CrashReport.note("playback: TimeMap run ${r.label}#${r.id} invalid (${r.invalid}) – paused, built again in the baseline")
+        pause()
+        reload(positionSec())
+        onError("TimeMap prototype: the attempt was invalid (${r.invalid}) – playback is paused and plays the baseline")
+    }
     var hasContent = false
         private set
     private var lastKey: String? = null
@@ -1596,7 +1619,7 @@ class ProgramPlayback(private val context: Context) {
         FrameSnap.ensure(context, s) { id -> uriOf(id)?.let { Proxies.videoUri(it) } }
         hdrMode = VideoPipeline.toneMapMode(CompositionBuilder.anyHdr(context, s) { id -> uriOf(id)?.takeUnless { Proxies.enabled && Proxies.hasProxy(it) } }, hdrCodecFailed)
         // the freeze frames (images from the originals, made for this tone mapping) are extracted in the background; playback is rebuilt when they are ready
-        FrameHolds.ensure(context, FrameHolds.holdsOf(s, uriOf), hdrMode)
+        FrameHolds.ensure(context, FrameHolds.previewHoldsOf(s, uriOf), hdrMode)
         // which clips read the node cache (and which file): if it changes the player is rebuilt
         cacheUsage = NodeCache.usage(s, grades, uriOf)
         // video from the proxy when available (light 1080p), audio from the original
@@ -1612,7 +1635,9 @@ class ProgramPlayback(private val context: Context) {
         cuts = plans.cuts
         val key = "#mix" + (mix?.uri ?: mixPreview.state) + "#render" + plans.usedFiles + keyOf(s, uriOf) + "#hdr" + hdrMode + "#cache" + cacheUsage + "#preview" + VideoPipeline.previewShort + "/" + VideoPipeline.renderFull + "#dc" + DecodeCalibration.stamp + "#snap" + FrameSnap.revision + "#holds" + FrameHolds.revision + "#hv" + HoldVideos.revision + "#rev" + Reversals.revision + "#ar" + AudioRenders.revision + "#as" + AudioStreams.revision + "#cl" + ChannelLayouts.revision + "#src" + SourceIds.revision +
             // the film's reference and the preview's downscale follow the sources' sizes: a size that came late rebuilds
-            "#sizes" + SourceSizes.revision + (if (CompositionBuilder.testUnscaledFilm) "#unscaled" else "")
+            "#sizes" + SourceSizes.revision + (if (CompositionBuilder.testUnscaledFilm) "#unscaled" else "") +
+            // (test builds' prototype: its decision – switched, waiting freeze frames made, a baseline after an invalid run)
+            (if (TimeMap.enabled) "#tm" + plans.planned?.plan?.timeMap?.reason else "")
         // the grades' values go directly to the shader passes; only which nodes exist requires a rebuild. (The LUT generation
         // read once, before: one raised while they are published is told by the next refresh, not taken as shown)
         val lutGen = LutStore.generation
@@ -1648,6 +1673,7 @@ class ProgramPlayback(private val context: Context) {
         }
         if (built == null) {
             freeOld()
+            timeRun = null
             val clips = s.sequence?.video?.flatMap { it.clips }?.filter { it.text == null }.orEmpty()
             val missing = clips.count { uriOf(it.item) == null }
             buildProblem = if (clips.isEmpty()) null else Str.p(R.plurals.playback_clips_missing_file, clips.size, clips.size, missing)
@@ -1680,6 +1706,9 @@ class ProgramPlayback(private val context: Context) {
                 if (java.io.File(context.getExternalFilesDir(null), "diag/mixfirst").exists()) androidx.media3.common.Format.NO_VALUE
                 else s.sequence?.sampleRate?.takeIf { it > 0 } ?: 48_000
             compositionGen++
+            // (test builds' prototype: the run of what plays now – made invalid, playback is paused and built again once)
+            timeRun = built.run
+            built.run?.whenInvalid { r -> main.post { onTimeMapInvalid(r) } }
             val atMs = CutSeek.ms(inside(positionSec), cuts, cutFps, wasPlaying)
             // (F68: rebuilt while playing, the new composition's seek to where it plays is the sound going on – the session
             // the user started goes on with it, a new order's first one is the user's; silent until the playhead still if
@@ -2238,9 +2267,12 @@ object Exporter {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { HdrKeep.forExport(context, s, uriOf, settings.outputFps(s.fps)) }
         val notes = HlgBuildNotes().takeIf { settings.hlg }
         lastHlgNotes = notes
-        val comp = try {
-            CompositionBuilder.build(s, uriOf, look, master, grades = grades, fx = fx, hdrMode = hdrMode, output = settings, side = side, continuous = mix, hdrKeep = hdrKeep, hlgNotes = notes)
+        val built = try {
+            CompositionBuilder.buildFull(s, uriOf, look, master, grades = grades, fx = fx, hdrMode = hdrMode, output = settings, side = side, continuous = mix, hdrKeep = hdrKeep, hlgNotes = notes)
         } catch (e: CompositionBuilder.HdrBlackMissing) { return Result.failure(IllegalStateException(Str.t(R.string.playback_hdr_black_missing))) } ?: return Result.failure(IllegalStateException(Str.t(R.string.playback_timeline_empty)))
+        val comp = built.composition
+        // (test builds' prototype: the build's run – its file is not published if the run is invalid, see exportTo)
+        val run = built.run
         // Auto: a fixed bitrate for the file's format (not Media3's guess from the source frame rate)
         val q = s.sequence
         var st = if (settings.bitrateMbps > 0f || q == null) settings else settings.copy(bitrateMbps = settings.videoMbps(q.width, q.height, s.fps).toFloat())
@@ -2272,12 +2304,12 @@ object Exporter {
         // an HLG file while the titles were placed for PQ)
         hdrKeep?.let { androidx.media3.transformer.KlippHdrOutput.set(out.absolutePath, if (it.pq) androidx.media3.common.C.COLOR_TRANSFER_ST2084 else androidx.media3.common.C.COLOR_TRANSFER_HLG) }
         try {
-            val r = exportTo(context, comp, out, name, st, tenBit, expect, onProgress, date)
+            val r = exportTo(context, comp, out, name, st, tenBit, expect, onProgress, date, run)
             val e = r.exceptionOrNull() as? androidx.media3.transformer.ExportException
-            if (st.uncapped && e != null && e.errorCode in androidx.media3.transformer.ExportException.ERROR_CODE_ENCODER_INIT_FAILED..androidx.media3.transformer.ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED) {
+            if (st.uncapped && e != null && !TimeMap.isInvalidAttempt(e) && run?.invalid == null && e.errorCode in androidx.media3.transformer.ExportException.ERROR_CODE_ENCODER_INIT_FAILED..androidx.media3.transformer.ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED) {
                 se.gendut.klipp.CrashReport.note("export: the encoder refused ${st.bitrateMbps} Mbit/s (lists $listed) – again at its highest")
                 out.delete()
-                return exportTo(context, comp, out, name, st.copy(uncapped = false), tenBit, expect, onProgress, date)
+                return exportTo(context, comp, out, name, st.copy(uncapped = false), tenBit, expect, onProgress, date, run)
             }
             return r
         } finally {
@@ -2362,9 +2394,14 @@ object Exporter {
         } catch (_: Exception) { null } finally { runCatching { r.release() } }
     }
 
-    private suspend fun exportTo(context: Context, comp: Composition, out: File, name: String, st: ExportSettings, tenBit: Boolean, expect: Pair<Int, Int>?, onProgress: (Int) -> Unit, date: Long? = null): Result<Uri> {
+    private suspend fun exportTo(context: Context, comp: Composition, out: File, name: String, st: ExportSettings, tenBit: Boolean, expect: Pair<Int, Int>?, onProgress: (Int) -> Unit, date: Long? = null,
+                                 /** Test builds' prototype: the build's run (null with it off). */
+                                 run: TimeMap.Run? = null): Result<Uri> {
         val result = transform(context, comp, out, st, tenBit, expect = expect, onProgress = onProgress)
         result.exceptionOrNull()?.let { return Result.failure(it) }
+        // (test builds' prototype: a run made invalid while the file was made – also after its last frame, before an error
+        // in the chain could stop the encode – is never published: checked here, after the encode, before the save)
+        run?.publishable()?.let { e -> out.delete(); return Result.failure(e) }
         // (a source changed while the file was made: not published – F08)
         sourcesCheck?.invoke()?.let { msg -> out.delete(); return Result.failure(SourceChangedException(msg)) }
         // the file's date as chosen (see ExportSettings.exportDate)

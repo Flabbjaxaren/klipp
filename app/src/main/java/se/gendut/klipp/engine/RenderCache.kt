@@ -115,6 +115,8 @@ object RenderCache {
         val longer: List<Pair<String, Double>> = emptyList(),
         /** The files its clips are rendered from, as its key holds them: each original → the proxy or the original itself (see [sourceOf]). */
         val sources: Map<Uri, Uri> = emptyMap(),
+        /** Test builds' prototype: its key is the prototype's (TimeMap) – installed only from a prototype run. */
+        val timeMap: Boolean = false,
     )
 
     // 25: files written while a node kept the values of a LUT imported again under its name hold the old table under the new key
@@ -318,7 +320,7 @@ object RenderCache {
             if (b - a <= 1e-6) continue
             val sb = StringBuilder()
             sb.append("v").append(VERSION).append(if (androidx.media3.effect.KlippPrecision.sdrYuv) "y" else "").append('|').append(plan.width).append('x').append(plan.height).append('@').append(fps).append('/').append(short)
-                .append('|').append(r(a)).append('-').append(r(b))
+                .append('|').append(r(a)).append('-').append(r(b)).append(plan.timeMap.token)
             var heavy = plan.layers.count { l -> l.segs.any { it.end > a + 1e-6 && it.start < b - 1e-6 } } > 1
             val sources = HashMap<Uri, Uri>()
             for ((li, l) in plan.layers.withIndex()) {
@@ -355,7 +357,7 @@ object RenderCache {
             }
             val longer = plan.layers.flatMap { l -> l.segs.filter { it.end > a + 1e-6 && it.start < b - 1e-6 } }.singleOrNull()
                 ?.let { longerFiles(it, a, b, plan, gradeOf, gradeKeyOf, uriOf, srcOf, fps, short) }.orEmpty()
-            out += Chunk(a, b, sha1(sb.toString()), heavy, longer, sources)
+            out += Chunk(a, b, sha1(sb.toString()), heavy, longer, sources, plan.timeMap.prototype)
         }
         return out
     }
@@ -374,7 +376,7 @@ object RenderCache {
         fun key(from: Double, to: Double): String {
             val sb = StringBuilder()
             sb.append("v").append(VERSION).append(if (androidx.media3.effect.KlippPrecision.sdrYuv) "y" else "").append('|').append(plan.width).append('x').append(plan.height).append('@').append(fps).append('/').append(short)
-                .append('|').append(r(from)).append('-').append(r(to)).append("|L0[").append(r(c.start)).append(',').append(r(c.end)).append(',')
+                .append('|').append(r(from)).append('-').append(r(to)).append(plan.timeMap.token).append("|L0[").append(r(c.start)).append(',').append(r(c.end)).append(',')
                 .append("M").append(uriOf(s.item)).append(uriOf(s.item)?.let { SourceIds.tag(it) }).append(proxyKey(uriOf(s.item), srcOf)).append(refKey(uriOf(s.item))).append(',').append(r(c.sourceIn)).append(',').append(s.speed).append(",C").append(videoKey(c))
             gradeOf(c.id)?.let { g -> sb.append(gradeKeyOf(g)) }
             sb.append(']')
@@ -942,12 +944,16 @@ object RenderCache {
             previewShort = if (export == null) short else 0, range = (a - preRollFor(context, s, uriOf, a, export = export != null, short = short))..end, visibleFrom = a, output = settings,
         ) ?: return Result.failure(IllegalStateException("nothing to render in $a–$b"))
         out.delete()
+        // (test builds' prototype: a run made invalid while the file was made leaves no file – checked after the encode)
+        fun valid(f: File): Result<Unit>? = built.run?.publishable()?.let { e -> f.delete(); Result.failure(e) }
         if (end <= b) return Exporter.transform(context, built.composition, out, settings, tenBit = false, note = false, oneColor = export == null) { }
+            .let { r -> if (r.isSuccess) valid(out) ?: r else r }
         // as a chunk: one frame past the end, cut away again (see renderEnd)
         val tmp = File(out.path + ".tmp")
         tmp.delete()
         val r = Exporter.transform(context, built.composition, tmp, settings, tenBit = false, note = false, oneColor = export == null) { }
         if (r.isFailure) { tmp.delete(); return r }
+        valid(tmp)?.let { return it }
         return runCatching { concat(listOf(tmp to 0.0), out, limitUs = Math.round((b - a) * 1e6) - 500) }.also { tmp.delete() }
     }
 
@@ -1092,6 +1098,12 @@ object RenderCache {
                     videoUriOf = src, previewShort = short,
                     range = (c.a - preRollFor(context, s, uriOf, c.a, export = false, short = short))..renderEnd(s, c), visibleFrom = c.a, output = renderSettings(s, short),
                 ) ?: run { done += c.b - c.a; continue }
+                // (test builds' prototype: a chunk keyed under one decision is never rendered under the other – the decision
+                // changed since its key was made, e.g. after an invalid attempt; the next list keys it anew)
+                if (!keyMatches(built.run, c)) {
+                    se.gendut.klipp.CrashReport.note("pre-render: chunk ${"%.2f".format(java.util.Locale.ROOT, c.a)} s skipped – keyed ${if (c.timeMap) "prototype" else "baseline"}, built ${built.run?.decision?.reason}")
+                    done += c.b - c.a; continue
+                }
                 val tmp = File(d, "${c.hash}.tmp")
                 // one more attempt if it failed (the encoder can be busy for a while, e.g. by an export)
                 var r: Result<Unit> = Result.failure(IllegalStateException())
@@ -1125,7 +1137,7 @@ object RenderCache {
                             r = Result.failure(IllegalStateException("frames missing in the chunk"))
                         }
                     }
-                    if (r.isSuccess || r.exceptionOrNull() is kotlinx.coroutines.CancellationException) break
+                    if (r.isSuccess || r.exceptionOrNull() is kotlinx.coroutines.CancellationException || TimeMap.isInvalidAttempt(r.exceptionOrNull())) break
                     kotlinx.coroutines.delay(1000)
                     attempt++
                 }
@@ -1137,6 +1149,9 @@ object RenderCache {
                     tmp.delete()
                     if (!ok || !cut.renameTo(tmp)) { cut.delete(); return Result.failure(IllegalStateException("could not cut the chunk")) }
                 }
+                // (test builds' prototype: a run made invalid while the chunk was made is never installed – checked after the
+                // encode, before the file takes its key)
+                built.run?.publishable()?.let { e -> tmp.delete(); return Result.failure(e) }
                 val f = File(d, "${c.hash}.mp4")
                 if (!tmp.renameTo(f)) { tmp.delete(); return Result.failure(IllegalStateException("could not save")) }
                 wholeFiles[c.hash] = true
@@ -1155,6 +1170,9 @@ object RenderCache {
             waitingForDevelop = false
         }
     }
+
+    /** Test builds' prototype: [run] (a build's, null with it off) made under the decision [c]'s key was made under. */
+    internal fun keyMatches(run: TimeMap.Run?, c: Chunk): Boolean = (run?.prototype == true) == c.timeMap
 
     /** The files' format: preview size (0 = full), the project frame rate, H.264 with dense keyframes. */
     private fun renderSettings(s: Snapshot, short: Int): ExportSettings {
