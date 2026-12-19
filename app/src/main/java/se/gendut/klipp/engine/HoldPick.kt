@@ -29,12 +29,14 @@ sealed interface HoldPick {
      * - where it ended, [aheadUs] after the freeze frame (timeline µs). Long.MAX_VALUE when no piece follows it, or one
      *   longer than [HoldPicks.AHEAD_CAP_US] – an item's end changes no frame further than that from it (FrameGrid.nearEnd:
      *   at most 1.5 × 200 ms).
-     * The moving clip's in point is the one the timeline maps its frames by (the freeze frame's source time less [backUs]
-     * at [speed], on the file's own first frame as [FrameSnap] puts it) – read from the file with the frame times.
+     * - the moving clip's in point as the timeline has it, [inUs] (µs, before [FrameSnap] moves it: the piece before the
+     *   freeze frame's own; with no piece before it the freeze frame's source time). The rule maps the frames by the in point
+     *   FrameSnap gives the clip for exactly that one, as playback and the export ask (review of 522: worked out from the
+     *   freeze frame's time it could lie a few µs off, and an answer read for another clip's in point was taken).
      */
-    data class Shown(val fps: Double, val speed: Double, val phaseUs: Long, val backUs: Long, val aheadUs: Long) : HoldPick {
+    data class Shown(val fps: Double, val speed: Double, val phaseUs: Long, val backUs: Long, val aheadUs: Long, val inUs: Long) : HoldPick {
         override val tag: String get() = "S" + String.format(java.util.Locale.ROOT, "%.6f/%.9f/", fps, speed) + phaseUs + "/" + backUs + "/" +
-            (if (aheadUs == Long.MAX_VALUE) "-" else aheadUs.toString())
+            (if (aheadUs == Long.MAX_VALUE) "-" else aheadUs.toString()) + "/i" + inUs
     }
 
     /**
@@ -65,8 +67,9 @@ object HoldPicks {
 
     /**
      * The pick for freeze-frame clip [c] on a track with [track]'s clips at the timeline's frame rate [fps]. Only the
-     * clips' places, files, speeds and switches count – never their in points, which [FrameSnap] moves differently for
-     * the preview (proxies) and the export (originals): the same timeline gives the same pick everywhere. A switched-off
+     * clips' places, files, speeds and switches count, and the moving clip's in point as the timeline has it
+     * ([ClipSnap.rawSourceIn]) – never the one [FrameSnap] moved, differently for the preview (proxies) and the export
+     * (originals): the same timeline gives the same pick everywhere. A switched-off
      * piece doesn't count: the timeline that plays leaves it out ([playable]), and the freeze frames' list, which reads
      * the timeline as it is, must decide alike.
      */
@@ -81,7 +84,8 @@ object HoldPicks {
         val phase = t - grid.timeOf(grid.slotAtOrAfter(t - FrameGrid.LEAD_US))
         val back = before?.let { t - us(it.start) } ?: 0L
         val ahead = after?.let { us(it.duration) }?.takeIf { it <= AHEAD_CAP_US } ?: Long.MAX_VALUE
-        return HoldPick.Shown(fps, c.speed, phase, back, ahead)
+        val inUs = before?.let { us(it.rawSourceIn) } ?: us(c.hold)
+        return HoldPick.Shown(fps, c.speed, phase, back, ahead, inUs)
     }
 
     /** Every freeze-frame clip's pick in [s] (clip id → pick), every track. */
@@ -148,11 +152,13 @@ object HoldTarget {
      * to its first slot, the item's last frames kept), and the frame shown at the slot is the last one presented at or
      * before it.
      */
-    internal class ShownRule(private val p: HoldPick.Shown, snappedInUs: Long, private val nominalUs: Long) {
+    internal class ShownRule(private val p: HoldPick.Shown, snappedInUs: Long, private val nominalUs: Long,
+                             /** The slot it is evaluated at ([K0]; tests: the real slot, to show what the normalization changes – 523). */
+                             slot: Long = K0) {
         private val v = p.speed
         private val grid = FrameGrid(p.fps)
         private val step = grid.stepUs
-        val t0 = grid.timeOf(K0)
+        val t0 = grid.timeOf(slot)
         private val t = t0 + p.phaseUs
         private val segStart = t - p.backUs
         private val segEnd = if (p.aheadUs == Long.MAX_VALUE) Long.MAX_VALUE else t + p.aheadUs

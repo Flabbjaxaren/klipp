@@ -62,11 +62,13 @@ object FrameHolds {
      * took the first frame from the freeze frame's time on, which in a variable-frame-rate file, at another speed or another
      * frame rate than the timeline's could be the frame after the one playback showed there, and its second read the one
      * before it (review of 520); 9 = an item's last frames presented at their own times, after their slots, count for the
-     * slot (8 took the frame before a clip's last frame at its last slot; test builds only). Pictures of earlier versions (8-bit PNG made from a clamped copy, a
+     * slot (8 took the frame before a clip's last frame at its last slot; test builds only); 10 = the moving clip's in point
+     * its own, as the timeline has it, in the pick and its key ([HoldPick.Shown.inUs]; 9 worked it out from the freeze
+     * frame's time and took an answer read for an in point a few µs away – another clip's, review of 522). Pictures of earlier versions (8-bit PNG made from a clamped copy, a
      * range that cut values, a key without the decoding, a grabbed last frame) and their videos are deleted when the
      * app starts ([clean]) and made again when a timeline needs them.
      */
-    internal const val VERSION = 9
+    internal const val VERSION = 10
     internal const val PREFIX = "h${VERSION}_"
     private const val PART = ".part"
 
@@ -189,6 +191,27 @@ object FrameHolds {
     /** Quick pictures tried, by key and source (a proxy that comes later is tried too). */
     private val quickTried: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    /**
+     * Pictures not taken because a read of the chain's was not confirmed stopped ([VideoStill], review of 522): no other
+     * read was tried for them (neither the chain again nor the frame grabber). Tried again once the reads may go on
+     * ([retryHeld]: the late stop was confirmed) – never while they are held back.
+     */
+    private val heldFull: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val heldQuick: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** [t] (or its cause) is a read refused or given up for a job not confirmed stopped. */
+    internal fun unstopped(t: Throwable?): Boolean = generateSequence(t) { it.cause }.take(8).any { it is StopGate.Unstopped }
+
+    /** The reads may go on again: the pictures held back are tried again (playback asks for them when it is rebuilt). */
+    private fun retryHeld() {
+        if (heldFull.isEmpty() && heldQuick.isEmpty()) return
+        for (k in heldFull.toList()) { failed.remove(k); heldFull.remove(k) }
+        for (k in heldQuick.toList()) { quickTried.remove(k); heldQuick.remove(k) }
+        main.post { revision++ }
+    }
+
+    init { VideoStill.onReopened { retryHeld() } }
+
     /** The proxy of [uri], if there is one (tests replace it). */
     internal var proxyOf: (Uri) -> Uri? = { u -> Proxies.videoUri(u).takeIf { it != u } }
 
@@ -204,16 +227,17 @@ object FrameHolds {
             val proxy = proxyOf(uri)
             // first a quick one (the proxy, the preview's size), so playback has the freeze frame at once
             val quick = File(d, quickName(k))
-            if (!ready(quick) && quickTried.add("$k|${proxy ?: uri}")) quickWorker.execute {
+            val quickKey = "$k|${proxy ?: uri}"
+            if (!ready(quick) && quickTried.add(quickKey)) quickWorker.execute {
                 val ok = runCatching { extractQuick(app, proxy ?: uri, proxy != null, sec, pick, quick, hdrMode) }
-                    .onFailure { se.gendut.klipp.CrashReport.note("freeze frame (quick): ${it.message}") }.isSuccess
+                    .onFailure { se.gendut.klipp.CrashReport.note("freeze frame (quick): ${it.message}"); if (unstopped(it)) { heldQuick += quickKey; if (!VideoStill.stopUnconfirmed()) retryHeld() } }.isSuccess
                 if (ok && !ready(full)) main.post { revision++ }
             }
             if (k in failed) continue
             synchronized(pending) { if (!pending.add(k)) continue }
             worker.execute {
                 val ok = runCatching { extractFull(app, uri, sec, pick, full, hdrMode) }
-                    .onFailure { if (failed.add(k)) se.gendut.klipp.CrashReport.note("freeze frame: ${it.message}") }
+                    .onFailure { if (failed.add(k)) se.gendut.klipp.CrashReport.note("freeze frame: ${it.message}"); if (unstopped(it)) { heldFull += k; if (!VideoStill.stopUnconfirmed()) retryHeld() } }
                     .isSuccess
                 synchronized(pending) { pending.remove(k) }
                 if (ok) main.post { revision++ }
@@ -238,6 +262,8 @@ object FrameHolds {
                 failed.remove(k)
             } catch (e: Exception) {
                 se.gendut.klipp.CrashReport.note("freeze frame for the export: ${uri.lastPathSegment} at $sec s (${e.message})")
+                // (a read whose job wasn't confirmed stopped: said as it is – no other read was tried, review of 522)
+                if (unstopped(e)) throw IllegalStateException(Str.t(R.string.holds_read_unstopped, uri.lastPathSegment ?: uri.toString(), sec), e)
                 throw IllegalStateException(Str.t(R.string.holds_original_failed, uri.lastPathSegment ?: uri.toString(), sec), e)
             }
         }
@@ -320,6 +346,13 @@ object FrameHolds {
      */
     internal var taker: ((Context, Uri, Double, Int, Long, Int) -> Picture)? = null
 
+    /** The file's frame times as the render reads them (tests replace it). */
+    internal var samplesOf: (Context, Uri) -> HoldTarget.Samples = { c, u -> HoldTarget.media3(c, u) }
+
+    /** How the chain reads a frame (tests replace it; [VideoStill.grabFrame]'s arguments). */
+    internal var chainRead: (Context, Uri, Double, Int, Long, Int, Boolean, Long?) -> VideoStill.Frame? =
+        { c, u, sec, side, w, tone, hlg, from -> VideoStill.grabFrame(c, u, sec, side, w, tone, hlg = hlg, startUs = from) }
+
     /** Test builds (the bridge): pictures taken from now on come from Android's frame grabber, as when the chain fails. */
     @Volatile var grabberForTest = false
     /**
@@ -346,8 +379,10 @@ object FrameHolds {
      * – an HDR file tone-mapped as a composition with [hdrMode] does it ([toneFor]) – else Android's frame grabber, at
      * that frame's time. Every read is of that one frame: the chain's read is taken only when its frame has that time
      * ([VideoStill.Frame.ptsUs]), so a read cut short or a frame from another time is no frame, never another one.
+     * A read whose job was not confirmed stopped ([StopGate.Unstopped]) ends it: no second read, no grabber – an error
+     * (review of 522: nothing is read beside a job that may still run).
      */
-    private fun take(c: Context, uri: Uri, sec: Double, pick: HoldPick, side: Int, waitMs: Long, hdrMode: Int): Picture {
+    internal fun take(c: Context, uri: Uri, sec: Double, pick: HoldPick, side: Int, waitMs: Long, hdrMode: Int): Picture {
         taker?.let { return it(c, uri, sec, side, waitMs, hdrMode) }
         val t0 = android.os.SystemClock.elapsedRealtime()
         val found = targetOf(c, uri, sec, pick)
@@ -362,7 +397,7 @@ object FrameHolds {
             tries++
             val w = shortWaitForTest?.takeIf { tries <= it.second }?.first ?: waitMs
             if (failFirstReadForTest && tries == 1) null
-            else VideoStill.grabFrame(c, uri, target / 1e6, side, w, tone, hlg = hlg, startUs = found.readFromUs)?.takeIf { f ->
+            else chainRead(c, uri, target / 1e6, side, w, tone, hlg, found.readFromUs)?.takeIf { f ->
                 (f.ptsUs == target).also { if (!it) se.gendut.klipp.CrashReport.note("freeze frame: the chain gave the frame at ${f.ptsUs} µs for ${target} µs (${uri.lastPathSegment})") }
             }
         }
@@ -390,13 +425,14 @@ object FrameHolds {
         }
     }
 
-    /** The clip's in point and source frame time on the timeline (µs) the rule needs for a freeze frame at [secUs]. */
-    private fun ruleInputs(c: Context, uri: Uri, secUs: Long, pick: HoldPick.Shown): Pair<Long, Long> {
-        val inRaw = (secUs - Math.round(pick.backUs * pick.speed)).coerceAtLeast(0L)
+    /** The clip's in point and source frame time on the timeline (µs) the rule needs for a freeze frame chosen by [pick]. */
+    private fun ruleInputs(c: Context, uri: Uri, pick: HoldPick.Shown): Pair<Long, Long> {
         // the clip's in point as playback and the export have it – FrameSnap's own answer for that clip (read, or the
         // raw in point when its file couldn't be read there), not a reading of its own: a failed read threw here and
-        // ended the freeze frame (review of 521), and a different answer would freeze another frame than the clip shows
-        val snapped = FrameSnap.inPointUs(c, uri, inRaw, nearUs = inPointNearUs(pick.speed))
+        // ended the freeze frame (review of 521), and a different answer would freeze another frame than the clip shows.
+        // Asked for the clip's own in point ([HoldPick.Shown.inUs]), exactly as FrameSnap.clip asks: an answer read for
+        // an in point a µs away may be another clip's, with another first frame (review of 522)
+        val snapped = FrameSnap.inPointUs(c, uri, pick.inUs)
         val nominal = MediaProbe.cached(uri)?.fps?.takeIf { it > 0.0 }?.let { Math.round(1e6 / (it * pick.speed)) } ?: 0L
         return snapped to nominal
     }
@@ -407,16 +443,9 @@ object FrameHolds {
      * playback's rule got, [TauTrace]); the slot relative to the segment's start; the frame chosen.
      */
     internal fun explainForTest(c: Context, uri: Uri, sec: Double, pick: HoldPick.Shown): Pair<Long, Triple<List<HoldTarget.ShownRule.Row>, Long, HoldTarget.ShownRule.Choice?>> {
-        val (snapped, nominal) = ruleInputs(c, uri, Math.round(sec * 1e6), pick)
+        val (snapped, nominal) = ruleInputs(c, uri, pick)
         return snapped to HoldTarget.ShownRule(pick, snapped, nominal).explain(HoldTarget.media3(c, uri))
     }
-
-    /**
-     * How far (µs) a freeze frame's in point – its source time less the time back to the piece's start times the speed –
-     * may lie from the clip's own (both from the same tick times): each rounding is half a µs, the time back's is
-     * multiplied by the speed.
-     */
-    private fun inPointNearUs(speed: Double) = 2L + Math.ceil(speed).toLong()
 
     /** The frame to read ([us]) and where the chain's read of it starts ([readFromUs]: just after the frame before it, at most 1 ms early). */
     class Target(val us: Long, val readFromUs: Long, val reads: Int)
@@ -426,9 +455,9 @@ object FrameHolds {
      * freeze-frame clip the moving clip's in point is put on its first frame by [FrameSnap]'s own reading of this file,
      * as playback and the export put it, and the segment starts with playback's nominal frame time (Playback.nominalUs).
      */
-    internal fun targetOf(c: Context, uri: Uri, sec: Double, pick: HoldPick, samples: HoldTarget.Samples = HoldTarget.media3(c, uri)): Target {
+    internal fun targetOf(c: Context, uri: Uri, sec: Double, pick: HoldPick, samples: HoldTarget.Samples = samplesOf(c, uri)): Target {
         val secUs = Math.round(sec * 1e6)
-        val (snapped, nominal) = if (pick is HoldPick.Shown) ruleInputs(c, uri, secUs, pick) else 0L to 0L
+        val (snapped, nominal) = if (pick is HoldPick.Shown) ruleInputs(c, uri, pick) else 0L to 0L
         val found = HoldTarget.find(pick, secUs, snapped, nominal, samples)
         // the frame before it (a read from 1 ms early must not take that one)
         val before = runCatching { samples.read((found.us - 1000).coerceAtLeast(0L), found.us).times.lastOrNull { it < found.us } }.getOrNull()

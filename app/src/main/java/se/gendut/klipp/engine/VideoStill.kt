@@ -63,7 +63,7 @@ object VideoStill {
 
     /**
      * The frame at [sec] of [uri], fitted within [box]×[box] pixels (never enlarged). Blocks the calling thread (never the
-     * main thread) until it is read; null if the chain failed or took too long.
+     * main thread) until it is read; null if the chain failed or took too long. Throws [StopGate.Unstopped] as [grabFrame] does.
      */
     fun grab(context: Context, uri: Uri, sec: Double, box: Int, waitMs: Long = WAIT_MS): Bitmap? =
         grabFrame(context, uri, sec, box, waitMs)?.let { toBitmap(it.hi, it.lo, it.width, it.height) }
@@ -82,9 +82,26 @@ object VideoStill {
         }
     }
 
+    /** Every read's job, stopped before a next read starts one ([StopGate]). */
+    private val gate = StopGate()
+
+    /** Is a read's job unconfirmed stopped now (reads wait, then are refused)? */
+    fun stopUnconfirmed(): Boolean = gate.closed()
+
+    /** What holds the reads back, for the bridge and the log (empty: nothing). */
+    fun gateState(): String = gate.describe()
+
+    /** [l] runs when reads may go on again after a stop that came late was confirmed (not on the main thread's terms: any thread). */
+    fun onReopened(l: () -> Unit) = gate.onReopened(l)
+
     /**
      * [grab] without the bitmap: the frame's 16-bit values ([Frame]). [hdrMode]: how an HDR file is brought to SDR
      * (Composition.HDR_MODE_*, as the preview and an SDR export do it); KEEP_HDR for SDR files.
+     *
+     * Throws [StopGate.Unstopped] – no frame, and the caller tries nothing else (review of 522) – when an earlier read's job is not
+     * confirmed stopped within [GATE_WAIT_MS] (this read then starts no job), or when this read's own job could not be
+     * confirmed stopped ([CLEANUP_WAIT_MS], or its cancel failed): a frame read beside a job that may still run is not
+     * handed out.
      */
     fun grabFrame(context: Context, uri: Uri, sec: Double, box: Int, waitMs: Long = WAIT_MS,
                   hdrMode: Int = androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR,
@@ -110,10 +127,22 @@ object VideoStill {
         val (from, endUs) = window(sec, startUs)
         val attempt = Attempt(nextAttempt.incrementAndGet(), uri.lastPathSegment ?: "", from, waitMs, android.os.SystemClock.elapsedRealtime(), Thread.currentThread().id)
         noteAttempt(attempt)
+        // no job of this read's while an earlier one's is being stopped or could not be confirmed stopped
+        try {
+            gate.enter(attempt.id, GATE_WAIT_MS)
+        } catch (e: StopGate.Unstopped) {
+            attempt.refused = e.message
+            out.delete()
+            se.gendut.klipp.CrashReport.note("video still: ${e.message}")
+            throw e
+        }
+        attempt.enteredMs = android.os.SystemClock.elapsedRealtime()
         val capture = Capture(box, from, attempt) { b ->
             synchronized(lock) { if (open) { result = b; latch.countDown() } else attempt.late.incrementAndGet() }
         }
         main.post {
+            // (the wait already ended – the main thread was busy that long: no job is started for a read that gave up)
+            if (!synchronized(lock) { open }) return@post
             runCatching {
                 val item = EditedMediaItem.Builder(
                     MediaItem.Builder().setUri(uri).setClippingConfiguration(
@@ -154,25 +183,63 @@ object VideoStill {
         // read (or failed, or too slow): the rest of the clip is not needed. The job is stopped and its file deleted before
         // this returns – Transformer.cancel() returns once the job is released – so a next read (a freeze frame's second
         // try) never runs beside it. (Before, both were only posted: the second try could start while the first ran on.)
+        // Confirmed only when cancel returned, the job reports none running and the file is gone (review of 522: a
+        // failed cancel, or a stop that doesn't come, is no stop) – until then every new read is held back ([gate]).
+        gate.stopping(attempt.id)
         val cleaned = CountDownLatch(1)
-        main.post {
+        val stop = Runnable {
+            var why: String? = null
             try {
                 transformer?.let { tr -> attempt.progressState = runCatching { tr.getProgress(androidx.media3.transformer.ProgressHolder()) }.getOrDefault(-1) }
-                runCatching { transformer?.cancel() }
+                try {
+                    transformer?.cancel()
+                    if (cancelFailsForTest) error("cancel failed (test)")
+                    attempt.cancelOk = true
+                } catch (t: Throwable) {
+                    why = "cancel: ${t.javaClass.simpleName}: ${t.message}"
+                }
+                // (after cancel: none running, or the job still reports one)
+                val after = transformer?.let { tr -> runCatching { tr.getProgress(androidx.media3.transformer.ProgressHolder()) }.getOrDefault(-1) }
+                    ?: Transformer.PROGRESS_STATE_NOT_STARTED
+                attempt.progressAfter = after
+                if (why == null && after != Transformer.PROGRESS_STATE_NOT_STARTED) why = "still running after cancel (progress state $after)"
+            } catch (t: Throwable) {
+                if (why == null) why = "${t.javaClass.simpleName}: ${t.message}"
             } finally {
                 out.delete()
                 attempt.tempLeft = out.exists()
+                if (why == null && attempt.tempLeft) why = "its file is left"
+                attempt.stopError = why
                 attempt.cleanedMs = android.os.SystemClock.elapsedRealtime()
+                if (why == null) gate.stopped(attempt.id) else { gate.failed(attempt.id, why); se.gendut.klipp.CrashReport.note("video still: read ${attempt.id} not stopped: $why") }
                 cleaned.countDown()
             }
         }
-        if (!cleaned.await(CLEANUP_WAIT_MS, TimeUnit.MILLISECONDS)) se.gendut.klipp.CrashReport.note("video still: not stopped within $CLEANUP_WAIT_MS ms")
+        val holdMs = holdStopForTest.takeIf { it > 0 && holdStopReads.getAndUpdate { n -> if (n > 0) n - 1 else 0 } > 0 }
+        holdMs?.let { attempt.stopHeldMs = it; main.postDelayed(stop, it) } ?: main.post(stop)
         if (!done) se.gendut.klipp.CrashReport.note("video still: took longer than $waitMs ms")
+        if (!cleaned.await(CLEANUP_WAIT_MS, TimeUnit.MILLISECONDS) && gate.late(attempt.id, "not stopped within $CLEANUP_WAIT_MS ms")) {
+            attempt.unconfirmed = true
+            se.gendut.klipp.CrashReport.note("video still: read ${attempt.id} not stopped within $CLEANUP_WAIT_MS ms – its frame not taken, reads held back")
+            throw StopGate.Unstopped("read ${attempt.id} not stopped within $CLEANUP_WAIT_MS ms")
+        }
+        attempt.stopError?.let { attempt.unconfirmed = true; throw StopGate.Unstopped("read ${attempt.id} not stopped: $it") }
         return got
     }
 
     /** How long a read waits for its job to be stopped and its file deleted (the main thread does it). */
     private const val CLEANUP_WAIT_MS = 5_000L
+    /** How long a read waits for an earlier read's job to be confirmed stopped before it is refused (the export then fails). */
+    private const val GATE_WAIT_MS = 5_000L
+
+    /**
+     * Test builds (the bridge): the stops of the next [holdStopReads] reads are posted this many ms late (0: at once) – a
+     * stop that doesn't come in time.
+     */
+    @Volatile var holdStopForTest = 0L
+    val holdStopReads = java.util.concurrent.atomic.AtomicInteger()
+    /** Test builds (the bridge): every read's cancel is reported failed (the job is cancelled all the same). */
+    @Volatile var cancelFailsForTest = false
 
     /**
      * One read through the chain, for tests and the bridge: when it was asked for ([createdMs]), its job started
@@ -195,6 +262,20 @@ object VideoStill {
         @Volatile var cleanedMs = -1L
         @Volatile var tempLeft = false
         val late = java.util.concurrent.atomic.AtomicInteger()
+        /** Refused before its job started (an earlier read's job not confirmed stopped): why. */
+        @Volatile var refused: String? = null
+        /** When it was let through (−1: refused, or not yet). */
+        @Volatile var enteredMs = -1L
+        /** Its cancel returned (false: threw, or not called yet). */
+        @Volatile var cancelOk = false
+        /** The job's progress state after the cancel (Transformer.PROGRESS_STATE_*; −1 not known). */
+        @Volatile var progressAfter = -1
+        /** Why its stop isn't confirmed (null: confirmed, or not stopped yet). */
+        @Volatile var stopError: String? = null
+        /** It gave up its frame: its stop wasn't confirmed (in time, or at all). */
+        @Volatile var unconfirmed = false
+        /** Test builds: its stop was posted this many ms late ([holdStopForTest]; 0: at once). */
+        @Volatile var stopHeldMs = 0L
     }
 
     private val nextAttempt = java.util.concurrent.atomic.AtomicInteger()

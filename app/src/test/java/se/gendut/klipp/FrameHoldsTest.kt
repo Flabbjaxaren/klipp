@@ -389,4 +389,38 @@ class FrameHoldsTest {
         assertTrue("the picture isn't played as an image beside it", stillsOf(CompositionBuilder.buildFull(s, uriOf, forceSingle = true)!!.composition).isEmpty())
         assertEquals("the export reads the picture", listOf(Uri.fromFile(still)), stillsOf(CompositionBuilder.build(s, uriOf, output = ExportSettings())!!))
     }
+
+    /**
+     * 523 (review of 522): a chain read whose job wasn't confirmed stopped ends the picture – no second chain read and no
+     * frame grabber in its place (Android's grabber on this test file would throw another error) – and the export says why.
+     */
+    @Test fun aReadNotConfirmedStoppedEndsThePictureWithoutAnotherRead() {
+        val u = Uri.parse("file:///nowhere/unstopped.mp4")
+        val times = LongArray(90) { Math.round(it * 1e6 / 30) }
+        FrameHolds.samplesOf = { _, _ -> se.gendut.klipp.engine.HoldTarget.Samples { _, _ -> se.gendut.klipp.engine.HoldTarget.Read(times, 0L, true) } }
+        var reads = 0
+        try {
+            FrameHolds.chainRead = { _, _, _, _, _, _, _, _ -> reads++; throw se.gendut.klipp.engine.StopGate.Unstopped("read 1 not stopped within 5000 ms") }
+            val r = runCatching { FrameHolds.take(app, u, 1.0, se.gendut.klipp.engine.HoldPick.From, 64, 1000L, androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR) }
+            assertTrue(r.exceptionOrNull() is se.gendut.klipp.engine.StopGate.Unstopped)
+            assertEquals("one read, no second try", 1, reads)
+            // the export: the reason said, the picture not made
+            reads = 0
+            val e = runCatching { kotlinx.coroutines.runBlocking { FrameHolds.await(app, listOf(FrameHolds.Hold(u, 1.0))) } }.exceptionOrNull()
+            assertNotNull(e)
+            assertTrue(e!!.message, FrameHolds.unstopped(e))
+            assertEquals(Str.t(R.string.holds_read_unstopped, "unstopped.mp4", 1.0), e.message)
+            assertEquals(1, reads)
+            assertNull(FrameHolds.fullFile(u, 1.0)?.takeIf { it.exists() })
+            // a read that gave no frame (a timeout whose job was stopped): the second try, as before
+            reads = 0
+            FrameHolds.chainRead = { _, _, _, _, _, _, _, _ -> reads++; if (reads == 1) null else VideoStill.Frame(8, 4,
+                java.nio.ByteBuffer.allocateDirect(128), java.nio.ByteBuffer.allocateDirect(128), ptsUs = 1_000_000L) }
+            FrameHolds.take(app, u, 1.0, se.gendut.klipp.engine.HoldPick.From, 64, 1000L, androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR)
+            assertEquals(2, reads)
+        } finally {
+            FrameHolds.chainRead = { c, uu, sec, side, w, tone, hlg, from -> VideoStill.grabFrame(c, uu, sec, side, w, tone, hlg = hlg, startUs = from) }
+            FrameHolds.samplesOf = { c, uu -> se.gendut.klipp.engine.HoldTarget.media3(c, uu) }
+        }
+    }
 }

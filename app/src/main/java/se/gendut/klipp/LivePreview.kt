@@ -141,16 +141,30 @@ object Frames {
      * above white kept, for the color page's grade preview. null where that isn't possible (HDR, 8-bit chain, no YUV
      * sampling, a failure) – the caller keeps the ordinary still.
      */
-    suspend fun loadDeep(context: Context, uri: Uri, sec: Double): Pair<Double, ImageBitmap>? {
+    suspend fun loadDeep(context: Context, uri: Uri, sec: Double): Pair<Double, ImageBitmap>? = (deep(context, uri, sec) as? Deep.Got)?.let { it.sec to it.img }
+
+    /** What the chain's still gave: the picture, none (the chain can't make one here, or failed), or refused ([Deep.Held]). */
+    private sealed interface Deep {
+        class Got(val sec: Double, val img: ImageBitmap) : Deep
+        object None : Deep
+        /** An earlier read's job of the chain's isn't confirmed stopped ([se.gendut.klipp.engine.StopGate]): nothing was read. */
+        object Held : Deep
+    }
+
+    private suspend fun deep(context: Context, uri: Uri, sec: Double): Deep {
         val k = key(uri, sec, true) + "d"
-        synchronized(cache) { cache[k] }?.let { return sec to it }
+        synchronized(cache) { cache[k] }?.let { return Deep.Got(sec, it) }
         return withContext(worker) {
-            synchronized(cache) { cache[k] }?.let { return@withContext sec to it }
-            if (!se.gendut.klipp.engine.VideoStill.usable(context, uri)) return@withContext null
-            val b = se.gendut.klipp.engine.VideoStill.grab(context, uri, sec, se.gendut.klipp.engine.Perf.previewWidth()) ?: return@withContext null
+            synchronized(cache) { cache[k] }?.let { return@withContext Deep.Got(sec, it) }
+            if (!se.gendut.klipp.engine.VideoStill.usable(context, uri)) return@withContext Deep.None
+            val b = try {
+                se.gendut.klipp.engine.VideoStill.grab(context, uri, sec, se.gendut.klipp.engine.Perf.previewWidth())
+            } catch (e: se.gendut.klipp.engine.StopGate.Unstopped) {
+                return@withContext Deep.Held
+            } ?: return@withContext Deep.None
             val img = b.asImageBitmap()
             put(k, img)
-            sec to img
+            Deep.Got(sec, img)
         }
     }
 
@@ -159,10 +173,15 @@ object Frames {
      * still through the video chain playback uses ([loadDeep]), so it has the numbers the monitor grades; the frame
      * grabber's still only where that chain can't make one. Android's frame grabber decodes some files with another
      * YUV matrix than their own: a RAW develop (BT.2020) came out with too little blue, and the LUT cards' OpenDRT made
-     * it orange and saturated next to the monitor.
+     * it orange and saturated next to the monitor. None (null) while the chain's reads are held back for a job not
+     * confirmed stopped: not the grabber's still in its place.
      */
-    suspend fun gradeFrame(context: Context, uri: Uri, sec: Double, exact: Boolean = true): ImageBitmap? =
-        loadDeep(context, uri, sec)?.second ?: load(context, uri, sec, exact)
+    suspend fun gradeFrame(context: Context, uri: Uri, sec: Double, exact: Boolean = true): ImageBitmap? = when (val d = deep(context, uri, sec)) {
+        is Deep.Got -> d.img
+        // (the chain's read refused – a job not confirmed stopped: no other read in its place, review of 522)
+        Deep.Held -> null
+        Deep.None -> load(context, uri, sec, exact)
+    }
 
     /**
      * Nearest keyframe to [sec] within the clip's part of the source ([lo], [hi]) – so a fast scrub frame never

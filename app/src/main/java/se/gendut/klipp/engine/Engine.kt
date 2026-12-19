@@ -322,7 +322,15 @@ data class ClipSnap(
      * file runs forwards), but the keyframes still run backwards in media time ([keysReversed]).
      */
     val reversedFile: Boolean = false,
+    /**
+     * Set when [FrameSnap] moved the in point onto the file's first frame: the in point the timeline has (s). Null: the
+     * in point is the timeline's ([sourceIn]). See [rawSourceIn].
+     */
+    val snappedFrom: Double? = null,
 ) {
+    /** The in point as the timeline has it – before [FrameSnap] moved it: the same for the preview and the export. */
+    val rawSourceIn: Double get() = snappedFrom ?: sourceIn
+
     /**
      * The keyframes' time direction: backwards on a reversed clip, also once it plays its reversed file forwards
      * ([reversedFile]) – the engine keeps the keys in the original media's time, so holds and eases stay put.

@@ -88,15 +88,20 @@ class HoldPickTest {
         return playback
     }
 
-    /** The pick HoldPicks gives a freeze frame at [tUs] cut from a clip [segStartUs]…[segEndUs] (what the engine's insert leaves). */
-    private fun pick(fps: Double, speed: Double, segStartUs: Long, tUs: Long, segEndUs: Long): HoldPick.Shown {
+    /**
+     * The pick HoldPicks gives a freeze frame at [tUs] cut from a clip [segStartUs]…[segEndUs] with in point [inRawUs] (what
+     * the engine's insert leaves: the piece before it from the in point, the freeze frame and the piece after it at the
+     * source time the playhead had).
+     */
+    private fun pick(fps: Double, speed: Double, segStartUs: Long, tUs: Long, segEndUs: Long, inRawUs: Long): HoldPick.Shown {
         val holdLen = 2.0
         val t = tUs / 1e6
+        val sec = (inRawUs + Math.round((tUs - segStartUs) * speed)) / 1e6
         val clips = ArrayList<ClipSnap>()
-        if (tUs > segStartUs) clips += ClipSnap(1, 7, "a", segStartUs / 1e6, t - segStartUs / 1e6, 0.0, speed, null)
-        val hold = ClipSnap(2, 7, "a", t, holdLen, 5.0, speed, null, hold = 5.0)
+        if (tUs > segStartUs) clips += ClipSnap(1, 7, "a", segStartUs / 1e6, t - segStartUs / 1e6, inRawUs / 1e6, speed, null)
+        val hold = ClipSnap(2, 7, "a", t, holdLen, sec, speed, null, hold = sec)
         clips += hold
-        if (segEndUs != Long.MAX_VALUE) clips += ClipSnap(3, 7, "a", t + holdLen, (segEndUs - tUs) / 1e6, 5.0, speed, null)
+        if (segEndUs != Long.MAX_VALUE) clips += ClipSnap(3, 7, "a", t + holdLen, (segEndUs - tUs) / 1e6, sec, speed, null)
         return HoldPicks.forClip(fps, clips, hold) as HoldPick.Shown
     }
 
@@ -107,11 +112,11 @@ class HoldPickTest {
         val clipEnd = segEndUs
         for (tUs in times) {
             if (tUs < segStartUs || (clipEnd != Long.MAX_VALUE && tUs >= clipEnd)) continue
-            val p = pick(fps, speed, segStartUs, tUs, segEndUs)
+            val p = pick(fps, speed, segStartUs, tUs, segEndUs, inRawUs)
             val secUs = inRawUs + Math.round((tUs - segStartUs) * speed)
-            val inRaw = secUs - Math.round(p.backUs * p.speed)
-            assertTrue("$what: the clip's in point from the freeze frame's time", kotlin.math.abs(inRaw - inRawUs) <= 1)
-            val snapped = f.times.first { it >= inRaw - 1000 }
+            // the pick carries the clip's own in point (the freeze frame's source time when no piece is before it)
+            assertEquals("$what: the clip's in point in the pick", if (tUs > segStartUs) inRawUs else secUs, p.inUs)
+            val snapped = f.times.first { it >= p.inUs - 1000 }
             val want = truth(f, fps, speed, segStartUs, inRawUs, tUs, segEndUs, nominalUs)
             val got = HoldTarget.find(p, secUs, snapped, nominalUs, f.samples).us
             assertEquals("$what at t=$tUs µs (pick ${p.tag})", want, got)
@@ -211,7 +216,7 @@ class HoldPickTest {
         val segStart = 2_000_000L
         val inRaw = 500_000L
         val t = 2_266_667L
-        val p = pick(30.0, 1.0, segStart, t, 3_000_000L)
+        val p = pick(30.0, 1.0, segStart, t, 3_000_000L, inRaw)
         val secUs = inRaw + (t - segStart)
         val snappedFrame = truth(f, 30.0, 1.0, segStart, inRaw, t, 3_000_000L, 0L)
         val rawFrame = truth(f, 30.0, 1.0, segStart, inRaw, t, 3_000_000L, 0L, snap = false)
@@ -256,12 +261,14 @@ class HoldPickTest {
             assertEquals(snappedFrame, frozen())
             assertEquals(snappedFrame, moving())
             assertEquals(2, calls)
-            // the clip's own answer, read for its in point a µs away (both round the same tick time): taken, not read again
+            // 523: an answer read for an in point a µs away is another clip's – not taken: the freeze frame asks for its own
+            // clip's in point (here that read fails: the raw in point, as the clip plays)
             FrameSnap.clearForTest(); calls = 0
             assertEquals(firstFrame, FrameSnap.inPointUs(c, u, inRaw + 1))
             FrameSnap.probe = fails
-            assertEquals(snappedFrame, frozen())
-            assertEquals(1, calls)
+            assertEquals(rawFrame, frozen())
+            assertEquals(rawFrame, moving())
+            assertEquals(2, calls)
         } finally {
             FrameSnap.probe = { cx, uu, tt -> FrameSnap.firstFrameUs(cx, uu, tt) }
             FrameSnap.clearForTest()
@@ -303,7 +310,7 @@ class HoldPickTest {
         )
         val flips = ArrayList<Long?>()
         for ((segStart, inUs, t) in cases) {
-            val p = pick(fps, 1.0, segStart, t, Long.MAX_VALUE)
+            val p = pick(fps, 1.0, segStart, t, Long.MAX_VALUE, inUs)
             val secUs = inUs + (t - segStart)
             val shownRule = HoldTarget.find(p, secUs, inUs, 0L, f.samples).us
             val row = deltas.map { moving(segStart, inUs, t, it) }
@@ -342,7 +349,7 @@ class HoldPickTest {
         // frame 54, on its slot) – one slot of the clip left after the freeze frame
         val v36 = File(LongArray(120) { i -> Math.round(i * 1e6 / 30) + if (i % 2 == 1) 12_000L else 0L })
         check("VFR clip's last slot", v36, 30.0, 1.0, 60_833_333L, 800_000L, listOf(61_833_333L), segEndUs = 61_866_667L)
-        assertEquals(1_800_000L, HoldTarget.find(pick(30.0, 1.0, 60_833_333L, 61_833_333L, 61_866_667L), 1_800_000L, 800_000L, 0L, v36.samples).us)
+        assertEquals(1_800_000L, HoldTarget.find(pick(30.0, 1.0, 60_833_333L, 61_833_333L, 61_866_667L, 800_000L), 1_800_000L, 800_000L, 0L, v36.samples).us)
         // the file's start: a clip from 0
         check("from the file's start", cfr(30.0, 3.0, 4_000L), 30.0, 1.0, 0L, 0L, slots(30.0, 0L, 300_000L))
     }
@@ -383,8 +390,11 @@ class HoldPickTest {
         // the pick is in the picture's key
         val u = Uri.parse("file:///x.mp4")
         val keys = setOf(FrameHolds.key(u, 6.5, pick = p), FrameHolds.key(u, 6.5, pick = p.copy(speed = 2.0)), FrameHolds.key(u, 6.5, pick = p.copy(fps = 25.0)),
-            FrameHolds.key(u, 6.5, pick = p.copy(backUs = 0L)), FrameHolds.key(u, 6.5), FrameHolds.key(u, 6.5, pick = HoldPick.Last))
-        assertEquals(6, keys.size)
+            FrameHolds.key(u, 6.5, pick = p.copy(backUs = 0L)), FrameHolds.key(u, 6.5), FrameHolds.key(u, 6.5, pick = HoldPick.Last),
+            FrameHolds.key(u, 6.5, pick = p.copy(inUs = p.inUs + 1)))
+        assertEquals(7, keys.size)
+        // the moving clip's in point as the timeline has it (523)
+        assertEquals(1_000_000L, p.inUs)
     }
 
     @Test fun thePlanAndTheFreezeFramesListPickAlike() {
@@ -405,5 +415,246 @@ class HoldPickTest {
         // the switched-off piece doesn't count: the moving clip began at the freeze frame
         assertEquals(0L, (inPlan[10.0] as HoldPick.Shown).backUs)
         assertNotEquals(SegSrc.Still(7, 3.0), plan.layers.last().segs.first { it.clip?.id == 2L }.src)
+    }
+
+    /**
+     * 523 (review of 522): an answer read while the file changed (its generation rose during the read) is the old
+     * content's: not kept for the new generation, and not used by the call that read it – the freeze frame fails instead
+     * of holding a frame chosen by it. The export's await reads again for the new generation.
+     */
+    @Test fun aFileChangedDuringTheReadIsNotTheNewOnesAnswer() {
+        val c = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        SourceIds.resetForTest(c.filesDir)
+        FrameSnap.clearForTest()
+        val u = Uri.parse("file:///nowhere/changing.mp4")
+        val f = cfr(30.0, 6.0, 20_000L)
+        val segStart = 2_000_000L
+        val inRaw = 500_000L
+        val t = 2_266_667L
+        val p = pick(30.0, 1.0, segStart, t, 3_000_000L, inRaw)
+        val secUs = inRaw + (t - segStart)
+        val firstFrame = f.times.first { it >= inRaw - 1000 }
+        var calls = 0
+        var gen = 0
+        // the file is replaced while its frame time is read (a new generation before the read returns)
+        val changing = { cx: android.content.Context, uu: Uri, _: Long -> calls++; SourceIds.accept(cx, uu, "content ${++gen}"); firstFrame }
+        try {
+            SourceIds.accept(c, u, "content 0")
+            FrameSnap.probe = changing
+            try {
+                FrameSnap.inPointUs(c, u, inRaw)
+                org.junit.Assert.fail("the old content's answer was used")
+            } catch (e: FrameSnap.SourceChanged) { }
+            assertEquals("the new generation: not read", FrameSnap.Answer.NotRead, FrameSnap.answer(u, inRaw))
+            // the freeze frame: no frame chosen by the old content's answer
+            try {
+                FrameHolds.targetOf(c, u, secUs / 1e6, p, f.samples)
+                org.junit.Assert.fail("a freeze frame chosen by the old content's answer")
+            } catch (e: FrameSnap.SourceChanged) { }
+            assertEquals(FrameSnap.Answer.NotRead, FrameSnap.answer(u, inRaw))
+            // playback has nothing either (the raw in point until it is read for the new content)
+            val clip = ClipSnap(1, 7, "a", segStart / 1e6, 1.0, inRaw / 1e6, 1.0, null)
+            assertEquals(inRaw / 1e6, FrameSnap.clip(clip, u).sourceIn, 0.0)
+            // the export's await: read again for the new generation (here it changes every time: a few rounds, nothing kept)
+            val snap = Snapshot(0.0, 30.0, false, false, emptyList(),
+                SequenceSnap(1920, 1080, 10.0, listOf(TrackSnap(1, "V1", false, false, listOf(clip))), emptyList()))
+            calls = 0
+            kotlinx.coroutines.runBlocking { FrameSnap.await(c, snap) { u } }
+            assertEquals("read again, at most three rounds", 3, calls)
+            assertEquals(FrameSnap.Answer.NotRead, FrameSnap.answer(u, inRaw))
+            // once the file holds still: read and kept for its generation, the freeze frame is the moving clip's
+            FrameSnap.probe = { _, _, _ -> calls++; firstFrame }
+            kotlinx.coroutines.runBlocking { FrameSnap.await(c, snap) { u } }
+            assertEquals(FrameSnap.Answer.At(firstFrame), FrameSnap.answer(u, inRaw))
+            val moving = truth(f, 30.0, 1.0, segStart, Math.round(FrameSnap.clip(clip, u).sourceIn * 1e6), t, 3_000_000L, 0L, snap = false)
+            assertEquals(moving, FrameHolds.targetOf(c, u, secUs / 1e6, p, f.samples).us)
+        } finally {
+            FrameSnap.probe = { cx, uu, tt -> FrameSnap.firstFrameUs(cx, uu, tt) }
+            FrameSnap.clearForTest()
+            SourceIds.resetForTest()
+        }
+    }
+
+    /**
+     * 523 (review of 522): two clips of one file with in points a µs apart – 500000 and 500001: read from 499000 and 499001,
+     * a frame at 499000 is the first one's and not the second's – each freeze frame takes its own clip's answer, whichever
+     * was read first; the freeze frame is the frame its moving clip shows.
+     */
+    @Test fun nearbyInPointsOfOneFileKeepTheirOwnAnswers() {
+        val c = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        SourceIds.resetForTest(c.filesDir)
+        val u = Uri.parse("file:///nowhere/two.mp4")
+        // 30 fps frames with one at exactly 499000 µs
+        val f = cfr(30.0, 6.0, 499_000L - Math.round(14 * 1e6 / 30))
+        assertTrue(499_000L in f.times)
+        val segStart = 2_000_000L
+        val t = 2_266_667L
+        val ins = listOf(500_000L, 500_001L)
+        var calls = 0
+        FrameSnap.probe = { _, _, inUs -> calls++; FrameSnap.firstAtOrAfter(f.times.asSequence(), inUs - 1000) }
+        try {
+            fun moving(inRaw: Long): Long? {
+                val clip = ClipSnap(1, 7, "a", segStart / 1e6, 1.0, inRaw / 1e6, 1.0, null)
+                return truth(f, 30.0, 1.0, segStart, Math.round(FrameSnap.clip(clip, u).sourceIn * 1e6), t, 3_000_000L, 0L, snap = false)
+            }
+            fun frozen(inRaw: Long) = FrameHolds.targetOf(c, u, (inRaw + (t - segStart)) / 1e6, pick(30.0, 1.0, segStart, t, 3_000_000L, inRaw), f.samples).us
+            for (order in listOf(ins, ins.reversed())) {
+                FrameSnap.clearForTest(); calls = 0
+                val got = order.associateWith { frozen(it) }
+                // playback and the export read each clip's own (FrameSnap.await, as for an export): then the moving clips' frames
+                val both = ins.mapIndexed { i, inRaw -> ClipSnap(10L + i, 7, "a", 10.0 * i, 1.0, inRaw / 1e6, 1.0, null) }
+                kotlinx.coroutines.runBlocking { FrameSnap.await(c, Snapshot(0.0, 30.0, false, false, emptyList(),
+                    SequenceSnap(1920, 1080, 30.0, listOf(TrackSnap(1, "V1", false, false, both)), emptyList()))) { u } }
+                assertEquals(FrameSnap.Answer.At(499_000L), FrameSnap.answer(u, 500_000L))
+                assertEquals(FrameSnap.Answer.At(499_000L + 33_333L), FrameSnap.answer(u, 500_001L))
+                for (inRaw in ins) assertEquals("in $inRaw, read order $order", moving(inRaw), got[inRaw])
+                assertNotEquals("the case tells the two clips apart", got[500_000L], got[500_001L])
+                assertEquals("each clip's own read, once", 2, calls)
+            }
+        } finally {
+            FrameSnap.probe = { cx, uu, tt -> FrameSnap.firstFrameUs(cx, uu, tt) }
+            FrameSnap.clearForTest()
+            SourceIds.resetForTest()
+        }
+    }
+
+    /**
+     * 523: the same choice all the way – the timeline as it is → FrameSnap's moved copies for the preview (the proxy's first
+     * frames) and the export (the original's) → the plan's picks and the freeze frames' list ([FrameHolds.holdsOf]) → the
+     * picture's key: one pick, carrying the clip's raw in point, in all of them; each picture's in point is what the moving
+     * clip plays from in that composition. A changed raw in point is another pick and another picture.
+     */
+    @Test fun theRawInPointGoesThroughPlanListAndKey() {
+        val c = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        SourceIds.resetForTest(c.filesDir)
+        FrameSnap.clearForTest()
+        val orig = Uri.parse("file:///nowhere/orig.mp4")
+        val proxy = Uri.parse("file:///nowhere/orig.proxy.mp4")
+        // the proxy's frames 12 ms later than the original's: FrameSnap moves the in point differently for each
+        val fo = cfr(30.0, 20.0, 3_000L)
+        val fp = cfr(30.0, 20.0, 15_000L)
+        FrameSnap.probe = { _, uu, inUs -> FrameSnap.firstAtOrAfter((if (uu == proxy) fp else fo).times.asSequence(), inUs - 1000) }
+        fun clip(id: Long, start: Double, dur: Double, sourceIn: Double, hold: Double? = null, enabled: Boolean = true) =
+            ClipSnap(id, 7, "a", start, dur, sourceIn, 1.0, null, hold = hold, enabled = enabled)
+        fun snapshot(clips: List<ClipSnap>) = Snapshot(0.0, 30.0, false, false, listOf(MediaInfo(7, "a", "/a.mp4", 60.0, true, false, 1920, 1080, 30.0, null, null)),
+            SequenceSnap(1920, 1080, 10.0, listOf(TrackSnap(1, "V1", false, false, clips)), emptyList()))
+        // a clip from 1.0005 s cut at 2.0 s by a freeze frame (source 3.0005 s), the piece after it
+        val raw = snapshot(listOf(clip(1, 0.0, 2.0, 1.0005), clip(2, 2.0, 1.0, 3.0005, hold = 3.0005), clip(3, 3.0, 2.0, 3.0005)))
+        try {
+            for (u in listOf(orig, proxy)) for (cl in raw.sequence!!.video[0].clips.filter { it.hold == null }) FrameSnap.inPointUs(c, u, Math.round(cl.sourceIn * 1e6))
+            val forPreview = FrameSnap.snapshot(raw) { proxy }
+            val forExport = FrameSnap.snapshot(raw) { orig }
+            assertNotEquals("the two compositions move the in point differently", forPreview.sequence!!.video[0].clips[0].sourceIn, forExport.sequence!!.video[0].clips[0].sourceIn)
+            fun picks(s: Snapshot): Pair<Map<Double, HoldPick>, Map<Double, HoldPick>> =
+                LayerPlanner.stillSrcsOf(LayerPlanner.plan(s) { 60.0 }!!).associate { it.sec to it.pick } to FrameHolds.holdsOf(s) { orig }.associate { it.sec to it.pick }
+            val (planRaw, listRaw) = picks(raw)
+            assertEquals(planRaw, listRaw)
+            for (s in listOf(forPreview, forExport)) {
+                val (plan, list) = picks(s)
+                assertEquals(planRaw, plan)
+                assertEquals(planRaw, list)
+            }
+            val p = planRaw[3.0005] as HoldPick.Shown
+            assertEquals(1_000_500L, p.inUs)
+            assertEquals(FrameHolds.key(orig, 3.0005, pick = p), FrameHolds.key(orig, 3.0005, pick = (picks(forExport).second[3.0005])!!))
+            // each composition's picture: chosen with the in point its moving clip plays from there
+            for ((u, s, f) in listOf(Triple(proxy, forPreview, fp), Triple(orig, forExport, fo))) {
+                val movingIn = Math.round(s.sequence!!.video[0].clips[0].sourceIn * 1e6)
+                assertEquals(movingIn, FrameSnap.inPointUs(c, u, p.inUs))
+                val moving = truth(f, 30.0, 1.0, 0L, movingIn, 2_000_000L, Long.MAX_VALUE, 0L, snap = false)
+                assertEquals("$u", moving, FrameHolds.targetOf(c, u, 3.0005, p, f.samples).us)
+            }
+            // the raw in point changed (a µs): another pick, another picture
+            val moved = snapshot(listOf(clip(1, 0.0, 2.0, 1.000501), clip(2, 2.0, 1.0, 3.0005, hold = 3.0005), clip(3, 3.0, 2.0, 3.0005)))
+            val p2 = picks(moved).first[3.0005] as HoldPick.Shown
+            assertEquals(1_000_501L, p2.inUs)
+            assertNotEquals(p.tag, p2.tag)
+            assertNotEquals(FrameHolds.key(orig, 3.0005, pick = p), FrameHolds.key(orig, 3.0005, pick = p2))
+        } finally {
+            FrameSnap.probe = { cx, uu, tt -> FrameSnap.firstFrameUs(cx, uu, tt) }
+            FrameSnap.clearForTest()
+            SourceIds.resetForTest()
+        }
+    }
+
+    /**
+     * 523: with no moving piece before the freeze frame – none, or one switched off – the pick's in point is the freeze
+     * frame's own source time, and only that is asked: an answer read for an in point a µs away (another clip's) is
+     * never borrowed.
+     */
+    @Test fun noPieceBeforeBorrowsNoNearbyAnswer() {
+        val c = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        SourceIds.resetForTest(c.filesDir)
+        FrameSnap.clearForTest()
+        val u = Uri.parse("file:///nowhere/alone.mp4")
+        val f = cfr(30.0, 6.0, 499_000L - Math.round(14 * 1e6 / 30))
+        val asked = ArrayList<Long>()
+        FrameSnap.probe = { _, _, inUs -> asked += inUs; FrameSnap.firstAtOrAfter(f.times.asSequence(), inUs - 1000) }
+        fun cl(id: Long, start: Double, dur: Double, sourceIn: Double, hold: Double? = null, enabled: Boolean = true) =
+            ClipSnap(id, 7, "a", start, dur, sourceIn, 1.0, null, hold = hold, enabled = enabled)
+        try {
+            val hold = cl(2, 2.0, 1.0, 0.5, hold = 0.5)
+            for (before in listOf(null, cl(1, 1.0, 1.0, 0.499999, enabled = false))) {
+                FrameSnap.clearForTest(); asked.clear()
+                // another clip's answer a µs away (its first frame is another one)
+                FrameSnap.inPointUs(c, u, 500_001L)
+                val p = HoldPicks.forClip(30.0, listOfNotNull(before, hold, cl(3, 3.0, 2.0, 0.5)), hold) as HoldPick.Shown
+                assertEquals(0L, p.backUs)
+                assertEquals(500_000L, p.inUs)
+                FrameHolds.targetOf(c, u, 0.5, p, f.samples)
+                assertEquals("its own in point read, the neighbour's not taken", listOf(500_001L, 500_000L), asked)
+                assertEquals(FrameSnap.Answer.At(499_000L), FrameSnap.answer(u, 500_000L))
+            }
+        } finally {
+            FrameSnap.probe = { cx, uu, tt -> FrameSnap.firstFrameUs(cx, uu, tt) }
+            FrameSnap.clearForTest()
+            SourceIds.resetForTest()
+        }
+    }
+
+    /**
+     * 523 diagnosis (no rule change): the freeze frame's rule is evaluated at a normalized slot (ShownRule.K0) instead of
+     * the real one. The slots' times are rounded on the absolute grid, so relative to the freeze frame's slot they can lie
+     * 1 µs otherwise at K0 than at the real slot (30, 24, 60, 29.97 fps: the step isn't a whole µs; 25 and 50: it is).
+     * Here: the same freeze frames chosen at K0, at the real slot, and by playback's rule run over every frame from the
+     * clip's start (truth), at clip starts on all three slot phases – how often K0 alone takes another frame.
+     */
+    @Test fun theNormalizedSlotAgainstTheRealOne() {
+        val table = StringBuilder("fps file | cases | K0 ≠ truth | real slot ≠ truth | first K0 case (segStart in t: K0 real truth)\n")
+        fun run(fps: Double, fileName: String, times: LongArray): Pair<Int, Int> {
+            val f = File(times)
+            val g = FrameGrid(fps)
+            var n = 0; var k0Off = 0; var realOff = 0; var first: String? = null
+            for (m in 30L..35L) for (i in 0 until 40) for (j in 1L..24L) {
+                val segStart = g.timeOf(m)
+                val inRaw = f.times[i] + 1000
+                val t = g.timeOf(m + j)
+                val snapped = f.times.first { it >= inRaw - 1000 }
+                val p = HoldPick.Shown(fps, 1.0, 0L, t - segStart, Long.MAX_VALUE, inRaw)
+                val atK0 = HoldTarget.ShownRule(p, snapped, 0L).find(f.samples).us
+                val atReal = HoldTarget.ShownRule(p, snapped, 0L, slot = m + j).find(f.samples).us
+                val want = truth(f, fps, 1.0, segStart, inRaw, t, Long.MAX_VALUE, 0L)
+                n++
+                if (atK0 != want) { k0Off++; if (first == null) first = "$segStart $inRaw $t: $atK0 $atReal $want" }
+                if (atReal != want) realOff++
+            }
+            table.append("$fps $fileName | $n | $k0Off | $realOff | ${first ?: "-"}\n")
+            return k0Off to realOff
+        }
+        val f60us = LongArray(600) { k -> Math.round(k * 1e6 / 60) }
+        val f60tb = LongArray(600) { k -> k * 256L * 1_000_000L / 15_360L }
+        val f48 = LongArray(600) { k -> Math.round(k * 1e6 / 48) }
+        val f50 = LongArray(600) { k -> k * 20_000L }
+        val f5994 = LongArray(600) { k -> Math.round(k * 1001e6 / 60_000) }
+        val r30a = run(30.0, "60p µs", f60us)
+        val r30b = run(30.0, "60p tb15360", f60tb)
+        val r24 = run(24.0, "48p", f48)
+        val r25 = run(25.0, "50p", f50)
+        val r2997 = run(30_000.0 / 1001, "59.94p", f5994)
+        println(table)
+        // evaluated at the real slot the rule is playback's (the normalization is the only difference)
+        for (r in listOf(r30a, r30b, r24, r25, r2997)) assertEquals(0, r.second)
+        // 25 fps: a whole-µs step, K0 changes nothing
+        assertEquals(0, r25.first)
     }
 }

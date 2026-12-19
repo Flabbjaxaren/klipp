@@ -63,18 +63,23 @@ object FrameSnap {
         else -> Answer.At(v)
     }
 
+    /** The file changed while its frame time was read: the answer was the old content's and is neither kept nor used. */
+    class SourceChanged(message: String) : IllegalStateException(message)
+
     /**
      * The in point (µs) a clip with in point [inUs] in [uri] plays from – the same answer [clip] gives playback and the
      * export: the first frame's time, or [inUs] itself when it couldn't be read. Not read yet: read now, as [await] does,
-     * and kept for them. [nearUs]: an in point computed another way (a freeze frame's, from its time and the pieces before
-     * it) may lie that many µs off the clip's own (both round the same tick time): an answer read for one of those is
-     * that clip's and is taken. Not on the main thread.
+     * and kept for them. Asked for exactly the clip's own in point (the raw one, [ClipSnap.rawSourceIn], as [clip] asks):
+     * an answer read for an in point a µs away may be another clip's (review of 522). Throws [SourceChanged] when the
+     * file's generation changed during the read. Not on the main thread.
      */
-    fun inPointUs(context: Context, uri: Uri, inUs: Long, nearUs: Long = 0L): Long {
-        val known = (sequenceOf(0L) + (1..nearUs).asSequence().flatMap { sequenceOf(it, -it) })
-            .map { d -> answer(uri, inUs + d) }.firstOrNull { it !is Answer.NotRead }
-        val a = known ?: run { read(context.applicationContext, uri, inUs); answer(uri, inUs) }
-        return (a as? Answer.At)?.us ?: inUs
+    fun inPointUs(context: Context, uri: Uri, inUs: Long): Long {
+        val a = answer(uri, inUs).takeIf { it !is Answer.NotRead } ?: read(context.applicationContext, uri, inUs)
+        return when (a) {
+            is Answer.At -> a.us
+            Answer.Failed -> inUs
+            Answer.NotRead -> throw SourceChanged("${uri.lastPathSegment} changed while its frame at $inUs µs was read")
+        }
     }
 
     /** Tests: how a file's first frame at an in point is read (null: none). */
@@ -88,12 +93,17 @@ object FrameSnap {
     /** The clips whose in point is moved: moving pictures read forwards from a file. */
     private fun applies(c: ClipSnap) = c.text == null && c.hold == null && !c.reverse && c.speed > 0.0
 
-    /** [c] with its in point on its first frame in [uri] (the file its picture is read from) – unchanged while that isn't known. */
+    /**
+     * [c] with its in point on its first frame in [uri] (the file its picture is read from) – unchanged while that isn't
+     * known. The in point the timeline has stays with it ([ClipSnap.rawSourceIn]): what a freeze frame's pick is made from,
+     * the same in the preview (proxies) and the export (originals), and what the answer is asked for again.
+     */
     fun clip(c: ClipSnap, uri: Uri?): ClipSnap {
         if (uri == null || !applies(c)) return c
-        val t = (answer(uri, us(c.sourceIn)) as? Answer.At)?.us ?: return c
+        val raw = c.rawSourceIn
+        val t = (answer(uri, us(raw)) as? Answer.At)?.us ?: return c
         val sec = t / 1e6
-        return if (sec == c.sourceIn) c else c.copy(sourceIn = sec)
+        return if (sec == c.sourceIn) c else c.copy(sourceIn = sec, snappedFrom = raw)
     }
 
     /** The timeline with every video clip's in point on its first frame ([videoUriOf]: the file a clip's picture is read from). */
@@ -109,30 +119,43 @@ object FrameSnap {
     }
 
     private fun wanted(s: Snapshot, videoUriOf: (Long) -> Uri?): List<Pair<Uri, Long>> =
-        s.sequence?.video.orEmpty().flatMap { it.clips }.filter(::applies).mapNotNull { c -> videoUriOf(c.item)?.let { it to us(c.sourceIn) } }
+        s.sequence?.video.orEmpty().flatMap { it.clips }.filter(::applies).mapNotNull { c -> videoUriOf(c.item)?.let { it to us(c.rawSourceIn) } }
             .filter { (u, t) -> !cache.containsKey(key(u, t)) }.distinct()
 
     /** Read the frame times [s] needs in the background; [revision] rises when they are in. */
     fun ensure(context: Context, s: Snapshot, videoUriOf: (Long) -> Uri?) {
-        val todo = wanted(s, videoUriOf).filter { (u, t) -> pending.add(key(u, t)) }
+        // (each with its key as asked: pending is cleared under the same key even when the generation changes meanwhile)
+        val todo = wanted(s, videoUriOf).map { (u, t) -> Triple(u, t, key(u, t)) }.filter { pending.add(it.third) }
         if (todo.isEmpty()) return
         val c = context.applicationContext
         Thread({
-            for ((u, t) in todo) { read(c, u, t); pending.remove(key(u, t)) }
+            for ((u, t, k) in todo) { read(c, u, t); pending.remove(k) }
             android.os.Handler(android.os.Looper.getMainLooper()).post { revision++ }
         }, "frame-snap").apply { isDaemon = true }.start()
     }
 
     /** Read the frame times [s] needs now (renders, the export). */
     suspend fun await(context: Context, s: Snapshot, videoUriOf: (Long) -> Uri?) {
-        val todo = wanted(s, videoUriOf)
-        if (todo.isEmpty()) return
-        withContext(Dispatchers.IO) { for ((u, t) in todo) read(context.applicationContext, u, t) }
+        // (a file that changed during its read is read again, for its new generation – a few times at most)
+        repeat(AWAIT_ROUNDS) {
+            val todo = wanted(s, videoUriOf)
+            if (todo.isEmpty()) return
+            withContext(Dispatchers.IO) { for ((u, t) in todo) read(context.applicationContext, u, t) }
+        }
     }
+    private const val AWAIT_ROUNDS = 3
 
-    private fun read(context: Context, uri: Uri, inUs: Long) {
+    /**
+     * Reads the first frame's time for [inUs] in [uri] and keeps it for the file's generation as it was when the read
+     * began. A generation that changed during the read (the file was replaced): nothing kept, [Answer.NotRead] – the old
+     * content's answer is never the new one's, neither in the cache nor for this call (review of 522).
+     */
+    private fun read(context: Context, uri: Uri, inUs: Long): Answer {
+        val k = key(uri, inUs)
         val v = runCatching { probe(context, uri, inUs) }.getOrNull()
-        cache[key(uri, inUs)] = v ?: NONE
+        if (key(uri, inUs) != k) return Answer.NotRead
+        cache[k] = v ?: NONE
+        return if (v == null) Answer.Failed else Answer.At(v)
     }
 
     /**
