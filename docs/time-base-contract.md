@@ -16,7 +16,7 @@ Sökvägar utan prefix ligger under `app/src/main/java/se/gendut/klipp/`. Radern
 | 1 | **Källbildrutans tid** `s` | Rutans tid i filen i µs, som Media3 räknar om den: `floor(pts · 1e6 / tidsbas)`. Filerna i minifallet har tidsbasen 1/15360. | Filen. | [mätt] Varje spårad ruta matchades mot exakt en ruta i filens egen rutlista (ffprobe). Ingen ruta blev omatchad. |
 | 2 | **Renderarens buffert-PTS** `B` | Bufferttiden i förhandsvisningens videorenderare. Den innehåller renderarens förskjutning `R` (≥ 10¹² µs). | `SequenceVideoRenderer.processOutputBuffer` | [mätt] Objekt 0: `B − R = c + ℓ`. Objekt n ≥ 1: `B − R = ℓ`. Objekt 0 behåller alltså filens klippstart `c`, de senare inte. |
 | 3 | **Objektets lokala tid** `ℓ` | Tiden inne i objektet: `ℓ = round((s − c) / float(v))`, eller `s − c` vid 1×. Här är `c = srcIn − lead` och `lead = min(1 ms, srcIn)`, med Javas avrundning och hastigheten som float. | Förhandsvisning: `B − startPosition`. Export: `decoderPts − streamStart` (`ExoAssetLoaderVideoRenderer.feedConsumerFromDecoder`). | [mätt] **Samma värde i båda vägarna för varje gemensam källruta**: 2× 32+32+60 rutor, 1× 16+16+60 rutor. Formeln stämde på alla. |
-| 4 | **Media3:s kompositionstid** `τ` | `τ = Sₙ + ℓ`. Sₙ är objektets start så som Media3 räknar den (avsnitt 2). Alla effekter på objekts- och kompositionsnivå får τ som `presentationTimeUs`. | Förhandsvisning: `B + offsetToCompositionTimeUs`. Export: `offsetToAddUs + ℓ` (`VideoEncoderGraphInput.onMediaItemChanged`). | [mätt] Lika i båda vägarna för varje källruta. Samma τ syns också i Klipps egna spår: förhandsvisningens `rate play in=` och exportens `fill in=`, till exempel 1551001 i båda vid 2×. |
+| 4 | **Media3:s kompositionstid** `τ` | `τ = Sₙ + ℓ`. Sₙ är objektets start så som Media3 räknar den (avsnitt 2). τ är tiden **före** Klipps tidsstämpeländrande steg. Efter fyllningen i exporten (`KlippFrameFill`) får de följande stegen σ (slot minus origin), och efter `FrameRateEffect` i förhandsvisningen sloten; vad varje steg får står i avsnitt 3. | Förhandsvisning: `B + offsetToCompositionTimeUs`. Export: `offsetToAddUs + ℓ` (`VideoEncoderGraphInput.onMediaItemChanged`). | [mätt] Lika i båda vägarna för varje källruta. Samma τ syns också i Klipps egna spår: förhandsvisningens `rate play in=` och exportens `fill in=`, till exempel 1551001 i båda vid 2×. |
 | 5 | **Projektets absoluta tid och slot** | Tidslinjetiden är `t = τ + origin`, där origin är 0 utom vid delrendering. Slot k ligger på `T_k = round(k · 1e6 / fps)`, räknat från tidslinjens 0. Klipps objektstart är `Kₙ = round(seg.start · 1e6)`. | `FrameGrid.kt` 3–26; `Playback.kt` 952 (`TimeBase(plan.length, plan.origin)`) | [kod] Sedan 525 tar frysbilden sin slot på samma absoluta rutnät (`HoldPick.Shown.slot`). |
 | 6 | **Utgående presentationstid** | Tiden rutan lämnar kedjan med. Förhandsvisning: `FrameRateEffect`s utdata, alltså sloten minus origin, eller rutans egen τ för ett objekts sista rutor. Export: fyllnadens σ = `T_k − origin` genom hela kedjan. Muxern flyttar bara **första** videoprovet till 0, och bara när det finns ljud. | `Export.kt` 350–354; `MuxerWrapper.java` 576–585; `DefaultVideoCompositor.java` 335 (utdata = primärens tid) | [kod] |
 
@@ -70,7 +70,7 @@ Förkortningar:
 - τ: kompositionstid.
 - σ: exportens slot minus origin.
 - `TimeBase.seconds(x) = x/1e6 + origin`, i förhandsvisningen med en ledtråd från spelarpositionen (`Layers.kt` 441–483).
-- `clock(x) = Reversals.originalTime(item, sourceAt(time.seconds(x)))`, alltså filsekunder (`Playback.kt` 466–469).
+- `clock(x) = Reversals.originalTime(item, sourceAt(time.seconds(x)))`, alltså filsekunder (`Playback.kt` 466–469). Det är en **rekonstruerad** källtid: tidsstämpeln förs tillbaka genom TimeBase och `ClipSnap.sourceAt` (`Engine.kt` 344–348), ingen käll-PTS förs vidare. Framåt i ett klipp, med t − start = (Sₙ − Kₙ + ℓ)/10⁶ och ℓ ≈ (s − c)/v: `clock(τ) ≈ s + lead + (Sₙ − Kₙ)·v` (plus ℓ:s avrundning gånger v). Vid 1× och Sₙ = Kₙ: `clock(τ) = s + 1 ms`, alltså **1 ms efter** rutans egen filtid [härlett ur koden, granskarens räkning bekräftad; inte mätt].
 
 Stegen nedan är [kod] utom där annat står.
 
@@ -79,7 +79,7 @@ Stegen nedan är [kod] utom där annat står.
 | Steg | Får | Använder faktiskt |
 |---|---|---|
 | Färgnoder, LUT, avkodningsrättning, headroom, nyckel | τ | Ingen tid. |
-| Spårat fönster i graderingen (`Grade.kt` 1891) | τ | `clock(τ)`: rutans egen filtid. Med lead blir det 1 ms före rutans egen tid [härlett ur 3 ovan]. |
+| Spårat fönster i graderingen (`Grade.kt` 1891) | τ | `clock(τ)`: rekonstruerad filtid, cirka 1 ms **efter** rutans egen (se `clock` ovan). |
 | Filmkorn (`FilmGl.kt` 1152) | τ | Rå `τ/1000` som slumpfrö, utan TimeBase. |
 | Stabilisering, rörelseoskärpa (`Grade.kt` 960, 1258–1275) | τ | `clock(τ)`. FlowBlurs fart räknas ur `clock(τ ± 10 ms)`. Rutlängden tas från UI:ns `projectFps`. |
 | Mask (`LayerFx.kt` 160–172, `Playback.kt` 474–483) | τ | Spårade nycklar använder `clock(τ)`. Manuella nycklar använder **slottiden** `previewSlotUs(t)`. |
@@ -94,7 +94,7 @@ Stegen nedan är [kod] utom där annat står.
 | Steg | Får | Använder faktiskt |
 |---|---|---|
 | Slotval `LayerGridEffect.select` | lagrets egen PTS | `LayerClock.timelineUs` = tidslinjetid + `LEAD/speed` (`UpperLayers.kt` 1460–1465) |
-| Gradering (spårat fönster, stabilisering, oskärpa) | lagrets PTS | `LayerClock.source` = filtiden **utan** lead (`UpperLayers.kt` 1493). Huvudspelaren och exporten har lead. |
+| Gradering (spårat fönster, stabilisering, oskärpa) | lagrets PTS | `LayerClock.source` = rutans filtid ur renderarens bas, **utan** lead (`UpperLayers.kt` 1493). Huvudspelarens och exportens rekonstruerade klocka ligger alltså cirka 1 ms senare i filen. |
 | Mask | lagrets PTS | Både spårade och manuella nycklar använder rutans egen filtid. Ingen slot. |
 | Rörelse, opacitet, blandning | – | Compose `graphicsLayer` efter UI:ts spelhuvud. |
 
@@ -103,7 +103,7 @@ Stegen nedan är [kod] utom där annat står.
 | Steg | Får | Använder faktiskt |
 |---|---|---|
 | `KlippFrameFill` / `FillPlanner` (`FrameGrid.kt` 233–303) | τ | Tidslinjetiden `τ + origin` för slotvalet. **Sänder ut σ.** |
-| Spårat fönster, stabilisering, rörelseoskärpa, spårade masknycklar | σ | `clock(FillPlanner.sourceOf(σ))`: den **hållna källrutans** tid, inte slotens. Det är exemplet där effekten får slottid men använder källrutans klocka. |
+| Spårat fönster, stabilisering, rörelseoskärpa, spårade masknycklar | σ | `clock(FillPlanner.sourceOf(σ))`: `sourceOf` ger den hållna rutans **inkommande kompositionstid** τ, som sedan förs genom TimeBase och `sourceAt` – en rekonstruerad källtid (cirka s + 1 ms, se `clock`), inte slotens och inte en vidarebefordrad käll-PTS. Det är exemplet där effekten får slottid men använder källrutans klocka. |
 | FlowBlur-fart | σ | `clock(sourceOf(σ))` mot `time.seconds(σ + 10 ms)`, som normalt saknas i `sourceOf` och då blir slotbaserad [kod, härlett]. Rutlängden tas från UI:ns `projectFps`, inte från exportens fps. |
 | Filmkorn | σ | Rå `σ/1000`, alltså **slot minus origin**. Delrenderingen sår därför olika från helrenderingen på samma slot. |
 | Manuella masknycklar | σ | Slottiden. |
@@ -117,12 +117,19 @@ Stegen nedan är [kod] utom där annat står.
 - **Mätt:** Sₙ, ℓ och τ är lika i förhandsvisning och export för samma källruta. Sₙ skiljer från Klipps Kₙ med −1 till +1 µs.
 - **Utläst ur koden, ej mätt:**
   1. Animationstid. Förhandsvisningens huvudspelare använder rutans egen τ, exporten slottiden. Undantaget är manuella masknycklar, som använder slottiden i båda.
-  2. Övre lager i förhandsvisningen använder filtid utan lead. Huvudspelaren och exporten har lead.
+  2. Övre lager i förhandsvisningen använder rutans filtid utan lead. Huvudspelarens och exportens rekonstruerade klocka ligger cirka 1 ms senare i filen.
   3. Filmkornets frö är rå PTS, så det skiljer mellan förhandsvisning, export, delrendering och nodcache. Förslaget i `docs/grain-time-contract.md` (per absolut projektruta) är inte byggt.
   4. FlowBlur använder `projectFps` från UI:t och en slotbaserad tid för "10 ms senare".
   5. Bilder i förhandsvisningen kommer med fast 30 fps (`SequenceRenderersFactory.java` 118). Exporten använder `round(fps)`, det vill säga 30 för 29,97.
   6. `TitleFollow` saknar Reversals-mappning.
   7. Förhandsvisningens TimeBase ersätter en τ som ligger mer än 1,5 s från spelarpositionen med positionen själv.
+
+### 4.1 Mätmetodens bevisvärde
+
+- Exportens Sₙ räknas som `τ − ℓ` där `τ = offsetToAddUs + ℓ`. Att Sₙ blir `offsetToAddUs` är därför till stor del **en följd av metoden**, inte ett oberoende bevis för exportkedjan.
+- Det oberoende stödet är att varje sådant τ också finns bland `fill in=` i Klipps egen fyllnad, som får tidsstämpeln efter Media3:s påläggning (alla rutor i båda fallen). Det är en mängdkontroll, inte en ruta-för-ruta-jämförelse.
+- Exportens avkodningsrader grupperas efter närmast föregående `itemin`-rad. Det fungerar i minifallet (ett lager, en läsare i taget) men är för skört när flera läsare eller lager loggar samtidigt. Nästa omgång bör ge raderna ett entydigt objekt-/ström-id.
+- Formeln för Sₙ är **verifierad i dessa fall**, inte allmänt (se avsnitt 2).
 
 ## 5. Rättelse av TIDSBAS-524
 
@@ -130,3 +137,4 @@ Stegen nedan är [kod] utom där annat står.
 - Mitt svar om 524 sade att Sₙ = `positionInWindowUs + clipStart`. Det stämmer bara för objekt 0.
 - Påståendet om "period 3 för 29,97" var fel, vilket redan rättades i svaret om 524. 29,97 bokstavligt har perioden 2997 slotar och 30000/1001 perioden 3 (1001·10⁶/30000 = 33 366,67 µs per slot).
 - Resten av förslaget i 524, alltså `C = Kₙ + (τ − Sₙ)` med Sₙ avläst per väg, står som förslag och är **inte byggt**. Mätningen visar att Sₙ går att läsa ut per objekt och väg och att den är lika i båda vägarna i de uppmätta fallen.
+- (Efter granskningen av 525) Avsnitt 3 sade att huvudspelarens klocka ligger 1 ms **före** rutans egen tid. Riktningen var fel: den ligger cirka 1 ms **efter** (se `clock` i avsnitt 3). Definitionen av τ sade att alla effekter får τ; efter fyllning och omläggning får de σ eller sloten.
