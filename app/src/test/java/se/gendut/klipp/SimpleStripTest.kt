@@ -1193,6 +1193,15 @@ class SimpleStripTest {
         assertEquals(1, moves.size)
         val dt = moves[0].substringAfterLast(' ').toFloat()
         assertTrue("about 2 s later: $dt", dt in 1.8f..2.2f)
+        // the engine has moved it; dragged again, it goes on from where it is now
+        st.captions = st.captions.map { if (it.id == 1L) it.copy(start = 4f, end = 5.5f) else it }
+        rule.waitForIdle()
+        rule.onNodeWithTag("simpleCaption:1", useUnmergedTree = true).performTouchInput {
+            down(center); advanceEventTime(800); repeat(10) { advanceEventTime(16); moveBy(Offset(pps / 10f, 0f)) }
+        }
+        rule.waitForIdle()
+        assertEquals("shown a second later than its new place", 5f, st.playhead, 0.2f)
+        rule.onNodeWithTag("simpleCaption:1", useUnmergedTree = true).performTouchInput { up() }
     }
 
     // ------------------------------------------------------------------ the strip's touch
@@ -1419,6 +1428,22 @@ class SimpleStripTest {
         rule.onNodeWithTag("simpleClip:2").performTouchInput { up() }
         rule.waitForIdle()
         assertEquals(5, SimpleStripModel.storyline(st).size)
+        rule.onNodeWithTag("simpleStrip:knife").assertDoesNotExist()
+    }
+
+    @Test fun aSwipeDownTheSystemTakesAwayCutsNothing() {
+        val st = simple()
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("simpleClip:2").performTouchInput {
+            down(center); advanceEventTime(16)
+            moveBy(androidx.compose.ui.geometry.Offset(2f, 45f)); advanceEventTime(16)
+            moveBy(androidx.compose.ui.geometry.Offset(0f, 45f)); advanceEventTime(16)
+            cancel()
+        }
+        rule.waitForIdle()
+        assertEquals(4, SimpleStripModel.storyline(st).size)
+        assertEquals(0, st.undoCount)
         rule.onNodeWithTag("simpleStrip:knife").assertDoesNotExist()
     }
 

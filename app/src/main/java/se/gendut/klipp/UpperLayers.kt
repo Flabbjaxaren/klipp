@@ -153,9 +153,9 @@ fun UpperLayers(
                     restart = { generation.intValue++ })
             }
             }
-            // its pictures with transparency (a logo), under the tracks above – drawn last, a logo on V2 lay over V3's film
-            // in the preview and under it in the export. (With the look over the whole picture: [ProgramTitles], as before)
-            if (titles && PictureOverlays.any(controller, layer)) key("pictures:${layer.name}") { PictureLayers(listOf(layer), plan, state, controller) }
+            // (its pictures with transparency – a logo – under the tracks above: drawn last, a logo on V2 lay over V3's film
+            // in the preview and under it in the export; with a look over the whole picture it lay outside it too)
+            if (PictureOverlays.any(controller, layer)) key("pictures:${layer.name}") { PictureLayers(listOf(layer), plan, state, controller) }
         }
         // the project's matte over the pictures, under the titles and captions (as the export draws it)
         if (titles) MatteOverlay(state)
@@ -233,8 +233,7 @@ fun rememberPreviewPlanAndWait(
 @Composable
 fun ProgramTitles(controller: ProjectController, state: EditorState, gradeOf: (Long) -> se.gendut.klipp.engine.ClipGrade?, gradesKey: Any?) {
     val plan = rememberPreviewPlan(controller, state, gradeOf, gradesKey) ?: return
-    if (plan.overlays.isNotEmpty() || PictureOverlays.any(controller, plan)) Box(Modifier.fillMaxSize().testTag("programTitles")) {
-        PictureLayers(plan.layers.dropLast(1).asReversed(), plan, state, controller)
+    if (plan.overlays.isNotEmpty()) Box(Modifier.fillMaxSize().testTag("programTitles")) {
         OverlayText(plan, state, controller)
     }
 }

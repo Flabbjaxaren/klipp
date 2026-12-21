@@ -233,10 +233,11 @@ object TitleArt {
     internal fun rollSize(t: TextSnap, h: Int): Float {
         val size = t.size.toFloat().coerceIn(4f, h * 2f)
         val perSize = t.text.split('\n').size * 1.5f * t.look.leading + 1f
-        return min(min(size, max(h * ROLL_FRAMES / perSize, h * 0.2f)), h * ROLL_MOST / perSize)
+        return min(size, max(h * ROLL_FRAMES / perSize, h * 0.2f))
     }
-    /** Taller than this no phone's GPU takes the picture (16 384 px) in a 1080 project. */
-    private const val ROLL_MOST = 14f
+    /** The tallest picture a phone's GPU takes, with a margin, and the most pixels a roll is drawn with (4K: 6 frames, 190 MB). */
+    private const val ROLL_SIDE = 16_000f
+    private const val ROLL_PIXELS = 48_000_000f
     private const val ROLL_FRAMES = 5f
 
     /** The height of a credits roll's picture: its lines, and never less than the frame. */
@@ -262,7 +263,13 @@ object TitleArt {
     }
 
     fun region(t: TextSnap, w: Int, h: Int): Region {
-        if (w <= 0 || h <= 0 || t.look.template == TitleTemplate.ROLL) return Region.FRAME
+        if (w <= 0 || h <= 0) return Region.FRAME
+        if (t.look.template == TitleTemplate.ROLL) {
+            // (a roll's picture is as tall as its lines; one too tall is drawn at a lower resolution, not in smaller text –
+            // in a 4K project a long roll's couldn't be drawn at all)
+            val bh = rollHeight(t, w, h).toFloat()
+            return Region.FRAME.copy(k = min(1f, min(ROLL_SIDE / bh, kotlin.math.sqrt(ROLL_PIXELS / (w * bh)))))
+        }
         val key = Triple(t, w, h)
         synchronized(regions) { regions[key] }?.let { return it }
         // the text's extent: drawn small over 3 × 3 frames and measured
@@ -290,11 +297,16 @@ object TitleArt {
     private val shown = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Bitmap, Region>())
     fun regionOf(b: Bitmap): Region = shown[b] ?: Region.FRAME
 
+    /** The size of [t]'s picture as [r] ([drawRegion]), in frames: width to [w], height to [h]. */
+    fun sizeOf(t: TextSnap, r: Region, w: Int, h: Int): Pair<Float, Float> =
+        if (t.look.template == TitleTemplate.ROLL) r.k to r.k * rollHeight(t, w, h) / h
+        else (r.right - r.left) * r.k to (r.bottom - r.top) * r.k
+
     /** The title's picture with all of its text ([region]) – the frame-size picture when the text fits in the frame. */
     fun drawRegion(t: TextSnap, w: Int, h: Int): Bitmap {
         val r = region(t, w, h)
         if (r.isFrame) return draw(t, w, h)
-        return draw(t, w, h, r.k, r.rect(w, h)).also { shown[it] = r }
+        return draw(t, w, h, r.k, if (t.look.template == TitleTemplate.ROLL) RectF(0f, 0f, w.toFloat(), rollHeight(t, w, h).toFloat()) else r.rect(w, h)).also { shown[it] = r }
     }
 
     /**

@@ -743,7 +743,7 @@ private fun KlippAppContent(
                 audioKey = { loudnessKey(c.projectEpoch, c.snapshot.sequence, c::uriOf) },
                 voiceOver = voice,
                 duck = { t, db -> c.autoDuck(t, db) },
-                unduck = { t -> c.removeDucking(t) },
+                unduck = { t -> c.removeDucking(t, onlyDucking = true) },
                 addSound = { file, name, secs -> state.playing = false; c.placeSound(file, state.playhead.toDouble(), secs, name) },
                 trackFx = { i ->
                     AfxRackOps(
@@ -779,7 +779,7 @@ private fun KlippAppContent(
             val f = HashMap(gs.follows)
             if (f != lastFollows) { if (lastFollows != null) controller?.requestSave(); lastFollows = f }
             // corner pins are saved with the grades too
-            val p = HashMap(gs.pins)
+            val p = gs.savedPins()
             if (p != lastPins) { if (lastPins != null) controller?.requestSave(); lastPins = p }
         }
     }

@@ -1857,6 +1857,8 @@ class ProjectController(
             val ok = engine.tryExec(if (x.audio) "sequence.applyAudioTransition" else "sequence.applyVideoTransition",
                 JSONObject().put("clip", r).put("effect", x.effect).put("frames", frames).put("edge", "in").put("reverse", x.reverse)).isSuccess
             if (!ok) { lost++; se.gendut.klipp.CrashReport.note("magnetic: transition not carried to $l|$r"); continue }
+            // (kept by the pair of clips; the old pair's stays, for Undo)
+            if (!x.audio) TransitionLooks.setBlur(l, r, x.blur)
             val now = engine.snapshot().sequence ?: continue
             val back = (if (x.audio) now.audio else now.video).flatMap { it.transitions }.firstOrNull { it.from == l && it.to == r } ?: continue
             val cut = (now.video + now.audio).flatMap { it.clips }.firstOrNull { it.id == r }?.start ?: continue
@@ -2007,6 +2009,7 @@ class ProjectController(
             }
             followLinks()
             refresh()
+            markAgain()
         }
     }.let { }
 
@@ -2021,6 +2024,7 @@ class ProjectController(
             }
             followLinks()
             refresh()
+            markAgain()
         }
     }.let { }
     override fun clearRedo() = run("klipp.clearRedo", JSONObject()).let { }
@@ -2657,6 +2661,7 @@ class ProjectController(
 
     /** Empty engine under a new project id: old addresses and file handles are released. */
     private suspend fun clearFor(id: String, recovery: Boolean = false) {
+        pastDucking.clear()
         projectEpoch++
         readId = null
         snapshotOf = null
@@ -3832,9 +3837,23 @@ class ProjectController(
     /** Whether [c]'s volume curve is the one the ducking drew (or it has none). */
     private fun duckedOrFlat(c: ClipSnap): Boolean = !c.kf.containsKey(KfKeys.LEVEL) || state.duckMarks[c.id]?.matches(levelKeys(c)) == true
 
+    /** The marks earlier ducking runs replaced: Undo brings such a run's curve back, but not its mark ([markAgain]). */
+    private val pastDucking = LinkedHashSet<Pair<Long, se.gendut.klipp.DuckMark>>()
+
+    /** After Undo or Redo: a curve an earlier (or undone) ducking run drew is ducking again, not one drawn by hand. */
+    private fun markAgain() {
+        if (pastDucking.isEmpty()) return
+        val back = snapshot.sequence?.audio.orEmpty().flatMap { it.clips }.filter { it.kf.containsKey(KfKeys.LEVEL) && !duckedOrFlat(it) }
+            .mapNotNull { c -> pastDucking.firstOrNull { (id, m) -> id == c.id && m.matches(levelKeys(c)) } }
+        if (back.isEmpty()) return
+        pastDucking += state.duckMarks.filterKeys { id -> back.any { it.first == id } }.toList()
+        state.duckMarks = state.duckMarks + back
+    }
+
     /** After a ducking run: the curves it drew on [bases]' clips (clip → its level before) are marked as ducking. */
     private fun markDucking(bases: Map<Long, Double>) {
         val q = snapshot.sequence ?: return
+        pastDucking += state.duckMarks.filterKeys { it in bases }.toList()
         val now = (q.video + q.audio).flatMap { it.clips }.associateBy { it.id }
         state.duckMarks = state.duckMarks.filterKeys { it !in bases } + bases.mapNotNull { (id, base) ->
             now[id]?.takeIf { it.kf.containsKey(KfKeys.LEVEL) }?.let { id to se.gendut.klipp.DuckMark(base, levelKeys(it)) }
@@ -3846,7 +3865,8 @@ class ProjectController(
      * (drawn by hand) is left as it is, with a word (simple mode's switch); otherwise every curve is replaced.
      */
     suspend fun autoDuck(track: Int, reduceDb: Double, keepOwnCurves: Boolean = false, onKept: ((Int) -> Unit)? = null): Result<Int> =
-        editLock.withLock { autoDuckLocked(track, reduceDb, keepOwnCurves, onKept) }
+        // (begun, it is finished – a panel closed meanwhile left the engine ducked and the app not knowing it)
+        withContext(kotlinx.coroutines.NonCancellable) { editLock.withLock { autoDuckLocked(track, reduceDb, keepOwnCurves, onKept) } }
 
     /** [autoDuck]'s work. The caller holds [editLock]. */
     private suspend fun autoDuckLocked(track: Int, reduceDb: Double, keepOwnCurves: Boolean, onKept: ((Int) -> Unit)?): Result<Int> {
@@ -3885,7 +3905,16 @@ class ProjectController(
                     val mark = state.duckMarks[c.id]?.takeIf { it.matches(levelKeys(c)) }
                     val base = mark?.base ?: SpeechDuck.baseLevel(c.levelDb, c.kf[KfKeys.LEVEL]?.mapNotNull { it.v.firstOrNull() }.orEmpty())
                     val keys = SpeechDuck.keys(regions, c.start, c.start + c.duration, base, reduceDb)
-                    if (keys.isEmpty()) continue
+                    if (keys.isEmpty()) {
+                        // nothing is said over it any more: the ducking from an earlier run goes (it stayed, so the music
+                        // was still lowered where the speech had been)
+                        if (mark != null) {
+                            engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level"))
+                            engine.tryExec("effects.setParam", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level").put("value", base))
+                            bases[c.id] = base
+                        }
+                        continue
+                    }
                     // earlier ducking (volume keyframes) is replaced
                     if (c.kf.containsKey(KfKeys.LEVEL)) engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level"))
                     var last = Long.MIN_VALUE
@@ -3906,16 +3935,34 @@ class ProjectController(
         }
         val arr = JSONArray().apply { ids.forEach { put(it) } }
         // (the level each had before: the mark's, or its own)
-        val bases = q.audio[track].clips.filter { it.id in ids }.associate { c -> c.id to (state.duckMarks[c.id]?.takeIf { it.matches(levelKeys(c)) }?.base ?: c.levelDb) }
+        val marked = q.audio[track].clips.filter { c -> c.id in ids && c.kf.containsKey(KfKeys.LEVEL) && state.duckMarks[c.id]?.matches(levelKeys(c)) == true }
+        val bases = q.audio[track].clips.filter { it.id in ids }.associate { c -> c.id to (if (c in marked) state.duckMarks.getValue(c.id).base else c.levelDb) }
+        // the engine listens to every clip that is on, on a muted track too: those are off while it does
+        val silent = q.audio.withIndex().filter { (i, t) -> i != track && !CompositionBuilder.trackPlays(t, anySolo, 1f) }.flatMap { (_, t) -> t.clips.filter { it.enabled }.map { it.id } }
+        suspend fun flipSilent() {
+            if (silent.isEmpty()) return
+            engine.tryExec("timeline.select", JSONObject().put("clips", JSONArray(silent)).put("linked", false)).getOrThrow()
+            engine.tryExec("clip.enable", JSONObject()).getOrThrow()
+        }
         var result: Result<Int> = Result.success(0)
-        group(Str.t(R.string.projectcontroller_undo_duck_music)) {
+        // (not cancelled halfway, with the panel closed: the silent tracks' clips would stay off – see [autoDuck])
+        run { group(Str.t(R.string.projectcontroller_undo_duck_music)) {
+            // from the level before the last ducking: music lowered all the way through has no key left at that level, and
+            // the engine lowered it by the amount again at every run
+            for (c in marked) {
+                engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level"))
+                // (written as it is: [setParam] goes by the snapshot from before, where the level still had keys)
+                engine.tryExec("effects.setParam", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level").put("value", bases.getValue(c.id)))
+            }
             // the music is typed as music and ducked against all untyped audio (the speech) – the type doesn't change the sound in Klipp
             engine.tryExec("essentialSound.setType", JSONObject().put("clips", arr).put("type", "music"))
             engine.tryExec("essentialSound.set", JSONObject().put("clips", arr).put("values", JSONObject()
                 .put("ducking.against_untyped", true).put("ducking.reduce_db", reduceDb).put("ducking.fade_s", 0.4)))
-            result = engine.tryExec("essentialSound.generateDucking", JSONObject().put("clips", arr))
+            val off = runCatching { flipSilent() }
+            result = if (off.isFailure) Result.failure(off.exceptionOrNull()!!) else engine.tryExec("essentialSound.generateDucking", JSONObject().put("clips", arr))
                 .map { r -> r.optJSONArray("clips")?.let { a -> (0 until a.length()).count { a.getJSONObject(it).optJSONArray("regions")?.length() ?: 0 > 0 } } ?: 0 }
-        }
+            if (off.isSuccess) runCatching { flipSilent() }.onFailure { se.gendut.klipp.CrashReport.note("ducking: the silent tracks' clips not turned on again: ${it.message}") }
+        } }
         refresh()
         markDucking(bases)
         return result.recoverCatching { throw IllegalStateException(Str.t(R.string.projectcontroller_ducking_failed, friendly(it.message))) }
@@ -3926,18 +3973,24 @@ class ProjectController(
      * they had before it. [onlyDucking]: only the curves the ducking drew; one drawn by hand stays (simple mode's switch).
      * One undo step.
      */
-    suspend fun removeDucking(track: Int, onlyDucking: Boolean = false): Result<Int> = editLock.withLock { removeDuckingLocked(track, onlyDucking) }
+    suspend fun removeDucking(track: Int, onlyDucking: Boolean = false): Result<Int> = withContext(kotlinx.coroutines.NonCancellable) { editLock.withLock { removeDuckingLocked(track, onlyDucking) } }
 
     /** [removeDucking]'s work. The caller holds [editLock]. */
     private suspend fun removeDuckingLocked(track: Int, onlyDucking: Boolean): Result<Int> {
         val q = snapshot.sequence ?: return Result.success(0)
         val clips = q.audio.getOrNull(track)?.clips?.filter { it.kf.containsKey(KfKeys.LEVEL) && (!onlyDucking || duckedOrFlat(it)) }.orEmpty()
-        if (clips.isEmpty()) return Result.success(0)
+        if (clips.isEmpty()) {
+            // (curves are there, but not as the ducking drew them: said, not taken away)
+            val own = if (onlyDucking) q.audio.getOrNull(track)?.clips?.count { it.kf.containsKey(KfKeys.LEVEL) } ?: 0 else 0
+            return if (own > 0) Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_unduck_own_curves))) else Result.success(0)
+        }
         group(Str.t(R.string.projectcontroller_undo_remove_ducking)) {
             for (c in clips) {
                 val base = state.duckMarks[c.id]?.takeIf { it.matches(levelKeys(c)) }?.base ?: c.kf[KfKeys.LEVEL]?.maxOfOrNull { it.v.firstOrNull() ?: 0.0 } ?: c.levelDb
                 engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level"))
-                setParam(c.id, "volume", "level", base)
+                // (written as it is: [setParam] went by the snapshot from before, where the level had keys – music ducked
+                // all the way through stayed down)
+                engine.tryExec("effects.setParam", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level").put("value", base))
             }
         }
         refresh()
@@ -4688,10 +4741,9 @@ class ProjectController(
             // the engine doesn't change the effect of a transition: remove and re-add, then the same position and length again
             // place [eff] where the old one was, with the same position and length
             suspend fun place(eff: String, rev: Boolean): Boolean {
-                val r = engine.tryExec(
-                    "sequence.applyVideoTransition",
-                    JSONObject().put("clip", clip).put("effect", eff).put("frames", frames).put("edge", if (x.to != null) "in" else "out").put("reverse", rev),
-                )
+                val o = JSONObject().put("clip", clip).put("effect", eff).put("frames", frames).put("edge", if (x.to != null) "in" else "out").put("reverse", rev)
+                // (a fade on one side: the engine's own command would dissolve into a clip that touches the edge)
+                val r = if (x.from == null || x.to == null) engine.tryExec("klipp.fadeAtCut", o.put("audio", false)) else engine.tryExec("sequence.applyVideoTransition", o)
                 if (r.isFailure) return false
                 val after = engine.snapshot().sequence?.video?.flatMap { it.transitions }?.firstOrNull { it.from == x.from && it.to == x.to }
                 if (after != null && (kotlin.math.abs(after.start - x.start) > 1e-4 || kotlin.math.abs(after.duration - x.duration) > 1e-4)) {
@@ -5108,6 +5160,8 @@ class ProjectController(
     suspend fun importCaptionFile(f: java.io.File, name: String, epoch: Long? = null, replace: Map<Long, Map<Long, String>>? = null): Boolean = editLock.withLock {
         // (made in another project load – auto captions finished after another project was opened: not imported there)
         if (!se.gendut.klipp.AnalysisGuard.sameLoad(epoch, projectEpoch)) return@withLock false
+        // (which tracks are replaced is told by the snapshot: an old one didn't have a line just written)
+        if (snapshotLost) { refresh(); if (snapshotLost) throw java.io.IOException(Str.t(R.string.projectcontroller_generic_failed)) }
         // (the snapshot read again however it ends: a failed step left it stale)
         try {
             group(Str.t(R.string.projectcontroller_undo_auto_captions)) {

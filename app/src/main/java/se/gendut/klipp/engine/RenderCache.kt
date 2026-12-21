@@ -1141,12 +1141,14 @@ object RenderCache {
                     se.gendut.klipp.CrashReport.note("pre-render: chunk ${"%.2f".format(java.util.Locale.ROOT, c.a)} s skipped – keyed ${if (c.timeMap) "prototype" else "baseline"}, built ${built.run?.decision?.reason}")
                     done += c.b - c.a; continue
                 }
-                val tmp = File(d, "${c.hash}.tmp")
+                // (each attempt its own file: a stopped one can be let go of late, and must not write in the next one's)
+                var tmp = File(d, "${c.hash}-${System.nanoTime()}.tmp")
                 // one more attempt if it failed (the encoder can be busy for a while, e.g. by an export)
                 var r: Result<Unit> = Result.failure(IllegalStateException())
                 var attempt = 0
                 while (attempt <= 1) {
                     tmp.delete()
+                    tmp = File(d, "${c.hash}-${System.nanoTime()}.tmp")
                     // playback that begins in the middle of the chunk stops it (the render takes decoders and GPU from the
                     // picture), and so does a change that makes the chunk unwanted; otherwise it is rendered again from its
                     // start once playback is over

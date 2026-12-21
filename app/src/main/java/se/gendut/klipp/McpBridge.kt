@@ -557,6 +557,7 @@ object McpBridge {
                 "status" -> Unit
                 "fail_encode" -> { se.gendut.klipp.engine.ExportTestPoints.failNextEncode(); return@Tool texts("the next export's encoder fails at 5 %") }
                 "deny_start" -> { se.gendut.klipp.engine.ExportTestPoints.refuseNextStart(); return@Tool texts("the next foreground start is refused") }
+                "stall_cancel" -> { androidx.media3.transformer.KlippCancel.stallForTest = a.optLong("ms", 0L); return@Tool texts("the next cancelled export's release takes ${a.optLong("ms", 0L)} ms more") }
                 "timeout" -> { onMain { se.gendut.klipp.engine.ExportTestPoints.timeout() }; return@Tool texts("onTimeout called") }
                 "grab_holds" -> { se.gendut.klipp.engine.FrameHolds.grabberForTest = a.optBoolean("on", true); return@Tool texts("freeze frames from the frame grabber: ${se.gendut.klipp.engine.FrameHolds.grabberForTest}") }
                 "no_hdr_encoder" -> { androidx.media3.transformer.KlippHdrOutput.noHdrEncoderForTest = a.optBoolean("on", true); return@Tool texts("no HDR encoder for Media3: ${androidx.media3.transformer.KlippHdrOutput.noHdrEncoderForTest}") }
@@ -579,7 +580,7 @@ object McpBridge {
                     se.gendut.klipp.engine.VideoStill.cancelFailsForTest = a.optBoolean("on", true)
                     return@Tool texts("chain reads' cancel reported failed: ${se.gendut.klipp.engine.VideoStill.cancelFailsForTest}")
                 }
-                else -> error("op is arm, release, status, fail_encode, deny_start, timeout, grab_holds, no_hdr_encoder, fail_first_hold_read, hold_short_wait, hold_stop, cancel_fails or hold_start")
+                else -> error("op is arm, release, status, fail_encode, deny_start, timeout, grab_holds, no_hdr_encoder, fail_first_hold_read, hold_short_wait, hold_stop, cancel_fails, stall_cancel or hold_start")
             }
             texts(l.state)
         },
@@ -661,11 +662,12 @@ object McpBridge {
         },
         if (!BuildConfig.TEST_HOOKS) null else Tool("app_edit", "Test build only (TEST_HOOKS): the app's own edits, as its gestures make them. op=trim (clip, " +
             "edge: in|out, delta s; ripple, or the magnetic trim), speed (clip, percent), ramp (clip, name), group (clips, captions, delta, insert), " +
-            "copy (clips), paste (at, insert), delete_track (row), magnetic (on), undo, redo, remove_media (items), link (item, path: a missing file linked as the relink question does).",
+            "copy (clips), paste (at, insert), delete_track (row), magnetic (on), duck (track, db), unduck (track), fade (clip, edge, seconds), transition_type (transition, effect), undo, redo, remove_media (items), link (item, path: a missing file linked as the relink question does).",
             JSONObject().put("op", prop("string", "")).put("clip", prop("number", "")).put("edge", prop("string", "")).put("delta", prop("number", "s")), listOf("op")) { a ->
             val c = ctl(); val s = st()
             fun ids(k: String) = a.optJSONArray(k)?.let { arr -> (0 until arr.length()).map { arr.getLong(it) } }.orEmpty()
             val id = a.optLong("clip")
+            var said = "done"
             val job: kotlinx.coroutines.Job? = runBlocking(Dispatchers.Main) {
                 val d = a.optDouble("delta", 0.0).toFloat()
                 when (a.getString("op")) {
@@ -684,12 +686,18 @@ object McpBridge {
                     "undo" -> { c.undo(); null }
                     "redo" -> { c.redo(); null }
                     "remove_media" -> c.deleteMedia(ids("items"), emptyList())
+                    "duck", "unduck" -> {
+                        val r = if (a.getString("op") == "duck") c.autoDuck(a.getInt("track"), a.optDouble("db", -12.0)) else c.removeDucking(a.getInt("track"), onlyDucking = true)
+                        said = r.fold({ "clips $it" }, { "failed: ${it.message}" }); null
+                    }
+                    "fade" -> { c.setFade(id, a.optString("edge") == "in", a.optDouble("seconds", 1.0).toFloat()); null }
+                    "transition_type" -> { c.setTransitionType(a.getLong("transition"), a.getString("effect"), a.optBoolean("reverse")); null }
                     "link" -> c.linkForTest(a.getLong("item"), android.net.Uri.fromFile(java.io.File(a.getString("path"))))
                     else -> error("no such op")
                 }
             }
             runBlocking { job?.join(); kotlinx.coroutines.delay(700) }
-            texts("done; magnetic ${s.magnetic}")
+            texts("$said; magnetic ${s.magnetic}")
         },
         if (!BuildConfig.TEST_HOOKS) null else Tool("font_import", "Test build only (TEST_HOOKS): imports the font file at path as the caption " +
             "style's font import does, under name (its file name as the picker would give it, e.g. Acme.ttf); returns the name it got.",
@@ -862,7 +870,7 @@ object McpBridge {
             JSONObject().put("op", prop("string", "reframe | follow_look | follow | window | mask | pin | title | status | cancel | compute")).put("clip", prop("number", "clip id"))
                 .put("mode", prop("string", "compute: auto | cpu")).put("fault", prop("string", "compute: init | run:N | none"))
                 .put("title", prop("number", "pin: title clip id")).put("node", prop("number", "window: node id")).put("at", prop("number", "s"))
-                .put("seconds", prop("number", "title length")), listOf("op")) { a ->
+                .put("seconds", prop("number", "title length")).put("text", prop("string", "title: its text")).put("look", prop("string", "title: its look")), listOf("op")) { a ->
             val ctx = activity ?: error("no activity")
             val gs = gradeState ?: error("the app isn't showing yet")
             val c = ctl()
@@ -894,7 +902,7 @@ object McpBridge {
                 }
                 "title" -> {
                     val done = java.util.concurrent.CompletableFuture<Long>()
-                    onMain { c.addTitle("Pin", at, "", a.optDouble("seconds", 3.0)) { done.complete(it) } }
+                    onMain { c.addTitle(a.optString("text", "Pin"), at, a.optString("look", ""), a.optDouble("seconds", 3.0)) { done.complete(it) } }
                     return@Tool texts(JSONObject().put("title", done.get(10, java.util.concurrent.TimeUnit.SECONDS)).toString())
                 }
                 "status" -> Unit

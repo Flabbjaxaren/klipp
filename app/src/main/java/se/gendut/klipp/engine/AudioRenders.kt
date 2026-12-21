@@ -1,5 +1,6 @@
 package se.gendut.klipp.engine
 
+import kotlin.math.abs
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
@@ -48,11 +49,12 @@ object AudioRenders {
      */
     private data class Job(val uri: Uri, val a: Double, val b: Double, val chain: String, val picks: List<Int> = emptyList(), val layout: ChannelLayout? = null,
                            /** The source's generation when asked for ([SourceIds], F08): the file it renders is of that one. */
-                           val gen: Int = SourceIds.gen(uri)) {
+                           val gen: Int = SourceIds.gen(uri), val exact: Boolean = false) {
         /** The source as the renditions name it: the file and its generation, the channels when picked, the layout they are folded by. */
         val src: String get() = sourceOf(uri, picks, layout, gen)
         val key: String by lazy {
-            val k = "$src@${"%.1f".format(java.util.Locale.ROOT, a)}-${"%.1f".format(java.util.Locale.ROOT, b)}#$chain"
+            // (tenths, except where the file starts exactly at the clip's in point: [remembers])
+            val k = "$src@${(if (abs(a * 10 - Math.round(a * 10)) < 1e-6) "%.1f" else "%.4f").format(java.util.Locale.ROOT, a)}-${"%.1f".format(java.util.Locale.ROOT, b)}#$chain"
             MessageDigest.getInstance("SHA-1").digest(k.toByteArray()).joinToString("") { "%02x".format(it) }
         }
     }
@@ -150,6 +152,20 @@ object AudioRenders {
     fun hasRendered(c: ClipSnap, track: TrackSnap? = null): Boolean =
         c.afx.any { it.on && it.id in RENDERED } || track?.afx?.any { it.on && it.id in RENDERED } == true
 
+    /** An effect that plays what came before again: a file with it holds nothing from before the clip's own start. */
+    private fun remembers(e: AfxSnap) = e.on && (e.id == "delay" || e.id == "studio_reverb")
+
+    /**
+     * [split]'s part in the file of a clip at [speed]. The file is in the source's time and is sped up when it plays: an
+     * echo's time is given in that time, so it is heard as set, as before the file was made (at 2× it came after half
+     * the time. The engine's longest is 2 s.)
+     */
+    internal fun timed(pre: List<AfxSnap>, speed: Double): List<AfxSnap> {
+        val sp = abs(speed)
+        if (abs(sp - 1.0) < 1e-6 || sp <= 0.0) return pre
+        return pre.map { e -> if (e.id != "delay") e else e.copy(params = e.params + ("delay" to ((e.params["delay"] ?: 1.0) * sp).coerceAtMost(2.0))) }
+    }
+
     private fun rangeOf(c: ClipSnap): Pair<Double, Double> = c.sourceIn to c.sourceIn + c.duration * kotlin.math.abs(c.speed)
 
     /**
@@ -173,8 +189,9 @@ object AudioRenders {
             (x.filter { it.from == c.id }.maxOfOrNull { it.end - (c.start + c.duration) } ?: 0.0).coerceAtLeast(0.0)
     }
 
-    private fun covering(uri: String, chain: String, s0: Double, s1: Double): Rendition? =
-        ready.firstOrNull { it.uri == uri && it.chain == chain && it.a <= s0 + 1e-3 && it.b >= s1 - 1e-3 && it.file.exists() }
+    /** [exact]: the file must start where the clip does ([remembers]): one from earlier echoes what was cut away before it. */
+    private fun covering(uri: String, chain: String, s0: Double, s1: Double, exact: Boolean = false): Rendition? =
+        ready.firstOrNull { it.uri == uri && it.chain == chain && it.a <= s0 + 1e-3 && (!exact || it.a >= s0 - 1e-3) && it.b >= s1 - 1e-3 && it.file.exists() }
 
     /**
      * An audio clip (on [track]) as it plays: from its rendered file (when ready) with the rest of its effects – and of
@@ -187,7 +204,7 @@ object AudioRenders {
         val picked = clipSources[c.id]?.takeIf { src -> src.substringBefore("|g").let { u -> src.startsWith("$u|g${SourceIds.gen(Uri.parse(u))}") } }
         val uri = picked ?: itemUris[c.item]?.let { sourceOf(Uri.parse(it), emptyList()) } ?: return c
         val (s0, s1) = heardOf(c, track, MediaProbe.length(Uri.parse(uri.substringBefore("|g")), null))
-        val r = covering(uri, AfxSnap.chainJson(sp.pre), s0, s1) ?: return c
+        val r = timed(sp.pre, c.speed).let { covering(uri, AfxSnap.chainJson(it), s0, s1, it.any(::remembers)) } ?: return c
         // a file of picked channels is the clip's own sound: nothing more to pick from it
         return if (picked != null) c.copy(item = r.id, sourceIn = (c.sourceIn - r.a).coerceAtLeast(0.0), afx = sp.rest, audioStream = 0, sourceChannels = emptyList(), layoutItem = null, trackAfx = sp.trackRest)
         else c.copy(item = r.id, sourceIn = (c.sourceIn - r.a).coerceAtLeast(0.0), afx = sp.rest, layoutItem = c.layoutItem ?: c.item, trackAfx = sp.trackRest)
@@ -224,7 +241,7 @@ object AudioRenders {
             // a reversed clip renders its reversed file (once that exists)
             val c = if (c0.reverse) Reversals.rewrite(c0, true) else c0
             if (c.reverse || c.hold != null || c.text != null) continue
-            val pre = split(c.afx, t.afx)?.pre ?: continue
+            val pre = timed(split(c.afx, t.afx)?.pre ?: continue, c.speed)
             val file = uriOf(c.item) ?: continue
             // the clip's own stream and channels (a camera's microphone track): rendered from just those
             val pick = AudioChannels.resolve(file, uriOf(c.layoutItem ?: c.item) ?: file, c.audioStream, c.sourceChannels) ?: continue
@@ -240,10 +257,11 @@ object AudioRenders {
             val src = sourceOf(uri, pick.picks, pick.layout)
             val len = MediaProbe.probe(context, uri)?.duration?.takeIf { it > 0 }
             val (s0, s1) = heardOf(c, t, len)
-            if (covering(src, chain, s0, s1) != null) { if (before != src) moved(); out += c0.id to null; continue }
-            val a = (Math.floor((s0 - MARGIN) * 10) / 10).coerceAtLeast(0.0)
+            val exact = pre.any(::remembers)
+            if (covering(src, chain, s0, s1, exact) != null) { if (before != src) moved(); out += c0.id to null; continue }
+            val a = if (exact) s0 else (Math.floor((s0 - MARGIN) * 10) / 10).coerceAtLeast(0.0)
             val b = (Math.ceil((s1 + MARGIN) * 10) / 10).let { if (len != null) it.coerceAtMost(len) else it }
-            out += c0.id to Job(uri, a, maxOf(b, s1), chain, pick.picks, pick.layout)
+            out += c0.id to Job(uri, a, maxOf(b, s1), chain, pick.picks, pick.layout, exact = exact)
         }
         return out
     }
@@ -321,7 +339,7 @@ object AudioRenders {
         var poll: java.util.concurrent.ScheduledFuture<*>? = null
         try {
             if (!force && j.key !in wanted) { main.post { progress.remove(j.key) }; return }
-            if (covering(j.src, j.chain, j.a, j.b) != null) {
+            if (covering(j.src, j.chain, j.a, j.b, exact = j.exact) != null) {
                 failed.remove(j.key)
                 failedAt.remove(j.key)
                 main.post { progress[j.key] = 1f }

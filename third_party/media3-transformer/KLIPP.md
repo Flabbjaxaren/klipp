@@ -125,3 +125,6 @@ For the Android C2 AAC-LC encoder, DefaultCodec and AudioSampleExporter account 
 enough input to drain the delay even when EOS does not flush it. Packets beyond that boundary
 are discarded on encoders that drain themselves. Recheck with impulses at both ends at 44.1
 and 48 kHz on a Media3 upgrade. Other encoders and passthrough are unchanged.
+- New `KlippCancel.java`, `TransformerInternal.cancel`: cancel() waits at most 4 s for the release, which then goes on on
+  its own thread. Without a limit a hardware encoder that hangs held the app's main thread for good (ANR) when an export
+  was cancelled. `stallForTest`: a release that takes long, for tests.

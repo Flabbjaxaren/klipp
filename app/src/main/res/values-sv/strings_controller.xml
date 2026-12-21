@@ -123,6 +123,7 @@
     <string name="projectcontroller_track_change_failed">Kunde inte ändra spåret</string>
     <string name="projectcontroller_timeline_empty">Tidslinjen är tom</string>
     <string name="projectcontroller_no_music">Ingen musik på A%1$d</string>
+    <string name="projectcontroller_unduck_own_curves">Volymkurvorna på spåret är ritade eller ändrade för hand och ligger kvar. Ändra dem i klippets volym.</string>
     <string name="projectcontroller_no_speech">Inget tal på de andra ljudspåren att ducka mot</string>
     <string name="projectcontroller_ducking_failed">Duckningen gick inte: %1$s</string>
     <string name="projectcontroller_no_audio">Det finns inget ljud på tidslinjen</string>

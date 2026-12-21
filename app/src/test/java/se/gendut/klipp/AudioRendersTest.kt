@@ -43,6 +43,26 @@ class AudioRendersTest {
         return Snapshot.parse(o)
     }
 
+    /** An echo in the file: one that starts before the clip would echo what was cut away; and its time is as set at any speed. */
+    @Test fun aRenderedEchoHoldsNothingFromBeforeTheClipAndKeepsItsTime() {
+        val echo = AfxSnap(0, "delay", true, mapOf("delay" to 0.7))
+        assertEquals(1.4, AudioRenders.timed(listOf(echo), 2.0)[0].params["delay"]!!, 1e-9)
+        assertEquals(0.35, AudioRenders.timed(listOf(echo), -0.5)[0].params["delay"]!!, 1e-9)
+        assertEquals(2.0, AudioRenders.timed(listOf(echo.copy(params = emptyMap())), 4.0)[0].params["delay"]!!, 1e-9)
+        assertSame(echo, AudioRenders.timed(listOf(echo), 1.0)[0])
+        val s0 = snap(); val q = s0.sequence!!; val t = q.audio[0]
+        val orig = t.clips[1].let { it.copy(afx = listOf(echo) + it.afx.map { e -> e.copy(index = e.index + 1) }) }
+        val s = s0.copy(sequence = q.copy(audio = listOf(t.copy(clips = t.clips.map { if (it.id == orig.id) orig else it })) + q.audio.drop(1)))
+        val chain = AfxSnap.chainJson(AudioRenders.timed(AudioRenders.split(orig.afx)!!.pre, orig.speed))
+        val wav = File.createTempFile("afxr", ".wav").apply { deleteOnExit() }
+        val end = orig.sourceIn + orig.duration * orig.speed + 1.0
+        AudioRenders.putForTest(orig.item, "content://a", orig.sourceIn - 1.0, end, chain, wav)
+        assertEquals("a file from before the clip isn't used", orig.item, s.playable().sequence!!.audio[0].clips[1].item)
+        AudioRenders.clearForTest()
+        val id = AudioRenders.putForTest(orig.item, "content://a", orig.sourceIn, end, chain, wav)
+        assertEquals(id, s.playable().sequence!!.audio[0].clips[1].item)
+    }
+
     @Test fun aClipPlaysItsRenderedFileWithTheRestOfItsEffectsLive() {
         val s = snap()
         val orig = s.sequence!!.audio[0].clips[1]

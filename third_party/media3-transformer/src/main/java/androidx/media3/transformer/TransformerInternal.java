@@ -336,7 +336,11 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
           .sendToTarget();
     }
     clock.onThreadBlocked();
-    canceledConditionVariable.blockUninterruptible();
+    // Klipp: a limit – an encoder that never lets go held the app's main thread for good (KlippCancel).
+    if (!KlippCancel.await(canceledConditionVariable)) {
+      Log.w(TAG, "Cancel: the release takes long, it goes on in the background");
+      return;
+    }
     canceledConditionVariable.close();
     if (cancelException != null) {
       throw cancelException;
@@ -458,6 +462,9 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       // released below, ahead of the asset loaders (SequenceAssetLoader.closeConsumers).
       for (int i = 0; i < sequenceAssetLoaders.size(); i++) {
         sequenceAssetLoaders.get(i).closeConsumers();
+      }
+      if (forCancellation) {
+        KlippCancel.stall();
       }
       // VideoSampleExporter can hold buffers from the asset loader's decoder in a surface texture,
       // so we release the VideoSampleExporter first to avoid releasing the codec while its buffers

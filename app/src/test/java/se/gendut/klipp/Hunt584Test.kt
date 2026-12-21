@@ -26,6 +26,7 @@ import se.gendut.klipp.engine.TitleArt
 import se.gendut.klipp.engine.TitleLook
 import se.gendut.klipp.engine.TitleTemplate
 import se.gendut.klipp.engine.WindowTrack
+import se.gendut.klipp.engine.inArt
 import java.io.File
 
 /** The findings of the hunt after test 583 (grades, tracking on stabilized clips, names, rolls, reversed files). */
@@ -91,9 +92,42 @@ class Hunt584Test {
             val size = TitleArt.rollSize(t, 1080)
             val last = size + (lines - 1) * size * 1.5f * t.look.leading
             assertTrue("$lines lines at $px", last + size * 0.4f <= TitleArt.rollTextHeight(t, 1920, 1080) + 1)
-            assertTrue(TitleArt.rollTextHeight(t, 1920, 1080) <= 14 * 1080 + 1)
+            for ((w, h) in listOf(1920 to 1080, 3840 to 2160)) {
+                val k = TitleArt.region(t.copy(size = px * h / 1080), w, h).k
+                assertTrue("a picture the GPU takes", TitleArt.rollHeight(t.copy(size = px * h / 1080), w, h) * k <= 16_001)
+            }
             if (px == 60.0) assertEquals(60f, size, 0f)
         }
+    }
+
+    /** A roll in the export: its picture's top edge goes evenly up the frame until the last line is out. */
+    @Test fun aTallRollGoesUpEvenlyInTheExport() {
+        val h = 1080
+        for (lines in listOf(4, 30, 200)) {
+            val t = TextSnap((1..lines).joinToString("\n") { "Namn $it" }, 90.0, null, null, name = TitleLook(template = TitleTemplate.ROLL).encode())
+            val r = TitleArt.region(t, 1920, h)
+            val (_, ph) = TitleArt.sizeOf(t, r, 1920, h)
+            val text = TitleArt.rollTextHeight(t, 1920, h)
+            val item = se.gendut.klipp.engine.OverlayItem(0.0, 10.0, se.gendut.klipp.engine.Overlay.Title(t), null)
+            for (i in 0..20) {
+                val s = i * 0.499
+                val p = se.gendut.klipp.engine.placementOf(item, s, 1920, h).inArt(r)
+                // the picture's top, px down the frame
+                val top = (1 - p.bgY) / 2 * h - (1 - p.ovY) / 2 * (ph * h * p.scale)
+                val at = (s / 10.0).toFloat()
+                assertEquals("$lines lines at $s s", h - at * (h + text), top, 3f)
+            }
+        }
+    }
+
+    @Test fun theCamerasZoomIsKeptWhenWindowsKeepTheirSize() {
+        val was = se.gendut.klipp.engine.WindowTracker.followSize
+        try {
+            se.gendut.klipp.engine.WindowTracker.followSize = false
+            val s = List(4) { se.gendut.klipp.engine.WindowTracker.Sample(it * 0.04, 0f, 0f, 1f + it * 0.1f, 1f, null, 0f) }
+            assertEquals(1.3f, se.gendut.klipp.engine.WindowTracker.merge(s, sized = true).s.last(), 1e-3f)
+            assertEquals(1f, se.gendut.klipp.engine.WindowTracker.merge(s).s.last(), 0f)
+        } finally { se.gendut.klipp.engine.WindowTracker.followSize = was }
     }
 
     @Test fun aClipNamedDraftOrPlaceholderIsNone() {

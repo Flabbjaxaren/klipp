@@ -55,6 +55,35 @@ class PinCornerTapTest {
         assertNotNull(gs.pins[5])
     }
 
+    @Test fun aDragTheSystemTakesAwayLeavesThePinAndItsTracking() {
+        val (gs, _) = setUp()
+        val before = gs.pins[5]
+        rule.onNodeWithTag("pinOverlay").performTouchInput {
+            down(Offset(width * 0.3f, height * 0.3f))
+            moveTo(Offset(width * 0.25f, height * 0.28f))
+            moveTo(Offset(width * 0.2f, height * 0.25f))
+            cancel()
+        }
+        rule.waitForIdle()
+        org.junit.Assert.assertEquals(before, gs.pins[5])
+        assertNotNull(gs.pins[5]?.track)
+    }
+
+    /** What is saved while the finger is down is the pin before the drag; the finished drag is saved after it. */
+    @Test fun aPinIsSavedWithItsTrackingUntilTheDragEnds() {
+        val gs = GradeState()
+        val before = CornerPin(quad, PinTrack(9, 1.0, quad, emptyList()))
+        gs.setPin(5, before)
+        val moved = CornerPin(quad.copyOf().also { it[0] = 0.2f })
+        gs.livePin(5, moved)
+        org.junit.Assert.assertEquals(moved, gs.pins[5])
+        org.junit.Assert.assertEquals(before, gs.savedPins()[5])
+        org.junit.Assert.assertTrue(gs.toJson().toString().contains("\"track\""))
+        gs.commitPin(5, moved, before)
+        org.junit.Assert.assertEquals(moved, gs.savedPins()[5])
+        org.junit.Assert.assertFalse(gs.toJson().toString().contains("\"track\""))
+    }
+
     /** F112: a title over a freeze frame isn't "tracked" over its one picture: said, the pin left as it is. */
     @Test fun aTitleOverAFreezeFrameIsNotTracked() {
         val gs = GradeState()

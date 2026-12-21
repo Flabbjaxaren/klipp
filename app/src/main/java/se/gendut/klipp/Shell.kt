@@ -1506,10 +1506,16 @@ internal fun TransitionCard(state: EditorState, modifier: Modifier) {
             val from = tr.from; val to = tr.to
             // (simple mode: the type and length only – the direction and the blur are advanced mode's)
             if (type.blurs && from != null && to != null && between && !audio && !state.simple) {
+                // (the drag shows its value at once: what it was, for a drag called off)
+                val blurBefore = remember(from, to) { arrayOfNulls<Float>(1) }
                 PropSlider(
                     stringResource(R.string.design_transition_blur), TransitionLooks.blurOf(from, to) * 100f, 0f, TransitionLooks.MAX_BLUR * 100f, 100f,
-                    { "%.0f %%".format(it) }, tag = "transition:blur", onLive = { TransitionLooks.setBlur(from, to, it / 100f) },
-                ) { TransitionLooks.setBlur(from, to, it / 100f) }
+                    { "%.0f %%".format(it) }, tag = "transition:blur", onLive = {
+                        if (blurBefore[0] == null) blurBefore[0] = TransitionLooks.blurOf(from, to)
+                        TransitionLooks.setBlur(from, to, it / 100f)
+                    },
+                    onCancel = { blurBefore[0]?.let { TransitionLooks.setBlur(from, to, it) }; blurBefore[0] = null },
+                ) { TransitionLooks.setBlur(from, to, it / 100f); blurBefore[0] = null }
             }
             // simple mode: what it has that only advanced mode shows (kept as it is – a new type or length leaves it be)
             if (state.simple && !audio) {

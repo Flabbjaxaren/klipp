@@ -118,6 +118,8 @@ data class MagSide(val disconnected: Set<Long> = emptySet(), val points: Map<Lon
 /** A selected transition on an edge of a dragged clip: what it is and where it lies on its cut ([offset] = start − cut, s). */
 data class CarriedTransition(
     val from: Long, val to: Long, val effect: String, val reverse: Boolean, val duration: Float, val offset: Float, val audio: Boolean,
+    /** Its motion blur (× the default), which the app keeps per pair of clips. */
+    val blur: Float = 1f,
 )
 
 /** A clip's place after an edit (for [carryTargets]): its track (the engine's id) and times (s). */

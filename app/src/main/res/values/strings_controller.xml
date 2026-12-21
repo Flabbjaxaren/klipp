@@ -123,6 +123,7 @@
     <string name="projectcontroller_track_change_failed">Couldn\'t change the track</string>
     <string name="projectcontroller_timeline_empty">The timeline is empty</string>
     <string name="projectcontroller_no_music">No music on A%1$d</string>
+    <string name="projectcontroller_unduck_own_curves">The volume curves on this track were drawn or changed by hand and are kept. Change them in the clip’s volume.</string>
     <string name="projectcontroller_no_speech">No speech on the other audio tracks to duck against</string>
     <string name="projectcontroller_ducking_failed">Ducking failed: %1$s</string>
     <string name="projectcontroller_no_audio">There\'s no audio on the timeline</string>

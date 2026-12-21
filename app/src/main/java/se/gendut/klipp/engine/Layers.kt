@@ -741,51 +741,47 @@ fun Placement.inArt(r: TitleArt.Region): Placement {
     return copy(ovX = (ax - r.left) / (r.right - r.left) * 2f - 1f, ovY = 1f - (ay - r.top) / (r.bottom - r.top) * 2f, scale = scale / r.k)
 }
 
+/**
+ * The overlay's settings as Media3 reads them. Its own StaticOverlaySettings refuses an anchor outside −1..1 ("Video frame
+ * processing error": a lower third bouncing in on a vertical frame), but its matrix takes any: nothing is moved or cut here.
+ */
 @OptIn(UnstableApi::class)
-fun Placement.toSettings(): OverlaySettings = inRange().let { p ->
-    StaticOverlaySettings.Builder()
-        .setAlphaScale(p.alpha.coerceIn(0f, 1f))
-        .setOverlayFrameAnchor(p.ovX, p.ovY)
-        .setBackgroundFrameAnchor(p.bgX, p.bgY)
-        .setScale(p.scale.coerceAtLeast(0.001f), p.scale.coerceAtLeast(0.001f))
-        .setRotationDegrees(p.rotation)
-        .build()
+class PlacedSettings(private val p: Placement) : OverlaySettings {
+    private val bg = android.util.Pair(p.bgX, p.bgY)
+    private val ov = android.util.Pair(p.ovX, p.ovY)
+    private val k = p.scale.coerceAtLeast(0.001f).let { android.util.Pair(it, it) }
+    override fun getAlphaScale() = p.alpha.coerceIn(0f, 1f)
+    override fun getBackgroundFrameAnchor() = bg
+    override fun getOverlayFrameAnchor() = ov
+    override fun getScale() = k
+    override fun getRotationDegrees() = p.rotation
 }
 
 /**
- * The same placement with both anchors inside −1..1, which is all Media3's overlay settings take (outside it they
- * throw, and the export failed with "Video frame processing error": a title whose entrance starts beyond the frame's
- * edge, e.g. a lower third bouncing in on a vertical frame). The part of the frame anchor that lies outside is moved
- * over to the overlay's own anchor – the overlay is a frame-size image, so moving the frame anchor by d is moving the
- * overlay anchor by −d / scale. What can't be expressed either way is far outside the picture and is clamped.
+ * The placement for Media3. A [Placement] is turned around its anchor ([Placement.rotation], counterclockwise), as the
+ * preview draws it; Media3 turns the overlay around its own middle and then moves it by its anchor (OverlayMatrixProvider)
+ * – so the anchor is turned here (a rotated lower third came out of the export somewhere else than in the preview).
+ * [aspect]: the frame's width / height; [picW], [picH]: the overlay's size in frames (a title drawn past the frame, a
+ * credits roll's tall picture).
  */
-fun Placement.inRange(aspect: Float = 1f): Placement {
-    if (bgX in -1f..1f && bgY in -1f..1f && ovX in -1f..1f && ovY in -1f..1f) return this
-    val k = scale.coerceAtLeast(0.001f)
-    val cx = bgX.coerceIn(-1f, 1f)
-    val cy = bgY.coerceIn(-1f, 1f)
-    // the overlay is turned around its anchor ([rotation], counterclockwise, in pixels – hence [aspect] = width / height):
-    // the move in the frame turned back into the overlay's own directions
-    val th = Math.toRadians(-rotation.toDouble())
-    val dx = (bgX - cx) * aspect
-    val dy = bgY - cy
-    val ux = (dx * kotlin.math.cos(th) - dy * kotlin.math.sin(th)).toFloat() / aspect
-    val uy = (dx * kotlin.math.sin(th) + dy * kotlin.math.cos(th)).toFloat()
-    return copy(bgX = cx, bgY = cy, ovX = (ovX - ux / k).coerceIn(-1f, 1f), ovY = (ovY - uy / k).coerceIn(-1f, 1f))
+@OptIn(UnstableApi::class)
+fun Placement.toSettings(aspect: Float, picW: Float = 1f, picH: Float = 1f): OverlaySettings {
+    if (rotation == 0f || (ovX == 0f && ovY == 0f)) return PlacedSettings(this)
+    val th = Math.toRadians(rotation.toDouble())
+    val c = kotlin.math.cos(th).toFloat()
+    val s = kotlin.math.sin(th).toFloat()
+    val px = ovX * picW * aspect
+    val py = ovY * picH
+    return PlacedSettings(copy(ovX = (px * c - py * s) / (picW * aspect), ovY = (px * s + py * c) / picH))
 }
 
-/** The engine's motion (sequence pixels, %, degrees clockwise) → Media3 overlay (NDC, factor, degrees counterclockwise). */
 @OptIn(UnstableApi::class)
 fun motionSettings(c: ClipSnap?, alpha: Float, w: Int, h: Int): OverlaySettings {
     if (c == null || !c.hasMotion(w, h)) return StaticOverlaySettings.Builder().setAlphaScale(alpha.coerceIn(0f, 1f)).build()
     val px = c.x ?: (w / 2.0)
     val py = c.y ?: (h / 2.0)
-    // (a clip moved so its center is outside the frame – sliding in from a side: kept in the range the settings take)
-    val p = Placement(0f, 0f, (px / w * 2 - 1).toFloat(), (1 - py / h * 2).toFloat(), (c.scale / 100.0).toFloat().coerceAtLeast(0.001f), (-c.rotation).toFloat(), alpha)
-        .inRange(if (h > 0) w.toFloat() / h else 1f)
-    return StaticOverlaySettings.Builder().setAlphaScale(p.alpha.coerceIn(0f, 1f))
-        .setOverlayFrameAnchor(p.ovX, p.ovY).setBackgroundFrameAnchor(p.bgX, p.bgY)
-        .setScale(p.scale, p.scale).setRotationDegrees(p.rotation).build()
+    return Placement(0f, 0f, (px / w * 2 - 1).toFloat(), (1 - py / h * 2).toFloat(), (c.scale / 100.0).toFloat(), (-c.rotation).toFloat(), alpha)
+        .toSettings(if (h > 0) w.toFloat() / h else 1f)
 }
 
 /**
@@ -921,7 +917,11 @@ class TimedOverlay(
         // pinned: the image is already in place – only the opacity (fades, the entrance's fade)
         if (item.clip?.id?.let { TitleFollow.hasPin(it, item.follow ?: TitleFollow.now) } == true) return StaticOverlaySettings.Builder().setAlphaScale(pl.alpha.coerceIn(0f, 1f)).build()
         val title = item.overlay as? Overlay.Title
-        return (if (title != null) pl.inArt(TitleArt.region(title.t, w, h)) else pl).toSettings()
+        val aspect = if (h > 0) w.toFloat() / h else 1f
+        if (title == null) return pl.toSettings(aspect)
+        val r = TitleArt.region(title.t, w, h)
+        val (pw, ph) = TitleArt.sizeOf(title.t, r, w, h)
+        return pl.inArt(r).toSettings(aspect, pw, ph)
     }
 }
 

@@ -175,7 +175,8 @@ fun EditorState.carried(dragged: Set<Long>, all: Boolean = false): List<CarriedT
         val to = t.to ?: return@mapNotNull null
         if (from !in dragged && to !in dragged) return@mapNotNull null
         val cut = clips.firstOrNull { it.id == to }?.start ?: t.cut
-        CarriedTransition(from, to, t.effect, t.reverse, t.end - t.start, t.start - cut, tracks.getOrNull(t.track)?.kind == TrackKind.AUDIO)
+        CarriedTransition(from, to, t.effect, t.reverse, t.end - t.start, t.start - cut, tracks.getOrNull(t.track)?.kind == TrackKind.AUDIO,
+            se.gendut.klipp.engine.TransitionLooks.blurOf(from, to))
     }
 }
 

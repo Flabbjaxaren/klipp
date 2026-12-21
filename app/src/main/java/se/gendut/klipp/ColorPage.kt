@@ -444,10 +444,23 @@ class GradeState {
     }
 
     /** The corners while they are dragged (no undo step; [commitPin] when the finger lifts). */
-    fun livePin(title: Long, p: se.gendut.klipp.engine.CornerPin) = putPin(title, p)
+    fun livePin(title: Long, p: se.gendut.klipp.engine.CornerPin) {
+        if (heldPin?.first != title) heldPin = pins[title]?.let { title to it }
+        putPin(title, p)
+    }
+
+    /** A drag called off: the pin (and its tracking) as it was. */
+    fun cancelPin(title: Long, before: se.gendut.klipp.engine.CornerPin) { heldPin = null; putPin(title, before) }
+
+    /** The pins as they are saved: the one being dragged as it was before. */
+    fun savedPins(): Map<Long, se.gendut.klipp.engine.CornerPin> = HashMap(pins).also { m -> heldPin?.let { (t, v) -> if (t in m) m[t] = v } }
+
+    /** The pin a corner is being dragged from: what is saved while the finger is down (its tracking would be lost). */
+    private var heldPin: Pair<Long, se.gendut.klipp.engine.CornerPin>? = null
 
     /** After live drags: [p] becomes one undo step back to [before]. */
     fun commitPin(title: Long, p: se.gendut.klipp.engine.CornerPin?, before: se.gendut.klipp.engine.CornerPin?) {
+        heldPin = null
         putPin(title, p)
         if (before != p) history?.invoke(Str.t(R.string.colorpage_history_pin), { putPin(title, before) }, { putPin(title, p) })
     }
@@ -463,12 +476,13 @@ class GradeState {
         grades.forEach { (id, g) -> o.put(id.toString(), g.toJson()) }
         // (keys that are not clip ids are skipped by older versions)
         if (follows.isNotEmpty()) o.put("_follow", JSONObject().also { f -> follows.forEach { (t, v) -> f.put(t.toString(), v.encode()) } })
-        if (pins.isNotEmpty()) o.put("_pin", JSONObject().also { f -> pins.forEach { (t, v) -> f.put(t.toString(), v.toJson()) } })
+        if (pins.isNotEmpty()) o.put("_pin", JSONObject().also { f -> savedPins().forEach { (t, v) -> f.put(t.toString(), v.toJson()) } })
     }
     fun load(o: JSONObject?) {
         // (another project: a film change still being worked out for the last one must not land here, and no held or
         // dragged state of its clip stays on the same clip number)
         session++
+        heldPin = null
         live = null
         stale.clear()
         made.clear()

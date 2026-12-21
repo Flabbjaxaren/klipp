@@ -1681,10 +1681,14 @@ private fun CaptionTile(state: EditorState, cap: UiCaption, pps: Float, sidePx: 
     // (the playhead where it began: it follows the drag, so it isn't snapped to as it goes)
     val run = remember { floatArrayOf(0f, 0f) }
     val lastSnap = remember { arrayOfNulls<Float>(1) }
-    fun begin() { dragging = true; run[0] = 0f; run[1] = state.playhead; lastSnap[0] = null; state.playing = false }
+    // (the gestures live on while the caption moves: its times are read as each one begins – a second drag went from where
+    // it had been before the first)
+    val capNow by rememberUpdatedState(cap)
+    val held = remember { arrayOf(cap) }
+    fun begin() { held[0] = capNow; dragging = true; run[0] = 0f; run[1] = state.playhead; lastSnap[0] = null; state.playing = false }
     fun step(edge: Int, dx: Float, total: Float? = null) {
         run[0] = total ?: (run[0] + dx)
-        val (ns, ne, snapped) = captionDrag(state, cap, edge, run[0] / pps, snapSec, run[1])
+        val (ns, ne, snapped) = captionDrag(state, held[0], edge, run[0] / pps, snapSec, run[1])
         if (snapped != lastSnap[0]) { if (snapped != null) haptics.tick(); lastSnap[0] = snapped }
         shown = ns to ne
         // the picture follows the start (or the end being trimmed)
@@ -1693,6 +1697,7 @@ private fun CaptionTile(state: EditorState, cap: UiCaption, pps: Float, sidePx: 
     fun end(edge: Int, cancelled: Boolean) {
         dragging = false
         val sh = shown
+        val cap = held[0]
         val b = state.props
         if (cancelled || sh == null || b == null || (abs(sh.first - cap.start) < 1e-4f && abs(sh.second - cap.end) < 1e-4f)) { shown = null; return }
         haptics.confirm()
@@ -1822,7 +1827,11 @@ internal fun Modifier.swipeCut(state: EditorState, clip: Clip, pps: Float, hapti
             val ch = ev.changes.firstOrNull { it.id == down.id } ?: run { if (cutting) onKnife(null, false); return@awaitEachGesture }
             if (cutting) {
                 ch.consume()
-                if (!ch.pressed) break
+                if (!ch.pressed) {
+                    // (taken away by the system: nothing is cut)
+                    if (ev.isSystemCancel()) { onKnife(null, false); return@awaitEachGesture }
+                    break
+                }
                 // back up: taken back (grey); down again: it cuts again
                 if (back.update(ch.position.y - down.position.y)) { haptics.press(); onKnife(t, back.on) }
                 continue
