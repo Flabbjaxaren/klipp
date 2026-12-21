@@ -1282,6 +1282,8 @@ class ProgramPlayback(private val context: Context) {
      * frame reported under an older one is never a receipt for a pick started for the new one.
      */
     @Volatile private var compositionGen = 0
+    /** Test builds: until this uptime (ms), no frame is the scrub's receipt (bridge scrub_block). */
+    @Volatile var blockReceiptsUntil = 0L
     private var handoffSince = 0L
     /** The scrub's own seek is under way (its plain seek doesn't call it off). */
     private var scrubSeeking = false
@@ -1344,6 +1346,8 @@ class ProgramPlayback(private val context: Context) {
         override fun onVideoFrameAboutToBeRendered(presentationTimeUs: Long, releaseTimeNs: Long, format: androidx.media3.common.Format, mediaFormat: android.media.MediaFormat?) {
             MainFrames.released.onVideoFrameAboutToBeRendered(presentationTimeUs, releaseTimeNs, format, mediaFormat)
             if (!handoffListening) return
+            // (test builds: the player's frames not taken as receipts for a while – a player that doesn't show the scrub's frame)
+            if (se.gendut.klipp.BuildConfig.TEST_HOOKS && android.os.SystemClock.uptimeMillis() < blockReceiptsUntil) return
             // (who it is for is taken now – the frame waits in the main thread's queue, and a new seek or composition can
             // come meanwhile: then it is not that one's receipt)
             val request = handoffRequest

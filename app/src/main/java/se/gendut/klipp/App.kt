@@ -413,6 +413,7 @@ private fun KlippAppContent(
     LaunchedEffect(gs) { McpBridge.gradesOf = { HashMap(gs.grades) }; McpBridge.gradeState = gs }
     // (the test build's bridge sets the timeline look's LUT as the Look panel does)
     if (BuildConfig.TEST_HOOKS) LaunchedEffect(grade) { McpBridge.timelineLook = grade }
+    if (BuildConfig.TEST_HOOKS) LaunchedEffect(playback) { McpBridge.playbackRef = playback }
     LaunchedEffect(controller) { controller?.captionPicker = { captionPicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/*", "application/octet-stream", "*/*")) } }
     // (a caption track saved as .srt: the place the user picks goes to the controller, which keeps the file waiting on
     // disk – also when the app was made again while the picker was open, B10)

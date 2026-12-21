@@ -683,6 +683,12 @@ class EditorState(initial: List<Clip> = initialClips()) {
     /** The playhead is moved by hand (scrubbing) – the program monitor shows stills meanwhile. */
     var scrubbing by mutableStateOf(false)
     /**
+     * After a scrub the player hasn't shown its frame (twice): the program monitor keeps the still – a sharp one, as at
+     * rest, not the small quick one of the scrub (it stayed small until the next scrub or play) – while the player is
+     * tried again. Off once the player's frame is up, the playhead moves or play is pressed.
+     */
+    var holdStill by mutableStateOf(false)
+    /**
      * While scrubbing, the timeline time of the picture the monitor shows when it is behind the playhead (its still for
      * the new place not decoded yet); null = the playhead's. The titles and captions over the picture follow it – drawn
      * for the playhead, a title appeared over another clip's picture.

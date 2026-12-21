@@ -55,6 +55,8 @@ object McpBridge {
     @Volatile var gradeState: GradeState? = null
     /** Test builds: the timeline look (Look panel), for the lut_import tool's look option. */
     @Volatile var timelineLook: ColorGrade? = null
+    /** Test builds: the program monitor's playback (scrub hooks). */
+    @Volatile var playbackRef: se.gendut.klipp.engine.ProgramPlayback? = null
     @Volatile private var server: LocalServerSocket? = null
     private val conns = java.util.Collections.synchronizedSet(HashSet<LocalSocket>())
 
@@ -221,7 +223,7 @@ object McpBridge {
                 fun tv(v: TrimView) = JSONObject().put("item", v.item).put("sec", v.sec).put("ending", v.ending)
                 JSONObject().put("version", BuildConfigShim.version)
                     .put("mode", MODE_NAMES.getOrNull(ui?.page?.value?.let { kotlin.math.round(it).toInt() } ?: 0))
-                    .put("playhead", s.playhead.toDouble()).put("playing", s.playing)
+                    .put("playhead", s.playhead.toDouble()).put("playing", s.playing).put("scrubbing", s.scrubbing).put("holdStill", s.holdStill)
                     .put("selected", s.selected).put("multi", JSONArray(s.multi.toList())).put("inspecting", s.inspecting)
                     .put("projectEnd", s.projectEnd.toDouble())
                     .put("trim", s.trimView?.let { v -> tv(v).put("pair", v.pair?.let(::tv) ?: JSONObject.NULL) } ?: JSONObject.NULL)
@@ -662,7 +664,7 @@ object McpBridge {
         },
         if (!BuildConfig.TEST_HOOKS) null else Tool("app_edit", "Test build only (TEST_HOOKS): the app's own edits, as its gestures make them. op=trim (clip, " +
             "edge: in|out, delta s; ripple, or the magnetic trim), speed (clip, percent), ramp (clip, name), group (clips, captions, delta, insert), " +
-            "copy (clips), paste (at, insert), delete_track (row), magnetic (on), duck (track, db), unduck (track), fade (clip, edge, seconds), transition_type (transition, effect), undo, redo, app_undo, app_redo (the buttons' history), simple (on), simple_trim (clip, edge, delta), pinned, look_exposure (value), remove_media (items), link (item, path: a missing file linked as the relink question does).",
+            "copy (clips), paste (at, insert), delete_track (row), magnetic (on), duck (track, db), unduck (track), fade (clip, edge, seconds), transition_type (transition, effect), undo, redo, app_undo, app_redo (the buttons' history), simple (on), simple_trim (clip, edge, delta), pinned, look_exposure (value), scrub_block (delta s), remove_media (items), link (item, path: a missing file linked as the relink question does).",
             JSONObject().put("op", prop("string", "")).put("clip", prop("number", "")).put("edge", prop("string", "")).put("delta", prop("number", "s")), listOf("op")) { a ->
             val c = ctl(); val s = st()
             fun ids(k: String) = a.optJSONArray(k)?.let { arr -> (0 until arr.length()).map { arr.getLong(it) } }.orEmpty()
@@ -691,6 +693,8 @@ object McpBridge {
                     "simple" -> { s.switchMode(a.optBoolean("on", true)); null }
                     "simple_trim" -> { s.clips.firstOrNull { it.id == id }?.let { se.gendut.klipp.SimpleStripModel.trim(s, it, a.optString("edge") == "in", d) }; null }
                     "pinned" -> { said = "pinned ${s.magSide.disconnected.sorted()}"; null }
+                    // the player's frames are no scrub receipts for [delta] s (a player that doesn't show the scrub's frame)
+                    "scrub_block" -> { playbackRef?.blockReceiptsUntil = android.os.SystemClock.uptimeMillis() + (d * 1000).toLong(); null }
                     // the timeline look's exposure as its slider sets it (snapTo), and what it is now
                     "look_exposure" -> { timelineLook?.let { g -> if (a.has("value")) g.exposure.snapTo(a.getDouble("value").toFloat()); said = "exposure ${g.exposure.value}" }; null }
                     "remove_media" -> c.deleteMedia(ids("items"), emptyList())

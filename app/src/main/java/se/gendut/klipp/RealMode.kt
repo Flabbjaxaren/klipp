@@ -156,6 +156,12 @@ object Thumbs {
     }
 }
 
+/**
+ * A scrub whose frame the player didn't show (twice): how long the sharp still waits before the player is tried again –
+ * rebuilt after the first, sought again after the others; past the last, it waits for the frame, play or a new place.
+ */
+private val HOLD_RETRY_MS = longArrayOf(500L, 1500L, 3000L, 6000L).toList()
+
 @Composable
 fun Thumb(uri: Uri?, modifier: Modifier) {
     val ctx = LocalContext.current
@@ -566,13 +572,20 @@ fun PlaybackSync(
             if (se.gendut.klipp.BuildConfig.TEST_HOOKS && se.gendut.klipp.engine.CutTrace.on) se.gendut.klipp.engine.CutTrace.log("scrub", "ph=$ph")
             // playing: no scrub – one still settling is dropped (it sought and held the titles at its place while the film
             // played), and the titles go with the playhead
-            if (state.playing) { last = ph; settle?.cancel(); settle = null; state.scrubbing = false; state.pictureAt = null; return@collect }
+            if (state.playing) { last = ph; settle?.cancel(); settle = null; state.scrubbing = false; state.holdStill = false; state.pictureAt = null; return@collect }
             // (no scrub comes of it: the titles go with the playhead)
-            if (playheadSec(ph) == playheadSec(last)) { last = ph; if (!state.scrubbing) state.pictureAt = null; return@collect }
+            if (playheadSec(ph) == playheadSec(last)) { last = ph; if (!state.scrubbing && !state.holdStill) state.pictureAt = null; return@collect }
             // (the playhead set where playback paused: already sought, no still)
-            if (ph == pauseSnap) { last = ph; pauseSnap = -1f; if (!state.scrubbing) state.pictureAt = null; return@collect }
+            if (ph == pauseSnap) {
+                last = ph; pauseSnap = -1f
+                // (a still held for an earlier scrub's place is not this one's: its retries would seek back there)
+                if (state.holdStill) { settle?.cancel(); settle = null; state.holdStill = false; state.scrubbing = false }
+                if (!state.scrubbing) state.pictureAt = null
+                return@collect
+            }
             last = ph
             state.scrubbing = true
+            state.holdStill = false
             settle?.cancel()
             settle = launch {
                 kotlinx.coroutines.delay(70)
@@ -580,6 +593,8 @@ fun PlaybackSync(
                 // stays until then. Its own request id: an earlier seek's frame or pick never ends this wait
                 var id = playback.scrubSeek(playheadSec(ph))
                 var soughtAgain = false
+                // tries while the still is held (KEEP_STILL): the player rebuilt, then sought again at growing gaps
+                var holdTries = 0
                 while (true) {
                     val v = snapshotFlow { playback.handoffView }.first { it.request != id || it.phase.final }
                     // (another seek took over – its own wait follows)
@@ -592,6 +607,7 @@ fun PlaybackSync(
                             val waitMs = (v.dropAtNs - System.nanoTime()) / 1_000_000
                             if (waitMs > 0) kotlinx.coroutines.delay(waitMs)
                             state.scrubbing = false
+                            state.holdStill = false
                             state.pictureAt = null
                             return@launch
                         }
@@ -600,20 +616,49 @@ fun PlaybackSync(
                             id = playback.scrubSeek(playheadSec(ph))
                         }
                         se.gendut.klipp.engine.ScrubHandoff.Policy.Action.KEEP_STILL -> {
-                            // the still is this place's own frame: it stays until the player's frame comes after all, play is
-                            // pressed or the playhead moves – nothing is sought again
-                            se.gendut.klipp.CrashReport.note("scrub at %.3f s: no frame of the player's twice – the still stays".format(java.util.Locale.ROOT, ph))
-                            snapshotFlow { playback.handoffView }.first { it.request != id || it.phase == se.gendut.klipp.engine.ScrubHandoff.Phase.CONFIRMED || it.phase == se.gendut.klipp.engine.ScrubHandoff.Phase.CANCELLED }
+                            // the still is this place's own frame and stays – sharp now (the quick small one of the scrub
+                            // stayed for good: "it never lands", the vivo with 4K APV) – while the player is tried again:
+                            // rebuilt first (a paused player stuck after the seek), then sought again at growing gaps
+                            se.gendut.klipp.CrashReport.note("scrub at %.3f s: no frame of the player's twice – a sharp still, try %d".format(java.util.Locale.ROOT, ph, holdTries + 1))
+                            // (the titles stay where they are until the still or the player's frame is shown – LivePreview
+                            // puts them at the still's place once it covers)
+                            state.holdStill = true
+                            state.scrubbing = false
+                            val gap = HOLD_RETRY_MS.getOrNull(holdTries)
+                            // (a frame on its way – released, its picture being finished – is waited for, not cut off)
+                            val wake: (se.gendut.klipp.engine.ScrubHandoff.View) -> Boolean = {
+                                it.request != id || it.phase == se.gendut.klipp.engine.ScrubHandoff.Phase.CONFIRMED ||
+                                    it.phase == se.gendut.klipp.engine.ScrubHandoff.Phase.CANCELLED || it.phase == se.gendut.klipp.engine.ScrubHandoff.Phase.RELEASED
+                            }
+                            val came = if (gap == null) snapshotFlow { playback.handoffView }.first(wake)
+                                else kotlinx.coroutines.withTimeoutOrNull(gap) { snapshotFlow { playback.handoffView }.first(wake) }
+                            // (the view may have moved on before the flow delivered it: a frame on its way is not cut off)
+                            val onItsWay = came == null && playback.handoffView.let { it.request == id && (it.phase == se.gendut.klipp.engine.ScrubHandoff.Phase.RELEASED || it.phase == se.gendut.klipp.engine.ScrubHandoff.Phase.CONFIRMED) }
+                            if (onItsWay) {
+                                snapshotFlow { playback.handoffView }.first { it.request != id || it.phase.final }
+                            } else if (came == null) {
+                                // the first: the composition rebuilt at the place – its own paused pick is this request's
+                                // (a frame of it, late, still confirms); then a seek of its own each time
+                                if (holdTries == 0) {
+                                    playback.reload(playheadSec(ph))
+                                    // (a rebuild that sought plainly called the wait off: a seek of the scrub's own then)
+                                    if (playback.handoffView.let { it.request == id && it.phase == se.gendut.klipp.engine.ScrubHandoff.Phase.CANCELLED }) id = playback.scrubSeek(playheadSec(ph))
+                                } else id = playback.scrubSeek(playheadSec(ph))
+                                holdTries++
+                            } else if (came.request == id && came.phase == se.gendut.klipp.engine.ScrubHandoff.Phase.RELEASED) {
+                                snapshotFlow { playback.handoffView }.first { it.request != id || it.phase.final }
+                            }
                         }
                         se.gendut.klipp.engine.ScrubHandoff.Policy.Action.END -> {
                             state.scrubbing = false
+                            state.holdStill = false
                             state.pictureAt = null
                             return@launch
                         }
                     }
                 }
             }
-        } } finally { state.scrubbing = false; state.pictureAt = null }
+        } } finally { state.scrubbing = false; state.holdStill = false; state.pictureAt = null }
     }
     // A renderer can be stuck before its first frame even with seconds of
     // media buffered. Repeated forward seeks used to skip through the project.

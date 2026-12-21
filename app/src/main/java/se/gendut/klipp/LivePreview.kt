@@ -359,7 +359,7 @@ private fun LivePreviewOf(
     // the player's picture from before the drag showed meanwhile.
     val exactCut = atCut != null && !state.scrubbing
     val inspectingOut = edge != null && edge.slot < Math.round(state.playhead * controller.snapshot.fps)
-    if (live == null && !state.scrubbing && gs?.live == null && gs?.shownKey == null && !force && atCut == null) {
+    if (live == null && !state.scrubbing && !state.holdStill && gs?.live == null && gs?.shownKey == null && !force && atCut == null) {
         // the color page at rest: the still through the video chain is fetched ahead, so a drag starts with it
         if (gs?.active == true && !state.playing) DeepPrefetch(controller, state)
         // (no picture of its own: the titles follow the playhead; the last picture is forgotten)
@@ -422,7 +422,9 @@ private fun LivePreviewOf(
         // resolution once the playhead has rested for a moment or the finger is lifted
         // (asked again for every frame and every file: by 25ths of a second, two frames of a 50 or 60 fps clip shared one
         // ask and the second kept the first's picture; a proxy that became ready, or a relink, asked nothing new)
-        LaunchedEffect(Frames.stillAsk(c.id, uri, sec, deep), edge, exactCut, frameRevision) {
+        // (and again when a scrub's still is held for want of the player's frame: the exact one is asked anew – the quick
+        // small one stayed when the exact load of the scrub had failed)
+        LaunchedEffect(Frames.stillAsk(c.id, uri, sec, deep), edge, exactCut, frameRevision, state.holdStill) {
             if (state.scrubbing) {
                 val quick = se.gendut.klipp.engine.ScrubFrames.load(media, sec, lo, hi)
                 if (quick != null) { frames[c.id] = quick; se.gendut.klipp.engine.ScrubFrames.prefetch(media, sec, lo, hi) }
