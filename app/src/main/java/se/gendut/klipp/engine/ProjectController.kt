@@ -320,6 +320,23 @@ class ProjectController(
         return { item -> if (item < 0) RenderCache.uriOf(item) ?: AudioRenders.uriOf(item) ?: Reversals.uriOf(item) else m[item]?.let { ProRes.playable(it) } }
     }
 
+    /**
+     * The names of the files [s]'s clips read that couldn't be opened (gone, moved, no permission): the export would
+     * leave their clips out – black, or what is under them – and say it was saved.
+     */
+    fun missingInUse(s: Snapshot = snapshot, audio: Boolean = true, master: Float = 1f): List<String> = s.sequence?.let { q ->
+        // (what the export leaves out anyway doesn't count: hidden video tracks, sound not played – muted, soloed out,
+        // silent – or an export without sound)
+        val anySolo = q.audio.any { it.solo }
+        val heard = q.video.filter { it.enabled } + (if (audio) q.audio.filter { CompositionBuilder.trackPlays(it, anySolo, master) } else emptyList())
+        val media = s.media.associateBy { it.id }
+        heard.flatMap { it.clips }.filter { it.enabled && it.text == null && it.item > 0 }
+            .flatMap { listOfNotNull(it.item, it.layoutItem) }.distinct()
+            // gone at the open (no address now), or a file whose link the engine couldn't make (marked offline there)
+            .filter { (uris[it] == null && offline.containsKey(it)) || media[it]?.offline == true }
+            .map { item -> media[item]?.name ?: item.toString() }
+    }.orEmpty()
+
     /** The project's own file for an item (the original, also for a ProRes source). */
     fun originalUriOf(item: Long): Uri? = uris[item]
 
@@ -1699,6 +1716,21 @@ class ProjectController(
 
     override fun magnetic(label: String, plan: (se.gendut.klipp.MagTimeline) -> se.gendut.klipp.MPlan?) {
         scope.launch { editLock.withLock { runMagnetic(label, { emptyList() }) { m, _ -> plan(m) }; refresh() } }
+    }
+
+    override fun magnetic(label: String, side: Pair<se.gendut.klipp.MagSide, se.gendut.klipp.MagSide>, plan: (se.gendut.klipp.MagTimeline) -> se.gendut.klipp.MPlan?) {
+        scope.launch { editLock.withLock {
+            val top = runCatching { engine.snapshot().undoIds.lastOrNull() }.getOrNull()
+            val done = runMagnetic(label, { emptyList() }) { m, _ -> plan(m) }
+            val now = runCatching { engine.snapshot().undoIds.lastOrNull() }.getOrNull()
+            // what this edit pinned, undone and redone with its step – tied before the step is shown (an Undo right after
+            // took the move back and left the pin); no step made: only what it pinned goes (another edit's pins stay)
+            val pinned = side.second.disconnected - side.first.disconnected
+            val unpin = { state.magSide = state.magSide.copy(disconnected = state.magSide.disconnected - pinned); requestSave() }
+            val pin = { state.magSide = state.magSide.copy(disconnected = state.magSide.disconnected + pinned); requestSave() }
+            if (done && now != null && now != top) state.linkToStep(now, unpin, pin) else unpin()
+            refresh()
+        } }
     }
 
     /** The transitions between clips of [s] (for the magnetic model: connected clips joined by one move together). */

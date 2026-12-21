@@ -478,6 +478,8 @@ private fun KlippAppContent(
         val st = (if (graded) settings.copy(hdr = false) else settings).let { if (it.hlg && !hlgReadyOf(inUse, lookOf(grade))) it.copy(hlg = false) else it }
         // a ProRes clip that couldn't be converted can't be exported (nothing decodes it): said, nothing started
         c.proResFailure()?.let { (n, why) -> toaster.show(Str.t(R.string.app_export_prores_failed, n, why)); return }
+        // a file the film needs is missing: said, nothing made (it came out with black where the clip was, "saved")
+        c.missingInUse(audio = st.audio, master = mixMaster(mix)).takeIf { it.isNotEmpty() }?.let { toaster.show(Str.t(R.string.app_export_missing_media, it.joinToString(", "))); return }
         // everything the export reads, taken now: the job outlives this screen (and its controller)
         val snap = c.snapshot
         val uris = c.frozenUris()
@@ -836,8 +838,10 @@ private fun KlippAppContent(
         }.debounce(1200).collectLatest {
             val snap = controller.snapshot
             val grades = HashMap(gs.grades)
+            // (the transitions' blur as the chunks are keyed: rendered with that, not with what it is by then)
+            val side = se.gendut.klipp.engine.ProjectSide.frozen()
             val chunks = runCatching {
-                se.gendut.klipp.engine.CompositionBuilder.previewPlan(snap, controller::uriOf)
+                se.gendut.klipp.engine.CompositionBuilder.previewPlan(snap, controller::uriOf, blur = side.blurOf)
                     ?.let { p -> se.gendut.klipp.engine.RenderCache.chunks(p, { id -> grades[id] }, controller::uriOf, snap.fps, se.gendut.klipp.engine.VideoPipeline.renderShortFor(p.width, p.height)) }
             }.getOrNull().orEmpty()
             se.gendut.klipp.engine.RenderCache.states = chunks.map { se.gendut.klipp.engine.RenderCache.ChunkState(it.a, it.b, se.gendut.klipp.engine.RenderCache.isReady(it), it.heavy || se.gendut.klipp.engine.RenderCache.isSlow(it)) }
@@ -879,7 +883,7 @@ private fun KlippAppContent(
             // not while playing (rendering takes decoders and power from the picture); scrubbing, zooming and editing go on beside it
             rendering = renderScope.launch {
                 se.gendut.klipp.engine.RenderCache.failure = null
-                val r = se.gendut.klipp.engine.RenderCache.render(context, snap, controller::uriOf, grades, todo, canWork = { !state.playing && !se.gendut.klipp.engine.BackgroundWork.exporting }) {
+                val r = se.gendut.klipp.engine.RenderCache.render(context, snap, controller::uriOf, grades, todo, canWork = { !state.playing && !se.gendut.klipp.engine.BackgroundWork.exporting }, side = side) {
                     se.gendut.klipp.engine.RenderCache.states = chunks.map { se.gendut.klipp.engine.RenderCache.ChunkState(it.a, it.b, se.gendut.klipp.engine.RenderCache.isReady(it), it.heavy || se.gendut.klipp.engine.RenderCache.isSlow(it)) }
                     // into playback only once it's stopped (a rebuild during playback stutters)
                     scope.launch { androidx.compose.runtime.snapshotFlow { state.playing }.first { !it }; se.gendut.klipp.engine.RenderCache.bump() }
@@ -979,6 +983,7 @@ private fun KlippAppContent(
                 }
             }
             gs.setAll(changes, record = false)
+            gs.forgetFor(ids)
             // (the engine can reuse an id after an undo: a new clip is not disconnected because an old one was)
             val s = state.magSide
             if (ids.any { it in s.disconnected || it in s.points }) state.magSide = MagSide(s.disconnected - ids.toSet(), s.points - ids.toSet())
@@ -1091,14 +1096,25 @@ private fun KlippAppContent(
     // timeline look: a change that has rested a while becomes an undo step (undo restores the values without a new step)
     LaunchedEffect(grade, state) {
         lookMark[0] = LookValues.of(grade)
-        androidx.compose.runtime.snapshotFlow { LookValues.of(grade) }
-            .debounce(500)
-            .collect { now ->
-                val before = lookMark[0] ?: now
-                if (now == before) return@collect
+        // (an undo/redo's values are put back a moment later: until then what is shown is no change of its own)
+        val applying = intArrayOf(0)
+        val put = { v: LookValues -> lookMark[0] = v; applying[0]++; scope.launch { try { v.applyTo(grade) } finally { applying[0]-- } }; Unit }
+        val settle = { now: LookValues ->
+            val before = lookMark[0] ?: now
+            if (now != before && applying[0] == 0) {
                 lookMark[0] = now
-                state.recordSide("Look", { lookMark[0] = before; scope.launch { before.applyTo(grade) } }, { lookMark[0] = now; scope.launch { now.applyTo(grade) } })
+                state.recordSide("Look", { put(before) }, { put(now) })
             }
+            state.pendingChange = false
+        }
+        // (Undo right after a change: the change first becomes its step, and is what Undo takes back)
+        state.settlePending = { settle(LookValues.of(grade)) }
+        try {
+            kotlinx.coroutines.coroutineScope {
+                launch { androidx.compose.runtime.snapshotFlow { LookValues.of(grade) }.collect { state.pendingChange = it != lookMark[0] && applying[0] == 0 } }
+                androidx.compose.runtime.snapshotFlow { LookValues.of(grade) }.debounce(500).collect { settle(it) }
+            }
+        } finally { state.settlePending = null; state.pendingChange = false }
     }
     // the color panel drives the real video
     if (playback != null) LaunchedEffect(playback) {

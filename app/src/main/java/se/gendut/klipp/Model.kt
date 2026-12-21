@@ -204,6 +204,11 @@ interface EditBackend {
      * carried out with the engine's edits.
      */
     fun magnetic(label: String, plan: (MagTimeline) -> MPlan?) {}
+    /**
+     * [magnetic] with the app's side state changed for it ([side]: before → after, already set): undone and redone with
+     * the edit's step, and taken back when the edit makes none (refused, failed, nothing to do).
+     */
+    fun magnetic(label: String, side: Pair<MagSide, MagSide>, plan: (MagTimeline) -> MPlan?) = magnetic(label, plan)
 }
 
 /** Track states (as in other editing programs' track headers): lock, sync lock, visible (video) / mute and solo (audio). */
@@ -1271,6 +1276,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
 
     /** A change outside the engine as an undo step. The redo steps (the engine's too) no longer apply. */
     fun recordSide(label: String, undo: () -> Unit, redo: () -> Unit) {
+        // a change still resting is older than this one: its step first (it went on top and was undone first)
+        if (!settling) settle()
         side.addLast(SideStep(engineTop(), label, undo, redo))
         if (side.size > 200) side.removeFirst()
         sideRedo.clear()
@@ -1294,6 +1301,9 @@ class EditorState(initial: List<Clip> = initialClips()) {
      * put in was filled.)
      */
     private val stepSides = HashMap<Long, Pair<() -> Unit, () -> Unit>>()
+    /** [linkToStep] for the timeline step just made (the local timeline's: the engine's are linked by the controller). */
+    fun linkToLastStep(undo: () -> Unit, redo: () -> Unit) { engineTop().takeIf { it != 0L }?.let { linkToStep(it, undo, redo) } }
+
     fun linkToStep(step: Long, undo: () -> Unit, redo: () -> Unit) {
         stepSides[step] = undo to redo
         if (stepSides.size > 200) stepSides.keys.minOrNull()?.let { stepSides.remove(it) }
@@ -1315,8 +1325,20 @@ class EditorState(initial: List<Clip> = initialClips()) {
         syncCounts()
     }
 
+    /**
+     * A change shown but not yet made an undo step (the timeline look becomes one after a rest): made one now, before
+     * Undo or Redo – Undo took the edit before it and kept the change.
+     */
+    var settlePending: (() -> Unit)? = null
+    private var settling = false
+    private fun settle() { if (settling) return; settling = true; try { settlePending?.invoke() } finally { settling = false } }
+
+    /** Such a change is shown now: Undo is there for it (the button was off until it rested, with no step before it). */
+    var pendingChange by mutableStateOf(false)
+
     /** Undo the latest – a color step or a timeline step, in the order they were done. */
     fun undo(): Boolean {
+        settle()
         val s = side.lastOrNull()
         if (s != null && (!engineCanUndo() || s.anchor >= engineTop())) {
             side.removeLast()
@@ -1340,7 +1362,9 @@ class EditorState(initial: List<Clip> = initialClips()) {
         }
         if (usesEngine) return false
         val prev = undoStack.removeLastOrNull() ?: return false
-        localRedoIds.addLast(localIds.removeLast())
+        val undone = localIds.removeLast()
+        localRedoIds.addLast(undone)
+        stepSides[undone]?.first?.invoke()
         redoStack.addLast(clips)
         clips = prev
         if (selected != null && clips.none { it.id == selected }) selected = null
@@ -1350,6 +1374,7 @@ class EditorState(initial: List<Clip> = initialClips()) {
     }
 
     fun redo(): Boolean {
+        settle()
         val s = sideRedo.lastOrNull()
         if (s != null && (!engineCanRedo() || s.anchor <= engineTop())) {
             sideRedo.removeLast()
@@ -1371,7 +1396,9 @@ class EditorState(initial: List<Clip> = initialClips()) {
         }
         if (usesEngine) return false
         val next = redoStack.removeLastOrNull() ?: return false
-        localIds.addLast(localRedoIds.removeLast())
+        val redone = localRedoIds.removeLast()
+        localIds.addLast(redone)
+        stepSides[redone]?.second?.invoke()
         undoStack.addLast(clips)
         clips = next
         if (selected != null && clips.none { it.id == selected }) selected = null
@@ -1458,6 +1485,9 @@ class EditorState(initial: List<Clip> = initialClips()) {
         }
         clips = next
         engineDriven = true
+        // a change still waiting to become its step (the look's 500 ms rest) is older than this edit: its step goes
+        // under it (it went on top, and Undo took it before the edit made after it)
+        if (editSerial != engineSerial && engineSerial >= 0) settle()
         engineIds = undoIds
         engineRedoIds = redoIds
         // a new edit in the timeline: the color redo steps no longer apply

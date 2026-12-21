@@ -419,6 +419,17 @@ class GradeState {
      * The pieces cut off a title keep what it follows and its pin, as a clip's pieces keep its grade (part of the cut:
      * no step of their own).
      */
+    /**
+     * New clips (not pieces – those get their clip's by [handOn] afterwards): what an earlier clip with the same id
+     * followed or was pinned to goes (the engine reuses ids after an undo; a new title came out pinned or following).
+     */
+    fun forgetFor(ids: Collection<Long>) {
+        var any = false
+        for (id in ids) { if (follows.remove(id) != null) any = true; if (pins.remove(id) != null) any = true }
+        if (heldPin?.first in ids) heldPin = null
+        if (any) revision++
+    }
+
     fun handOn(old: Long, fresh: List<Long>) {
         val f = follows[old]; val p = pins[old]
         if (f == null && p == null) return

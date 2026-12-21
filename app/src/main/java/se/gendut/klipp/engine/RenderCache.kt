@@ -1052,11 +1052,14 @@ object RenderCache {
 
     suspend fun render(
         context: Context, s: Snapshot, uriOf: (Long) -> Uri?, grades: Map<Long, ClipGrade>, todo: List<Chunk>,
-        canWork: () -> Boolean, onChunk: () -> Unit,
+        canWork: () -> Boolean,
+        /** What beside the timeline the chunks were keyed with (the transitions' blur): rendered with the same. */
+        side: ProjectSide = ProjectSide.live(),
+        onChunk: () -> Unit,
     ): Result<Int> = renderLock.withLock {
         // automatic and in the background: whatever goes wrong fails this render, never the app
         try {
-            renderLocked(context, s, uriOf, grades, todo, canWork, onChunk)
+            renderLocked(context, s, uriOf, grades, todo, canWork, onChunk, side)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1082,7 +1085,7 @@ object RenderCache {
 
     private suspend fun renderLocked(
         context: Context, s: Snapshot, uriOf: (Long) -> Uri?, grades: Map<Long, ClipGrade>, todo: List<Chunk>,
-        canWork: () -> Boolean, onChunk: () -> Unit,
+        canWork: () -> Boolean, onChunk: () -> Unit, side: ProjectSide,
     ): Result<Int> {
         val d = dir ?: return Result.failure(IllegalStateException("no directory"))
         val list = todo.filter { !isReady(it) }
@@ -1134,6 +1137,9 @@ object RenderCache {
                     s, uriOf, Look.NONE, overlays = false, grades = grades, hdrMode = hdrModeFor(anyHdr),
                     videoUriOf = src, previewShort = short,
                     range = (c.a - preRollFor(context, s, uriOf, c.a, export = false, short = short))..renderEnd(s, c), visibleFrom = c.a, output = renderSettings(s, short),
+                    // (the blur the chunk's key was made with: the live one may have moved on – a file under the old key
+                    // with the new blur showed the wrong transition once the blur went back)
+                    side = side,
                 ) ?: run { done += c.b - c.a; continue }
                 // (test builds' prototype: a chunk keyed under one decision is never rendered under the other – the decision
                 // changed since its key was made, e.g. after an invalid attempt; the next list keys it anew)

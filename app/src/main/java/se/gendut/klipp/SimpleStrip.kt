@@ -173,13 +173,15 @@ object SimpleStripModel {
     /**
      * Music and sound moved, trimmed or added in simple mode stay where they are put in the film – they don't hang on the
      * clip under them (a tune that jumps when a clip earlier in the film is shortened is what a beginner doesn't
-     * expect). Kept as the magnetic timeline's "disconnected", part of the edit (not an undo step of its own).
+     * expect). Kept as the magnetic timeline's "disconnected", part of the edit: the side state before it is returned
+     * (null = unchanged) for the edit to undo with its step, and to put back when the edit doesn't happen.
      */
-    fun pinInTime(state: EditorState, ids: Collection<Long>) {
+    fun pinInTime(state: EditorState, ids: Collection<Long>): MagSide? {
         val s = state.magSide
-        if (ids.isEmpty() || s.disconnected.containsAll(ids)) return
+        if (ids.isEmpty() || s.disconnected.containsAll(ids)) return null
         state.magSide = s.copy(disconnected = s.disconnected + ids)
         state.props?.requestSave()
+        return s
     }
 
     /**
@@ -189,9 +191,9 @@ object SimpleStripModel {
      */
     fun moveTo(state: EditorState, c: Clip, toStart: Float, level: Int): Boolean {
         if (moveBlock(state, c) != null) return false
-        if (c.kind.track == TrackKind.AUDIO) pinInTime(state, listOf(c.id))
+        val sideBefore = if (c.kind.track == TrackKind.AUDIO) pinInTime(state, listOf(c.id)) else null
         val dragged = if (state.linkedSelection) state.withPartners(listOf(c.id)) else setOf(c.id)
-        return state.magEdit(Str.t(R.string.projectcontroller_undo_move), state.carried(dragged, all = true), dragged) {
+        return state.magEdit(Str.t(R.string.projectcontroller_undo_move), state.carried(dragged, all = true), dragged, sideBefore) {
             it.move(c.id, toStart.coerceAtLeast(0f), level, state.keepConnected)
         }
     }
@@ -361,8 +363,8 @@ object SimpleStripModel {
         if (block(state, c, startEdge) != null) return false
         val d = clamp(state, c, startEdge, delta)
         if (abs(d) < 1e-4f) return false
-        if (c.kind.track == TrackKind.AUDIO) pinInTime(state, listOf(c.id))
-        return state.magTrim(c.id, startEdge, d)
+        val sideBefore = if (c.kind.track == TrackKind.AUDIO) pinInTime(state, listOf(c.id)) else null
+        return state.magTrim(c.id, startEdge, d, sideBefore)
     }
 
     /** Brings back everything trimmed off [c]'s start (or end), as one undo step (a clip from a file only). */

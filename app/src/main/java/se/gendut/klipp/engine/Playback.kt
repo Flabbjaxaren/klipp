@@ -751,11 +751,11 @@ object CompositionBuilder {
      * Playback's plan before the pre-render substitution (as [buildFull] makes it): same lengths, layers without a playable
      * file removed. Used for the pre-render chunks ([RenderCache.chunks]) in the main player and in the app's upper layers.
      */
-    fun previewPlan(s0: Snapshot, uriOf: (Long) -> Uri?, transitions: Boolean = true): LayerPlan? {
+    fun previewPlan(s0: Snapshot, uriOf: (Long) -> Uri?, transitions: Boolean = true, blur: (Long?, Long?) -> Float = TransitionLooks::blurOf): LayerPlan? {
         // the clips' in points on their own frames in the files the preview reads (see FrameSnap)
         val s = FrameSnap.snapshot(s0) { id -> uriOf(id)?.let { Proxies.videoUri(it) } }
         val durs = s.media.associate { it.id to it.duration.takeIf { d -> d > 0 } }
-        val plan = LayerPlanner.plan(s, transitions, uriOf = uriOf) { MediaProbe.length(uriOf(it), durs[it]) } ?: return null
+        val plan = LayerPlanner.plan(s, transitions, blur = blur, uriOf = uriOf) { MediaProbe.length(uriOf(it), durs[it]) } ?: return null
         return plan.copy(layers = plan.layers.filter { l -> l.segs.any { seg -> uriOf(seg.src.item) != null } })
     }
 

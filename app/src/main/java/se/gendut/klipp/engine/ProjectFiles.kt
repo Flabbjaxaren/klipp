@@ -334,11 +334,20 @@ internal object SideFile {
 
     fun bakOf(f: java.io.File) = java.io.File(f.path + ".bak")
 
-    private fun parse(f: java.io.File): org.json.JSONObject? = if (!f.isFile) null else runCatching { org.json.JSONObject(f.readText()) }.getOrNull()
+    /**
+     * [f]'s JSON; null when it isn't there or isn't whole. A file that couldn't be read (an I/O error) throws: it is not
+     * a damaged one – taken as one, the backup was read and the project went back a save.
+     */
+    private fun parse(f: java.io.File): org.json.JSONObject? {
+        if (!f.isFile) return null
+        val text = f.readText()
+        return try { org.json.JSONObject(text) } catch (e: org.json.JSONException) { null }
+    }
 
-    /** Whether [f] holds a whole side file. */
-    fun whole(f: java.io.File) = parse(f) != null
+    /** Whether [f] holds a whole side file (false also when it can't be read). */
+    fun whole(f: java.io.File) = runCatching { parse(f) }.getOrNull() != null
 
+    /** Throws when a file that is there can't be read (see [parse]): nothing is chosen from a guess. */
     fun read(f: java.io.File): Pair<org.json.JSONObject, Read> {
         val bak = bakOf(f)
         if (!f.exists() && !bak.exists()) return org.json.JSONObject() to Read.ABSENT

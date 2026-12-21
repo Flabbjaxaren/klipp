@@ -667,7 +667,7 @@ internal fun UndoRedo(state: EditorState, undo: () -> Unit, redo: () -> Unit, in
         horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.clip(RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp, topEnd = joint, bottomEnd = joint)).background(fill)) {
-            RoundIcon(Ic.Undo, stringResource(R.string.app_undo), enabled = state.undoCount > 0, modifier = Modifier.size(half, h).testTag("undo"), haptic = false, onClick = undo)
+            RoundIcon(Ic.Undo, stringResource(R.string.app_undo), enabled = state.undoCount > 0 || state.pendingChange, modifier = Modifier.size(half, h).testTag("undo"), haptic = false, onClick = undo)
         }
         Box(Modifier.clip(RoundedCornerShape(topStart = joint, bottomStart = joint, topEnd = 28.dp, bottomEnd = 28.dp)).background(fill)) {
             RoundIcon(Ic.Redo, stringResource(R.string.app_redo), enabled = state.redoCount > 0, modifier = Modifier.size(half, h).testTag("redo"), haptic = false, onClick = redo)
@@ -1515,7 +1515,15 @@ internal fun TransitionCard(state: EditorState, modifier: Modifier) {
                         TransitionLooks.setBlur(from, to, it / 100f)
                     },
                     onCancel = { blurBefore[0]?.let { TransitionLooks.setBlur(from, to, it) }; blurBefore[0] = null },
-                ) { TransitionLooks.setBlur(from, to, it / 100f); blurBefore[0] = null }
+                ) {
+                    // one undo step from before the drag to where it was let go (the live values are no steps)
+                    val was = blurBefore[0] ?: TransitionLooks.blurOf(from, to)
+                    TransitionLooks.setBlur(from, to, it / 100f); blurBefore[0] = null
+                    // (as kept: values near 100 % are kept as 100 % – no step that changes nothing)
+                    val now = TransitionLooks.blurOf(from, to)
+                    if (abs(now - was) > 1e-4f) state.recordSide(Str.t(R.string.design_transition_blur),
+                        { TransitionLooks.setBlur(from, to, was) }, { TransitionLooks.setBlur(from, to, now) })
+                }
             }
             // simple mode: what it has that only advanced mode shows (kept as it is – a new type or length leaves it be)
             if (state.simple && !audio) {

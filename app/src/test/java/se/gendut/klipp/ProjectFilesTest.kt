@@ -3,6 +3,7 @@ package se.gendut.klipp
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -80,6 +81,19 @@ class ProjectFilesTest {
         mf.writeText(JSONObject().put(ProjectPair.KEY, JSONObject().put("fcproj", "f00d")).toString())
         assertEquals(Settled.UNMATCHED, ProjectPair.settle(pf, JSONObject(mf.readText()), 1))
         assertEquals("old timeline", pf.readText())
+    }
+
+    /** A side file that is there but can't be read is no damaged one: the open stops, the backup is not taken instead. */
+    @Test fun anUnreadableSideFileIsNotTakenForADamagedOne() {
+        val f = File(tmp.root, "p3.media.json")
+        se.gendut.klipp.engine.SideFile.bakOf(f).writeText(JSONObject().put("media", "older").toString())
+        f.writeText(JSONObject().put("media", "newest").toString())
+        assertTrue(f.setReadable(false))
+        try {
+            assertThrows(java.io.IOException::class.java) { se.gendut.klipp.engine.SideFile.read(f) }
+            assertFalse(se.gendut.klipp.engine.SideFile.whole(f))
+        } finally { f.setReadable(true) }
+        assertEquals("newest", se.gendut.klipp.engine.SideFile.read(f).first.getString("media"))
     }
 
     /** F03: a damaged side file never becomes the backup – the good backup stays readable. */

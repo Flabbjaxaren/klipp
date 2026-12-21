@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.After
@@ -403,6 +404,28 @@ class ShellTest {
         rule.waitForIdle()
         assertNull(st.selectedTransition)
         rule.onNodeWithTag("addBar").assertExists()
+    }
+
+    /** The transition's motion blur dragged is one undo step back to where it was (Undo went past it to the edit before). */
+    @Test fun aTransitionsBlurIsAnUndoStep() {
+        se.gendut.klipp.engine.TransitionLooks.blur.clear()
+        val st = EditorState().apply {
+            props = FakeProps(); playhead = 8f
+            transitions = listOf(UiTransition(7L, 0, 7.5f, 8.5f, cut = 8f, effect = "whip", from = 1L, to = 2L))
+            selectedTransition = 7L
+        }
+        app(st)
+        val undo0 = st.undoCount
+        rule.onNodeWithTag("prop:transition:blur").performTouchInput { swipeRight(startX = centerX, endX = right - 2f) }
+        rule.waitForIdle()
+        val now = se.gendut.klipp.engine.TransitionLooks.blurOf(1L, 2L)
+        assertTrue("dragged up: $now", now > 1.2f)
+        assertEquals(undo0 + 1, st.undoCount)
+        assertTrue(st.undo())
+        assertEquals(1f, se.gendut.klipp.engine.TransitionLooks.blurOf(1L, 2L), 1e-4f)
+        assertTrue(st.redo())
+        assertEquals(now, se.gendut.klipp.engine.TransitionLooks.blurOf(1L, 2L), 1e-4f)
+        se.gendut.klipp.engine.TransitionLooks.blur.clear()
     }
 
     /** Between two sounds: a crossfade with a length – no picture types, no direction, nothing to pre-render. */

@@ -225,6 +225,7 @@
     </plurals>
     <string name="app_hlg_tm_8bit">videokedjan är 8-bitars – Flyttal är av i Inställningar</string>
     <string name="app_hlg_tm_nodes">film, LUT, HSL eller en tidigare OpenDRT-nod</string>
+    <string name="app_export_missing_media">Filmen kan inte exporteras – en fil den använder saknas: %1$s. Länka om den under Media först.</string>
     <string name="app_export_prores_failed">%1$s kunde inte konverteras från ProRes och kan därför inte exporteras: %2$s</string>
     <string name="app_source_still_converting">%1$s konverteras fortfarande – den öppnas när den är klar</string>
     <string name="app_loop">Loopa: spela filmen igen från början</string>

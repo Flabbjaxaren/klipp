@@ -662,7 +662,7 @@ object McpBridge {
         },
         if (!BuildConfig.TEST_HOOKS) null else Tool("app_edit", "Test build only (TEST_HOOKS): the app's own edits, as its gestures make them. op=trim (clip, " +
             "edge: in|out, delta s; ripple, or the magnetic trim), speed (clip, percent), ramp (clip, name), group (clips, captions, delta, insert), " +
-            "copy (clips), paste (at, insert), delete_track (row), magnetic (on), duck (track, db), unduck (track), fade (clip, edge, seconds), transition_type (transition, effect), undo, redo, remove_media (items), link (item, path: a missing file linked as the relink question does).",
+            "copy (clips), paste (at, insert), delete_track (row), magnetic (on), duck (track, db), unduck (track), fade (clip, edge, seconds), transition_type (transition, effect), undo, redo, app_undo, app_redo (the buttons' history), simple (on), simple_trim (clip, edge, delta), pinned, look_exposure (value), remove_media (items), link (item, path: a missing file linked as the relink question does).",
             JSONObject().put("op", prop("string", "")).put("clip", prop("number", "")).put("edge", prop("string", "")).put("delta", prop("number", "s")), listOf("op")) { a ->
             val c = ctl(); val s = st()
             fun ids(k: String) = a.optJSONArray(k)?.let { arr -> (0 until arr.length()).map { arr.getLong(it) } }.orEmpty()
@@ -685,6 +685,14 @@ object McpBridge {
                     "magnetic" -> { s.magnetic = a.optBoolean("on", true); null }
                     "undo" -> { c.undo(); null }
                     "redo" -> { c.redo(); null }
+                    // the Undo/Redo buttons' own way (the app's history: its own steps and the engine's together)
+                    "app_undo" -> { s.undo(); null }
+                    "app_redo" -> { s.redo(); null }
+                    "simple" -> { s.switchMode(a.optBoolean("on", true)); null }
+                    "simple_trim" -> { s.clips.firstOrNull { it.id == id }?.let { se.gendut.klipp.SimpleStripModel.trim(s, it, a.optString("edge") == "in", d) }; null }
+                    "pinned" -> { said = "pinned ${s.magSide.disconnected.sorted()}"; null }
+                    // the timeline look's exposure as its slider sets it (snapTo), and what it is now
+                    "look_exposure" -> { timelineLook?.let { g -> if (a.has("value")) g.exposure.snapTo(a.getDouble("value").toFloat()); said = "exposure ${g.exposure.value}" }; null }
                     "remove_media" -> c.deleteMedia(ids("items"), emptyList())
                     "duck", "unduck" -> {
                         val r = if (a.getString("op") == "duck") c.autoDuck(a.getInt("track"), a.optDouble("db", -12.0)) else c.removeDucking(a.getInt("track"), onlyDucking = true)

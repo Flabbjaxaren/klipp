@@ -230,4 +230,60 @@ class UndoHistoryTest {
         assertTrue(st.undo())
         assertTrue("no link left to run", fill)
     }
+
+    /**
+     * A change shown but not yet a step (the timeline look rests 500 ms first): Undo right after it makes it its step
+     * and takes that back – it undid the edit before and kept the change.
+     */
+    @Test fun undoRightAfterAChangeTakesBackThatChange() {
+        val st = EditorState()
+        var look = 0
+        var mark = 0
+        st.recordSide("edit", { }, { })
+        val undo0 = st.undoCount
+        look = 1
+        st.settlePending = { if (look != mark) { val b = mark; val a = look; mark = a; st.recordSide("Look", { look = b; mark = b }, { look = a; mark = a }) } }
+        assertTrue(st.undo())
+        assertEquals("the look change was undone", 0, look)
+        assertEquals("the edit before it was not", undo0, st.undoCount)
+        assertTrue(st.redo())
+        assertEquals(1, look)
+    }
+
+    /** A change still resting when the next edit arrives is the older step: Undo takes the edit first, then the change. */
+    @Test fun aRestingChangeGoesUnderTheEditAfterIt() {
+        val st = EditorState()
+        val eng = FakeEngine(st)
+        st.backend = eng
+        eng.edit(st.clips.drop(1))
+        var look = 1
+        var mark = 0
+        st.settlePending = { if (look != mark) { val a = look; mark = a; st.recordSide("Look", { look = 0; mark = 0 }, { look = a; mark = a }) } }
+        // the edit after the change (shown while the change still rests)
+        eng.edit(eng.cur.drop(1))
+        assertEquals(3, st.undoCount)
+        val n = eng.cur.size
+        assertTrue(st.undo())
+        assertEquals("the edit first – the look stays", 1, look)
+        assertEquals(n + 1, eng.cur.size)
+        assertTrue(st.undo())
+        assertEquals("then the look", 0, look)
+        assertEquals(n + 1, eng.cur.size)
+    }
+
+    /** ... and under a step of the app's own made after it (the master level): undone after it, not before. */
+    @Test fun aRestingChangeGoesUnderTheAppsOwnStepAfterIt() {
+        val st = EditorState()
+        var look = 1
+        var mark = 0
+        var master = 0
+        st.settlePending = { if (look != mark) { val a = look; mark = a; st.recordSide("Look", { look = 0; mark = 0 }, { look = a; mark = a }) } }
+        master = 5
+        st.recordSide("Master", { master = 0 }, { master = 5 })
+        assertEquals(2, st.undoCount)
+        assertTrue(st.undo())
+        assertEquals(0, master); assertEquals(1, look)
+        assertTrue(st.undo())
+        assertEquals(0, look)
+    }
 }

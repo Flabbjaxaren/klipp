@@ -113,6 +113,41 @@ class SimpleStripTest {
         assertTrue(SimpleStripModel.lanes(st).any { l -> l.kind == SimpleStripModel.LaneKind.OVERLAY && l.clips.any { it.id == 5L } })
     }
 
+    /** Music trimmed in simple mode is pinned in time with the trim: undone together (it stayed pinned, the trim gone). */
+    @Test fun undoingAMusicTrimInSimpleModeUndoesItsPinToo() {
+        val st = simple()
+        assertFalse(11L in st.magSide.disconnected)
+        val undo0 = st.undoCount
+        assertTrue(SimpleStripModel.trim(st, st.clip(11), false, -1f))
+        assertTrue(11L in st.magSide.disconnected)
+        assertEquals("one step", undo0 + 1, st.undoCount)
+        assertTrue(st.undo())
+        assertFalse(11L in st.magSide.disconnected)
+        assertTrue(st.redo())
+        assertTrue(11L in st.magSide.disconnected)
+    }
+
+    /** With the engine: the pin goes with the edit for the controller to tie to the edit's step. */
+    @Test fun aMusicMoveHandsItsPinToTheEdit() {
+        val st = simple()
+        var got: Pair<MagSide, MagSide>? = null
+        var plain = 0
+        st.backend = object : EditBackend {
+            override fun move(clip: Clip, start: Float, track: Int, insert: Boolean) {}
+            override fun trim(old: Clip, updated: Clip, ripple: Boolean) {}
+            override fun split(id: Long, at: Float) {}
+            override fun remove(id: Long, ripple: Boolean) {}
+            override fun undo() {}
+            override fun redo() {}
+            override fun magnetic(label: String, plan: (MagTimeline) -> MPlan?) { plain++ }
+            override fun magnetic(label: String, side: Pair<MagSide, MagSide>, plan: (MagTimeline) -> MPlan?) { got = side }
+        }
+        assertTrue(SimpleStripModel.moveTo(st, st.clip(11), 9f, st.tracks.engineIndex(5)))
+        assertEquals(0, plain)
+        assertFalse(11L in got!!.first.disconnected)
+        assertTrue(11L in got!!.second.disconnected)
+    }
+
     @Test fun musicMovedInSimpleModeStaysWhereItIsInTheFilm() {
         val st = simple()
         // the music to 9 s (over clip 2) – then clip 1 made 2 s shorter: clip 2 moves up, the music stays
