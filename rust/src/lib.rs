@@ -1,8 +1,9 @@
 //! Klipp's bridge to the FilmCraft engine.
 //!
-//! Kotlin talks to the engine through a single call: `execute(command, json) -> json`, just as
-//! FilmCraft itself does between its UI and the engine. There is also `snapshot()`, which returns the timeline and
-//! media pool in a compact JSON format that the UI draws from.
+//! Kotlin edits through one call: `execute(command, json) -> json`, just as FilmCraft itself does between its UI and
+//! the engine; `snapshot()` returns the timeline and media pool in a compact JSON format that the UI draws from. The
+//! other exports below are for what runs beside the edit: tracking, optical flow, faces, the audio effects' DSP and
+//! the rendered sound effects.
 
 use filmcraft_engine::Session;
 use filmcraft_engine::project::{BinEntry, Project, Sequence, TrackItem};
@@ -10,13 +11,14 @@ use filmcraft_engine::time::Tick;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-pub mod audio;
-pub mod face;
-pub mod flow;
-pub mod fds;
-pub mod offline;
-pub mod render;
-pub mod track;
+mod audio;
+mod face;
+mod flow;
+mod fds;
+mod offline;
+#[cfg(test)]
+mod render;
+mod track;
 
 pub struct Bridge {
     pub session: Session,

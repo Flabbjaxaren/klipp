@@ -5,21 +5,19 @@
 //! and then process it (pass 2, [`Offline::process`]):
 //! - noise reduction: DeepFilterNet 3 (a small neural network that tells speech from noise, MIT OR Apache-2.0) takes
 //!   the noise away, also under the speech; Amount limits how far down it may take it. Sound that isn't 48 kHz (the
-//!   model's rate) uses Klipp's own cleaning instead: each band's noise level is the quiet end of what that band holds
-//!   over the range, then a Wiener gain (decision-directed) frame by frame
+//!   model's rate) is resampled to it and back. Where the model can't run (it failed to load, a rate out of reach)
+//!   Klipp's own cleaning takes over: each band's noise level is the quiet end of what that band holds over the
+//!   range, then a Wiener gain (decision-directed) frame by frame
 //! - speech enhance: the same cleaning (fixed, strong), a voice EQ (low cut, less mud, presence, air), the level
 //!   set from the loud parts of the speech (heard over the whole range), a compressor and a peak limiter
 //!
 //! Other effects in the rack before them run in the engine's DSP, in order. Output = input length, aligned (each
-//! stage's latency is taken out). The file-level entry is [`render_raw`]: 16-bit PCM in, 16-bit WAV out.
+//! stage's latency is taken out). The file-level entry is [`render_raw`]: 32-bit float in, 32-bit float WAV out.
 
 use filmcraft_audio_dsp::AudioEffect;
 use filmcraft_audio_dsp::biquad::{Biquad, Coeffs, FilterType};
 use std::collections::VecDeque;
 use std::f32::consts::PI;
-
-/// Effects that are rendered (the rest of a rack plays live).
-pub const RENDERED: [&str; 2] = ["denoise", "speech_enhance"];
 
 /// Bumped when rendered files come out differently (Kotlin keys its files with it). 4: float in and out, nothing
 /// clipped on the way (the alpha.15 review's F14).
@@ -329,16 +327,14 @@ struct Dfn {
 }
 
 impl Dfn {
-    /// None = the model can't run here (another rate than its own, or it couldn't be loaded).
-    fn new(rate: u32, atten_db: f32) -> Option<Self> {
+    /// The model at its own rate ([`Dfn::rate`]); None = it couldn't be loaded. (Loading unpacks and optimises its
+    /// three networks: done once per cleaner – the rate decides afterwards whether it runs as it is or resampled.)
+    fn load(atten_db: f32) -> Option<Self> {
         // the thresholds and mask reduction of upstream's own enhance tool (the library's defaults skip the fine (DF)
         // stage in clean speech frames: on a speech + noise test at 15 dB SNR 7.6 dB SI-SDR instead of 20.5)
         let red = df::tract::ReduceMask::try_from(1).unwrap_or_default();
         let rp = df::tract::RuntimeParams::default_with_ch(2).with_atten_lim(atten_db).with_thresholds(-15.0, 35.0, 35.0).with_mask_reduce(red);
         let m = df::tract::DfTract::new(df::tract::DfParams::default(), &rp).ok()?;
-        if m.sr != rate as usize {
-            return None;
-        }
         let hop = m.hop_size;
         // the STFT's delay and the model's lookahead, and a hop held ahead so output never waits for a frame
         let lat = m.fft_size - hop + m.lookahead * hop + hop;
@@ -351,6 +347,11 @@ impl Dfn {
             y: ndarray::Array2::zeros((2, hop)),
             m,
         })
+    }
+
+    /// The rate the model runs at.
+    fn rate(&self) -> usize {
+        self.m.sr
     }
 
     fn process(&mut self, x: [&mut [f32]; 2]) {
@@ -478,11 +479,11 @@ struct DfnAt {
 }
 
 impl DfnAt {
-    fn new(rate: u32, atten_db: f32) -> Option<Self> {
-        if !(8_000..=192_000).contains(&rate) {
+    /// `dfn`: the model, loaded at its own 48 kHz; None = [`rate`] is out of reach.
+    fn new(dfn: Dfn, rate: u32) -> Option<Self> {
+        if !(8_000..=192_000).contains(&rate) || dfn.rate() != 48_000 {
             return None;
         }
-        let dfn = Dfn::new(48_000, atten_db)?;
         let g = gcd(48_000, rate as u64);
         let (l, m) = (48_000 / g, rate as u64 / g); // up: out = in · l / m
         let (hu, hd) = (16i64, 18i64);
@@ -548,11 +549,13 @@ impl Cleaner {
         let a = amount.clamp(0.0, 1.0);
         let atten = if a >= 0.99 { 100.0 } else { 60.0 * a };
         if a > 0.0 && !own {
-            if let Some(d) = Dfn::new(rate, atten) {
-                return Cleaner::Net(Box::new(d));
-            }
-            if let Some(d) = DfnAt::new(rate, atten) {
-                return Cleaner::NetAt(Box::new(d));
+            if let Some(d) = Dfn::load(atten) {
+                if d.rate() == rate as usize {
+                    return Cleaner::Net(Box::new(d));
+                }
+                if let Some(d) = DfnAt::new(d, rate) {
+                    return Cleaner::NetAt(Box::new(d));
+                }
             }
         }
         Cleaner::Own(Denoise::new(rate, a))

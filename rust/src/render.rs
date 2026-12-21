@@ -1,5 +1,5 @@
-//! Clips that Media3 can't play as they are (reverse, freeze frame) are rendered by the engine to a file of their own,
-//! in a separate session (the user's project and undo history are not affected).
+//! Tests only: a clip rendered reversed or as a freeze frame to a file of its own, in a separate session – it exercises
+//! the engine's reverse, freeze and export. (The app plays these itself, see Reversals and FrameHolds in Kotlin.)
 
 use crate::Bridge;
 use serde_json::{Value, json};
