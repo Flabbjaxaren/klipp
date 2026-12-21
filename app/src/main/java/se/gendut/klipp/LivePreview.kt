@@ -351,8 +351,8 @@ private fun LivePreviewOf(
         val snapshot = controller.snapshot
         val fps = snapshot.fps
         val slot = Math.round(state.playhead * fps)
-        remember(snapshot, slot, fps, se.gendut.klipp.engine.Reversals.revision) {
-            snapshot.sequence?.let { pausedPreviewEdge(it, slot, fps) }
+        remember(snapshot, slot, fps, se.gendut.klipp.engine.Reversals.revision, PausedEdgeTest.playerOnly) {
+            snapshot.sequence?.let { pausedPreviewEdge(it, slot, fps) }?.takeUnless { PausedEdgeTest.playerOnly && it.slot == slot }
         }
     }
     val atCut = edge?.ids
@@ -888,6 +888,9 @@ internal fun outFrameTime(sec: Double, bounds: ClosedFloatingPointRange<Double>,
     if (sample < Math.round(bounds.start * 1e6) || sample >= Math.round(bounds.endInclusive * 1e6)) return null
     return sample / 1e6
 }
+
+/** Test builds: on a clip's start the player's own picture, not the still – to compare the two. */
+internal object PausedEdgeTest { var playerOnly by androidx.compose.runtime.mutableStateOf(false) }
 
 internal data class PausedEdge(val slot: Long, val ids: Set<Long>)
 

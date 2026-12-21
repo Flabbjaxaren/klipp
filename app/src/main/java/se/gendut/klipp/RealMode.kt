@@ -1250,7 +1250,8 @@ fun ProgramStack(
             if (settled != IntSize.Zero) kotlinx.coroutines.delay(100)
             settled = measured
         }
-        val buffer = monitorBufferSize(maximum, settled, texture, fullscreen)
+        val sizes = remember { MonitorSizes() }
+        val buffer = sizes.pick(maximum, settled, texture, fullscreen, state.playing)
         ProgramSurface(playback.player, texture,
             Modifier.fillMaxSize().onSizeChanged { measured = it }.redrawOnResize(playback, state),
             buffer, cover, playback)
@@ -1326,15 +1327,37 @@ internal fun programBufferSize(seqW: Int, seqH: Int, winW: Int, winH: Int): andr
  * renderer on every refresh. Size it for the visible pixels, with the same
  * aspect and even dimensions as the fullscreen buffer. Zoom uses a texture
  * and needs the full image even when the monitor itself is small.
+ * In sixteenths of the full size: a few pixels' change of the monitor is no new surface.
  */
 internal fun monitorBufferSize(maximum: IntSize?, viewport: IntSize, texture: Boolean, fullscreen: Boolean = false): IntSize? {
     // FullViewer first measures in the editor orientation. A temporary smaller
     // buffer can leave the first paused frame in a corner after rotation.
     if (maximum == null || texture || fullscreen || viewport.width <= 0 || viewport.height <= 0) return maximum
-    val scale = maxOf(viewport.width.toDouble() / maximum.width, viewport.height.toDouble() / maximum.height)
+    val scale = kotlin.math.ceil(maxOf(viewport.width.toDouble() / maximum.width, viewport.height.toDouble() / maximum.height) * 16 - 0.02) / 16 // (a rounded pixel over a step is on it)
     if (scale >= 1.0) return maximum
     fun even(n: Int) = (2 * kotlin.math.ceil(n * scale / 2).toInt()).coerceIn(2, n)
     return IntSize(even(maximum.width), even(maximum.height))
+}
+
+/**
+ * The monitor's surface size over time ([monitorBufferSize]): a new size is a new surface buffer and the picture drawn
+ * again, so it stands while playing, and shrinks only when the monitor is clearly smaller (a tenth), not back and forth
+ * around a step.
+ */
+internal class MonitorSizes {
+    private var maximum: IntSize? = null
+    private var held: IntSize? = null
+
+    fun pick(maximum: IntSize?, viewport: IntSize, texture: Boolean, fullscreen: Boolean, playing: Boolean): IntSize? {
+        val fit = monitorBufferSize(maximum, viewport, texture, fullscreen)
+        // (another format, a texture, full screen, not measured yet: as it is, and nothing to hold on to)
+        if (maximum == null || texture || fullscreen || viewport.width <= 0 || viewport.height <= 0) { held = null; return fit }
+        val now = held.takeIf { this.maximum == maximum }
+        this.maximum = maximum
+        val keep = now != null && fit != null && (playing || (fit.width <= now.width &&
+            monitorBufferSize(maximum, IntSize((viewport.width * 1.1).toInt(), (viewport.height * 1.1).toInt()), false)!!.width >= now.width))
+        return (if (keep) now else fit).also { held = it }
+    }
 }
 
 @Composable
