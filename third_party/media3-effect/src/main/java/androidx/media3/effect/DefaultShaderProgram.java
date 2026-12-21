@@ -542,13 +542,31 @@ public final class DefaultShaderProgram extends BaseGlShaderProgram
     this.textureMinFilter = textureMinFilter;
   }
 
+  private static String readShader(Context context, int id) throws IOException {
+    try (java.io.Reader reader = new java.io.InputStreamReader(
+        context.getResources().openRawResource(id), java.nio.charset.StandardCharsets.UTF_8)) {
+      StringBuilder source = new StringBuilder();
+      char[] buffer = new char[4096];
+      int count;
+      while ((count = reader.read(buffer)) != -1) source.append(buffer, 0, count);
+      return source.toString();
+    }
+  }
+
   private static GlProgram createGlProgram(
       Context context, int vertexShaderResId, int fragmentShaderResId)
       throws VideoFrameProcessingException {
 
     GlProgram glProgram;
     try {
-      glProgram = new GlProgram(context, vertexShaderResId, fragmentShaderResId);
+      if (fragmentShaderResId == R.raw.fragment_shader_transformation_external_yuv_es3
+          || fragmentShaderResId == R.raw.fragment_shader_transformation_hdr_internal_es3) {
+        String fragment = readShader(context, fragmentShaderResId)
+            .replace("// KLIPP_VIDEO_COLOR", KlippVideoColor.GLSL);
+        glProgram = new GlProgram(readShader(context, vertexShaderResId), fragment);
+      } else {
+        glProgram = new GlProgram(context, vertexShaderResId, fragmentShaderResId);
+      }
     } catch (IOException | GlUtil.GlException e) {
       throw new VideoFrameProcessingException(e);
     }

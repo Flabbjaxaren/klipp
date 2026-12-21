@@ -41,7 +41,7 @@
     <string name="settings_preview_720_hint">lightest – for the heaviest grades</string>
     <string name="settings_preview_1080_hint">sharp on the phone screen (default)</string>
     <string name="settings_preview_other_hint">sharper, heavier</string>
-    <string name="preview_full_falls_behind">The preview couldn’t keep up at full resolution. Choose 1080p under App settings → Video pipeline → Preview resolution – it looks the same on the phone screen, and export is still at full resolution.</string>
+    <string name="preview_full_falls_behind">Playback fell behind. Try %1$sp under App settings → Video pipeline → Preview resolution. Export resolution stays the same.</string>
     <string name="settings_render_resolution">Render resolution</string>
     <string name="settings_render_as_preview">Same as the preview</string>
     <string name="settings_render_full">Timeline resolution</string>
@@ -121,12 +121,12 @@
     <string name="exportui_profile_high">High (more efficient)</string>
     <string name="exportui_profile_encoder">Encoder\'s choice</string>
     <string name="exportui_color">Color</string>
-    <string name="exportui_hdr_keep">HDR · keep (HLG/HDR10)</string>
-    <string name="exportui_note_hdr">10-bit HDR with HEVC – for HDR displays. SDR displays show it darker/paler.</string>
-    <string name="exportui_note_hdr_impossible">HDR is only possible when the clips were shot in HDR and the phone can encode HDR.</string>
+    <string name="exportui_hdr_keep">Keep source HDR</string>
+    <string name="exportui_note_hdr">The first HDR clip determines whether the file uses HLG or PQ. Preview stays in SDR.</string>
+    <string name="exportui_note_hdr_impossible">Keeping source HDR requires HDR footage and a phone with an HDR encoder.</string>
     <string name="exportui_note_hdr_no_pq">HDR can\'t be kept: these clips keep PQ (HDR10), and the phone\'s encoder can\'t encode PQ.</string>
     <string name="exportui_note_hdr_no_hlg">HDR can\'t be kept: these clips keep HLG, and the phone\'s encoder can\'t encode HLG.</string>
-    <string name="exportui_note_sdr">Rec.709 (sRGB gamma): looks right everywhere. HDR clips are tone mapped.</string>
+    <string name="exportui_note_sdr">HDR clips are tone mapped to SDR for standard displays.</string>
     <string name="exportui_audio">Audio</string>
     <string name="exportui_with_audio">With audio</string>
     <string name="exportui_without_audio">No audio</string>
@@ -310,6 +310,7 @@
     <string name="realmode_overwrite">Overwrite</string>
     <string name="realmode_edit_target">To %1$s · tap a track\'s name on the timeline to choose another</string>
     <string name="realmode_exporting">Exporting</string>
+    <string name="realmode_export_film">Preparing film effects · %1$d %%</string>
     <string name="realmode_export_mixing">Mixing the sound · %1$d %%</string>
     <string name="realmode_mix_preparing">sound: preparing</string>
     <string name="realmode_mix_continuous">sound: continuous</string>
@@ -367,7 +368,7 @@
         <item quantity="one">%d file is missing</item>
         <item quantity="other">%d files are missing</item>
     </plurals>
-    <string name="medialibrary_allow_videos">Allow videos</string>
+    <string name="medialibrary_allow_media">Allow media access</string>
     <string name="medialibrary_find_in_folder">Find in folder</string>
     <string name="medialibrary_relink_doubt_title">Not the same file</string>
     <plurals name="medialibrary_relink_doubt_text">
@@ -397,7 +398,7 @@
     <string name="videopicker_allow">Allow access</string>
     <string name="videopicker_none">No videos found on the phone.</string>
     <string name="videopicker_clear">Clear</string>
-    <string name="exportui_note_hlg">HLG (Rec.2100, 1000 nits). Clips whose grade ends in an OpenDRT node get the full HDR range. Other HDR clips keep theirs, graded or not – except where a film, a LUT or HSL curves in the grade, or an 8-bit video chain (Floating point off), would stop at SDR white: those are tone mapped to SDR before their grade. SDR clips, titles and captions are converted from SDR (BT.2408, white at 75 %). 10-bit HEVC. The preview stays SDR.</string>
+    <string name="exportui_note_hlg">SDR video expands to HDR. Bright areas may appear brighter. Titles and captions use reference white. Preview stays in SDR.</string>
     <string name="exportui_hlg_why_not">HLG: %1$s</string>
     <string name="exportplan_hlg_not_ready">HLG needs an HDR encoder and no look on the timeline – exporting SDR.</string>
     <string name="videopicker_partial">Only the videos you chose are shown.</string>
@@ -475,7 +476,7 @@
     <string name="exportui_hdr_format_hevc">HEVC</string>
     <string name="exportui_hdr_format_dv">Dolby Vision 8.4</string>
     <string name="exportui_note_dv">Dolby Vision profile 8.4: the same HLG picture, encoded by the phone\'s Dolby Vision encoder, which makes the dynamic metadata from the exported frames – so cut and graded clips get metadata that matches what is in the file. Plays as HLG where there is no Dolby Vision.</string>
-    <string name="exportplan_dv_none">This phone has no Dolby Vision encoder – exporting HEVC.</string>
+    <string name="exportplan_dv_none">Dolby Vision is unavailable at this resolution. Exporting HEVC instead.</string>
     <string name="exportplan_dv_pq">Dolby Vision 8.4 is HLG underneath, and this export keeps HDR as PQ (HDR10) because its first HDR clip is PQ – the file is HEVC HDR10.</string>
     <string name="playback_copy_not_whole">The saved file isn\'t whole (%1$d of %2$d bytes) – it was removed</string>
     <string name="playback_copy_unreadable">The saved file can\'t be read as a video – it was removed</string>
@@ -493,4 +494,18 @@
     <string name="exportui_sources_copy">Copy first</string>
     <string name="exportui_sources_direct">In place</string>
     <string name="exportui_sources_direct_note">In place: a source changed while the file is made is found by its size, time and content – one put back with its old time is not. Copy first is safe.</string>
+    <string name="hlg_affected">Show tone-mapped HDR clips (%1$d)</string>
+    <string name="hlg_affected_title">HDR clips tone mapped before grading</string>
+    <string name="hlg_reason_render">OpenDRT creates new HLG from SDR. Original highlights cannot be recovered.</string>
+    <string name="hlg_reason_depth">Floating point is off. Highlights are limited to SDR white.</string>
+    <string name="hlg_reason_film">The film uses a tone-mapped input. HDR film mode can preserve original highlights.</string>
+    <string name="hlg_reason_lut">A LUT limits highlights to SDR white.</string>
+    <string name="hlg_reason_hsl">HSL curves limit highlights to SDR white.</string>
+    <string name="hlg_reason_drt">An intermediate OpenDRT step limits highlights to SDR white.</string>
+    <string name="hlg_wide_grade">Extended HDR range for HSL and LUTs (beta)</string>
+    <string name="hlg_wide_hint">Retains bright detail before HSL and LUTs on compatible HDR clips. Colors may differ from the SDR preview. Intended for creative SDR LUTs.</string>
+    <string name="hlg_wide_film">HDR for film emulation (beta)</string>
+    <string name="hlg_wide_film_hint">Preserves original highlights in HDR clips with Rec.709 film input. SDR clips are handled automatically.</string>
+    <string name="hlg_match">Match exposure across cuts</string>
+    <string name="hlg_match_hint">Adjusts SDR video only when the adjacent HDR shot shows the same stable scene. Supports identical film looks. Skips manual color corrections. Applies on export.</string>
 </resources>

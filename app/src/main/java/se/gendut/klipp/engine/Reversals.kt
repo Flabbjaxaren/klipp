@@ -81,7 +81,7 @@ object Reversals {
     /** Messages to the user (start, errors). */
     @Volatile var onMessage: ((String) -> Unit)? = null
 
-    private fun dir(c: Context): File = dir ?: File(c.filesDir, "reversed").apply { mkdirs() }.also { dir = it; load(it) }
+    private fun dir(c: Context): File = dir ?: File(c.filesDir, "reversed").let { if (VideoPipeline.curveTag.isEmpty()) it else File(it, VideoPipeline.curveTag) }.apply { mkdirs() }.also { dir = it; load(it) }
 
     fun init(context: Context) { dir(context.applicationContext) }
 

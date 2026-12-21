@@ -1101,6 +1101,7 @@ public final class DefaultVideoFrameProcessor implements VideoFrameProcessor {
       ColorInfo outputColorInfo,
       FinalShaderProgramWrapper finalShaderProgramWrapper)
       throws VideoFrameProcessingException {
+    finalShaderProgramWrapper.frameOwner = null;
     ImmutableList.Builder<GlShaderProgram> shaderProgramListBuilder = new ImmutableList.Builder<>();
     ImmutableList.Builder<GlMatrixTransformation> matrixTransformationListBuilder =
         new ImmutableList.Builder<>();
@@ -1110,6 +1111,9 @@ public final class DefaultVideoFrameProcessor implements VideoFrameProcessor {
       checkArgument(
           effect instanceof GlEffect, "DefaultVideoFrameProcessor only supports GlEffects");
       GlEffect glEffect = (GlEffect) effect;
+      if (glEffect instanceof KlippPrecision.FrameOwner) {
+        finalShaderProgramWrapper.frameOwner = (KlippPrecision.FrameOwner) glEffect;
+      }
       // The following logic may change the order of the RgbMatrix and GlMatrixTransformation
       // effects. This does not influence the output since RgbMatrix only changes the individual
       // pixels and does not take any location in account, which the GlMatrixTransformation

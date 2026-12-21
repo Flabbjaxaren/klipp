@@ -283,4 +283,8 @@
         <item quantity="one">%1$s (and %2$d more file wasn\'t imported)</item>
         <item quantity="other">%1$s (and %2$d more files weren\'t imported)</item>
     </plurals>
+    <string name="projectcontroller_delete_failed">Could not delete the project. Check device storage and try again.</string>
+    <string name="gallery_load_failed">Could not open the still gallery.</string>
+    <string name="gallery_save_failed">Could not save the still. Check device storage and try again.</string>
+    <string name="gallery_delete_failed">Could not remove the still from the gallery.</string>
 </resources>

@@ -140,7 +140,7 @@ object ExportGuard {
      * ([failure]: it failed, with this error, rather than being stopped); [place]: where a saved file went, as the
      * folder is named (ExportPlace.labelOf) – null: not known.
      */
-    data class Notice(val name: String, val saved: Boolean, val failure: String? = null, val place: String? = null)
+    data class Notice(val name: String, val saved: Boolean, val failure: String? = null, val place: String? = null, val detail: String? = null)
 
     /** Set when the last export ended unseen (cut off with the process, ended with no screen); shown once by the editor. */
     var notice by androidx.compose.runtime.mutableStateOf<Notice?>(null)
@@ -152,7 +152,7 @@ object ExportGuard {
      */
     fun keep(c: Context, n: Notice) {
         notice = n
-        prefs(c).edit().putString("notice", n.name).putBoolean("noticeSaved", n.saved).putString("noticeInstall", installId(c))
+        prefs(c).edit().putString("notice", n.name).putString("noticeDetail", n.detail).putBoolean("noticeSaved", n.saved).putString("noticeInstall", installId(c))
             .apply { if (n.failure != null) putString("noticeFailure", n.failure) else remove("noticeFailure") }
             .apply { if (n.place != null) putString("noticePlace", n.place) else remove("noticePlace") }.commit()
     }
@@ -160,7 +160,7 @@ object ExportGuard {
     /** The notice has been read: gone, from the preferences too. */
     fun dismiss(c: Context) {
         notice = null
-        prefs(c).edit().remove("notice").remove("noticeSaved").remove("noticeFailure").remove("noticePlace").remove("noticeInstall").commit()
+        prefs(c).edit().remove("notice").remove("noticeDetail").remove("noticeSaved").remove("noticeFailure").remove("noticePlace").remove("noticeInstall").commit()
     }
 
     /** The export's entries in Movies (MediaStore; tests put in their own). */
@@ -203,7 +203,13 @@ object ExportGuard {
     fun checkOnce(c: Context) {
         if (checked) return
         checked = true
-        interrupted(c)?.let { notice = it }
+        val recover = captureInterrupted(c)
+        Thread({
+            val previous = recover()
+            if (previous != null) android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (notice == null) notice = previous
+            }
+        }, "export-recovery").start()
         val since = processStart()
         Thread({ runCatching { sweep(c, since) } }, "export-sweep").start()
     }
@@ -221,12 +227,14 @@ object ExportGuard {
     /** The job has begun (in the foreground): marked before any work. */
     fun begin(c: Context, name: String) {
         marked = name
-        prefs(c).edit().putString("running", name).putLong("since", System.currentTimeMillis()).putString("install", installId(c)).remove("file").remove("published").commit()
+        if (!prefs(c).edit().putString("running", name).putLong("since", System.currentTimeMillis()).putString("install", installId(c)).remove("file").remove("published").commit())
+            throw java.io.IOException("Could not save export recovery information")
     }
 
     /** The export's entry in Movies was made (pending, nothing written yet): recorded first, so a death leaves no trace. */
     fun writing(c: Context, uri: Uri) {
-        prefs(c).edit().putString("file", uri.toString()).commit()
+        if (!prefs(c).edit().putString("file", uri.toString()).commit())
+            throw java.io.IOException("Could not save export recovery information")
     }
 
     /** The entry was published: the file is whole and in Movies. */
@@ -252,27 +260,33 @@ object ExportGuard {
      * interrupted, and its pending entry removed. Else the notice of one that ended unseen and was never shown ([keep]),
      * once. Clears the marks and removes the temporary files an export or a package leaves in the cache.
      */
-    fun interrupted(c: Context): Notice? {
+    fun interrupted(c: Context): Notice? = captureInterrupted(c)()
+
+    /** Detach only the previous process's marks and cache files before allowing
+     * another job. The returned work may block in an external provider. */
+    internal fun captureInterrupted(c: Context): () -> Notice? {
         val p = prefs(c)
         val kept = p.getString("notice", null)?.takeIf { ours(c, p.getString("noticeInstall", null), null) }
-            ?.let { Notice(it, p.getBoolean("noticeSaved", false), p.getString("noticeFailure", null), p.getString("noticePlace", null)) }
-        p.edit().remove("notice").remove("noticeSaved").remove("noticeFailure").remove("noticePlace").remove("noticeInstall").apply()
+            ?.let { Notice(it, p.getBoolean("noticeSaved", false), p.getString("noticeFailure", null), p.getString("noticePlace", null), p.getString("noticeDetail", null)) }
+        p.edit().remove("notice").remove("noticeDetail").remove("noticeSaved").remove("noticeFailure").remove("noticePlace").remove("noticeInstall").apply()
         // (another installation's marks: dropped, nothing they name touched)
         val name = p.getString("running", null)?.takeIf { ours(c, p.getString("install", null), if (p.contains("since")) p.getLong("since", 0L) else null) }
         val file = p.getString("file", null)?.let { Uri.parse(it) }
         var saved = p.getBoolean("published", false)
-        if (name != null && !saved && file != null) {
-            when (runCatching { entries.pending(c, file) }.getOrNull()) {
-                false -> saved = true
-                true -> runCatching { entries.delete(c, file) }.onFailure { se.gendut.klipp.CrashReport.note("export: pending entry not removed: ${it.message}") }
-                null -> Unit
-            }
-        }
         p.edit().remove("running").remove("since").remove("install").remove("file").remove("published").apply()
         c.cacheDir.listFiles { f -> (f.name.startsWith("export_") && f.name.endsWith(".mp4")) || (f.name.startsWith("package_") && f.name.endsWith(".klipp")) }
             ?.forEach { runCatching { it.delete() } }
-        // (where a saved file went, from its own address: the place chosen may have changed since)
-        return name?.let { Notice(it, saved, place = if (saved) ExportPlace.labelOf(c, file) else null) } ?: kept
+        return {
+            if (name != null && !saved && file != null) {
+                when (runCatching { entries.pending(c, file) }.getOrNull()) {
+                    false -> saved = true
+                    true -> runCatching { entries.delete(c, file) }.onFailure { se.gendut.klipp.CrashReport.note("export: pending entry not removed: ${it.message}") }
+                    null -> Unit
+                }
+            }
+            // (where a saved file went, from its own address: the place chosen may have changed since)
+            name?.let { Notice(it, saved, place = if (saved) ExportPlace.labelOf(c, file) else null) } ?: kept
+        }
     }
 
     /**

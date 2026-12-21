@@ -54,7 +54,13 @@ private suspend fun importAll(ctx: Context, picked: List<Uri>, names: List<Strin
     val raw = picked.indices.filter { isRaw[it] }
     status(Str.p(R.plurals.mcraw_preparing, raw.size, raw.size))
     val ph = withContext(Dispatchers.IO) {
-        raw.associateWith { i -> Placeholder.make(ctx, picked[i], names[i], quick)?.also { store.notePlaceholder(ctx, it, picked[i], names[i], ei, outKey, high) } }
+        raw.associateWith { i ->
+            Placeholder.make(ctx, picked[i], names[i], quick)?.takeIf { uri ->
+                store.notePlaceholder(ctx, uri, picked[i], names[i], ei, outKey, high).also { saved ->
+                    if (!saved) uri.path?.let { java.io.File(it).delete() }
+                }
+            }
+        }
     }
     if (ph.values.all { it != null }) {
         // every RAW clip goes on the timeline at once as its placeholder; each develop takes its placeholder's place

@@ -245,7 +245,7 @@ private fun RawCard(f: RawSources.File, order: Int, onClick: () -> Unit) {
             .then(if (order > 0) Modifier.border(3.dp, K.Primary, shape) else Modifier)
             .clickable(onClick = onClick).testTag("raw:${f.name}")
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(K.Bg)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).background(K.Bg)) {
             // turned as the clip was shot
             val shown = remember(thumb) {
                 thumb?.bitmap?.let { b ->
@@ -253,7 +253,7 @@ private fun RawCard(f: RawSources.File, order: Int, onClick: () -> Unit) {
                     else android.graphics.Bitmap.createBitmap(b, 0, 0, b.width, b.height, android.graphics.Matrix().apply { postRotate(thumb.rotation.toFloat()) }, true)
                 }
             }
-            shown?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentScale = ContentScale.Crop) }
+            shown?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxWidth().aspectRatio(1f), contentScale = ContentScale.Fit) }
             thumb?.let {
                 Text(
                     durText(it.seconds), color = K.OnSurface, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,

@@ -172,7 +172,7 @@ object Proxies {
      * it tone mapped the old way while the export went the new one.
      */
     fun sig(short: Int, quality: Int, depth: Int, headroom: Boolean = Headroom.active, tone: Int? = null) =
-        "$short-$quality-$depth" + (if (headroom) "h" else "") + (tone?.let { "~" + toneName(it) + "c" + HDR_COLOUR_VERSION } ?: "")
+        "$short-$quality-$depth" + (if (headroom) "h" else "") + (tone?.let { "~" + toneName(it) + "c" + HDR_COLOUR_VERSION + VideoPipeline.curveTag } ?: "")
 
     private fun toneName(t: Int) = when (t) {
         Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL -> "gl"
@@ -247,16 +247,22 @@ object Proxies {
         restartPending(context)
     }
 
-    fun hasProxy(uri: Uri): Boolean = ready.containsKey(key(uri))
+    // Do not display a proxy with the previous curve while its replacement is being made.
+    // Keep it indexed so normal replacement can reclaim its file.
+    private fun usable(uri: Uri): Entry? = ready[key(uri)]?.takeIf { e ->
+        '~' !in e.sig || e.sig.endsWith("c" + HDR_COLOUR_VERSION + VideoPipeline.curveTag)
+    }
+
+    fun hasProxy(uri: Uri): Boolean = usable(uri) != null
 
     /** Its proxy is queued or being made. */
     fun isPending(uri: Uri): Boolean = progress.containsKey(key(uri))
 
     /** The file playback should use for the picture. */
-    fun videoUri(uri: Uri): Uri = if (enabled) ready[key(uri)]?.let { Uri.fromFile(it.file) } ?: uri else uri
+    fun videoUri(uri: Uri): Uri = if (enabled) usable(uri)?.let { Uri.fromFile(it.file) } ?: uri else uri
 
     /** The proxy's short side (pixels) for a source, if there is one (older proxies: 1080). */
-    fun proxyShort(uri: Uri): Int? = ready[key(uri)]?.sig?.substringBefore('-')?.toIntOrNull()
+    fun proxyShort(uri: Uri): Int? = usable(uri)?.sig?.substringBefore('-')?.toIntOrNull()
 
     /**
      * Does the file need a proxy? Larger than the proxy short side, high frame rate above 720p, HDR – or a heavy codec
@@ -515,7 +521,7 @@ object Proxies {
     /** Proxy status for a file, for diagnostics. */
     fun statusOf(uri: Uri): String {
         val k = key(uri)
-        val e = ready[k]
+        val e = usable(uri)
         return when {
             progress[k]?.let { it >= 0 } == true -> "creating ${progress[k]} %" + (e?.let { " (previous in use: ${it.sig})" } ?: "")
             progress.containsKey(k) -> "queued" + (e?.let { " (previous in use: ${it.sig})" } ?: "")

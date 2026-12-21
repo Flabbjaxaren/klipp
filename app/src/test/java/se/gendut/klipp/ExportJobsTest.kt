@@ -59,6 +59,20 @@ class ExportJobsTest {
         return id
     }
 
+    @Test fun postedStagesCannotOverwriteTheNextJob() {
+        val gate = CompletableDeferred<Unit>()
+        val first = startAndRun("First", { _, _ -> gate.await(); Result.success(file) })
+        ExportJobs.checking(42)
+        ExportJobs.mixing(77)
+        gate.complete(Unit)
+        ExportJobs.ack(first)
+        startAndRun("Next", { _, _ -> awaitCancellation() })
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(Phase.RUNNING, ExportJobs.status?.phase)
+        assertNull(ExportJobs.status?.checking)
+        assertNull(ExportJobs.status?.mixing)
+    }
+
     @Test fun aJobRunsToSavedAndCleansUp() {
         var ended = false
         val gate = CompletableDeferred<Unit>()

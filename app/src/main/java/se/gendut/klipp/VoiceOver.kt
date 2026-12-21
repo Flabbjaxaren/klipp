@@ -17,8 +17,11 @@ class VoiceOverRecorder(private val context: Context) {
         stopQuietly()
         val dir = File(context.filesDir, "voiceover").apply { mkdirs() }
         val f = claim(dir, java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date()))
-        val r = if (android.os.Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+        file = null
+        var opened: MediaRecorder? = null
         try {
+            val r = if (android.os.Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+            opened = r
             r.setAudioSource(MediaRecorder.AudioSource.MIC)
             r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
@@ -30,11 +33,11 @@ class VoiceOverRecorder(private val context: Context) {
             r.start()
         } catch (e: Exception) {
             // microphone busy, no permission …: leave nothing behind after the attempt (the file is this take's own)
-            r.release()
+            runCatching { opened?.release() }
             f.delete()
             throw e
         }
-        rec = r
+        rec = opened
         file = f
         return f
     }
@@ -44,12 +47,12 @@ class VoiceOverRecorder(private val context: Context) {
         val r = rec ?: return null
         rec = null
         val ok = runCatching { r.stop() }.isSuccess
-        r.release()
+        runCatching { r.release() }
         val f = file
         return if (ok && f != null && f.length() > 0) f else { f?.delete(); null }
     }
 
-    fun stopQuietly() { runCatching { rec?.stop() }; rec?.release(); rec = null }
+    fun stopQuietly() { runCatching { stop() } }
 
     companion object {
         /**

@@ -47,7 +47,7 @@ internal class MixFeeder(
     private val trailFrames: Int = 0,
     /** Told once when the feeder fails (its thread, after [failed] is set; not when closed meanwhile). */
     private val onFailed: (MixFeeder, Throwable) -> Unit = { _, _ -> },
-    /** The tracks' level meters, fed as the sessions render (the preview's: [se.gendut.klipp.engine.Meters]). */
+    /** The tracks' level meters, fed as the player reads the PCM (the preview's: [se.gendut.klipp.engine.Meters]). */
     private val meter: TrackMeter? = null,
 ) : AutoCloseable {
     private val ch = plan.format.channels
@@ -65,6 +65,7 @@ internal class MixFeeder(
      */
     private val capacity = Math.addExact(Math.addExact(aheadFrames, block), trailFrames)
     private val ring = FloatArray(Math.multiplyExact(capacity, ch))
+    private var peaks: MeterHistory? = null
     private var head = 0
     private var bufStart = 0L
     private var bufFrames = 0
@@ -120,6 +121,7 @@ internal class MixFeeder(
                 lock.notifyAll(); return
             }
             gen++
+            peaks = null
             target = f
             started = kind != Seek.PICTURE
             seekAt = clock()
@@ -153,6 +155,9 @@ internal class MixFeeder(
             val src = ((from + k) % capacity) * ch
             System.arraycopy(ring, src, dest, k * ch, ch)
         }
+        // A sink flush clears the meters. Re-reading buffered PCM must
+        // restore the levels too, even when no session renders again.
+        if (n > 0) peaks?.emit(readAt, readAt + n)
         readAt += n
         trim()
         lock.notifyAll()
@@ -223,6 +228,7 @@ internal class MixFeeder(
     private fun loop() {
         var session: MixSession? = null
         var sessionGen = -1L
+        var history: MeterHistory? = null
         val buf = FloatArray(block * ch)
         try {
             while (true) {
@@ -237,7 +243,9 @@ internal class MixFeeder(
                         val g = step.g
                         val cancel = { if (synchronized(lock) { closed || gen != g }) throw CancellationException("replaced by a newer seek") }
                         try {
-                            session = openCurrent(step.t, cancel)
+                            val opened = openCurrent(step.t, cancel)
+                            session = opened.first
+                            history = opened.second
                         } catch (e: CancellationException) {
                             // (replaced while opening: the next seek's turn)
                         }
@@ -252,7 +260,7 @@ internal class MixFeeder(
                         } catch (e: CancellationException) {
                             continue
                         }
-                        publish(step.g, at, n, buf)
+                        publish(step.g, at, n, buf, history)
                     }
                 }
             }
@@ -268,13 +276,14 @@ internal class MixFeeder(
      * A session at [t] from the order's current plan. A plan replaced between reading it and opening the session (the
      * live controls committed to the new one meanwhile) is refused ([StalePlan]) – opened again from the current plan.
      */
-    private fun openCurrent(t: Long, cancel: () -> Unit): MixSession {
+    private fun openCurrent(t: Long, cancel: () -> Unit): Pair<MixSession, MeterHistory?> {
         var waits = 0
         while (true) {
             val p = current()
             try {
                 sessionsOpened++
-                return MixSession.open(p, t, live, checkCancelled = cancel, maxBlockFrames = block, meter = meter)
+                val history = meter?.let { MeterHistory(p, capacity, block, it) }
+                return MixSession.open(p, t, live, checkCancelled = cancel, maxBlockFrames = block, meter = history) to history
             } catch (e: StalePlan) {
                 staleReopened++
                 // (the order not moved on yet – it is in the middle of the swap, or replaced and closing: wait for either)
@@ -284,7 +293,7 @@ internal class MixFeeder(
     }
 
     /** A rendered block into the ring – only if it is still the latest seek's and follows on from what is there. */
-    private fun publish(g: Long, at: Long, n: Int, buf: FloatArray) = synchronized(lock) {
+    private fun publish(g: Long, at: Long, n: Int, buf: FloatArray, history: MeterHistory?) = synchronized(lock) {
         if (closed || gen != g || at != bufEnd) { droppedBlocks++; return@synchronized }
         // (room: the oldest of the trail goes – never what is ahead)
         val over = bufFrames + n - capacity
@@ -296,7 +305,44 @@ internal class MixFeeder(
             val dst = ((head + bufFrames + k) % capacity) * ch
             System.arraycopy(buf, k * ch, ring, dst, ch)
         }
+        peaks = history
         bufFrames += n
         lock.notifyAll()
+    }
+}
+
+/**
+ * One history per session. A replaced render can only write its own history.
+ * The feeder lock publishes it together with the PCM. Leave room for the
+ * render in flight and the master look-ahead (bounded in MixSession.open)
+ * so the writer cannot lap the oldest readable PCM, even before publish.
+ */
+private class MeterHistory(plan: MixPlan, capacity: Int, renderBlock: Int, val output: TrackMeter) : TrackMeter {
+    private val rate = plan.format.sampleRate
+    private val block = (rate / 100).coerceAtLeast(1)
+    private val lead = if (plan.master == null) 0 else rate * 10
+    private val slots = (capacity + renderBlock + lead) / block + 3
+    private val tracks = plan.tracks.map { it.meter }.filter { it >= 0 }.distinct().toIntArray()
+    private val stamps = Array(tracks.size) { LongArray(slots) { -1 } }
+    private val levels = Array(tracks.size) { FloatArray(slots) }
+
+    override fun report(track: Int, timeUs: Long, peak: Float) {
+        val i = tracks.indexOf(track)
+        if (i < 0) return
+        val slot = ((timeUs * rate + 500_000L) / 1_000_000L / block % slots).toInt()
+        levels[i][slot] = peak
+        stamps[i][slot] = timeUs
+    }
+
+    // Only completed meter blocks in (from, until]. This also handles a
+    // restart halfway through a block and partial reads of the same block.
+    fun emit(from: Long, until: Long) {
+        for (index in (from / block) until (until / block)) {
+            val slot = (index % slots).toInt()
+            val us = index * block * 1_000_000L / rate
+            for (i in tracks.indices) {
+                if (stamps[i][slot] == us) output.report(tracks[i], us, levels[i][slot])
+            }
+        }
     }
 }

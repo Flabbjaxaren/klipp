@@ -13,6 +13,44 @@ import org.junit.Test
 class MixFeederTest {
     private val fmt = TrackFormat(1000, 1)
 
+    @Test fun replayRestoresOnlyReadPeaksAfterFlush() {
+        for (rate in listOf(1000, 44100, 48000)) for (lookAhead in listOf(0, rate / 4)) {
+            val n = rate / 100
+            val log = Log()
+            val reports = ArrayList<Triple<Int, Long, Float>>()
+            val tracks = (0..1).map { i ->
+                TrackPlan(i.toLong(), listOf(PlannedVoice(i.toLong(), 0, rate.toLong(), { from ->
+                    Clicks(rate, setOf(n + n / 2), log, from = from)
+                })), null, { if (i == 0) 1f else 0.5f }, meter = i)
+            }
+            val limiter: (() -> Dsp)? = if (lookAhead == 0) null else ({
+                object : Dsp {
+                    override val latency = lookAhead
+                    override fun process(samples: FloatArray, frames: Int) = Unit
+                }
+            })
+            val plan = MixPlan(TrackFormat(rate, 1), rate.toLong(), tracks, master = limiter)
+            MixFeeder(plan, aheadFrames = n * 4, block = n + 3, trailFrames = n * 3, settleMs = 0,
+                meter = TrackMeter { i, t, v -> reports.add(Triple(i,t,v)) }).use { feeder ->
+                feeder.seek(0, MixFeeder.Seek.START)
+                play(feeder, 0, n * 3)
+                assertEquals(6, reports.size)
+                reports.clear()
+                val resume = (n + 1).toLong()
+                feeder.seek(resume, MixFeeder.Seek.ON)
+                play(feeder, resume, n - 2)
+                assertTrue(reports.isEmpty())
+                play(feeder, 2L * n - 1, 1)
+                assertEquals(listOf(Triple(0,10000L,1f), Triple(1,10000L,0.5f)), reports)
+                assertEquals(1, feeder.sessionsOpened)
+                reports.clear()
+                feeder.seek(50L*n, MixFeeder.Seek.START)
+                play(feeder, 50L*n, n)
+                assertEquals(listOf(Triple(0,500000L,0f), Triple(1,500000L,0f)), reports)
+            }
+        }
+    }
+
     private class Log { @Volatile var opened = 0; @Volatile var closed = 0; @Volatile var reads = 0 }
 
     /** Clicks at [at] (voice frames), opened at voice frame [from] and read in order; [slowNs] per read. */

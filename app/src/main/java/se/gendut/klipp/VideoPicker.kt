@@ -89,6 +89,20 @@ object VideoLibrary {
         Kind.AUDIO -> Manifest.permission.READ_MEDIA_AUDIO
     }
 
+    /** Classify only actual MediaStore collections, including removable volumes. */
+    fun collection(uri: Uri): Kind? {
+        if (uri.scheme != "content" || uri.authority != MediaStore.AUTHORITY) return null
+        return when (uri.pathSegments.getOrNull(1)) {
+            "video" -> Kind.VIDEO
+            "images" -> Kind.IMAGES
+            "audio" -> Kind.AUDIO
+            else -> null
+        }
+    }
+
+    fun permissionsFor(kinds: Set<Kind>): Array<String> =
+        kinds.flatMap { permissions(it).asList() }.distinct().toTypedArray()
+
     /** Full access, or (Android 14+) access to the files the user chose. */
     fun hasAccess(c: Context, kind: Kind = Kind.VIDEO): Boolean = permissions(kind).any { ContextCompat.checkSelfPermission(c, it) == PackageManager.PERMISSION_GRANTED }
 
@@ -96,6 +110,9 @@ object VideoLibrary {
     fun isPartial(c: Context, kind: Kind = Kind.VIDEO): Boolean = Build.VERSION.SDK_INT >= 34 && kind != Kind.AUDIO &&
         ContextCompat.checkSelfPermission(c, own(kind)) != PackageManager.PERMISSION_GRANTED &&
         ContextCompat.checkSelfPermission(c, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+
+    // MediaStore reports encoded dimensions. Decoded thumbnails already include this turn.
+    internal fun swapsAxes(rotation: Int) = rotation % 180 == 90 || rotation % 180 == -90
 
     fun query(c: Context, kind: Kind = Kind.VIDEO): List<Video> {
         val out = ArrayList<Video>()
@@ -112,15 +129,26 @@ object VideoLibrary {
             MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
         )
         runCatching {
-            c.contentResolver.query(table, cols, null, null, null)?.use { k ->
+            val cursor = if (kind == Kind.VIDEO) {
+                try {
+                    c.contentResolver.query(table, cols + MediaStore.MediaColumns.ORIENTATION, null, null, null)
+                } catch (_: IllegalArgumentException) {
+                    // Older providers may reject the additional column.
+                    c.contentResolver.query(table, cols, null, null, null)
+                }
+            } else c.contentResolver.query(table, cols, null, null, null)
+            cursor?.use { k ->
+                val rotation = k.getColumnIndex(MediaStore.MediaColumns.ORIENTATION)
                 while (k.moveToNext()) {
                     val name = k.getString(1) ?: continue
                     // leftovers of unfinished recordings and hidden files
                     if (name.startsWith(".")) continue
+                    val turned = rotation >= 0 && swapsAxes(k.getInt(rotation))
                     val taken = k.getLong(5)
                     out += Video(
                         android.content.ContentUris.withAppendedId(table, k.getLong(0)),
-                        name, if (kind == Kind.IMAGES) 0L else k.getLong(2), k.getInt(3), k.getInt(4),
+                        name, if (kind == Kind.IMAGES) 0L else k.getLong(2),
+                        k.getInt(if (turned) 4 else 3), k.getInt(if (turned) 3 else 4),
                         if (taken > 0) taken else k.getLong(6) * 1000, k.getString(7) ?: "", kind, k.getLong(8),
                     )
                 }
@@ -252,7 +280,13 @@ fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onC
         }
         val list = videos
         // folders, the most used first (Camera usually); "All" = every video, newest first
-        val folders = list.orEmpty().groupingBy { it.folder }.eachCount().entries.sortedByDescending { it.value }.map { it.key }.filter { it.isNotEmpty() }
+        val folders = remember(list) {
+            list.orEmpty().groupingBy { it.folder }.eachCount().entries.sortedByDescending { it.value }.map { it.key }.filter { it.isNotEmpty() }
+        }
+        // A selected folder may disappear after Android changes the allowed selection.
+        LaunchedEffect(list, folder) {
+            if (list != null && folder != null && folder !in folders) folder = null
+        }
         if (!raw && (list != null || !access)) {
             LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { ToggleChip(all, folder == null, { folder = null }) }
@@ -261,8 +295,13 @@ fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onC
             Spacer(Modifier.height(8.dp))
         }
         // the cards shown (in the chosen order), which Select all takes
-        val shown = list?.let { l -> sort.apply(if (folder == null) l else l.filter { it.folder == folder }) }.orEmpty()
-        val selectable = if (raw) rawShown else if (!access) emptyList() else shown.map { it.uri }
+        val shown = remember(list, folder, sort) {
+            val filtered = if (folder == null) list.orEmpty() else list.orEmpty().filter { it.folder == folder }
+            // VideoLibrary.query already returns newest first.
+            if (sort == PickSort.NEWEST) filtered else sort.apply(filtered)
+        }
+        val selectable = if (raw) rawShown else if (!access) emptyList() else remember(shown) { shown.map { it.uri } }
+        val order = remember(picked) { picked.withIndex().associate { it.value to it.index + 1 } }
         when {
             raw -> RawPanel(picked, sort, reload, { rawShown = it }) { u -> haptics.tick(); picked = if (u in picked) picked - u else picked + u }
             !access -> Column(Modifier.fillMaxWidth().weight(1f).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -297,7 +336,7 @@ fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onC
                         contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(shown, key = { it.uri.toString() }) { v ->
-                            val n = picked.indexOf(v.uri) + 1
+                            val n = order[v.uri] ?: 0
                             VideoCard(v, n) {
                                 haptics.tick()
                                 picked = if (n > 0) picked - v.uri else picked + v.uri
@@ -309,14 +348,16 @@ fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onC
         }
         // Select all adds every card shown that isn't picked yet – newest first shown, they go in oldest first (the order
         // they were shot); any other sort, in the order shown
-        val rest = selectable.filter { it !in picked }.let { if (sort == PickSort.NEWEST) it.reversed() else it }
-        if (picked.isNotEmpty() || rest.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        val canSelectMore = selectable.any { it !in order }
+        if (picked.isNotEmpty() || canSelectMore) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (picked.isNotEmpty()) {
                 PillButton(stringResource(R.string.videopicker_clear), { picked = emptyList() }, filled = false)
                 Spacer(Modifier.size(10.dp))
             }
-            if (rest.isNotEmpty()) {
-                PillButton(stringResource(R.string.videopicker_select_all), { haptics.tick(); picked = picked + rest }, filled = false,
+            if (canSelectMore) {
+                PillButton(stringResource(R.string.videopicker_select_all), { haptics.tick()
+                    val cards = if (sort == PickSort.NEWEST) selectable.asReversed() else selectable
+                    picked = picked + cards.filterNot { it in order } }, filled = false,
                     modifier = Modifier.testTag("videoPicker:selectAll"))
                 Spacer(Modifier.size(10.dp))
             }
@@ -339,7 +380,7 @@ private fun VideoCard(v: VideoLibrary.Video, order: Int, onClick: () -> Unit) {
             try {
                 with(se.gendut.klipp.engine.QtMeta) { m.setSource(ctx, v.uri) }
                 fun num(k: Int) = m.extractMetadata(k)?.toLongOrNull() ?: 0L
-                val turned = num(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 == 90L
+                val turned = VideoLibrary.swapsAxes(num(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION).toInt())
                 val w = num(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH).toInt()
                 val h = num(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT).toInt()
                 Triple(num(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION), if (turned) h else w, if (turned) w else h)
@@ -359,9 +400,9 @@ private fun VideoCard(v: VideoLibrary.Video, order: Int, onClick: () -> Unit) {
     ) {
         Box {
             // (a sound has no picture: a note instead)
-            if (v.kind == VideoLibrary.Kind.AUDIO) Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(K.SurfaceHighest), contentAlignment = Alignment.Center) {
+            if (v.kind == VideoLibrary.Kind.AUDIO) Box(Modifier.fillMaxWidth().aspectRatio(1f).background(K.SurfaceHighest), contentAlignment = Alignment.Center) {
                 androidx.compose.material3.Icon(Ic.Note, null, tint = K.OnSurfaceVar, modifier = Modifier.size(32.dp))
-            } else Thumb(v.uri, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+            } else Thumb(v.uri, Modifier.fillMaxWidth().aspectRatio(1f))
             // what the file says it is: the log its camera names, HDR, the bit depth and the codec
             if (v.kind == VideoLibrary.Kind.VIDEO) PickTags.Row(tags, Modifier.align(Alignment.TopStart))
             if (v.kind != VideoLibrary.Kind.IMAGES) Text(

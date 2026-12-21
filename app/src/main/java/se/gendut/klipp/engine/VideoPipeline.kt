@@ -1,5 +1,8 @@
 package se.gendut.klipp.engine
 
+import se.gendut.klipp.R
+import se.gendut.klipp.Str
+
 import android.content.Context
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -80,6 +83,8 @@ object VideoPipeline {
      */
     fun playerShortFor(w: Int, h: Int): Int = if (renderShortFor(w, h) == 0) 0 else previewShort
 
+    internal const val curveTag = androidx.media3.effect.KlippVideoColor.VERSION
+
     fun init(c: Context) {
         val p = prefs(c)
         highPrecision = p.getBoolean("video16f", true)
@@ -118,8 +123,8 @@ object VideoPipeline {
     }
 
     /** The frame processor for an export/proxy: [tenBit] = encoder input RGBA_1010102. */
-    fun processorFactory(tenBit: Boolean, sdrYuv: Boolean? = null): DefaultVideoFrameProcessor.Factory =
-        DefaultVideoFrameProcessor.Factory.Builder().setGlObjectsProvider(TenBitGlObjectsProvider(tenBit, sdrYuv)).build()
+    fun processorFactory(tenBit: Boolean, sdrYuv: Boolean? = null, requireTenBit: Boolean = false): DefaultVideoFrameProcessor.Factory =
+        DefaultVideoFrameProcessor.Factory.Builder().setGlObjectsProvider(TenBitGlObjectsProvider(tenBit, sdrYuv, requireTenBit)).build()
 
     /** HDR → SDR per the setting (and the fallback if the first path didn't work on the phone). */
     fun toneMapMode(anyHdr: Boolean, firstFailed: Boolean): Int {
@@ -226,7 +231,7 @@ object VideoPipeline {
  * for SDR – otherwise like Media3's own. If the phone lacks such a config it falls back to 8-bit.
  */
 @OptIn(UnstableApi::class)
-class TenBitGlObjectsProvider(private val tenBit: Boolean, private val sdrYuv: Boolean? = null) : GlObjectsProvider, androidx.media3.effect.KlippYuv.Choice {
+class TenBitGlObjectsProvider(private val tenBit: Boolean, private val sdrYuv: Boolean? = null, private val requireTenBit: Boolean = false) : GlObjectsProvider, androidx.media3.effect.KlippYuv.Choice {
     override fun klippSdrYuv(): Boolean = sdrYuv ?: androidx.media3.effect.KlippPrecision.sdrYuv
 
     private val base = DefaultGlObjectsProvider()
@@ -253,6 +258,10 @@ class TenBitGlObjectsProvider(private val tenBit: Boolean, private val sdrYuv: B
                     return s
                 }
             }
+            // HLG code values travel over a nominally SDR surface. An 8-bit surface
+            // here would quantize them before the encoder wraps them in Main10.
+            if (isEncoderInputSurface && requireTenBit)
+                throw GlUtil.GlException(Str.t(R.string.playback_no_ten_surface))
         }
         if (!isEncoderInputSurface) lastDisplay = if (colorTransfer == C.COLOR_TRANSFER_SDR || colorTransfer == C.COLOR_TRANSFER_GAMMA_2_2) "RGBA_8888" else "HDR"
         return base.createEglSurface(eglDisplay, surface, colorTransfer, isEncoderInputSurface)

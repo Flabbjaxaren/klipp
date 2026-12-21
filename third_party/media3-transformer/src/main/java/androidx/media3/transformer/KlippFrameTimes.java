@@ -37,11 +37,12 @@ public final class KlippFrameTimes {
         @Nullable Object itemKey,
         int renderer,
         long epoch,
+        long graphGeneration,
         int period,
         long positionInWindowUs,
         long compositionTimeUs);
 
-    /** The renderer's frames before this are gone (a seek, a flush, the renderer disabled). */
+    /** Renderer reset or disable. This need not flush the graph. */
     void onReset(int renderer);
   }
 

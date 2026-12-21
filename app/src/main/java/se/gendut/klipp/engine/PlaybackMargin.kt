@@ -1,6 +1,6 @@
 package se.gendut.klipp.engine
 
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * The live preview's margin, measured while it plays: every frame the main player's chain shows is checked against the
@@ -20,63 +20,100 @@ object PlaybackMargin {
     /** A chunk is too slow with this many late frames in one playback, or one dropped. */
     const val LATE_FRAMES = 2
 
-    data class Frame(val ptsUs: Long, val dropped: Boolean)
+    data class Frame(val ptsUs: Long, val dropped: Boolean, val timeline: Boolean = false)
 
-    @Volatile private var active = false
-    @Volatile private var since = 0L
-    private val frames = ConcurrentHashMap<Int, java.util.concurrent.atomic.AtomicInteger>()
-    private val late = ConcurrentHashMap<Int, java.util.concurrent.ConcurrentLinkedQueue<Frame>>()
+    // Each run owns its queue. A GL callback finishing after pause cannot
+    // attribute a late frame to the next project or playback run.
+    private class Run(val since: Long) {
+        val late = ConcurrentLinkedQueue<Frame>()
+    }
+    @Volatile private var run: Run? = null
 
-    /** Called by the frame hook for every frame of every chain (see [FrameHook]). */
-    fun onFrame(chain: Int, ptsUs: Long, presentNs: Long, dropped: Boolean) {
-        if (!active) return
+    fun onFrame(ptsUs: Long, presentNs: Long, dropped: Boolean) {
+        val r = run ?: return
         val now = System.nanoTime()
-        if (now < since) return
-        frames.getOrPut(chain) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet()
-        if (dropped || presentNs < 0 || now > presentNs) late.getOrPut(chain) { java.util.concurrent.ConcurrentLinkedQueue() }.add(Frame(ptsUs, dropped))
+        if (now >= r.since && (dropped || presentNs < 0 || now > presentNs))
+            r.late.add(Frame(ptsUs, dropped))
     }
 
-    fun begin() {
-        frames.clear(); late.clear()
-        since = System.nanoTime() + SETTLE_NS
-        active = true
+    // A missed texture update is a hint, not proof of a dropped display frame.
+    // Require repeated observations in the same chunk just like late frames.
+    fun onLayerGap(timelineUs: Long) {
+        val r = run ?: return
+        if (System.nanoTime() >= r.since) r.late.add(Frame(timelineUs, dropped = false, timeline = true))
     }
 
-    /** Playback stopped: the main chain's late frames (the chain that showed the most frames – the upper layers play less). */
+    // Substituting only half of a short upper shot adds a decoder switch
+    // inside it. Include the immediate neighbor across a continuous segment,
+    // never a whole track or a different shot. Keep the extra work bounded.
+    internal fun withLayerNeighbors(chunks: List<RenderCache.Chunk>, slow: Set<String>, upper: List<Layer>): Set<String> {
+        if (upper.isEmpty() || slow.isEmpty()) return slow
+        val keys = slow.toMutableSet()
+        for (i in 1 until chunks.size) {
+            val left = chunks[i - 1]
+            val right = chunks[i]
+            if ((left.hash in slow) == (right.hash in slow)) continue
+            if (right.b - left.a > RenderCache.MAX_CHUNK || kotlin.math.abs(left.b - right.a) > Layer.EDGE) continue
+            if (upper.any { layer ->
+                    val seg = layer.at(right.a)
+                    seg != null && seg.start < right.a - Layer.EDGE && seg.src is SegSrc.Media
+                }) {
+                keys.add(left.hash)
+                keys.add(right.hash)
+            }
+        }
+        return keys
+    }
+
+    fun begin() { run = Run(System.nanoTime() + SETTLE_NS) }
     fun end(): List<Frame> {
-        if (!active) return emptyList()
-        active = false
-        val main = frames.maxByOrNull { it.value.get() }?.key ?: return emptyList()
-        return late[main]?.toList().orEmpty()
+        val r = run ?: return emptyList()
+        run = null
+        return r.late.toList()
     }
 
     /**
      * The chunks ([a, b) in timeline seconds, with their keys) that had too many late frames: [late] in the composition's
      * time, which starts at [originUs] on the timeline.
      */
-    fun lateIn(chunks: List<Triple<Double, Double, String>>, late: List<Frame>, originUs: Long): Set<String> =
-        chunks.filter { (a, b, _) ->
-            val inside = late.filter { f -> (f.ptsUs + originUs) / 1e6 in a..<b }
-            inside.any { it.dropped } || inside.size >= LATE_FRAMES
-        }.map { it.third }.toSet()
+    fun lateIn(chunks: List<Triple<Double, Double, String>>, late: List<Frame>, originUs: Long): Set<String> {
+        if (late.isEmpty() || chunks.isEmpty()) return emptySet()
+        // Pause runs on the UI thread. Index once even if many chunks were
+        // played. Layer and GL observations may arrive out of timeline order.
+        fun time(f: Frame) = (if (f.timeline) f.ptsUs else f.ptsUs + originUs) / 1e6
+        val frames = late.sortedBy(::time)
+        val slow = mutableSetOf<String>()
+        for ((a, b, key) in chunks) {
+            var lo = 0
+            var hi = frames.size
+            while (lo < hi) {
+                val mid = (lo + hi) ushr 1
+                if (time(frames[mid]) < a) lo = mid + 1 else hi = mid
+            }
+            var count = 0
+            while (lo < frames.size && time(frames[lo]) < b) {
+                if (frames[lo++].dropped || ++count >= LATE_FRAMES) {
+                    slow.add(key)
+                    break
+                }
+            }
+        }
+        return slow
+    }
 }
 
 /**
  * The effect chain's one frame hook: the cut trace (when it runs) and the playback margin (always, cheap).
  */
 object FrameHook {
-    /**
-     * A frame a chain queued for its surface (not a dropped one): its time, when it is to be shown as the chain was told,
-     * and now – with KlippPrecision.finishFrames on, the GPU's work for it is done by then. The program's playback
-     * listens (the scrub's still waits for it, see ScrubHandoff); called on the chain's GL thread.
-     */
-    @Volatile var drawn: ((ptsUs: Long, presentNs: Long, doneNs: Long) -> Unit)? = null
+    // Layer chains can output more frames than the main chain, especially
+    // over synthetic gaps. Identify the program by its actual output surface.
+    @Volatile var monitor: android.view.Surface? = null
 
     fun install() {
-        androidx.media3.effect.KlippPrecision.frameTrace = androidx.media3.effect.KlippPrecision.FrameTrace { chain, ptsUs, presentNs, dropped ->
+        androidx.media3.effect.KlippPrecision.frameTrace = androidx.media3.effect.KlippPrecision.FrameTrace { output, chain, ptsUs, presentNs, dropped ->
             if (CutTrace.on) CutTrace.log("gl", "chain=$chain pts=$ptsUs ${if (dropped) "DROPPED" else "present=$presentNs"} thread=${Thread.currentThread().name}")
-            PlaybackMargin.onFrame(chain, ptsUs, presentNs, dropped)
-            if (!dropped) drawn?.invoke(ptsUs, presentNs, System.nanoTime())
+            if (output != null && output === monitor) PlaybackMargin.onFrame(ptsUs, presentNs, dropped)
         }
     }
 }

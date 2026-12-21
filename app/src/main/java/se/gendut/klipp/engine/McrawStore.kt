@@ -121,18 +121,44 @@ object McrawStore {
         return r
     }
 
+    // A missing index can be created. Preserve an unreadable one for recovery.
+    @Synchronized private fun readIndex(c: Context, repair: Boolean = false): JSONObject? = try {
+        JSONObject(String(java.nio.file.Files.readAllBytes(index(c).toPath()), Charsets.UTF_8))
+    } catch (_: java.nio.file.NoSuchFileException) {
+        JSONObject()
+    } catch (e: org.json.JSONException) {
+        // Only a writer may start over, and only after preserving the original bytes.
+        if (!repair) null else runCatching {
+            val broken = File(dir(c), "index.json.broken-" + java.util.UUID.randomUUID())
+            java.nio.file.Files.move(index(c).toPath(), broken.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            se.gendut.klipp.CrashReport.note("mcraw: damaged index preserved as ${broken.name}")
+            JSONObject()
+        }.getOrNull()
+    } catch (e: Exception) {
+        se.gendut.klipp.CrashReport.note("mcraw index read failed: ${e.javaClass.simpleName}")
+        null
+    }
+
+    private fun saveIndex(c: Context, o: JSONObject): Boolean = try {
+        DiskPairIo.writeText(index(c), o.toString())
+        true
+    } catch (e: Exception) {
+        se.gendut.klipp.CrashReport.note("mcraw index write failed: ${e.javaClass.simpleName}")
+        false
+    }
+
     /**
      * Notes what [f] was made from in the index – and [soundLost], why it is without its source's sound (kept with the
      * develop for as long as a project uses it: the RAW settings say it, see [Info.soundLost]).
      */
     @Synchronized internal fun record(c: Context, f: File, src: Uri, name: String, ei: Int, out: String, auto: Boolean, high: Boolean = false,
-                                      soundLost: McrawConvert.SoundLoss? = null) {
-        val o = runCatching { JSONObject(index(c).readText()) }.getOrDefault(JSONObject())
+                                      soundLost: McrawConvert.SoundLoss? = null): Boolean {
+        val o = readIndex(c, repair = true) ?: return false
         o.put(f.name, JSONObject().put("source", src.toString()).put("name", name).put("ei", ei).put("auto", auto).put("out", out)
             .put("high", high).put("made", System.currentTimeMillis()).apply {
                 if (soundLost != null) { put("soundLost", soundLost.reason); soundLost.detail?.let { put("soundWhy", it) } }
             })
-        runCatching { index(c).writeText(o.toString()) }
+        return saveIndex(c, o)
     }
 
     /** Why a develop is without its source's sound, in the user's words ([McrawConvert.SoundLoss.reason]). */
@@ -147,12 +173,13 @@ object McrawStore {
      * A placeholder ([Placeholder]) for [src]'s develop at [ei] (≤ 0: Auto) into [out]: noted like a develop, so a
      * placeholder left behind (the app closed while it was developing) is developed when its project is opened again.
      */
-    fun notePlaceholder(c: Context, placeholder: Uri, src: Uri, name: String, ei: Int, out: String, high: Boolean = false) {
-        val f = File(placeholder.path ?: return)
-        if (f.parentFile?.absolutePath != dir(c).absolutePath) return
-        record(c, f, src, name, ei, out, ei <= 0, high)
+    fun notePlaceholder(c: Context, placeholder: Uri, src: Uri, name: String, ei: Int, out: String, high: Boolean = false): Boolean {
+        val f = File(placeholder.path ?: return false)
+        if (f.parentFile?.absolutePath != dir(c).absolutePath) return false
+        if (!record(c, f, src, name, ei, out, ei <= 0, high)) return false
         // the clip's OpenDRT node is made when the placeholder goes in – it needs the develop's log already
         CameraLog.remember(placeholder, OpenDrt.Input.of(out))
+        return true
     }
 
     /**
@@ -171,7 +198,7 @@ object McrawStore {
     }
 
     private fun infoOfFile(c: Context, f: File): Info? {
-        val o = runCatching { JSONObject(index(c).readText()).optJSONObject(f.name) }.getOrNull() ?: return null
+        val o = readIndex(c)?.optJSONObject(f.name) ?: return null
         val src = o.optString("source").takeIf { it.isNotEmpty() } ?: return null
         val lost = o.optString("soundLost").takeIf { it.isNotEmpty() }?.let { McrawConvert.SoundLoss(it, o.optString("soundWhy").takeIf { w -> w.isNotEmpty() }) }
         return Info(Uri.parse(src), o.optString("name", f.name), o.optInt("ei", 800), o.optString("out", DEFAULT_OUT), o.optBoolean("auto", false), o.optBoolean("high", false), lost)
@@ -184,7 +211,7 @@ object McrawStore {
     fun rememberLogs(c: Context, uris: Collection<Uri>) {
         val mine = uris.filter { it.scheme == "file" && File(it.path ?: "").parentFile?.absolutePath == dir(c).absolutePath }
         if (mine.isEmpty()) return
-        val o = runCatching { JSONObject(index(c).readText()) }.getOrNull() ?: return
+        val o = readIndex(c) ?: return
         for (u in mine) o.optJSONObject(File(u.path ?: continue).name)?.let { CameraLog.remember(u, OpenDrt.Input.of(it.optString("out", DEFAULT_OUT))) }
     }
 
@@ -296,12 +323,10 @@ object McrawStore {
                         queued.remove(u.toString())
                         // the full develop takes the draft's place first, then the proxies go on (none for the draft)
                         if (r?.uri != null) relink?.invoke(u, r.uri)
-                        // a placeholder that can't become a clip: its RAW video unreadable (or its note gone), or the
-                        // last try failed too – out of the project, said (a quick develop stays: it plays)
-                        // (not for a develop stuck in the phone's codec, or refused for one: the file is not at fault –
-                        // the placeholder stays, and is developed after a restart)
-                        else if (left && r?.codecStuck != true && (info == null || r?.unreadable == true || (tries[u.toString()] ?: 0) >= 2))
-                            giveUp(u, info?.name ?: Placeholder.clipName(u) ?: "RAW", r?.summary?.lineSequence()?.firstOrNull().orEmpty())
+                        // A saved edit can outlive a permission grant or removable card.
+                        // Even openSource returning null is ambiguous here. Only the initial
+                        // interactive import may discard a newly made placeholder.
+                        else if (left) se.gendut.klipp.CrashReport.note("mcraw: saved placeholder retained after unsuccessful develop")
                         if (drafts == 0 && !importing) Proxies.hold(false)
                     }
                 }
@@ -329,7 +354,7 @@ object McrawStore {
     @Synchronized internal fun clean(c: Context, projects: File, io: PairIo) {
         val files = dir(c).listFiles()?.filter { it.isFile } ?: return
         if (files.isEmpty()) return
-        val o = runCatching { JSONObject(index(c).readText()) }.getOrDefault(JSONObject())
+        val o = readIndex(c) ?: return
         var changed = false
         fun drop(f: File) {
             f.delete()
@@ -357,6 +382,6 @@ object McrawStore {
             if (checked) left.values.forEach(::drop)
             else se.gendut.klipp.CrashReport.note("mcraw: develops kept – a project file couldn't be read")
         }
-        if (changed) { runCatching { index(c).writeText(o.toString()) }; revision++ }
+        if (changed) { saveIndex(c, o); revision++ }
     }
 }

@@ -18,18 +18,20 @@ class BundledFontsTest {
         assertTrue("the phone's Inter keeps its name", "Inter Display" in Fonts.bundled && "Inter" in Fonts.builtIn)
         val fallback = Paint().apply { textSize = 100f; typeface = android.graphics.Typeface.SANS_SERIF }.measureText("Åsa går hem")
         // ink: pixels the text covers – bold covers more, also where it is synthesized or the font is monospaced
-        fun ink(tf: android.graphics.Typeface): Int {
+        fun pixels(tf: android.graphics.Typeface): ByteArray {
             val bmp = android.graphics.Bitmap.createBitmap(900, 160, android.graphics.Bitmap.Config.ALPHA_8)
             android.graphics.Canvas(bmp).drawText("Åsa går hem", 10f, 120f, Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 100f; typeface = tf })
             val px = ByteArray(bmp.byteCount).also { bmp.copyPixelsToBuffer(java.nio.ByteBuffer.wrap(it)) }
-            return px.sumOf { it.toInt() and 0xFF }
+            return px
         }
+        fun ink(tf: android.graphics.Typeface) = pixels(tf).sumOf { it.toInt() and 0xFF }
+        val sansPixels = pixels(android.graphics.Typeface.SANS_SERIF)
         for (name in Fonts.bundled.keys) {
             val regular = Paint().apply { textSize = 100f; typeface = Fonts.typeface(name) }.measureText("Åsa går hem")
             val r = ink(Fonts.typeface(name, false, false)); val b = ink(Fonts.typeface(name, true, false))
             val i = ink(Fonts.typeface(name, false, true))
             android.util.Log.i("BundledFontsTest", "$name: width %.0f (sans %.0f), ink %d / bold %d (%.0f %%)".format(regular, fallback, r, b, (b - r) * 100f / r))
-            assertTrue("$name loads (not the phone's sans)", kotlin.math.abs(regular - fallback) > 0.5f)
+            assertTrue("$name loads (not the phone's sans)", !pixels(Fonts.typeface(name)).contentEquals(sansPixels))
             assertTrue("$name has å, ä, ö", Paint().apply { typeface = Fonts.typeface(name) }.hasGlyph("ö"))
             assertTrue("$name bold is heavier", b > r * 1.04f)
             assertTrue("$name italic draws", i > r / 2)

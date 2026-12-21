@@ -193,4 +193,45 @@ class PausedFrameTest {
         assertTrue(shown.single() is PausedPick.Result.Found)
         assertEquals(slot, (shown.single() as PausedPick.Result.Found).frameUs)
     }
+
+    @Test fun anOutgoingEndFrameCannotTakeTheIncomingSlot() {
+        for (fps in listOf(24000.0 / 1001, 25.0, 30000.0 / 1001, 30.0, 50.0, 60000.0 / 1001, 60.0, 120.0)) {
+            val grid = FrameGrid(fps)
+            val cut = grid.timeOf(339)
+            val cuts = doubleArrayOf(339.0 / fps)
+            val first = se.gendut.klipp.engine.CutSeek.firstSlot(cut, cuts)
+            assertTrue(first)
+            assertTrue(!se.gendut.klipp.engine.CutSeek.firstSlot(grid.timeOf(338), cuts))
+            assertTrue(!se.gendut.klipp.engine.CutSeek.firstSlot(grid.timeOf(340), cuts))
+            for (origin in listOf(0L, 123456L)) {
+                val slot = cut - origin
+                val found = ArrayList<PausedPick.Result>()
+                val pick = PausedPick { found += it }
+                pick.request(PausedPick.Request(1, slot, true, stepUs = grid.stepUs, firstSlot = first))
+                pick.onFlush()
+                var last = grid.timeOf(338) - origin
+                for (offset in listOf(2L, 1L)) {
+                    val raw = slot - 2000 * offset
+                    last = FrameGrid.lastFrameAt(raw, null, slot, last, grid.stepUs, origin)
+                    assertEquals(slot - offset, last)
+                    assertEquals(PausedPick.DROP, pick.onFrame(raw, last))
+                }
+                assertTrue(found.isEmpty())
+                // Incoming source timestamps can precede their mapped presentation time.
+                assertEquals(PausedPick.SHOW, pick.onFrame(slot - 500, slot))
+                assertEquals(slot, (found.single() as PausedPick.Result.Found).outUs)
+            }
+        }
+    }
+
+    @Test fun firstSlotCannotSeekBackToAnOutgoingHeldFrame() {
+        val found = ArrayList<PausedPick.Result>()
+        val pick = PausedPick { found += it }
+        val slot = 11_300_000L
+        pick.request(PausedPick.Request(1, slot, true, stepUs = 1e6 / 30, firstSlot = true))
+        pick.onFlush()
+        assertEquals(PausedPick.DROP, pick.onFrame(slot - 33333, slot - 33333))
+        assertEquals(PausedPick.HOLD, pick.onFrame(slot + 33333, slot + 33333))
+        assertTrue(found.single() is PausedPick.Result.Earlier)
+    }
 }

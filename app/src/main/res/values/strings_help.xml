@@ -62,7 +62,7 @@
     <string name="help_film_grain_blur">Softens the grain, in pixels. Lower gives crisper grain, higher smoother.</string>
     <string name="help_film_grain_amount">Makes the grain stronger or weaker. 1× is the film\'s own grain; 0 turns it off.</string>
     <string name="help_film_clouds">Adds grain as soft color clouds of 10–25 µm, like the dye clouds of color film. 0 is off.</string>
-    <string name="help_film_grain_color">How colored the grain is. 100 %: each color layer has its own grain; 0 %: brightness grain only.</string>
+    <string name="help_film_grain_color" formatted="false">How colored the grain is. 100 %: each color layer has its own grain; 0 %: brightness grain only.</string>
     <string name="help_film_print">How much light the paper gets in the enlarger: more makes the print darker, less makes it lighter.</string>
     <string name="help_film_y">The enlarger\'s yellow filter, in CC units: shifts the print\'s color between yellow and blue, as when color-balancing a print in the darkroom.</string>
     <string name="help_film_m">The enlarger\'s magenta filter, in CC units: shifts the print\'s color between magenta and green.</string>
@@ -110,7 +110,7 @@
     <string name="help_y">Moves the clip up or down, in pixels of the project\'s frame. You can also drag it in the picture.</string>
     <string name="help_scale">Makes the clip bigger or smaller (0–400 %). Pinching in the picture does the same.</string>
     <string name="help_rotation">Turns the clip around its center (±180°). Twisting two fingers in the picture does the same.</string>
-    <string name="help_opacity">How see-through the clip is: 100 % is solid, 0 % invisible. What is on the tracks below shows through.</string>
+    <string name="help_opacity" formatted="false">How see-through the clip is: 100 % is solid, 0 % invisible. What is on the tracks below shows through.</string>
     <string name="help_volume">The clip\'s own volume, in dB (−40 to +15). The tracks\' volumes are set in the mixer.</string>
     <string name="help_level">The selected clip\'s volume in dB, heard while you drag; for a video clip it sets its sound. With volume keyframes it sets the keyframe at the playhead.</string>
     <string name="help_key_tol">How far from the key color a color may be and still be removed. Raise it until the background is gone, but not into the subject.</string>

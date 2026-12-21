@@ -26,6 +26,11 @@ fun snapFrame(t: Float): Float = (Math.round(t * projectFps) / projectFps).toFlo
  */
 fun playheadSec(t: Float, fps: Double = projectFps): Double = Math.round(t * fps) / fps
 
+// All paused monitor paths must agree with the frame used by the editing engine.
+// During playback keep the continuous clock for audio and playback synchronization.
+internal fun EditorState.monitorTime(): Double =
+    if (playing) playhead.toDouble() else playheadSec(playhead)
+
 /**
  * A clip's colors in the timeline: quiet tonal blocks, told apart by hue – the accent is kept for what is selected.
  * [bg] is the block (behind a video clip's filmstrip), [fg] its name and waveform.
@@ -741,6 +746,10 @@ class EditorState(initial: List<Clip> = initialClips()) {
      * page's tool row step aside, so the field lies above the keyboard with the picture in view.
      */
     var typingInPanel by mutableStateOf(false)
+    // Transient space required above a lowered editor panel, including its seek strip.
+    internal var placementView by mutableStateOf<PlacementView?>(null)
+    var panelReserve by mutableStateOf<Float?>(null)
+    var graphExpanded by mutableStateOf(false)
     /** The next source opened shows its text first (opened from the media panel's text-based editing). */
     var sourceInText by mutableStateOf(false)
     /** The platform whose safe zones are drawn over the preview (a SafeZones.Platform key; null = none) – saved with the project. */
@@ -906,19 +915,35 @@ class EditorState(initial: List<Clip> = initialClips()) {
     }
 
     /** Two clips on the same track that meet (left ends where right starts). */
-    fun cutPairs(): List<Pair<Clip, Clip>> {
+    fun cutPairs(): List<Pair<Clip, Clip>> = adjacentCuts
+    // Drawing the playhead must not rebuild track groups or sort clips.
+    internal val clipsById by androidx.compose.runtime.derivedStateOf { clips.associateBy { it.id } }
+    private val adjacentCuts by androidx.compose.runtime.derivedStateOf {
+        val excluded = removing.toHashSet()
         val out = ArrayList<Pair<Clip, Clip>>()
-        for ((_, list) in clips.filter { it.id !in removing }.groupBy { it.track }) {
+        for ((_, list) in clips.filter { it.id !in excluded }.groupBy { it.track }) {
             val sorted = list.sortedBy { it.start }
             for (i in 0 until sorted.size - 1) if (abs(sorted[i].end - sorted[i + 1].start) < 0.02f) out += sorted[i] to sorted[i + 1]
         }
-        return out
+        out.toList()
     }
 
-    /** Two video clips meet somewhere without a transition between them (the timeline shows a + on that edit point). */
-    fun hasBareVideoCut(): Boolean = cutPairs().any { (l, r) ->
-        l.kind.track == TrackKind.VIDEO && transitions.none { it.track == l.track && it.anchor == 0 && abs(it.cut - r.start) < 0.02f }
+    /** Keep the same strict tolerance as transition hit testing. */
+    internal val bareVideoCuts by androidx.compose.runtime.derivedStateOf {
+        val cuts = transitions.filter { it.anchor == 0 }.groupBy({ it.track }, { it.cut })
+            .mapValues { it.value.sorted() }
+        cutPairs().filter { (l, r) ->
+            if (l.kind.track != TrackKind.VIDEO) return@filter false
+            val times = cuts[l.track] ?: return@filter true
+            val index = times.binarySearch(r.start)
+            if (index >= 0) return@filter false
+            val i = -index - 1
+            (i == 0 || abs(times[i - 1] - r.start) >= 0.02f) &&
+                (i == times.size || abs(times[i] - r.start) >= 0.02f)
+        }
     }
+
+    fun hasBareVideoCut(): Boolean = bareVideoCuts.isNotEmpty()
 
     /** Several selected clips (lasso). Empty = normal selection via [selected]. */
     var multi by mutableStateOf<Set<Long>>(emptySet())
@@ -1630,10 +1655,10 @@ class EditorState(initial: List<Clip> = initialClips()) {
      * being moved or trimmed and the linked partners that follow it – their edges are where its own were, so
      * snapping to them undid a short trim.
      */
-    fun snapCandidates(exclude: Set<Long> = emptySet()): List<Float> {
+    fun snapCandidates(exclude: Set<Long> = emptySet(), includePlayhead: Boolean = true): List<Float> {
         val out = ArrayList<Float>()
         out += 0f
-        out += playhead
+        if (includePlayhead) out += playhead
         out += markers
         for (c in clips) if (c.id !in exclude && c.id !in removing) { out += c.start; out += c.end }
         return out

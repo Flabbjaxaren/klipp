@@ -87,4 +87,9 @@
     <string name="export_sources_no_space_during">Utrymmet tog slut medan %1$s kopierades för exporten – frigör utrymme och exportera igen</string>
     <string name="export_sources_unstable">%1$s ändrades hela tiden medan den kopierades för exporten – exporten stoppades; exportera igen när inget skriver filen</string>
     <string name="export_sources_unreadable_copy">Kopian av %1$s kunde inte sparas – exporten stoppades</string>
+    <string name="playback_hdr_invalid">Exportfilen klarade inte kontrollen av %1$s och sparades inte. Prova ett annat HDR-format eller SDR.</string>
+    <string name="playback_no_ten_surface">Telefonen kunde inte skapa en 10-bitars bildyta för HLG-kodning.</string>
+    <string name="playback_tone_fallback">Den valda HDR-omvandlingen misslyckades. Exporten använde %1$s. Ljus och färg kan skilja sig från förhandsvisningen.</string>
+    <string name="playback_decoder_failed">Uppspelningen stannade för att klippet inte kunde avkodas. Försök spela upp det igen eller använd en proxyfil.</string>
+    <string name="playback_stalled">Uppspelningen fastnade. Tryck på Spela för att försöka igen.</string>
 </resources>

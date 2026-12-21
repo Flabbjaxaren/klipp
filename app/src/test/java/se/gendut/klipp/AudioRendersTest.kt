@@ -115,9 +115,9 @@ class AudioRendersTest {
         val s = snap()
         val gone = android.net.Uri.fromFile(File(c.cacheDir, "not-there.wav"))
         val before = AudioRenders.attempts.get()
-        kotlinx.coroutines.runBlocking { AudioRenders.await(c, s) { gone } }
+        assertEquals(false, kotlinx.coroutines.runBlocking { AudioRenders.await(c, s) { gone } })
         assertEquals("the first export tries it", before + 1, AudioRenders.attempts.get())
-        kotlinx.coroutines.runBlocking { AudioRenders.await(c, s) { gone } }
+        assertEquals(false, kotlinx.coroutines.runBlocking { AudioRenders.await(c, s) { gone } })
         assertEquals("the next export tries it again", before + 2, AudioRenders.attempts.get())
     }
 }

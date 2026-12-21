@@ -6,9 +6,8 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
- * SDR pictures in an HLG export, after ITU-R BT.2408 (display-light mapping). In the HLG export the graded
- * clips' last OpenDRT node already renders Rec.2100 HLG; ungraded clips, titles and captions were written as their SDR
- * code values, so they came out too dark and desaturated in the HDR file. Here an SDR code value (BT.709, a 2.4
+ * [Video] expands SDR video via BT.2446. Graphics and the reference-white fallback use BT.2408.
+ * In that mapping an SDR code value (BT.709, a 2.4
  * display gamma) becomes display light with SDR white at the 203 cd/m² reference of a 1000 cd/m² HLG display
  * (BT.709 → BT.2020 primaries, in linear light), then the HLG inverse OOTF (system gamma 1.2) and the OETF: SDR white
  * lands at 75 % HLG, as BT.2408 recommends.
@@ -99,12 +98,12 @@ object SdrHlg {
      * (HDR peak at SDR white) and BT.2408 back, which don't undo each other: a grade of +5 % saturation took the clip's
      * mean from 0.65 to 0.41 HLG and its peak to 0.74. Both ways are the same formulas, so a neutral grade is the clip.
      */
-    class Effect(private val toSdr: Boolean) : androidx.media3.effect.GlEffect {
-        override fun toGlShaderProgram(context: android.content.Context, useHdr: Boolean): androidx.media3.effect.GlShaderProgram = Program(toSdr, useHdr)
+    class Effect(internal val toSdr: Boolean) : androidx.media3.effect.GlEffect {
+        override fun toGlShaderProgram(context: android.content.Context, useHdr: Boolean): androidx.media3.effect.GlShaderProgram = Program(shader(toSdr), useHdr)
 
         @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-        private class Program(toSdr: Boolean, useHdr: Boolean) : androidx.media3.effect.BaseGlShaderProgram(useHdr, 1) {
-            private val program = androidx.media3.common.util.GlProgram(TetraShaders.VERTEX, shader(toSdr)).apply {
+        internal class Program(source: String, useHdr: Boolean) : androidx.media3.effect.BaseGlShaderProgram(useHdr, 1) {
+            private val program = androidx.media3.common.util.GlProgram(TetraShaders.VERTEX, source).apply {
                 setBufferAttribute("aFramePosition", androidx.media3.common.util.GlUtil.getNormalizedCoordinateBounds(), androidx.media3.common.util.GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
             }
 
@@ -129,11 +128,46 @@ object SdrHlg {
         }
     }
 
+    /** SDR video uses inverse tone mapping. Preserve reference white for graphics. */
+    internal object Video : androidx.media3.effect.GlEffect {
+        override fun toGlShaderProgram(context: android.content.Context, useHdr: Boolean) =
+            Effect.Program(shader(false, video = true), useHdr)
+    }
+
+    internal class MatchedVideo(private val power: Float) : androidx.media3.effect.GlEffect {
+        override fun toGlShaderProgram(context: android.content.Context, useHdr: Boolean) =
+            Effect.Program(shader(false, video = true, power = power), useHdr)
+    }
+
+    /** Apply the measured exposure in Rec.709 display light before film stock, print and grain. */
+    internal class FilmInput(private val power: Float) : androidx.media3.effect.GlEffect {
+        override fun toGlShaderProgram(context: android.content.Context, useHdr: Boolean) =
+            Effect.Program("""#version 100
+precision highp float;
+uniform sampler2D uTexSampler;
+varying vec2 vTexSamplingCoord;
+void main() {
+  vec4 c = texture2D(uTexSampler, vTexSamplingCoord);
+  vec3 d = pow(max(c.rgb, vec3(0.0)), vec3(2.4));
+  float yd = dot(d, vec3(0.2126, 0.7152, 0.0722));
+  ${gain(power)}
+  gl_FragColor = vec4(pow(d, vec3(1.0 / 2.4)), c.a);
+}
+""", useHdr)
+    }
+
+    private fun gain(power: Float) = """
+  // Preserve hue, zero and peak. Ease out toward saturated highlights.
+  float peak = max(d.r, max(d.g, d.b));
+  float gain = pow(max(yd, 0.000001), $power - 1.0);
+  d *= min(mix(gain, 1.0, smoothstep(0.4, 1.0, peak)), 1.0 / max(peak, 0.000001));
+"""
+
     /** GLSL mat3 (column-major) of a row-major 3×3. */
     private fun mat3(m: FloatArray) = "mat3(" + (0..2).joinToString(", ") { c -> (0..2).joinToString(", ") { r -> "%.9f".format(java.util.Locale.ROOT, m[r * 3 + c]) } } + ")"
 
     /** The shader of [Effect] (the same math as [toSdr] / [wide]). */
-    internal fun shader(toSdr: Boolean): String = """#version 100
+    internal fun shader(toSdr: Boolean, video: Boolean = false, power: Float = 1f): String = """#version 100
 precision highp float;
 uniform sampler2D uTexSampler;
 varying vec2 vTexSamplingCoord;
@@ -145,6 +179,7 @@ const vec3 L = vec3(0.2627, 0.6780, 0.0593);
 float oetf(float x) { x = max(x, 0.0); return x <= 1.0 / 12.0 ? sqrt(3.0 * x) : A * log(12.0 * x - B) + C; }
 float ioetf(float h) { h = max(h, 0.0); return h <= 0.5 ? h * h / 3.0 : (exp((h - C) / A) + B) / 12.0; }
 vec3 spow(vec3 v, float p) { return sign(v) * pow(abs(v), vec3(p)); }
+${if (video) androidx.media3.effect.KlippVideoColor.GLSL else ""}
 void main() {
   vec4 c = texture2D(uTexSampler, vTexSamplingCoord);
 """ + (if (toSdr) """
@@ -154,8 +189,12 @@ void main() {
   gl_FragColor = vec4(spow(${mat3(MI)} * d, 1.0 / 2.4), c.a);
 }
 """ else """
-  vec3 d = ${mat3(M)} * spow(c.rgb, 2.4) * W;
+  vec3 d = ${if (video) "videoHdr(c.rgb)" else "${mat3(M)} * spow(c.rgb, 2.4) * W"};
   float yd = dot(d, L);
+${if (power == 1f) "" else """
+  ${gain(power)}
+  yd = dot(d, L);
+"""}
   vec3 s = yd > 0.0 ? d * pow(yd, ${1f / GAMMA - 1f}) : vec3(0.0);
   gl_FragColor = vec4(oetf(s.r), oetf(s.g), oetf(s.b), c.a);
 }

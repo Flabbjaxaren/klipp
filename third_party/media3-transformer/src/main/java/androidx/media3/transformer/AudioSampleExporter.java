@@ -49,6 +49,9 @@ import org.checkerframework.dataflow.qual.Pure;
 
   private boolean returnedFirstInput;
   private long encoderTotalInputBytes;
+  private final boolean flushPlatformAac;
+  private long paddedBytes = C.LENGTH_UNSET;
+  private long stopAtUs = Long.MAX_VALUE;
   @Nullable private DecoderInputBuffer partiallyFilledEncoderInputBuffer;
 
   public AudioSampleExporter(
@@ -111,6 +114,7 @@ import org.checkerframework.dataflow.qual.Pure;
       currentFirstInput = audioGraph.registerInput(firstEditedMediaItem, firstInputFormat);
       currentEncoderInputAudioFormat = audioGraph.getOutputAudioFormat();
     }
+    flushPlatformAac = encoder instanceof DefaultCodec && ((DefaultCodec) encoder).usesPlatformAacLc();
     this.firstInput = currentFirstInput;
     this.encoderInputAudioFormat = currentEncoderInputAudioFormat;
 
@@ -153,7 +157,31 @@ import org.checkerframework.dataflow.qual.Pure;
     if (audioGraph.isEnded()) {
       // Feed any remaining data from partiallyFilledEncoderInputBuffer.
       if (partiallyFilledEncoderInputBuffer != null) {
-        maybeFeedEncoder();
+        return maybeFeedEncoder();
+      }
+      // Klipp: some C2 releases drop both the incomplete AAC packet and the
+      // delayed audio at EOS. Feed only enough silence to finish those packets.
+      if (flushPlatformAac && encoderTotalInputBytes > 0) {
+        int stride = encoderInputAudioFormat.bytesPerFrame;
+        if (paddedBytes == C.LENGTH_UNSET) {
+          long target = KlippAac.inputTarget(encoderTotalInputBytes / stride);
+          paddedBytes = target * stride;
+          // Allow sub-sample timestamp rounding in MediaCodec.
+          stopAtUs = (target - 1) * C.MICROS_PER_SECOND / encoderInputAudioFormat.sampleRate;
+        }
+        if (encoderTotalInputBytes < paddedBytes) {
+          ByteBuffer data = checkNotNull(nextEncoderInputBuffer.data);
+          int bytes = (int) min(paddedBytes - encoderTotalInputBytes, data.remaining());
+          bytes -= bytes % stride;
+          checkState(bytes > 0);
+          nextEncoderInputBuffer.timeUs = getOutputAudioDurationUs();
+          data.put(new byte[bytes]);
+          encoderTotalInputBytes += bytes;
+          nextEncoderInputBuffer.setFlags(0);
+          nextEncoderInputBuffer.flip();
+          encoder.queueInputBuffer(nextEncoderInputBuffer);
+          return true;
+        }
       }
       DebugTraceUtil.logEvent(
           DebugTraceUtil.COMPONENT_AUDIO_GRAPH,
@@ -180,6 +208,12 @@ import org.checkerframework.dataflow.qual.Pure;
       return null;
     }
     encoderOutputBuffer.timeUs = checkNotNull(encoder.getOutputBufferInfo()).presentationTimeUs;
+    // Newer implementations also drain internally. Consume those extra
+    // packets without appending another silent tail to the presentation.
+    if (encoderOutputBuffer.timeUs >= stopAtUs) {
+      encoder.releaseOutputBuffer(false);
+      return null;
+    }
     encoderOutputBuffer.setFlags(C.BUFFER_FLAG_KEY_FRAME);
     return encoderOutputBuffer;
   }

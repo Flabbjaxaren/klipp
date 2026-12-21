@@ -7,7 +7,7 @@ package se.gendut.klipp.engine
  * clip went in as SDR with floating point off or a film in its grade, while the render still sent it the HDR way, where
  * the 8-bit textures or the film cut its highlights hard at SDR white.
  *
- * What it says about an HDR input. An SDR input is SDR in every route: graded, then BT.2408 (except [OWN]).
+ * What it says about an HDR input. SDR video is graded and expanded with BT.2446 (except [OWN]).
  */
 enum class HlgRoute {
     /** Ungraded (no active node): the HDR clip's HLG signal as it is (KlippHlgPass; a freeze frame: FrameHolds.HLG). */
@@ -32,26 +32,41 @@ enum class HlgRoute {
     /** An HDR input keeps its HDR range in the file. */
     val keepsHdr: Boolean get() = this == SIGNAL || this == EXACT
 
+    enum class Limit { FILM, LUT, HSL, DRT, DEPTH, BEFORE_DRT }
+
     companion object {
         /**
          * The route of a clip with grade [g] (null: none). [float]: the video chain's textures are floating point
          * (KlippPrecision.highPrecision, Settings) – the export never changes that setting.
          */
-        fun of(g: ClipGrade?, float: Boolean = androidx.media3.effect.KlippPrecision.highPrecision): HlgRoute = when {
+        fun of(g: ClipGrade?, float: Boolean = androidx.media3.effect.KlippPrecision.highPrecision, wideGrade: Boolean = false, wideFilm: Boolean = false): HlgRoute = when {
             g == null || g.chain.all { it.isNeutral } -> SIGNAL
             g.hlgReady -> OWN
-            !float || cutsAtSdrWhite(g) -> TONE_MAPPED
+            !float || firstLimit(g, wideGrade, wideFilm) != null -> TONE_MAPPED
             else -> EXACT
         }
 
         /**
-         * An active node of [g] that stops at SDR white: a film (its tables read 0..1), a LUT or HSL curves (clamped to
+         * An active node of [g] that stops at SDR white: a film (its tables read 0..1), in the default mode a LUT or HSL curves (clamped to
          * 0..1 in the node), an OpenDRT that isn't the grade's last rendering (an SDR display picture). Only what acts:
          * a node turned off, at zero mix or with nothing set is neutral and doesn't count – nor a film turned off
          * (kept aside in filmOff), a LUT at zero mix or flat HSL curves in a node that does something else.
          */
-        fun cutsAtSdrWhite(g: ClipGrade): Boolean =
-            g.chain.any { n -> !n.isNeutral && (n.film != null || n.hasLut || n.hasHsl || n.drt != null) }
+        fun firstLimit(g: ClipGrade, wideGrade: Boolean = false, wideFilm: Boolean = false): Limit? {
+            // Film mode includes HSL and creative LUTs in the same clip, never other clips.
+            val chain = g.chain
+            val extend = wideGrade || (wideFilm && chain.any { !it.isNeutral && it.film != null })
+            return chain.firstNotNullOfOrNull { n ->
+                when {
+                    n.isNeutral -> null
+                    n.film != null && (!wideFilm || n.film.input != OpenDrt.Input.REC709.key) -> Limit.FILM
+                    !extend && n.hasLut -> Limit.LUT
+                    !extend && n.hasHsl -> Limit.HSL
+                    n.drt != null -> Limit.DRT
+                    else -> null
+                }
+            }
+        }
     }
 }
 
@@ -59,9 +74,12 @@ enum class HlgRoute {
  * What an HLG export's build made of its clips, for the receipt: filled by CompositionBuilder for that build only, so
  * an earlier attempt that failed leaves nothing in the next one's.
  */
-class HlgBuildNotes {
+class HlgBuildNotes(val shotPowers: Map<Long, Float> = emptyMap()) {
     /** HDR clips that went in [HlgRoute.TONE_MAPPED] (their freeze frames and handles with them). */
     val toneMapped: MutableSet<Long> = java.util.Collections.synchronizedSet(HashSet())
+
+    /** OpenDRT renders new HLG from a tone-mapped HDR source. Its output can exceed SDR white. */
+    @Volatile var hdrBeforeDrt = false
 
     /** The pictures of HDR clips' freeze frames and transition handles the build used. */
     val holdPictures: MutableSet<java.io.File> = java.util.Collections.synchronizedSet(LinkedHashSet())

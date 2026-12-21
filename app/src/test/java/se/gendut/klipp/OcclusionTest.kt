@@ -5,9 +5,53 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import se.gendut.klipp.engine.Occlusion
+import se.gendut.klipp.engine.ClipSnap
+import se.gendut.klipp.engine.CutSeek
+import se.gendut.klipp.engine.Kf
+import se.gendut.klipp.engine.KfKeys
+import se.gendut.klipp.engine.Ramp
+import se.gendut.klipp.engine.Seg
+import se.gendut.klipp.engine.SegSrc
 
 /** When an upper layer hides the picture below (its film is then skipped in the preview), and how long a mark lasts. */
 class OcclusionTest {
+    private val source = SegSrc.Media(1, 0.0, 1.0)
+    private val clip = ClipSnap(1, 1, "test", 0.0, 4.0, 0.0, 1.0, null)
+    private val seg = Seg(0.0, 4.0, source, clip)
+
+    @Test fun neverSkipFilmAcrossAnAnimatedRevealOrFade() {
+        val keys = listOf(Kf(0, 1.1, listOf(100.0)), Kf(1, 1.2, listOf(20.0)), Kf(2, 1.3, listOf(100.0)))
+        for (key in listOf(KfKeys.SCALE, KfKeys.OPACITY, KfKeys.POSITION, KfKeys.ROTATION)) {
+            val moving = seg.copy(clip = clip.copy(kf = mapOf(key to keys)))
+            assertFalse(Occlusion.stable(moving, 1.0, 1.5))
+            assertTrue(Occlusion.stable(moving, 1.4, 1.9))
+        }
+        assertFalse(Occlusion.stable(seg.copy(ramp = Ramp(1.1, 1.3, 0f, 1f)), 1.0, 1.5))
+        assertFalse(Occlusion.stable(seg, -0.1, 0.4))
+        assertFalse(Occlusion.stable(seg, 3.5, 4.0))
+        assertTrue(Occlusion.stable(seg, 1.0, 1.5))
+    }
+
+    @Test fun fullCoverCanHideOnlyTheUniqueLowerTail() {
+        val layer = se.gendut.klipp.engine.Layer("V1", listOf(seg))
+        val single = Occlusion.repeatedIds(listOf(layer))
+        val repeated = Occlusion.repeatedIds(listOf(layer, layer.copy(name = "V2")))
+        assertTrue(Occlusion.stableBelow(seg, 3.8, 4.3, true, single))
+        assertFalse(Occlusion.stableBelow(seg, 3.8, 4.3, false, single))
+        assertFalse(Occlusion.stableBelow(seg, 3.8, 4.3, true, repeated))
+        assertFalse(Occlusion.stableBelow(seg, 4.0, 4.3, true, single))
+        assertFalse(Occlusion.stableBelow(seg.copy(ramp = Ramp(3.9, 4.0, 1f, 0f)), 3.8, 4.3, true, single))
+        assertFalse(Occlusion.stable(seg, 3.8, 4.3))
+    }
+
+    @Test fun directStartOnlyAtTheUntrimmedOrigin() {
+        assertTrue(CutSeek.directOrigin(0.0, seg))
+        assertFalse(CutSeek.directOrigin(1.0 / 60, seg))
+        assertFalse(CutSeek.directOrigin(0.0, seg.copy(cut = true)))
+        assertFalse(CutSeek.directOrigin(0.0, seg.copy(src = SegSrc.Media(1, 2.0, 1.0))))
+        assertFalse(CutSeek.directOrigin(0.0, seg.copy(src = SegSrc.Media(1, 0.0, 0.5))))
+    }
+
     private fun covers(vw: Double = 3840.0, vh: Double = 2160.0, scale: Double = 1.0, dx: Double = 0.0, dy: Double = 0.0, rot: Double = 0.0,
                        alpha: Float = 1f, plain: Boolean = true, noAlpha: Boolean = true, geom: Boolean = true) =
         Occlusion.covers(1920.0, 1080.0, vw, vh, scale, dx, dy, rot, alpha, plain, noAlpha, geom)

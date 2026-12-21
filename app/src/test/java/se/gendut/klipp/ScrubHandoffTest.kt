@@ -319,4 +319,20 @@ class ScrubHandoffTest {
         assertEquals(Phase.CANCELLED, h.phase)
         assertFalse(h.awaitsDrawn)
     }
+
+    @Test fun aReceiptFromBeforeACutCannotRevealTheOutgoingPicture() {
+        for (fallback in listOf(false, true)) {
+            val h = ScrubHandoff()
+            val req = h.begin(a, frame, true, 0, pickWait, 1, firstSlot = true)
+            h.pickStarted(1, a, 0, 1)
+            assertFalse(h.shown(a - 2))
+            if (fallback) h.pickFailed(1, 1) else h.pickFound(1, a, 1)
+            assertFalse(h.shown(a - 1))
+            assertTrue(h.released(req, 1, a, now, now))
+            assertEquals(Phase.RELEASED, h.phase)
+            assertFalse(h.drawn(req, 1, a - 1, now, now))
+            assertTrue(h.drawn(req, 1, a, now, now))
+            assertEquals(Phase.CONFIRMED, h.phase)
+        }
+    }
 }

@@ -44,6 +44,9 @@ class PausedPick(private val post: (Result) -> Unit) {
         val flushes: Int = 1,
         /** The timeline's slot length (µs); 0: not known (only a frame presented on the slot itself counts). */
         val stepUs: Double = 0.0,
+        // A seek starting at the segment can also target a later slot. Only the
+        // first slot must never borrow a held frame from the previous segment.
+        val firstSlot: Boolean = false,
     ) {
         /**
          * How far after the slot a frame presented there still is the slot's own: an item's last frame lying just after
@@ -105,6 +108,10 @@ class PausedPick(private val post: (Result) -> Unit) {
                 state == State.IDLE -> SHOW
                 r == null || state != State.SCAN -> HOLD
                 else -> {
+                    // lastFrameAt deliberately parks outgoing frames 1–2 µs before
+                    // the cut, inside SLOT_US. Check the mapped presentation time:
+                    // a valid incoming source frame can be read slightly early.
+                    if (r.firstSlot && (presentedUs ?: tUs) < r.slotUs) return DROP
                     seen++
                     if (r.exactUs != Long.MIN_VALUE) {
                         when {

@@ -1,5 +1,8 @@
 package se.gendut.klipp
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+
 import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -267,23 +270,28 @@ internal fun FollowPersonSheet(state: EditorState, controller: ProjectController
         val got = Frames.loadTimed(ctx, Proxies.videoUri(uri), at, exact = false, lo = c.sourceIn, hi = c.sourceIn + c.duration * abs(c.speed)) ?: return@LaunchedEffect
         moving = got.second to PersonFollow.at(track, got.first)
     }
-    DockSheet("followPersonSheet", { FollowPerson.close(); onDismiss() }, canClose = { FollowPerson.progress == null }) { close ->
+    val review = FollowPerson.progress == null && !FollowPerson.looking &&
+        (FollowPerson.message != null || FollowPerson.choice?.boxes?.isEmpty() == true)
+    DockSheet("followPersonSheet", { FollowPerson.close(); onDismiss() }, canClose = { FollowPerson.progress == null },
+        low = review, placement = if (review) Placement(state, PanelTask.FOLLOW, clipId = clipId) else null) { close ->
         SheetHeader(stringResource(R.string.followperson_title)) { close() }
         val ch = FollowPerson.choice?.takeIf { it.clip == clipId }
         val shownMoving = moving?.takeIf { FollowPerson.progress == null && track != null && FollowPerson.message != null }
-        PersonPicker(
-            picture = shownMoving?.first ?: ch?.picture,
-            boxes = if (shownMoving != null) listOfNotNull(shownMoving.second) else ch?.boxes.orEmpty(),
-            chosen = if (shownMoving != null) 0 else FollowPerson.chosen,
-            followed = shownMoving != null,
-            looking = FollowPerson.looking, progress = FollowPerson.progress, message = FollowPerson.message,
-            onPick = { FollowPerson.chosen = it },
-            onFollow = { state.playing = false; FollowPerson.follow(ctx, controller) },
-            onCancel = { FollowPerson.cancel() },
-            onLookAgain = { state.playing = false; FollowPerson.tracks.remove(clipId); FollowPerson.look(ctx, controller, clipId, state.playhead) },
-            // (also when the clip is made a freeze frame with the sheet open)
-            blocked = FollowPerson.blocked ?: controller.find(clipId)?.first?.let { AnalysisGuard.reframeBlocked(it.hold) }?.takeIf { FollowPerson.progress == null },
-        )
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            PersonPicker(
+                picture = shownMoving?.first ?: ch?.picture,
+                boxes = if (shownMoving != null) listOfNotNull(shownMoving.second) else ch?.boxes.orEmpty(),
+                chosen = if (shownMoving != null) 0 else FollowPerson.chosen,
+                followed = shownMoving != null,
+                looking = FollowPerson.looking, progress = FollowPerson.progress, message = FollowPerson.message,
+                onPick = { FollowPerson.chosen = it },
+                onFollow = { state.playing = false; FollowPerson.follow(ctx, controller) },
+                onCancel = { FollowPerson.cancel() },
+                onLookAgain = { state.playing = false; FollowPerson.tracks.remove(clipId); FollowPerson.look(ctx, controller, clipId, state.playhead) },
+                // (also when the clip is made a freeze frame with the sheet open)
+                blocked = FollowPerson.blocked ?: controller.find(clipId)?.first?.let { AnalysisGuard.reframeBlocked(it.hold) }?.takeIf { FollowPerson.progress == null },
+            )
+        }
     }
 }
 

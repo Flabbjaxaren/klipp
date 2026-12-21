@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -87,8 +88,8 @@ interface MediaLibrary {
     fun dropRelinkDoubt(item: Long) {}
     /** The clips at the end of the timeline, in this order. */
     fun appendToTimeline(items: List<Long>) {}
-    /** Some missing files came from Klipp's video picker: they need the videos read permission back, not a folder. */
-    val missingFromLibrary: Boolean get() = false
+    /** Request access only to the collections used by offline media. */
+    val missingLibraryKinds: Set<VideoLibrary.Kind> get() = emptySet()
     /** Opens those files again (after the permission was given). */
     fun reopenFromLibrary() {}
     /** A ProRes file's conversion (null = not ProRes): shown on its card. */
@@ -165,21 +166,30 @@ fun MediaSheet(
                 val pickFolder = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { tree ->
                     if (tree != null) lib.relinkFromFolder(tree)
                 }
-                // files from Klipp's video picker went missing because the videos permission is gone (denied, withdrawn
-                // in the phone's settings): they come back by themselves once it is there – asked for here
                 val ctx = androidx.compose.ui.platform.LocalContext.current
-                val fromLibrary = missing > 0 && lib.missingFromLibrary
-                val askVideos = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) {
-                    if (VideoLibrary.hasAccess(ctx)) lib.reopenFromLibrary()
+                val kinds = if (missing > 0) lib.missingLibraryKinds else emptySet()
+                var permissionRevision by remember { mutableIntStateOf(0) }
+                val askMedia = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) {
+                    permissionRevision++
                 }
-                // (given in the phone's settings meanwhile: picked up when the panel opens)
-                LaunchedEffect(visible, fromLibrary) { if (visible && fromLibrary && VideoLibrary.hasAccess(ctx)) lib.reopenFromLibrary() }
+                androidx.lifecycle.compose.LifecycleResumeEffect(visible) {
+                    if (visible) permissionRevision++
+                    onPauseOrDispose {}
+                }
+                val denied = remember(kinds, permissionRevision) { kinds.filterNot { VideoLibrary.hasAccess(ctx, it) }.toSet() }
+                val requestable = remember(kinds, permissionRevision) {
+                    denied + kinds.filter { VideoLibrary.isPartial(ctx, it) }
+                }
+                LaunchedEffect(visible, kinds, permissionRevision) {
+                    if (visible && kinds.size > denied.size) lib.reopenFromLibrary()
+                }
                 if (missing > 0 && !selecting) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("media:missing"), verticalAlignment = Alignment.CenterVertically) {
                         Text(pluralStringResource(R.plurals.medialibrary_missing, missing, missing), color = K.Error, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        if (fromLibrary && !VideoLibrary.hasAccess(ctx))
-                            PillButton(stringResource(R.string.medialibrary_allow_videos), { haptics.confirm(); askVideos.launch(VideoLibrary.permissions()) }, Modifier.testTag("media:allowVideos"), filled = true)
-                        else PillButton(stringResource(R.string.medialibrary_find_in_folder), { haptics.confirm(); pickFolder.launch(null) }, Modifier.testTag("media:relink"), icon = Ic.Folder, filled = false)
+                        if (requestable.isNotEmpty()) {
+                            PillButton(stringResource(R.string.medialibrary_allow_media), { haptics.confirm(); askMedia.launch(VideoLibrary.permissionsFor(requestable)) }, Modifier.testTag("media:allowVideos"), filled = true)
+                            RoundIcon(Ic.Folder, stringResource(R.string.medialibrary_find_in_folder), modifier = Modifier.testTag("media:relink")) { pickFolder.launch(null) }
+                        } else PillButton(stringResource(R.string.medialibrary_find_in_folder), { haptics.confirm(); pickFolder.launch(null) }, Modifier.testTag("media:relink"), icon = Ic.Folder, filled = false)
                     }
                 }
                 if (selecting) {
@@ -491,9 +501,9 @@ private fun MediaCard(m: MediaInfo, uri: Uri?, used: Int, picked: Boolean, proRe
     ) {
         Box {
             // (a sound has no picture: a note; a picture has no length: its kind instead)
-            if (m.panelKind == MediaKindFilter.AUDIO) Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(K.SurfaceHighest), contentAlignment = Alignment.Center) {
+            if (m.panelKind == MediaKindFilter.AUDIO) Box(Modifier.fillMaxWidth().aspectRatio(1f).background(K.SurfaceHighest), contentAlignment = Alignment.Center) {
                 androidx.compose.material3.Icon(Ic.Note, null, tint = K.OnSurfaceVar, modifier = Modifier.size(32.dp))
-            } else Thumb(uri, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+            } else Thumb(uri, Modifier.fillMaxWidth().aspectRatio(1f))
             Text(
                 if (m.still) stringResource(R.string.medialibrary_kind_picture) else durText(m.duration), color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xAA000000)).padding(horizontal = 6.dp, vertical = 2.dp)
@@ -561,7 +571,7 @@ fun controllerLibrary(c: se.gendut.klipp.engine.ProjectController) = object : Me
     override val relinkDoubts get() = c.relinkDoubts
     override fun relinkAnyway(item: Long, uri: Uri) { c.relinkAnyway(item, uri) }
     override fun dropRelinkDoubt(item: Long) { c.dropRelinkDoubt(item) }
-    override val missingFromLibrary get() = c.missingFromLibrary
+    override val missingLibraryKinds get() = c.missingLibraryKinds
     override fun reopenFromLibrary() { c.reopenFromLibrary() }
     override fun proRes(item: Long) = c.proResStatus(item)
 }

@@ -41,7 +41,7 @@
     <string name="settings_preview_720_hint">lättast – för de tyngsta graderna</string>
     <string name="settings_preview_1080_hint">skarpt på telefonens skärm (standard)</string>
     <string name="settings_preview_other_hint">skarpare, tyngre</string>
-    <string name="preview_full_falls_behind">Förhandsvisningen hann inte med i full upplösning. Välj 1080p under Appinställningar → Videokedja → Förhandsvisningens upplösning – det ser likadant ut på telefonens skärm, och exporten görs fortfarande i full upplösning.</string>
+    <string name="preview_full_falls_behind">Uppspelningen halkade efter. Prova %1$sp under Appinställningar → Videokedja → Förhandsvisningens upplösning. Exportens upplösning påverkas inte.</string>
     <string name="settings_render_resolution">Renderingarnas upplösning</string>
     <string name="settings_render_as_preview">Som förhandsvisningen</string>
     <string name="settings_render_full">Tidslinjens upplösning</string>
@@ -121,12 +121,12 @@
     <string name="exportui_profile_high">High (effektivare)</string>
     <string name="exportui_profile_encoder">Kodarens val</string>
     <string name="exportui_color">Färg</string>
-    <string name="exportui_hdr_keep">HDR · behåll (HLG/HDR10)</string>
-    <string name="exportui_note_hdr">HDR i 10 bitar med HEVC – för HDR-skärmar. SDR-skärmar visar det mörkare/blekare.</string>
-    <string name="exportui_note_hdr_impossible">HDR går bara när klippen är filmade i HDR och telefonen kan koda HDR.</string>
+    <string name="exportui_hdr_keep">Behåll HDR från källan</string>
+    <string name="exportui_note_hdr">Första HDR-klippet avgör om filen blir HLG eller PQ. Förhandsvisningen är SDR.</string>
+    <string name="exportui_note_hdr_impossible">För att behålla källans HDR krävs HDR-material och en telefon som kan koda HDR.</string>
     <string name="exportui_note_hdr_no_pq">HDR kan inte behållas: de här klippen behåller PQ (HDR10), och telefonens kodare kan inte koda PQ.</string>
     <string name="exportui_note_hdr_no_hlg">HDR kan inte behållas: de här klippen behåller HLG, och telefonens kodare kan inte koda HLG.</string>
-    <string name="exportui_note_sdr">Rec.709 (sRGB-gamma): ser rätt ut överallt. HDR-klipp tonmappas.</string>
+    <string name="exportui_note_sdr">HDR-klipp anpassas till SDR för vanliga skärmar.</string>
     <string name="exportui_audio">Ljud</string>
     <string name="exportui_with_audio">Med ljud</string>
     <string name="exportui_without_audio">Utan ljud</string>
@@ -310,6 +310,7 @@
     <string name="realmode_overwrite">Skriv över</string>
     <string name="realmode_edit_target">Till %1$s · tryck på ett spårnamn i tidslinjen för att välja ett annat</string>
     <string name="realmode_exporting">Exporterar</string>
+    <string name="realmode_export_film">Förbereder filmeffekter · %1$d %%</string>
     <string name="realmode_export_mixing">Mixar ljudet · %1$d %%</string>
     <string name="realmode_mix_preparing">ljud: förbereds</string>
     <string name="realmode_mix_continuous">ljud: kontinuerligt</string>
@@ -367,7 +368,7 @@
         <item quantity="one">%d fil saknas</item>
         <item quantity="other">%d filer saknas</item>
     </plurals>
-    <string name="medialibrary_allow_videos">Ge åtkomst till videor</string>
+    <string name="medialibrary_allow_media">Ge medieåtkomst</string>
     <string name="medialibrary_find_in_folder">Hitta i mapp</string>
     <string name="medialibrary_relink_doubt_title">Inte samma fil</string>
     <plurals name="medialibrary_relink_doubt_text">
@@ -397,7 +398,7 @@
     <string name="videopicker_allow">Ge åtkomst</string>
     <string name="videopicker_none">Inga videor hittades på telefonen.</string>
     <string name="videopicker_clear">Rensa</string>
-    <string name="exportui_note_hlg">HLG (Rec.2100, 1000 nits). Klipp vars gradering slutar i en OpenDRT-nod får hela HDR-omfånget. Andra HDR-klipp behåller sitt, graderade eller inte – utom där en film, en LUT eller HSL-kurvor i graderingen, eller en 8-bitars videokedja (Flyttal av), skulle stanna vid SDR-vitt: de tonmappas till SDR före sin gradering. SDR-klipp, titlar och textningar omvandlas från SDR (BT.2408, vitt på 75 %). 10-bitars HEVC. Förhandsvisningen förblir SDR.</string>
+    <string name="exportui_note_hlg">SDR-video utökas till HDR. Ljusa ytor kan bli starkare. Titlar och undertexter använder referensvitt. Förhandsvisningen är SDR.</string>
     <string name="exportui_hlg_why_not">HLG: %1$s</string>
     <string name="exportplan_hlg_not_ready">HLG kräver en HDR-kodare och ingen look på tidslinjen – exporterar SDR.</string>
     <string name="videopicker_partial">Bara de videor du valde visas.</string>
@@ -475,7 +476,7 @@
     <string name="exportui_hdr_format_hevc">HEVC</string>
     <string name="exportui_hdr_format_dv">Dolby Vision 8.4</string>
     <string name="exportui_note_dv">Dolby Vision profil 8.4: samma HLG-bild, kodad av telefonens Dolby Vision-kodare, som gör den dynamiska metadatan från de exporterade bildrutorna – så klippta och graderade klipp får metadata som stämmer med det som finns i filen. Spelas som HLG där Dolby Vision saknas.</string>
-    <string name="exportplan_dv_none">Telefonen har ingen Dolby Vision-kodare – exporterar HEVC.</string>
+    <string name="exportplan_dv_none">Dolby Vision är inte tillgängligt i den här upplösningen. Exporterar HEVC i stället.</string>
     <string name="exportplan_dv_pq">Dolby Vision 8.4 bygger på HLG, och exporten behåller HDR som PQ (HDR10) eftersom det första HDR-klippet är PQ – filen blir HEVC HDR10.</string>
     <string name="playback_copy_not_whole">Den sparade filen blev inte hel (%1$d av %2$d byte) – den togs bort</string>
     <string name="playback_copy_unreadable">Den sparade filen går inte att läsa som video – den togs bort</string>
@@ -493,4 +494,18 @@
     <string name="exportui_sources_copy">Kopiera</string>
     <string name="exportui_sources_direct">På plats</string>
     <string name="exportui_sources_direct_note">På plats: en källa som ändras medan filen görs upptäcks på storlek, tid och innehåll – inte en som läggs tillbaka med sin gamla tid. Kopiera är säkert.</string>
+    <string name="hlg_affected">Visa HDR-klipp som tonmappas (%1$d)</string>
+    <string name="hlg_affected_title">HDR-klipp som tonmappas före gradering</string>
+    <string name="hlg_reason_render">OpenDRT skapar ny HLG från SDR. Ursprungliga högdagrar kan inte återskapas.</string>
+    <string name="hlg_reason_depth">Flyttal är av. Högdagrar begränsas till SDR-vitt.</string>
+    <string name="hlg_reason_film">Filmen använder en tonmappad bild. HDR för filmemulering kan bevara ursprungliga högdagrar.</string>
+    <string name="hlg_reason_lut">En LUT begränsar högdagrarna till SDR-vitt.</string>
+    <string name="hlg_reason_hsl">HSL-kurvor begränsar högdagrarna till SDR-vitt.</string>
+    <string name="hlg_reason_drt">OpenDRT före sista steget begränsar högdagrarna till SDR-vitt.</string>
+    <string name="hlg_wide_grade">Utökat HDR-omfång för HSL och LUT (beta)</string>
+    <string name="hlg_wide_hint">Behåller ljusa detaljer före HSL och LUT i kompatibla HDR-klipp. Färger kan avvika från SDR-visningen. Avsett för kreativa LUT:ar i SDR.</string>
+    <string name="hlg_wide_film">HDR för filmemulering (beta)</string>
+    <string name="hlg_wide_film_hint">Bevarar ursprungliga högdagrar i HDR-klipp med Rec.709 som filmingång. SDR-klipp hanteras automatiskt.</string>
+    <string name="hlg_match">Matcha exponering vid klipp</string>
+    <string name="hlg_match_hint">Justerar SDR-video vid export om en angränsande HDR-tagning visar samma stabila motiv. Fungerar med samma filmeffekt på båda klippen. Hoppar över manuella färgkorrigeringar.</string>
 </resources>

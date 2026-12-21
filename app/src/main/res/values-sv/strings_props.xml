@@ -126,7 +126,7 @@
     <string name="panels_voice_over">Berättarröst</string>
     <string name="panels_record">● Spela in</string>
     <string name="panels_stop">■ Stoppa</string>
-    <string name="panels_recording_hint">Spelar in – tidslinjen spelas tyst så att högtalaren inte hörs i mikrofonen.</string>
+    <string name="panels_recording_hint">Spelar in · uppspelning tystad</string>
     <string name="panels_record_hint">Spelar in från spelhuvudet medan tidslinjen spelas, och lägger inspelningen på det valda spåret.</string>
 
     <!-- MaskTrack.kt -->

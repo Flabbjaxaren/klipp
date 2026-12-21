@@ -26,13 +26,28 @@ class ContinuousPreviewTest {
 
     private fun settled(p: ContinuousPreview): ContinuousExport.Mix? {
         val end = System.currentTimeMillis() + 5000
-        var m = p.update(s, uriOf, load, 1f)
-        while (p.state == "preparing") { check(System.currentTimeMillis() < end) { "never planned" }; Thread.sleep(5); m = p.update(s, uriOf, load, 1f) }
-        return m
+        p.update(s, uriOf, load, 1f)
+        while (p.state == "preparing") {
+            check(System.currentTimeMillis() < end) { "never planned" }
+            Thread.sleep(5)
+        }
+        // The worker can publish its result between update returning null and
+        // the state check. Read the mix only after observing completion.
+        return p.update(s, uriOf, load, 1f)
     }
 
     private fun preview(planner: (Snapshot, (Long) -> Uri?, Float, android.content.Context) -> ContinuousOrder) =
         ContinuousPreview(ApplicationProvider.getApplicationContext(), { true }, planner)
+
+    @Test fun anEmptyMixDoesNotForceAPlaybackRestart() {
+        val plan = MixPlan(TrackFormat(48000, 2), 144000, emptyList())
+        val p = preview { _, _, _, _ -> ContinuousOrder.Ready(plan) }
+        try {
+            val result = checkNotNull(settled(p))
+            assertNull(result.uri)
+            assertTrue(!p.active)
+        } finally { p.release() }
+    }
 
     @Test fun aPlanningThatFailsIsAFailureNotTheOldPath() {
         val p = preview { _, _, _, _ -> throw IllegalStateException("a bug") }

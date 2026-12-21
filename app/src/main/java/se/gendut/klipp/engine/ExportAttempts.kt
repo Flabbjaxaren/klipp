@@ -17,16 +17,21 @@ internal object ExportAttempts {
     class SaveFailed(cause: Throwable) : Exception(cause.message, cause)
 
     /** The export's result, and whether it came from the 8-bit attempt after the 10-bit encode failed. */
-    data class Outcome<T>(val result: Result<T>, val eightBit: Boolean)
+    data class Outcome<T>(val result: Result<T>, val eightBit: Boolean, val usedAlternateTone: Boolean)
 
     /** [st]: the plan's settings ([ExportPlan.effective]), [tenBit] the plan's; [once] makes one attempt. */
     suspend fun <T> run(st: ExportSettings, tenBit: Boolean, anyHdr: Boolean, once: suspend (Attempt) -> Result<T>): Outcome<T> {
-        fun again(r: Result<T>) = retryable(r)
-        var r = once(Attempt(st, tenBit, hdrFallback = false))
-        if (again(r) && anyHdr) r = once(Attempt(st, tenBit, hdrFallback = true))
-        val eightBit = again(r) && tenBit
-        if (eightBit) r = once(Attempt(st.copy(hdr = false, hlg = false, dolby = false, bitDepth = 8), false, hdrFallback = false))
-        return Outcome(saved(r), eightBit)
+        suspend fun encode(settings: ExportSettings, ten: Boolean): Outcome<T> {
+            val first = once(Attempt(settings, ten, hdrFallback = false))
+            val alternate = anyHdr && retryable(first)
+            val result = if (alternate) once(Attempt(settings, ten, hdrFallback = true)) else first
+            return Outcome(result, tenBit && !ten, alternate)
+        }
+        val first = encode(st, tenBit)
+        val final = if (tenBit && retryable(first.result))
+            encode(st.copy(hdr = false, hlg = false, dolby = false, bitDepth = 8), false)
+        else first
+        return final.copy(result = saved(final.result))
     }
 
     /**

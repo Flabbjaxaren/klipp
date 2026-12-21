@@ -112,7 +112,7 @@ object VideoStill {
                    * starts it just after the frame before the one it wants ([FrameHolds.targetOf]), so the first frame
                    * read is that one; its time is then checked ([Frame.ptsUs]).
                    */
-                  startUs: Long? = null): Frame? {
+                  startUs: Long? = null, videoExpansion: Boolean = false): Frame? {
         check(Looper.myLooper() != Looper.getMainLooper())
         val app = context.applicationContext
         // (one per round at the gate: a round whose start found a stop unconfirmed started nothing – the next gets its own)
@@ -147,7 +147,7 @@ object VideoStill {
                     // (whose output is thrown away)
                     .setEffects(androidx.media3.transformer.Effects(emptyList(), listOfNotNull(
                         Headroom.decodeFor(uri),
-                        if (hlg) androidx.media3.effect.KlippHlgPass(GradeNodeEffect(GradeNode(Int.MIN_VALUE + 1, sdrToHlg = true).params())) else null,
+                        if (videoExpansion) androidx.media3.effect.KlippHlgPass(SdrHlg.Video) else if (hlg) androidx.media3.effect.KlippHlgPass(GradeNodeEffect(GradeNode(Int.MIN_VALUE + 1, sdrToHlg = true).params())) else null,
                         capture, androidx.media3.effect.Presentation.createForHeight(144),
                     )))
                     .build()

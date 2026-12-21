@@ -27,4 +27,30 @@ class ProgramBufferTest {
         assertNull(programBufferSize(0, 1080, 1080, 2376))
         assertNull(programBufferSize(1920, 1080, 0, 0))
     }
+
+    @Test fun smallMonitorFitsVisiblePixelsInBothOrientations() {
+        assertEquals(IntSize(216, 384), monitorBufferSize(IntSize(1080, 1920), IntSize(216, 384), false))
+        assertEquals(IntSize(768, 432), monitorBufferSize(IntSize(1920, 1080), IntSize(768, 432), false))
+        assertEquals(IntSize(216, 384), monitorBufferSize(IntSize(1080, 1920), IntSize(215, 383), false))
+    }
+
+    @Test fun zoomAndFullscreenKeepResolutionAndUnknownSizesAreSafe() {
+        val full = IntSize(1080, 1920)
+        assertEquals(full, monitorBufferSize(full, IntSize(216, 384), true))
+        assertEquals(full, monitorBufferSize(full, IntSize(1260, 2240), false))
+        assertEquals(full, monitorBufferSize(full, IntSize.Zero, false))
+        assertNull(monitorBufferSize(null, full, false))
+    }
+
+    @Test fun fullscreenDoesNotShrinkToThePreRotationViewport() {
+        for ((width, height) in listOf(1920 to 1080, 3840 to 2160, 1080 to 1920)) {
+            val full = programBufferSize(width, height, 1260, 2772)!!
+            val narrow = if (width > height) IntSize(1260, 709) else IntSize(709, 1260)
+            for (viewport in listOf(IntSize.Zero, narrow, full)) {
+                assertEquals(full, monitorBufferSize(full, viewport, texture = false, fullscreen = true))
+            }
+            assertEquals(if (width > height) IntSize(1262, 710) else IntSize(710, 1262),
+                monitorBufferSize(full, narrow, texture = false))
+        }
+    }
 }

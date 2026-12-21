@@ -33,6 +33,13 @@ import androidx.media3.common.util.UnstableApi;
 /** Klipp's setting for texture precision in Media3's effect chain. */
 @UnstableApi
 public final class KlippPrecision {
+  /** A clip loop can seek back after the next frame is already scheduled. Only the
+   * registered monitor surface may hold its picture. Never applies to textures. */
+  public interface MonitorHold {
+    boolean hold(android.view.Surface surface, long presentationTimeUs);
+  }
+  @androidx.annotation.Nullable public static volatile MonitorHold monitorHold;
+
   private KlippPrecision() {}
 
   /** Floating point (RGBA16F) in all texture pools when the context supports it. Default: on. */
@@ -66,20 +73,26 @@ public final class KlippPrecision {
    * frame before showed meanwhile. On only while the app waits for one frame's picture (a paused seek), never as playback
    * runs on.
    */
-  public static volatile boolean finishFrames = false;
+  public interface FrameOwner {
+    @androidx.annotation.Nullable FrameReceipt receiptFor(android.view.Surface output);
+  }
+
+  public interface FrameReceipt {
+    void drawn(long ptsUs, long presentNs, long doneNs);
+  }
 
   /** Klipp: receives every frame the chain hands to an output surface, or drops as late (the app's cut trace). */
   public interface FrameTrace {
     /** [chain]: which chain (one per player), [ptsUs]: the frame's time, [presentNs]: when it is to be shown, -1 = dropped. */
-    void onFrame(int chain, long ptsUs, long presentNs, boolean dropped);
+    void onFrame(@androidx.annotation.Nullable android.view.Surface output, int chain, long ptsUs, long presentNs, boolean dropped);
   }
 
   /** The app's frame hook (its cut trace and the playback margin); null: no cost. */
   @androidx.annotation.Nullable public static volatile FrameTrace frameTrace;
 
-  static void trace(int chain, long ptsUs, long presentNs, boolean dropped) {
+  static void trace(@androidx.annotation.Nullable android.view.Surface output, int chain, long ptsUs, long presentNs, boolean dropped) {
     FrameTrace t = frameTrace;
-    if (t != null) t.onFrame(chain, ptsUs, presentNs, dropped);
+    if (t != null) t.onFrame(output, chain, ptsUs, presentNs, dropped);
   }
 
   /** Klipp: the compositor's frames per input – queued, released, composited (the app's cut trace). */

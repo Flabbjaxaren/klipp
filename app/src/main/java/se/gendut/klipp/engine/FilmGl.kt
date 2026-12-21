@@ -29,11 +29,20 @@ class FilmEffect(val film: Film, val live: Pair<Long, Int>? = null, val main: Bo
                  /** The node's mix: the film is blended with its input by it, like the node's color (live: read from [LiveGrades]). */
                  val mix: Float = 1f,
                  /** The node's key (window, qualifier) from its color pass: the film applies only there. */
-                 val link: se.gendut.klipp.engine.NodeKeyLink? = null) : GlEffect {
+                 val link: se.gendut.klipp.engine.NodeKeyLink? = null,
+                 val wide: Boolean = false,
+                 val filmSource: VideoHdr.Kind? = null,
+                 internal val expandPrint: Boolean = false) : GlEffect {
+    private val curve = when {
+        expandPrint && film.input != OpenDrt.Input.REC709.key -> 4
+        expandPrint -> 3
+        !wide || film.effectsOnly || filmSource == null -> 1
+        else -> 2
+    }
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
         if (FilmGl.floatTargets()) {
             try {
-                return FilmGl.Program(film, live, useHdr, main, refShort, mix, link)
+                return FilmGl.Program(film, live, useHdr, main, refShort, mix, link, wide, curve)
             } catch (e: Exception) {
                 se.gendut.klipp.CrashReport.note("film: GPU path could not start (${e.message}) – color only")
             }
@@ -43,16 +52,18 @@ class FilmEffect(val film: Film, val live: Pair<Long, Int>? = null, val main: Bo
         val p = if (film.effectsOnly) GradeNode(0).params() else GradeNode(0).params().let { n ->
             GradeNode.Params(n.lift, n.gammaExp, n.gain, n.offset, n.contrast, n.pivot, n.wb, n.sat, n.hueMat, mix.coerceIn(0f, 1f), null, Spektra.composite(null, 0f, film), 1f)
         }
-        return GradeNodeEffect(p).toGlShaderProgram(context, useHdr)
+        return GradeNodeEffect(p, wideGrade = wide, filmFallback = curve).toGlShaderProgram(context, useHdr)
     }
 
-    override fun equals(other: Any?) = other is FilmEffect && other.film == film && other.live == live && other.main == main && other.refShort == refShort && other.mix == mix
-    override fun hashCode() = (((film.hashCode() * 31 + (live?.hashCode() ?: 0)) * 31 + main.hashCode()) * 31 + refShort) * 31 + mix.hashCode()
+    override fun equals(other: Any?) = other is FilmEffect && other.film == film && other.live == live && other.main == main && other.refShort == refShort && other.mix == mix && other.wide == wide && other.curve == curve
+    override fun hashCode() = (((((film.hashCode() * 31 + (live?.hashCode() ?: 0)) * 31 + main.hashCode()) * 31 + refShort) * 31 + mix.hashCode()) * 31 + wide.hashCode()) * 31 + curve
 }
 
 @UnstableApi
 object FilmGl {
     @Volatile private var probed: Boolean? = null
+    // The export dialog has no GL context. Only the renderer may run the probe.
+    internal val knownColorOnlyFallback: Boolean get() = probed == false
 
     /** EXT_disjoint_timer_query's GPU time query. */
     private const val GL_TIME_ELAPSED = 0x88BF
@@ -112,8 +123,49 @@ ivec2 reflect2(ivec2 p, ivec2 n) { return ivec2(reflectI(p.x, n.x), reflectI(p.y
     private const val HEAD = HEAD_BASE + """out vec4 outColor;
 """
 
+    // Reference white = 1 in the extended BT.709 signal. Keep one scale for
+    // all channels. Film sees its usual range, including the spatial passes.
+    // Restore the scale before key/mix so a zero mask passes the original.
+    // 0 SDR, 1 extended (effects only or a later print), 2 HDR display light,
+    // 3 SDR video printed for HDR, 4 camera Log. Both use the stock's original input.
+    internal const val FILM_RANGE = androidx.media3.effect.KlippVideoColor.GLSL + """
+uniform int uWideFilm;
+float filmPeak(vec3 c) { return max(1.0, max(c.r, max(c.g, c.b))); }
+vec3 filmDisplay(vec3 c) {
+  return videoTo2020 * (sign(c) * pow(abs(c), vec3(2.4)) * 0.203);
+}
+vec3 filmBase(vec3 c) {
+  if (uWideFilm == 0 || uWideFilm >= 3) return c;
+  if (uWideFilm == 1) return max(c, vec3(0.0)) / filmPeak(c);
+  // Print the same colours as the SDR monitor, including bright saturated lights.
+  return videoSdr(filmDisplay(c));
+}
+// The unprinted side of a partial mix or mask must reach the same HDR
+// values as an ungraded video. Convert it to the print's working space.
+vec3 filmDry(vec3 src, float amount) {
+  if (uWideFilm != 3 || amount >= 1.0) return src;
+  vec3 light = videoTo709 * videoHdr(src) / 0.203;
+  return sign(light) * pow(abs(light), vec3(1.0 / 2.4));
+}
+vec3 filmResult(vec3 src, vec3 result) {
+  // The colour-only fallback lacks the camera decode table. Keep its
+  // original print instead of treating Log codes as display light.
+  if (uWideFilm == 0 || uWideFilm == 4) return result;
+  if (uWideFilm == 1) return result * filmPeak(src) + min(src, vec3(0.0));
+  // Restore only the luminance above reference white. A single hot channel
+  // must not change the stock's input colour or tint the resulting print.
+  // Use the pre-print signal for the highlight scale. The print has already
+  // compressed these differences and must not itself be inverse tone mapped.
+  vec3 display = uWideFilm == 3 ? videoHdr(src) : filmDisplay(src);
+  float y = dot(videoLuma, display);
+  float scale = pow(max(1.0, y / 0.203), 1.0 / 2.4);
+  float limit = pow(1.0 / 0.203, 1.0 / 2.4) / filmPeak(result);
+  return result * min(scale, limit);
+}
+"""
+
     /** The input (code values) → the film's raw exposure; the image is mirrored out to the padded size. */
-    private const val EXPOSE = HEAD + """
+    private const val EXPOSE = HEAD + FILM_RANGE + """
 uniform sampler2D uIn;
 uniform ivec2 uInSize;
 uniform sampler2D uDecode;
@@ -124,7 +176,7 @@ uniform float uEv;
 float dec(float v) { return texture(uDecode, vec2((clamp(v, 0.0, 1.0) * (uDecodeN - 1.0) + 0.5) / uDecodeN, 0.5)).r; }
 void main() {
   ivec2 p = reflect2(ivec2(gl_FragCoord.xy), uInSize);
-  vec3 c = texelFetch(uIn, p, 0).rgb;
+  vec3 c = filmBase(texelFetch(uIn, p, 0).rgb);
   vec3 lin = max(vec3(dec(c.r), dec(c.g), dec(c.b)), vec3(0.0));
   float m = max(lin.r, max(lin.g, lin.b));
   vec3 raw = vec3(0.0);
@@ -163,14 +215,14 @@ void main() {
   float x0 = clamp(0.184 * exp2(uProtectEv), 0.0, mx);
   if (mx > 0.0 && x0 < mx) {
     float a = pow(28.0, 1.0 - uRange);
-    float nx0 = x0 / mx;
-    float den = exp(a * (1.0 - nx0)) - a * (1.0 - nx0) - 1.0;
-    if (den > 0.0) {
-      float scale = (exp2(uBoostEv) - 1.0) / den * mx;
-      vec3 dx = max(x - vec3(x0), vec3(0.0)) / mx;
-      vec3 b = scale * (exp(a * dx) - a * dx - vec3(1.0));
-      x = mix(x, x + b, step(vec3(x0), x) * (1.0 - step(x, vec3(x0))));
-    }
+    // mx is a spatial average. Keep point lights above it at the requested gain.
+    // Normalize before scaling, using the quadratic limit near the protected range.
+    float t = a * ((mx - x0) / mx);
+    vec3 u = (clamp(x, vec3(x0), vec3(mx)) - x0) / (mx - x0);
+    vec3 v = t * u;
+    vec3 ratio = t < 0.01 ? u * u :
+        max(exp(v) - v - 1.0, vec3(0.0)) / (exp(t) - t - 1.0);
+    x += (exp2(uBoostEv) - 1.0) * min(x, max(x, vec3(mx)) * ratio);
   }
   outColor = vec4(x, 1.0);
 }
@@ -464,7 +516,7 @@ void main() {
 """
 
     /** Last: the scanner's sharpening (vertical half of the blur here), the display encoding. */
-    private const val FINAL = HEAD + """
+    private const val FINAL = HEAD + FILM_RANGE + """
 uniform sampler2D uL;
 uniform int uSharp;
 uniform sampler2D uH;
@@ -498,11 +550,36 @@ vec3 encodeLin(vec3 lin) {
   vec3 u = sqrt(sqrt(clamp(lin / uLinMax, 0.0, 1.0)));
   return vec3(tab(uEncode, uEncodeN, u.r), tab(uEncode, uEncodeN, u.g), tab(uEncode, uEncodeN, u.b));
 }
+uniform vec3 uSceneY;
+vec3 cameraLight(vec3 c) {
+  return vec3(tab(uDecode, uDecodeN, c.r), tab(uDecode, uDecodeN, c.g), tab(uDecode, uDecodeN, c.b));
+}
+vec3 logPrint(vec3 c, vec3 result) {
+  // Use the same scene-linear decode as EXPOSE. Y=1 is diffuse white.
+  // A smooth shoulder in stops leaves everything below it untouched
+  // and approaches the 1000 nit target without flattening bright lights.
+  float y = dot(uSceneY, cameraLight(c));
+  float stops = log2(max(1.0, y));
+  float s2 = stops * stops;
+  float gain = 1.0 + (1.0 / 0.203 - 1.0) * s2 / (s2 + 5.0);
+  return result * pow(gain, 1.0 / 2.4);
+}
 vec3 keepColors(vec3 l, vec3 c) {
-  vec3 f0 = clamp(texture(uLut, (clamp(c, 0.0, 1.0) * (uLutN - 1.0) + 0.5) / uLutN).rgb, 0.0, 1.0);
+  // The denominator is particularly sensitive to interpolation near
+  // black. Match FilmFx.trilinear with highp weights at the LUT edges too.
+  vec3 pos = clamp(c, 0.0, 1.0) * (uLutN - 1.0);
+  ivec3 cell = min(ivec3(pos), ivec3(int(uLutN) - 2));
+  vec3 w = pos - vec3(cell);
+  vec3 lo = mix(
+      mix(texelFetch(uLut, cell, 0).rgb, texelFetch(uLut, cell + ivec3(1,0,0), 0).rgb, w.x),
+      mix(texelFetch(uLut, cell + ivec3(0,1,0), 0).rgb, texelFetch(uLut, cell + ivec3(1,1,0), 0).rgb, w.x), w.y);
+  vec3 hi = mix(
+      mix(texelFetch(uLut, cell + ivec3(0,0,1), 0).rgb, texelFetch(uLut, cell + ivec3(1,0,1), 0).rgb, w.x),
+      mix(texelFetch(uLut, cell + ivec3(0,1,1), 0).rgb, texelFetch(uLut, cell + ivec3(1,1,1), 0).rgb, w.x), w.y);
+  vec3 f0 = clamp(mix(lo, hi, w.z), 0.0, 1.0);
   vec3 l0 = uDisplay == 1 ? pow(f0, vec3(2.4)) : vec3(dsp(f0.r), dsp(f0.g), dsp(f0.b));
   vec3 r = clamp((l + vec3(0.002)) / (l0 + vec3(0.002)), 0.0, 16.0);
-  vec3 lin = vec3(tab(uDecode, uDecodeN, c.r), tab(uDecode, uDecodeN, c.g), tab(uDecode, uDecodeN, c.b));
+  vec3 lin = cameraLight(c);
   // as a change in code values (below a log curve's black the code stays)
   return c + encodeLin(lin * r) - encodeLin(lin);
 }
@@ -519,14 +596,15 @@ void main() {
   }
   l = clamp(l, 0.0, 1.0);
   vec4 src = texelFetch(uA, p, 0);
-  vec3 o = uKeep == 1 ? keepColors(l, src.rgb) : (uDisplay == 1 ? pow(l, vec3(1.0 / 2.4)) : vec3(enc(l.r), enc(l.g), enc(l.b)));
+  vec3 o = uKeep == 1 ? keepColors(l, filmBase(src.rgb)) : (uDisplay == 1 ? pow(l, vec3(1.0 / 2.4)) : vec3(enc(l.r), enc(l.g), enc(l.b)));
   float m = uMix * (uUseKey == 1 ? texelFetch(uKey, p, 0).r : 1.0);
-  outColor = vec4(mix(src.rgb, o, m), src.a);
+  vec3 printed = uWideFilm == 4 ? logPrint(src.rgb, o) : filmResult(src.rgb, o);
+  outColor = vec4(mix(filmDry(src.rgb, m), printed, m), src.a);
 }
 """
 
     /** Fallback: color only (spektrafilm's chain baked into a LUT), if the float path fails on the phone. */
-    private const val COLOR_ONLY = HEAD + """
+    private const val COLOR_ONLY = HEAD + FILM_RANGE + """
 uniform sampler2D uIn;
 uniform sampler3D uLut;
 uniform float uLutN;
@@ -538,7 +616,9 @@ uniform sampler2D uKey;
 void main() {
   vec4 c = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0);
   float m = uMix * (uUseKey == 1 ? texelFetch(uKey, ivec2(gl_FragCoord.xy), 0).r : 1.0);
-  outColor = uPass == 1 ? c : vec4(mix(c.rgb, texture(uLut, (clamp(c.rgb, 0.0, 1.0) * (uLutN - 1.0) + 0.5) / uLutN).rgb, m), c.a);
+  vec3 base = clamp(filmBase(c.rgb), 0.0, 1.0);
+  vec3 color = texture(uLut, (base * (uLutN - 1.0) + 0.5) / uLutN).rgb;
+  outColor = uPass == 1 ? c : vec4(mix(filmDry(c.rgb, m), filmResult(c.rgb, color), m), c.a);
 }
 """
 
@@ -659,7 +739,8 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
     /** [main]: in the main player's chain (see Occlusion.hideMain). */
     class Program(private var film: Film, private val live: Pair<Long, Int>?, useHdr: Boolean, private val main: Boolean = false,
                   private val refShort: Int = 0, private val fixedMix: Float = 1f,
-                  private val link: se.gendut.klipp.engine.NodeKeyLink? = null) : BaseGlShaderProgram(useHdr, 1) {
+                  private val link: se.gendut.klipp.engine.NodeKeyLink? = null,
+                  private val wide: Boolean = false, private val curve: Int = 1) : BaseGlShaderProgram(useHdr, 1) {
         /** The node's key texture this frame (its window/qualifier); none = the film applies everywhere. */
         private fun bindKey(p: Prog) {
             val k = link?.key()
@@ -689,6 +770,7 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
         private var setup: FilmFx.Setup = FilmFx.setup(film)
         /** The float path failed at runtime (e.g. out of GPU memory): color only from here on. */
         private var broken = false
+        internal val usingColorOnly: Boolean get() = broken
         private var colorOnly: Prog? = null
         private var tColor = 0
         private var colorFor: Film? = null
@@ -775,8 +857,13 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         }
 
+        // Program-local, used only by the owning GL thread. glUniform1fv copies
+        // synchronously, so a single zero-padded buffer covers every blur pass.
+        private val kernel = FloatArray(24)
+        private val previousFbo = IntArray(1)
+        private val viewport = IntArray(4)
         private fun taps(p: Prog, k: FloatArray) {
-            val a = FloatArray(24); k.copyInto(a)
+            val a = kernel.apply { fill(0f) }; k.copyInto(a)
             p.i1("uR", k.size / 2)
             p.fv("uK", a)
         }
@@ -839,7 +926,7 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
                 blurH4.i2("uSrcSize", src.w, src.h)
                 blurH4.i1("uR", r)
                 for (i in 0 until 4) {
-                    val a = FloatArray(24)
+                    val a = kernel.apply { fill(0f) }
                     if (i < hEls.size) { val k = FilmFx.Pyramid.TAPS[hEls[i]]; k.copyInto(a, r - k.size / 2) }
                     blurH4.fv("uK$i", a)
                 }
@@ -849,7 +936,8 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
                 subMark?.invoke("$tag:h4")
             }
             // 2. the coarser levels: the elements (the chain) level by level, as in pyramidSplit
-            val maxK = (0 until fit.count).filter { used(fit, it) }.maxOfOrNull { els[it].k } ?: 0
+            var maxK = 0
+            for (i in 0 until fit.count) if (used(fit, i)) maxK = maxOf(maxK, els[i].k)
             for (e in els.indices) {
                 if (!need[e]) continue
                 val el = els[e]
@@ -914,7 +1002,7 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
                 val e = k0.getOrNull(i)
                 blurVSum.tex("uH$i", GLES20.GL_TEXTURE_2D, (e?.let { hTex.getValue(it) } ?: src).id)
                 val k = e?.let { FilmFx.Pyramid.TAPS[it] } ?: floatArrayOf(1f)
-                val a = FloatArray(24); k.copyInto(a)
+                val a = kernel.apply { fill(0f) }; k.copyInto(a)
                 blurVSum.i1("uR$i", k.size / 2)
                 blurVSum.fv("uK$i", a)
                 val wv = e?.let { wOf(fit, it + 1) } ?: floatArrayOf(0f, 0f, 0f)
@@ -929,7 +1017,8 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
         private fun pyramidSplit(src: Tex, fit: FilmFx.Fit, tmp: Tex, a: Tex, b: Tex, tag: String): Tex {
             val els = FilmFx.Pyramid.ELS
             val need = FilmFx.Pyramid.needed(fit)
-            val maxK = (0 until fit.count).filter { used(fit, it) }.maxOfOrNull { els[it].k } ?: 0
+            var maxK = 0
+            for (i in 0 until fit.count) if (used(fit, i)) maxK = maxOf(maxK, els[i].k)
             // coarser levels: the elements (the chain) level by level
             for (e in els.indices) {
                 if (!need[e]) continue
@@ -1011,8 +1100,8 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
             if (main && live != null) Occlusion.filmed(live.first)
             live?.let { LiveGrades.get(it) }?.film?.let { f -> if (f != film) adopt(f) }
             if (broken) { drawColorOnly(inputTexId, presentationTimeUs); return }
-            val prevFbo = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, prevFbo, 0)
-            val vp = IntArray(4); GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vp, 0)
+            val prevFbo = previousFbo; GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, prevFbo, 0)
+            val vp = viewport; GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vp, 0)
             try {
                 drawFilm(inputTexId, presentationTimeUs, prevFbo[0], vp)
             } catch (e: Exception) {
@@ -1059,6 +1148,7 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
                 p.use()
                 p.tex("uIn", GLES20.GL_TEXTURE_2D, inputTexId)
                 p.tex("uLut", GLES30.GL_TEXTURE_3D, lut)
+                p.i1("uWideFilm", if (wide) curve else 0)
                 p.i1("uPass", if (film.effectsOnly) 1 else 0)
                 p.f1("uMix", mixNow())
                 bindKey(p)
@@ -1087,6 +1177,7 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
                 // 1. exposure
                 target(f0)
                 expose.use()
+                expose.i1("uWideFilm", if (wide) curve else 0)
                 expose.tex("uIn", GLES20.GL_TEXTURE_2D, inputTexId)
                 expose.i2("uInSize", w, h)
                 expose.tex("uDecode", GLES20.GL_TEXTURE_2D, tDecode)
@@ -1232,6 +1323,7 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
                 taps(final, us ?: floatArrayOf(1f))
                 final.f1("uAmount", s.f.sharpen)
                 final.i1("uDisplay", s.f.display)
+                final.i1("uWideFilm", if (wide) curve else 0)
                 final.tex("uA", GLES20.GL_TEXTURE_2D, inputTexId)
                 final.f1("uMix", mixNow())
                 bindKey(final)
@@ -1241,9 +1333,13 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
                 final.tex("uLut", GLES30.GL_TEXTURE_3D, keepLut)
                 final.tex("uDecode", GLES20.GL_TEXTURE_2D, tDecode)
                 final.tex("uEncode", GLES20.GL_TEXTURE_2D, if (tEncode != 0) tEncode else tDecode)
+                if (curve == 4) {
+                    val xyz = OpenDrt.Input.of(s.f.input).gamut
+                    final.f3("uSceneY", xyz[3], xyz[4], xyz[5])
+                }
+                if (curve == 4 || s.f.effectsOnly) final.f1("uDecodeN", FilmFx.DECODE_N.toFloat())
                 if (s.f.effectsOnly) {
                     final.f1("uLutN", Spektra.composite(null, 0f, film).size.toFloat())
-                    final.f1("uDecodeN", FilmFx.DECODE_N.toFloat())
                     final.f1("uEncodeN", FilmFx.ENCODE_N.toFloat())
                     final.f1("uLinMax", s.linMax)
                 }

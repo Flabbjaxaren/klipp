@@ -178,10 +178,21 @@ object FilmFx {
         val n = 2 * r + 1
         val psf = Array(n) { yi -> DoubleArray(n) { xi -> val x = (xi - r).toDouble(); val y = (yi - r).toDouble(); exp(-sqrt(x * x + y * y) / lambda) / (2 * PI * lambda * lambda) } }
         val sum = psf.sumOf { it.sum() }
-        return sum to { fx, fy ->
+        // The fit samples the same 30 frequencies on both axes, for all three channels.
+        // Keep the exact dot-product order, including for off-grid evaluations.
+        fun axis(f: Double) = DoubleArray(n) { cos(2 * PI * f * (it - r)) }
+        fun dot(a: DoubleArray, b: DoubleArray): Double {
             var v = 0.0
-            for (yi in 0 until n) { val cy = cos(2 * PI * fy * (yi - r)); var row = 0.0; for (xi in 0 until n) row += psf[yi][xi] * cos(2 * PI * fx * (xi - r)); v += row * cy }
-            v
+            for (i in a.indices) v += a[i] * b[i]
+            return v
+        }
+        val axes = Array(FREQ1.size) { axis(FREQ1[it]) }
+        fun rows(x: DoubleArray) = DoubleArray(n) { dot(psf[it], x) }
+        val horizontal = Array(axes.size) { rows(axes[it]) }
+        return sum to { fx, fy ->
+            val x = FREQ1.binarySearch(fx)
+            val y = FREQ1.binarySearch(fy)
+            dot(if (x >= 0) horizontal[x] else rows(axis(fx)), if (y >= 0) axes[y] else axis(fy))
         }
     }
 
@@ -456,23 +467,34 @@ object FilmFx {
     private val FX = DoubleArray(FREQ1.size * FREQ1.size) { FREQ1[it % FREQ1.size] }
     private val FY = DoubleArray(FREQ1.size * FREQ1.size) { FREQ1[it / FREQ1.size] }
 
+    // Independent of the image dimensions. A fit uses a prefix of these columns.
+    private val responses by lazy {
+        Array(Pyramid.ELS.size) { e -> DoubleArray(FX.size) { Pyramid.mtf(e, FX[it], FY[it]) } }
+    }
+
     /** The kernel as weights over the pyramid's elements (those needed and that the image can hold). */
     fun fit(k: Kernel, w: Int, h: Int, exclude: Set<Int> = emptySet()): Fit {
         if (k === Kernel.ID) return Fit.ID
+        return fitSamples(k, w, h, exclude, sample(k))
+    }
+
+    private fun sample(k: Kernel) = Array(3) { c -> DoubleArray(FX.size) { k.mtf[c](FX[it], FY[it]) } }
+
+    private fun fitSamples(k: Kernel, w: Int, h: Int, exclude: Set<Int>, samples: Array<DoubleArray>): Fit {
         val usable = Pyramid.usable(w, h)
         // elements up to ~4 times the kernel's largest scale (the small full-resolution ones always)
         val count = (0 until usable).lastOrNull { e -> Pyramid.ELS[e].k == 0 || Pyramid.ELS[e].sigma <= 4 * k.scalePx + 2 }?.plus(1) ?: 0
         val cols = count + 1
         val m = FX.size
         // (excluded elements: column zero – they never get any weight)
-        val a = Array(m) { r -> DoubleArray(cols) { j -> if (j == 0) 1.0 else if ((j - 1) in exclude) 0.0 else Pyramid.mtf(j - 1, FX[r], FY[r]) } }
+        val a = Array(m) { r -> DoubleArray(cols) { j -> if (j == 0) 1.0 else if ((j - 1) in exclude) 0.0 else responses[j - 1][r] } }
         // f = 0 weighs heavily: the energy (the kernel's sum) must match
         val rowW = DoubleArray(m) { if (it == 0) 30.0 else 1.0 }
+        val aw = Array(m) { r -> DoubleArray(cols) { a[r][it] * rowW[r] } }
         val out = Array(3) { FloatArray(cols) }
         var maxErr = 0.0
         for (c in 0..2) {
-            val b = DoubleArray(m) { k.mtf[c](FX[it], FY[it]) }
-            val aw = Array(m) { r -> DoubleArray(cols) { a[r][it] * rowW[r] } }
+            val b = samples[c]
             val bw = DoubleArray(m) { b[it] * rowW[it] }
             val x = nnls(aw, bw)
             val sum = x.sum()
@@ -491,8 +513,12 @@ object FilmFx {
      * the coarsest level (it decides how much the image is padded) are removed one at a time as long as the error stays
      * below [tol] (or below the full fit's error, if that is larger).
      */
-    fun fitLean(k: Kernel, w: Int, h: Int, tol: Double = 0.002): Fit {
-        var best = fit(k, w, h)
+    fun fitLean(k: Kernel, w: Int, h: Int, tol: Double = 0.002, checkpoint: () -> Unit = {}): Fit {
+        checkpoint()
+        if (k === Kernel.ID) return Fit.ID
+        // Excluding a column changes the basis, never the target filter.
+        val samples = sample(k)
+        var best = fitSamples(k, w, h, emptySet(), samples)
         if (best.count == 0) return best
         val limit = max(tol, best.maxError)
         val excluded = HashSet<Int>()
@@ -506,7 +532,8 @@ object FilmFx {
             val cands = u.filter { Pyramid.ELS[it].k == 0 }.sortedBy { e -> (0..2).sumOf { best.w[it][e + 1].toDouble() } } +
                 u.filter { top > 0 && Pyramid.ELS[it].k == top }
             for (e in cands) {
-                val f = fit(k, w, h, excluded + e)
+                checkpoint()
+                val f = fitSamples(k, w, h, excluded + e, samples)
                 if (f.maxError <= limit) { excluded += e; best = f; changed = true; break }
             }
         }
@@ -522,11 +549,27 @@ object FilmFx {
             val r = DoubleArray(m) { i -> b[i] - (0 until n).sumOf { a[i][it] * x[it] } }
             return DoubleArray(n) { j -> (0 until m).sumOf { a[it][j] * r[it] } }
         }
+        // The active set changes one column at a time. Reuse its dot products.
+        val products = Array(n) { DoubleArray(n) { Double.NaN } }
+        val rhs = DoubleArray(n) { Double.NaN }
+        fun product(i: Int, j: Int): Double {
+            if (products[i][j].isNaN()) {
+                var sum = 0.0
+                for (r in 0 until m) sum += a[r][i] * a[r][j]
+                products[i][j] = sum
+                products[j][i] = sum
+            }
+            return products[i][j]
+        }
         fun solvePassive(): DoubleArray {
             val idx = (0 until n).filter { passive[it] }
             val k = idx.size
-            val ata = Array(k) { p -> DoubleArray(k) { q -> (0 until m).sumOf { a[it][idx[p]] * a[it][idx[q]] } + if (p == q) 1e-12 else 0.0 } }
-            val atb = DoubleArray(k) { p -> (0 until m).sumOf { a[it][idx[p]] * b[it] } }
+            val ata = Array(k) { p -> DoubleArray(k) { q -> product(idx[p], idx[q]) + if (p == q) 1e-12 else 0.0 } }
+            val atb = DoubleArray(k) { p ->
+                val j = idx[p]
+                if (rhs[j].isNaN()) rhs[j] = (0 until m).sumOf { a[it][j] * b[it] }
+                rhs[j]
+            }
             val z = solve(ata, atb)
             val s = DoubleArray(n)
             for (p in 0 until k) s[idx[p]] = z[p]
@@ -695,8 +738,8 @@ object FilmFx {
          * The kernels and the grain for an image ([w]×[h] pixels): the pixel's size on the film follows the format.
          * [refShort]: the short side this clip's film has in the export (its original's); 0 = this image's own.
          */
-        fun forImage(w: Int, h: Int, refShort: Int = 0): Frame = synchronized(frames) {
-            frames.getOrPut(Triple(w, h, refShort)) { Frame(this, w, h, refShort) }
+        fun forImage(w: Int, h: Int, refShort: Int = 0, checkpoint: () -> Unit = {}): Frame = synchronized(frames) {
+            frames.getOrPut(Triple(w, h, refShort)) { Frame(this, w, h, refShort, checkpoint) }
         }
         private val frames = object : LinkedHashMap<Triple<Int, Int, Int>, Frame>(4, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Triple<Int, Int, Int>, Frame>?) = size > 4
@@ -758,10 +801,12 @@ object FilmFx {
      * shrink with it ([pxScale]) – otherwise the preview showed wider sharpening halos and softer grain than the export.
      * At the export's size (or without [refShort]) the scale is exactly 1.
      */
-    class Frame(val s: Setup, val w: Int, val h: Int, val refShort: Int = 0) {
+    class Frame(val s: Setup, val w: Int, val h: Int, val refShort: Int = 0, checkpoint: () -> Unit = {}) {
+        init { checkpoint() }
         val pxScale: Double = if (refShort > 0) minOf(w, h).toDouble() / refShort else 1.0
         val pixelUm = s.f.format * 1000.0 / max(w, h)
         val camera: Fit = fit(cameraKernel(s.f, s.sp, pixelUm), w, h)
+        init { checkpoint() }
         val couplers: Fit? = if (s.couplersOn) couplerKernel(s.sp, pixelUm)?.let { fit(it, w, h) } else null
         val grainOn = s.f.grain
         // per [layer·3 + channel]: grains per pixel (n), the density of one grain (od), the layer's min and max
@@ -799,7 +844,7 @@ object FilmFx {
         val unsharp: FloatArray? = if (s.f.sharpen > 0f && s.sp.unsharpSigma > 0) smallTaps(s.sp.unsharpSigma * pxScale) else null
         /** The enlarger's diffusion filter (on the paper's exposure), null = none. */
         val enlarger: Fit? = if (!s.printing || s.f.enlargerDiffusion == null) null else
-            diffusionKernel(s.f.enlargerDiffusion, s.f.enlargerDiffusionStrength, pixelUm).let { k -> fitLean(k, w, h).takeUnless { it.isIdentity } }
+            diffusionKernel(s.f.enlargerDiffusion, s.f.enlargerDiffusionStrength, pixelUm).let { k -> fitLean(k, w, h, checkpoint = checkpoint).takeUnless { it.isIdentity } }
         /** The scanner's blur (before sharpening), null = none. */
         val scanBlur: FloatArray? = if (s.f.scanBlur > 0f) smallTaps((s.f.scanBlur * pxScale).coerceAtMost(3.5)) else null
     }
@@ -1130,9 +1175,16 @@ object FilmFx {
      */
     fun boost(raw: FloatArray, f: Film, maxRaw: Double) {
         val b = boostParams(f, maxRaw) ?: return
+        val gain = 2.0.pow(f.boostEv.toDouble())
         for (i in raw.indices) {
             val x = raw[i].toDouble()
-            if (x > b.x0) { val dx = (x - b.x0) * b.inv; raw[i] = (x + b.scale * (exp(b.a * dx) - b.a * dx - 1.0)).toFloat() }
+            // The averaged reference can be dimmer than a point light. Never extrapolate
+            // the exponential past the requested gain (same limit as FilmGl.BOOST).
+            if (x >= maxRaw) raw[i] = (x * gain).toFloat()
+            else if (x > b.x0) {
+                val v = b.a * (x - b.x0) * b.inv
+                raw[i] = (x + b.scale * (kotlin.math.expm1(v) - v)).toFloat()
+            }
         }
     }
 
@@ -1168,7 +1220,7 @@ object FilmFx {
         if (x0 == maxRaw) return null
         val a = 28.0.pow(1.0 - f.boostRange.toDouble().coerceIn(0.0, 1.0))
         val nx0 = x0 / maxRaw
-        val denom = exp(a * (1 - nx0)) - a * (1 - nx0) - 1
+        val denom = kotlin.math.expm1(a * (1 - nx0)) - a * (1 - nx0)
         if (denom <= 0) return null
         val k = (2.0.pow(f.boostEv.toDouble()) - 1) / denom
         return Boost(x0, a, 1.0 / maxRaw, k * maxRaw)

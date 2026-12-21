@@ -58,6 +58,7 @@ class ScrubHandoff {
     var phase = Phase.IDLE
         private set
     private var targetUs = 0L
+    private var firstSlot = false
     private var frameUs = 0L
     private var pickGen = NO_PICK
     /** The composition the awaited frames come from (a rebuild's new one when the pick is started again for it). */
@@ -100,9 +101,10 @@ class ScrubHandoff {
      * frames coming from composition [composition]: [paused] – a paused pick chooses its frame – or a plain seek.
      * Returns its id; every earlier request is over.
      */
-    fun begin(targetUs: Long, frameUs: Long, paused: Boolean, nowMs: Long, pickWaitMs: Long, composition: Int = 0): Int {
+    fun begin(targetUs: Long, frameUs: Long, paused: Boolean, nowMs: Long, pickWaitMs: Long, composition: Int = 0, firstSlot: Boolean = false): Int {
         request++
         this.targetUs = targetUs
+        this.firstSlot = firstSlot
         this.frameUs = frameUs.coerceAtLeast(1L)
         pickGen = NO_PICK
         compGen = composition
@@ -183,6 +185,9 @@ class ScrubHandoff {
      */
     fun released(request: Int, composition: Int, timelineUs: Long, releaseNs: Long, reportedNs: Long, nowMs: Long = reportedNs / 1_000_000): Boolean {
         if (request != this.request || composition != compGen) return false
+        // Never let timestamp slack confirm a different item, even for an
+        // early callback queued before the paused pick or for a fallback seek.
+        if (firstSlot && timelineUs < targetUs) return false
         val as_ = if (phase == Phase.UNCONFIRMED) lateAs else phase
         val ok = when (as_) {
             Phase.FOUND -> kotlin.math.abs(timelineUs - foundUs) <= SLACK_US
@@ -228,6 +233,9 @@ class ScrubHandoff {
      */
     fun drawn(request: Int, composition: Int, timelineUs: Long, presentNs: Long, doneNs: Long): Boolean {
         if (request != this.request || composition != compGen) return false
+        // Never let timestamp slack confirm a different item, even for an
+        // early callback queued before the paused pick or for a fallback seek.
+        if (firstSlot && timelineUs < targetUs) return false
         when (phase) {
             Phase.RELEASED -> if (isReleased(timelineUs, presentNs)) { confirm(doneNs); return true }
             // (kept: its receipt – or the pick's result, which makes one of an earlier report – may come after it)

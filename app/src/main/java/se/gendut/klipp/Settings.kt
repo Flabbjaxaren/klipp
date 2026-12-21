@@ -129,8 +129,14 @@ object AppPrefs {
 
     /** The picture's share of the width in landscape (the rest is the timeline). */
     const val LANDSCAPE_SPLIT = 0.46f
-    fun landscapeSplit(c: Context): Float = p(c).getFloat("landscapeSplit", LANDSCAPE_SPLIT).coerceIn(0.3f, 0.75f)
-    fun setLandscapeSplit(c: Context, f: Float) { p(c).edit().putFloat("landscapeSplit", f).apply() }
+    private fun splitKey(project: String?) = if (project == null) "landscapeSplit" else "split:$project"
+    fun landscapeSplit(c: Context, project: String? = null): Float =
+        p(c).getFloat(splitKey(project), LANDSCAPE_SPLIT).coerceIn(0.3f, 0.75f)
+    fun setLandscapeSplit(c: Context, f: Float, project: String? = null) {
+        val edit = p(c).edit()
+        if (f == LANDSCAPE_SPLIT) edit.remove(splitKey(project)) else edit.putFloat(splitKey(project), f)
+        edit.apply()
+    }
 
     /**
      * The program monitor's height in portrait (dp) per picture shape (key: width/height, 3 decimals); 0 = fit the

@@ -25,8 +25,8 @@ class HlgSdrNoteTest {
 
     @Test fun everyGradeEndsInOpenDrtNoNote() = assertNull(hlgSdrNote(listOf(drt, drt)))
 
-    @Test fun noOpenDrtAtAllSaysItIsSdrInHlg() =
-        assertEquals(Str.t(R.string.app_hlg_none_graded), hlgSdrNote(listOf(film)))
+    @Test fun aFilmPrintDoesNotRequireOpenDrt() =
+        assertEquals(Str.t(R.string.app_hlg_film_print), hlgSdrNote(listOf(film)))
 
     @Test fun nothingGradedIsSdrInHlgToo() = assertEquals(Str.t(R.string.app_hlg_none_graded), hlgSdrNote(emptyList()))
 
@@ -38,11 +38,10 @@ class HlgSdrNoteTest {
         assertTrue(n, n.startsWith("1 "))
     }
 
-    @Test fun aFilmClipBesideOpenDrtIsCountedWithItsReason() {
-        val n = hlgSdrNote(listOf(drt, film, drt))!!
-        assertTrue(n, n.startsWith("1 "))
-        assertTrue(n, n.contains("75 %"))
-        assertTrue(n, n.contains(Str.t(R.string.app_hlg_no_drt, "Film")))
+    @Test fun aFilmClipBesideOpenDrtOrNativeHdrNeedsNoExtraNode() {
+        val note = Str.t(R.string.app_hlg_film_print)
+        assertEquals(note, hlgSdrNote(listOf(drt, film, drt)))
+        assertEquals(note, hlgSdrNote(listOf(film), hdrIn = true))
     }
 
     @Test fun anOpenDrtNodeAtHalfMixSaysSo() {

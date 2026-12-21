@@ -177,6 +177,11 @@ public interface VideoSink {
    */
   void flush(boolean resetPosition);
 
+  /** Klipp: completed graph flushes on the playback thread, or -1 without a graph counter. */
+  default long klippGraphGeneration() {
+    return -1;
+  }
+
   /**
    * Returns whether the video sink is able to immediately render media to its output surface from
    * the current position.

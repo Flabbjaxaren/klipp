@@ -277,7 +277,7 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
         uri?.let { backend.import(it) }
     }
     // files a failed export couldn't put back (the user's earlier package): saved elsewhere or removed from here
-    val kept by produceState(emptyList<Pair<String, String>>(), backend, backend.revision) {
+    val kept by produceState(emptyList<Pair<String, String>>(), backend, backend.revision, se.gendut.klipp.engine.ExportPublish.keptRevision.intValue) {
         value = kotlinx.coroutines.withContext(backend.io) { backend.keptFiles() }
     }
     var pendingKept by rememberSaveable { mutableStateOf<String?>(null) }
@@ -341,7 +341,7 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
                     androidx.compose.material3.LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth().padding(top = 6.dp), color = K.Primary, trackColor = K.SurfaceHigh)
                 }
             }
-            for (k in kept) KeptRow(k.second, onSave = { pendingKept = k.first; saveKeptDoc.launch(k.second) }, onRemove = { droppingKept = k })
+            for (k in kept) KeptRow(k.second, video = k.first.startsWith("video"), onSave = { pendingKept = k.first; saveKeptDoc.launch(k.second) }, onRemove = { droppingKept = k })
             LazyVerticalGrid(
                 GridCells.Adaptive(160.dp), Modifier.weight(1f).testTag("projectGrid"), state = grid,
                 // (room for New project under the last row)
@@ -669,10 +669,10 @@ private fun factsLabel(p: ProjectCard): String {
 /** "All projects · 5" over the grid, with Import at its end. */
 /** A file a failed export couldn't put back, kept in the app: save it elsewhere, or remove it. */
 @Composable
-private fun KeptRow(name: String, onSave: () -> Unit, onRemove: () -> Unit) {
+private fun KeptRow(name: String, video: Boolean, onSave: () -> Unit, onRemove: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).testTag("keptFile")) {
         Text(stringResource(R.string.projectsscreen_kept_title, name), color = K.OnSurface, fontSize = 14.sp)
-        Text(stringResource(R.string.projectsscreen_kept_hint), color = K.OnSurfaceVar, fontSize = 13.sp)
+        Text(stringResource(if (video) R.string.export_video_keep_hint else R.string.projectsscreen_kept_hint), color = K.OnSurfaceVar, fontSize = 13.sp)
         Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PillButton(stringResource(R.string.projectsscreen_save), onSave, Modifier.testTag("keptSave"))
             PillButton(stringResource(R.string.projectsscreen_kept_remove), onRemove, Modifier.testTag("keptRemove"), filled = false)

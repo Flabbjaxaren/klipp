@@ -5,6 +5,7 @@ import androidx.media3.ui.compose.modifiers.resizeWithContentScale
 
 import androidx.compose.foundation.gestures.detectTapGestures
 import android.content.Context
+import androidx.compose.ui.unit.IntSize
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -78,6 +79,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -87,6 +89,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
+import se.gendut.klipp.engine.BufferingWatch
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.PlayerSurface
 import kotlinx.coroutines.Dispatchers
@@ -156,9 +159,11 @@ object Thumbs {
 @Composable
 fun Thumb(uri: Uri?, modifier: Modifier) {
     val ctx = LocalContext.current
-    val img by produceState<ImageBitmap?>(null, uri) { value = uri?.let { Thumbs.load(ctx, it) } }
+    val img by androidx.compose.runtime.key(uri) {
+        produceState<ImageBitmap?>(null) { value = uri?.let { Thumbs.load(ctx, it) } }
+    }
     Box(modifier.background(K.SurfaceHighest)) {
-        img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
     }
 }
 
@@ -279,7 +284,7 @@ fun ProgramMonitor(
                     if (!state.playing) cover.image = cover.grab(texture)
                     texture = wantTexture
                 }
-                ProgramStack(controller, playback, state, gs, texture, lookPath, cover = cover, between = {
+                ProgramStack(controller, playback, state, gs, texture, lookPath, cover = cover, previewLook = look, between = {
                 // a new surface (SurfaceView ⇄ TextureView) stays black while standing still (a redraw isn't enough): reload
                 var lastTexture by remember { mutableStateOf(texture) }
                 LaunchedEffect(texture) {
@@ -287,7 +292,7 @@ fun ProgramMonitor(
                     lastTexture = texture
                     kotlinx.coroutines.delay(150)
                     if (!state.playing) {
-                        playback.reload(state.playhead.toDouble())
+                        playback.reload(state.monitorTime())
                         // until the new surface shows the frame (the paused pick's, not the first one after the build)
                         kotlinx.coroutines.withTimeoutOrNull(3000) { snapshotFlow { playback.frameShown && !playback.picking }.first { it } }
                         androidx.compose.runtime.withFrameNanos { }
@@ -296,22 +301,7 @@ fun ProgramMonitor(
                     cover.image = null
                 }
                 cover.image?.let { androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize().testTag("surfaceCover"), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds) }
-                // no image under the playhead (empty track, gap, everything deleted): black – the player surface could
-                // otherwise keep showing its last frame
-                val noVideo by remember(q) {
-                    derivedStateOf {
-                        val t = state.playhead.toDouble()
-                        // half a millisecond of margin: the playhead (Float) on an edit point never counts as a gap
-                        q?.video.orEmpty().filter { it.enabled }.none { tr -> tr.clips.any { it.text == null && t >= it.start - 5e-4 && t < it.end + 5e-4 } }
-                    }
-                }
-                if (noVideo) Box(Modifier.fillMaxSize().background(Color.Black).testTag("noVideo"))
                 })
-                // while dragging: the app's own image with live values (the video updates when the finger is lifted)
-                // ... and until the player has shown its first frame (start, reload) or while a new look is being built in:
-                // a still instead of black
-                LivePreview(controller, state, gs = gs, look = look, force = (!playback.frameShown && !state.playing) || look != playback.look,
-                    playerShowing = playback.frameShown)
                 // a platform's safe zones (edit page): drawn over the picture here only, never in the render or the export
                 if (gs?.active != true && q != null && q.height > q.width) se.gendut.klipp.engine.SafeZones.byKey(state.safeZone)?.let {
                     SafeZoneOverlay(it, state.safeZoneAlpha, vertical = q != null && q.height * 9 == q.width * 16)
@@ -327,11 +317,11 @@ fun ProgramMonitor(
                 // the window is drawn for the same source time as the visible image (the still while scrubbing, otherwise the playhead)
                 if (gs != null) GradeOverlay(gs, srcOf = { id ->
                     gs.stillTimes[id] ?: controller.snapshot.sequence?.video?.firstNotNullOfOrNull { tr -> tr.clips.firstOrNull { it.id == id } }
-                        ?.let { c -> c.sourceAt(state.playhead.toDouble()) }
+                        ?.let { c -> c.sourceAt(state.monitorTime()) }
                 })
             }
             // the video surface is re-attached when the source panel closes – reload so the image comes back
-            LaunchedEffect(Unit) { playback.onSurfaceAttached(state.playhead.toDouble()) }
+            LaunchedEffect(Unit) { playback.onSurfaceAttached(state.monitorTime()) }
             // the program image as displayed, for the color page's scopes during playback
             val rootView = androidx.compose.ui.platform.LocalView.current
             if (gs != null) androidx.compose.runtime.DisposableEffect(gs, rootView) {
@@ -345,7 +335,7 @@ fun ProgramMonitor(
             val mixShown = se.gendut.klipp.engine.mix.ContinuousPreview.shown
             if (mixShown.startsWith("failed")) MixFailedBanner(mixShown, Modifier.align(Alignment.BottomCenter).padding(10.dp)) {
                 playback.mixPreview.retry()
-                playback.refresh(state.playhead.toDouble())
+                playback.refresh(state.monitorTime())
             }
             // long-press "Program" = diagnostics (which path playback takes, the layers, timings). Not on the color page:
             // its own labels lie in that corner (which side is the still when comparing, the scopes)
@@ -376,7 +366,7 @@ fun ProgramMonitor(
                         while (true) {
                             // the clip under the playhead: file, codec, decoder and proxy (read on a background thread)
                             val clipInfo = run {
-                                val t = state.playhead.toDouble()
+                                val t = state.monitorTime()
                                 val c = controller.snapshot.playable().sequence?.video?.firstNotNullOfOrNull { tr -> tr.clips.firstOrNull { it.text == null && t >= it.start && t < it.end } }
                                 val u = c?.let { controller.uriOf(it.item) }
                                 if (c == null || u == null) "" else {
@@ -388,7 +378,7 @@ fun ProgramMonitor(
                             }
                             // what is seen at the playhead: from a pre-rendered file, or live – how many layers, whose files
                             val here = run {
-                                val t = state.playhead.toDouble()
+                                val t = state.monitorTime()
                                 val q = controller.snapshot.playable().sequence
                                 val layers = q?.video?.filter { it.enabled }?.mapNotNull { tr -> tr.clips.firstOrNull { it.text == null && t >= it.start && t < it.end }?.let { tr.name to it } }.orEmpty()
                                 val rendered = playback.renderedRanges.any { t >= it.start && t < it.endInclusive }
@@ -455,7 +445,7 @@ fun PlaybackSync(
     }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(controller.revision) {
-        playback.update(controller.snapshot, controller::uriOf, state.playhead.toDouble())?.let { onError(Str.t(R.string.realmode_playback_error, it)) }
+        playback.update(controller.snapshot, controller::uriOf, state.monitorTime())?.let { onError(Str.t(R.string.realmode_playback_error, it)) }
         // the scrub frames are built in the background for the clips on the timeline (once per file)
         controller.snapshot.sequence?.video?.flatMap { it.clips }?.filter { it.text == null }?.mapNotNull { controller.uriOf(it.item) }?.distinct()
             ?.forEach { se.gendut.klipp.engine.ScrubFrames.ensure(ctx, it) }
@@ -473,10 +463,10 @@ fun PlaybackSync(
     val lutRevision = se.gendut.klipp.engine.LutStore.revision
     val lutSeen = remember { intArrayOf(lutRevision) }
     LaunchedEffect(lutRevision) {
-        if (lutRevision != lutSeen[0]) { lutSeen[0] = lutRevision; playback.refresh(state.playhead.toDouble()) }
+        if (lutRevision != lutSeen[0]) { lutSeen[0] = lutRevision; playback.refresh(state.monitorTime()) }
     }
     LaunchedEffect(se.gendut.klipp.engine.Proxies.revision, se.gendut.klipp.engine.Perf.hdrRevision, se.gendut.klipp.engine.VideoPipeline.previewShort, se.gendut.klipp.engine.VideoPipeline.renderFull, se.gendut.klipp.engine.SourceSizes.revision, state.playing) {
-        if (!state.playing) playback.refresh(state.playhead.toDouble())
+        if (!state.playing) playback.refresh(state.monitorTime())
     }
     // the playhead set when playback paused (see there) – the scrub watch leaves it alone
     var pauseSnap by remember { androidx.compose.runtime.mutableFloatStateOf(-1f) }
@@ -491,13 +481,14 @@ fun PlaybackSync(
             runCatching { if (playback.player.isScrubbingModeEnabled) playback.player.isScrubbingModeEnabled = false }
             val fps0 = controller.snapshot.fps.takeIf { it > 0.0 } ?: 25.0
             var key = loopKey()
-            var range = loopRange()
+            fun readLoop() = loopRange().also {
+                playback.loopBoundaryUs = monitorLoopBoundary(it?.endInclusive, fps0)
+            }
+            var range = readLoop()
             // (outside the stretch, or on its last frame: from its start)
             range?.let { r -> if (state.playhead < r.start || state.playhead >= r.endInclusive - 1.0 / fps0) state.playhead = r.start.toFloat() }
-            val err = playback.start(state.playhead.toDouble())
+            val err = playback.start(playheadSec(state.playhead))
             if (err != null) { onError(err); state.playing = false; return@LaunchedEffect }
-            var lastPos = -1.0
-            var stuckFrames = 0
             var idleFrames = 0
             while (state.playing) {
                 withFrameNanos { }
@@ -511,7 +502,7 @@ fun PlaybackSync(
                 // going round in a stretch: another clip chosen (or the page turned) asks anew; at the stretch's end – half
                 // a frame early, so the next clip's first frame never shows – back to its start, still playing
                 val k = loopKey()
-                if (k != key) { key = k; range = loopRange() }
+                if (k != key) { key = k; range = readLoop() }
                 val r = range
                 // (the start's pre-roll reached its time: from here the loop's own rules)
                 playback.preRollTo?.let { if (pos >= it) playback.preRollTo = null }
@@ -519,15 +510,16 @@ fun PlaybackSync(
                     (se.gendut.klipp.engine.CutSeek.loopJumpsBack(pos, r.start, 0.5 / fps0, playback.preRollTo) || pos >= r.endInclusive - 0.5 / fps0)) {
                     state.playhead = r.start.toFloat(); loopHead[0] = state.playhead
                     if (p.playbackState == Player.STATE_ENDED) playback.start(r.start) else playback.seek(r.start)
-                    lastPos = -1.0; stuckFrames = 0
                     continue
                 }
                 when {
                     // at the end: stop, or with Loop on from the start again
-                    p.playbackState == Player.STATE_ENDED -> if (state.loop && state.projectEnd > 0f) {
+                    // Audio padding and hidden layer tails can run past the
+                    // sequence. Ignore stale positions while preparing a seek.
+                    p.playbackState == Player.STATE_ENDED ||
+                        (p.isPlaying && end != null && pos >= end) -> if (state.loop && state.projectEnd > 0f) {
                         state.playhead = 0f; loopHead[0] = 0f
                         playback.start(0.0)?.let { e -> onError(e); state.playing = false }
-                        lastPos = -1.0; stuckFrames = 0
                     } else state.playing = false
                     // the player paused itself (e.g. headphones unplugged) – not while its start waits for the first frame
                     !p.playWhenReady -> if (!playback.startPending) state.playing = false
@@ -536,17 +528,13 @@ fun PlaybackSync(
                     p.playbackState == Player.STATE_IDLE -> if (++idleFrames > 120) state.playing = false
                 }
                 if (p.playbackState != Player.STATE_IDLE) idleFrames = 0
-                // if the player stands still for over 3 s although it should be playing: reload once
-                if (p.playbackState == Player.STATE_READY && pos == lastPos) {
-                    if (++stuckFrames == 180) { playback.reload(pos); p.play() }
-                } else stuckFrames = 0
-                lastPos = pos
             }
             // (F68: the playhead where playback left it – moved by nothing else – is where the sound paused)
             playback.pause(state.playhead.takeIf { it == loopHead[0] }?.toDouble())
         } else {
+            playback.loopBoundaryUs = Long.MAX_VALUE
             // (the effect that played is cancelled when playing turns off – the pause is handled here)
-            val wasPlaying = playback.player.playWhenReady
+            val wasPlaying = playback.wantsPlayback
             // (F68: the playhead where playback left it – moved by nothing else – is where the sound paused)
             playback.pause(state.playhead.takeIf { it == loopHead[0] }?.toDouble())
             if (wasPlaying && playback.hasContent && state.playhead == loopHead[0]) {
@@ -574,7 +562,7 @@ fun PlaybackSync(
             // played), and the titles go with the playhead
             if (state.playing) { last = ph; settle?.cancel(); settle = null; state.scrubbing = false; state.pictureAt = null; return@collect }
             // (no scrub comes of it: the titles go with the playhead)
-            if (kotlin.math.abs(ph - last) < 0.0005f) { last = ph; if (!state.scrubbing) state.pictureAt = null; return@collect }
+            if (playheadSec(ph) == playheadSec(last)) { last = ph; if (!state.scrubbing) state.pictureAt = null; return@collect }
             // (the playhead set where playback paused: already sought, no still)
             if (ph == pauseSnap) { last = ph; pauseSnap = -1f; if (!state.scrubbing) state.pictureAt = null; return@collect }
             last = ph
@@ -584,7 +572,7 @@ fun PlaybackSync(
                 kotlinx.coroutines.delay(70)
                 // this seek's frame on the screen – not any frame, not READY, not a timer (ScrubHandoff): the still
                 // stays until then. Its own request id: an earlier seek's frame or pick never ends this wait
-                var id = playback.scrubSeek(ph.toDouble())
+                var id = playback.scrubSeek(playheadSec(ph))
                 var soughtAgain = false
                 while (true) {
                     val v = snapshotFlow { playback.handoffView }.first { it.request != id || it.phase.final }
@@ -603,7 +591,7 @@ fun PlaybackSync(
                         }
                         se.gendut.klipp.engine.ScrubHandoff.Policy.Action.SEEK_AGAIN -> {
                             soughtAgain = true
-                            id = playback.scrubSeek(ph.toDouble())
+                            id = playback.scrubSeek(playheadSec(ph))
                         }
                         se.gendut.klipp.engine.ScrubHandoff.Policy.Action.KEEP_STILL -> {
                             // the still is this place's own frame: it stays until the player's frame comes after all, play is
@@ -621,43 +609,49 @@ fun PlaybackSync(
             }
         } } finally { state.scrubbing = false; state.pictureAt = null }
     }
-    // a stall watch: playing, but the main player's position doesn't move. Media3's composition player can end up
-    // buffering without loading anything (with a second of media ready) and then waits forever – a seek to the same
-    // spot gets it going again (a short hitch instead of a frozen picture). What it was doing goes in the trail.
-    LaunchedEffect(playback) {
-        snapshotFlow { state.playing }.collect { on ->
-            if (!on) return@collect
-            var last = playback.player.currentPosition
-            var still = 0
-            // how long until the picture moves after play is pressed (in the trail)
+    // A renderer can be stuck before its first frame even with seconds of
+    // media buffered. Repeated forward seeks used to skip through the project.
+    LaunchedEffect(playback, state.playing) {
+        if (state.playing) {
+            val watch = BufferingWatch()
             val pressed = android.os.SystemClock.uptimeMillis()
             var started = false
+            var last = playback.player.currentPosition
             while (state.playing) {
-                if (!started) {
-                    kotlinx.coroutines.delay(16)
-                    if (playback.player.currentPosition != last && playback.player.isPlaying) {
-                        started = true
-                        CrashReport.note("start: moving after ${android.os.SystemClock.uptimeMillis() - pressed} ms")
-                        last = playback.player.currentPosition
-                    } else if (android.os.SystemClock.uptimeMillis() - pressed < 3000) continue
-                    else started = true
-                }
-                kotlinx.coroutines.delay(100)
+                kotlinx.coroutines.delay(if (started) 100L else 50L)
+                if (!state.playing) break
                 val p = playback.player
                 val now = p.currentPosition
-                // (F68: the preview's continuous mix with nothing ready yet – a session opening – isn't a stall: a seek on
-                // would start it over. Its time isn't counted: a stall that lasts once the mix is ready is seen 0.3 s after)
-                if (now == last && !se.gendut.klipp.engine.mix.MixPreview.anyWaiting) still++ else still = 0
-                last = now
-                // (real buffering always loads – buffering without loading is the stall: 0.3 s of it is enough to tell,
-                // a second cost a visible hitch every time, seen on the vivo with 4K APV just after a cut)
-                if (still == 3 && p.playbackState == androidx.media3.common.Player.STATE_BUFFERING && p.playWhenReady && !p.isLoading) {
-                    CrashReport.note("stall: buffering without loading at $now ms (buffered ${p.bufferedPosition}) – a frame on; loads: ${se.gendut.klipp.engine.Perf.asksLine()}")
-                    p.seekTo(now + 40)
-                    still = 0
-                    continue
+                val time = android.os.SystemClock.uptimeMillis()
+                if (!started && p.isPlaying && now != last) {
+                    started = true
+                    CrashReport.note("start: moving after ${time - pressed} ms")
                 }
-                if (still == 20) CrashReport.note("stall: pos $now state ${p.playbackState} pwr ${p.playWhenReady} playing ${p.isPlaying} loading ${p.isLoading} buffered ${p.bufferedPosition} suppress ${p.playbackSuppressionReason} frames ${playback.framesShown} shown ${androidx.media3.effect.KlippPrecision.framesShown} late ${androidx.media3.effect.KlippPrecision.framesLate} heap ${Runtime.getRuntime().let { r -> "${(r.totalMemory() - r.freeMemory()) shr 20}/${r.maxMemory() shr 20} MB" }}")
+                last = now
+                val blocked = p.playbackState == Player.STATE_BUFFERING && p.playWhenReady &&
+                    !p.isLoading && !se.gendut.klipp.engine.mix.MixPreview.anyWaiting &&
+                    (started || time - pressed >= 1500L)
+                // Wall time, independent of display refresh. A suppressed
+                // player or a pending start is allowed to stand still.
+                val ready = p.playbackState == Player.STATE_READY && p.isPlaying &&
+                    !playback.startPending && !se.gendut.klipp.engine.mix.MixPreview.anyWaiting
+                val action = watch.poll(time, now, p.isPlaying, blocked, ready)
+                if (watch.stable) playback.onStableProgress()
+                when (action) {
+                    BufferingWatch.Action.WAIT -> Unit
+                    BufferingWatch.Action.REBUILD -> {
+                        CrashReport.note("stall: rebuild at $now ms (buffered ${p.bufferedPosition})")
+                        playback.recoverBuffering()?.let { message ->
+                            state.playing = false
+                            onErrorNow(Str.t(R.string.realmode_playback_error, message))
+                        }
+                    }
+                    BufferingWatch.Action.STOP -> {
+                        CrashReport.note("stall: stopped after retry at $now ms")
+                        state.playing = false
+                        onErrorNow(Str.t(R.string.playback_stalled))
+                    }
+                }
             }
         }
     }
@@ -666,13 +660,15 @@ fun PlaybackSync(
         snapshotFlow { state.playing }.collect { on ->
             if (on) SyncStats.start() else {
                 SyncStats.summary()?.let { CrashReport.note(it + " (GPU priority ${androidx.media3.effect.KlippPriority.granted ?: "–"})") }
-                // the preview at full resolution with a timeline larger than 1440p fell behind: the film and the nodes
-                // run at 4K there (vivo, 4K with film: about 5 frames a second, at 1080 or 1440 every frame) – said once
+                // Suggest a lower setting only after sustained late frames.
+                // Keep the user's playback quality and the export untouched.
                 val seq = controller.snapshot.sequence
-                if (!SyncStats.previewHintGiven && se.gendut.klipp.engine.VideoPipeline.previewShort == 0 &&
-                    seq != null && minOf(seq.width, seq.height) > 1440 && SyncStats.fellBehind(controller.snapshot.fps)) {
-                    SyncStats.previewHintGiven = true
-                    onError(Str.t(R.string.preview_full_falls_behind))
+                if (!SyncStats.previewHintGiven && seq != null && SyncStats.fellBehind(controller.snapshot.fps)) {
+                    val suggested = lowerPreviewShort(minOf(seq.width, seq.height), se.gendut.klipp.engine.VideoPipeline.previewShort)
+                    if (suggested != null) {
+                        SyncStats.previewHintGiven = true
+                        onError(Str.t(R.string.preview_full_falls_behind, suggested.toString()))
+                    }
                 }
             }
         }
@@ -733,6 +729,12 @@ fun videoRequest() = arrayOf("video/*", "image/*", "audio/*", "application/octet
 
 // ------------------------------------------------------------------ source monitor
 
+internal fun sourceRestart(markIn: Double?, duration: Double, frame: Double): Double =
+    markIn?.takeIf { it >= 0.0 && it < duration - frame } ?: 0.0
+
+internal fun sourceAspect(width: Int, height: Int): Float =
+    if (width > 0 && height > 0) width.toFloat() / height else 16f / 9f
+
 /**
  * The Source monitor takes the Program monitor's place at the top; the timeline stays visible below so you
  * see where the media lands and can move the playhead there before inserting.
@@ -755,6 +757,7 @@ fun SourcePanel(
     fill: Boolean = false,
     /** The clip's transcript: the Text view picks sentences as in/out (null = no text view). */
     text: SourceText? = null,
+    onFullscreen: (() -> Unit)? = null,
 ) {
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
@@ -778,6 +781,11 @@ fun SourcePanel(
     LaunchedEffect(m) { state.playing = false; if (m.still) source.close() else source.open(m.id, uri, pos) }
     LaunchedEffect(playing) {
         if (playing) {
+            // ExoPlayer stays ended on play() until it is explicitly repositioned.
+            if (source.player.playbackState == Player.STATE_ENDED || (m.duration > 0 && pos >= m.duration)) {
+                pos = sourceRestart(markIn, m.duration, frame)
+                source.seek(pos)
+            }
             source.player.play()
             while (playing) {
                 withFrameNanos { }
@@ -801,7 +809,13 @@ fun SourcePanel(
         }
     }
 
-    Column(Modifier.fillMaxWidth().then(if (fill) Modifier.fillMaxHeight() else Modifier).background(K.Bg)) {
+    // Portrait shares the space below the app bar with the timeline. Leave room for its tools, ruler and tracks.
+    val panel = if (fill) Modifier.fillMaxHeight() else Modifier.layout { measurable, c ->
+        val reserve = if (c.hasBoundedHeight) minOf(200.dp.roundToPx(), c.maxHeight / 3) else 0
+        val child = measurable.measure(c.copy(maxHeight = (c.maxHeight - reserve).coerceAtLeast(c.minHeight)))
+        layout(child.width, child.height) { child.placeRelative(0, 0) }
+    }
+    Column(Modifier.fillMaxWidth().then(panel).background(K.Bg)) {
         // Header
         Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundIcon(Ic.Back, stringResource(R.string.realmode_close_source)) { playing = false; onClose() }
@@ -830,8 +844,21 @@ fun SourcePanel(
             }
         }
         // Image (or the clip as text)
-        val area = Modifier.fillMaxWidth().then(if (fill) Modifier.weight(1f) else if (textMode) Modifier.height(300.dp) else Modifier.aspectRatio(16f / 9f))
-        Box(area.background(Color.Black)) {
+        // Measure the buttons and scrub bar first. Fit the source inside the remaining height.
+        val area = Modifier.fillMaxWidth().weight(1f, fill = fill).then(when {
+            fill -> Modifier
+            textMode -> Modifier.height(300.dp)
+            else -> Modifier.layout { measurable, c ->
+                val height = (c.maxWidth / sourceAspect(m.width, m.height)).toInt().coerceIn(c.minHeight, c.maxHeight)
+                val child = measurable.measure(c.copy(minHeight = height, maxHeight = height))
+                layout(child.width, child.height) { child.placeRelative(0, 0) }
+            }
+        })
+        val expand = if (onFullscreen != null && m.hasVideo && !m.still && !textMode)
+            Modifier.pointerInput(m.id) {
+                detectTapGestures(onDoubleTap = { haptics.confirm(); playing = false; onFullscreen() })
+            } else Modifier
+        Box(area.background(Color.Black).then(expand).testTag("source:picture")) {
             if (m.still) StillPreview(uri, Modifier.fillMaxSize()) else FitPlayerSurface(source.player, Modifier.fillMaxSize())
             if (textMode && text != null) SourceTextView(
                 m.id, m.duration, frame, text, pos, Modifier.fillMaxSize(),
@@ -853,7 +880,7 @@ fun SourcePanel(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(56.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            RoundIcon(Ic.MarkIn, stringResource(R.string.realmode_mark_in), haptic = false) { markIn = pos; if (markOut != null && markOut!! < pos) markOut = null; haptics.confirm(); pushMarks() }
+            RoundIcon(Ic.MarkIn, stringResource(R.string.realmode_mark_in), haptic = false, label = stringResource(R.string.placement_in)) { markIn = pos; if (markOut != null && markOut!! < pos) markOut = null; haptics.confirm(); pushMarks() }
             RoundIcon(Ic.Prev, stringResource(R.string.realmode_previous_frame)) { playing = false; seek(pos - frame) }
             val bg = K.Primary
             Box(
@@ -862,7 +889,7 @@ fun SourcePanel(
                 contentAlignment = Alignment.Center
             ) { Icon(if (playing) Ic.Pause else Ic.Play, stringResource(if (playing) R.string.realmode_pause else R.string.realmode_play), tint = K.OnPrimary, modifier = Modifier.size(24.dp)) }
             RoundIcon(Ic.Next, stringResource(R.string.realmode_next_frame)) { playing = false; seek(pos + frame) }
-            RoundIcon(Ic.MarkOut, stringResource(R.string.realmode_mark_out), haptic = false) { markOut = pos; if (markIn != null && markIn!! > pos) markIn = null; haptics.confirm(); pushMarks() }
+            RoundIcon(Ic.MarkOut, stringResource(R.string.realmode_mark_out), haptic = false, label = stringResource(R.string.placement_out)) { markOut = pos; if (markIn != null && markIn!! > pos) markIn = null; haptics.confirm(); pushMarks() }
             Spacer(Modifier.weight(1f))
             Text(formatTcAt(len, fps, nearest = true).substring(3), color = K.OnSurfaceVar, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
         }
@@ -1052,7 +1079,7 @@ fun ScrubBar(
 // ------------------------------------------------------------------ export
 
 @Composable
-fun ExportOverlay(progress: Int?, modifier: Modifier = Modifier, mixing: Int? = null, checking: Int? = null, onCancel: () -> Unit = {}) {
+fun ExportOverlay(progress: Int?, modifier: Modifier = Modifier, mixing: Int? = null, checking: Int? = null, film: Int? = null, onCancel: () -> Unit = {}) {
     AnimatedVisibility(progress != null, enter = fadeIn(), exit = fadeOut(), modifier = modifier) {
         Box(Modifier.fillMaxSize().background(Color(0xCC000000)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }, contentAlignment = Alignment.Center) {
             Column(
@@ -1062,12 +1089,13 @@ fun ExportOverlay(progress: Int?, modifier: Modifier = Modifier, mixing: Int? = 
                 Text(stringResource(R.string.realmode_exporting), color = K.OnSurface, fontSize = 22.sp, lineHeight = 28.sp, fontFamily = Type.Heavy)
                 Spacer(Modifier.height(16.dp))
                 // (F68: the sound mixed first – its own progress, said as such)
-                val p by animateFloatAsState((checking ?: mixing ?: progress ?: 0) / 100f, spring(1f, 200f), label = "ep")
+                val p by animateFloatAsState((film ?: checking ?: mixing ?: progress ?: 0) / 100f, spring(1f, 200f), label = "ep")
                 WavyProgress(p, Modifier.width(240.dp).height(20.dp))
                 Spacer(Modifier.height(10.dp))
                 Text(
                     when {
                         // (F08: the sources read in full first – the export never mixes an old and a new file)
+                        film != null -> stringResource(R.string.realmode_export_film, film)
                         checking != null -> stringResource(R.string.realmode_export_checking, checking)
                         mixing != null -> stringResource(R.string.realmode_export_mixing, mixing)
                         else -> "${progress ?: 0} %"
@@ -1169,7 +1197,7 @@ fun rememberLookPath(controller: se.gendut.klipp.engine.ProjectController, playb
             android.util.Log.i("KlippLook", "look path: $path (${se.gendut.klipp.engine.LookOrder.describe(path)}), API ${android.os.Build.VERSION.SDK_INT}")
             playback.lookPath = path
         }
-        if (playback.lookOnScreen != onScreen) { playback.lookOnScreen = onScreen; playback.refresh(state.playhead.toDouble()) }
+        if (playback.lookOnScreen != onScreen) { playback.lookOnScreen = onScreen; playback.refresh(state.monitorTime()) }
     }
     return path
 }
@@ -1188,7 +1216,15 @@ fun ProgramStack(
     texture: Boolean, path: se.gendut.klipp.engine.LookPath, between: @Composable () -> Unit = {},
     /** Gets the program surface's views, for its picture while the surface changes (see [SurfaceCover]). */
     cover: SurfaceCover? = null,
+    previewLook: se.gendut.klipp.engine.Look = playback.look,
+    fullscreen: Boolean = false,
 ) {
+    val sequence = controller.snapshot.playable().sequence
+    val noVideo by remember(sequence, state) {
+        derivedStateOf {
+            sequence == null || !hasPreviewVideo(sequence, state.monitorTime())
+        }
+    }
     val screen = path == se.gendut.klipp.engine.LookPath.SCREEN
     LookStack(path, playback.look) {
         // back from the background: the standing picture is drawn anew (see AppLife)
@@ -1198,10 +1234,22 @@ fun ProgramStack(
             kotlinx.coroutines.delay(250)
             if (!state.playing) playback.redraw()
             kotlinx.coroutines.delay(600)
-            if (!state.playing && !playback.frameShown) playback.reload(state.playhead.toDouble())
+            if (!state.playing && !playback.frameShown) playback.reload(state.monitorTime())
         }
-        val buffer = rememberProgramBuffer(controller)
-        ProgramSurface(playback.player, texture, Modifier.fillMaxSize().redrawOnResize(playback, state), buffer, cover)
+        val maximum = rememberProgramBuffer(controller)
+        // Keep the existing surface and its last frame while dragging. Commit one
+        // new size after the gesture, before redrawOnResize repaints a paused frame.
+        var measured by remember { mutableStateOf(IntSize.Zero) }
+        var settled by remember { mutableStateOf(IntSize.Zero) }
+        LaunchedEffect(measured) {
+            if (measured == IntSize.Zero) return@LaunchedEffect
+            if (settled != IntSize.Zero) kotlinx.coroutines.delay(100)
+            settled = measured
+        }
+        val buffer = monitorBufferSize(maximum, settled, texture, fullscreen)
+        ProgramSurface(playback.player, texture,
+            Modifier.fillMaxSize().onSizeChanged { measured = it }.redrawOnResize(playback, state),
+            buffer, cover, playback)
         // a new size of the surface's own (another format, another window): the standing frame is drawn again for it
         var lastBuffer by remember { mutableStateOf(buffer) }
         LaunchedEffect(buffer) {
@@ -1211,15 +1259,24 @@ fun ProgramStack(
             if (!state.playing) playback.redraw()
         }
         between()
+        // The surface can retain its previous frame when entering a gap.
+        if (noVideo) Box(Modifier.fillMaxSize().background(Color.Black).testTag("noVideo"))
         // V2/V3, cross dissolves (and titles and captions, unless the look is drawn over the picture: see UpperLayers) –
         // never with a look of their own
-        UpperLayers(controller, state, playback.player, gradeOf = { gs?.grades?.get(it) },
+        UpperLayers(controller, state, playback.player, playback = playback, gradeOf = { gs?.grades?.get(it) },
             look = se.gendut.klipp.engine.LookOrder.layerLook(path, playback.look),
             handoffLook = se.gendut.klipp.engine.LookOrder.handoffLook(path, playback.look),
             gradesKey = gs?.revision, titles = !screen, stackOnlyRendered = se.gendut.klipp.engine.LookOrder.stackOnlyRendered(path))
     }
     // (the matte outside the look, as in the export: its bars stay black)
     if (screen) { MatteOverlay(state); ProgramTitles(controller, state, { gs?.grades?.get(it) }, gs?.revision) }
+    // Same cut, scrub, grade and surface-reload handling in the editor and full screen.
+    LivePreview(controller, state, gs = gs, look = previewLook,
+        // Play can be pressed before the new decoder has produced a frame.
+        // Keep the composed still until the surface can take over.
+        force = !playback.frameShown || previewLook != playback.look,
+        playerShowing = playback.frameShown, screenLook = screen)
+
 }
 
 /**
@@ -1231,6 +1288,16 @@ fun LookStack(path: se.gendut.klipp.engine.LookPath, look: se.gendut.klipp.engin
     val effect = if (path == se.gendut.klipp.engine.LookPath.SCREEN && android.os.Build.VERSION.SDK_INT >= 33)
         remember(look) { se.gendut.klipp.engine.GpuGrade.lookRenderEffect(look).asComposeRenderEffect() } else null
     Box(Modifier.fillMaxSize().graphicsLayer { renderEffect = effect }.testTag(se.gendut.klipp.engine.LookOrder.tag(path))) { content() }
+}
+
+/** A lower preview setting must actually reduce the rendered frame size. Zero means full. */
+internal fun lowerPreviewShort(source: Int, setting: Int): Int? {
+    val short = if (setting == 0) source else minOf(source, setting)
+    return when {
+        short > 1080 -> 1080
+        short > 720 -> 720
+        else -> null
+    }
 }
 
 /**
@@ -1248,6 +1315,22 @@ internal fun programBufferSize(seqW: Int, seqH: Int, winW: Int, winH: Int): andr
     // (even sizes: a video surface of odd size is refused by some phones' composers)
     fun even(v: Float) = (kotlin.math.round(v).toInt() and 1.inv()).coerceAtLeast(2)
     return androidx.compose.ui.unit.IntSize(even(seqW * k), even(seqH * k))
+}
+
+/**
+ * A SurfaceView larger than the monitor can stall the UI waiting for the
+ * renderer on every refresh. Size it for the visible pixels, with the same
+ * aspect and even dimensions as the fullscreen buffer. Zoom uses a texture
+ * and needs the full image even when the monitor itself is small.
+ */
+internal fun monitorBufferSize(maximum: IntSize?, viewport: IntSize, texture: Boolean, fullscreen: Boolean = false): IntSize? {
+    // FullViewer first measures in the editor orientation. A temporary smaller
+    // buffer can leave the first paused frame in a corner after rotation.
+    if (maximum == null || texture || fullscreen || viewport.width <= 0 || viewport.height <= 0) return maximum
+    val scale = maxOf(viewport.width.toDouble() / maximum.width, viewport.height.toDouble() / maximum.height)
+    if (scale >= 1.0) return maximum
+    fun even(n: Int) = (2 * kotlin.math.ceil(n * scale / 2).toInt()).coerceIn(2, n)
+    return IntSize(even(maximum.width), even(maximum.height))
 }
 
 @Composable
@@ -1299,10 +1382,11 @@ fun ProgramSurface(
     /** The surface's own size (see [programBufferSize]); null: the view's. */
     buffer: androidx.compose.ui.unit.IntSize? = null,
     cover: SurfaceCover? = null,
+    playback: ProgramPlayback? = null,
 ) {
     val comp = player as? androidx.media3.transformer.CompositionPlayer
     if (!texture || comp == null) {
-        if (buffer == null) PlayerSurface(player, modifier) else FixedSizeSurface(player, buffer, cover, modifier)
+        if (buffer == null) PlayerSurface(player, modifier) else FixedSizeSurface(player, buffer, cover, modifier, playback)
         return
     }
     val current = androidx.compose.runtime.rememberUpdatedState(comp)
@@ -1351,6 +1435,7 @@ fun ProgramSurface(
         val sz = sizeOf(st, tv, tv.width, tv.height)
         if (s.second != sz) surface = s.first to sz
     }
+    MonitorLoop(playback, surface?.first)
     DisposableEffect(comp, surface) {
         val s = surface
         if (s != null) comp.setVideoSurface(s.first, s.second)
@@ -1365,7 +1450,7 @@ fun ProgramSurface(
  */
 @OptIn(UnstableApi::class)
 @Composable
-private fun FixedSizeSurface(player: Player, buffer: androidx.compose.ui.unit.IntSize, cover: SurfaceCover?, modifier: Modifier) {
+private fun FixedSizeSurface(player: Player, buffer: androidx.compose.ui.unit.IntSize, cover: SurfaceCover?, modifier: Modifier, playback: ProgramPlayback?) {
     var view by remember { mutableStateOf<ProgramSurfaceView?>(null) }
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { c -> ProgramSurfaceView(c).also { it.holder.setFixedSize(buffer.width, buffer.height); cover?.surfaceView = it } },
@@ -1379,6 +1464,7 @@ private fun FixedSizeSurface(player: Player, buffer: androidx.compose.ui.unit.In
     )
     val scope = rememberCoroutineScope()
     view?.let { v ->
+        MonitorLoop(playback, v.holder.surface)
         DisposableEffect(v, player) {
             // (Media3's: on API 34 a resized SurfaceView showed a wrong frame without a sync group, fixed on 35)
             val l = object : Player.Listener {
@@ -1397,6 +1483,29 @@ private fun FixedSizeSurface(player: Player, buffer: androidx.compose.ui.unit.In
             if (player.isCommandAvailable(Player.COMMAND_SET_VIDEO_SURFACE)) {
                 player.setVideoSurfaceView(v)
                 v.attached = player
+            }
+        }
+    }
+}
+
+// Frame timestamps can differ from their nominal slot by rounding. Split
+// halfway between the final slot of the clip and the next clip's first slot.
+internal fun monitorLoopBoundary(end: Double?, fps: Double): Long =
+    if (end == null) Long.MAX_VALUE else Math.round((Math.round(end * fps) - 0.5) * 1e6 / fps)
+
+@Composable
+private fun MonitorLoop(playback: ProgramPlayback?, surface: android.view.Surface?) {
+    if (playback == null || surface == null) return
+    DisposableEffect(playback, surface) {
+        val hook = androidx.media3.effect.KlippPrecision.MonitorHold { output, pts ->
+            output === surface && playback.holdMonitorFrame(pts)
+        }
+        se.gendut.klipp.engine.FrameHook.monitor = surface
+        androidx.media3.effect.KlippPrecision.monitorHold = hook
+        onDispose {
+            if (androidx.media3.effect.KlippPrecision.monitorHold === hook) {
+                androidx.media3.effect.KlippPrecision.monitorHold = null
+                se.gendut.klipp.engine.FrameHook.monitor = null
             }
         }
     }

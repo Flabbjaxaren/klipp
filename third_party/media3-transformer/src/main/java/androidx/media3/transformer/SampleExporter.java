@@ -94,7 +94,7 @@ import java.util.List;
 
   protected abstract void releaseMuxerInputBuffer() throws ExportException;
 
-  protected abstract boolean isMuxerInputEnded();
+  protected abstract boolean isMuxerInputEnded() throws ExportException;
 
   /**
    * Attempts to pass encoded data to the muxer, and returns whether it may be possible to pass more

@@ -6,6 +6,10 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
 import android.util.Log
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.Transformer
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
@@ -330,6 +334,37 @@ class F68DeviceTest {
         return out
     }
 
+    /** Verify the actual encoder, MP4 edit list and decoder together, including the final partial AAC block. */
+    @Test fun exportedAacKeepsBothEndsAndTheTiming() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        for (rate in listOf(44100, 48000)) {
+            val frames = rate * 2 + 137
+            val peaks = listOf(100, rate, frames - 100)
+            val wav = File(dir, "input-$rate.wav")
+            writeWav(wav, rate, 2, frames) { i, _ -> if (i in peaks) 0.9f else 0f }
+            val mp4 = File(dir, "output-$rate.mp4")
+            val done = java.util.concurrent.CompletableFuture<Unit>()
+            instrumentation.runOnMainSync {
+                val listener = object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        done.complete(Unit)
+                    }
+                    override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                        done.completeExceptionally(exportException)
+                    }
+                }
+                Transformer.Builder(ctx).setAudioMimeType(androidx.media3.common.MimeTypes.AUDIO_AAC)
+                    .addListener(listener).build().start(androidx.media3.common.MediaItem.fromUri(Uri.fromFile(wav)), mp4.absolutePath)
+            }
+            done.get(45, java.util.concurrent.TimeUnit.SECONDS)
+            val n = frames.toLong()
+            val got = clicks(readAll(source(mp4, 0, 1.0, emptyList(), TrackFormat(rate, 2), n), n, 2), 2, over = 0.2f)
+            log("AAC export $rate: expected $peaks, decoded $got")
+            assertEquals("$rate: missing or extra peaks $got", peaks.size, got.size)
+            for ((p, q) in peaks.zip(got)) assertTrue("$rate: decoded $q instead of $p", abs(p - q) <= 2)
+        }
+    }
+
     /** A WAV is read on the sample: the clip's source start, channel picks, speed and 44.1 → 48 kHz. */
     @Test fun theDecoderPathOnWavFiles() {
         val st = File(dir, "st48.wav")
@@ -394,7 +429,10 @@ class F68DeviceTest {
      * the priming before 0, and the clicks land where they were put, on the sample or within a frame or two.
      */
     @Test fun theDecoderPathOnAacWithItsPrimingInTheEditList() {
-        val files = File(ctx.getExternalFilesDir(null), "f68")
+        // Some Android builds make shell-created folders under Android/data unreadable by the app.
+        // adb shell -T run-as <test-target> tee files/f68/clicks44100.m4a < clicks44100.m4a > /dev/null
+        val internal = File(ctx.filesDir, "f68")
+        val files = if (internal.isDirectory) internal else File(ctx.getExternalFilesDir(null), "f68")
         for (rate in listOf(44100, 48000)) {
             val f = File(files, "clicks$rate.m4a")
             assertTrue("$f pushed for the test", f.isFile)

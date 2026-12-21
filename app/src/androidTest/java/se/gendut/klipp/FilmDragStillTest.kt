@@ -58,6 +58,28 @@ class FilmDragStillTest {
         return FloatArray(w * h * 3) { i -> val c = px[i / 3]; ((c shr (16 - 8 * (i % 3))) and 255) / 255f }
     }
 
+    @Test fun filmStillHandlesBitmapFormatChangesInOneSession() {
+        val grade = ClipGrade(listOf(GradeNode(1, film = Film(grain = false, glare = false), blur = .15f, sat = 1.2f, contrast = 1.04f)))
+        val src = bitmap(card())
+        val half = checkNotNull(src.copy(Bitmap.Config.RGBA_F16, false))
+        fun draw(b: Bitmap): FloatArray {
+            val result = GlStill.apply(b, grade, Look.NONE, 2 * h)
+            assertNotNull("Film still failed for ${b.config}: ${GlStill.broken}", result)
+            return floats(result!!)
+        }
+        val a = draw(src)
+        val b = draw(half)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val packed = checkNotNull(src.copy(Bitmap.Config.RGBA_1010102, false))
+            assertTrue(packed.config == Bitmap.Config.RGBA_1010102)
+            val ten = draw(packed)
+            assertTrue(a.indices.map { abs(a[it] - ten[it]) }.average() < 0.005)
+        }
+        val c = draw(src)
+        assertTrue(a.indices.map { abs(a[it] - b[it]) }.average() < 0.005)
+        assertTrue(a.indices.map { abs(a[it] - c[it]) }.average() < 0.001)
+    }
+
     @Test fun theDragStillUsesTheScale() {
         val f = Film(grain = false, glare = false)
         val img = card()

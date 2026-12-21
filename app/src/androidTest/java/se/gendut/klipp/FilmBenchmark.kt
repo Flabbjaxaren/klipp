@@ -13,14 +13,15 @@ import se.gendut.klipp.engine.FilmGl
 import se.gendut.klipp.engine.Spektra
 
 /**
- * The film's GPU cost at the preview size (1920×1080) on the phone, as playback runs it: frames back to back, one
+ * The film's GPU cost at the preview size (1920×1080 by default, -e previewShort 720 for 1280×720) on the phone, as playback runs it: frames back to back, one
  * glFinish at the end (stage-by-stage glFinish lets the GPU clock down and inflates everything). Variants switch one
  * part off at a time to show what each costs. Logged, nothing asserted.
  */
 @RunWith(AndroidJUnit4::class)
 class FilmBenchmark {
-    private val w = 1920
-    private val h = 1080
+    private val h = InstrumentationRegistry.getArguments().getString("previewShort")?.toIntOrNull()
+        ?.takeIf { it == 720 || it == 1080 || it == 1440 } ?: 1080
+    private val w = h * 16 / 9
     private lateinit var gl: GlHarness
 
     @Before fun gl() { Spektra.init(InstrumentationRegistry.getInstrumentation().targetContext); gl = GlHarness(w, h) }
@@ -39,6 +40,7 @@ class FilmBenchmark {
         val t0 = System.nanoTime()
         repeat(frames) { frame(30 + it) }
         GLES20.glFinish()
+        check(!p.usingColorOnly) { "Benchmark requires the full film pipeline" }
         val ms = (System.nanoTime() - t0) / 1e6 / frames
         p.release()
         GLES20.glDeleteFramebuffers(1, intArrayOf(fbo), 0); GLES20.glDeleteTextures(2, intArrayOf(out, input), 0)

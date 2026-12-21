@@ -59,4 +59,26 @@ class McrawGiveUpTest {
     @Test fun aSuccessIsNotUnreadable() {
         assertFalse(McrawConvert.Result(Uri.parse("file:///x.mp4"), "ok", "").unreadable)
     }
+
+    @Test fun brokenIndexIsPreservedBeforeRecordingANewEntry() {
+        val index = File(McrawStore.dir(c), "index.json")
+        val broken = "{\"old.mp4\":"
+        index.writeText(broken)
+        val f = File(index.parentFile, "new_placeholder_f4.mp4")
+        McrawStore.notePlaceholder(c, Uri.fromFile(f), Uri.parse("content://x/new.mcraw"), "new", 800, "slog3")
+        assertEquals(broken, index.parentFile!!.listFiles()!!.single { it.name.startsWith("index.json.broken-") }.readText())
+        assertEquals("new", McrawStore.infoOf(c, Uri.fromFile(f))?.name)
+    }
+
+    @Test fun failedAtomicWriteDoesNotPublishAPlaceholderOrDamagePreviousNotes() {
+        val dir = McrawStore.dir(c)
+        val old = Uri.fromFile(File(dir, "a_placeholder_f4.mp4"))
+        val src = Uri.parse("content://x/a.mcraw")
+        assertTrue(McrawStore.notePlaceholder(c, old, src, "a", 800, "slog3"))
+        val blocked = File(dir, "index.json.tmp").apply { mkdir() }
+        try {
+            assertFalse(McrawStore.notePlaceholder(c, Uri.fromFile(File(dir, "b_placeholder_f5.mp4")), src, "b", 800, "slog3"))
+            assertEquals(src, McrawStore.infoOf(c, old)?.source)
+        } finally { blocked.delete() }
+    }
 }

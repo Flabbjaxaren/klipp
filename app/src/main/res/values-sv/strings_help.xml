@@ -62,7 +62,7 @@
     <string name="help_film_grain_blur">Mjukar upp kornet, i pixlar. Lägre ger skarpare korn, högre jämnare.</string>
     <string name="help_film_grain_amount">Gör kornet starkare eller svagare. 1× är filmens eget korn; 0 stänger av det.</string>
     <string name="help_film_clouds">Lägger till korn som mjuka färgmoln på 10–25 µm, som färgämnesmolnen i färgfilm. 0 är av.</string>
-    <string name="help_film_grain_color">Hur färgat kornet är. 100 %: varje färglager har eget korn; 0 %: bara ljushetskorn.</string>
+    <string name="help_film_grain_color" formatted="false">Hur färgat kornet är. 100 %: varje färglager har eget korn; 0 %: bara ljushetskorn.</string>
     <string name="help_film_print">Hur mycket ljus papperet får i förstoringsapparaten: mer gör kopian mörkare, mindre gör den ljusare.</string>
     <string name="help_film_y">Förstoringsapparatens gula filter, i CC-enheter: flyttar kopians färg mellan gult och blått, som när man färgbalanserar en kopia i mörkrummet.</string>
     <string name="help_film_m">Förstoringsapparatens magentafilter, i CC-enheter: flyttar kopians färg mellan magenta och grönt.</string>
@@ -110,7 +110,7 @@
     <string name="help_y">Flyttar klippet upp eller ner, i pixlar av projektets bild. Du kan också dra det i bilden.</string>
     <string name="help_scale">Gör klippet större eller mindre (0–400 %). Att nypa i bilden gör samma sak.</string>
     <string name="help_rotation">Vrider klippet kring sin mitt (±180°). Att vrida med två fingrar i bilden gör samma sak.</string>
-    <string name="help_opacity">Hur genomskinligt klippet är: 100 % är heltäckande och 0 % är osynligt. Det som ligger på spåren under syns igenom.</string>
+    <string name="help_opacity" formatted="false">Hur genomskinligt klippet är: 100 % är heltäckande och 0 % är osynligt. Det som ligger på spåren under syns igenom.</string>
     <string name="help_volume">Klippets egen volym, i dB (−40 till +15). Spårens volym ställs i mixern.</string>
     <string name="help_level">Det markerade klippets volym i dB, som hörs medan du drar; för ett videoklipp ställer den dess ljud. Med nyckelbilder för volymen ställer den nyckelbilden vid spelhuvudet.</string>
     <string name="help_key_tol">Hur långt från nyckelfärgen en färg får ligga och ändå tas bort. Höj tills bakgrunden är borta, men inte in i motivet.</string>

@@ -50,6 +50,7 @@ object ExportJobs {
         val mixing: Int? = null,
         /** RUNNING: the source files being checked first (read in full: F08), the percent of them done; null otherwise. */
         val checking: Int? = null,
+        val film: Int? = null,
     ) {
         val active get() = phase == Phase.STARTING || phase == Phase.RUNNING
     }
@@ -121,10 +122,10 @@ object ExportJobs {
         status = Status(id, p.name, Phase.RUNNING)
         val j = scope.launch {
             CrashReport.note("export job $id start: ${p.name}")
-            ExportGuard.begin(c, p.name)
-            BackgroundWork.export(true)
             var result: Result<Uri>? = null
             try {
+                ExportGuard.begin(c, p.name)
+                BackgroundWork.export(true)
                 result = p.work(c) { progress(c, id, it) }
             } catch (_: CancellationException) {
                 // (the end below: saved if the file was published before the cancel, otherwise cancelled)
@@ -169,17 +170,30 @@ object ExportJobs {
      * said in the dialog until the export's own progress comes. Any thread; no job running: nothing.
      */
     fun checking(percent: Int?) {
+        val id = status?.id ?: return
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             val s = status ?: return@post
-            if (s.phase != Phase.RUNNING || reason != null || s.checking == percent) return@post
+            if (s.id != id || s.phase != Phase.RUNNING || reason != null || s.checking == percent) return@post
             status = s.copy(checking = percent)
         }
     }
 
+    /** Bound to the current job so a delayed update cannot affect another export. */
+    @MainThread
+    internal fun filmProgress(): (Int?) -> Unit {
+        val id = status?.id
+        return update@{ percent ->
+            val s = status ?: return@update
+            if (s.id != id || s.phase != Phase.RUNNING || reason != null) return@update
+            status = s.copy(film = percent, mixing = null, checking = null)
+        }
+    }
+
     fun mixing(percent: Int) {
+        val id = status?.id ?: return
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             val s = status ?: return@post
-            if (s.phase != Phase.RUNNING || reason != null || s.mixing == percent) return@post
+            if (s.id != id || s.phase != Phase.RUNNING || reason != null || s.mixing == percent) return@post
             status = s.copy(mixing = percent)
         }
     }
@@ -220,7 +234,7 @@ object ExportJobs {
             status = end
         } else {
             status = null
-            ExportGuard.keep(c, ExportGuard.Notice(p.name, saved = end.phase == Phase.SAVED, failure = if (end.phase == Phase.FAILED) end.message ?: "" else null, place = end.place))
+            ExportGuard.keep(c, ExportGuard.Notice(p.name, saved = end.phase == Phase.SAVED, failure = if (end.phase == Phase.FAILED) end.message ?: "" else null, place = end.place, detail = end.message.takeIf { end.phase == Phase.SAVED }))
         }
         onEnd()
     }

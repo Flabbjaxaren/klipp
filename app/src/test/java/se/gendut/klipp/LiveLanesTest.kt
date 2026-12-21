@@ -17,6 +17,21 @@ import se.gendut.klipp.engine.SegSrc
  * span is pre-rendered (until then the top ones are left out).
  */
 class LiveLanesTest {
+    @Test fun wholeMillisecondTickKeepsTheIncomingFrameWhenPressingPlay() {
+        for (fps in listOf(24.0, 25.0, 30.0, 50.0, 60.0, 120.0, 30000.0 / 1001, 24000.0 / 1001)) {
+            for (i in 1..360) {
+                val cut = i / fps
+                val tick = Math.round(cut * 1000)
+                val t = LayerSync.timelineSec(tick, fps)
+                assertEquals(cut, t, 0.0000001)
+                assertTrue(previewContains(t, cut, cut + 1))
+                assertEquals(false, previewContains(t, 0.0, cut))
+                assertEquals(false, previewContains(LayerSync.timelineSec(tick - 1, fps), cut, cut + 1))
+                assertEquals((tick + 1) / 1000.0, LayerSync.timelineSec(tick + 1, fps), 0.0)
+            }
+        }
+    }
+
     private var item = 1L
     private fun seg(a: Double, b: Double) = Seg(a, b - a, SegSrc.Media(item++, 10.0, 1.0), null)
     /** Layers top first (as LayerPlanner gives them), the bottom one last. */
@@ -76,5 +91,120 @@ class LiveLanesTest {
         assertEquals(11.0, (v6[0].src as SegSrc.Media).srcIn, 1e-9)
         // V5 lies wholly in the span: left out until it is rendered
         assertTrue(uppers.flatMap { it.segs }.none { (it.src as SegSrc.Media).item == (ups[3].src as SegSrc.Media).item })
+    }
+
+    @Test fun upperToBaseCutUsesOnePlayerWithOriginalTrimSpeedAndClipIds() {
+        for (fps in listOf(24000.0 / 1001, 25.0, 30000.0 / 1001, 30.0, 50.0, 60.0, 120.0)) {
+            val end = 339.0 / fps
+            val clip = se.gendut.klipp.engine.ClipSnap(7, 1, "upper", 0.0, end, 2.0, 0.5, null)
+            val a = seg(0.0, end).copy(src = SegSrc.Media(1, 2.0, 0.5), clip = clip)
+            val b = seg(end, end + 4)
+            val original = plan(listOf(a), listOf(b))
+            val play = RenderCache.playPlan(original, emptyList(), emptyList(), fps)
+            val layer = play.layers.single()
+            assertEquals("V1", layer.name)
+            assertSame(a, layer.at(end - 1 / fps))
+            assertSame(b, layer.at(end))
+            assertEquals(2, original.layers.size)
+            assertSame(a, original.layers.first().segs.single())
+        }
+    }
+
+    @Test fun overlappingAndNonAdjacentSegmentsRemainOnTheirTracks() {
+        val a = seg(0.0, 11.3)
+        val b = seg(11.3, 16.0)
+        val fade = se.gendut.klipp.engine.Ramp(10.3, 11.3, 1f, 0f)
+        for (p in listOf(
+            plan(listOf(a), listOf(seg(10.0, 16.0))),
+            plan(listOf(a), listOf(seg(11.3 + 1.0 / 30, 16.0))),
+            plan(listOf(a.copy(ramp = fade)), listOf(b)),
+            plan(listOf(a.copy(cut = true)), listOf(b)),
+            plan(listOf(a), listOf(seg(1.0, 3.0)), listOf(b)),
+            plan(listOf(a.copy(src = SegSrc.Still(1, 0.0))), listOf(b))
+        )) assertSame(p, RenderCache.playPlan(p, emptyList(), emptyList(), 30.0))
+    }
+
+    @Test fun aSeparateStackLaterDoesNotPreventTheCutOrGetFlattened() {
+        val upper = seg(0.0, 11.3)
+        val stacked = seg(13.0, 14.0)
+        val base = seg(11.3, 16.0)
+        val p = plan(listOf(upper, stacked), listOf(base))
+        val play = RenderCache.playPlan(p, emptyList(), emptyList(), 30.0)
+        assertEquals(listOf(upper, base), play.layers.last().segs)
+        assertEquals(listOf(stacked), play.layers.first().segs)
+    }
+
+    @Test fun customBlendStaysInTheUpperPlayer() {
+        val clip = se.gendut.klipp.engine.ClipSnap(7, 1, "upper", 0.0, 11.3, 0.0, 1.0, null)
+        val p = plan(listOf(seg(0.0, 11.3).copy(clip = clip)), listOf(seg(11.3, 16.0)))
+        val grade = se.gendut.klipp.engine.ClipGrade(layer =
+            se.gendut.klipp.engine.LayerFx(blend = se.gendut.klipp.engine.BlendMode.MULTIPLY))
+        assertSame(p, RenderCache.playPlan(p, emptyList(), emptyList(), 30.0, gradeOf = { grade }))
+    }
+
+    @Test fun upperStartsAtBaseOutAndLaterOverlapsAnotherBaseClip() {
+        val cut = 238 / 30.0
+        val resume = 311 / 30.0
+        val room = seg(cut, 12.2)
+        val p = plan(listOf(room), listOf(seg(185 / 30.0, cut), seg(resume, 13.4666667)))
+        val played = RenderCache.playPlan(p, emptyList(), emptyList(), 30.0)
+        val gaps = CoveredCuts(played)
+        assertSame(room, played.layers.first().segs.single())
+        assertEquals(10366667L, gaps.endFor(room))
+        assertEquals(false, gaps.contains(7933332))
+        assertTrue(gaps.contains(7933333))
+        assertTrue(gaps.contains(10366666))
+        assertEquals(false, gaps.contains(10366667))
+        assertEquals(false, gaps.contains(12200000))
+        assertTrue(CoveredCuts(played) { false }.empty)
+    }
+
+    @Test fun noHoldOverAnActualGapOrARealBasePicture() {
+        val base = listOf(seg(0.0, 3.0), seg(6.0, 9.0))
+        assertTrue(CoveredCuts(plan(listOf(seg(3.0 + 1.0 / 30, 8.0)), base)).empty)
+        assertTrue(CoveredCuts(plan(listOf(seg(2.0, 7.0)), base)).empty)
+        assertTrue(CoveredCuts(plan(listOf(seg(3.0, 8.0)), listOf(seg(0.0, 3.0), seg(3.0, 9.0)))).empty)
+        assertTrue(CoveredCuts(plan(base)).empty)
+    }
+
+    @Test fun thirdTrackNeverMasksAnInterveningLowerPicture() {
+        val top = seg(2.0, 7.0)
+        val low = seg(3.0, 6.0)
+        val base = listOf(seg(0.0, 2.0), seg(5.0, 10.0))
+        val gaps = CoveredCuts(plan(listOf(top), listOf(low), base))
+        assertEquals(3000000L, gaps.endFor(top))
+        assertTrue(gaps.contains(2999999))
+        assertEquals(false, gaps.contains(3000000))
+        assertTrue(CoveredCuts(plan(listOf(top), listOf(seg(1.0, 4.0)), base)).empty)
+    }
+
+    @Test fun clearStaleBaseOnlyAfterTheUpperBackdropWasSubmitted() {
+        val p = plan(listOf(seg(2.0, 2.5), seg(5.0, 6.0)), listOf(seg(0.0, 2.0), seg(3.0, 5.0)))
+        val gaps = CoveredCuts(p)
+        assertEquals(false, gaps.shouldHold(1999999))
+        assertTrue(gaps.shouldHold(2000000))
+        val shown = requireNotNull(gaps.scheduleBackdrop(2500000))
+        assertTrue(gaps.scheduleBackdrop(2500000) == null)
+        assertTrue(gaps.shouldHold(2010000))
+        shown.run()
+        assertEquals(false, gaps.shouldHold(2033333))
+        assertTrue(gaps.shouldHold(5000000))
+        assertEquals(false, gaps.shouldHold(6000000))
+        gaps.resetBackdrop()
+        val replay = requireNotNull(gaps.scheduleBackdrop(2500000))
+        shown.run()
+        assertTrue(gaps.shouldHold(2000000))
+        replay.run()
+        assertEquals(false, gaps.shouldHold(2033333))
+    }
+
+    @Test fun multipleCutsReleaseAtUpperOutEvenWhenBaseRemainsEmpty() {
+        val p = plan(listOf(seg(2.0, 2.5), seg(5.0, 6.0)), listOf(seg(0.0, 2.0), seg(3.0, 5.0)))
+        val gaps = CoveredCuts(p)
+        assertTrue(gaps.contains(2000000))
+        assertEquals(false, gaps.contains(2500000))
+        assertEquals(false, gaps.contains(4000000))
+        assertTrue(gaps.contains(5000000))
+        assertEquals(false, gaps.contains(6000000))
     }
 }

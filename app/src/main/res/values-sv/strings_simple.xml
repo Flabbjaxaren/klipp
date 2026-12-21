@@ -67,9 +67,9 @@
     <string name="simple_color_timeline_look">Projektet har också en tidslinjelook (gjord i avancerat läge).</string>
     <!-- export -->
     <string name="simple_export_hlg">HDR (HLG)</string>
-    <string name="simple_export_hlg_hint">Ljusare högdagrar på HDR-skärmar</string>
+    <string name="simple_export_hlg_hint">Spara i HDR. Förhandsvisningen är SDR.</string>
     <string name="simple_export_custom">De egna inställningarna från avancerat läge används.</string>
-    <string name="simple_export_keep_hdr">Klippens HDR behålls (inställt i avancerat läge).</string>
+    <string name="simple_export_keep_hdr">Källans HDR behålls enligt avancerade inställningar. Förhandsvisningen är SDR.</string>
     <!-- captions -->
     <plurals name="simple_captions_other_tracks">
         <item quantity="one">%1$d undertextspår till – ändra det i avancerat läge</item>

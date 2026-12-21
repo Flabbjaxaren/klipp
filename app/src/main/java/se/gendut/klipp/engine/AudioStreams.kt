@@ -334,6 +334,9 @@ object AudioStreams {
 
     private val timings = ConcurrentHashMap<String, Checked>()
     private val checking = ConcurrentHashMap.newKeySet<String>()
+    // Guarded by checking. Remember the exact provisional result that prompted a retry.
+    private val rechecks = HashMap<String, Checked>()
+    @Volatile internal var publishedForTest: ((Uri) -> Unit)? = null
 
     /** [uri]'s first stream's verdict, null while it isn't checked yet. */
     fun timing(uri: Uri): Timing? = timings[uri.toString()]?.timing ?: timingForTest?.invoke(uri)
@@ -350,10 +353,20 @@ object AudioStreams {
         val k = uri.toString()
         if (name != null) names.putIfAbsent(k, name)
         if (!again && timings.containsKey(k)) return
-        if (!checking.add(k)) return
         val c = context.applicationContext
-        looker.execute {
+        synchronized(checking) {
+            if (!checking.add(k)) {
+                if (again) timings[k]?.takeIf { !it.keep || it.timing == Timing.FAILED }?.let { rechecks[k] = it }
+                return
+            }
+        }
+        enqueueCheck(c, uri, k)
+    }
+
+    private fun enqueueCheck(c: Context, uri: Uri, k: String) {
+        val lookup = Runnable {
             var queued = false
+            var interrupted = false
             try {
                 val id = identity(c, uri)
                 val before = timings[k]
@@ -361,29 +374,47 @@ object AudioStreams {
                 if (id.startsWith("-1:")) {
                     // (a verdict not kept isn't used in its place either)
                     if (before == null || before.timing == Timing.FAILED || !before.keep) apply(c, uri, before, Checked(before?.identity ?: id, Timing.FAILED, Str.t(R.string.audio_timing_unreadable), keep = false), stored = true)
-                    return@execute
+                    return@Runnable
                 }
                 // (a verdict not kept – one reader couldn't open the file – is read again, in this run too)
                 val kept = if (before != null && before.keep && before.identity == id && before.timing != Timing.FAILED) before
                     else TimingStore.get(c, "$k|$id")?.let { (t, ok, why) -> Checked(id, t, why, ok) }
                 if (kept != null) apply(c, uri, before, kept, stored = true)
                 else {
-                    queued = true
                     // (the chip shows a full read of a file the timeline plays; a kept verdict is instant)
                     if (k in onTimeline) showProgress("$k#check", -1)
                     checker.execute {
-                        try { apply(c, uri, timings[k], judge(c, uri, id), stored = false) } catch (e: InterruptedException) { } finally { done(k) }
+                        var cancelled = false
+                        try { apply(c, uri, timings[k], judge(c, uri, id), stored = false) }
+                        catch (_: InterruptedException) { cancelled = true }
+                        finally { done(c, uri, k, cancelled) }
                     }
+                    queued = true
                 }
             } catch (e: Throwable) {
+                interrupted = e is InterruptedException || e is java.util.concurrent.RejectedExecutionException
                 se.gendut.klipp.CrashReport.note("audio timing of ${uri.lastPathSegment}: ${e.message}")
             } finally {
-                if (!queued) done(k)
+                if (!queued) done(c, uri, k, interrupted)
             }
+        }
+        try { looker.execute(lookup) }
+        catch (e: java.util.concurrent.RejectedExecutionException) {
+            done(c, uri, k, true)
+            throw e
         }
     }
 
-    private fun done(k: String) { checking.remove(k); hideProgress("$k#check") }
+    private fun done(c: Context, uri: Uri, k: String, cancelled: Boolean) {
+        // Keep waiters blocked through a requested retry, unless this read already replaced its result.
+        val retry = synchronized(checking) {
+            val asked = rechecks.remove(k)
+            val repeat = !cancelled && asked != null && timings[k] === asked
+            if (!repeat) checking.remove(k)
+            repeat
+        }
+        if (retry) enqueueCheck(c, uri, k) else hideProgress("$k#check")
+    }
 
     /** A verdict reached ([stored]: one kept from before): kept, and the player told when it changes what it plays. */
     private fun apply(c: Context, uri: Uri, before: Checked?, now: Checked, stored: Boolean) {
@@ -393,6 +424,7 @@ object AudioStreams {
         if (before != null && before.identity != now.identity) { forget(k); probe(c, uri) }
         identities[k] = now.identity
         timings[k] = now
+        publishedForTest?.invoke(uri)
         if (!stored && now.keep && now.timing != Timing.FAILED) TimingStore.put(c, "$k|${now.identity}", now.timing, now.derivedOk, now.why)
         val shown = k in onTimeline
         when (now.timing) {
@@ -1019,6 +1051,6 @@ object AudioStreams {
         while ((checking.isNotEmpty() || pending.isNotEmpty()) && System.currentTimeMillis() - t0 < 5000) Thread.sleep(10)
         scansForTest.set(0); onTimeline = emptySet(); revalidated.clear(); timingForTest = null
         counts.clear(); ready.clear(); failed.clear(); pending.clear(); decodeForTest = null; swept = false
-        timings.clear(); checking.clear(); identities.clear(); names.clear(); told.clear(); inUse = emptySet(); TimingStore.clear()
+        publishedForTest = null; timings.clear(); synchronized(checking) { checking.clear(); rechecks.clear() }; identities.clear(); names.clear(); told.clear(); inUse = emptySet(); TimingStore.clear()
     }
 }

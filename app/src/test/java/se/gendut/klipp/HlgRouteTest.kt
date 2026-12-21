@@ -69,6 +69,7 @@ class HlgRouteTest {
         hlgFile.writeBytes(javaClass.classLoader!!.getResource("hdr/hlg_colr.mp4")!!.readBytes())
         Perf.hdrForTest(uriOf(1)!!, true)
         Perf.hdrForTest(uriOf(2)!!, false)
+        se.gendut.klipp.engine.Spektra.init(ctx)
         FrameHolds.init(ctx)
     }
 
@@ -88,6 +89,115 @@ class HlgRouteTest {
     private val sat = GradeNode(1, sat = 1.2f)
     private val film = GradeNode(1, film = Film())
     private val hsl = HslCurves().with(se.gendut.klipp.engine.HslKind.HUE_SAT, HslCurve(listOf(0f to 0.5f, 0.3f to 0.8f, 1f to 0.5f)))
+
+    @Test fun extendedGradesRespectTheWholeChainAndOnlyRunOnHdrInGl() {
+        val curve = GradeNode(1, hsl = hsl)
+        val lut = GradeNode(2, lut = "test.cube")
+        val grade = node(curve, lut)
+        assertEquals(HlgRoute.EXACT, HlgRoute.of(grade, true, true))
+        assertEquals(HlgRoute.TONE_MAPPED, HlgRoute.of(grade, false, true))
+        assertEquals(HlgRoute.TONE_MAPPED, HlgRoute.of(node(curve, film), true, true))
+        assertEquals(HlgRoute.TONE_MAPPED, HlgRoute.of(node(lut, GradeNode(3, drt = Drt()), sat), true, true))
+        val s = snapshot()
+        val grades = listOf(11L, 14L).associateWith { node(curve) }
+        val facts = exportHdrFacts(ctx, s, grades, 1, uriOf)
+        assertEquals(listOf(11L), facts.hlgIn.affected.map { it.id })
+        assertTrue(checkNotNull(facts.wideInputs).affected.isEmpty())
+        for (mode in listOf(gl, codec)) {
+            val notes = HlgBuildNotes()
+            val c = CompositionBuilder.build(s, uriOf, grades = grades, hdrMode = mode,
+                output = ExportSettings(hlg = true, wideGrade = true), hlgNotes = notes)!!
+            fun wide(id: Long) = effectsOf(c, uriOf(id)!!).flatten().filterIsInstance<GradeNodeEffect>().any { it.wideGrade }
+            assertEquals(mode == gl, wide(1))
+            assertFalse(wide(2))
+            assertEquals(mode == codec, 11L in notes.toneMapped)
+        }
+    }
+
+    @Test fun filmIsIndependentAndRequiresRec709AndFloatingPoint() {
+        val curve = GradeNode(2, hsl = hsl)
+        val mixed = node(curve, film)
+        val logFilm = film.copy(film = Film(input = se.gendut.klipp.engine.OpenDrt.Input.SLOG3.key))
+        assertEquals(HlgRoute.EXACT, HlgRoute.of(mixed, true, wideFilm = true))
+        assertEquals(HlgRoute.TONE_MAPPED, HlgRoute.of(mixed, false, wideFilm = true))
+        assertEquals(HlgRoute.TONE_MAPPED, HlgRoute.of(node(logFilm), true, true, true))
+        assertEquals(HlgRoute.TONE_MAPPED, HlgRoute.of(node(curve), true, wideFilm = true))
+        assertEquals(HlgRoute.TONE_MAPPED, HlgRoute.of(node(film), true, wideGrade = true))
+        val s = snapshot()
+        val grades = mapOf(11L to mixed, 14L to node(film), 16L to node(curve))
+        val facts = exportHdrFacts(ctx, s, grades, 1, uriOf)
+        assertEquals(listOf(11L, 16L), facts.hlgIn.affected.map { it.id })
+        assertEquals(listOf(11L), checkNotNull(facts.wideInputs).affected.map { it.id })
+        assertEquals(listOf(16L), checkNotNull(facts.filmInputs).affected.map { it.id })
+        assertTrue(checkNotNull(facts.bothInputs).affected.isEmpty())
+        for (mode in listOf(gl, codec)) {
+            val notes = HlgBuildNotes()
+            val c = CompositionBuilder.build(s, uriOf, grades = grades, hdrMode = mode,
+                output = ExportSettings(hlg = true, wideFilm = true), hlgNotes = notes)!!
+            fun films(id: Long) = effectsOf(c, uriOf(id)!!).flatten().filterIsInstance<se.gendut.klipp.engine.FilmEffect>()
+            assertEquals(mode == gl, films(1).single().wide)
+            // The SDR print gets headroom from its input, never a second HDR-to-SDR transform.
+            assertTrue(films(2).single().expandPrint)
+            assertFalse(films(1).single().expandPrint)
+            assertEquals(if (mode == gl) se.gendut.klipp.engine.VideoHdr.Kind.HLG else null, films(1).single().filmSource)
+            assertNull(films(2).single().filmSource)
+            assertEquals(if (mode == gl) setOf(16L) else setOf(11L, 16L), notes.toneMapped)
+        }
+    }
+
+    @Test fun logStatusFollowsTheVisibleSdrTaggedPrintAndPrecision() {
+        val log = node(film.copy(film = Film(input = "vivo")))
+        fun status(id: Long, grade: ClipGrade) = exportHdrFacts(ctx, snapshot(), mapOf(id to grade), 1, uriOf).hlgIn
+        assertNull(status(11L, log).logStatus)
+        assertNull(status(14L, node(film)).logStatus)
+        assertNull(status(14L, node(film.copy(film = Film(input = "vivo", effectsOnly = true)))).logStatus)
+        assertEquals(R.string.hlg_log_active, status(14L, log).logStatus)
+        assertEquals(Str.t(R.string.hlg_log_active), status(14L, log).note())
+        androidx.media3.effect.KlippPrecision.highPrecision = false
+        assertEquals(R.string.hlg_log_depth, status(14L, log).logStatus)
+    }
+
+    @Test fun cameraLogUsesItsOwnInputOnlyOnSdrTaggedVideoDuringHdrExport() {
+        for (input in listOf("vivo", "apple", "slog3")) {
+            val grade = node(film.copy(film = Film(input = input)))
+            fun expands(hlg: Boolean, id: Long): Boolean {
+                val built = CompositionBuilder.build(snapshot(), uriOf, grades = mapOf(11L to grade, 14L to grade),
+                    hdrMode = gl, output = ExportSettings(hlg = hlg))!!
+                return effectsOf(built, uriOf(id)!!).flatten()
+                    .filterIsInstance<se.gendut.klipp.engine.FilmEffect>().single().expandPrint
+            }
+            assertTrue(expands(true, 2L))
+            assertFalse(expands(false, 2L))
+            assertFalse(expands(true, 1L))
+        }
+    }
+
+    @Test fun previewCurveIsAppliedOnlyAtTheFirstPrint() {
+        val pq = se.gendut.klipp.engine.VideoHdr.Kind.PQ
+        val g = node(GradeNode(1, film = Film(effectsOnly = true)), film.copy(id = 2), film.copy(id = 3))
+        val prints = g.effects(wideGrade = true, filmSource = pq).filterIsInstance<se.gendut.klipp.engine.FilmEffect>()
+        assertEquals(listOf(null, pq, null), prints.map { it.filmSource })
+        assertTrue(g.effects().filterIsInstance<se.gendut.klipp.engine.FilmEffect>().all { it.filmSource == null })
+    }
+
+    @Test fun sdrHeadroomIsAppliedOnceBeforeSubsequentFilmEffects() {
+        val g = node(GradeNode(1, film = Film(effectsOnly = true)), film.copy(id = 2), film.copy(id = 3))
+        fun prints(expand: Boolean) = g.effects(expandPrint = expand).filterIsInstance<se.gendut.klipp.engine.FilmEffect>()
+        assertEquals(listOf(false, true, false), prints(true).map { it.expandPrint })
+        assertTrue(prints(false).none { it.expandPrint })
+    }
+
+    @Test fun wideGradeIsOptInPerProject() {
+        assertFalse(ExportSettings.fromJson(JSONObject()).wideGrade)
+        assertFalse(ExportSettings.fromJson(JSONObject()).wideFilm)
+        val settings = ExportSettings(hlg = true, wideGrade = true, wideFilm = true)
+        assertEquals(settings, ExportSettings.fromJson(settings.toJson()))
+        ExportSettings.save(ctx, "wide-530", settings)
+        assertTrue(ExportSettings.load(ctx, "wide-530").wideGrade)
+        assertFalse(ExportSettings.load(ctx, "new-530").wideGrade)
+        assertTrue(ExportSettings.load(ctx, "wide-530").wideFilm)
+        assertFalse(ExportSettings.load(ctx, "new-530").wideFilm)
+    }
 
     @Test fun theRouteGoesByWhatActs() {
         assertEquals(HlgRoute.SIGNAL, HlgRoute.of(null))
@@ -118,7 +228,26 @@ class HlgRouteTest {
     private fun build(s: Snapshot, grades: Map<Long, ClipGrade>, notes: HlgBuildNotes? = null, hdrMode: Int = gl) =
         CompositionBuilder.build(s, uriOf, grades = grades, hdrMode = hdrMode, output = ExportSettings(hlg = true), hlgNotes = notes)!!
 
-    private fun isToHlg(e: androidx.media3.common.Effect) = e is GradeNodeEffect
+    private fun isToHlg(e: androidx.media3.common.Effect) = e is GradeNodeEffect || (e is SdrHlg.Effect && !e.toSdr)
+
+    @Test fun onlyHdrSourcesRenderedByOpenDrtNeedTheInputWarning() {
+        val s = snapshot()
+        val drt = node(GradeNode(1, drt = Drt(input = se.gendut.klipp.engine.OpenDrt.Input.REC709.key)))
+        for (id in listOf(11L, 14L)) {
+            val grades = mapOf(id to drt, 16L to node(film))
+            val dialog = hlgInputs(ctx, s, grades, uriOf)
+            val notes = HlgBuildNotes()
+            build(s, grades, notes)
+            assertEquals(id == 11L, dialog.hdrBeforeDrt)
+            assertEquals(if (id == 11L) listOf(11L, 16L) else listOf(16L), dialog.affected.map { it.id })
+            assertEquals(HlgRoute.Limit.FILM, dialog.affected.last().reason)
+            if (id == 11L) assertEquals(HlgRoute.Limit.BEFORE_DRT, dialog.affected.first().reason)
+            assertEquals(dialog.hdrBeforeDrt, notes.hdrBeforeDrt)
+            // A film can now expand highlights, but its source was still tone mapped.
+            assertEquals(1, dialog.toneMapped)
+            assertEquals(setOf(16L), notes.toneMapped)
+        }
+    }
 
     @Test fun theDialogAndTheRenderDecideAlike() {
         val s = snapshot()
@@ -141,11 +270,13 @@ class HlgRouteTest {
                 assertEquals(2, fx.size)
                 // the render: the HDR way = the HLG marker on the clip; tone mapped = none, BT.2408 after the grade
                 val hdrWay = fx.count { e -> e.any { it is androidx.media3.effect.KlippHlgPass } }
-                val toneMapped = fx.count { e -> e.none { it is androidx.media3.effect.KlippHlgPass || it is SdrHlg.Effect } && e.any(::isToHlg) }
+                val toneMapped = fx.count { e -> e.none { it is androidx.media3.effect.KlippHlgPass || (it is SdrHlg.Effect && it.toSdr) } && e.any(::isToHlg) }
                 val at = "$name, float $float"
                 assertEquals(at, 2, hdrWay + toneMapped)
                 assertEquals(at, dialog.toneMapped, toneMapped)
                 assertEquals(at, dialog.toneMapped, notes.toneMapped.size)
+                assertEquals(at, notes.toneMapped, dialog.affected.map { it.id }.toSet())
+                if (!float) assertTrue(dialog.affected.all { it.reason == HlgRoute.Limit.DEPTH })
                 assertEquals(at, hdrWay > 0, dialog.hdrIn)
                 assertEquals(at, toneMapped > 0 && !float, dialog.eightBit)
                 assertTrue(at, (hlgToneMappedNote(dialog) != null) == (toneMapped > 0))
@@ -214,7 +345,7 @@ class HlgRouteTest {
             val c = build(s, grades, notes)
             val fx = effectsOf(c, Uri.fromFile(pics2.second)).single()
             assertTrue(effectsOf(c, Uri.fromFile(pics2.first)).isEmpty())
-            assertTrue(fx.none { it is SdrHlg.Effect || it is androidx.media3.effect.KlippHlgPass })
+            assertTrue(fx.none { (it is SdrHlg.Effect && it.toSdr) || it is androidx.media3.effect.KlippHlgPass })
             assertTrue(fx.any(::isToHlg))
             assertTrue(11L in notes.toneMapped)
             androidx.media3.effect.KlippPrecision.highPrecision = true
@@ -235,7 +366,7 @@ class HlgRouteTest {
         // SDR proxies as before; an HDR one with the tone mapping asked and the colour version – its headroom still read
         assertEquals("1440-2-10", Proxies.sig(1440, 2, 10, headroom = false))
         val hdr = Proxies.sig(1080, 1, 10, headroom = true, tone = gl)
-        assertEquals("1080-1-10h~glc" + Proxies.HDR_COLOUR_VERSION, hdr)
+        assertEquals("1080-1-10h~glc" + Proxies.HDR_COLOUR_VERSION + VideoPipeline.curveTag, hdr)
         assertNotEquals(hdr, Proxies.sig(1080, 1, 10, headroom = true, tone = codec))
         assertTrue(Proxies.headroomOf(hdr))
         assertFalse(Proxies.headroomOf(Proxies.sig(1080, 1, 10, headroom = false, tone = gl)))
@@ -463,7 +594,8 @@ class HlgRouteTest {
             while (Proxies.queuedSigs().isEmpty() && System.currentTimeMillis() < until) waitAndIdle()
             val sig = Proxies.queuedSigs().single()
             assertTrue(sig, "~" in sig)
-            assertTrue(sig, sig.endsWith("c" + Proxies.HDR_COLOUR_VERSION))
+            val base = sig.substringBefore("~") + "~glc" + Proxies.HDR_COLOUR_VERSION + VideoPipeline.curveTag
+            assertEquals(base, sig)
         } finally {
             Proxies.clear(c)
             Proxies.hold(false)

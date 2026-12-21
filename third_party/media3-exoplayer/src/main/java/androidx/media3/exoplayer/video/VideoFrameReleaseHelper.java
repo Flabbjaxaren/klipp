@@ -199,6 +199,10 @@ public final class VideoFrameReleaseHelper {
 
   // Frame release time adjustment.
 
+  // Klipp: TextureView consumes arriving buffers directly. Snapping their
+  // deadlines to display ticks a second time bunches 60p frames on 90 Hz.
+  boolean textureClock;
+
   /**
    * Adjusts the release timestamp for the frame with the given presentation timestamp.
    *
@@ -250,7 +254,7 @@ public final class VideoFrameReleaseHelper {
     pendingLastAdjustedReleaseTimeNs = adjustedReleaseTimeNs;
     pendingLastPresentationTimeUs = presentationTimeUs;
 
-    if (vsyncSampler == null) {
+    if (textureClock || vsyncSampler == null) {
       return adjustedReleaseTimeNs;
     }
     long sampledVsyncTimeNs = vsyncSampler.sampledVsyncTimeNs;

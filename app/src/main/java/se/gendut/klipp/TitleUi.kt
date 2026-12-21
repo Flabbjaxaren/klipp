@@ -286,11 +286,11 @@ internal fun TitleDraft.shownText(): String = lines.joinToString("\n").trim('\n'
  * ([TitleAddButton]).
  */
 @Composable
-internal fun TitleNew(state: EditorState) {
+internal fun TitleNew(state: EditorState, timing: Boolean = false) {
     val haptics = rememberHaptics()
     val d = state.titleDraft
     var replay by remember { mutableStateOf(0) }
-    Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+    if (!timing) Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
         TitlePreview(newTitleLook(d.template, d.anim), d.shownText(), Modifier.fillMaxWidth(), replayKey = replay)
     }
     SectionLabel(stringResource(R.string.titleui_step_text))
@@ -419,8 +419,6 @@ internal fun CaptionsTab(state: EditorState, backend: PropsBackend, onEdit: () -
 internal fun CaptionsWrite(state: EditorState, backend: PropsBackend) {
     val haptics = rememberHaptics()
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    Text(stringResource(R.string.titleui_caps_write_hint, "%.0f".format(AppPrefs.captionSeconds(ctx).toDouble())), color = K.OnSurfaceVar, fontSize = 13.sp,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     BasicTextField(
         value = state.captionDraft, onValueChange = { state.captionDraft = it },
         textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain), cursorBrush = SolidColor(K.Primary),
@@ -433,6 +431,8 @@ internal fun CaptionsWrite(state: EditorState, backend: PropsBackend) {
             }
         },
     )
+    Text(stringResource(R.string.titleui_caps_write_hint, "%.0f".format(AppPrefs.captionSeconds(ctx).toDouble())), color = K.OnSurfaceVar, fontSize = 13.sp,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     // which track the line goes to – always said (a new one is made, with a name of its own, when there is none)
     val tracks = backend.captionTracks
     CaptionTrackPicker(state, backend, tracks, captionEditTrack(state, tracks), stringResource(R.string.captiontracks_target))

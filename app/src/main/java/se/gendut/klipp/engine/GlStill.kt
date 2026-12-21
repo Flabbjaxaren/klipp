@@ -94,7 +94,20 @@ object GlStill {
     }
 
     private fun render(ctx: android.content.Context, src0: Bitmap, grade: ClipGrade, look: Look, filmRef: Int): Bitmap? {
-        val src = if (src0.config == Bitmap.Config.HARDWARE) src0.copy(Bitmap.Config.RGBA_F16, false) ?: return null else src0
+        // GLUtils.texSubImage2D can reject a packed 10-bit bitmap with
+        // GL_INVALID_ENUM. Expand to half floats before upload so we keep
+        // the extra precision and do not disable Film for the session.
+        val packed = android.os.Build.VERSION.SDK_INT >= 33 && src0.config == Bitmap.Config.RGBA_1010102
+        if (!packed && src0.config != Bitmap.Config.HARDWARE) return renderBitmap(ctx, src0, grade, look, filmRef)
+        val copy = src0.copy(Bitmap.Config.RGBA_F16, false) ?: return null
+        return try {
+            renderBitmap(ctx, copy, grade, look, filmRef)
+        } finally {
+            copy.recycle()
+        }
+    }
+
+    private fun renderBitmap(ctx: android.content.Context, src: Bitmap, grade: ClipGrade, look: Look, filmRef: Int): Bitmap? {
         ensureContext()
         val sw = src.width; val sh = src.height
         if (sw != w || sh != h) {

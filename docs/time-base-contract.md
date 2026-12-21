@@ -216,10 +216,14 @@ Kontraktet i Klipp:
 - Extra flushar räknas som generationer.
 - Att programmet byggs om vid ett objektbyte rensar inget.
 
-Kontrollen litar inte på ordningen:
+**Efter 527, två oberoende räknare.** `PlaybackVideoGraphWrapper` räknar slutförda anrop till den initierade grafens `flush`. Alla grafens ingångar delar räknaren. Renderaren skickar värdet med varje rapport via `KlippFrameTimes`. Bildregeln räknar sina egna flushar per körning.
+
+`CompositionPlayer` kan återanvända grafen över flera kompositioner. Vid första rapporten, innan det finns några poster, sparas därför `graphBase = graphGeneration − flushes`. Därefter krävs `graphGeneration == graphBase + flushes` både när posten läggs in och när den tas. Saknad räknare (−1) eller avvikelse gör körningen ogiltig. Första felet sätts under samma lås som skyddar posterna. Status visar senast rapporterade grafvärde, bas och regelns räknare. En flush efter sista rapporten syns i grafvärdet först vid nästa rapport.
+
+Kontrollen gäller från första rapporten. Den kan inte avgöra vad som hände före den, eller skilja två identiska rutor med samma τ åt om grafen skulle leverera en gammal ruta efter att samma τ har registrerats igen. Därför gäller även följande regler.
 - En ruta som når regeln utan sin post i den aktuella generationen gör körningen ogiltig.
 - Samma τ rapporterad igen med ett annat objekt eller en annan förskjutning gör också körningen ogiltig. Antagandet "samma τ, samma objekt och förskjutning" kontrolleras över hela körningen.
-- En ruta kan därför aldrig väljas på en annan rutas mappning.
+- Ett återanvänt τ måste alltså ha samma mappning även efter sökning.
 
 **Kontrakt med prototypen på:**
 

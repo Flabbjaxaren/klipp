@@ -1,0 +1,13 @@
+<resources>
+    <string name="placement_in">In</string>
+    <string name="placement_out">Out</string>
+    <string name="placement_place">Place</string>
+    <string name="placement_choose">Choose time</string>
+    <string name="placement_back">Back</string>
+    <string name="placement_seek">Move playhead</string>
+    <string name="placement_record">Starts at the playhead</string>
+    <string name="placement_locked">No unlocked audio track</string>
+    <string name="placement_review">Review</string>
+    <string name="placement_suggested">Suggested track</string>
+    <string name="placement_at">Place at %1$s</string>
+</resources>

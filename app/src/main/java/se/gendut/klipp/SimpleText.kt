@@ -63,10 +63,10 @@ enum class SimpleTitleLength(val seconds: Double?, val label: Int) {
  * top. The add button is below, always in view ([SimpleTitleAddButton]).
  */
 @Composable
-internal fun SimpleTitleNew(state: EditorState) {
+internal fun SimpleTitleNew(state: EditorState, timing: Boolean = false) {
     val haptics = rememberHaptics()
     val d = state.titleDraft
-    Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+    if (!timing) Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
         TitlePreview(d.simpleStyle.look, d.lines.joinToString("\n").ifBlank { Str.t(R.string.titleui_title) }, Modifier.fillMaxWidth(), playing = false)
     }
     Column(Modifier.padding(horizontal = 4.dp)) {

@@ -105,7 +105,6 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
         before()
         val links = open()
         withContext(Dispatchers.IO) { deleteFiles(id, links, isSchemaBackup) }
-        true
     }
 
     /**
@@ -136,8 +135,7 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
             for (n in projectDir.list().orEmpty()) if (n.endsWith(DELETING)) {
                 val id = n.removeSuffix(DELETING)
                 if (id == openNow || synchronized(reserved) { id in reserved } || isHeld(id)) continue
-                deleteFiles(id, links) { false }
-                finished++
+                if (deleteFiles(id, links) { false }) finished++
             }
             val all = projectDir.list().orEmpty().toSet()
             val versions = File(projectDir, "versions")
@@ -151,7 +149,7 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
             val orphans = names.mapNotNull { n -> SIDE.matchEntire(n)?.groupValues?.get(1) }.toSet().filter { id ->
                 names.none { it.startsWith("$id.fcproj") } && free(id)
             }
-            for (id in orphans) deleteFiles(id, links) { false }
+            val cleared = orphans.count { id -> deleteFiles(id, links) { false } }
             // (temporary files of ids nothing else is left of now: a death mid-write)
             val kept = projectDir.list().orEmpty().filterNot { it.endsWith(".tmp") }
             for (n in all) if (n.endsWith(".tmp")) {
@@ -169,19 +167,29 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
                     !inv.mayUseUnder(Uri.fromFile(d).toString())
             }
             for (d in unused) d.deleteRecursively()
-            finished + orphans.size + unused.size
+            finished + cleared + unused.size
         }
     }
 
-    private fun deleteFiles(id: String, open: Collection<String>, isSchemaBackup: (String) -> Boolean) {
+    private fun deleteFiles(id: String, open: Collection<String>, isSchemaBackup: (String) -> Boolean): Boolean {
+        // Never interpret the versions or media root itself as a project.
+        if (id.isBlank() || id == "." || id == ".." || File(id).name != id) return false
         // (marked first, unmarked last: a death in between leaves the marker, and the next sweep finishes the delete)
         val marker = File(projectDir, "$id$DELETING")
-        runCatching { marker.createNewFile() }
+        val created = try { marker.createNewFile() } catch (_: java.io.IOException) { return false }
+        if (!created && !marker.isFile) return false
         // (read before its files go: the folders of deleted projects only this one still linked)
         val left = runCatching {
             MediaRefs.foldersLeftTo(id, projectDir, mediaRoot, { Uri.fromFile(it).toString() }, { File(projectDir, "$it.fcproj").exists() })
         }.getOrDefault(emptyList())
-        for (ext in listOf("fcproj", "fcproj.prev", "media.json", "media.json.bak", "jpg")) File(projectDir, "$id.$ext").delete()
+        // Keep every recovery file and media link if the primary could not be removed.
+        // An existing marker belongs to an interrupted delete and must survive for retry.
+        val primary = File(projectDir, "$id.fcproj")
+        if (primary.exists() && (!primary.isFile || !primary.delete())) {
+            if (created) marker.delete()
+            return false
+        }
+        for (ext in listOf("fcproj.prev", "media.json", "media.json.bak", "jpg")) File(projectDir, "$id.$ext").delete()
         projectDir.listFiles { f -> f.name.startsWith("$id.fcproj.unpaired-") }?.forEach { it.delete() }
         // (test build: the app dying here, as the memory killer can – the project's files gone, its versions and media not)
         SaveFaults.killIf(SaveFaults.At.KILL_IN_DELETE)
@@ -195,6 +203,7 @@ internal class ProjectStore(private val projectDir: File, private val mediaRoot:
         // and a deleted project's folder kept for this one (a copy of an imported project): now no project may use it
         for (d in left) if (!MediaRefs.keepsFolder(projectDir, Uri.fromFile(d).toString(), open)) d.deleteRecursively()
         marker.delete()
+        return true
     }
 }
 

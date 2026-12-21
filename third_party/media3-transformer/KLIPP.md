@@ -107,8 +107,16 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
   item and stream without the stream's own line. Only read; no timestamp changes.
 - New `KlippFrameTimes.java` (test builds' prototype, 526, off by default): with a sink set,
   `SequenceVideoRenderer.processOutputBuffer` reports each frame it hands on – the item's key, the renderer, its reset
-  count, the period, the period's place in the window and the frame's composition time – before the frame goes on, and
-  `onPositionReset`/`onDisabled` report the renderer's reset (its reported frames are gone). `VideoEncoderGraphInput.
+  count, the shared video graph’s flush count, the period, the period's place in the window and the frame's composition time – before the frame goes on, and
+  `onPositionReset`/`onDisabled` report renderer resets independently of graph flushes. `VideoEncoderGraphInput.
   onMediaItemChanged` tells each `KlippFrameFill` among the item's effects the offset it adds to that item's frames
   (`klippItemOffset`), before the item's input stream is registered. Nothing changes a timestamp: with no sink and the
   default planner the code paths are Media3's.
+
+### AAC-LC export
+
+For the Android C2 AAC-LC encoder, DefaultCodec and AudioSampleExporter account for the two
+1024-frame blocks before the decoded signal. KlippAac rounds up the last packet and allows
+enough input to drain the delay even when EOS does not flush it. Packets beyond that boundary
+are discarded on encoders that drain themselves. Recheck with impulses at both ends at 44.1
+and 48 kHz on a Media3 upgrade. Other encoders and passthrough are unchanged.

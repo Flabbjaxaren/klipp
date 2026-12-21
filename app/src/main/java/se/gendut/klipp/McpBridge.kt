@@ -62,6 +62,18 @@ object McpBridge {
         this.state = state; this.ui = ui; this.controller = controller
     }
 
+    /** Drop the closed editor even if the process stays alive. A replacement
+     * activity may already have attached its own editor before disposal. */
+    fun detach(owner: EditorState) {
+        if (state !== owner) return
+        controller = null
+        state = null
+        ui = null
+        gradesOf = null
+        gradeState = null
+        timelineLook = null
+    }
+
     /** Listen (the setting "let the computer control Klipp" is on). */
     @Synchronized fun start() {
         if (server != null) return

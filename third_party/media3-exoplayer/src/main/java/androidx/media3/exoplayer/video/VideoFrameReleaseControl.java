@@ -213,6 +213,11 @@ public final class VideoFrameReleaseControl {
     earlySchedulingThresholdUs = DEFAULT_EARLY_SCHEDULING_THRESHOLD_US;
   }
 
+  /** Klipp: use media cadence for an upper layer drawn through a TextureView. */
+  public void useTextureClock() {
+    frameReleaseHelper.textureClock = true;
+  }
+
   /**
    * Sets the threshold for how early a frame may be scheduled for release on the surface.
    *

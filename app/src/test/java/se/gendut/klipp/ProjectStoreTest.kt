@@ -37,6 +37,34 @@ class ProjectStoreTest {
     private val clip = Uri.fromFile(File(folder, "clip.mp4")).toString()
     private val store = ProjectStore(projects, media)
 
+    @Test fun failedPrimaryDeletionKeepsRecoveryFilesAndMedia() = runBlocking {
+        project("p1", side(clip))
+        val primary = File(projects, "p1.fcproj")
+        val backup = File(projects, "p1.fcproj.prev")
+        assertTrue(primary.renameTo(backup))
+        assertTrue(primary.mkdir())
+        assertFalse(deleteP1())
+        assertFalse(File(projects, "p1.deleting").exists())
+        assertTrue(backup.isFile)
+        assertTrue(File(projects, "p1.media.json").isFile)
+        assertTrue(File(folder, "clip.mp4").isFile)
+    }
+
+    @Test fun cannotStartDeletionWithoutARegularMarker() = runBlocking {
+        project("p1", side(clip))
+        assertTrue(File(projects, "p1.deleting").mkdir())
+        assertFalse(deleteP1())
+        assertTrue(File(projects, "p1.fcproj").isFile)
+        assertTrue(File(folder, "clip.mp4").isFile)
+    }
+
+    @Test fun missingIdNeverTargetsAllVersionsOrMedia() = runBlocking {
+        val version = File(projects, "versions/p1/a").apply { parentFile!!.mkdirs(); writeText("keep") }
+        assertFalse(store.delete("", { true }, { emptyList() }, { false }))
+        assertTrue(version.isFile)
+        assertTrue(File(folder, "clip.mp4").isFile)
+    }
+
     @After fun tearDown() { root.deleteRecursively() }
 
     private fun side(vararg uris: String) = JSONObject().put("media", JSONArray().also { a ->

@@ -119,6 +119,8 @@ fun CaptionInspector(state: EditorState) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             CaptionTextField(c, backend, fresh = state.freshCaption == c.id, onFresh = { state.freshCaption = null })
             CaptionTimes(state, c, backend)
+            if (!state.typingInPanel) PlacementStrip(Placement(state, PanelTask.CAPTION, captionTrack = c.track),
+                Modifier.fillMaxWidth().height(80.dp))
             // (the look is the track's: it is set in Add › Captions › Style, not here)
             // (the page ends clear of undo and redo, which lie over its corner)
             Spacer(Modifier.height(LocalBarSpace.current + 36.dp))

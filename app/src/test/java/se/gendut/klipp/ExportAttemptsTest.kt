@@ -47,6 +47,26 @@ class ExportAttemptsTest {
         assertFalse(o.eightBit)
     }
 
+    @Test fun canUseTheOtherToneMapperWhenOnlyEightBitEncodingWorks() {
+        val (o, tried) = attempts(true) { a ->
+            if (!a.tenBit && a.hdrFallback) Result.success("file") else Result.failure(IllegalStateException())
+        }
+        assertEquals("file", o.result.getOrNull())
+        assertEquals(4, tried.size)
+        assertTrue(o.eightBit && o.usedAlternateTone)
+        assertTrue(tried.takeLast(2).all { it.settings.bitDepth == 8 && !it.settings.hdr && !it.settings.hlg })
+    }
+
+    @Test fun neverRetryFailedSaveAfterSwitchingToEightBit() {
+        val (o, tried) = attempts(true) { a ->
+            if (a.tenBit) Result.failure(IllegalStateException())
+            else Result.failure(ExportAttempts.SaveFailed(java.io.IOException("no space")))
+        }
+        assertEquals(3, tried.size)
+        assertFalse(o.usedAlternateTone)
+        assertTrue(o.result.exceptionOrNull() is java.io.IOException)
+    }
+
     @Test fun aCancelIsNotTriedAgain() {
         val (o, tried) = attempts(anyHdr = true) { Result.failure(kotlinx.coroutines.CancellationException("stopped")) }
         assertEquals(1, tried.size)

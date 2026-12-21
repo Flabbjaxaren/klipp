@@ -98,6 +98,18 @@ class ExportPublishTest {
         override fun discard() { log += "discard"; discarded = true }
     }
 
+    @Test fun failureBeforeOpeningAlsoDiscardsBothFiles() {
+        val file = export()
+        val target = FakeTarget(FakeOut())
+        val broken = object : ExportPublish.Target by target {
+            override val uri: Uri get() = throw IOException("cannot register destination")
+        }
+        val error = runCatching { ExportPublish.save(c, broken, file) { false } }.exceptionOrNull()
+        assertTrue(error is IOException)
+        assertTrue(target.discarded)
+        assertFalse(file.exists())
+    }
+
     @Test fun theOrderIsWriteFlushSyncCloseVerifyPublishNote() {
         val f = export()
         val out = FakeOut()
@@ -244,5 +256,56 @@ class ExportPublishTest {
             ExportPublish.confirmed(ExportPublish.Sync.UNSUPPORTED, provider = true))
         // a synced document from a provider: fsync on its descriptor – still nothing claimed about storage behind it
         assertTrue(ExportPublish.confirmed(ExportPublish.Sync.SYNCED, provider = true).endsWith("not confirmed"))
+    }
+
+    @Test fun failedFolderVerificationCanReuseRenderForMovies() {
+        val file = export()
+        val bytes = file.readBytes()
+        val folder = FakeTarget(FakeOut(), failVerify = true)
+        val movies = FakeTarget(FakeOut())
+        ExportGuard.begin(c, "fallback")
+        ExportPublish.folderOrMovies(c, folder, file, { false }) {
+            assertTrue(folder.discarded)
+            assertTrue(file.readBytes().contentEquals(bytes))
+            ExportPublish.save(c, movies, file) { false }
+            movies.uri
+        }
+        assertTrue(movies.published)
+        assertFalse(file.exists())
+    }
+
+    @Test fun cancelledFolderCopyNeverFallsBack() {
+        val file = export()
+        val folder = FakeTarget(FakeOut())
+        val result = runCatching { ExportPublish.folderOrMovies(c, folder, file, { true }) { error("unexpected retry") } }
+        assertTrue(result.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertTrue(folder.discarded)
+        assertFalse(file.exists())
+    }
+
+    @Test fun failedFinalDestinationKeepsFinishedVideoForRetry() {
+        val dir = File(c.filesDir, "package-replace")
+        val file = export()
+        val bytes = file.readBytes()
+        val result = runCatching {
+            ExportPublish.moviesOrKeep(c, file, "export/title", { false }) { FakeTarget(FakeOut(failSync = true)) }
+        }
+        assertTrue(result.exceptionOrNull() is IOException)
+        val kept = dir.listFiles()!!.single { it.name.endsWith("_export-title.mp4") }
+        try {
+            assertFalse(file.exists())
+            assertTrue(bytes.contentEquals(kept.readBytes()))
+        } finally { kept.delete() }
+    }
+
+    @Test fun cancelNeverRescuesOrPublishesAVideo() {
+        val file = export()
+        val revision = ExportPublish.keptRevision.intValue
+        val result = runCatching {
+            ExportPublish.moviesOrKeep(c, file, "cancel", { true }) { error("must not start") }
+        }
+        assertTrue(result.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertFalse(file.exists())
+        assertEquals(revision, ExportPublish.keptRevision.intValue)
     }
 }

@@ -671,6 +671,9 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
             stream != null ? stream.itemKey : null,
             klippTraceId,
             klippTraceResets,
+            SequenceRenderersFactory.this.videoSink == null
+                ? -1
+                : SequenceRenderersFactory.this.videoSink.klippGraphGeneration(),
             stream != null ? stream.tracePeriod : C.INDEX_UNSET,
             stream != null ? stream.positionInWindowUs : C.TIME_UNSET,
             bufferPresentationTimeUs

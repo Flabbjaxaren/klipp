@@ -57,7 +57,7 @@ data class LayerPlan(
 
 /** One layer = one Media3 sequence. */
 data class Layer(val name: String, val segs: List<Seg>) {
-    private companion object {
+    internal companion object {
         /** Half a µs: times are whole µs, segment edges doubles. */
         const val EDGE = 5e-7
     }

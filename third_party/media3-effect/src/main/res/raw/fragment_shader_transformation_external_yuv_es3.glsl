@@ -122,100 +122,14 @@ highp vec3 applyEotf(highp vec3 electricalColor) {
   }
 }
 
-// Apply the HLG BT2020 to BT709 OOTF.
-highp vec3 applyHlgBt2020ToBt709Ootf(highp vec3 linearRgbBt2020) {
-  // Reference ("HLG Reference OOTF" section):
-  // https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.2100-2-201807-I!!PDF-E.pdf
-  // hlgGamma is 1.2 + 0.42 * log10(nominalPeakLuminance/1000);
-  // nominalPeakLuminance was selected to use a 500 as a typical value, used
-  // in
-  // https://cs.android.com/android/platform/superproject/+/master:frameworks/native/libs/tonemap/tonemap.cpp;drc=7a577450e536aa1e99f229a0cb3d3531c82e8a8d;l=62,
-  // b/199162498#comment35, and
-  // https://www.microsoft.com/applied-sciences/uploads/projects/investigation-of-hdr-vs-tone-mapped-sdr/investigation-of-hdr-vs-tone-mapped-sdr.pdf.
-  const float hlgGamma = 1.0735674018211279;
-
-  vec3 linearXyz = RGB_BT2020_TO_XYZ * linearRgbBt2020;
-  linearXyz = linearXyz * pow(linearXyz[1], hlgGamma - 1.0);
-  vec3 linearRgbBt709 = clamp((XYZ_TO_RGB_BT709 * linearXyz), 0.0, 1.0);
-  return linearRgbBt709;
-}
-
-// Apply the PQ BT2020 to BT709 OOTF.
-highp vec3 applyPqBt2020ToBt709Ootf(highp vec3 linearRgbBt2020) {
-  // Reference implementation:
-  // https://cs.android.com/android/platform/superproject/main/+/main:frameworks/native/libs/renderengine/gl/ProgramCache.cpp;l=343-397;drc=1b988a4ee33de9cab9740ddc1ee70b1734c8e622
-  // Constants x0 and y0 from the reference implementation are set to 0 in this
-  // implementation.
-  const float pqMaxLuminance = 10000.0;
-  const float sdrMaxLuminance = 500.0;
-
-  // Default value mastering luminance based on experimentation, and as a common
-  // industry value.
-  // Also happens to match Netflix's minimum HDR mastering guidelines:
-  // https://partnerhelp.netflixstudios.com/hc/en-us/articles/360000599948-Dolby-Vision-HDR-Mastering-Guidelines
-  //
-  // TODO: b/314971953 - Use max_display_mastering_luminance from
-  //  ColorInfo.hdrStaticInfo in the bitstream instead.
-  const float maxMasteringLuminance = 1000.0;
-
-  const float maxInputLuminance = maxMasteringLuminance;
-  const float maxOutputLuminance = sdrMaxLuminance;
-
-  linearRgbBt2020 = linearRgbBt2020 * pqMaxLuminance;  // Scale luminance.
-  // Klipp: the luminance (BT.2020's luma weights), not the green channel: a pixel without green (a saturated blue, red
-  // or magenta – LEDs, neon) had 0 nits and was scaled by 0 / 0 below – NaN, drawn black.
-  highp float luminance = max(dot(linearRgbBt2020, vec3(0.2627, 0.6780, 0.0593)), 0.0);
-  float nits = luminance;
-
-  nits = clamp(nits, 0.0, maxInputLuminance);
-
-  // Two control points.
-  float x1 = maxOutputLuminance * 0.75;
-  float y1 = x1;
-  float x2 = x1 + (maxInputLuminance - x1) / 2.0;
-  float y2 = y1 + (maxOutputLuminance - y1) * 0.75;
-
-  // Horizontal distances between the last three control points.
-  float h12 = x2 - x1;
-  float h23 = maxInputLuminance - x2;
-  // Tangents at the last three control points.
-  float m1 = (y2 - y1) / h12;
-  float m3 = (maxOutputLuminance - y2) / h23;
-  float m2 = (m1 + m3) / 2.0;
-
-  if (nits < x1) {
-    // Scale [0, x1] to [0, y1] linearly.
-    float slope = y1 / x1;
-    nits = nits * slope;
-  } else if (nits < x2) {
-    // Scale [x1, x2] to [y1, y2] using Hermite interpolation.
-    float t = (nits - x1) / h12;
-    nits = (y1 * (1.0 + 2.0 * t) + h12 * m1 * t) * (1.0 - t) * (1.0 - t) +
-           (y2 * (3.0 - 2.0 * t) + h12 * m2 * (t - 1.0)) * t * t;
-  } else {
-    // Scale [x2, maxInputLuminance] to [y2, maxOutputLuminance] using
-    // Hermite interpolation.
-    float t = (nits - x2) / h23;
-    nits =
-        (y2 * (1.0 + 2.0 * t) + h23 * m2 * t) * (1.0 - t) * (1.0 - t) +
-        (maxOutputLuminance * (3.0 - 2.0 * t) + h23 * m3 * (t - 1.0)) * t * t;
-  }
-
-  // Klipp: black (luminance 0) stays black instead of 0 / 0.
-  linearRgbBt2020 = luminance > 0.0 ? linearRgbBt2020 * (nits / luminance) : vec3(0.0);
-  linearRgbBt2020 = linearRgbBt2020 / sdrMaxLuminance;  // Normalize luminance.
-  vec3 linearRgbBt709 = XYZ_TO_RGB_BT709 * RGB_BT2020_TO_XYZ * linearRgbBt2020;
-  return linearRgbBt709;
-}
-
+// KLIPP_VIDEO_COLOR
 highp vec3 applyBt2020ToBt709Ootf(highp vec3 linearRgbBt2020) {
-  if (uInputColorTransfer == COLOR_TRANSFER_ST2084) {
-    return applyPqBt2020ToBt709Ootf(linearRgbBt2020);
-  } else if (uInputColorTransfer == COLOR_TRANSFER_HLG) {
-    return applyHlgBt2020ToBt709Ootf(linearRgbBt2020);
-  } else {
-    return ERROR_COLOR_GREEN;
-  }
+  // The EOTF returns PQ in units of 10000 nits and HLG as scene light.
+  highp float y = max(dot(linearRgbBt2020, videoLuma), 0.0);
+  highp vec3 display = uInputColorTransfer == COLOR_TRANSFER_HLG
+      ? linearRgbBt2020 * pow(y, 0.2) : linearRgbBt2020 * 10.0;
+  // Media3 applies its SDR gamma 2.2 OETF at the output of the linear stage.
+  return pow(videoSdr(display), vec3(2.2));
 }
 
 // BT.2100 / BT.2020 HLG OETF for one channel.

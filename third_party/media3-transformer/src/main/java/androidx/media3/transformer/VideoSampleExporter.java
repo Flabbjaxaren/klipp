@@ -66,6 +66,10 @@ import org.checkerframework.checker.initialization.qual.Initialized;
 
   private long lastMuxerInputBufferTimestampUs;
   private boolean hasMuxedTimestampZero;
+  // Klipp: count actual graph output, including variable-rate sources.
+  // onEnded publishes the final count before signalling encoder EOS.
+  private long submittedFrames;
+  private long releasedFrames;
 
   public VideoSampleExporter(
       Context context,
@@ -214,15 +218,21 @@ import org.checkerframework.checker.initialization.qual.Initialized;
       hasMuxedTimestampZero = true;
     }
     encoderWrapper.releaseOutputBuffer(/* render= */ false);
+    releasedFrames++;
     videoGraph.onEncoderBufferReleased();
   }
 
   @Override
-  protected boolean isMuxerInputEnded() {
+  protected boolean isMuxerInputEnded() throws ExportException {
     // Sometimes the encoder fails to produce an output buffer with end of stream flag after
     // end of stream is signalled. See b/365484741.
     // Treat empty encoder (no frames in progress) as if it has ended.
-    return encoderWrapper.isEnded() || videoGraph.hasEncoderReleasedAllBuffersAfterEndOfStream();
+    boolean ended = encoderWrapper.isEnded() || videoGraph.hasEncoderReleasedAllBuffersAfterEndOfStream();
+    if (ended && finalFramePresentationTimeUs != C.TIME_UNSET && submittedFrames > releasedFrames) {
+      throw ExportException.createForUnexpected(
+          new ExportException.MissingVideoFrames(submittedFrames, releasedFrames));
+    }
+    return ended;
   }
 
   public final class VideoGraphWrapper implements VideoGraph.Listener {
@@ -315,6 +325,9 @@ import org.checkerframework.checker.initialization.qual.Initialized;
     @Override
     public void onOutputFrameAvailableForRendering(
         long framePresentationTimeUs, boolean isRedrawnFrame) {
+      if (!isRedrawnFrame) {
+        submittedFrames++;
+      }
       if (!renderFramesAutomatically) {
         synchronized (lock) {
           framesAvailableToRender += 1;

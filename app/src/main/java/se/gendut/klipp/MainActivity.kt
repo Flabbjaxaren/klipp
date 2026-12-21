@@ -135,6 +135,7 @@ class MainActivity : ComponentActivity() {
                     McpBridge.attach(state, ui, controller)
                     onDispose {
                         if (this@MainActivity.controller === controller) this@MainActivity.controller = null
+                        McpBridge.detach(state)
                         controller?.close()
                     }
                 }

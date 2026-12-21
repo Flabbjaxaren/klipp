@@ -203,7 +203,7 @@ private sealed interface Hit {
 }
 
 @Composable
-fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
+fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focus: Placement? = null) {
     val density = LocalDensity.current
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
@@ -225,7 +225,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
     val headerW = 68.dp
     // the caption lane is fixed under the ruler (as in other editing programs) when the sequence has a caption track
     val rulerBaseH = 28.dp
-    val capH = if (state.showCaptionLane) 30.dp else 0.dp
+    val captionLane = focus?.let { it.task == PanelTask.CAPTION } ?: state.showCaptionLane
+    val capH = if (captionLane) 30.dp else 0.dp
     val rulerH = rulerBaseH + capH
     val rulerPx = with(density) { rulerH.toPx() }
     val rulerBasePx = with(density) { rulerBaseH.toPx() }
@@ -279,14 +280,24 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
         LaunchedEffect(anim, target) { anim.animateTo(target, Springs.settle()) }
     }
     // read at use (in gestures and drawing), so they always follow the animated heights
-    val heightsPx: List<Float> = remember(trackH) { object : AbstractList<Float>() { override val size get() = rows().size; override fun get(index: Int) = hAnim(index).value } }
-    val topsPx: List<Float> = remember(trackH) {
+    var laneHeight by remember { mutableFloatStateOf(1f) }
+    val focusedRows = remember(focus, state.tracks, state.clips, state.trackStates, state.targetAudio, if (focus == null) 0f else laneHeight, rulerPx, density) {
+        focus?.let { placementLanes(it, with(density) { (laneHeight - rulerPx).toDp().value }) }
+    }
+    val targetRow = focusedRows?.firstOrNull()
+    val heightsPx: List<Float> = remember(trackH, rows().size, focusedRows, if (focus == null) 0f else laneHeight, rulerPx) {
+        if (focusedRows != null) {
+            val h = (laneHeight - rulerPx).coerceAtLeast(0f) / focusedRows.count { it >= 0 }.coerceAtLeast(1)
+            rows().indices.map { if (it in focusedRows) h else 0f }
+        } else object : AbstractList<Float>() { override val size get() = rows().size; override fun get(index: Int) = hAnim(index).value }
+    }
+    val topsPx: List<Float> = remember(heightsPx, trackH) {
         object : AbstractList<Float>() {
             override val size get() = rows().size
-            override fun get(index: Int): Float { var a = 0f; for (k in 0 until index) a += hAnim(k).value; return a }
+            override fun get(index: Int): Float { var a = 0f; for (k in 0 until index) a += heightsPx[k]; return a }
         }
     }
-    val snapPx = with(density) { 14.dp.toPx() }
+    val snapPx = with(density) { playheadSnapReach.toPx() }
     val handlePx = with(density) { 18.dp.toPx() }
     val fadeZonePx = with(density) { 26.dp.toPx() }
     /** The fade dot sits this far inside its clip's top corner – or inside the fade's end, when there is one. */
@@ -317,9 +328,10 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
     var pps by zoom // pixels per second
     var freeScroll by state.timelineScroll
     var laneWidth by remember { mutableFloatStateOf(1f) }
-    var laneHeight by remember { mutableFloatStateOf(1f) }
     // vertical scrolling (to reach the audio tracks when the source panel takes up space)
-    var scrollY by remember { mutableFloatStateOf(0f) }
+    val editorScrollY = remember { mutableFloatStateOf(0f) }
+    val placementScrollY = remember { mutableFloatStateOf(0f) }
+    var scrollY by (if (focus == null) editorScrollY else placementScrollY)
     // a video track is added on top: everything below moves down a row – the view follows, so the add buttons (under the
     // last track) stay where the finger is instead of sliding under the dock
     var addedOnTop by remember { mutableStateOf(false) }
@@ -589,10 +601,15 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
         initialized = true
     }
 
+    LaunchedEffect(focus != null) {
+        if (focus != null) { flingJob?.cancel(); followJob?.cancel() }
+    }
     Box(modifier) {
     Row(Modifier.fillMaxSize().background(K.Lane)) {
         // Track headers
-        Column(Modifier.width(headerW).fillMaxHeight().background(K.Surface)) {
+        if (focus != null) {
+            PlacementHeaders(focus, headerW, rulerBaseH, capH, heightsPx, targetRow)
+        } else Column(Modifier.width(headerW).fillMaxHeight().background(K.Surface)) {
             // the whole timeline in the corner: the visible part as a frame; tap or drag = go there
             Canvas(
                 Modifier.height(rulerBaseH).fillMaxWidth().padding(start = 6.dp, end = 4.dp, top = 5.dp, bottom = 5.dp)
@@ -753,7 +770,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     layout(p.width, p.height) { p.place(0, 0) }
                 }
                 // keys: everything that changes the geometry the gesture relies on (the caption lane shifts the tracks 30 dp)
-                .pointerInput(tool, state.showCaptionLane) {
+                .pointerInput(tool, state.showCaptionLane, focus != null) {
+                    if (focus != null) return@pointerInput
                     awaitEachGesture {
                       try {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -1201,7 +1219,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                         val scroll0 = sx()
                         val scrollY0 = scrollY
                         var vertical = false
-                        val centerCands = state.snapCandidates().filter { abs(it - state.playhead) > 0.001f }
+                        val seekPoints = state.snapCandidates(includePlayhead = false)
+                        val centerCands = seekPoints.filter { abs(it - state.playhead) > 0.001f }
                         val vt = VelocityTracker()
                         vt.addPosition(down.uptimeMillis, down.position)
                         var moved = false
@@ -1217,13 +1236,13 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                         val scrubT = ScrubTiers(28.dp.toPx(), 44.dp.toPx())
                         scrubT.start(start.x, start.y, if (state.centerPlayhead) state.playhead.toDouble() else ((start.x + sx()) / pps).toDouble())
                         // clip edges and markers: a tick when the playhead passes one while scrubbing
-                        val scrubEdges = state.snapCandidates().filter { abs(it - state.playhead) > 0.001f }.sorted()
+                        val scrubEdges = centerCands.sorted()
                         var lastScrubPh = state.playhead
                         fun scrubTo(t: Float) {
                             val lo = min(lastScrubPh, t); val hi = max(lastScrubPh, t)
                             if (lastSnap == null && scrubEdges.any { it > lo && it <= hi }) haptics.tick()
                             lastScrubPh = t
-                            state.playhead = t
+                            state.playhead = snapFrame(t)
                         }
                         var pinchB: androidx.compose.ui.input.pointer.PointerId? = null
                         var lastCentroid = Offset.Zero
@@ -1740,7 +1759,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                     val raw = scrubT.at(ch.position.x, ch.position.y, 1.0 / pps).toFloat().coerceAtLeast(0f)
                                     if (scrubT.changed) { scrubTier = scrubT.tier; haptics.tick() }
                                     // snapping only at full speed (slowed down = precise positioning)
-                                    val snap = if (state.magnet && scrubT.tier == 0) state.stickySnap(raw, candidates.filter { it != state.playhead || it == lastSnap }, thr, lastSnap) else null
+                                    val snap = if (state.magnet && scrubT.tier == 0) state.stickySnap(raw, seekPoints, thr, lastSnap) else null
                                     applySnap(snap)
                                     scrubTo(raw + (snap?.first ?: 0f))
                                 }
@@ -1897,8 +1916,16 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                                 }
                                 Hit.Ruler -> {
                                     state.playing = false
-                                    val target = ((start.x + sx()) / pps).coerceAtLeast(0f)
-                                    scope.launch { animate(state.playhead, target, animationSpec = Springs.settle()) { v, _ -> state.playhead = v } }
+                                    val raw = ((start.x + sx()) / pps).coerceAtLeast(0f)
+                                    val point = if (state.magnet) state.stickySnap(raw, seekPoints, snapPx / pps, null)?.second else null
+                                    if (point != null) haptics.tick()
+                                    val target = snapFrame(point ?: raw)
+                                    // A new gesture, starting playback or opening a panel cancels this motion.
+                                    flingJob = scope.launch {
+                                        animate(state.playhead, target, animationSpec = Springs.settle()) { v, _ ->
+                                            state.playhead = snapFrame(v.coerceAtLeast(0f))
+                                        }
+                                    }
                                 }
                                 Hit.Empty -> {
                                     // the magnetic timeline: a gap clip on the storyline is selected (as a clip)
@@ -2041,13 +2068,18 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                 rows().indices.forEach { i ->
                     if (heightsPx[i] < fullPxOf(i) - 0.5f) drawRect(K.Deep.copy(alpha = 0.7f), Offset(0f, rulerPx + topsPx[i] - scrollY), Size(w, heightsPx[i]))
                 }
+                if (focus != null && targetRow != null) {
+                    val y = if (targetRow < 0) rulerBasePx else rulerPx + topsPx[targetRow]
+                    val h = if (targetRow < 0) rulerPx - rulerBasePx else heightsPx[targetRow]
+                    if (targetRow >= 0 && !(focus.task == PanelTask.SOUND && focus.audioIndex == null)) drawRect(K.Primary.copy(alpha = 0.13f), Offset(0f, y), Size(w, h))
+                }
                 // tracks
                 rows().forEachIndexed { i, _ ->
                     val y = rulerPx + topsPx[i] + heightsPx[i] - 1f - scrollY
                     drawLine(K.Bg, Offset(0f, y), Offset(w, y), strokeWidth = 2f)
                 }
                 drawRect(K.Surface, size = Size(w, rulerBasePx))
-                if (rulerPx > rulerBasePx) drawRect(K.Deep, Offset(0f, rulerBasePx), Size(w, rulerPx - rulerBasePx))
+                if (rulerPx > rulerBasePx) drawRect(if (focus != null) K.Primary.copy(alpha = 0.14f) else K.Deep, Offset(0f, rulerBasePx), Size(w, rulerPx - rulerBasePx))
                 // before the start of the timeline (visible in locked mode)
                 val zeroX = -sx()
                 if (zeroX > 0f) drawRect(K.Deep, Offset(0f, rulerPx), Size(zeroX, size.height - rulerPx))
@@ -2153,7 +2185,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                         launch { a.len.animateTo(c.length, Springs.settle()) }
                         launch { a.track.animateTo(c.track.toFloat(), Springs.track()) }
                     }
-                    ClipView(
+                    if (focusedRows == null || c.track in focusedRows) ClipView(
                         clip = c,
                         anim = a,
                         uri = if ((c.kind == ClipKind.VIDEO || c.kind == ClipKind.AUDIO || c.kind == ClipKind.MUSIC) && c.item > 0) state.uriOfItem?.invoke(c.item) else null,
@@ -2177,7 +2209,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     if (i > rows().lastIndex) return@forEachIndexed
                     val top = rulerPx + topsPx[i] - scrollY
                     val h = heightsPx[i]
-                    if (top + h < rulerPx || top > size.height) return@forEachIndexed
+                    if (h <= 0f || top + h < rulerPx || top > size.height) return@forEachIndexed
                     if (!ts.enabled || ts.muted) drawRect(K.Lane.copy(alpha = 0.6f), Offset(0f, maxOf(top, rulerPx)), Size(size.width, h - maxOf(0f, rulerPx - top)))
                     if (ts.locked) {
                         val step = 10.dp.toPx()
@@ -2192,7 +2224,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                 }
                 // the magnetic timeline: gap clips on the storyline's row and a thin line from each connected clip to its
                 // connection point on the storyline
-                if (magNow != null) {
+                if (focus == null && magNow != null) {
                     val v1 = rows().v1Row.toFloat()
                     val a1 = rows().a1Row.toFloat()
                     val inset = 3.dp.toPx()
@@ -2212,7 +2244,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     // a selected storyline clip: the clips connected to it are outlined (dashed) and their lines lit
                     val selLead = state.selected?.takeIf { magNow?.leadOf(it) == it }
                     for (cn in magLinks) {
-                        val c = state.clips.firstOrNull { it.id == cn.clip } ?: continue
+                        val c = state.clipsById[cn.clip] ?: continue
                         if (c.id in state.removing) continue
                         val an = anims[c.id] ?: continue
                         val x = (cn.at + an.start.value - c.start) * pps - sx()
@@ -2236,9 +2268,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     }
                 }
                 val preview = transPreview
-                val shown = state.transitions.filter { it.id != preview?.id } + listOfNotNull(preview)
+                val shown = if (preview == null) state.transitions else state.transitions.filter { it.id != preview.id } + preview
                 val carried = state.carriedTransitionIds
-                val clipById = state.clips.associateBy { it.id }
                 for (tr in shown) {
                     // a transition goes where its clip is drawn: with a dragged clip if it goes with it (selected with
                     // it, or between two dragged clips), otherwise with the clip that stays; and along while the
@@ -2256,7 +2287,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                             else -> tr.to ?: tr.from
                         }
                         val an = id?.let { anims[it] }
-                        val cl = id?.let { clipById[it] }
+                        val cl = id?.let { state.clipsById[it] }
                         if (an == null || cl == null) 0f to 0f else (an.start.value - cl.start) to (an.track.value - cl.track)
                     }
                     val x0 = (tr.start + dx) * pps - sx()
@@ -2265,7 +2296,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     val row = tr.track + dRow
                     val top = rulerPx + yOf(row) - scrollY + 3.dp.toPx()
                     val h = hOf(row) - 6.dp.toPx()
-                    if (top + h < rulerPx) continue
+                    if (h <= 0f || top + h < rulerPx) continue
                     val sel = tr.id == state.selectedTransition || tr === preview || tr.id in carried
                     // cross dissolve = bow tie; fade in/out = wedge showing which way the picture comes
                     val shape = scratchPath2.apply {
@@ -2311,12 +2342,11 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                 // handles), not between clips too narrow for it, not while something is dragged or the razor is out
                 // (the chosen edit point drawn as its + here – then not as the marker below)
                 var plusChosen = false
-                if (tool != Tool.RAZOR && state.props != null && !state.groupSelected && anims.values.none { it.lift.value > 0.01f }) {
-                    for ((l, r) in state.cutPairs()) {
-                        if (l.kind.track != TrackKind.VIDEO || l.id == state.selected || r.id == state.selected) continue
+                if (focus == null && tool != Tool.RAZOR && state.props != null && !state.groupSelected && anims.values.none { it.lift.value > 0.01f }) {
+                    for ((l, r) in state.bareVideoCuts) {
+                        if (l.id == state.selected || r.id == state.selected) continue
                         if (minOf(l.length, r.length) * pps < plusRoomPx) continue
                         val chosen = state.selectedCut?.let { it.left == l.id && it.right == r.id } == true
-                        if (state.transitions.any { it.track == l.track && it.anchor == 0 && abs(it.cut - r.start) < 0.02f }) continue
                         val x = r.start * pps - sx()
                         val top = rulerPx + yOf(l.track.toFloat()) - scrollY
                         val h = hOf(l.track.toFloat())
@@ -2356,7 +2386,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     }
                 }
                 // selected edit point: a bright marker over the boundary
-                state.selectedCut?.takeUnless { plusChosen }?.let { cut ->
+                state.selectedCut?.takeUnless { plusChosen || focus != null }?.let { cut ->
                     val x = cut.t * pps - sx()
                     val top = rulerPx + yOf(cut.track.toFloat()) - scrollY
                     val h = hOf(cut.track.toFloat())
@@ -2368,9 +2398,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     }
                 }
                 // fade handles on the selected video clip
-                val selClip = state.selected?.let { id -> state.clips.firstOrNull { it.id == id } }
+                val selClip = state.selected?.let { state.clipsById[it] }
                 val sa = selClip?.let { anims[it.id] }
-                if (state.props != null && sa != null && tool != Tool.RAZOR) {
+                if (focus == null && state.props != null && sa != null && tool != Tool.RAZOR) {
                     val x0 = sa.start.value * pps - sx()
                     val x1 = (sa.start.value + sa.len.value) * pps - sx()
                     val top = rulerPx + yOf(sa.track.value) - scrollY
@@ -2392,7 +2422,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     val ti = rows().audioRow(k)
                     val top = rulerPx + yOf(ti.toFloat()) - scrollY
                     val h = hOf(ti.toFloat())
-                    if (top + h < rulerPx || top > size.height) return@forEachIndexed
+                    if (h <= 0f || top + h < rulerPx || top > size.height) return@forEachIndexed
                     fun yDb(db: Float): Float {
                         // fader-like scale: 0 dB at 30 % from the top
 
@@ -2418,12 +2448,13 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                 // caption lane: blocks with the text, selected = bright border and handles at the edges
                 if (rulerPx > rulerBasePx) {
                     // several caption tracks with captions: a row each (they were drawn on each other)
-                    val capRows = captionRows(state)
+                    val capRows = focus?.captionTrack?.let { listOf(it) } ?: captionRows(state)
                     val laneTop = rulerBasePx + 3.dp.toPx()
                     val laneH = rulerPx - rulerBasePx - 6.dp.toPx()
                     val rowH = if (capRows.size < 2) laneH else (laneH - (capRows.size - 1) * 2.dp.toPx()) / capRows.size
                     val paint = capPaint.apply { textSize = if (capRows.size < 2) 11.sp.toPx() else (rowH * 0.62f).coerceAtMost(11.sp.toPx()) }
                     for (c0 in state.captions) {
+                        if (focus?.captionTrack != null && c0.track != focus.captionTrack) continue
                         val ri = if (capRows.size < 2) 0 else capRows.indexOf(c0.track).coerceAtLeast(0)
                         val top = laneTop + ri * (rowH + 2.dp.toPx())
                         val h = rowH
@@ -2536,6 +2567,13 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     drawRect(K.Mark.copy(alpha = min(1f, g)), Offset(x - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
                 }
                 val px = state.playhead * pps - sx()
+                val voice = focus?.voice
+                if (voice != null && voice.phase < 0 && targetRow != null && targetRow in heightsPx.indices) {
+                    val left = (voice.startTime * pps - sx()).coerceAtLeast(0f)
+                    if (px > left) drawRoundRect(Color(0xFFFFAFA7).copy(alpha = .65f),
+                        Offset(left, rulerPx + topsPx[targetRow] + 3.dp.toPx()),
+                        Size(px - left, (heightsPx[targetRow] - 6.dp.toPx()).coerceAtLeast(0f)), CornerRadius(6.dp.toPx()))
+                }
                 drawRect(K.Mark, Offset(px - 1.dp.toPx(), rulerBasePx - 4.dp.toPx()), Size(2.dp.toPx(), size.height))
                 // the head: a chip with the time (minutes:seconds, as the ruler counts) – read where the eye already is
                 val headText = formatTc(state.playhead).substring(3, 8)
@@ -2560,13 +2598,14 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier) {
                     drawRoundRect(if (i == 0) K.Teal else K.Pink, Offset(mx - 6.dp.toPx(), 2.dp.toPx()), Size(12.dp.toPx(), 4.dp.toPx()), CornerRadius(1.dp.toPx()))
                 }
                 val my = maxScrollY()
-                if (my > 1f) {
+                if (focus == null && my > 1f) {
                     val viewH = size.height - rulerPx
                     val barH = (viewH * viewH / (viewH + my)).coerceAtLeast(24.dp.toPx())
                     val barY = rulerPx + (viewH - barH) * (scrollY / my)
                     drawRoundRect(K.Outline.copy(alpha = 0.7f), Offset(size.width - 5.dp.toPx(), barY), Size(3.dp.toPx(), barH), CornerRadius(1.5.dp.toPx()))
                 }
             }
+            if (focus != null) PlacementInput(focus, pps, { sx() }, Modifier.fillMaxSize())
             ScrubSpeedBadge(scrubTier, Modifier.align(Alignment.TopCenter).padding(top = rulerH + 6.dp))
         }
     }
@@ -2880,10 +2919,10 @@ internal fun Filmstrip(clip: Clip, uri: android.net.Uri, span: () -> Pair<Double
     val tileW = with(density) { 64.dp.toPx() }
     // source seconds per tile and the tiles in view, read in derivedStateOf: the clip recomposes only when they change,
     // not per pinch or drag frame
-    val dSrc by remember(clip.length, clip.speed, tileW) {
+    val dSrc by remember(clip.length, clip.speed, tileW, pps) {
         androidx.compose.runtime.derivedStateOf { filmTileSource(tileW, pps(), clip.speed, clip.length) }
     }
-    val tiles by remember(clip.hold) {
+    val tiles by remember(clip.hold, span, dSrc) {
         androidx.compose.runtime.derivedStateOf {
             val (a, b) = span()
             if (clip.hold) listOf(Long.MIN_VALUE) else {
@@ -2894,7 +2933,7 @@ internal fun Filmstrip(clip: Clip, uri: android.net.Uri, span: () -> Pair<Double
     }
     // the frame each tile shows: its middle, in whole seconds (the cache is reused while zooming); freeze frame: the first
     fun frameOf(k: Long): Double = if (k == Long.MIN_VALUE) kotlin.math.floor(clip.srcIn.toDouble()) else kotlin.math.floor((k + 0.5) * dSrc)
-    val times = remember(tiles, dSrc) { tiles.map { frameOf(it) }.distinct() }
+    val times = remember(tiles, dSrc, clip.srcIn) { tiles.map { frameOf(it) }.distinct() }
     // loaded frames per source time: a changed tile set loads only the new ones, old ones show meanwhile
     val frames = remember(uri) { androidx.compose.runtime.mutableStateMapOf<Double, androidx.compose.ui.graphics.ImageBitmap>() }
     LaunchedEffect(uri, times) {
@@ -3103,8 +3142,9 @@ internal fun captionRows(state: EditorState): List<Long> {
  * lies across the cut), none 0. [preview] (being dragged) before [transitions].
  */
 internal fun fadeReach(transitions: List<UiTransition>, preview: UiTransition?, clip: Long, inEdge: Boolean): Float {
-    val tr = (listOfNotNull(preview) + transitions.filter { it.id != preview?.id })
-        .firstOrNull { if (inEdge) it.to == clip else it.from == clip } ?: return 0f
+    fun matches(t: UiTransition) = if (inEdge) t.to == clip else t.from == clip
+    val tr = preview?.takeIf { matches(it) }
+        ?: transitions.firstOrNull { it.id != preview?.id && matches(it) } ?: return 0f
     return if (tr.from != null && tr.to != null) -(tr.end - tr.start) / 2f else tr.end - tr.start
 }
 

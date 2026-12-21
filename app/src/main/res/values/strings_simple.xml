@@ -67,9 +67,9 @@
     <string name="simple_color_timeline_look">This project also has a timeline look (set in advanced mode).</string>
     <!-- export -->
     <string name="simple_export_hlg">HDR (HLG)</string>
-    <string name="simple_export_hlg_hint">Brighter highlights on HDR screens</string>
+    <string name="simple_export_hlg_hint">Save in HDR. Preview stays in SDR.</string>
     <string name="simple_export_custom">The custom settings made in advanced mode are used.</string>
-    <string name="simple_export_keep_hdr">The clips\' HDR is kept (set in advanced mode).</string>
+    <string name="simple_export_keep_hdr">Source HDR is kept by the advanced settings. Preview stays in SDR.</string>
     <!-- captions -->
     <plurals name="simple_captions_other_tracks">
         <item quantity="one">%1$d more caption track – edit it in advanced mode</item>

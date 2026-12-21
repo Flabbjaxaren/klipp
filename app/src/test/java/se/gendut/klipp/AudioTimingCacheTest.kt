@@ -425,6 +425,23 @@ class AudioTimingCacheTest {
         assertTrue(AudioStreams.standIn(cam, 1) != first)
     }
 
+    @Test fun retriesDuringPublicationOfAFailureAreCoalesced() {
+        val gap = media("gap.mp4")
+        AudioStreams.deviceScanForTest = { _, _ -> throw java.io.IOException("read error") }
+        AudioStreams.publishedForTest = { uri ->
+            if (uri == gap && AudioStreams.timing(uri) == Timing.FAILED) {
+                AudioStreams.publishedForTest = null
+                AudioStreams.deviceScanForTest = { c, u -> AudioTiming.scan(c, u, 0, AudioTiming.By.MEDIA3) }
+                repeat(2) { AudioStreams.check(ctx, uri, again = true) }
+            }
+        }
+        AudioStreams.check(ctx, gap)
+        val start = System.nanoTime()
+        while (AudioStreams.timing(gap) != Timing.IRREGULAR && System.nanoTime() - start < 10_000_000_000L) Thread.sleep(10)
+        assertEquals(Timing.IRREGULAR, AudioStreams.timing(gap))
+        assertEquals(2, AudioStreams.scansForTest.get())
+    }
+
     @Test fun aReadingThatBrokeOffIsNoVerdictAndIsReadAgain() {
         // the device's reading fails half way (an I/O error): not "uncertain" kept for good – no verdict, read again
         AudioStreams.deviceScanForTest = { _, _ -> throw java.io.IOException("read error") }

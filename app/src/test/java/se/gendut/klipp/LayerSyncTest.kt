@@ -8,6 +8,72 @@ import org.junit.Test
 
 /** Layer players: no time stretch, no needless seeks (that was what stuttered in 0.9). */
 class LayerSyncTest {
+    @Test fun failedLayerGetsOneAttemptEvenBeforeItBecomesVisible() {
+        val f = LayerFault()
+        assertEquals(LayerFault.Action.RETRY, f.poll(0, false, 0))
+        assertEquals(LayerFault.Action.WAIT, f.poll(0, false, 0))
+        assertEquals(LayerFault.Action.STOP, f.poll(0, true, 10))
+        assertEquals(LayerFault.Action.RETRY, f.poll(1, true, 10))
+        assertEquals(LayerFault.Action.STOP, f.poll(0, true, 10))
+        f.rendered(0, 0)
+        assertEquals(LayerFault.Action.STOP, f.poll(0, true, 1000))
+        assertEquals(LayerFault.Action.RETRY, f.poll(0, true, 2000))
+        assertEquals(LayerFault.Action.STOP, f.poll(0, true, 5000))
+        f.effectsChanged(5000)
+        assertEquals(true, f.settling(5399))
+        assertEquals(false, f.settling(5400))
+        f.playing(true)
+        assertEquals(LayerFault.Action.RETRY, f.poll(0, true, 5500))
+        f.playing(true)
+        assertEquals(LayerFault.Action.STOP, f.poll(0, true, 5501))
+        f.playing(false)
+        f.playing(true)
+        assertEquals(LayerFault.Action.RETRY, f.poll(0, true, 5600))
+    }
+
+    @Test fun onlyFreshLayerTexturesCanCoverTheMainPicture() {
+        val p = LayerPicture()
+        p.reset(123)
+        assertFalse(p.matches(1, 123, true, true))
+        assertFalse(p.matches(1, 124, false, false))
+        p.first(1)
+        assertTrue(p.matches(1, 124, false, false))
+        assertFalse(p.matches(2, 124, false, false))
+        assertFalse(p.matches(1, 124, false, true))
+        assertTrue(p.matches(1, 125, true, true))
+        assertTrue(p.inRange(100000, 33333, 100, 100))
+        assertFalse(p.inRange(600000, 33333, 100, 100))
+        assertFalse(p.inRange(0, 33333, 100, 100))
+        p.reset(125)
+        assertFalse(p.matches(1, 126, false, false))
+    }
+
+    @Test fun missingTextureAndErrorShareOneRetry() {
+        val r = LayerRecovery()
+        assertEquals(LayerRecovery.Action.WAIT, r.poll(0, true, false))
+        assertEquals(LayerRecovery.Action.WAIT, r.poll(500, true, false))
+        assertEquals(LayerRecovery.Action.RETRY, r.poll(1500, true, false))
+        assertEquals(LayerRecovery.Action.STOP, r.poll(1510, true, true))
+        r.reset()
+        assertEquals(LayerRecovery.Action.RETRY, r.poll(2000, false, true))
+        assertEquals(LayerRecovery.Action.WAIT, r.poll(2200, true, false))
+        assertEquals(LayerRecovery.Action.STOP, r.poll(3700, true, false))
+    }
+
+    @Test fun leavingAPausedPickAtTheCuePointForcesARealFlush() {
+        assertEquals(LayerSync.Prepare.FLUSH, LayerSync.prepare(true, 0, 0, 0, 0))
+        assertEquals(LayerSync.Prepare.FLUSH, LayerSync.prepare(true, 1, 23, 1, 23))
+        assertEquals(LayerSync.Prepare.SEEK, LayerSync.prepare(true, 0, 1, 0, 0))
+        assertEquals(LayerSync.Prepare.SEEK, LayerSync.prepare(true, 0, 0, 1, 0))
+    }
+
+    @Test fun preparedLayersWithoutAPickKeepTheirDecoderRunning() {
+        assertEquals(LayerSync.Prepare.READY, LayerSync.prepare(false, 0, 0, 0, 0))
+        assertEquals(LayerSync.Prepare.READY, LayerSync.prepare(false, 0, 10, 0, 0))
+        assertEquals(LayerSync.Prepare.READY, LayerSync.prepare(false, 0, 100, -1, 0))
+        assertEquals(LayerSync.Prepare.SEEK, LayerSync.prepare(false, 0, 550, 0, 0))
+    }
+
     private fun d(cur: Long, want: Long, running: Boolean = true, ready: Boolean = true, since: Long = 5000, idx: Int = 0) =
         LayerSync.decide(idx, cur, 0, want, running, ready, since)
 

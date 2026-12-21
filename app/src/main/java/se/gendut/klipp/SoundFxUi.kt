@@ -1,5 +1,9 @@
 package se.gendut.klipp
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.layout.layout
+
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -68,15 +72,33 @@ fun SoundFxSheet(
     footer: (@Composable () -> Unit)? = null,
     /** The media addresses projects use: a pack's sounds among them are kept when it is removed or added again. */
     inUse: suspend () -> MediaRefs.Inventory = { MediaRefs.Inventory.of(emptySet()) },
+    editor: EditorState? = null,
     onAdd: (File, String, Double) -> Unit,
 ) {
     val ctx = LocalContext.current
     val preview = remember { Preview(ctx) }
     DisposableEffect(Unit) { onDispose { preview.release() } }
-    DockSheet("sfxDock", onDismiss) { close ->
+    var pending by remember { mutableStateOf<Triple<File, String, Double>?>(null) }
+    val item = pending
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val choose: ((File, String, Double) -> Unit)? = if (editor == null) null else { file, label, duration ->
+        focus.clearFocus()
+        preview.stop()
+        pending = Triple(file, label, duration)
+    }
+    val audio = if (editor != null && item != null) {
+        val plan = remember(editor, editor.tracks, editor.clips, editor.trackStates) { AudioPlacement(editor) }
+        remember(plan, item) { androidx.compose.runtime.derivedStateOf { plan.suggest(editor.playhead, item.third) } }.value
+    } else null
+    DockSheet("sfxDock", onDismiss, low = item != null,
+        placement = if (item != null && editor != null) Placement(editor, PanelTask.SOUND, audioIndex = audio) else null) { close ->
         var tab by remember { mutableStateOf(0) }
         Box(Modifier.fillMaxWidth().weight(1f).upwardStaysInside().testTag("sfxSheet")) {
-        Column(Modifier.fillMaxSize()) {
+        // Keep list position, generated speech and the draft alive while positioning.
+        Column(Modifier.fillMaxSize().layout { measurable, constraints ->
+            val child = measurable.measure(constraints)
+            layout(child.width, child.height) { if (item == null) child.placeRelative(0, 0) }
+        }) {
             // (Done closes it: a docked sheet isn't swiped away)
             SheetHeader(title ?: stringResource(R.string.sfx_title)) { close() }
             if (tab < 1) Text(stringResource(R.string.sfx_license_note), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
@@ -87,11 +109,24 @@ fun SoundFxSheet(
             if (tabs.size > 1) ToolTabs(tabs, tab, { tab = it; preview.stop() }, Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             Column(Modifier.fillMaxWidth().weight(1f)) {
                 when (tab) {
-                    0 -> PacksTab(preview, inUse, onAdd)
-                    else -> TextToSpeechCard(onAdd)
+                    0 -> PacksTab(preview, inUse, onAdd, choose)
+                    else -> TextToSpeechCard(onAdd, choose)
                 }
             }
             footer?.invoke()
+        }
+        if (item != null && editor != null) {
+            androidx.activity.compose.BackHandler { preview.stop(); pending = null }
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+                PlacementToggle(true) { preview.stop(); pending = null }
+                SoundRow(item.second, item.third, preview.playing == item.first.path,
+                    { preview.toggle(item.first.path, item.first.toURI().toString()) },
+                    { preview.stop(); onAdd(item.first, item.second, item.third) }, canAdd = audio != null)
+                Text(if (audio == null) stringResource(R.string.placement_locked)
+                    else stringResource(R.string.placement_suggested) + " · A" + (audio + 1),
+                    color = if (audio == null) K.Error else K.OnSurface, fontSize = 14.sp)
+                Text(stringResource(R.string.placement_at, formatTc(editor.playhead)), color = K.Primary, fontSize = 15.sp)
+            }
         }
         MessageHost(Modifier.align(Alignment.TopCenter).padding(top = 6.dp))
         }
@@ -117,7 +152,7 @@ private class Preview(ctx: Context) {
 }
 
 @Composable
-private fun PacksTab(preview: Preview, inUse: suspend () -> MediaRefs.Inventory, onAdd: (File, String, Double) -> Unit) {
+private fun PacksTab(preview: Preview, inUse: suspend () -> MediaRefs.Inventory, onAdd: (File, String, Double) -> Unit, choose: ((File, String, Double) -> Unit)?) {
     val ctx = LocalContext.current
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
@@ -164,7 +199,7 @@ private fun PacksTab(preview: Preview, inUse: suspend () -> MediaRefs.Inventory,
             }
             if (installed && open == pack.id) {
                 val sounds = SoundFx.sounds(ctx, pack.id)
-                items(sounds, key = { it.file.path }) { s -> SoundRow(s.name, s.seconds, preview.playing == s.file.path, { preview.toggle(s.file.path, s.file.toURI().toString()) }, { onAdd(s.file, s.name, s.seconds) }) }
+                items(sounds, key = { it.file.path }) { s -> SoundRow(s.name, s.seconds, preview.playing == s.file.path, { preview.toggle(s.file.path, s.file.toURI().toString()) }, { onAdd(s.file, s.name, s.seconds) }, place = choose?.let { pick -> { pick(s.file, s.name, s.seconds) } }) }
                 item(key = pack.id + ":remove") {
                     Text(stringResource(R.string.sfx_remove_pack), color = K.Error, fontSize = 13.sp,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).clickable {
@@ -193,7 +228,7 @@ private fun PacksTab(preview: Preview, inUse: suspend () -> MediaRefs.Inventory,
                 }
             }
             if (open == SoundFx.FREESOUND) items(earlier, key = { it.file.path }) { s ->
-                SoundRow(s.name, s.seconds, preview.playing == s.file.path, { preview.toggle(s.file.path, s.file.toURI().toString()) }, { onAdd(s.file, s.name, s.seconds) }, subtitle = s.author)
+                SoundRow(s.name, s.seconds, preview.playing == s.file.path, { preview.toggle(s.file.path, s.file.toURI().toString()) }, { onAdd(s.file, s.name, s.seconds) }, place = choose?.let { pick -> { pick(s.file, s.name, s.seconds) } }, subtitle = s.author)
             }
         }
         item { Spacer(Modifier.height(40.dp)) }
@@ -201,7 +236,7 @@ private fun PacksTab(preview: Preview, inUse: suspend () -> MediaRefs.Inventory,
 }
 
 @Composable
-private fun SoundRow(name: String, seconds: Double, playing: Boolean, onPlay: () -> Unit, onAdd: () -> Unit, subtitle: String? = null, busy: Boolean = false) {
+private fun SoundRow(name: String, seconds: Double, playing: Boolean, onPlay: () -> Unit, onAdd: () -> Unit, subtitle: String? = null, busy: Boolean = false, canAdd: Boolean = true, place: (() -> Unit)? = null) {
     val haptics = rememberHaptics()
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(
@@ -212,8 +247,9 @@ private fun SoundRow(name: String, seconds: Double, playing: Boolean, onPlay: ()
             Text(name, color = K.OnSurface, fontSize = 14.sp, maxLines = 1)
             Text(listOfNotNull(stringResource(R.string.sfx_seconds, seconds), subtitle?.takeIf { it.isNotBlank() }).joinToString(" · "), color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1)
         }
+        if (place != null && !busy) PillButton(stringResource(R.string.placement_place), place, Modifier.testTag("sfxPlace:$name"), filled = false)
         if (busy) Text("…", color = K.Primary, fontSize = 16.sp)
-        else PillButton(stringResource(R.string.sfx_add), { haptics.confirm(); onAdd() }, Modifier.testTag("sfxAdd:$name"), filled = false)
+        else PillButton(stringResource(R.string.sfx_add), { haptics.confirm(); onAdd() }, Modifier.testTag("sfxAdd:$name"), filled = false, enabled = canAdd)
     }
 }
 

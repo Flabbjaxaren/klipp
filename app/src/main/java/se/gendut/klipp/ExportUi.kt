@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import se.gendut.klipp.engine.HlgRoute.Limit as HlgLimit
 import se.gendut.klipp.engine.EncoderCaps
 import se.gendut.klipp.engine.ExportPresets
 import se.gendut.klipp.engine.ExportSettings
@@ -87,6 +89,9 @@ fun ExportOptions(
     hdrSdrVideo: List<String> = emptyList(),
     /** Keeping HDR keeps PQ (the first HDR clip is PQ): no Dolby Vision 8.4 then (see ExportPlan.Kind.DV_PQ). */
     hdrPq: Boolean = false,
+    canGradeWide: Boolean = false,
+    canFilmWide: Boolean = false,
+    canMatchShots: Boolean = hdrSdrVideo.isNotEmpty(),
     onChange: (ExportSettings) -> Unit,
 ) {
     // the same plan the export itself follows: what is made, what is refused, what to know
@@ -125,6 +130,7 @@ fun ExportOptions(
                 colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = K.OnPrimary, checkedTrackColor = K.Primary))
         }
         if (plan.hdr) Note(stringResource(R.string.simple_export_keep_hdr))
+        if (plan.hlg) WideGradeChoices(s, canGradeWide, canFilmWide, canMatchShots, onChange)
         if (plan.hlg && hlgSdrNote != null) Note(hlgSdrNote)
         return
     }
@@ -262,6 +268,7 @@ fun ExportOptions(
         else -> stringResource(R.string.exportui_note_sdr)
     })
     if (!plan.hlg && hlgWhyNot != null) Note(stringResource(R.string.exportui_hlg_why_not, hlgWhyNot))
+    if (plan.hlg) WideGradeChoices(s, canGradeWide, canFilmWide, canMatchShots, onChange)
     if (plan.hlg && hlgSdrNote != null) Note(hlgSdrNote)
     // either HDR file as Dolby Vision 8.4, on phones with a Dolby Vision encoder (the same HLG underneath)
     if ((plan.hdr || plan.hlg) && se.gendut.klipp.engine.EncoderCaps.dolbyVisionSupported) {
@@ -329,6 +336,10 @@ fun ExportDialog(
     hdrChecking: Boolean = false,
     /** Clips whose HDR can't be told (their files couldn't be read): said, and Export can't be pressed. */
     hdrUnknown: List<String> = emptyList(),
+    hlgAffected: List<HlgAffected> = emptyList(),
+    wideInputs: HlgInputs? = null,
+    filmInputs: HlgInputs? = null, bothInputs: HlgInputs? = null,
+    canMatchShots: Boolean = hdrSdrVideo.isNotEmpty(),
     onDismiss: () -> Unit,
     /** Simple mode's *Save and share*: the same export, then the phone's share sheet for the file (null: not offered). */
     onShare: ((ExportSettings, String) -> Unit)? = null,
@@ -338,6 +349,15 @@ fun ExportDialog(
     var s by remember { mutableStateOf(initial) }
     var name by remember { mutableStateOf(defaultName) }
     val plan = se.gendut.klipp.engine.ExportPlan.resolve(s, seqW, seqH, projectFps, hdrPossible, anyTenBit, hdrBlocked != null && !hdrStills && hdrSdrVideo.isEmpty(), caps, hlgReady, stills = hdrStills, sdrVideo = hdrSdrVideo, hdrPq = hdrPq)
+    val wide = when {
+        !plan.hlg -> null
+        s.wideGrade && s.wideFilm && bothInputs != null -> bothInputs
+        s.wideFilm && filmInputs != null -> filmInputs
+        s.wideGrade -> wideInputs
+        else -> null
+    }
+    val affected = wide?.affected ?: hlgAffected
+    val currentNote = if (wide == null) hlgSdrNote else wide.note()
     val ow = plan.width
     val oh = plan.height
     // (the export would stop on clips it can't tell HDR or SDR; until the facts are in, nothing is started on half of them)
@@ -377,15 +397,17 @@ fun ExportDialog(
                     }
                     if (!simple && !s.copySources) Text(stringResource(R.string.exportui_sources_direct_note), color = K.OnSurfaceVar, fontSize = 12.sp,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("exp:srcDirectNote"))
-                    ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, hlgSdrNote, projectMono, hdrStills, hdrSdrVideo, hdrPq) { s = it }
+                    ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, currentNote, projectMono, hdrStills, hdrSdrVideo, hdrPq, canGradeWide = wideInputs != null, canFilmWide = filmInputs != null, canMatchShots = canMatchShots) { s = it }
                 }
+                if (plan.hlg && !hdrChecking && hdrUnknown.isEmpty() && affected.isNotEmpty())
+                    HlgAffectedList(affected)
                 if (hdrChecking) Text(stringResource(R.string.exportui_hdr_checking), color = K.OnSurfaceVar, fontSize = 12.sp,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp).testTag("exp:hdrChecking"))
                 else if (hdrUnknown.isNotEmpty()) Text(stringResource(R.string.playback_hdr_unknown, hdrUnknown.joinToString(", ")), color = K.Error, fontSize = 12.sp,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp).testTag("exp:hdrUnknown"))
                 Text(
                     "${ow}×$oh · ${stringResource(R.string.exportui_fps_value, fpsLabel(plan.fps))} · ${codecName(plan.effective.codec)}" +
-                        (if (plan.effective.dolby) "" else if (plan.hlg) " HLG" else if (plan.hdr) " HDR" else if (plan.tenBit) " 10-bit" else "") + " · " +
+                        (if (hdrChecking || hdrUnknown.isNotEmpty()) "" else " · " + plan.colorLabel(hdrPq)) + " · " +
                         (if (s.bitrateMbps > 0f) mbpsLabel(s.bitrateMbps.toDouble()) else stringResource(R.string.exportui_auto_lower)) + " · ≈ ${sizeLabel(mb)}",
                     color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).testTag("exp:summary"),
@@ -413,6 +435,81 @@ fun ExportDialog(
             }
         },
         dismissButton = if (simple) null else ({ FlatTextButton(onClick = onDismiss) { Text(stringResource(R.string.exportui_cancel)) } }),
+        containerColor = K.SurfaceHigh,
+    )
+}
+
+/** Use the resolved plan, including encoder and preset fallbacks. HDR keep uses implicit Main10. */
+internal fun se.gendut.klipp.engine.ExportPlan.colorLabel(pq: Boolean): String = when {
+    hlg || (hdr && !pq) -> "HDR HLG · 10-bit"
+    hdr -> "HDR10 (PQ) · 10-bit"
+    tenBit -> "SDR Rec.709 · 10-bit"
+    else -> "SDR Rec.709 · 8-bit"
+}
+
+@Composable
+private fun WideGradeChoices(s: ExportSettings, grade: Boolean, film: Boolean, sdrVideo: Boolean, onChange: (ExportSettings) -> Unit) {
+    if (sdrVideo) WideChoice("exp:matchShots", s.matchShots, R.string.hlg_match, R.string.hlg_match_hint) {
+        onChange(s.copy(matchShots = it))
+    }
+    if (grade) WideChoice("exp:wideGrade", s.wideGrade, R.string.hlg_wide_grade, R.string.hlg_wide_hint) {
+        onChange(s.copy(wideGrade = it))
+    }
+    if (film) WideChoice("exp:wideFilm", s.wideFilm, R.string.hlg_wide_film, R.string.hlg_wide_film_hint) {
+        onChange(s.copy(wideFilm = it))
+    }
+}
+
+@Composable
+private fun WideChoice(tag: String, checked: Boolean, title: Int, hint: Int, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().testTag(tag)
+        .toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = change)
+        .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(title), color = K.OnSurface, fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        androidx.compose.material3.Switch(checked = checked, onCheckedChange = null)
+    }
+    Note(stringResource(hint))
+}
+
+@Composable
+private fun HlgAffectedList(clips: List<HlgAffected>) {
+    var open by remember(clips) { mutableStateOf(false) }
+    FlatTextButton(onClick = { open = true }, modifier = Modifier.testTag("exp:affected")) {
+        Text(stringResource(R.string.hlg_affected, clips.size), fontSize = 13.sp)
+    }
+    if (!open) return
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(stringResource(R.string.hlg_affected_title)) },
+        text = {
+            androidx.compose.foundation.lazy.LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                items(clips.size) { i ->
+                    val clip = clips[i]
+                    val ms = Math.round(clip.start * 1000).coerceAtLeast(0)
+                    val time = "%02d:%02d:%02d.%03d".format(java.util.Locale.ROOT,
+                        ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000)
+                    Column(Modifier.fillMaxWidth().testTag("exp:affected:${clip.id}")) {
+                        Text("$time · ${clip.name}", color = K.OnSurface, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        val reason = when (clip.reason) {
+                            HlgLimit.BEFORE_DRT -> R.string.hlg_reason_render
+                            HlgLimit.DEPTH -> R.string.hlg_reason_depth
+                            HlgLimit.FILM -> R.string.hlg_reason_film
+                            HlgLimit.LUT -> R.string.hlg_reason_lut
+                            HlgLimit.HSL -> R.string.hlg_reason_hsl
+                            HlgLimit.DRT -> R.string.hlg_reason_drt
+                        }
+                        Text(stringResource(reason), color = K.OnSurfaceVar, fontSize = 13.sp, lineHeight = 18.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            FlatTextButton(onClick = { open = false }, modifier = Modifier.testTag("exp:affectedClose")) {
+                Text(stringResource(R.string.simple_badge_close))
+            }
+        },
         containerColor = K.SurfaceHigh,
     )
 }
@@ -554,13 +651,19 @@ private fun QualityCard(label: String, hint: String, on: Boolean, recommended: B
 @Composable
 private fun ExportPlaceRow() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val tree = se.gendut.klipp.engine.ExportPlace.tree.also { se.gendut.klipp.engine.ExportPlace.load(ctx) }
+    val tree = se.gendut.klipp.engine.ExportPlace.load(ctx)
     val failed = stringResource(R.string.exportui_place_failed)
     val toaster = LocalToaster.current
     val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) runCatching { se.gendut.klipp.engine.ExportPlace.choose(ctx, uri) }.onFailure { toaster?.show(failed) }
     }
-    val label = remember(tree) { se.gendut.klipp.engine.ExportPlace.label(ctx, tree) }
+    val label = androidx.compose.runtime.key(tree) {
+        androidx.compose.runtime.produceState(se.gendut.klipp.engine.ExportPlace.label(ctx, tree), tree) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                se.gendut.klipp.engine.ExportPlace.resolveLabel(ctx.applicationContext, tree)
+            }
+        }.value
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag("exp:place")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

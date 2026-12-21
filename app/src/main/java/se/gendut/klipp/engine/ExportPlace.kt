@@ -59,11 +59,23 @@ object ExportPlace {
                 else -> if (path.isEmpty()) volume else "$volume/$path"
             }
         }
-        // another provider: the folder's own name
-        return runCatching {
+        // A cloud document provider may block indefinitely. The export receipt
+        // must never wait for it on the UI thread.
+        return if (prefs(c).getString("labelTree", null) == uri.toString())
+            prefs(c).getString("label", null) ?: id ?: uri.toString()
+        else id ?: uri.toString()
+    }
+
+    /** Resolve the friendly name from the picker on an IO worker. */
+    internal fun resolveLabel(c: Context, uri: Uri?): String {
+        if (uri == null || uri.authority == "com.android.externalstorage.documents") return label(c, uri)
+        val id = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull() ?: return label(c, uri)
+        val resolved = runCatching {
             val doc = DocumentsContract.buildDocumentUriUsingTree(uri, id)
             c.contentResolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
-        }.getOrNull() ?: id ?: uri.toString()
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: return label(c, uri)
+        if (tree == uri) prefs(c).edit().putString("labelTree", uri.toString()).putString("label", resolved).apply()
+        return resolved
     }
 
     /**

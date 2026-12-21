@@ -46,7 +46,7 @@ class SrtSaveTest {
             onWrite()
         }
         override fun length(uri: Uri) = length(files[uri] ?: ByteArray(0))
-        override fun read(uri: Uri) = files[uri] ?: ByteArray(0)
+        override fun matches(uri: Uri, bytes: ByteArray) = files[uri]?.contentEquals(bytes) == true
         override fun delete(uri: Uri) { deleted += uri; files.remove(uri) }
     }
 
@@ -94,9 +94,28 @@ class SrtSaveTest {
         assertFalse(rec.exists())
     }
 
+    @Test fun missingOrBrokenRecordDoesNotLeaveABlankDocument() = runBlocking {
+        for (contents in listOf(null, "{", "{}", """{"n":1,"text":""}""")) {
+            val rec = record()
+            if (contents == null) rec.delete() else rec.writeText(contents)
+            val docs = Docs()
+            val msg = SrtSave.picked(rec, uri, docs)
+            assertTrue(msg, msg!!.startsWith(failed))
+            assertEquals(listOf(uri), docs.deleted)
+            assertFalse(rec.exists())
+        }
+    }
+
     @Test fun noPlacePickedLetsTheSrtGo() = runBlocking {
         val rec = record()
         assertNull(SrtSave.picked(rec, null, Docs()))
         assertFalse(rec.exists())
+    }
+
+    @Test fun matchingLengthDoesNotHideCorruptedCaptions() = runBlocking {
+        val docs = Docs(keep = { it.copyOf().apply { this[0] = 0 } })
+        val msg = SrtSave.picked(record(), uri, docs)
+        assertTrue(msg, msg!!.startsWith(failed))
+        assertEquals(listOf(uri), docs.deleted)
     }
 }

@@ -1,0 +1,13 @@
+<resources>
+    <string name="placement_in">In</string>
+    <string name="placement_out">Ut</string>
+    <string name="placement_place">Placera</string>
+    <string name="placement_choose">Välj tid</string>
+    <string name="placement_back">Tillbaka</string>
+    <string name="placement_seek">Flytta spelhuvudet</string>
+    <string name="placement_record">Startar vid spelhuvudet</string>
+    <string name="placement_locked">Inget olåst ljudspår</string>
+    <string name="placement_review">Granska</string>
+    <string name="placement_suggested">Föreslaget spår</string>
+    <string name="placement_at">Placera vid %1$s</string>
+</resources>

@@ -127,6 +127,7 @@ fun DockSheet(
     overTimeline: Boolean = false,
     /** Where the timeline's column starts then (px from the left); null = not known: the column's usual share. */
     timelineLeft: Float? = null,
+    placement: Placement? = null,
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
     val vis = remember { MutableTransitionState(false) }
@@ -155,6 +156,10 @@ fun DockSheet(
     var rest by remember { mutableStateOf(if (low && tall) DOCK_LOW else DOCK_HIGH) }
     // lowered for the content (not by hand): raised again when the content no longer asks
     var loweredForContent by remember { mutableStateOf(low && tall) }
+    val manual = remember { mutableMapOf<PanelTask?, Float>() }
+    val task = placement?.task
+    val lastTask = remember { arrayOf(task) }
+    val currentTask = androidx.compose.runtime.rememberUpdatedState(task)
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val locked = compact || ime
     // the keyboard's height now (it slides): the sheet waits for it to be gone before it moves itself
@@ -170,9 +175,19 @@ fun DockSheet(
             pos.animateTo(pinNow.value ?: rest, spring(1f, 500f))
         }
     }
-    LaunchedEffect(low, locked) {
+    LaunchedEffect(task, low, locked, pinFrac != null) {
         if (locked || !tall || pinNow.value != null) return@LaunchedEffect
-        if (low && rest == DOCK_HIGH) { rest = DOCK_LOW; loweredForContent = true; pos.animateTo(DOCK_LOW, spring(1f, 500f)) }
+        val changed = lastTask[0] != task
+        lastTask[0] = task
+        if (changed && !manual.containsKey(task)) {
+            rest = if (low) DOCK_LOW else DOCK_HIGH
+            loweredForContent = low
+            if (pos.value != rest) pos.animateTo(rest, spring(1f, 500f))
+        } else if (manual.containsKey(task)) {
+            rest = manual.getValue(task)
+            loweredForContent = false
+            if (pos.value != rest) pos.animateTo(rest, spring(1f, 500f))
+        } else if (low && rest == DOCK_HIGH) { rest = DOCK_LOW; loweredForContent = true; pos.animateTo(DOCK_LOW, spring(1f, 500f)) }
         else if (!low && loweredForContent) {
             loweredForContent = false
             if (rest == DOCK_LOW) { rest = DOCK_HIGH; pos.animateTo(DOCK_HIGH, spring(1f, 500f)) }
@@ -228,6 +243,7 @@ fun DockSheet(
             // (pinned: back to its height – where it rests when let go again is not changed by this)
             if (pin != null) { pos.snapTo(from); pos.animateTo(pin, spring(1f, 500f), initialVelocity = v); return }
             rest = dockRestingPlace(from, v)
+            manual[currentTask.value] = rest
             // (put there by hand: it is no longer the content's to raise)
             loweredForContent = false
             pos.snapTo(from)
@@ -245,7 +261,7 @@ fun DockSheet(
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
             override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
                 if (locked || !touching[0] || source != androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) return androidx.compose.ui.geometry.Offset.Zero
-                return if (available.y < 0f && pos.value < (pinNow.value ?: DOCK_HIGH) - 1e-3f) { dragBy(available.y); androidx.compose.ui.geometry.Offset(0f, available.y) }
+                return if (currentTask.value == null && available.y < 0f && pos.value < (pinNow.value ?: DOCK_HIGH) - 1e-3f) { dragBy(available.y); androidx.compose.ui.geometry.Offset(0f, available.y) }
                 else androidx.compose.ui.geometry.Offset.Zero
             }
             override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
@@ -267,18 +283,52 @@ fun DockSheet(
     // (the box itself takes no touches: only the sheet does – what lies above it stays usable)
     // sideways: on the left as wide as the picture's column usually is; over the timeline from where its column starts.
     // Changed while it shows (another part of the sheet), it slides across
-    val right = side && overTimeline
+    val right = side && (overTimeline || placement != null)
+    val splitLeft = timelineLeft ?: placement?.editor?.timelineLeftPx
     var boxW by remember { mutableStateOf(0) }
     val sideBias by androidx.compose.animation.core.animateFloatAsState(if (right) 1f else -1f, spring(1f, 500f), label = "side")
     val sideShare = when {
         !side -> 1f
         !right -> SIDE_WIDTH
-        timelineLeft != null && boxW > 0 -> (1f - timelineLeft / boxW).coerceIn(0.25f, 0.75f)
+        splitLeft != null && boxW > 0 -> (1f - splitLeft / boxW).coerceIn(0.25f, 0.75f)
         else -> 1f - SIDE_WIDTH
     }
     val sideWidth by androidx.compose.animation.core.animateFloatAsState(sideShare, if (side) spring(1f, 500f) else androidx.compose.animation.core.snap(), label = "sideWidth")
+    var shortPx by remember { mutableStateOf(0) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val dockHeight = if (tall) boxPx * DOCK_LOW else shortPx.toFloat()
+    val fitting = placement != null && !side && !locked && vis.targetState &&
+        dockHeight > 0 && (!tall || (rest == DOCK_LOW && pinFrac == null))
+    val heightDp = with(density) { dockHeight.toDp() }
+    val free = with(density) { (boxPx - dockHeight).toDp().value }
+    val strip = if (fitting && placement.task != PanelTask.FILTER && free >= 195f) panelStripHeight(free).dp else 0.dp
+    // The edit page owns the timeline. On short landscape screens a full sheet
+    // replaces that column, so the timeline lives inside the sheet instead.
+    val unified = placement != null && placement.task != PanelTask.FILTER && placement.task != PanelTask.FOLLOW
+    val hosted = unified && LocalPlacementHost.current && vis.targetState && !ime &&
+        (fitting || (side && !tall && shortPx > 0) || (side && tall && !compact && rest == DOCK_LOW))
+    val timelineRoom = if (!hosted) strip else when (placement?.task) {
+        PanelTask.VOICE -> 192.dp
+        PanelTask.CAPTION -> 112.dp
+        else -> 132.dp
+    }
+    val reserve = if (fitting) (heightDp + timelineRoom - navDp).value.coerceAtLeast(0f) else null
+    val view = if (hosted && placement != null) PlacementView(placement, (heightDp - navDp).coerceAtLeast(0.dp)) else null
+    androidx.compose.runtime.DisposableEffect(view) {
+        val state = view?.placement?.editor
+        if (state != null) state.placementView = view
+        onDispose { if (state != null && state.placementView === view) state.placementView = null }
+    }
+    androidx.compose.runtime.DisposableEffect(placement?.editor, reserve) {
+        val state = placement?.editor
+        if (reserve != null) state?.panelReserve = reserve
+        onDispose { if (reserve != null && state?.panelReserve == reserve) state.panelReserve = null }
+    }
     Box(Modifier.fillMaxSize().onSizeChanged { boxPx = it.height; boxW = it.width },
         contentAlignment = if (side) androidx.compose.ui.BiasAlignment(sideBias, 1f) else Alignment.BottomCenter) {
+        if (!hosted && strip > 0.dp && placement != null && !dragging && vis.isIdle) {
+            PlacementStrip(placement, Modifier.align(Alignment.BottomCenter).padding(bottom = heightDp).height(strip))
+        }
         AnimatedVisibility(vis, enter = slideInVertically(spring(0.8f, 400f)) { it }, exit = slideOutVertically(spring(1f, 500f)) { it }) {
             // while it moves the sheet is laid out at its tallest and only shifted down (a layer offset: no measuring of
             // its content in every frame – the drag stuttered on the OnePlus, 8 % of the frames late with a slow UI
@@ -289,7 +339,7 @@ fun DockSheet(
                 // (pinned: shifted by the room it is laid out in, which its height is a fraction of)
                 (if (tall) Modifier.fillMaxHeight(layoutFrac).graphicsLayer { translationY = if (moving) (layoutFrac - pos.value) * (if (pinNow.value != null && boxPx > 0) boxPx.toFloat() else screenPx) else 0f }
                 // a short sheet keeps its height: pulled down it closes (unless [canClose] keeps it – a recording)
-                else Modifier.pullDownToClose(canClose = canClose) { haptics.tick(); vis.targetState = false })
+                else Modifier.onSizeChanged { shortPx = it.height }.pullDownToClose(canClose = canClose) { haptics.tick(); vis.targetState = false })
                     .fillMaxWidth(sideWidth)
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(K.Surface)
                     // (at the right edge: its content clear of a camera hole there)
@@ -331,6 +381,7 @@ fun DockSheet(
                             if (locked) return@clickable
                             haptics.tick()
                             rest = if (rest > (DOCK_LOW + DOCK_HIGH) / 2f) DOCK_LOW else DOCK_HIGH
+                            manual[task] = rest
                             loweredForContent = false
                             // (moved as a drag is: laid out tall, only shifted)
                             scope.launch { dragging = true; try { pos.animateTo(rest, spring(1f, 500f)) } finally { dragging = false } }
@@ -343,6 +394,10 @@ fun DockSheet(
                     Box(Modifier.size(36.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(K.OutlineVar))
                 }
                 else Box(Modifier.height(10.dp))
+                if (side && !hosted && placement != null && placement.task != PanelTask.FILTER && !ime &&
+                    LocalConfiguration.current.screenHeightDp >= 300) {
+                    PlacementStrip(placement, Modifier.height(if (unified) 96.dp else 58.dp))
+                }
                 content(close)
             }
         }

@@ -283,4 +283,8 @@
         <item quantity="one">%1$s (och %2$d fil till importerades inte)</item>
         <item quantity="other">%1$s (och %2$d filer till importerades inte)</item>
     </plurals>
+    <string name="projectcontroller_delete_failed">Det gick inte att radera projektet. Kontrollera lagringsutrymmet och försök igen.</string>
+    <string name="gallery_load_failed">Det gick inte att öppna stillbildsgalleriet.</string>
+    <string name="gallery_save_failed">Det gick inte att spara stillbilden. Kontrollera lagringsutrymmet och försök igen.</string>
+    <string name="gallery_delete_failed">Det gick inte att ta bort stillbilden från galleriet.</string>
 </resources>

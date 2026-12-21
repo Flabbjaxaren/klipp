@@ -61,10 +61,10 @@
     <string name="app_export_denied">Android lät inte Klipp hålla exporten igång i bakgrunden, så den startades inte och ingen fil skapades. Försök igen med Klipp öppen.</string>
     <string name="app_export_failed_title">Exporten misslyckades</string>
     <string name="app_try_again">Försök igen</string>
-    <string name="app_hdr_blocked">Klippen är färgkorrigerade – färgningen görs i SDR, så exporten blir SDR för rätt färger.</string>
+    <string name="app_hdr_blocked">Färgkorrigeringen hindrar Klipp från att behålla källans HDR-format.</string>
     <string name="upperlayers_wait_render">Lagren visas här när de är renderade – looken läggs över hela bilden, som i exporten</string>
-    <string name="app_hdr_blocked_sdr_video">Tidslinjen har SDR-video (%1$s) – den kan inte läggas i en HDR-fil, så exporten blir SDR.</string>
-    <string name="app_hdr_blocked_stills">Tidslinjen har en frysbild eller en bild – de är SDR (ett HDR-klipps frysbild är tonmappad), så exporten blir SDR.</string>
+    <string name="app_hdr_blocked_sdr_video">Med SDR-video (%1$s) går det inte att behålla källans HDR-format.</string>
+    <string name="app_hdr_blocked_stills">Bilder och frysbilder hindrar Klipp från att behålla källans HDR-format.</string>
     <string name="app_mic_failed">Mikrofonen kunde inte startas: %1$s</string>
     <string name="app_nothing_recorded">Inget spelades in</string>
     <string name="app_voiceover_name">Voice-over %1$s</string>
@@ -208,22 +208,23 @@
     <string name="app_clip_volume_keyframe">Klippvolym · nyckelruta vid spelhuvudet</string>
     <string name="app_hlg_no_encoder">ingen HEVC-kodare för HDR på den här telefonen</string>
     <string name="app_hlg_look">tidslinjen har en look (fliken Look) – den skulle verka på HLG-värdena</string>
-    <string name="app_hlg_none_graded">inget klipp slutar i en OpenDRT-nod, så allt läggs in som SDR (vitt på 75 %%) – inga ljusare högdagrar än i SDR. Gradera log-material till OpenDRT för hela HDR-omfånget.</string>
+    <string name="app_hlg_none_graded">Videon omvandlas till HLG. SDR-video kan få ljusare högdagrar. För loggmaterial kan du använda OpenDRT.</string>
     <string name="app_hlg_no_drt">dess sista aktiva nod (%1$s) har ingen OpenDRT</string>
     <string name="app_hlg_node_n">nod %1$d</string>
     <string name="app_hlg_film">dess OpenDRT-nod har en film</string>
     <string name="app_hlg_key">dess OpenDRT-nod har en kvalificerare eller ett fönster</string>
     <string name="app_hlg_mix">dess OpenDRT-nods mix är under 100 %%</string>
     <plurals name="app_hlg_bad">
-        <item quantity="one">%1$d graderat klipp läggs in som SDR (vitt på 75 %%) – %2$s</item>
-        <item quantity="other">%1$d graderade klipp läggs in som SDR (vitt på 75 %%) – t.ex. %2$s</item>
+        <item quantity="one">%1$d graderat klipp läggs in som SDR (referensvitt på 75 %%) – %2$s</item>
+        <item quantity="other">%1$d graderade klipp läggs in som SDR (referensvitt på 75 %%) – t.ex. %2$s</item>
     </plurals>
+    <string name="app_hlg_hdr_before_drt">För HDR-klipp med OpenDRT som sista steg tonmappas källan till SDR före graderingen. OpenDRT skapar sedan HLG utan att återställa originalets högdagrar.</string>
     <plurals name="app_hlg_tone_mapped">
-        <item quantity="one">%1$d HDR-klipp tonmappas till SDR före sin gradering (%2$s): filen är HLG, men dess högdagrar stannar vid SDR-vitt.</item>
-        <item quantity="other">%1$d HDR-klipp tonmappas till SDR före sin gradering (%2$s): filen är HLG, men deras högdagrar stannar vid SDR-vitt.</item>
+        <item quantity="one">%1$d HDR-klipp tonmappas till SDR före sin gradering (%2$s). Ursprunglig HDR-information kan gå förlorad.</item>
+        <item quantity="other">%1$d HDR-klipp tonmappas till SDR före sin gradering (%2$s). Ursprunglig HDR-information kan gå förlorad.</item>
     </plurals>
     <string name="app_hlg_tm_8bit">videokedjan är 8-bitars – Flyttal är av i Inställningar</string>
-    <string name="app_hlg_tm_nodes">en film, en LUT, HSL-kurvor eller en OpenDRT före sista noden stannar vid SDR-vitt</string>
+    <string name="app_hlg_tm_nodes">film, LUT, HSL eller en tidigare OpenDRT-nod</string>
     <string name="app_export_prores_failed">%1$s kunde inte konverteras från ProRes och kan därför inte exporteras: %2$s</string>
     <string name="app_source_still_converting">%1$s konverteras fortfarande – den öppnas när den är klar</string>
     <string name="app_loop">Loopa: spela filmen igen från början</string>
@@ -232,4 +233,11 @@
     <string name="app_voice_track_locked">A%1$d är låst – lås upp det eller välj ett annat spår</string>
     <string name="app_voice_over_sound">A%1$d har ljud efter spelhuvudet: tagningen läggs över det – välj ett ledigt spår för att behålla det</string>
     <string name="upperlayers_render_failed">Lagren kunde inte renderas för förhandsvisningen (%1$s) – här syns bara det nedersta lagret. Exporten gör hela bilden själv.</string>
+    <string name="app_hlg_film_print">Filmemulering fungerar utan OpenDRT. Med flyttal aktiverat kan SDR-video få ljusare högdagrar vid HDR-export.</string>
+    <string name="hlg_log_active">HDR för högdagrar i Log-material – aktivt</string>
+    <string name="hlg_log_depth">HDR för högdagrar i Log-material är avstängt. Aktivera flyttalsbearbetning för att använda funktionen.</string>
+    <string name="hlg_log_fallback">HDR för högdagrar i Log-material är inte tillgängligt när endast färg bearbetas.</string>
+    <string name="export_audio_live_fallback">Vissa ljudeffekter bearbetades i realtid eftersom förrenderingen misslyckades. Ljudkvaliteten kan skilja sig.</string>
+    <string name="export_video_kept">Det gick inte att spara. Videon finns i Klipp. Öppna Projekt för att spara den igen.</string>
+    <string name="export_video_keep_hint">Spara den färdiga videon i en annan mapp.</string>
 </resources>

@@ -402,6 +402,7 @@ class VoiceOverUi {
     var track by mutableIntStateOf(1)
     /** How many audio tracks the sequence has (the tracks to record on). */
     var tracks by mutableIntStateOf(DEFAULT_AUDIO_TRACKS)
+    var startTime by mutableStateOf(0f)
     var startedAt by mutableStateOf(0L)
     var onStart: () -> Unit = {}
     var onStop: () -> Unit = {}
@@ -712,23 +713,34 @@ internal fun VoiceOverCard(vo: VoiceOverUi) {
     if (vo.tracks > DEFAULT_AUDIO_TRACKS) Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
         AudioTrackChips(vo.tracks, vo.track, { if (vo.phase == 0) vo.track = it }) { "voTrack:$it" }
     }
-    Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (vo.tracks <= DEFAULT_AUDIO_TRACKS) for (i in 0 until vo.tracks) SpringChip("A${i + 1}", vo.track == i, { if (vo.phase == 0) vo.track = i })
-        when {
-            // (a locked track takes no take: nothing starts – the notice below says why)
-            vo.phase == 0 -> SpringChip(stringResource(R.string.panels_record), false, { if (vo.locked(vo.track)) haptics.tick() else { haptics.confirm(); vo.onStart() } },
-                Modifier.testTag("voStart"), selectedColor = K.Error)
-            // (the countdown can be called off: Cancel stops it before anything is recorded – R05)
-            vo.phase > 0 -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${vo.phase} …", color = K.Error, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 8.dp))
-                SpringChip(stringResource(R.string.app_cancel), false, { haptics.tick(); vo.onStop() }, Modifier.testTag("voCancel"))
-            }
-            else -> SpringChip(stringResource(R.string.panels_stop), true, { haptics.confirm(); vo.onStop() }, Modifier.testTag("voStop"), selectedColor = K.Error, selectedText = Color.White)
-        }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("klipp", android.content.Context.MODE_PRIVATE) }
+    val first = remember { !prefs.getBoolean("voicePlacementUsed", false) }
+    LaunchedEffect(vo.phase) {
+        if (vo.phase < 0 && first) prefs.edit().putBoolean("voicePlacementUsed", true).apply()
     }
-    Text(
-        stringResource(if (vo.phase < 0) R.string.panels_recording_hint else R.string.panels_record_hint),
-        color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (vo.tracks <= DEFAULT_AUDIO_TRACKS) for (i in 0 until vo.tracks)
+            SpringChip("A${i + 1}", vo.track == i, { if (vo.phase == 0) vo.track = i },
+                Modifier.width(44.dp).testTag("voTrack:$i"), tight = true)
+        val label = when {
+            vo.phase > 0 -> "${vo.phase}  " + stringResource(R.string.app_cancel)
+            vo.phase < 0 -> stringResource(R.string.panels_stop)
+            else -> stringResource(R.string.panels_record)
+        }
+        val tag = when { vo.phase > 0 -> "voCancel"; vo.phase < 0 -> "voStop"; else -> "voStart" }
+        SpringChip(label, true, {
+            if (vo.phase != 0) { haptics.confirm(); vo.onStop() }
+            else if (vo.locked(vo.track)) haptics.tick()
+            else { haptics.confirm(); vo.onStart() }
+        }, Modifier.weight(1f).testTag(tag), selectedColor = if (vo.phase < 0) Color(0xFFAD202D) else Color(0xFFFFAFA7),
+            selectedText = if (vo.phase < 0) Color.White else Color(0xFF49090B), tight = true)
+    }
+    if (first || vo.phase != 0) Text(
+        stringResource(if (vo.phase < 0) R.string.panels_recording_hint else R.string.placement_record) + " · A${vo.track + 1}",
+        color = K.OnSurfaceVar, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
     )
     // (before it records: the track locked, or sound it would be put over – F07)
     if (vo.phase == 0) vo.notice(vo.track)?.let { Text(it, color = K.Error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("voNotice")) }
@@ -755,7 +767,7 @@ internal fun VoiceOverCard(vo: VoiceOverUi) {
 
 /** Text read aloud by the phone's own voice, placed at the playhead. */
 @Composable
-internal fun TextToSpeechCard(add: (java.io.File, String, Double) -> Unit) {
+internal fun TextToSpeechCard(add: (java.io.File, String, Double) -> Unit, choose: ((java.io.File, String, Double) -> Unit)? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val haptics = rememberHaptics()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -765,16 +777,24 @@ internal fun TextToSpeechCard(add: (java.io.File, String, Double) -> Unit) {
     androidx.compose.material3.OutlinedTextField(text, { text = it; failed = false }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("ttsText"),
         placeholder = { Text(stringResource(R.string.tts_hint)) }, maxLines = 4)
     if (failed) Text(stringResource(R.string.tts_failed), color = K.Error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
-    PillButton(stringResource(if (busy) R.string.tts_busy else R.string.tts_add), {
+    fun generate(place: Boolean) {
         if (!busy && text.isNotBlank()) {
             haptics.confirm(); busy = true; failed = false
+            val draft = text.trim()
             scope.launch {
-                val r = runCatching { se.gendut.klipp.engine.SpeechFile.make(context, text.trim()) }.getOrNull()
-                if (r != null) { add(r.file, text.trim().take(40), r.seconds); text = "" } else failed = true
+                val r = runCatching { se.gendut.klipp.engine.SpeechFile.make(context, draft) }.getOrNull()
+                if (r == null) failed = true
+                else if (place && choose != null) choose(r.file, draft.take(40), r.seconds)
+                else { add(r.file, draft.take(40), r.seconds); text = "" }
                 busy = false
             }
         }
-    }, Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("ttsAdd"))
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp)) {
+        PillButton(stringResource(if (busy) R.string.tts_busy else R.string.tts_add), { generate(false) }, Modifier.testTag("ttsAdd"))
+        if (choose != null && !busy) PillButton(stringResource(R.string.placement_place), { generate(true) },
+            Modifier.padding(start = 6.dp).testTag("ttsPlace"), filled = false)
+    }
 }
 
 @Composable

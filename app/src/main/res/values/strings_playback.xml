@@ -87,4 +87,9 @@
     <string name="export_sources_no_space_during">The space ran out while %1$s was copied for the export – free some space and export again</string>
     <string name="export_sources_unstable">%1$s kept changing while it was copied for the export – the export stopped; export again when nothing writes the file</string>
     <string name="export_sources_unreadable_copy">The copy of %1$s couldn\'t be kept – the export stopped</string>
+    <string name="playback_hdr_invalid">The exported file failed %1$s verification and was not saved. Try another HDR format or SDR.</string>
+    <string name="playback_no_ten_surface">The phone could not create a 10-bit encoder surface for HLG.</string>
+    <string name="playback_tone_fallback">The selected HDR conversion failed. The export used %1$s. Brightness and color may differ from the preview.</string>
+    <string name="playback_decoder_failed">Playback stopped because the clip could not be decoded. Try playing it again or use a proxy.</string>
+    <string name="playback_stalled">Playback stalled. Press Play to try again.</string>
 </resources>

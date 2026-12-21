@@ -367,6 +367,16 @@ public final class DefaultCodec implements Codec {
    *
    * @see MediaCodec#getCanonicalName()
    */
+  // Klipp: the default AAC profile is LC. Do not apply LC packet timing to HE-AAC.
+  boolean usesPlatformAacLc() {
+    int lc = android.media.MediaCodecInfo.CodecProfileLevel.AACObjectLC;
+    return !isDecoder
+        && Objects.equals(configurationFormat.sampleMimeType, MimeTypes.AUDIO_AAC)
+        && configurationMediaFormat.getInteger(MediaFormat.KEY_AAC_PROFILE,
+            configurationMediaFormat.getInteger(MediaFormat.KEY_PROFILE, lc)) == lc
+        && Objects.equals(getName(), "c2.android.aac.encoder");
+  }
+
   @Override
   public String getName() {
     return SDK_INT >= 29 ? Api29.getCanonicalName(mediaCodec) : mediaCodec.getName();
@@ -419,11 +429,8 @@ public final class DefaultCodec implements Codec {
           if (isVideo) {
             videoOutputStarted.set(true);
           } else {
-            if (Objects.equals(getName(), "c2.android.aac.encoder")) {
-              // Encoder delay value is take from the encoder's code.
-              // See:
-              // https://android.googlesource.com/platform/external/aac/+/master/libAACenc/src/aacenc_lib.cpp
-              outputFormat = outputFormat.buildUpon().setEncoderDelay(1600).build();
+            if (usesPlatformAacLc()) {
+              outputFormat = outputFormat.buildUpon().setEncoderDelay(KlippAac.DELAY).build();
             }
           }
         }

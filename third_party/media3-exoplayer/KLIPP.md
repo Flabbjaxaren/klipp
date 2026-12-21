@@ -8,6 +8,10 @@ upgrade: take the new version's sources (the `-sources.jar` of the same version)
 
 ## Changes
 
+- `VideoSink.klippGraphGeneration()` exposes completed graph flushes on the playback thread.
+  `PlaybackVideoGraphWrapper` counts once per initialized graph flush across its input sinks.
+  Other sinks return −1. TimeMap compares this stamp with its own rule flush count.
+
 - `source/SampleQueue.java`, `updateReadEndTimeState`: a keyframe after a clip's end ends the read only when the track
   has no reordering. Media3 ended it at the first keyframe after the end, assuming a closed GOP; in an open GOP (HEVC's
   CRA pictures, x265's default) the pictures shown just before the keyframe are decoded after it, so a clip ending

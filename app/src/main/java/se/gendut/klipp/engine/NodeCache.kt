@@ -121,7 +121,7 @@ object NodeCache {
 
     /** What [compute] reads beside the grade, as a stamp for the memo. */
     internal fun environment(): String =
-        "${LutStore.generation}|${Headroom.active}|${androidx.media3.effect.KlippPrecision.sdrYuv}|${VideoPipeline.tenBitProfile(MimeTypes.VIDEO_H265) != null}"
+        "${LutStore.generation}${VideoPipeline.curveTag}|${Headroom.active}|${androidx.media3.effect.KlippPrecision.sdrYuv}|${VideoPipeline.tenBitProfile(MimeTypes.VIDEO_H265) != null}"
 
     private fun compute(clip: ClipSnap, uri: Uri, mediaDur: Double?, g: ClipGrade): Req? {
         val point = g.cachePoint
@@ -133,7 +133,7 @@ object NodeCache {
         if (mediaDur != null && mediaDur > 0) b = b.coerceAtMost(mediaDur)
         if (b <= a + 0.05) return null
         val sb = StringBuilder()
-        sb.append(VERSION).append('|').append(uri).append('|').append(SourceIds.tag(uri)).append('|').append(a).append('|').append(b).append('|')
+        sb.append(VERSION).append(VideoPipeline.curveTag).append('|').append(uri).append('|').append(SourceIds.tag(uri)).append('|').append(a).append('|').append(b).append('|')
         sb.append(VideoPipeline.tenBitProfile(MimeTypes.VIDEO_H265) != null).append('|')
         // stored with headroom (super-whites kept, see Headroom)
         val headroom = Headroom.active

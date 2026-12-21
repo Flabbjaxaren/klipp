@@ -247,12 +247,13 @@ object AudioRenders {
      * lets go at once: the job already running goes on in the background (its file is kept), the ones this call would
      * have run after it are left.
      */
-    suspend fun await(context: Context, s: Snapshot, uriOf: (Long) -> Uri?) = withContext(Dispatchers.IO) {
+    suspend fun await(context: Context, s: Snapshot, uriOf: (Long) -> Uri?): Boolean = withContext(Dispatchers.IO) {
         val app = context.applicationContext
-        if (s.sequence?.audio?.any { t -> t.clips.any { it.enabled && hasRendered(it, t) } } != true) return@withContext
-        val done = CompletableDeferred<Unit>()
+        if (s.sequence?.audio?.any { t -> t.clips.any { it.enabled && hasRendered(it, t) } } != true) return@withContext true
+        val done = CompletableDeferred<Boolean>()
         val stop = AtomicBoolean()
         worker.execute {
+            var complete = true
             try {
                 if (!stop.get()) {
                     dir(app)
@@ -261,10 +262,12 @@ object AudioRenders {
                         // a failed one is tried once more (the export would otherwise play the effect live)
                         queued[j.key] = Unit
                         run(app, j, force = true)
+                        if (failed.containsKey(j.key)) complete = false
                     }
                 }
             } catch (_: Throwable) {
-            } finally { done.complete(Unit) }
+                complete = false
+            } finally { done.complete(complete) }
         }
         // waited for without holding a thread, so the export's cancel ends the wait (a blocking wait outlived it)
         try { done.await() } catch (e: CancellationException) { stop.set(true); throw e }
@@ -279,7 +282,12 @@ object AudioRenders {
         var poll: java.util.concurrent.ScheduledFuture<*>? = null
         try {
             if (!force && j.key !in wanted) { main.post { progress.remove(j.key) }; return }
-            if (covering(j.src, j.chain, j.a, j.b) != null) return
+            if (covering(j.src, j.chain, j.a, j.b) != null) {
+                failed.remove(j.key)
+                failedAt.remove(j.key)
+                main.post { progress[j.key] = 1f }
+                return
+            }
             attempts.incrementAndGet()
             failed.remove(j.key)
             se.gendut.klipp.CrashReport.note("afx render: ${j.uri.lastPathSegment} ${"%.1f".format(j.a)}–${"%.1f".format(j.b)} s")

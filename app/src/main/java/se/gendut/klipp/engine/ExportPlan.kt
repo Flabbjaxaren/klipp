@@ -157,9 +157,9 @@ data class ExportPlan(
             // HLG from the grades' OpenDRT: HEVC Main10, BT.2020 / HLG
             if (s.hlg) {
                 if (hlgReady && caps.keeps(pq = false) != Support.NO) {
-                    val dv = dolbyVision(s, caps, warnings)
+                    val dv = dolbyVision(s, caps, w, h, warnings)
                     val st = s.copy(hdr = false, dolby = dv, codec = if (dv) MimeTypes.VIDEO_DOLBY_VISION else MimeTypes.VIDEO_H265, bitDepth = 10)
-                    if (caps.size(st.codec, w, h) == Support.NO) errors += Issue(Kind.SIZE_NONE, st.codec)
+                    checkHdrFormat(st.codec, w, h, fps, caps, errors, warnings)
                     return ExportPlan(st, w, h, fps, tenBit = true, hdr = false, errors, warnings, hlg = true)
                 }
                 warnings += Issue(Kind.HLG_NOT_READY)
@@ -179,9 +179,9 @@ data class ExportPlan(
             if (hdr) {
                 // the clips' own HDR (e.g. a Dolby Vision recording's HLG base, cut) – as Dolby Vision the encoder makes
                 // new dynamic metadata from the exported frames
-                val dv = if (s.dolby && hdrPq) { warnings += Issue(Kind.DV_PQ); false } else dolbyVision(s, caps, warnings)
+                val dv = if (s.dolby && hdrPq) { warnings += Issue(Kind.DV_PQ); false } else dolbyVision(s, caps, w, h, warnings)
                 val st = s.copy(hlg = false, dolby = dv, codec = if (dv) MimeTypes.VIDEO_DOLBY_VISION else MimeTypes.VIDEO_H265)
-                if (caps.size(st.codec, w, h) == Support.NO) errors += Issue(Kind.SIZE_NONE, st.codec)
+                checkHdrFormat(st.codec, w, h, fps, caps, errors, warnings)
                 return ExportPlan(st, w, h, fps, tenBit = false, hdr = true, errors, warnings)
             }
 
@@ -210,10 +210,20 @@ data class ExportPlan(
             return ExportPlan(st, w, h, fps, tenBit, hdr = false, errors, warnings)
         }
 
-        /** Dolby Vision for an HDR file: wanted and the phone has the encoder (wanted without one: [Kind.DV_NONE]). */
-        private fun dolbyVision(s: ExportSettings, caps: EncoderInfo, warnings: MutableList<Issue>): Boolean {
+        private fun checkHdrFormat(codec: String, w: Int, h: Int, fps: Double, caps: EncoderInfo,
+                                   errors: MutableList<Issue>, warnings: MutableList<Issue>) {
+            when (caps.size(codec, w, h)) {
+                Support.NO -> errors += Issue(Kind.SIZE_NONE, codec)
+                Support.UNKNOWN -> warnings += Issue(Kind.SIZE_UNKNOWN, codec)
+                Support.YES -> Unit
+            }
+            if (errors.isEmpty() && caps.rate(codec, w, h, fps) == Support.NO)
+                warnings += Issue(Kind.RATE_UNLISTED, codec)
+        }
+
+        private fun dolbyVision(s: ExportSettings, caps: EncoderInfo, w: Int, h: Int, warnings: MutableList<Issue>): Boolean {
             if (!s.dolby) return false
-            if (caps.dolbyVision == Support.YES) return true
+            if (caps.dolbyVision == Support.YES && caps.size(MimeTypes.VIDEO_DOLBY_VISION, w, h) != Support.NO) return true
             warnings += Issue(Kind.DV_NONE)
             return false
         }

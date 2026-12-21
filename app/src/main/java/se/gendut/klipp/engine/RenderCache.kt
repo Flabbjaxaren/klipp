@@ -319,7 +319,7 @@ object RenderCache {
             val a = e[k]; val b = e[k + 1]
             if (b - a <= 1e-6) continue
             val sb = StringBuilder()
-            sb.append("v").append(VERSION).append(if (androidx.media3.effect.KlippPrecision.sdrYuv) "y" else "").append('|').append(plan.width).append('x').append(plan.height).append('@').append(fps).append('/').append(short)
+            sb.append("v").append(VERSION).append(VideoPipeline.curveTag).append(if (androidx.media3.effect.KlippPrecision.sdrYuv) "y" else "").append('|').append(plan.width).append('x').append(plan.height).append('@').append(fps).append('/').append(short)
                 .append('|').append(r(a)).append('-').append(r(b)).append(plan.timeMap.token)
             var heavy = plan.layers.count { l -> l.segs.any { it.end > a + 1e-6 && it.start < b - 1e-6 } } > 1
             val sources = HashMap<Uri, Uri>()
@@ -375,7 +375,7 @@ object RenderCache {
         if (a < c.start - 1e-6 || b > c.end + 1e-6) return emptyList()
         fun key(from: Double, to: Double): String {
             val sb = StringBuilder()
-            sb.append("v").append(VERSION).append(if (androidx.media3.effect.KlippPrecision.sdrYuv) "y" else "").append('|').append(plan.width).append('x').append(plan.height).append('@').append(fps).append('/').append(short)
+            sb.append("v").append(VERSION).append(VideoPipeline.curveTag).append(if (androidx.media3.effect.KlippPrecision.sdrYuv) "y" else "").append('|').append(plan.width).append('x').append(plan.height).append('@').append(fps).append('/').append(short)
                 .append('|').append(r(from)).append('-').append(r(to)).append(plan.timeMap.token).append("|L0[").append(r(c.start)).append(',').append(r(c.end)).append(',')
                 .append("M").append(uriOf(s.item)).append(uriOf(s.item)?.let { SourceIds.tag(it) }).append(proxyKey(uriOf(s.item), srcOf)).append(refKey(uriOf(s.item))).append(',').append(r(c.sourceIn)).append(',').append(s.speed).append(",C").append(videoKey(c))
             gradeOf(c.id)?.let { g -> sb.append(gradeKeyOf(g)) }
@@ -493,11 +493,46 @@ object RenderCache {
                   * their pre-rendered composite. What would still play live waits for its render (its stretches are rendered
                   * ahead like transitions, see [stackWindows]) – never shown with a look of its own.
                   */
-                 stackOnlyRendered: Boolean = false): LayerPlan {
-        val sub = substituteReady(cuts, playable(chunks, windows, ready), fps)
+                 stackOnlyRendered: Boolean = false,
+                 gradeOf: (Long) -> ClipGrade? = { null }): LayerPlan {
+        val sub = joinTrackCuts(substituteReady(cuts, playable(chunks, windows, ready), fps), gradeOf)
         if (!stackOnlyRendered || sub.layers.size <= 1) return liveLanes(sub)
         val base = sub.layers.last()
         return sub.copy(layers = listOf(base), blackFades = base.segs.mapNotNull { it.ramp }.distinct())
+    }
+
+    /**
+     * An isolated upper clip ending where the base resumes is a straight cut.
+     * Playing it on a separate surface exposes the base player's black gap if
+     * the two surfaces swap a frame apart. Use one sequence, preserving the
+     * original segments and their source clocks. Never split a stacked shot.
+     */
+    private fun joinTrackCuts(plan: LayerPlan, gradeOf: (Long) -> ClipGrade?): LayerPlan {
+        if (plan.layers.size < 2) return plan
+        val base = plan.layers.last()
+        val baseStarts = base.segs.mapTo(HashSet()) { Math.round(it.start * 1e6) }
+        val ordered = plan.layers.flatMap { it.segs }.sortedBy { it.start }
+        val move = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Seg, Boolean>())
+        var through = Double.NEGATIVE_INFINITY
+        for ((i, s) in ordered.withIndex()) {
+            val isolated = through <= s.start + Layer.EDGE
+            through = maxOf(through, s.end)
+            if (!isolated || s.src !is SegSrc.Media || s.hasFx || s.ramp != null || s.cut ||
+                s.clip?.hasOpacity == true || isChunk(s.src.item)) continue
+            val next = ordered.getOrNull(i + 1) ?: break
+            if (kotlin.math.abs(next.start - s.end) > Layer.EDGE) continue
+            if (Math.round(s.start * 1e6) in baseStarts || Math.round(next.start * 1e6) !in baseStarts) continue
+            if (s.clip?.let { gradeOf(it.id)?.layer?.isNone } == false) continue
+            move.add(s)
+        }
+        if (move.isEmpty()) return plan
+        val remaining = plan.layers.dropLast(1).mapNotNull { l ->
+            val keep = l.segs.filterNot { it in move }
+            if (keep.isEmpty()) null else l.copy(segs = keep)
+        }
+        val joined = base.copy(segs = (base.segs + move).sortedBy { it.start })
+        return plan.copy(layers = remaining + joined,
+            blackFades = if (remaining.isEmpty()) joined.segs.mapNotNull { it.ramp }.distinct() else plan.blackFades)
     }
 
     /**

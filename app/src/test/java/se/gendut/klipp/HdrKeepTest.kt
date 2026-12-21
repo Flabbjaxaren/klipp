@@ -137,7 +137,7 @@ class HdrKeepTest {
         for (fx in of(1)) {
             val marks = fx.filterIsInstance<androidx.media3.effect.KlippHlgPass>()
             assertEquals(1, marks.size)
-            assertTrue("the SDR input's conversion", marks[0].sdrToHlg is se.gendut.klipp.engine.GradeNodeEffect)
+            assertTrue("the SDR input's conversion", marks[0].sdrToHlg === se.gendut.klipp.engine.SdrHlg.Video)
             assertTrue("not converted twice", fx.none { it is se.gendut.klipp.engine.GradeNodeEffect })
         }
         assertTrue(of(2).isNotEmpty())
@@ -146,7 +146,7 @@ class HdrKeepTest {
             assertEquals(2, marks.size)
             val (front, back) = marks
             assertTrue(front.sdrToHlg == null && front.hlgSignal is se.gendut.klipp.engine.SdrHlg.Effect)
-            assertTrue(back.sdrToHlg is se.gendut.klipp.engine.GradeNodeEffect && back.hlgSignal is se.gendut.klipp.engine.SdrHlg.Effect)
+            assertTrue(back.sdrToHlg === se.gendut.klipp.engine.SdrHlg.Video && back.hlgSignal is se.gendut.klipp.engine.SdrHlg.Effect)
             // the key, then the way to SDR values, the grade, the way back
             val node = fx.indexOfFirst { it is se.gendut.klipp.engine.GradeNodeEffect }
             assertTrue(fx.indexOfFirst { it is LayerFxEffect } < fx.indexOf(front))

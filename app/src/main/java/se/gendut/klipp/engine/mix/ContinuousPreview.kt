@@ -125,7 +125,12 @@ class ContinuousPreview internal constructor(
         }
         // (a failed planning: no sound at all rather than the old path)
         if (failedKey == key) return ContinuousExport.Mix(null, null, 0, 0)
-        ready?.takeIf { readyKey == key || valuesOnly }?.let { e -> ContinuousExport.Mix(e.uri, null, e.plan.totalFrames, e.plan.format.sampleRate) }
+        ready?.takeIf { readyKey == key || valuesOnly }?.let { e ->
+            // Like export, leave a silent timeline without an audio renderer.
+            // A silent feeder would force a decoder flush even at frame zero.
+            val uri = e.uri.takeIf { e.plan.tracks.isNotEmpty() && e.plan.totalFrames > 0L }
+            ContinuousExport.Mix(uri, null, e.plan.totalFrames, e.plan.format.sampleRate)
+        }
     }
 
     /**

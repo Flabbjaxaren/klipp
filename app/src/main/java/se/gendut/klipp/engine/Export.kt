@@ -62,10 +62,15 @@ data class ExportSettings(
      * change time and the content's hash before publishing, but one put back with its old change time is not.
      */
     val copySources: Boolean = true,
+    /** Opt-in per project. Only affects floating-point HLG export of HDR sources. */
+    val wideGrade: Boolean = false,
+    /** Independent opt-in for HDR clips containing a Rec.709 film grade. */
+    val wideFilm: Boolean = false,
+    val matchShots: Boolean = true,
 ) {
     fun toJson(): JSONObject = JSONObject().put("h", height).put("fps", fps).put("codec", codec).put("mbps", bitrateMbps.toDouble())
         .put("cbr", cbr).put("key", keyframeSec.toDouble()).put("high", highProfile).put("hdr", hdr)
-        .put("audio", audio).put("akbps", audioKbps).put("sr", sampleRate).put("mono", mono).put("bits", bitDepth).put("hlg", hlg).put("now", exportDate).put("dv", dolby).put("copy", copySources)
+        .put("audio", audio).put("akbps", audioKbps).put("sr", sampleRate).put("mono", mono).put("bits", bitDepth).put("hlg", hlg).put("now", exportDate).put("dv", dolby).put("copy", copySources).put("wideGrade", wideGrade).put("wideFilm", wideFilm).put("matchShots", matchShots)
 
     /** Output frame size for a [w]×[h] project (even dimensions, as encoders require). */
     fun outputSize(w: Int, h: Int): Pair<Int, Int> {
@@ -113,6 +118,9 @@ data class ExportSettings(
                 exportDate = o.optBoolean("now", false),
                 dolby = o.optBoolean("dv", false),
                 copySources = o.optBoolean("copy", true),
+                wideGrade = o.optBoolean("wideGrade", false),
+                wideFilm = o.optBoolean("wideFilm", false),
+                matchShots = o.optBoolean("matchShots", true),
             )
         }
 
@@ -128,7 +136,12 @@ data class ExportSettings(
         /** [last]: also the settings projects without their own start from (an imported project's own aren't). */
         fun save(c: Context, projectId: String?, s: ExportSettings, last: Boolean = true) {
             val j = s.toJson().toString()
-            prefs(c).edit().apply { projectId?.let { putString("p:$it", j) }; if (last || projectId == null) putString("last", j) }.apply()
+            prefs(c).edit().apply {
+                projectId?.let { putString("p:$it", j) }
+                // A beta grade changes the image. Never inherit it from another project.
+                if (last || projectId == null)
+                    putString("last", if (s.wideGrade || s.wideFilm) s.copy(wideGrade = false, wideFilm = false).toJson().toString() else j)
+            }.apply()
         }
 
         /** Project [projectId]'s own settings go (an import that failed, a project deleted). */
@@ -268,7 +281,15 @@ class FrameRateEffect(
      * a prototype run without its mapping, and every frame after it, is not passed on (the run is invalid).
      */
     val timeMap: TimeMap.Run? = null,
-) : androidx.media3.effect.GlEffect {
+) : androidx.media3.effect.GlEffect, androidx.media3.effect.KlippPrecision.FrameOwner {
+    // Each composition creates its own instance. Export and cache renders
+    // have no receipt, even while the viewer is seeking.
+    @Volatile internal var receipt: androidx.media3.effect.KlippPrecision.FrameReceipt? = null
+    override fun receiptFor(output: android.view.Surface): androidx.media3.effect.KlippPrecision.FrameReceipt? {
+        val pending = receipt ?: return null
+        return if (output === FrameHook.monitor) pending else null
+    }
+
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): androidx.media3.effect.GlShaderProgram =
         Program(Streams(fps, startsUs, originUs, nominalUs, itemEnds && startsUs.isNotEmpty(), cutAtStart, cutsUs), pick, traceLabel, originUs, timeMap)
 

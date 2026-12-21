@@ -15,6 +15,41 @@ import se.gendut.klipp.engine.QtMeta.setSource
  *   stands down once the main player has the new clip going instead of computing the same picture for a whole second.
  */
 object Occlusion {
+    // Checking only the two ends of the decoder lead can miss an entire
+    // reveal between them. Only reuse a static footprint through this window.
+    internal fun stable(s: Seg, from: Double, through: Double): Boolean {
+        if (from < s.start || through >= s.end || s.hasFx) return false
+        s.ramp?.let { if (it.t0 <= through && it.t1 > from) return false }
+        val keys = s.clip?.kf ?: return true
+        if (keys.isEmpty()) return true
+        for ((key, points) in keys) {
+            if (key == KfKeys.LEVEL || points.size < 2) continue
+            if (points.first().t <= through && points.last().t > from) return false
+        }
+        return true
+    }
+
+    // A clip may occur in multiple segments, even on different lanes. Film
+    // suppression is keyed by clip id and must not leak into another segment.
+    internal fun repeatedIds(layers: List<Layer>): Set<Long> {
+        val seen = HashSet<Long>()
+        val repeated = HashSet<Long>()
+        for (layer in layers) for (seg in layer.segs) {
+            val id = seg.clip?.id ?: continue
+            if (!seen.add(id)) repeated.add(id)
+        }
+        return repeated
+    }
+
+    // Only the *lower* segment can end early. Its opaque cover must remain
+    // stable for the full lead, including across this cut.
+    internal fun stableBelow(s: Seg, from: Double, through: Double, full: Boolean, repeated: Set<Long>): Boolean {
+        if (from >= s.end) return false
+        val limit = if (full && through >= s.end && s.clip?.id?.let { it !in repeated } == true)
+            Math.nextDown(s.end) else through
+        return stable(s, from, limit)
+    }
+
     /** The covering layer stops marking this long before the clip below shows again. */
     const val LEAD_S = 0.5
     /** A mark lasts this long unless refreshed. */

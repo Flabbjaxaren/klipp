@@ -159,6 +159,8 @@ object Perf {
         private set
 
     /** Only what's already probed (null = not yet) – never blocks. */
+    internal fun cachedHdrKind(uri: Uri): VideoHdr.Kind? = synchronized(hdrCache) { hdrKinds[hdrKey(uri)] }
+
     fun cachedHdr(uri: Uri): Boolean? = synchronized(hdrCache) { hdrCache[hdrKey(uri)] }
 
     /** (kept per file content, [SourceIds.tag]: a file replaced under the same name is probed again) */

@@ -526,7 +526,13 @@ fun ColorPage(
     var stillMenu by remember { mutableStateOf<Still?>(null) }
     var renaming by remember { mutableStateOf<GradeNode?>(null) }
     val ctx = LocalContext.current
-    LaunchedEffect(Unit) { runCatching { StillStore.init(ctx) } }
+    val galleryScope = rememberCoroutineScope()
+    val galleryMessages = LocalToaster.current
+    LaunchedEffect(Unit) {
+        try { StillStore.init(ctx) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { galleryMessages?.show(Str.t(R.string.gallery_load_failed)) }
+    }
     // when leaving the color page: no color tools left on top of the program image
     androidx.compose.runtime.DisposableEffect(gs) {
         onDispose { gs.compare = null; gs.compareImage = null; gs.showKey = null; gs.pick = null; gs.windowEdit = null }
@@ -586,7 +592,14 @@ fun ColorPage(
                         stillMenu = null; gs.compare = if (gs.compare?.id == st.id) null else st
                     }
                     NodeMenuRow(stringResource(R.string.colorpage_delete_still)) {
-                        stillMenu = null; if (gs.compare?.id == st.id) gs.compare = null; StillStore.delete(st)
+                        stillMenu = null
+                        galleryScope.launch {
+                            try {
+                                StillStore.delete(st)
+                                if (gs.compare?.id == st.id) gs.compare = null
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { galleryMessages?.show(Str.t(R.string.gallery_delete_failed)) }
+                        }
                     }
                 }
                 // a message (an action refused, an error) shows in the dialog, not behind it
@@ -1155,6 +1168,7 @@ private fun ColorMore(
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(0) }
+    val galleryMessages = LocalToaster.current
     val names = listOf(stringResource(R.string.colorpage_gallery), stringResource(R.string.colorpage_clip_grade), stringResource(R.string.colorpage_tab_timeline))
     val tags = listOf("lower:gallery", "lower:grade", "colorTab:timeline")
     // (pulled down it closes, as Done)
@@ -1166,10 +1180,16 @@ private fun ColorMore(
                 0 -> if (current == null) NoClip() else {
                     StillsRow(gs, onGrab = {
                         val clip = current
+                        val grade = gs.of(clip.id)
+                        val position = state.playhead
                         scope.launch {
-                            val img = grabStill(ctx, clip, state.playhead, gs.of(clip.id), look) ?: return@launch
-                            haptics.confirm()
-                            runCatching { StillStore.add(img, clip.name, gs.of(clip.id)) }
+                            try {
+                                StillStore.init(ctx)
+                                val img = checkNotNull(grabStill(ctx, clip, position, grade, look))
+                                StillStore.add(img, clip.name, grade)
+                                haptics.confirm()
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { galleryMessages?.show(Str.t(R.string.gallery_save_failed)) }
                         }
                     }, onMenu = onStillMenu)
                     Text(stringResource(R.string.colorpage_gallery_hint), color = K.Outline, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))

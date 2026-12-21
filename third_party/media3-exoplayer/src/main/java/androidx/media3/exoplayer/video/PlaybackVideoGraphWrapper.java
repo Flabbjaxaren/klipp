@@ -311,6 +311,8 @@ public final class PlaybackVideoGraphWrapper implements VideoGraph.Listener {
   private ImmutableList<Effect> compositionEffects;
   private @MonotonicNonNull HandlerWrapper handler;
   private @MonotonicNonNull VideoGraph videoGraph;
+  // Klipp: shared by all inputs to this graph, independent of renderer resets and effect flushes.
+  private long klippGraphFlushes;
   private @MonotonicNonNull VideoFrameMetadataListener videoFrameMetadataListener;
   private boolean requestOpenGlToneMapping;
   private boolean isInputSdrToneMapped;
@@ -876,9 +878,15 @@ public final class PlaybackVideoGraphWrapper implements VideoGraph.Listener {
     }
 
     @Override
+    public long klippGraphGeneration() {
+      return klippGraphFlushes;
+    }
+
+    @Override
     public void flush(boolean resetPosition) {
       if (isInitialized()) {
         checkNotNull(videoGraph).flush();
+        klippGraphFlushes++;
       }
       lastFramePresentationTimeUs = C.TIME_UNSET;
       PlaybackVideoGraphWrapper.this.flush(resetPosition);

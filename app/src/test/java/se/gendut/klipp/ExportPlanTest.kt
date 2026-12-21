@@ -252,6 +252,22 @@ class ExportPlanTest {
         assertTrue(ExportPlan.resolve(ExportSettings(hdr = true, height = 1080), 3840, 2160, 30.0, true, false, false, caps, hdrPq = true).warnings.isEmpty())
     }
 
+    @Test fun hdrChecksResolutionAndRateForBothOutputPaths() {
+        val dv = MimeTypes.VIDEO_DOLBY_VISION
+        val caps = Fake(mapOf(HEVC to 2160, dv to 1080), hdr = Support.YES,
+            dolbyVision = Support.YES, maxFps = 30.0)
+        for (keep in listOf(false, true)) {
+            val s = ExportSettings(hlg = !keep, hdr = keep, dolby = true, height = 2160)
+            val p = ExportPlan.resolve(s, 3840, 2160, 60.0, true, true, false, caps, hlgReady = true)
+            assertTrue(p.errors.isEmpty())
+            assertEquals(keep, p.hdr)
+            assertEquals(!keep, p.hlg)
+            assertFalse(p.effective.dolby)
+            assertEquals(HEVC, p.effective.codec)
+            assertEquals(setOf(Kind.DV_NONE, Kind.RATE_UNLISTED), p.warnings.map { it.kind }.toSet())
+        }
+    }
+
     @Test fun dolbyVisionIsEitherHdrFileOnAPhoneWithTheEncoder() {
         val DV = MimeTypes.VIDEO_DOLBY_VISION
         val caps = Fake(mapOf(H264 to 2160, HEVC to 2160, DV to 2160), hdr = Support.YES, dolbyVision = Support.YES)

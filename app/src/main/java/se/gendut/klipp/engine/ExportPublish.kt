@@ -90,10 +90,64 @@ internal object ExportPublish {
      * confirmed.
      */
     fun save(context: Context, target: Target, file: File, cancelled: () -> Boolean): Sync {
-        // recorded before a byte is written: if the process dies before publishing, the next start removes the entry
-        ExportGuard.writing(context, target.uri)
+        return try { copyToTarget(context, target, file, cancelled) } finally { file.delete() }
+    }
+
+    /** The selected provider can fail even after creating the document. Reuse the
+     * verified render for Movies only before publication and never after Cancel. */
+    internal fun folderOrMovies(context: Context, target: Target, file: File, cancelled: () -> Boolean,
+                                movies: () -> Uri): Uri {
+        try {
+            var failed = false
+            try {
+                copyToTarget(context, target, file, cancelled) { failed = true }
+                return target.uri
+            } catch (e: Exception) {
+                if (!failed || e is kotlinx.coroutines.CancellationException) throw e
+                if (cancelled()) throw kotlinx.coroutines.CancellationException("export cancelled before fallback")
+                se.gendut.klipp.CrashReport.note("export: folder copy failed: ${e.message}")
+                return movies()
+            }
+        } finally { file.delete() }
+    }
+
+    internal val keptRevision = androidx.compose.runtime.mutableIntStateOf(0)
+
+    /** Last destination. If even inserting the row fails, rescue the verified render
+     * on the same filesystem without allocating a second copy. */
+    internal fun moviesOrKeep(context: Context, file: File, name: String, cancelled: () -> Boolean,
+                              create: () -> Target): Uri {
+        var beforePublication = true
+        try {
+            if (cancelled()) throw kotlinx.coroutines.CancellationException("export cancelled")
+            val target = create()
+            beforePublication = false
+            copyToTarget(context, target, file, cancelled) { beforePublication = true }
+            return target.uri
+        } catch (e: Exception) {
+            if (!beforePublication || e is kotlinx.coroutines.CancellationException) throw e
+            if (cancelled()) throw kotlinx.coroutines.CancellationException("export cancelled")
+            val kept = runCatching {
+                val dir = File(context.filesDir, "package-replace").apply { mkdirs() }
+                val base = name.replace('/', '-').replace('\u0000', '-').take(48).ifBlank { "Klipp" }
+                val prefix = "video${java.util.UUID.randomUUID()}_"
+                fun move(title: String) = java.nio.file.Files.move(file.toPath(),
+                    File(dir, "$prefix$title.mp4").toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                try { move(base.dropLastWhile { it.isHighSurrogate() }) }
+                catch (_: Exception) { move("Klipp") }
+            }.isSuccess
+            if (!kept) throw e
+            keptRevision.intValue++
+            throw IOException(Str.t(R.string.export_video_kept), e)
+        } finally { file.delete() }
+    }
+
+    private fun copyToTarget(context: Context, target: Target, file: File, cancelled: () -> Boolean,
+                             beforePublishFailure: () -> Unit = {}): Sync {
         var published = false
         try {
+            // recorded before a byte is written: if the process dies before publishing, the next start removes the entry
+            ExportGuard.writing(context, target.uri)
             val length = file.length()
             val sync = write(target.open(), file, length, cancelled)
             target.verify(length); step("verified")
@@ -107,9 +161,8 @@ internal object ExportPublish {
             return sync
         } catch (e: Exception) {
             if (!published) runCatching { target.discard() }.onFailure { se.gendut.klipp.CrashReport.note("export: unsaved file not removed: ${it.message}") }
+            if (!published) beforePublishFailure()
             throw e
-        } finally {
-            file.delete()
         }
     }
 

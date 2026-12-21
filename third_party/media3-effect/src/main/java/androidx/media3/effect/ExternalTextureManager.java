@@ -101,7 +101,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 
   // The frame that is sent downstream and is not done processing yet.
   @Nullable private FrameInfo currentFrame;
-  @Nullable private FrameInfo lastRegisteredFrame;
+  @Nullable private volatile FrameInfo lastRegisteredFrame;
   private boolean automaticReregistration;
 
   @Nullable private Future<?> forceSignalEndOfStreamFuture;
@@ -154,11 +154,18 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
                 () -> {
                   DebugTraceUtil.logEvent(COMPONENT_VFP, EVENT_SURFACE_TEXTURE_INPUT, C.TIME_UNSET);
                   if (ExternalTextureManager.this.automaticReregistration) {
-                    pendingFrames.add(checkNotNull(lastRegisteredFrame));
+                    @Nullable FrameInfo registered = lastRegisteredFrame;
+                    if (registered != null) {
+                      pendingFrames.add(registered);
+                    }
                   }
-                  if (shouldRejectIncomingFrames) {
+                  // Klipp: a non-cancellable SurfaceTexture callback can outlive
+                  // the registration cleared by flush. Drain it on the GL thread.
+                  if (shouldRejectIncomingFrames || pendingFrames.isEmpty()) {
                     surfaceTexture.updateTexImage();
-                    pendingFrames.poll();
+                    if (shouldRejectIncomingFrames) {
+                      pendingFrames.poll();
+                    }
                     if (releaseAllFramesLatch != null && pendingFrames.isEmpty()) {
                       releaseAllFramesLatch.countDown();
                     }
@@ -316,6 +323,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
   protected void flush() throws VideoFrameProcessingException {
     externalShaderProgramInputCapacity = 0;
     currentFrame = null;
+    // Do not carry texture credits across a seek into the next clip.
+    removeAllSurfaceTextureFrames();
     pendingFrames.clear();
     lastRegisteredFrame = null;
     super.flush();
@@ -406,7 +415,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     while (availableFrameCount > 0) {
       availableFrameCount--;
       surfaceTexture.updateTexImage();
-      pendingFrames.remove();
+      pendingFrames.poll();
     }
     if (releaseAllFramesLatch != null && pendingFrames.isEmpty()) {
       releaseAllFramesLatch.countDown();
@@ -423,7 +432,11 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     surfaceTexture.updateTexImage();
     availableFrameCount--;
 
-    FrameInfo currentFrame = pendingFrames.element();
+    @Nullable FrameInfo currentFrame = pendingFrames.peek();
+    if (currentFrame == null) {
+      // No matching input left. Keep the shader capacity for the next frame.
+      return;
+    }
     this.currentFrame = currentFrame;
 
     externalShaderProgramInputCapacity--;

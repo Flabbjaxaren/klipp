@@ -1,5 +1,8 @@
 package se.gendut.klipp
 
+import kotlinx.coroutines.sync.withLock
+import androidx.compose.foundation.lazy.items
+
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.CompositionLocalProvider
@@ -1108,66 +1111,114 @@ object StillStore {
     val stills = mutableStateListOf<Still>()
     private var dir: File? = null
 
-    fun init(context: Context) {
-        if (dir != null) return
-        dir = File(context.filesDir, "stills").apply { mkdirs() }
-        load()
-    }
+    private val writes = kotlinx.coroutines.sync.Mutex()
 
-    /** For tests: a separate folder. */
-    fun initAt(d: File) { dir = d.apply { mkdirs() }; stills.clear(); load() }
-
-    private fun index() = File(dir, "index.json")
-
-    private fun load() {
-        stills.clear()
-        val a = runCatching { JSONArray(index().readText()) }.getOrNull() ?: return
-        for (i in 0 until a.length()) {
-            val o = a.getJSONObject(i)
-            val s = Still(o.getString("id"), o.optString("label"), o.optLong("time"), ClipGrade.fromJson(o.optJSONObject("grade")))
-            if (File(dir, s.id + ".jpg").exists()) stills += s
+    suspend fun init(context: Context) = writes.withLock {
+        if (dir == null) {
+            val d = File(context.filesDir, "stills")
+            val loaded = withContext(Dispatchers.IO) { load(d) }
+            dir = d
+            stills.addAll(loaded)
         }
     }
 
-    private fun save() {
+    /** For tests: a separate folder. */
+    fun initAt(d: File) { val loaded = load(d); dir = d; stills.clear(); stills.addAll(loaded) }
+
+    private fun load(d: File): List<Still> {
+        if (!d.isDirectory && !d.mkdirs()) throw java.io.IOException("Gallery unavailable")
+        val file = File(d, "index.json")
+        if (!file.exists()) return emptyList()
+        // A broken index must not be overwritten as if it were an empty gallery.
+        val a = JSONArray(file.readText())
+        val seen = HashSet<String>()
+        return buildList {
+            for (i in 0 until a.length()) {
+                val o = a.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                if (id.isBlank() || File(id).name != id || !File(d, "$id.jpg").isFile) continue
+                val grade = runCatching { ClipGrade.fromJson(o.optJSONObject("grade")) }.getOrNull() ?: continue
+                if (seen.add(id)) add(Still(id, o.optString("label"), o.optLong("time"), grade))
+            }
+        }
+    }
+
+    private fun save(d: File, entries: List<Still>) {
         val a = JSONArray()
-        stills.forEach { a.put(JSONObject().put("id", it.id).put("label", it.label).put("time", it.time).put("grade", it.grade.toJson())) }
-        index().writeText(a.toString())
+        entries.forEach { a.put(JSONObject().put("id", it.id).put("label", it.label).put("time", it.time).put("grade", it.grade.toJson())) }
+        se.gendut.klipp.engine.DiskPairIo.writeText(File(d, "index.json"), a.toString())
     }
 
-    /** Saves the image (on a background thread) and puts it first in the gallery (on the caller's thread). */
-    suspend fun add(img: Bitmap, label: String, grade: ClipGrade): Still {
-        val id = "still_" + System.currentTimeMillis() + "_" + (0..999).random()
-        val d = dir ?: error("gallery not initialized")
-        withContext(Dispatchers.IO) { File(d, "$id.jpg").outputStream().use { img.compress(Bitmap.CompressFormat.JPEG, 90, it) } }
-        val s = Still(id, label, System.currentTimeMillis(), grade)
-        stills.add(0, s)
-        save()
-        return s
+    /** Serialize the index and publish to Compose only after the atomic write. */
+    suspend fun add(img: Bitmap, label: String, grade: ClipGrade): Still = writes.withLock {
+        val d = checkNotNull(dir)
+        val s = Still("still_" + java.util.UUID.randomUUID(), label, System.currentTimeMillis(), grade)
+        val next = listOf(s) + stills.toList()
+        withContext(kotlinx.coroutines.NonCancellable) {
+            withContext(Dispatchers.IO) {
+                val file = File(d, s.id + ".jpg")
+                try {
+                    file.outputStream().use {
+                        if (!img.compress(Bitmap.CompressFormat.JPEG, 90, it)) throw java.io.IOException("JPEG encoding failed")
+                        it.fd.sync()
+                    }
+                    save(d, next)
+                } catch (failure: Throwable) {
+                    file.delete()
+                    throw failure
+                }
+            }
+            stills.add(0, s)
+        }
+        s
     }
 
-    fun delete(s: Still) {
-        File(dir, s.id + ".jpg").delete()
-        stills.removeAll { it.id == s.id }
-        save()
+    suspend fun delete(s: Still) = writes.withLock {
+        val d = checkNotNull(dir)
+        if (stills.none { it.id == s.id }) return@withLock
+        val next = stills.filterNot { it.id == s.id }
+        withContext(kotlinx.coroutines.NonCancellable) {
+            withContext(Dispatchers.IO) {
+                save(d, next)
+                File(d, s.id + ".jpg").delete()
+            }
+            stills.removeAll { it.id == s.id }
+            Unit
+        }
     }
 
-    fun image(s: Still): ImageBitmap? = runCatching { BitmapFactory.decodeFile(File(dir, s.id + ".jpg").absolutePath)?.asImageBitmap() }.getOrNull()
+    fun image(s: Still, thumbnail: Boolean = false): ImageBitmap? = runCatching {
+        val path = File(dir, s.id + ".jpg").absolutePath
+        val options = BitmapFactory.Options()
+        if (thumbnail) {
+            options.inJustDecodeBounds = true
+            BitmapFactory.decodeFile(path, options)
+            options.inJustDecodeBounds = false
+            options.inSampleSize = 1
+            while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 480) options.inSampleSize *= 2
+        }
+        BitmapFactory.decodeFile(path, options)?.asImageBitmap()
+    }.getOrNull()
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun StillsRow(gs: GradeState, onGrab: () -> Unit, onMenu: (Still) -> Unit) {
-    Row(Modifier.sideScroll().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(
-            Modifier.width(96.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).background(K.SurfaceHigh).combinedClickable(onClick = onGrab).testTag("grabStill"),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-        ) {
-            androidx.compose.material3.Icon(Ic.Still, null, tint = K.OnSurface, modifier = Modifier.size(20.dp))
-            Text(stringResource(R.string.colortools_grab_still), color = K.OnSurface, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    androidx.compose.foundation.lazy.LazyRow(
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        item(key = "grab") {
+            Column(
+                Modifier.width(96.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).background(K.SurfaceHigh).combinedClickable(onClick = onGrab).testTag("grabStill"),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+            ) {
+                androidx.compose.material3.Icon(Ic.Still, null, tint = K.OnSurface, modifier = Modifier.size(20.dp))
+                Text(stringResource(R.string.colortools_grab_still), color = K.OnSurface, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
-        for (s in StillStore.stills) {
-            val img by produceState<ImageBitmap?>(null, s.id) { value = withContext(Dispatchers.IO) { StillStore.image(s) } }
+        items(StillStore.stills, key = { it.id }) { s ->
+            val img by produceState<ImageBitmap?>(null, s.id) { value = withContext(Dispatchers.IO) { StillStore.image(s, thumbnail = true) } }
             val on = gs.compare?.id == s.id
             Box(
                 Modifier.width(96.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(if (on) 20.dp else 16.dp)).background(K.SurfaceHighest)

@@ -90,35 +90,17 @@ class VendoredPatchesTest {
         assertEquals(0.697, hlg(0.203), 0.002)
     }
 
-    @Test fun pqToneMappingGoesByLuminance() {
+    @Test fun hdrSamplersUseTheSameDisplayTransform() {
         val raw = listOf("../third_party/media3-effect/src/main/res/raw", "third_party/media3-effect/src/main/res/raw").map(::File).first { it.isDirectory }
         for (name in listOf("fragment_shader_transformation_external_yuv_es3.glsl", "fragment_shader_transformation_hdr_internal_es3.glsl")) {
             val s = File(raw, name).readText()
-            assertTrue(name, s.contains("highp float luminance = max(dot(linearRgbBt2020, vec3(0.2627, 0.6780, 0.0593)), 0.0);"))
-            assertTrue(name, s.contains("linearRgbBt2020 = luminance > 0.0 ? linearRgbBt2020 * (nits / luminance) : vec3(0.0);"))
-            assertTrue(name, !s.contains("float nits = linearRgbBt2020.y;"))
+            assertTrue(name, s.contains("// KLIPP_VIDEO_COLOR"))
+            assertTrue(name, s.contains("videoSdr(display)"))
         }
-        // the curve (a model of the shader's): no NaN for a pixel without green, black stays black, ordinary light unchanged
-        fun curve(n: Double): Double {
-            val maxIn = 1000.0; val maxOut = 500.0
-            val x1 = maxOut * 0.75; val y1 = x1; val x2 = x1 + (maxIn - x1) / 2; val y2 = y1 + (maxOut - y1) * 0.75
-            val h12 = x2 - x1; val h23 = maxIn - x2; val m1 = (y2 - y1) / h12; val m3 = (maxOut - y2) / h23; val m2 = (m1 + m3) / 2
-            val v = n.coerceIn(0.0, maxIn)
-            return when {
-                v < x1 -> v
-                v < x2 -> { val t = (v - x1) / h12; (y1 * (1 + 2 * t) + h12 * m1 * t) * (1 - t) * (1 - t) + (y2 * (3 - 2 * t) + h12 * m2 * (t - 1)) * t * t }
-                else -> { val t = (v - x2) / h23; (y2 * (1 + 2 * t) + h23 * m2 * t) * (1 - t) * (1 - t) + (maxOut * (3 - 2 * t) + h23 * m3 * (t - 1)) * t * t }
-            }
-        }
-        fun map(r: Double, g: Double, b: Double): DoubleArray {
-            val y = maxOf(0.2627 * r + 0.678 * g + 0.0593 * b, 0.0)
-            return if (y > 0) doubleArrayOf(r, g, b).map { it * curve(y) / y }.toDoubleArray() else doubleArrayOf(0.0, 0.0, 0.0)
-        }
-        val blue = map(0.0, 0.0, 10000.0)
-        assertTrue(blue.none { it.isNaN() } && blue[2] > 0)
-        assertTrue(map(0.0, 0.0, 0.0).all { it == 0.0 })
-        val grey = map(100.0, 100.0, 100.0)
-        assertTrue(grey.all { kotlin.math.abs(it - 100.0) < 1e-9 })
+        val shader = androidx.media3.effect.KlippVideoColor.GLSL
+        assertTrue(shader.contains("if (y <= 0.0) return vec3(0.0)"))
+        assertTrue(shader.contains("dot(rgb, videoLuma)"))
+        assertTrue(src("DefaultShaderProgram.java").contains("KlippVideoColor.GLSL"))
     }
 
     @Test fun hdrLightIsHighPrecisionFromTheEotf() {

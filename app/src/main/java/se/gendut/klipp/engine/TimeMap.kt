@@ -26,7 +26,7 @@ import java.util.TreeMap
  * on the playback thread before it hands it on, and Media3's flush of the video sink runs on the same thread and waits for
  * the chain's flush (DefaultVideoFrameProcessor.flush: registered frames dropped, then every shader program flushed, end
  * to start) – so every entry reported before a flush belongs to a frame the flush dropped. The frame rule's flush clears
- * them and starts a new generation; an entry is taken when its frame reaches the rule. A renderer's reset or disable is
+ * them and advances the rule's counter. Compare the graph's independent stamp at registration and consumption. A renderer's reset or disable is
  * only counted: a disable without a flush leaves its frames in the chain. A frame without its entry, an entry of another
  * generation, or a τ reported again with another item or offset (the "same τ, same item and offset" assumption checked,
  * not trusted) makes the run invalid.
@@ -120,8 +120,10 @@ object TimeMap {
         if (pictureClips.none { it.hold != null }) return null
         if (uriOf0 == null) return "freeze frames without the files to check them"
         val uriOf: (Long) -> Uri? = { id -> uriOf0(id)?.let { ExportSources.originalOf(it) ?: it } }
+        // Resolve once per source. A changing resolver must not switch files between the HDR and readiness checks.
+        val originals = HashMap<Long, Uri>()
         for (c in pictureClips) {
-            val u = uriOf(c.item) ?: return "a clip's file is not resolved"
+            val u = originals.getOrPut(c.item) { uriOf(c.item) ?: return "a clip's file is not resolved" }
             when (Perf.cachedHdr(u)) {
                 null -> return "a clip's HDR is not known yet (beside a freeze frame)"
                 true -> return "an HDR clip beside a freeze frame"
@@ -130,7 +132,7 @@ object TimeMap {
         }
         for (c in pictureClips) {
             val h = c.hold ?: continue
-            val u = uriOf(c.item)!!
+            val u = originals.getValue(c.item)
             if (HoldVideos.lengthFor(c.duration) == null) return "a freeze frame too long to play as video"
             val pick = HoldPicks.forClip(s.fps, t.clips, c, true)
             val still = FrameHolds.file(u, h, pick = pick)
@@ -189,7 +191,9 @@ object TimeMap {
         private val frames = TreeMap<Long, Entry>()
         /** Every τ reported in the run with its item and offset: a τ again with others makes the run invalid. */
         private val seen = HashMap<Long, Pair<Int, Long>>()
-        private var gen = 0L
+        // CompositionPlayer reuses the graph across setComposition calls. Anchor once before any entry exists.
+        private var graphBase: Long? = null
+        private var lastGraphGeneration: Long? = null
         var registered = 0L; private set
         var mapped = 0L; private set
         var dropped = 0L; private set
@@ -214,6 +218,10 @@ object TimeMap {
         /** Makes the run invalid (only a prototype run; the first reason stays); the new plans and the owner hear of it. */
         fun invalidate(why: String) {
             synchronized(this) { if (invalid != null || !prototype) return; invalid = why }
+            notifyInvalid(why)
+        }
+
+        private fun notifyInvalid(why: String) {
             android.util.Log.w("Klipp", "TimeMap $label#$id INVALID: $why")
             if (TauTrace.on) TauTrace.log("map $label#$id invalid $why")
             synchronized(TimeMap) { if (baselineAfter == null && enabled) baselineAfter = "$label#$id: $why" }
@@ -232,23 +240,32 @@ object TimeMap {
         }
 
         /** Playback: a frame reported by a renderer before it is handed on (the playback thread). */
-        fun put(tauUs: Long, renderer: Int, epoch: Long, period: Int, item: Int, deltaUs: Long) {
+        fun put(tauUs: Long, renderer: Int, epoch: Long, period: Int, item: Int, deltaUs: Long, graphGeneration: Long) {
             val problem = synchronized(this) {
                 if (!active) return
-                registered++
-                val inj = inject?.takeIf { it.frame.toLong() == registered }
-                // (an injected miss keeps its τ without an entry: the same buffer is reported again while the sink waits)
-                if (inj?.kind == "miss") missTau = tauUs
-                if (tauUs == missTau) return@synchronized null
-                val before = seen.put(tauUs, item to deltaUs)
-                if (before != null && before != (item to deltaUs)) return@synchronized "τ $tauUs reported again with another item or offset: $before / ${item to deltaUs}"
-                val e = Entry(renderer, epoch, period, item, deltaUs, gen)
-                val old = frames[tauUs]
-                if (old != null && (old.item != item || old.deltaUs != deltaUs)) return@synchronized "two mappings for τ $tauUs: $old / $e"
-                frames[tauUs] = e
-                if (inj?.kind == "conflict") "two mappings for τ $tauUs (injected)" else null
+                register(tauUs, renderer, epoch, period, item, deltaUs, graphGeneration)?.also { invalid = it }
             }
-            problem?.let(::invalidate)
+            problem?.let(::notifyInvalid)
+        }
+
+        // Called with the run locked. Commit a failure before a concurrent take can consume the previous entry.
+        private fun register(tauUs: Long, renderer: Int, epoch: Long, period: Int, item: Int, deltaUs: Long, graphGeneration: Long): String? {
+            registered++
+            lastGraphGeneration = graphGeneration
+            if (graphGeneration < 0) return "τ $tauUs: missing graph generation"
+            val base = graphBase ?: (graphGeneration - flushes).also { graphBase = it }
+            if (graphGeneration != base + flushes) return "τ $tauUs: graph generation $graphGeneration, expected ${base + flushes} (base $base, rule $flushes)"
+            val inj = inject?.takeIf { it.frame.toLong() == registered }
+            // (an injected miss keeps its τ without an entry: the same buffer is reported again while the sink waits)
+            if (inj?.kind == "miss") missTau = tauUs
+            if (tauUs == missTau) return null
+            val before = seen.put(tauUs, item to deltaUs)
+            if (before != null && before != (item to deltaUs)) return "τ $tauUs reported again with another item or offset: $before / ${item to deltaUs}"
+            val e = Entry(renderer, epoch, period, item, deltaUs, graphGeneration)
+            val old = frames[tauUs]
+            if (old != null && (old.item != item || old.deltaUs != deltaUs)) return "two mappings for τ $tauUs: $old / $e"
+            frames[tauUs] = e
+            return if (inj?.kind == "conflict") "two mappings for τ $tauUs (injected)" else null
         }
 
         /** Playback: the canonical time of the frame at [tauUs] (its entry taken, older ones dropped); null: don't pass it on. */
@@ -258,16 +275,17 @@ object TimeMap {
                 if (!active) { dropped++; return null }
                 val e = frames[tauUs]
                 frames.headMap(tauUs, true).clear()
-                if (e != null && e.gen == gen) { mapped++; return tauUs + e.deltaUs }
+                if (e != null && e.gen == graphBase?.plus(flushes)) { mapped++; return tauUs + e.deltaUs }
                 dropped++
-                problem = if (e == null) "no mapping for the frame at $tauUs" else "the entry for $tauUs is from generation ${e.gen}, the chain is in $gen"
+                problem = if (e == null) "no mapping for the frame at $tauUs" else "the entry for $tauUs is from generation ${e.gen}, base $graphBase, rule $flushes"
+                invalid = problem
             }
-            invalidate(problem)
+            notifyInvalid(problem)
             return null
         }
 
         /** The frame rule's chain was flushed: every frame in it is gone, and so are their entries (a new generation). */
-        @Synchronized fun onChainFlush() { flushes++; gen++; cleared += frames.size; frames.clear() }
+        @Synchronized fun onChainFlush() { flushes++; cleared += frames.size; frames.clear() }
 
         /** A renderer's reset or disable: counted only (see the class comment). */
         @Synchronized fun onRendererReset() { resets++ }
@@ -299,6 +317,8 @@ object TimeMap {
             .put("mode", if (prototype) "prototype" else "baseline").put("reason", decision.reason)
             .put("state", if (invalid == null) "valid" else "invalid").put("invalid", invalid ?: org.json.JSONObject.NULL)
             .put("items", items).put("registered", registered).put("mapped", mapped).put("dropped", dropped)
+            .put("graphBase", graphBase ?: org.json.JSONObject.NULL)
+            .put("graphGeneration", lastGraphGeneration ?: org.json.JSONObject.NULL)
             .put("flushes", flushes).put("cleared", cleared).put("resets", resets).put("pending", frames.size)
             .put("inject", inject?.toString() ?: org.json.JSONObject.NULL)
     }
@@ -333,11 +353,11 @@ object TimeMap {
 
     /** The renderer's side (vendored KlippFrameTimes): frames, resets. */
     private val sink = object : androidx.media3.transformer.KlippFrameTimes.Sink {
-        override fun onFrame(itemKey: Any?, renderer: Int, epoch: Long, period: Int, positionInWindowUs: Long, compositionTimeUs: Long) {
+        override fun onFrame(itemKey: Any?, renderer: Int, epoch: Long, graphGeneration: Long, period: Int, positionInWindowUs: Long, compositionTimeUs: Long) {
             val item = (itemKey as? PrerollDrop)?.timeMap?.takeIf { it.run.active } ?: return
             val s = mediaStartUs(period, positionInWindowUs)
-            item.run.put(compositionTimeUs, renderer, epoch, period, item.n, item.startUs - s)
-            if (TauTrace.on) TauTrace.log("map ${item.run.label}#${item.run.id} put renderer=$renderer epoch=$epoch period=$period item=${item.n} tau=$compositionTimeUs K=${item.startUs} S=$s c=${compositionTimeUs + item.startUs - s}")
+            item.run.put(compositionTimeUs, renderer, epoch, period, item.n, item.startUs - s, graphGeneration)
+            if (TauTrace.on) TauTrace.log("map ${item.run.label}#${item.run.id} put renderer=$renderer epoch=$epoch period=$period item=${item.n} tau=$compositionTimeUs K=${item.startUs} S=$s c=${compositionTimeUs + item.startUs - s} graphGen=$graphGeneration")
         }
 
         override fun onReset(renderer: Int) {

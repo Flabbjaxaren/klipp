@@ -173,6 +173,44 @@ class TimeMapTest {
         assertTrue(reason(snap(track(1, a, b))).contains("more than one renderer"))
     }
 
+    @Test fun hdrBesideAnSdrFreezeStaysBaselineThroughExportAliases() {
+        TimeMap.on()
+        val other = android.net.Uri.parse("file:///media/9.mp4")
+        val copy = android.net.Uri.parse("file:///export-src/9.mp4")
+        val s = snap(track(1, clip(1, 0.0, 1.0).copy(item = 9L), clip(2, 1.0, 1.0, hold = 1.5)),
+            media = listOf(media(), media().copy(id = 9, path = "/media/9.mp4")))
+        val perf = se.gendut.klipp.engine.Perf
+        perf.hdrForTest(file, false)
+        se.gendut.klipp.engine.ExportSources.aliasForTest(copy, other)
+        try {
+            for (kind in se.gendut.klipp.engine.VideoHdr.Kind.values()) {
+                perf.hdrForTest(other, true, kind)
+                val preview = decisions(s) { if (it == 9L) other else file }[1]
+                val export = decisions(s) { if (it == 9L) copy else file }[0]
+                assertEquals(preview, export)
+                assertFalse(preview.prototype)
+                assertTrue(preview.reason.contains("HDR clip"))
+                assertTrue(preview.waiting.isEmpty())
+            }
+        } finally {
+            perf.hdrForTest(file, null)
+            perf.hdrForTest(other, null)
+            se.gendut.klipp.engine.ExportSources.aliasForTest(copy, null)
+        }
+    }
+
+    @Test fun freezeReadinessUsesTheSameFileAsTheHdrCheck() {
+        TimeMap.on()
+        val s = snap(track(1, clip(1, 0.0, 1.0), clip(2, 1.0, 1.0, hold = 1.5)))
+        se.gendut.klipp.engine.Perf.hdrForTest(file, false)
+        try {
+            var queries = 0
+            val d = TimeMap.decide(s, 1) { if (++queries == 1) file else null }
+            assertEquals(file, d.waiting.single().uri)
+            assertEquals(1, queries)
+        } finally { se.gendut.klipp.engine.Perf.hdrForTest(file, null) }
+    }
+
     @Test fun aFreezeFrameIsInScopeOnlyWhenItPlaysAsVideo() {
         TimeMap.on()
         val before = clip(1, 0.0, 1.0)
@@ -227,15 +265,15 @@ class TimeMapTest {
         // period 1 starts where Media3 put it: the canonical time moves by Kₙ − Sₙ
         assertEquals(533_334L, TimeMap.mediaStartUs(1, 533_334L))
         assertEquals(0L, TimeMap.mediaStartUs(0, -499_000L))
-        run.put(533_834L, 7, 1, 1, a.n, a.startUs - 533_334L)
-        run.put(567_167L, 7, 1, 1, a.n, a.startUs - 533_334L)
+        run.put(533_834L, 7, 1, 1, a.n, a.startUs - 533_334L, 0L)
+        run.put(567_167L, 7, 1, 1, a.n, a.startUs - 533_334L, 0L)
         assertEquals(533_833L, run.take(533_834L))
         // taken once: the same time again has no mapping – the run is invalid, the frame not passed on
         assertNull(run.take(533_834L))
         assertTrue(run.invalid!!.contains("no mapping for the frame at 533834"))
         // and nothing after it: a frame with its entry, a new report – none is passed on or registered
         assertNull(run.take(567_167L))
-        run.put(600_500L, 7, 1, 1, a.n, 0L)
+        run.put(600_500L, 7, 1, 1, a.n, 0L, 0L)
         assertNull(run.take(600_500L))
         assertEquals(1L, run.mapped)
         assertEquals(3L, run.dropped)
@@ -252,9 +290,9 @@ class TimeMapTest {
         // (the hook is the next prototype run's of its label: an export's run doesn't take it)
         exportRun()
         val run = playRun()
-        run.put(100L, 7, 1, 0, 0, 0L)
-        run.put(200L, 7, 1, 0, 0, 0L)   // dropped by the hook: never registered
-        run.put(300L, 7, 1, 0, 0, 0L)
+        run.put(100L, 7, 1, 0, 0, 0L, 0L)
+        run.put(200L, 7, 1, 0, 0, 0L, 0L)   // dropped by the hook: never registered
+        run.put(300L, 7, 1, 0, 0, 0L, 0L)
         assertEquals(100L, run.take(100L))
         assertNull(run.take(200L))
         assertTrue(run.invalid!!.contains("no mapping for the frame at 200"))
@@ -269,13 +307,13 @@ class TimeMapTest {
     @Test fun theHookCanArmTheRunAlreadyPlaying() {
         TimeMap.on()
         val run = playRun()
-        for (t in 1L..5L) run.put(t * 100, 7, 1, 0, 0, 0L)
+        for (t in 1L..5L) run.put(t * 100, 7, 1, 0, 0, 0L, 0L)
         // two frames from now: the 7th registration
         TimeMap.inject(TimeMap.Inject("miss", "play", 2, current = true))
-        run.put(600L, 7, 1, 0, 0, 0L)
-        run.put(700L, 7, 1, 0, 0, 0L)
+        run.put(600L, 7, 1, 0, 0, 0L, 0L)
+        run.put(700L, 7, 1, 0, 0, 0L, 0L)
         // (the same buffer reported again while the sink waits: the injected miss stays a miss)
-        run.put(700L, 7, 1, 0, 0, 0L)
+        run.put(700L, 7, 1, 0, 0, 0L, 0L)
         assertEquals(600L, run.take(600L))
         assertNull(run.take(700L))
         assertTrue(run.invalid!!.contains("no mapping for the frame at 700"))
@@ -288,17 +326,54 @@ class TimeMapTest {
         TimeMap.on()
         TimeMap.inject(TimeMap.Inject("conflict", "play", 1))
         val injected = playRun()
-        injected.put(100L, 7, 1, 0, 0, 0L)
+        injected.put(100L, 7, 1, 0, 0, 0L, 0L)
         assertTrue(injected.invalid!!.contains("(injected)"))
         assertNull(injected.take(100L))
         TimeMap.on()
         val run = playRun()
-        run.put(100L, 7, 1, 0, 0, 0L)
-        run.put(100L, 7, 2, 0, 0, 0L)   // the same frame offered again (another reset count): the same mapping, fine
+        run.put(100L, 7, 1, 0, 0, 0L, 0L)
+        run.put(100L, 7, 2, 0, 0, 0L, 0L)   // the same frame offered again (another reset count): the same mapping, fine
         assertNull(run.invalid)
-        run.put(100L, 7, 2, 1, 1, -1L)
+        run.put(100L, 7, 2, 1, 1, -1L, 0L)
         assertTrue(run.invalid!!.contains("another item or offset"))
         assertNull(run.take(100L))
+    }
+
+    @Test fun graphStampSurvivesRendererChangesButCannotLagTheRule() {
+        TimeMap.on()
+        val run = playRun()
+        val key = se.gendut.klipp.engine.PrerollDrop(0L).apply { timeMap = run.item(0L) }
+        val sink = androidx.media3.transformer.KlippFrameTimes.sink!!
+        // The player has already flushed seven times in earlier compositions.
+        sink.onFrame(key, 1, 0, 7, 0, 0, 100)
+        assertEquals(100L, run.take(100))
+        run.onChainFlush()
+        sink.onReset(1)
+        sink.onFrame(key, 2, 0, 8, 0, 0, 100)
+        assertEquals(100L, run.take(100))
+        sink.onFrame(key, 2, 0, 8, 0, 0, 200)
+        sink.onFrame(key, 1, 0, 7, 0, 0, 200)
+        assertTrue(run.invalid!!.contains("graph generation 7"))
+        assertNull(run.take(200))
+        assertEquals(7L, run.status().getLong("graphBase"))
+    }
+
+    @Test fun aGraphFlushWithoutARuleFlushInvalidatesEvenAnIdenticalRetry() {
+        TimeMap.on()
+        val run = playRun()
+        run.put(100, 1, 0, 0, 0, 0, 0)
+        run.put(100, 1, 0, 0, 0, 0, 1)
+        assertTrue(run.invalid!!.contains("graph generation 1"))
+        assertNull(run.take(100))
+        assertEquals(0L, run.mapped)
+    }
+
+    @Test fun noGraphCounterCannotStartAPrototypeMapping() {
+        TimeMap.on()
+        val run = playRun()
+        run.put(100, 1, 0, 0, 0, 0, -1)
+        assertTrue(run.invalid!!.contains("missing graph generation"))
+        assertNull(run.take(100))
     }
 
     @Test fun theChainsFlushIsTheBoundaryOfAGeneration() {
@@ -307,34 +382,34 @@ class TimeMapTest {
         // renderer's reset is reported and its new frames are
         TimeMap.on()
         val run = playRun()
-        run.put(100L, 7, 1, 0, 0, 5L)
-        run.put(200L, 7, 1, 0, 0, 5L)
+        run.put(100L, 7, 1, 0, 0, 5L, 0L)
+        run.put(200L, 7, 1, 0, 0, 5L, 0L)
         assertEquals(105L, run.take(100L))
         // a seek: frame 200 was dropped by the flush, its entry with it
         run.onChainFlush()
         run.onRendererReset()
         assertEquals(1L, run.status().getLong("cleared"))
         // the frames read again after it map as before (the same τ, the same item and offset)
-        run.put(200L, 7, 2, 0, 0, 5L)
-        run.put(233L, 7, 2, 0, 0, 5L)
+        run.put(200L, 7, 2, 0, 0, 5L, 1L)
+        run.put(233L, 7, 2, 0, 0, 5L, 1L)
         assertEquals(205L, run.take(200L))
         assertEquals(238L, run.take(233L))
         // an extra flush without a seek (the decoder dropping to a keyframe), twice: the frame in between is gone with it
-        run.put(266L, 7, 2, 0, 0, 5L)
+        run.put(266L, 7, 2, 0, 0, 5L, 1L)
         run.onChainFlush(); run.onChainFlush()
-        run.put(300L, 7, 2, 0, 0, 5L)
+        run.put(300L, 7, 2, 0, 0, 5L, 3L)
         assertEquals(305L, run.take(300L))
         // a renderer disabled without a flush (another item's renderer takes over): its frames stay in the chain – and
         // their entries, as the next item's reported before the old program is released (the chain rebuilt at a change)
-        run.put(333L, 7, 2, 0, 0, 5L)
+        run.put(333L, 7, 2, 0, 0, 5L, 3L)
         run.onRendererReset()
-        run.put(366L, 8, 1, 1, 1, -4L)
+        run.put(366L, 8, 1, 1, 1, -4L, 3L)
         assertEquals(338L, run.take(333L))
         assertEquals(362L, run.take(366L))
         assertNull(run.invalid)
         // a frame from before a flush reaching the rule after it (Media3's order broken) is never decided on a mapping:
         // the run is invalid
-        run.put(400L, 8, 1, 1, 1, -4L)
+        run.put(400L, 8, 1, 1, 1, -4L, 3L)
         run.onChainFlush()
         assertNull(run.take(400L))
         assertTrue(run.invalid!!.contains("no mapping for the frame at 400"))
@@ -344,9 +419,9 @@ class TimeMapTest {
         // (the assumption "the same τ is the same item and offset" is checked across the run, not trusted)
         TimeMap.on()
         val run = playRun()
-        run.put(100L, 7, 1, 0, 0, 0L)
+        run.put(100L, 7, 1, 0, 0, 0L, 0L)
         run.onChainFlush()
-        run.put(100L, 7, 2, 1, 1, 9L)
+        run.put(100L, 7, 2, 1, 1, 9L, 1L)
         assertTrue(run.invalid!!.contains("another item or offset"))
     }
 

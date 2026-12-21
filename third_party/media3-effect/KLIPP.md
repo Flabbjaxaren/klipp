@@ -25,9 +25,9 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
   `framesLate`, `lastLateAt`) for diagnostics and the preview's edit point layer.
   It also shows a single late frame (typically at a clip change) instead of dropping it – one at a time, at most every
   300 ms and never under sustained load (`KlippPrecision.takeLateFrame`, counted in `framesRescued`).
-  With `KlippPrecision.finishFrames` it waits for the GPU (`glFinish`) before a frame is queued for the surface: the
-  app's still over a paused picture goes only once the frame's picture is finished (on only while the app waits for
-  one frame, see ScrubHandoff).
+  During a paused seek, the composition's `KlippPrecision.FrameOwner` supplies a receipt only for the monitor
+  surface. Only that chain waits for the GPU (`glFinish`). A successful buffer swap completes the original
+  receipt even if another seek has since started. ScrubHandoff rejects obsolete receipts.
 - `KlippBlend.java` (new): blend modes for the layers (multiply, screen, overlay, soft light, add, darken,
   lighten, difference). A layer's `OverlaySettings` that implements `KlippBlend.Settings` is blended with its mode.
 - `DefaultCompositorGlProgram.java`: a layer with a blend mode is drawn by copying the image so far into a
@@ -152,18 +152,6 @@ of its own in its place for HDR input too (and nothing for SDR input). The HLG e
 signal goes to SDR values with BT.2408's exact inverse before the grade and back after it.
 
 
-## PQ → SDR tone mapping by luminance (2026-12-17)
-
-`fragment_shader_transformation_external_yuv_es3.glsl`, `fragment_shader_transformation_hdr_internal_es3.glsl`
-(`applyPqBt2020ToBt709Ootf`): Media3 took the green channel of linear BT.2020 RGB as the luminance it tone maps (its
-reference works in XYZ, where `.y` is luminance) and scaled the pixel by tone-mapped / green. A pixel without green – a
-saturated blue, red or magenta: LEDs, neon, a test pattern's bars – got 0 / 0 = NaN and was drawn black, in the SDR
-export of PQ footage and in playback on an SDR screen; bright saturated colours were scaled by the wrong amount (a yellow
-went green). The curve now takes BT.2020 luminance (`dot` with 0.2627, 0.6780, 0.0593) and black stays black. Under the
-curve's knee (375 cd/m²) the curve is the identity, so ordinary pictures are unchanged. Found by the full test of
-2026-12-17 (a PQ test pattern's blue and magenta bars came out black). Guarded by `VendoredPatchesTest`.
-
-
 ## Item offset to the fill (2026-12-19, test builds)
 
 `KlippFrameFill.klippItemOffset` and `Planner.onItemOffset` (default: nothing): the transformer's
@@ -171,3 +159,10 @@ curve's knee (375 cd/m²) the curve is the identity, so ordinary pictures are un
 frame. Klipp's test builds use it for a prototype (off by default) that chooses an export frame at the item's start in
 Klipp's timeline instead of Media3's; the frame's timestamp, the slots it fills and the time given to later effects
 (`sourceOf`) are unchanged.
+
+## Shared video transform
+
+DefaultShaderProgram includes KlippVideoColor in the external YUV and HDR internal samplers.
+The OpenGL HLG and PQ paths convert to BT.2020 display light before the common BT.2446-1
+Method A transform. Film processing and SDR video expansion share this shader source.
+Update KlippVideoColor.VERSION when changing the mapping. See docs/hdr-curve.md.

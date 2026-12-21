@@ -61,10 +61,10 @@
     <string name="app_export_denied">Android didn\'t let Klipp keep the export running in the background, so it wasn\'t started and no file was made. Try again with Klipp open.</string>
     <string name="app_export_failed_title">Export failed</string>
     <string name="app_try_again">Try again</string>
-    <string name="app_hdr_blocked">The clips are color graded – grading happens in SDR, so the export will be SDR for correct colors.</string>
+    <string name="app_hdr_blocked">Color grading prevents keeping the source HDR format.</string>
     <string name="upperlayers_wait_render">The layers show here once rendered – the look goes over the whole picture, as in the export</string>
-    <string name="app_hdr_blocked_sdr_video">The timeline has SDR video (%1$s) – it can\'t go into an HDR file, so the export will be SDR.</string>
-    <string name="app_hdr_blocked_stills">The timeline has a freeze frame or a picture – those are SDR (an HDR clip\'s freeze frame is tone-mapped), so the export will be SDR.</string>
+    <string name="app_hdr_blocked_sdr_video">SDR video (%1$s) prevents keeping the source HDR format.</string>
+    <string name="app_hdr_blocked_stills">Pictures and freeze frames prevent keeping the source HDR format.</string>
     <string name="app_mic_failed">Couldn\'t start the microphone: %1$s</string>
     <string name="app_nothing_recorded">Nothing was recorded</string>
     <string name="app_voiceover_name">Voice-over %1$s</string>
@@ -208,22 +208,23 @@
     <string name="app_clip_volume_keyframe">Clip volume · keyframe at the playhead</string>
     <string name="app_hlg_no_encoder">no HEVC encoder for HDR on this phone</string>
     <string name="app_hlg_look">the timeline has a look (Look tab) – it would work on the HLG values</string>
-    <string name="app_hlg_none_graded">no clip ends in an OpenDRT node, so everything goes in as SDR (white at 75 %%) – no brighter highlights than in SDR. Grade log footage to OpenDRT for the full HDR range.</string>
+    <string name="app_hlg_none_graded">Video is converted to HLG. SDR video can have brighter highlights. For log footage you can use OpenDRT.</string>
     <string name="app_hlg_no_drt">its last active node (%1$s) has no OpenDRT</string>
     <string name="app_hlg_node_n">node %1$d</string>
     <string name="app_hlg_film">its OpenDRT node has a film</string>
     <string name="app_hlg_key">its OpenDRT node has a qualifier or window</string>
     <string name="app_hlg_mix">its OpenDRT node\'s mix is under 100 %%</string>
     <plurals name="app_hlg_bad">
-        <item quantity="one">%1$d graded clip goes in as SDR (white at 75 %%) – %2$s</item>
-        <item quantity="other">%1$d graded clips go in as SDR (white at 75 %%) – e.g. %2$s</item>
+        <item quantity="one">%1$d graded clip goes in as SDR (reference white at 75 %%) – %2$s</item>
+        <item quantity="other">%1$d graded clips go in as SDR (reference white at 75 %%) – e.g. %2$s</item>
     </plurals>
+    <string name="app_hlg_hdr_before_drt">For HDR clips ending in OpenDRT, the source is tone mapped to SDR before grading. OpenDRT then renders HLG without restoring the original highlights.</string>
     <plurals name="app_hlg_tone_mapped">
-        <item quantity="one">%1$d HDR clip is tone mapped to SDR before its grade (%2$s): the file is HLG, but its highlights stop at SDR white.</item>
-        <item quantity="other">%1$d HDR clips are tone mapped to SDR before their grade (%2$s): the file is HLG, but their highlights stop at SDR white.</item>
+        <item quantity="one">%1$d HDR clip is tone mapped to SDR before its grade (%2$s). Original HDR detail may be lost.</item>
+        <item quantity="other">%1$d HDR clips are tone mapped to SDR before their grade (%2$s). Original HDR detail may be lost.</item>
     </plurals>
     <string name="app_hlg_tm_8bit">the video chain is 8-bit – Floating point is off in Settings</string>
-    <string name="app_hlg_tm_nodes">a film, a LUT, HSL curves or an OpenDRT before the last node stop at SDR white</string>
+    <string name="app_hlg_tm_nodes">film, LUT, HSL or an earlier OpenDRT node</string>
     <string name="app_export_prores_failed">%1$s couldn\'t be converted from ProRes, so it can\'t be exported: %2$s</string>
     <string name="app_source_still_converting">%1$s is still being converted – it opens when it\'s ready</string>
     <string name="app_loop">Loop: play the film again from the start</string>
@@ -232,4 +233,11 @@
     <string name="app_voice_track_locked">A%1$d is locked – unlock it or pick another track</string>
     <string name="app_voice_over_sound">A%1$d has sound after the playhead: the take goes over it – pick a free track to keep it</string>
     <string name="upperlayers_render_failed">The layers couldn\'t be rendered for the preview (%1$s) – only the bottom layer shows here. The export makes the whole picture itself.</string>
+    <string name="app_hlg_film_print">Film emulation works without OpenDRT. With floating point enabled, SDR video can retain brighter highlights in HDR exports.</string>
+    <string name="hlg_log_active">HDR highlight recovery for Log — Active</string>
+    <string name="hlg_log_depth">HDR highlight recovery for Log is off. Enable floating point processing to use it.</string>
+    <string name="hlg_log_fallback">HDR highlight recovery for Log is unavailable in color-only mode.</string>
+    <string name="export_audio_live_fallback">Some audio effects used real-time processing because pre-rendering failed. Sound quality may differ.</string>
+    <string name="export_video_kept">Saving failed. The video is in Klipp. Open Projects to save it again.</string>
+    <string name="export_video_keep_hint">Save the finished video to another folder.</string>
 </resources>

@@ -36,6 +36,9 @@ import androidx.media3.effect.PassthroughShaderProgram
  * them, and the edit point layer ([se.gendut.klipp.Handoff]) covers those cuts and only those.
  */
 object LiveCuts {
+    /** The player inserts a gap only above this interval. The monitor must agree. */
+    internal const val VIDEO_GAP_EPSILON_S = 0.001
+
     /**
      * On for the player being made: the default (diagnostics: the file diag/prewarm in the app's external files turns it
      * off – Media3's prewarming, for comparison). Compose state: the edit point layer follows it.

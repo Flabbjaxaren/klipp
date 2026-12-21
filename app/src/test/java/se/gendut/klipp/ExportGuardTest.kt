@@ -161,4 +161,24 @@ class ExportGuardTest {
         }
     }
 
+
+    @Test fun delayedProviderCleanupCannotConsumeANewExportsMarks() {
+        Str.init(c)
+        val old = Uri.parse("content://cloud/tree/a/document/old")
+        val next = Uri.parse("content://cloud/tree/a/document/new")
+        val f = FakeEntries(mutableMapOf(old to true, next to true))
+        withEntries(f) {
+            ExportGuard.begin(c, "Old")
+            ExportGuard.writing(c, old)
+            val cleanup = ExportGuard.captureInterrupted(c)
+            assertTrue(f.deleted.isEmpty())
+            ExportGuard.begin(c, "New")
+            ExportGuard.writing(c, next)
+            try {
+                assertEquals(ExportGuard.Notice("Old", false), cleanup())
+                assertEquals(listOf(old), f.deleted)
+                assertEquals(next, ExportGuard.file(c))
+            } finally { ExportGuard.end(c) }
+        }
+    }
 }

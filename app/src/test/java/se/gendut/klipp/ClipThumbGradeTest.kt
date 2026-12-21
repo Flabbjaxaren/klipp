@@ -117,4 +117,27 @@ class ClipThumbGradeTest {
             assertTrue(GradedThumbs.of("q", 0.0, raw, bright, Look.NONE, 0) !== b)
         }
     }
+
+    @Test fun filmstripFollowsSameClipAfterSlipSpeedAndFreezeEdits() {
+        var clip by mutableStateOf(Clip(1, "a", ClipKind.VIDEO, 0, 0f, 4f, 0f, 100f, 0))
+        val requested = mutableListOf<Double>()
+        Thumbs.testSource = { _, time -> requested += time; gray }
+        rule.setContent {
+            val c = clip
+            Filmstrip(c, uri, { c.srcIn.toDouble() to (c.srcIn + c.length * c.speed).toDouble() },
+                { 192f }, Modifier.fillMaxSize())
+        }
+        rule.runOnIdle {
+            assertEquals(listOf(0.0, 1.0, 2.0, 3.0), requested)
+            requested.clear()
+            clip = clip.copy(srcIn = 10f, speed = 2f)
+        }
+        rule.runOnIdle {
+            assertEquals(listOf(11.0, 13.0, 15.0, 17.0), requested)
+            requested.clear()
+            clip = clip.copy(hold = true, srcIn = 25f)
+        }
+        rule.runOnIdle { clip = clip.copy(srcIn = 35f) }
+        rule.runOnIdle { assertEquals(listOf(25.0, 35.0), requested) }
+    }
 }

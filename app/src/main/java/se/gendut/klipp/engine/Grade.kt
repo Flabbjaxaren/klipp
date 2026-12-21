@@ -947,14 +947,24 @@ data class ClipGrade(
                  * it read that; given HLG it handed them HLG code values in BT.2020 instead (review of 518).
                  */
                 hlg: Boolean = false,
+                wideGrade: Boolean = false,
+                filmSource: VideoHdr.Kind? = null,
+                expandPrint: Boolean = false,
                 clock: ((Long) -> Double?)? = null): List<androidx.media3.common.Effect> {
         val active = chain.filter { !it.isNeutral }
+        // Match preview once. Later prints receive the previous print, not camera light.
+        val firstPrint = if (expandPrint || (wideGrade && filmSource != null)) active.indexOfFirst { it.film?.effectsOnly == false } else -1
         return active.flatMapIndexed<GradeNode, androidx.media3.common.Effect> { i, n ->
+            val extendedInput = wideGrade || (expandPrint && firstPrint >= 0 && i > firstPrint)
+            val expandHere = expandPrint && i == firstPrint
             val p = n.params(hlg && i == active.lastIndex)
             val key = clip?.let { c -> c to n.id }
             // a node with film: its key (window, qualifier) is handed to the film pass, which applies only there
             val link = if (p.film != null) NodeKeyLink() else null
-            listOf(GradeNodeEffect(p, key, clock, main = main && i == 0, link)) + listOfNotNull(p.film?.let { FilmEffect(it, key, main, filmRef, p.mix, link) })
+            listOf(GradeNodeEffect(p, key, clock, main = main && i == 0, link, extendedInput)) + listOfNotNull(p.film?.let {
+                FilmEffect(it, key, main, filmRef, p.mix, link, extendedInput || expandHere,
+                    if (i == firstPrint) filmSource else null, expandPrint = expandHere)
+            })
         } +
             // stabilization last (the windows are in the source image's coordinates)
             listOfNotNull(stab?.takeIf { clock != null }?.let { StabMatrix(it, clock!!) }) +
@@ -1394,14 +1404,19 @@ object Blur {
 }
 
 object GradeShaders {
+    // Only the film startup fallback needs the film curve in a grade program.
+    fun filmFallback() = fragment(true)
     const val VERTEX = TetraShaders.VERTEX
+    val FRAGMENT = fragment(false)
 
-    const val FRAGMENT = """#version 100
+    private fun fragment(filmFallback: Boolean) = """#version 100
 precision highp float;
 uniform sampler2D uTexSampler;
 uniform sampler2D uCurves;
 uniform sampler2D uHsl;
 uniform float uUseHsl;
+uniform float uWideGrade;
+${if (filmFallback) FilmGl.FILM_RANGE else ""}
 uniform sampler2D uLut;
 uniform vec3 uLift;
 uniform vec3 uGammaExp;
@@ -1626,7 +1641,9 @@ vec3 hslCurves(vec3 c) {
     d = d * co + kx * si + vec3(k * kd * (1.0 - co));
     d -= vec3(dot(d, vec3(0.2126, 0.7152, 0.0722)));
   }
-  return clamp(vec3(y + lum * y) + d * gain, 0.0, 1.0);
+  // Only table coordinates need bounding. Retain signed, extended RGB for the next node.
+  vec3 adjusted = vec3(y + lum * y) + d * gain;
+  return uWideGrade > 0.5 ? adjusted : clamp(adjusted, 0.0, 1.0);
 }
 
 void main() {
@@ -1658,10 +1675,25 @@ void main() {
   }
   if (uUseHsl > 0.5) c = hslCurves(c);
   if (uUseLut > 0.5) {
-    c = mix(c, clamp(lut3(c), 0.0, 1.0), uLutMix);
+    // A creative SDR LUT has no samples above white. Evaluate its look on a
+    // common RGB scale, then restore that scale and any out-of-gamut undershoot.
+    // Within [0,1] the lookup is unchanged. An identity cube remains neutral.
+    if (uWideGrade > 0.5) {
+${if (filmFallback) """
+      vec3 mapped = clamp(lut3(filmBase(c)), 0.0, 1.0);
+      c = mix(c, filmResult(c, mapped), uLutMix);
+""" else """
+      float peak = max(1.0, max(c.r, max(c.g, c.b)));
+      vec3 base = max(c, vec3(0.0)) / peak;
+      vec3 mapped = clamp(lut3(base), 0.0, 1.0);
+      c += (mapped - base) * (peak * uLutMix);
+"""}
+    } else {
+      c = mix(c, clamp(lut3(c), 0.0, 1.0), uLutMix);
+    }
   }
   float k = keyOf(src.rgb);
-  gl_FragColor = uKeyOut > 0.5 ? vec4(k, k, k, 1.0) : vec4(mix(src.rgb, c, uMix * k), src.a);
+  gl_FragColor = uKeyOut > 0.5 ? vec4(k, k, k, 1.0) : vec4(mix(${if (filmFallback) "filmDry(src.rgb, uMix * k)" else "src.rgb"}, c, uMix * k), src.a);
 }
 """
 }
@@ -1768,11 +1800,13 @@ class GradeNodeEffect(
     val main: Boolean = false,
     /** The node has film: its key is drawn here for the film pass (see [NodeKeyLink]). */
     val link: NodeKeyLink? = null,
+    val wideGrade: Boolean = false,
+    private val filmFallback: Int = 0,
 ) : GlEffect {
-    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(p, live, clock, useHdr, main, link)
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(p, live, clock, useHdr, main, link, wideGrade, filmFallback)
 
     private class Program(private val initial: GradeNode.Params, private val live: Pair<Long, Int>?, private val clock: ((Long) -> Double?)?, useHdr: Boolean, private val main: Boolean = false,
-                          private val link: NodeKeyLink? = null) : BaseGlShaderProgram(useHdr, 1) {
+                          private val link: NodeKeyLink? = null, wideGrade: Boolean, filmFallback: Int) : BaseGlShaderProgram(useHdr, 1) {
         private val program: GlProgram
         private val curveTex: Int
         private val lutTex: Int
@@ -1795,7 +1829,10 @@ class GradeNodeEffect(
             val ids2 = IntArray(1)
             val ids3 = IntArray(1)
             try {
-                pg = GlProgram(GradeShaders.VERTEX, GradeShaders.FRAGMENT)
+                val source = if (filmFallback > 1) GradeShaders.filmFallback() else GradeShaders.FRAGMENT
+                pg = GlProgram(GradeShaders.VERTEX, source)
+                if (filmFallback > 1) pg.setIntUniform("uWideFilm", filmFallback)
+                pg.setFloatUniform("uWideGrade", if (wideGrade) 1f else 0f)
                 program = pg
                 program.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
                 GLES20.glGenTextures(1, ids, 0)

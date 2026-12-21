@@ -330,7 +330,8 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
     // (the sheet ends above the system's navigation bar; its ground goes on under it)
     // (darker than the cards on it: the parts stand out, as in the panels before the sheet)
     Column(Modifier.fillMaxSize().background(K.Bg).navigationBarsPadding().testTag("properties")) {
-        SheetGrip()
+        // In portrait the monitor divider already occupies this edge. The header still pulls down.
+        if (!LocalMonitorDivider.current) SheetGrip()
         // what the sheet is about – the clip's picture or sound – with the clip's name and length beside it (a title: its name)
         val groupTitle = when {
             p == null || p.isTitle -> null
@@ -571,6 +572,10 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         // (kept while the tools are switched: a tool without curves shows its values, the next one with curves its graph)
         var graph by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
         val showGraph = graph && graphEntries.isNotEmpty()
+        androidx.compose.runtime.DisposableEffect(state, showGraph && kfView.big) {
+            state.graphExpanded = showGraph && kfView.big
+            onDispose { state.graphExpanded = false }
+        }
         val sheetCurves = graphEntries.isNotEmpty() || tabs.any { entriesFor(it.tag).isNotEmpty() }
         kfView.openGraph = { graph = true }
         // (the curve over the whole sheet: no tools or modes over it – back, or a double tap, brings them back)

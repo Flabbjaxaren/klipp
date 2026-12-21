@@ -70,6 +70,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
  * {@link DefaultShaderProgram} instances used by {@link VideoFrameProcessor}.
  */
 /* package */ final class FinalShaderProgramWrapper implements GlShaderProgram, GlTextureProducer {
+  @Nullable KlippPrecision.FrameOwner frameOwner;
 
   public interface Listener {
     /**
@@ -139,6 +140,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
   private @MonotonicNonNull Listener listener;
   private boolean matrixTransformationsChanged;
   private boolean outputSurfaceInfoChanged;
+  private boolean checkResizedViewport;
+  private final int[] bufferSize = new int[2];
   @Nullable private SurfaceInfo outputSurfaceInfo;
 
   private long redrawFramePresentationTimeUs;
@@ -524,6 +527,11 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
             || this.outputSurfaceInfo.width != outputSurfaceInfo.width
             || this.outputSurfaceInfo.height != outputSurfaceInfo.height
             || this.outputSurfaceInfo.orientationDegrees != outputSurfaceInfo.orientationDegrees;
+    checkResizedViewport =
+        outputEglSurface != null
+            && outputSurfaceInfo != null
+            && !outputSurfaceInfo.isEncoderInputSurface
+            && (checkResizedViewport || outputSurfaceInfoChanged);
     this.outputSurfaceInfo = outputSurfaceInfo;
   }
 
@@ -582,13 +590,20 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
         if (renderTimeNs == VideoFrameProcessor.DROP_OUTPUT_FRAME) {
           KlippPrecision.framesLate++; // Klipp: diagnostics
           KlippPrecision.noteLate();
-          KlippPrecision.trace(System.identityHashCode(this), presentationTimeUs, -1, true); // Klipp: cut trace
+          KlippPrecision.trace(outputSurfaceInfo == null ? null : outputSurfaceInfo.surface, System.identityHashCode(this), presentationTimeUs, -1, true); // Klipp: cut trace
           checkNotNull(listener).onFrameRendered(presentationTimeUs);
         }
         return; // Drop frames when requested, or there is no output surface and output texture.
       }
       if (outputSurfaceInfo != null) {
-        renderFrameToOutputSurface(inputTexture, presentationTimeUs, renderTimeNs);
+        KlippPrecision.MonitorHold hold = KlippPrecision.monitorHold;
+        if (hold != null && hold.hold(outputSurfaceInfo.surface, presentationTimeUs)) {
+          // Consume normally without swapping the monitor buffer. A late-frame
+          // drop would be rescued by takeLateFrame and flash the next shot.
+          checkNotNull(listener).onFrameRendered(presentationTimeUs);
+        } else {
+          renderFrameToOutputSurface(inputTexture, presentationTimeUs, renderTimeNs);
+        }
       } else if (textureOutputListener != null) {
         renderFrameToOutputTexture(inputTexture, presentationTimeUs);
       }
@@ -615,6 +630,19 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
         outputEglSurface,
         outputSurfaceInfo.width,
         outputSurfaceInfo.height);
+    // Klipp: TextureView can still have a back buffer of the previous size until
+    // the next swap. Fill that buffer, or the first frame after opening Picture
+    // is cropped at the lower left. No queries during steady-state playback.
+    if (checkResizedViewport
+        && EGL14.eglQuerySurface(eglDisplay, outputEglSurface, EGL14.EGL_WIDTH, bufferSize, 0)
+        && EGL14.eglQuerySurface(eglDisplay, outputEglSurface, EGL14.EGL_HEIGHT, bufferSize, 1)
+        && bufferSize[0] > 0 && bufferSize[1] > 0) {
+      checkResizedViewport =
+          bufferSize[0] != outputSurfaceInfo.width || bufferSize[1] != outputSurfaceInfo.height;
+      if (checkResizedViewport) {
+        android.opengl.GLES20.glViewport(0, 0, bufferSize[0], bufferSize[1]);
+      }
+    }
     GlUtil.clearFocusedBuffers();
     defaultShaderProgram.drawFrame(inputTexture.texId, presentationTimeUs);
 
@@ -626,20 +654,26 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       eglPresentationTimeNs = renderTimeNs;
     }
 
-    // Klipp: the picture finished before it is queued (see KlippPrecision.finishFrames)
+    // Only the composition requesting this paused frame waits for the GPU.
+    // Keep the same receipt through the wait, even if a new seek arrives.
+    KlippPrecision.FrameReceipt receipt =
+        frameOwner == null ? null : frameOwner.receiptFor(outputSurfaceInfo.surface);
     long finishFromNs = 0;
-    if (KlippPrecision.finishFrames) {
+    if (receipt != null) {
       finishFromNs = System.nanoTime();
       android.opengl.GLES20.glFinish();
     }
     EGLExt.eglPresentationTimeANDROID(eglDisplay, outputEglSurface, eglPresentationTimeNs);
-    EGL14.eglSwapBuffers(eglDisplay, outputEglSurface);
+    boolean queued = EGL14.eglSwapBuffers(eglDisplay, outputEglSurface);
+    if (queued && receipt != null) {
+      receipt.drawn(presentationTimeUs, eglPresentationTimeNs, System.nanoTime());
+    }
     KlippPrecision.CompositeTrace finishTrace = KlippPrecision.compositeTrace;
     if (finishFromNs != 0 && finishTrace != null) {
       finishTrace.log("finish pts=" + presentationTimeUs + " gpu_ms=" + ((System.nanoTime() - finishFromNs) / 100_000) / 10.0);
     }
     KlippPrecision.framesShown++; // Klipp: diagnostics
-    KlippPrecision.trace(System.identityHashCode(this), presentationTimeUs, eglPresentationTimeNs, false); // Klipp: cut trace
+    KlippPrecision.trace(outputSurfaceInfo.surface, System.identityHashCode(this), presentationTimeUs, eglPresentationTimeNs, false); // Klipp: cut trace
     checkNotNull(listener).onFrameRendered(presentationTimeUs);
     DebugTraceUtil.logEvent(COMPONENT_VFP, EVENT_RENDERED_TO_OUTPUT_SURFACE, presentationTimeUs);
   }

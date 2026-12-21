@@ -42,7 +42,7 @@ fun DrawScope.drawMatte(m: Matte?, t: Double) {
 @Composable
 fun MatteOverlay(state: EditorState, modifier: Modifier = Modifier) {
     val m = ProjectMatte.value ?: return
-    Canvas(modifier.fillMaxSize().testTag("matteOverlay")) { drawMatte(m, (state.pictureAt ?: state.playhead).toDouble()) }
+    Canvas(modifier.fillMaxSize().testTag("matteOverlay")) { drawMatte(m, state.overlayTime()) }
 }
 
 /**

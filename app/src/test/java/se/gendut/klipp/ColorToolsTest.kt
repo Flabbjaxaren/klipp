@@ -113,6 +113,32 @@ class ColorToolsTest {
         assertNotEquals(ClipGrade(listOf(GradeNode(1))).hashCode(), ClipGrade(listOf(GradeNode(1, lut = LutStore.BLEACH))).hashCode())
     }
 
+    @Test fun galleryFailuresLeaveTheOldIndexAndStillIntact() {
+        val dir = kotlin.io.path.createTempDirectory("stills").toFile()
+        try {
+            StillStore.initAt(dir)
+            val bmp = Bitmap.createBitmap(960, 540, Bitmap.Config.ARGB_8888)
+            val s = kotlinx.coroutines.runBlocking { StillStore.add(bmp, "saved", ClipGrade()) }
+            assertTrue(StillStore.image(s, thumbnail = true)!!.width <= 480)
+            assertEquals(960, StillStore.image(s)!!.width)
+            val index = File(dir, "index.json")
+            val original = index.readText()
+            val block = File(dir, "index.json.tmp").apply { mkdir(); File(this, "busy").writeText("x") }
+            kotlinx.coroutines.runBlocking {
+                assertTrue(runCatching { StillStore.add(bmp, "failed", ClipGrade()) }.isFailure)
+                assertTrue(runCatching { StillStore.delete(s) }.isFailure)
+            }
+            assertEquals(original, index.readText())
+            assertEquals(1, dir.listFiles()!!.count { it.extension == "jpg" })
+            assertEquals(listOf(s), StillStore.stills.toList())
+            block.deleteRecursively()
+            val entry = original.drop(1).dropLast(1)
+            index.writeText("[null,{},$entry,$entry]")
+            StillStore.initAt(dir)
+            assertEquals(listOf(s), StillStore.stills.toList())
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun galleryStoresAndDeletes() {
         val dir = File(System.getProperty("java.io.tmpdir"), "klipp-stills-" + System.nanoTime())
         StillStore.initAt(dir)
@@ -124,7 +150,7 @@ class ColorToolsTest {
         assertEquals(1, StillStore.stills.size)
         assertEquals(g, StillStore.stills[0].grade)
         assertTrue(StillStore.image(StillStore.stills[0]) != null)
-        StillStore.delete(s)
+        kotlinx.coroutines.runBlocking { StillStore.delete(s) }
         assertEquals(0, StillStore.stills.size)
         dir.deleteRecursively()
     }

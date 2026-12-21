@@ -37,6 +37,13 @@ import java.util.Objects;
 /** Thrown when a non-locally recoverable export failure occurs. */
 @UnstableApi
 public final class ExportException extends Exception {
+  /** The encoder ended before returning all submitted video frames. */
+  public static final class MissingVideoFrames extends Exception {
+    MissingVideoFrames(long submitted, long received) {
+      super("Encoder returned " + received + " of " + submitted + " video frames");
+    }
+  }
+
 
   /** The {@link Codec} details. */
   public static final class CodecInfo {

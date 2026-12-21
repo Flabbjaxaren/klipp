@@ -415,12 +415,13 @@ internal fun EditPage(
     val barPad = if (bar > 0.dp) bar + 8.dp else 12.dp
     val haptics = rememberHaptics()
     // (simple mode has no transcript view: the button confused – the strip is its only view)
-    val inTranscript = transcript != null && state.editView == EditView.TRANSCRIPT && !state.simple
+    val placing = state.placementView
+    val inTranscript = placing == null && transcript != null && state.editView == EditView.TRANSCRIPT && !state.simple
     Column(Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(K.Surface)) {
       // the row's room: on a narrow phone the tool shows its icon only (its name is in its menu and read out)
       // (typing in a panel over the timeline: the row steps aside, the panel's text field gets its room)
       // (the clip sheet in a portrait project takes the row's place, the picture growing over it: see App.kt)
-      if (!state.typingInPanel) BoxWithConstraints(Modifier.fillMaxWidth().collapseBy { state.sideTransport }) {
+      if (placing == null && !state.typingInPanel) BoxWithConstraints(Modifier.fillMaxWidth().collapseBy { state.sideTransport }) {
         val narrow = maxWidth < 400.dp
         if (inTranscript) Row(
             Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
@@ -582,10 +583,10 @@ internal fun EditPage(
             // (the transcript ends above the dock: none of its words or buttons lie under the floating bar)
             if (inTranscript) transcript!!(Modifier.fillMaxSize().padding(bottom = bar))
             // simple mode: the film as one strip of clips (SimpleStrip.kt) – the same clips, edits and undo steps
-            else if (state.simple) SimpleStrip(state, Modifier.fillMaxSize().padding(bottom = bar))
-            else Timeline(state, tool, Modifier.fillMaxSize())
+            else if (state.simple && placing == null) SimpleStrip(state, Modifier.fillMaxSize().padding(bottom = bar))
+            else Timeline(state, tool, Modifier.fillMaxSize().padding(bottom = placing?.bottom ?: 0.dp), placing?.placement)
             // (simple mode's strip has no render chip: it lay over its Advanced button and the playhead time)
-            if (overlays && !inTranscript) {
+            if (placing == null && overlays && !inTranscript) {
                 // (the chip first: a card that reaches up to it lies over it, not under)
                 // (the selected clips' stretch: the chip can render just that)
                 if (!state.simple) {
@@ -605,7 +606,7 @@ internal fun EditPage(
             // (two video clips that meet without a transition: the tip about the + on the edit point comes first)
             val bareCut by remember(state) { androidx.compose.runtime.derivedStateOf { state.hasBareVideoCut() } }
             val cutReady = tips && bareCut
-            TipCard(tips && nothingSelected && state.clips.isNotEmpty(), Modifier.align(Alignment.BottomCenter).padding(bottom = barPad, start = 12.dp, end = 12.dp), simple = state.simple, cutReady = cutReady)
+            TipCard(placing == null && tips && nothingSelected && state.clips.isNotEmpty(), Modifier.align(Alignment.BottomCenter).padding(bottom = barPad, start = 12.dp, end = 12.dp), simple = state.simple, cutReady = cutReady)
             // Properties slide up over the timeline; the picture above stays visible
             androidx.compose.animation.AnimatedVisibility(
                 visible = state.inspecting && state.selected != null,
