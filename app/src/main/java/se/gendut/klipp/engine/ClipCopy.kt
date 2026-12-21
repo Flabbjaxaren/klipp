@@ -23,7 +23,7 @@ data class PasteWhat(
 }
 
 /** A copied clip as it was, with its track: [video] or sound, [track] = the track's number within its kind (0 = V1 / A1). */
-class CopiedClip(val clip: ClipSnap, val video: Boolean, val track: Int)
+class CopiedClip(val clip: ClipSnap, val video: Boolean, val track: Int, val trackId: Long = 0)
 
 /** What lies on the clipboard, for what can be offered: [count] clips; a picture, a title, sound, sound effects among them. */
 data class ClipboardInfo(val count: Int, val picture: Boolean, val title: Boolean, val sound: Boolean, val soundFx: Boolean) {

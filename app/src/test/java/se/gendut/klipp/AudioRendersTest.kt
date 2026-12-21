@@ -62,6 +62,42 @@ class AudioRendersTest {
         assertEquals(orig.item, s.playable().sequence!!.audio[0].clips[1].item)
     }
 
+    @Test fun aCrossfadeIsHeardFromTheFileToo() {
+        val s = snap()
+        val t = s.sequence!!.audio[0]
+        val c = t.clips[1]
+        fun with(end: Double) = t.copy(transitions = listOf(se.gendut.klipp.engine.TransitionSnap(1, "x", c.start + c.duration - 0.5, end + 0.5, c.id, 999)))
+        val s1 = c.sourceIn + c.duration * c.speed
+        assertEquals(c.sourceIn to s1, AudioRenders.heardOf(c, t.copy(transitions = emptyList()), 100.0))
+        assertEquals(s1 + 0.8 * c.speed, AudioRenders.heardOf(c, with(0.8), 100.0).second, 1e-6)
+        // as far as the file goes; and its length not known: the clip's own stretch
+        assertEquals(s1 + 0.2, AudioRenders.heardOf(c, with(0.8), s1 + 0.2).second, 1e-6)
+        assertEquals(s1, AudioRenders.heardOf(c, with(0.8), null).second, 1e-6)
+    }
+
+    @Test fun anotherProjectsNumbersAreNotTheseFiles() {
+        val s = snap()
+        val orig = s.sequence!!.audio[0].clips[1]
+        val (pre, _) = AudioRenders.split(orig.afx)!!
+        val wav = File.createTempFile("afxr", ".wav").apply { deleteOnExit() }
+        AudioRenders.putForTest(orig.item, "content://a", orig.sourceIn - 1.0, orig.sourceIn + orig.duration + 1.0, AfxSnap.chainJson(pre), wav)
+        AudioRenders.forgetProject()
+        assertEquals(orig.item, s.playable().sequence!!.audio[0].clips[1].item)
+    }
+
+    @Test fun aFileBeingPlayedIsNotTheOneDeleted() {
+        val orig = snap().sequence!!.audio[0].clips[1]
+        val dir = java.nio.file.Files.createTempDirectory("afx").toFile()
+        // the first (oldest) is on the timeline; those after it were for items no longer there
+        val files = (0..65).map { File(dir, "$it.wav").apply { writeText("x") } }
+        AudioRenders.putForTest(orig.item, "content://a", 0.0, 9.0, "[]", files[0])
+        for (i in 1..65) { AudioRenders.putForTest(7777, "content://$i", 0.0, 9.0, "[]", files[i]) }
+        AudioRenders.trimForTest(dir)
+        assertTrue("the file being played was deleted", files[0].exists())
+        assertEquals(60, files.count { it.exists() })
+        dir.deleteRecursively()
+    }
+
     @Test fun aTracksRenderedEffectGoesIntoEachClipsFile() {
         // the clip's effects that are on, then the track's up to its last rendered one (numbered after the clip's)
         val sp = AudioRenders.split(listOf(fx(0, "parametric_eq"), fx(1, "hard_limiter", on = false)),

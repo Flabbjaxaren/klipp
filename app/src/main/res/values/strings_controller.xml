@@ -23,6 +23,8 @@
     <string name="projectcontroller_rename_failed">Couldn\'t rename</string>
     <string name="projectcontroller_rename_failed_reason">Couldn\'t rename: %1$s</string>
     <string name="projectcontroller_remove_failed">Couldn\'t remove</string>
+    <string name="projectcontroller_captions_no_room">A caption has no room there</string>
+    <string name="clipboard_tracks_changed">The tracks have changed since the copy. Copy the clips again</string>
     <string name="projectcontroller_edit_failed">The edit failed</string>
     <string name="projectcontroller_generic_failed">That didn\'t work</string>
     <string name="projectcontroller_sync_lock_blocks_ripple">A sync-locked track prevents the ripple – unlock the track</string>

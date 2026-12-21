@@ -65,6 +65,8 @@ data class MPlan(
     val captionShift: Map<Long, Float> = emptyMap(),
     /** Captions that go with the clip they hang on. */
     val captionsRemoved: Set<Long> = emptySet(),
+    /** Captions that began in the part a trim cut away: they stay where there is room, and give way where there isn't. */
+    val captionsCut: Set<Long> = emptySet(),
     /** Selected transitions on the edges of the [dragged] clips: they go with them (see [carryTargets]). */
     val carry: List<CarriedTransition> = emptyList(),
     val dragged: Set<Long> = emptySet(),
@@ -395,7 +397,10 @@ class MagTimeline(
             }
             e.members.removeAll { it.clip.len <= EPS }
             if (keep) w.keepUnitsAfter(e)
-            return w.finish()
+            val cut = if (d == 0f || (d > 0f) != inEdge) emptySet() else w.units.filter { u ->
+                u.caption && u.anchor === e && if (inEdge) u.off < d - EPS else u.off >= e.len - EPS
+            }.mapTo(HashSet()) { it.lead.id }
+            return w.finish().copy(captionsCut = cut)
         }
         // alone: within its neighbors on the track
         val lane = clips.filter { it.video == c.video && it.level == c.level && it.id != id }

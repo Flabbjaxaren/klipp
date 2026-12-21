@@ -485,7 +485,8 @@ fun PlaybackSync(
             runCatching { if (playback.player.isScrubbingModeEnabled) playback.player.isScrubbingModeEnabled = false }
             val fps0 = controller.snapshot.fps.takeIf { it > 0.0 } ?: 25.0
             var key = loopKey()
-            fun readLoop() = loopRange().also {
+            // (a voice-over is one take from where it began: a loop would start the film over under it)
+            fun readLoop() = loopRange().takeIf { !playback.recordingMute }.also {
                 playback.loopBoundaryUs = monitorLoopBoundary(it?.endInclusive, fps0)
             }
             var range = readLoop()
@@ -521,7 +522,7 @@ fun PlaybackSync(
                     // Audio padding and hidden layer tails can run past the
                     // sequence. Ignore stale positions while preparing a seek.
                     p.playbackState == Player.STATE_ENDED ||
-                        (p.isPlaying && end != null && pos >= end) -> if (state.loop && state.projectEnd > 0f) {
+                        (p.isPlaying && end != null && pos >= end) -> if (state.loop && !playback.recordingMute && state.projectEnd > 0f) {
                         state.playhead = 0f; loopHead[0] = 0f
                         playback.start(0.0)?.let { e -> onError(e); state.playing = false }
                     } else state.playing = false
@@ -798,7 +799,8 @@ fun SourcePanel(
             while (playing) {
                 withFrameNanos { }
                 pos = source.positionSec
-                if (source.player.playbackState == Player.STATE_ENDED) playing = false
+                // (the player paused itself too: headphones pulled out, a call, the app in the background)
+                if (source.player.playbackState == Player.STATE_ENDED || !source.player.playWhenReady) playing = false
             }
         } else source.player.pause()
     }

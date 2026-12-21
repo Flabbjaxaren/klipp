@@ -2188,7 +2188,11 @@ class ProgramPlayback(private val context: Context) {
 
 /** The source monitor: an ordinary ExoPlayer for one clip at a time. */
 class SourcePlayback(context: Context) {
-    val player: ExoPlayer = ExoPlayer.Builder(context).setLoadControl(Perf.boundedLoadControl()).build().apply { setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT) }
+    val player: ExoPlayer = ExoPlayer.Builder(context).setLoadControl(Perf.boundedLoadControl())
+        // (as every player: other apps' sound gives way, a call or an alarm stops this one, and so do headphones pulled out)
+        .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(androidx.media3.common.C.USAGE_MEDIA).setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+        .setHandleAudioBecomingNoisy(true)
+        .build().apply { setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT) }
     var currentItem: Long? = null
         private set
 
@@ -2278,14 +2282,22 @@ object Exporter {
         // accepted identity, and only the copies read from here on – by the encoding and by everything made for it
         // (freeze frames, reversed files, stand-ins, rendered effects, the mix). A source changed while the file is made
         // can't reach it, also one changed and put back with its size and change time restored.
+        var copied: ExportSources.Frozen? = null
         val frozen: ExportSources.Frozen? = if (!settings.copySources) null else try {
             ExportJobs.checking(0)
             // (a ProRes source is read through its intermediate – Klipp's own file, made for the source's generation:
             // the source itself isn't copied, only a change of it still being dealt with stops the export)
             sources.firstOrNull { SourceIds.beingHandled(it) }?.let { u -> return Result.failure(SourceChangedException(Str.t(R.string.playback_source_changed_before, SourceIds.nameOf(u)))) }
             val reads = readsOf(s, uriOf)
-            ExportSources.freeze(context, reads, known + reads.associateWith { SourceIds.gen(it) }, "job" + System.nanoTime()) { ExportJobs.checking(it) }
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            // (off the main thread – the export's job runs on it: gigabytes copied and hashed there froze the whole app, its
+            // Cancel too, until Android offered to close it)
+            withContext(Dispatchers.IO) {
+                ExportSources.freeze(context, reads, known + reads.associateWith { SourceIds.gen(it) }, "job" + System.nanoTime()) { ExportJobs.checking(it) }.also { copied = it }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // (cancelled just as the last copy was done: they have no export to delete them)
+            copied?.release()
+            throw e
         } catch (e: Throwable) { return Result.failure(e)
         } finally { ExportJobs.checking(null) }
         // Read in place (chosen when there's no room for copies): the sources hashed in full first, their size and change

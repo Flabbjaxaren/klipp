@@ -596,6 +596,11 @@ class MagneticModelTest {
         val r = captioned().trim(2, inEdge = true, delta = 1f)!!
         near(-1f, r.captionShift[501L]!!); near(-1f, r.captionShift[502L]!!)
         assertFalse(500L in r.captionShift)
+        assertEquals(emptySet<Long>(), r.captionsCut)
+        // cut away past its beginning: it gives way (at either edge); a clip made longer cuts none
+        assertEquals(setOf(501L), captioned().trim(2, inEdge = true, delta = 2f)!!.captionsCut)
+        assertEquals(setOf(501L), captioned().trim(2, inEdge = false, delta = -4.5f)!!.captionsCut)
+        assertEquals(emptySet<Long>(), captioned().trim(2, inEdge = false, delta = 1f)!!.captionsCut)
     }
 
     /**

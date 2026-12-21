@@ -23,6 +23,8 @@
     <string name="projectcontroller_rename_failed">Kunde inte byta namn</string>
     <string name="projectcontroller_rename_failed_reason">Kunde inte byta namn: %1$s</string>
     <string name="projectcontroller_remove_failed">Kunde inte ta bort</string>
+    <string name="projectcontroller_captions_no_room">En undertext får inte plats där</string>
+    <string name="clipboard_tracks_changed">Spåren har ändrats sedan kopieringen. Kopiera klippen igen</string>
     <string name="projectcontroller_edit_failed">Redigeringen misslyckades</string>
     <string name="projectcontroller_generic_failed">Det gick inte</string>
     <string name="projectcontroller_sync_lock_blocks_ripple">Synklåst spår hindrar ripple – lås upp spåret</string>

@@ -706,11 +706,26 @@ private fun KlippAppContent(
     }
     // recording stops if playback stops (end of the timeline, pause)
     LaunchedEffect(state.playing) { if (!state.playing && voice.phase == -1) stopVoice() }
+    // the timeline's sound and other apps': theirs gives way while the film plays, a call or an alarm stops the film
+    val focus = remember(context) { se.gendut.klipp.engine.PlaybackFocus(context) { state.playing = false } }
+    LaunchedEffect(state.playing) { if (state.playing) focus.take() else focus.leave() }
+    androidx.compose.runtime.DisposableEffect(focus) { onDispose { focus.leave() } }
     // the app goes to the background (home, the screen locked, a call): a countdown is called off and a recording stops
     // with its take placed – it went on with the app unseen, its microphone cut off by the system (R05)
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     androidx.compose.runtime.DisposableEffect(lifecycle) {
-        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP && voice.phase != 0) stopVoice() }
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e != androidx.lifecycle.Lifecycle.Event.ON_STOP) return@LifecycleEventObserver
+            if (voice.phase != 0) stopVoice()
+            // the film and the source monitor stop too: they played on, heard with nothing on screen – and unwatched, since
+            // the loop that stops at the end runs with the screen's frames
+            // (now, not when the screen next follows [state]: with nothing shown it doesn't, and a start still waiting for
+            // its first frame would come after all)
+            state.playing = false
+            playback?.pause(playheadSec(state.playhead))
+            focus.leave()
+            sourcePlayback?.player?.pause()
+        }
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs) }
     }
@@ -2310,6 +2325,8 @@ private fun FullViewer(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == androidx.media3.common.Player.STATE_ENDED) srcPlaying = false
             }
+            // (paused by itself: headphones pulled out, a call, the app in the background)
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { if (!playWhenReady) srcPlaying = false }
         }
         player?.addListener(listener)
         onDispose { player?.removeListener(listener); player?.pause() }

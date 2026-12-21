@@ -658,6 +658,35 @@ object McpBridge {
             if (t.mode != t.OFF) t.times = a.optInt("times", 1)
             texts("stall test: mode ${t.mode} from ${t.atUs / 1000} ms, ${t.times} times")
         },
+        if (!BuildConfig.TEST_HOOKS) null else Tool("app_edit", "Test build only (TEST_HOOKS): the app's own edits, as its gestures make them. op=trim (clip, " +
+            "edge: in|out, delta s; ripple, or the magnetic trim), speed (clip, percent), ramp (clip, name), group (clips, captions, delta, insert), " +
+            "copy (clips), paste (at, insert), delete_track (row), magnetic (on), undo.",
+            JSONObject().put("op", prop("string", "")).put("clip", prop("number", "")).put("edge", prop("string", "")).put("delta", prop("number", "s")), listOf("op")) { a ->
+            val c = ctl(); val s = st()
+            fun ids(k: String) = a.optJSONArray(k)?.let { arr -> (0 until arr.length()).map { arr.getLong(it) } }.orEmpty()
+            val id = a.optLong("clip")
+            val job: kotlinx.coroutines.Job? = runBlocking(Dispatchers.Main) {
+                val d = a.optDouble("delta", 0.0).toFloat()
+                when (a.getString("op")) {
+                    "trim" -> {
+                        val inEdge = a.optString("edge") == "in"
+                        if (s.magnetic) { s.magTrim(id, inEdge, d); null }
+                        else s.clips.first { it.id == id }.let { o -> c.trim(o, if (inEdge) o.copy(srcIn = o.srcIn + d, length = o.length - d) else o.copy(length = o.length + d), true); null }
+                    }
+                    "speed" -> c.setSpeed(id, a.getDouble("percent"))
+                    "ramp" -> c.speedRamp(id, se.gendut.klipp.engine.SpeedRamp.valueOf(a.getString("name")))
+                    "group" -> { s.multi = ids("clips").toSet(); s.multiCaptions = ids("captions").toSet(); s.moveGroup(d, a.optBoolean("insert")); null }
+                    "copy" -> c.copyClips(ids("clips"))
+                    "paste" -> c.pasteClips(a.getDouble("at"), a.optBoolean("insert"))
+                    "delete_track" -> { c.deleteTrack(a.getInt("row")); null }
+                    "magnetic" -> { s.magnetic = a.optBoolean("on", true); null }
+                    "undo" -> { c.undo(); null }
+                    else -> error("no such op")
+                }
+            }
+            runBlocking { job?.join(); kotlinx.coroutines.delay(700) }
+            texts("done; magnetic ${s.magnetic}")
+        },
         if (!BuildConfig.TEST_HOOKS) null else Tool("font_import", "Test build only (TEST_HOOKS): imports the font file at path as the caption " +
             "style's font import does, under name (its file name as the picker would give it, e.g. Acme.ttf); returns the name it got.",
             JSONObject().put("path", prop("string", "absolute path")).put("name", prop("string", "display name")), listOf("path", "name")) { a ->

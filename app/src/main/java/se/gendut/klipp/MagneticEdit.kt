@@ -149,9 +149,18 @@ fun EditorState.magMove(orig: Clip, start: Float, track: Int, position: Boolean,
     }
 }
 
-/** The selected clips dragged together by [dt]. */
-fun EditorState.magMoveBlock(ids: Set<Long>, dt: Float): Boolean =
-    magEdit(Str.t(R.string.projectcontroller_undo_move), carried(ids), ids) { it.moveBlock(ids, dt, keepConnected) }
+/**
+ * The selected clips dragged together by [dt]. The [captions] chosen with them that lie over other clips go as far as the
+ * finger went; those over the dragged clips go where their clip goes.
+ */
+fun EditorState.magMoveBlock(ids: Set<Long>, dt: Float, captions: Set<Long> = emptySet()): Boolean =
+    magEdit(Str.t(R.string.projectcontroller_undo_move), carried(ids), ids) { m ->
+        val own = m.clips.filter { it.id in ids }
+        val apart = m.captions.filter { c -> c.id in captions && own.none { c.start >= it.start - 1e-3f && c.start < it.end - 1e-3f } }
+        m.moveBlock(ids, dt, keepConnected)?.let { p ->
+            if (apart.isEmpty()) p else p.copy(captionShift = p.captionShift + apart.associate { it.id to dt.coerceAtLeast(-it.start) })
+        }
+    }
 
 /**
  * The transitions that go with a drag of [dragged]: those selected with it ([EditorState.carriedTransitionIds]), or –

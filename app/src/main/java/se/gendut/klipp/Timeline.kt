@@ -936,8 +936,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
 
                             val group = cap != null && edge == 0 && cap.id in state.multiCaptions
                             val groupCaps = if (group) state.multiCaptions else emptySet()
-                            val groupRange = if (group) state.captionGroupRange(groupCaps) else 0f..0f
                             val groupClips = if (group) state.clips.filter { it.id in state.multi && !state.locked(it.track) } else emptyList()
+                            // (magnetic, with clips: the neighbours make room, see EditorState.moveGroup)
+                            val groupRange = if (!group) 0f..0f else if (state.magnetic && groupClips.isNotEmpty()) -(state.captions.filter { it.id in groupCaps }.minOfOrNull { it.start } ?: 0f)..Float.MAX_VALUE else state.captionGroupRange(groupCaps)
                             val groupFloor = groupClips.minOfOrNull { -it.start } ?: -Float.MAX_VALUE
                             val groupCands = if (group) listOf(0f, state.playhead) + state.markers +
                                 state.clips.filter { it.id !in state.multi && it.id !in state.removing }.flatMap { listOf(it.start, it.end) } +
@@ -1222,7 +1223,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                         val groupMinStart = if (groupDrag) (partners.map { it.first.start } + orig.start).min() else 0f
                         // selected captions move with the group (within their limits)
                         val groupCaps = if (groupDrag) state.multiCaptions else emptySet()
-                        val capRange = if (groupCaps.isNotEmpty()) state.captionGroupRange(groupCaps) else null
+                        // (magnetic: the captions follow their clips and make room as they do – their neighbours don't stop the drag)
+                        val capRange = if (groupCaps.isNotEmpty() && mag0 == null) state.captionGroupRange(groupCaps) else null
                         val candidates = if (groupDrag) {
                             val inGroup = state.multi
                             listOf(0f, state.playhead) + state.markers + state.clips.filter { it.id !in inGroup && it.id !in state.removing }.flatMap { listOf(it.start, it.end) }
@@ -1964,7 +1966,10 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                         for ((_, pa) in partners) scope.launch { pa.lift.animateTo(0f, Springs.lift()) }
                                         if (lastTarget != orig.start) {
                                             haptics.confirm()
-                                            if (mag0 != null && state.multiCaptions.isEmpty()) { if (!state.magMoveBlock(state.multi, lastTarget - orig.start)) magPreview(null, emptySet()); magSettleLater() }
+                                            // (magnetic also with captions chosen along: they hang on the clips and go with them. An ordinary
+                                            // move wrote over the clips it landed on)
+                                            capGroupDt = capGroupDt.takeIf { mag0 == null }
+                                            if (mag0 != null) { if (!state.magMoveBlock(state.multi, lastTarget - orig.start, state.multiCaptions)) magPreview(null, emptySet()); magSettleLater() }
                                             else state.moveGroup(lastTarget - orig.start, insert = tool == Tool.RIPPLE)
                                             val pending = capGroupDt
                                             if (pending != null) scope.launch { delay(1500); if (capGroupDt === pending) capGroupDt = null }

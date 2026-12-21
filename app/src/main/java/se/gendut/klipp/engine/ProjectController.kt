@@ -1034,8 +1034,8 @@ class ProjectController(
     var onAttributes: (source: Long?, targets: List<Long>, what: PasteWhat, step: Long?) -> Unit = { _, _, _, _ -> }
 
     private fun placed(q: SequenceSnap, keep: (ClipSnap) -> Boolean): List<CopiedClip> =
-        q.video.flatMapIndexed { i, t -> t.clips.filter(keep).map { CopiedClip(it, true, i) } } +
-            q.audio.flatMapIndexed { i, t -> t.clips.filter(keep).map { CopiedClip(it, false, i) } }
+        q.video.flatMapIndexed { i, t -> t.clips.filter(keep).map { CopiedClip(it, true, i, t.id) } } +
+            q.audio.flatMapIndexed { i, t -> t.clips.filter(keep).map { CopiedClip(it, false, i, t.id) } }
 
     /**
      * Copy: the clips [ids] with their linked sound, onto the engine's clipboard. They stay copied until something else
@@ -1073,14 +1073,26 @@ class ProjectController(
         val fps = snapshot.fps.takeIf { it > 0.0 } ?: 25.0
         val at = Math.round(atSec.coerceAtLeast(0.0) * fps) / fps
         val before = (q0.video + q0.audio).flatMap { it.clips }.mapTo(HashSet()) { it.id }
+        // (the engine pastes by the track's number: tracks deleted under it since the copy, that number is another track –
+        // the paste would write over what lies there)
+        if (copied.any { c -> (if (c.video) q0.video else q0.audio).getOrNull(c.track)?.let { it.id != c.trackId } == true }) {
+            onMessage(Str.t(R.string.clipboard_tracks_changed)); return@withLock
+        }
         var failed: String? = null
+        val top = undoTop()
+        // a track the clips came from is gone (deleted since the copy): made again. The engine takes the kind's last track
+        // instead, and a paste of a clip from V2 wrote over the film on V1
+        val addV = (copied.filter { it.video }.maxOfOrNull { it.track } ?: -1) + 1 - q0.video.size
+        val addA = (copied.filter { !it.video }.maxOfOrNull { it.track } ?: -1) + 1 - q0.audio.size
         group(Str.t(if (insert) R.string.projectcontroller_undo_paste_insert else R.string.projectcontroller_undo_paste)) {
-            engine.tryExec("playhead.set", JSONObject().put("time", frameTicks(at))).onFailure { failed = it.message }
+            if (addV > 0 || addA > 0) failed = engine.tryExec("sequence.addTracks", JSONObject().put("video", addV.coerceAtLeast(0)).put("audio", addA.coerceAtLeast(0))).complaint()
+            if (failed == null) engine.tryExec("playhead.set", JSONObject().put("time", frameTicks(at))).onFailure { failed = it.message }
             if (failed == null) engine.tryExec(if (insert) "edit.pasteInsert" else "edit.paste", JSONObject()).onFailure { failed = it.message }
         }
         // the playhead stays where the paste was made: what was pasted lies from it and on to the right. The engine moves
         // its own playhead to the end of what it pasted; taken over, the pasted clip lay behind the playhead – in the
         // centred view out of sight to its left – as if it had been put in before the playhead. The engine's is put back
+        if (failed != null) rollBackTo(top)
         engine.tryExec("playhead.set", JSONObject().put("time", frameTicks(at)))
         refresh()
         if (failed != null) { onMessage(friendly(failed)); return@withLock }
@@ -1202,7 +1214,7 @@ class ProjectController(
     /** The engine's exact tick for a time it reported itself (seconds as f64 – round-trips exactly). */
     private fun exactTicks(sec: Double): Long = Math.round(sec * TICKS_PER_SECOND)
 
-    private fun clipSnap(id: Long): ClipSnap? = snapshot.sequence?.let { it.video + it.audio }?.flatMap { it.clips }?.firstOrNull { it.id == id }
+    private fun clipSnap(id: Long, from: Snapshot = snapshot): ClipSnap? = from.sequence?.let { it.video + it.audio }?.flatMap { it.clips }?.firstOrNull { it.id == id }
 
     /**
      * A timeline edit as one undo step, then removal of clips shorter than half a frame
@@ -1325,11 +1337,13 @@ class ProjectController(
         // edits move them themselves)
         if (ripple && !state.magnetic && c != null) {
             scope.launch { editLock.withLock {
+                val top = undoTop()
+                var failed: String? = null
                 group(Str.t(R.string.projectcontroller_undo_trim)) {
-                    engine.tryExec("timeline.trim", p).onFailure { onMessage(friendly(it.message)) }
-                    rippleCaptions(old.id, c.start + c.duration)
-                    sweepSlivers()
+                    failed = engine.tryExec("timeline.trim", p).complaint() ?: rippleCaptions(old.id, c.start, c.start + c.duration, if (abs(inDelta) > 0.0001f) Ripple.START else Ripple.END)
+                    if (failed == null) sweepSlivers()
                 }
+                failed?.let { rollBackTo(top); onMessage(friendly(it)) }
                 refresh()
             } }
             return
@@ -1341,16 +1355,20 @@ class ProjectController(
      * After a ripple edit on tracks that moved the end of clip [id] from [oldEnd] (s): the captions from there on move by
      * as much – they are sync-locked as the engine's ripple delete has them (it moved them, a ripple trim or a speed
      * change didn't, so the captions fell out of step with the speech after the clip). The caller holds [editLock].
+     *
+     * A clip made shorter: a caption still shown at its new end ends where the next one now begins. What becomes of the
+     * clip's own captions ([from]–[oldEnd]) goes by [how] it changed ([Ripple]). Returns the engine's complaint, or null.
      */
-    private suspend fun rippleCaptions(id: Long, oldEnd: Double) {
-        val q = engine.snapshot().sequence ?: return
-        val c = (q.video + q.audio).flatMap { it.clips }.firstOrNull { it.id == id } ?: return
-        val f = Math.round((c.start + c.duration - oldEnd) * snapshot.fps)
-        if (f == 0L) return
-        val ids = (q.captions + q.hiddenCaptions).filter { it.start >= oldEnd - 1e-3 }.map { it.id }
-        if (ids.isEmpty()) return
-        engine.tryExec("captions.move", JSONObject().put("captions", JSONArray(ids)).put("deltaFrames", f))
-            .onFailure { se.gendut.klipp.CrashReport.note("ripple: captions not moved: ${it.message}") }
+    private suspend fun rippleCaptions(id: Long, from: Double, oldEnd: Double, how: Ripple): String? {
+        val q = engine.snapshot().sequence ?: return null
+        val c = (q.video + q.audio).flatMap { it.clips }.firstOrNull { it.id == id } ?: return null
+        val fps = snapshot.fps.takeIf { it > 0.0 } ?: return null
+        val a = Math.round(from * fps); val e0 = Math.round(oldEnd * fps); val e1 = Math.round((c.start + c.duration) * fps)
+        // (the captions are the film's words: the first tracks' clip, not a picture or a sound laid over it)
+        val words = listOfNotNull(q.video.firstOrNull(), q.audio.firstOrNull()).any { t -> t.clips.any { it.id == id } }
+        val caps = captionFrames()
+        val r = CaptionTimes.ripple(caps, a, e0, e1, how.takeIf { words || it != Ripple.START } ?: Ripple.END)
+        return placeCaptions(caps, r.first, r.second)
     }
 
     /** Clips created by a new edit (the color page forgets an old grade on the same id). */
@@ -1381,6 +1399,8 @@ class ProjectController(
             val q0 = engine.snapshot().sequence
             val track = q0?.let { (it.video + it.audio).firstOrNull { t -> t.clips.any { c -> c.id == id } }?.id }
             val len0 = trackEnd(q0)
+            val top = undoTop()
+            var failed: String? = null
             group(Str.t(R.string.app_freeze), on = pre != null) {
                 engine.tryExec("clip.insertFrameHoldSegment", JSONObject().put("clip", id).put("time", frameTicks(at.toDouble())).put("seconds", seconds.toDouble()))
                     .onFailure { onMessage(Str.t(R.string.projectcontroller_freeze_failed, friendly(it.message))) }
@@ -1392,13 +1412,15 @@ class ProjectController(
                     val storyTracks = q0?.let { q -> (q.video + q.audio).filter { t -> t.clips.any { it.id in pre.primary } }.map { it.id } }.orEmpty().toSet()
                     val cutOff = engine.snapshot().sequence?.let { q -> (q.video + q.audio).filter { it.id !in storyTracks }.flatMap { it.clips } }.orEmpty()
                         .map { it.id }.filter { it !in before }
-                    if (cutOff.isNotEmpty()) engine.tryExec("edit.clear", JSONObject().put("clips", JSONArray(cutOff)))
+                    if (cutOff.isNotEmpty()) failed = engine.tryExec("edit.clear", JSONObject().put("clips", JSONArray(cutOff))).complaint()
+                    if (failed != null) return@group
                     val q1 = engine.snapshot().sequence
                     val end1 = q1?.let { (it.video + it.audio).firstOrNull { t -> t.id == track } }?.clips?.maxOfOrNull { it.start + it.duration } ?: len0
                     val grown = end1 - len0
-                    followStoryline(pre.openAt(at, grown.toFloat()), pre.primary)
+                    followStoryline(pre.openAt(at, grown.toFloat()), pre.primary)?.let { failed = it }
                 }
             }
+            failed?.let { rollBackTo(top); pendingTails.clear(); onMessage(friendly(it)) }
             // the freeze frame (pendingTails) and the clip's second half get the clip's grade, as a split's pieces do; the
             // pieces the insert cut off the clips on other tracks keep theirs (SplitTails) – every new clip was given the
             // frozen clip's, over the right one
@@ -1524,12 +1546,19 @@ class ProjectController(
                 val top = undoTop()
                 var failed: Throwable? = null
                 group(Str.t(R.string.projectcontroller_undo_move)) {
+                    val caps = if (insert && moves.isNotEmpty() && captions.isNotEmpty()) captionFrames() else null
                     if (moves.isNotEmpty()) {
                         val arr = JSONArray()
                         for ((c, start, track) in moves) arr.put(JSONObject().put("clip", c.id).put("track", engineTrack(track)).put("time", frameTicks(start.toDouble())))
                         failed = engine.tryExec("timeline.move", JSONObject().put("moves", arr).put("insert", insert).put("linked", false)).exceptionOrNull()
                     }
-                    if (failed == null && captions.isNotEmpty() && f != 0L) {
+                    if (failed == null && caps != null) {
+                        // (an insert has moved the captions after it already, the group's own among them: each of those is
+                        // put where the group went, not moved once more on top of that)
+                        val lead = moves.first().first
+                        val by = clipSnap(lead.id, engine.snapshot())?.let { Math.round((it.start - lead.start) * snapshot.fps) } ?: f
+                        placeCaptions(captionFrames(), caps.filter { it.id in captions }.associate { it.id to (it.start + by to it.end + by) })?.let { failed = IllegalStateException(it) }
+                    } else if (failed == null && captions.isNotEmpty() && f != 0L) {
                         failed = engine.tryExec("captions.move", JSONObject().put("captions", JSONArray().apply { captions.forEach { put(it) } }).put("deltaFrames", f)).exceptionOrNull()
                     }
                     if (failed == null) sweepSlivers()
@@ -1715,37 +1744,42 @@ class ProjectController(
         if (lost > 0) onMessage(Str.t(R.string.magnetic_transition_not_kept))
     }
 
-    /** The captions the plan moves or takes away (best effort: a caption that cannot go is noted, the edit stands). */
-    private suspend fun moveCaptions(p: se.gendut.klipp.MPlan) {
-        if (p.captionsRemoved.isNotEmpty()) engine.tryExec("captions.delete", JSONObject().put("captions", JSONArray(p.captionsRemoved.toList())))
-            .onFailure { se.gendut.klipp.CrashReport.note("magnetic: captions not deleted: ${it.message}") }
-        if (p.captionShift.isEmpty()) return
-        val q = engine.snapshot().sequence ?: return
-        val fps = snapshot.fps.takeIf { it > 0.0 } ?: return
-        val caps = (q.captions + q.hiddenCaptions).associateBy { it.id }
-        val moves = p.captionShift.entries.mapNotNull { (id, d) -> caps[id]?.let { c -> Triple(c, frames(d), Math.round(c.start * fps)) } }.filter { it.second != 0L }
-        if (moves.isEmpty()) return
+    /** The captions the plan moves or takes away. Returns the engine's complaint, or null. */
+    private suspend fun moveCaptions(p: se.gendut.klipp.MPlan): String? {
+        if (p.captionsRemoved.isEmpty() && p.captionShift.isEmpty()) return null
+        val caps = captionFrames()
+        val gone = caps.map { it.id }.filter { it in p.captionsRemoved }
+        if (gone.isNotEmpty()) engine.tryExec("captions.delete", JSONObject().put("captions", JSONArray(gone))).complaint()?.let { return it }
+        return placeCaptions(caps.filter { it.id !in p.captionsRemoved }, caps.filter { it.id !in p.captionsRemoved }.mapNotNull { c -> p.captionShift[c.id]?.let { d -> frames(d) }?.takeIf { it != 0L }?.let { c.id to (c.start + it to c.end + it) } }.toMap(), p.captionsCut)
+    }
+
+    /** The timeline's captions, shown and hidden, in whole frames as the engine has them now – not those on locked tracks. */
+    private suspend fun captionFrames(): List<CaptionTimes.Cap> {
+        val q = engine.snapshot().sequence ?: return emptyList()
+        val fps = snapshot.fps.takeIf { it > 0.0 } ?: return emptyList()
+        val locked = q.captionTracks.filter { it.locked }.mapTo(HashSet()) { it.id }
+        return (q.captions + q.hiddenCaptions).filter { it.track !in locked }.map { c -> Math.round(c.start * fps).let { s -> CaptionTimes.Cap(c.id, c.track, s, Math.round(c.end * fps).coerceAtLeast(s + 1)) } }
+    }
+
+    /**
+     * Captions put at the times [want] (frames), the others where they are ([CaptionTimes]; [cut]: those that give way).
+     * Returns the engine's complaint, or null – the caller takes the edit back: captions left halfway are out of step with
+     * the film, or parked after its end.
+     */
+    private suspend fun placeCaptions(all: List<CaptionTimes.Cap>, want: Map<Long, Pair<Long, Long>>, cut: Set<Long> = emptySet()): String? {
+        if (want.isEmpty()) return null
+        val fit = CaptionTimes.fit(all, want, cut) ?: return Str.t(R.string.projectcontroller_captions_no_room)
+        if (fit.gone.isNotEmpty()) engine.tryExec("captions.delete", JSONObject().put("captions", JSONArray(fit.gone.toList()))).complaint()?.let { return it }
         // Each caption to its place by its times: the engine's move stops a caption at its neighbour on the track, so
         // captions changing order (one going on past another going back – a clip moved back before the clips after a
         // freeze frame) stayed where they were. First all of them out of the way, past the film's end and every
         // caption, then each to its place: none meets one still to go.
-        val park = Math.round((maxOf(q.duration, (q.captions + q.hiddenCaptions).maxOfOrNull { it.end } ?: 0.0) + 100.0) * fps)
-        val lens = moves.associate { (c, _, f0) -> c.id to (Math.round(c.end * fps) - f0).coerceAtLeast(1L) }
-        var at = park
-        for ((c, _, _) in moves) {
-            engine.tryExec("captions.setTimes", JSONObject().put("caption", c.id).put("startFrame", at).put("endFrame", at + lens.getValue(c.id)))
-                .onFailure { se.gendut.klipp.CrashReport.note("magnetic: caption ${c.id} not set aside: ${it.message}") }
-            at += lens.getValue(c.id) + fps.toLong()
-        }
-        for ((c, f, f0) in moves) {
-            val to = (f0 + f).coerceAtLeast(0L)
-            engine.tryExec("captions.setTimes", JSONObject().put("caption", c.id).put("startFrame", to).put("endFrame", to + lens.getValue(c.id)))
-                .onFailure {
-                    se.gendut.klipp.CrashReport.note("magnetic: caption ${c.id} not moved: ${it.message}")
-                    // (back where it was rather than left past the end)
-                    engine.tryExec("captions.setTimes", JSONObject().put("caption", c.id).put("startFrame", f0).put("endFrame", f0 + lens.getValue(c.id)))
-                }
-        }
+        val fps = Math.round(snapshot.fps).coerceAtLeast(1L)
+        var at = maxOf(all.maxOf { it.end }, fit.times.values.maxOfOrNull { it.second } ?: 0L, Math.round((snapshot.sequence?.duration ?: 0.0) * snapshot.fps)) + 100 * fps
+        suspend fun put(id: Long, s: Long, e: Long) = engine.tryExec("captions.setTimes", JSONObject().put("caption", id).put("startFrame", s).put("endFrame", e)).complaint()
+        for ((id, t) in fit.times) { put(id, at, at + t.second - t.first)?.let { return it }; at += t.second - t.first + fps }
+        for ((id, t) in fit.times) put(id, t.first, t.second)?.let { return it }
+        return null
     }
 
     /** The engine's name of the lane ([video], [level]): V1, A2 … */
@@ -1763,8 +1797,7 @@ class ProjectController(
         carryOutClips(p, q0)?.let { return it }
         restoreTransitions(q0)
         carryTransitions(p)
-        moveCaptions(p)
-        return null
+        return moveCaptions(p)
     }
 
     /**
@@ -2556,6 +2589,7 @@ class ProjectController(
         // (what was copied belongs to the project it was copied in: its clips are of that project's files)
         copied = emptyList()
         state.clipboard = null
+        AudioRenders.forgetProject()
         relinkDoubts = emptyList()
         uris.clear()
         offline.clear()
@@ -3443,6 +3477,12 @@ class ProjectController(
         var grouped = false
         var made = emptyList<Long>()
         editLock.withLock {
+            // all of the ramp or none: a piece the engine refused (a title on a sync-locked track in the way) left the clip
+            // cut in pieces, some at their new speed and some not
+            val top = undoTop()
+            var failed: String? = null
+            // (magnetic: what follows on the storyline moves on with what hangs on it, as after a speed change)
+            val pre = if (state.magnetic) magNow() else null
             group(Str.t(R.string.projectcontroller_undo_speed_ramp)) {
                 val q0 = snapshot.sequence ?: return@group
                 val tracks = q0.video + q0.audio
@@ -3456,7 +3496,7 @@ class ProjectController(
                 var cur = q0
                 for (t in plan.cuts) {
                     val at = (cur.video + cur.audio).firstOrNull { it.id == tr.id }?.clips?.firstOrNull { t > it.start + 1e-4 && t < it.start + it.duration - 1e-4 } ?: continue
-                    engine.tryExec("timeline.razor", JSONObject().put("time", frameTicks(t)).put("clip", at.id)).onFailure { onMessage(friendly(it.message)) }
+                    engine.tryExec("timeline.razor", JSONObject().put("time", frameTicks(t)).put("clip", at.id)).complaint()?.let { failed = it; return@group }
                     cur = engine.snapshot().sequence ?: break
                 }
                 val q = cur
@@ -3469,10 +3509,15 @@ class ProjectController(
                     val ids = JSONArray().put(p.id)
                     // linked audio (same link group, same start) gets the same speed
                     p.link?.let { l -> all.filter { it.id != p.id && it.link == l && kotlin.math.abs(it.start - p.start) < 1e-3 }.forEach { ids.put(it.id) } }
-                    engine.tryExec("clip.speedDuration", JSONObject().put("clips", ids).put("speed", speed).put("reverse", p.reverse).put("ripple", true)).onFailure { onMessage(friendly(it.message)) }
+                    engine.tryExec("clip.speedDuration", JSONObject().put("clips", ids).put("speed", speed).put("reverse", p.reverse).put("ripple", true)).complaint()?.let { failed = it; return@group }
                 }
                 // (on tracks the captions after the clip go along – see rippleCaptions)
-                if (!state.magnetic) pieces.lastOrNull()?.let { rippleCaptions(it.id, c.start + c.duration) }
+                failed = if (pre == null) pieces.lastOrNull()?.let { rippleCaptions(it.id, c.start, c.start + c.duration, Ripple.SPEED) }
+                else if (pre.leadOf(clipId) != clipId) null
+                else pieces.lastOrNull()?.let { clipSnap(it.id, engine.snapshot()) }?.let { last ->
+                    followStoryline(pre.trim(clipId, false, (last.start + last.duration - c.start - c.duration).toFloat()), pre.primary)
+                }
+                if (failed != null) return@group
                 // the ramp as one compound clip: a tap on a piece selects them all, and the ramp is moved, copied and deleted
                 // as one – its pieces (a dozen and more, a quarter of a second each) were loose clips to keep together by
                 // hand, and one left behind or moved alone broke the ramp. A clip that was in a compound clip keeps that one
@@ -3483,6 +3528,7 @@ class ProjectController(
                     grouped = true
                 }
             }
+            failed?.let { rollBackTo(top); made = emptyList(); onMessage(friendly(it)) }
         }
         refresh()
         // the pieces keep the clip's grade, key and the rest – handed on after the timeline is read, not before: the read
@@ -3505,10 +3551,12 @@ class ProjectController(
      * connected clips and captions go where [plan] (made from the timeline before it) puts them – those hanging on the
      * clips after it move on with them. Inside the edit's group.
      */
-    private suspend fun followStoryline(plan: se.gendut.klipp.MPlan?, primary: Set<Long>) {
-        val p = plan?.connectedOnly(primary) ?: return
-        val err = try { carryOut(p) } catch (e: CancellationException) { throw e } catch (e: Exception) { e.message }
-        if (err != null) { se.gendut.klipp.CrashReport.note("magnetic follow failed: $err"); onMessage(friendly(err)) }
+    private suspend fun followStoryline(plan: se.gendut.klipp.MPlan?, primary: Set<Long>): String? {
+        // (no words are gone: a freeze frame or another speed, not a trim – every caption keeps its place in the order)
+        val p = plan?.connectedOnly(primary)?.copy(captionsCut = emptySet()) ?: return null
+        val err = try { carryOut(p) } catch (e: CancellationException) { throw e } catch (e: Exception) { e.message ?: Str.t(R.string.projectcontroller_edit_failed) }
+        if (err != null) se.gendut.klipp.CrashReport.note("magnetic follow failed: $err")
+        return err
     }
 
     fun setSpeed(clipId: Long, percent: Double) = speedEdit(clipId) { percent }
@@ -3542,21 +3590,26 @@ class ProjectController(
             val all = engine.snapshot().sequence?.let { q -> q.video + q.audio }?.flatMap { it.clips }.orEmpty()
             val ids = JSONArray().put(clipId)
             if (pre.leadOf(clipId) == clipId) c.link?.let { l -> all.filter { it.id != clipId && it.link == l && abs(it.start - c.start) < 1e-3 }.forEach { ids.put(it.id) } }
+            val top = undoTop()
+            var failed: String? = null
             group(Str.t(R.string.projectcontroller_undo_speed)) {
-                engine.tryExec("clip.speedDuration", JSONObject().put("clips", ids).put("speed", percent).put("reverse", reverse).put("ripple", true))
-                    .onFailure { onMessage(friendly(it.message)) }
+                failed = engine.tryExec("clip.speedDuration", JSONObject().put("clips", ids).put("speed", percent).put("reverse", reverse).put("ripple", true)).complaint()
+                if (failed != null) return@group
                 val now = engine.snapshot().sequence?.let { q -> q.video + q.audio }?.flatMap { it.clips }?.firstOrNull { it.id == clipId }
-                if (now != null && pre.leadOf(clipId) == clipId) followStoryline(pre.trim(clipId, false, (now.duration - c.duration).toFloat()), pre.primary)
+                if (now != null && pre.leadOf(clipId) == clipId) failed = followStoryline(pre.trim(clipId, false, (now.duration - c.duration).toFloat()), pre.primary)
             }
+            failed?.let { rollBackTo(top); onMessage(friendly(it)) }
             refresh()
             return@withLock
         }
         // (on tracks the captions after the clip go along – see rippleCaptions)
+        val top = undoTop()
+        var failed: String? = null
         group(Str.t(R.string.projectcontroller_undo_speed), on = c != null && !state.magnetic) {
-            engine.tryExec("clip.speedDuration", JSONObject().put("clips", JSONArray().put(clipId)).put("speed", percent).put("reverse", reverse).put("ripple", true))
-                .onFailure { onMessage(friendly(it.message)) }
-            if (c != null && !state.magnetic) rippleCaptions(clipId, c.start + c.duration)
+            failed = engine.tryExec("clip.speedDuration", JSONObject().put("clips", JSONArray().put(clipId)).put("speed", percent).put("reverse", reverse).put("ripple", true)).complaint()
+            if (failed == null && c != null && !state.magnetic) failed = rippleCaptions(clipId, c.start, c.start + c.duration, Ripple.SPEED)
         }
+        failed?.let { rollBackTo(top); onMessage(friendly(it)) }
         refresh()
     } }
 

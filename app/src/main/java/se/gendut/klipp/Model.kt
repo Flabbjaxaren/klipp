@@ -1149,6 +1149,9 @@ class EditorState(initial: List<Clip> = initialClips()) {
 
     /** Move the whole group (selected clips and captions) [dt] seconds – one undo step. */
     fun moveGroup(dt: Float, insert: Boolean) {
+        // (magnetic: the captions hang on the clips and go with them, whichever was taken hold of – an ordinary move wrote
+        // over the clips it landed on)
+        if (magnetic && clips.any { it.id in multi }) { magMoveBlock(multi, dt, multiCaptions); return }
         val caps = multiCaptions.filter { id -> captions.any { it.id == id } }
         if (caps.isEmpty()) { moveMarked(dt, insert); return }
         val list = clips.filter { it.id in multi && !locked(it.track) }
