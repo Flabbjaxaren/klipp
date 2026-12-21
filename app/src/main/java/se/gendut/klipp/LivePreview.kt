@@ -557,7 +557,7 @@ private fun LivePreviewOf(
         if (c.text != null) titleFailed[c.id] == true || (halves[c.id]?.let { TitleBitmaps.cached(it, w / 2, h / 2) } ?: titles[c.id]) != null
         else if (c.id in ungraded) stillFor(c) != null else stillFor(c) != null && gradedFor(c) != null
     }
-    val ready = PreviewPaint.draws(allReady, force, playerShowing, hasScene[0])
+    val ready = PreviewPaint.draws(allReady, force, playerShowing, hasScene[0], state.playing)
     // the picture behind the playhead (a clip just scrubbed into, its still not there yet): the last one stays, and the
     // titles over it are drawn for its time – not the player's older frame under the new place's titles
     val behind = !ready || (bottom != null && bottomImg == null)
@@ -577,7 +577,8 @@ private fun LivePreviewOf(
     if (!ready) {
         val img = lastBottom[0]
         // (forced with no frame of the player's: the last whole picture stands until the new one is graded)
-        if ((stale != null || (force && !playerShowing)) && hasScene[0]) Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
+        // (in a gap there is no clip to stand in for: the clip before it isn't shown behind a title being drawn)
+        if ((stale != null || (force && !playerShowing && bottom != null)) && hasScene[0]) Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
             drawRect(Color.Black)
             drawLayer(lastScene)
         } else if (stale != null && img != null) Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) {
@@ -961,7 +962,9 @@ internal object PreviewPaint {
      * Whether the preview draws its stills: when every clip's (graded) still is ready – or, forced (a rebuild, a new
      * look), when there is nothing else to show: no frame of the player's and no last whole picture of its own. A forced
      * preview drew regardless, black and then the raw still over the player's valid frame.
+     * [playing]: the player is being built again in the middle of playback (a mask, a node) – its last frame still stands
+     * on the surface until the new one's first: only a finished still goes over it, never black (a blink of 0.15 s).
      */
-    fun draws(allReady: Boolean, force: Boolean, playerShowing: Boolean, hasLastPicture: Boolean): Boolean =
-        allReady || (force && !playerShowing && !hasLastPicture)
+    fun draws(allReady: Boolean, force: Boolean, playerShowing: Boolean, hasLastPicture: Boolean, playing: Boolean = false): Boolean =
+        allReady || (force && !playerShowing && !hasLastPicture && !playing)
 }

@@ -1192,7 +1192,7 @@ fun usesBlendModes(): Boolean = LocalGradeState.current?.grades?.values?.any { i
  */
 @Composable
 fun rememberLookPath(controller: se.gendut.klipp.engine.ProjectController, playback: ProgramPlayback, state: EditorState, gs: GradeState?): se.gendut.klipp.engine.LookPath {
-    val plan = rememberPreviewPlan(controller, state, { gs?.grades?.get(it) }, gs?.revision)
+    val plan = rememberPreviewPlan(controller, state, playback.planGrades::get, playback.planGrades)
     val path = se.gendut.klipp.engine.LookOrder.current(playback.look.isNeutral, stacked = plan?.needsCompositor == true)
     val onScreen = path == se.gendut.klipp.engine.LookPath.SCREEN
     LaunchedEffect(path) {
@@ -1273,7 +1273,7 @@ fun ProgramStack(
             gradesKey = gs?.revision, titles = !screen, stackOnlyRendered = se.gendut.klipp.engine.LookOrder.stackOnlyRendered(path))
     }
     // (the matte outside the look, as in the export: its bars stay black)
-    if (screen) { MatteOverlay(state); ProgramTitles(controller, state, { gs?.grades?.get(it) }, gs?.revision) }
+    if (screen) { MatteOverlay(state); ProgramTitles(controller, state, playback.planGrades::get, playback.planGrades) }
     // Same cut, scrub, grade and surface-reload handling in the editor and full screen.
     LivePreview(controller, state, gs = gs, look = previewLook,
         // Play can be pressed before the new decoder has produced a frame.

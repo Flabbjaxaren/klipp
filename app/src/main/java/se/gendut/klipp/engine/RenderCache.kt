@@ -522,7 +522,9 @@ object RenderCache {
             val next = ordered.getOrNull(i + 1) ?: break
             if (kotlin.math.abs(next.start - s.end) > Layer.EDGE) continue
             if (Math.round(s.start * 1e6) in baseStarts || Math.round(next.start * 1e6) !in baseStarts) continue
-            if (s.clip?.let { gradeOf(it.id)?.layer?.isNone } == false) continue
+            // (nothing lies under it: a key, a mask or a crop shows black there in either player, and set or taken off it
+            // doesn't move the clip to the other one, a black blink while playing. Only a blend mode asks for its own)
+            if (s.clip?.let { gradeOf(it.id)?.layer?.blend }.let { it != null && it != BlendMode.NORMAL }) continue
             move.add(s)
         }
         if (move.isEmpty()) return plan

@@ -1741,8 +1741,9 @@ object LiveGrades {
         g.chain.filter { !it.isNeutral }.flatMap { n -> n.film?.let { f -> listOf(n.id, FILM_KEY, if (f.effectsOnly) 1 else 0) } ?: listOf(n.id) } +
             (g.stab?.let { listOf(STAB_KEY, it.hashCode()) } ?: emptyList()) +
             (g.mblur?.let { listOf(BLUR_KEY, it.hashCode()) } ?: emptyList()) +
-            // key/mask (values live) and the blend mode (a compositor setting)
-            (g.layer?.let { l -> listOf(LAYER_KEY, if (l.hasAlpha) 1 else 0, l.blend.ordinal, if (l.mask?.animated == true || l.crop?.animated == true) 1 else 0) } ?: emptyList())
+            // key/mask (values live) and the blend mode (a compositor setting); the key has a pass of its own: green screen
+            // put on a clip with a mask already was never drawn
+            (g.layer?.let { l -> listOf(LAYER_KEY, if (l.hasAlpha) 1 else 0, if (l.key != null) 1 else 0, l.blend.ordinal, if (l.mask?.animated == true || l.crop?.animated == true) 1 else 0) } ?: emptyList())
 
     private const val STAB_KEY = -2
     private const val BLUR_KEY = -5

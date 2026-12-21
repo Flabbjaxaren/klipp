@@ -142,6 +142,28 @@ class LiveLanesTest {
         assertSame(p, RenderCache.playPlan(p, emptyList(), emptyList(), 30.0, gradeOf = { grade }))
     }
 
+    /**
+     * The main player shows a plan's last layer, the layers over it the others. Planned with the same grades each clip has
+     * one player; with grades of two moments (a blend mode just set or taken off) it had two, or none – so both
+     * plan with the main player's ([se.gendut.klipp.engine.ProgramPlayback.planGrades]).
+     */
+    @Test fun aClipHasOnePlayerOnlyWhenBothPlanWithTheSameGrades() {
+        val clip = se.gendut.klipp.engine.ClipSnap(7, 1, "upper", 0.0, 11.3, 0.0, 1.0, null)
+        val p = plan(listOf(seg(0.0, 11.3).copy(clip = clip)), listOf(seg(11.3, 16.0)))
+        fun planned(l: se.gendut.klipp.engine.LayerFx?) =
+            RenderCache.playPlan(p, emptyList(), emptyList(), 30.0, gradeOf = { id -> l?.takeIf { id == 7L }?.let { se.gendut.klipp.engine.ClipGrade(layer = it) } })
+        fun players(main: se.gendut.klipp.engine.LayerFx?, over: se.gendut.klipp.engine.LayerFx?) =
+            planned(main).layers.last().segs.count { it.clip?.id == 7L } + planned(over).layers.dropLast(1).sumOf { l -> l.segs.count { it.clip?.id == 7L } }
+        val alpha = listOf(null, se.gendut.klipp.engine.LayerFx(mask = se.gendut.klipp.engine.LayerMask()),
+            se.gendut.klipp.engine.LayerFx(crop = se.gendut.klipp.engine.LayerMask()), se.gendut.klipp.engine.LayerFx(key = se.gendut.klipp.engine.ChromaKey()))
+        val blend = se.gendut.klipp.engine.LayerFx(blend = se.gendut.klipp.engine.BlendMode.MULTIPLY)
+        for (l in alpha + blend) assertEquals("$l", 1, players(l, l))
+        // a key, a mask or a crop over nothing never moves the clip: one player whatever each knows of it
+        for (x in alpha) for (y in alpha) { assertEquals("$x, $y", 1, players(x, y)); assertEquals(1, planned(x).layers.size) }
+        assertEquals("a blend mode just set", 2, players(null, blend))
+        assertEquals("a blend mode just taken off", 0, players(blend, null))
+    }
+
     @Test fun upperStartsAtBaseOutAndLaterOverlapsAnotherBaseClip() {
         val cut = 238 / 30.0
         val resume = 311 / 30.0

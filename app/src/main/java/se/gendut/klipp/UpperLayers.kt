@@ -76,7 +76,9 @@ fun UpperLayers(
     stackOnlyRendered: Boolean = false,
     playback: se.gendut.klipp.engine.ProgramPlayback? = null,
 ) {
-    val planned = rememberPreviewPlanAndWait(controller, state, gradeOf, gradesKey, stackOnlyRendered)
+    // which player shows a clip: as the main player's composition was planned; how it looks: the newest grades
+    val planGrades = playback?.planGrades
+    val planned = rememberPreviewPlanAndWait(controller, state, if (planGrades != null) planGrades::get else gradeOf, planGrades ?: gradesKey, stackOnlyRendered)
     val plan = planned.first ?: return
     val repeated = remember(plan) { se.gendut.klipp.engine.Occlusion.repeatedIds(plan.layers) }
     val covered = remember(controller, plan) {
@@ -109,9 +111,12 @@ fun UpperLayers(
         // CutTrace.stabHandoff). Stabilized clips are covered since the layer's clock was fixed (plan risk 6, measured with
         // a shaking frame-coded clip: the background stands within 2 px through the layer's second, as in the main player)
         val stabilized = plan.layers.lastOrNull()?.segs.orEmpty().mapNotNull { it.clip?.id }.filter { id -> gradeOf(id)?.mblur != null }
+        // (nor clips with a key, a mask or a crop: the main player's picture has them over black already, and their soft
+        // edges laid over it once more came out too bright)
+        val seeThrough = plan.layers.lastOrNull()?.segs.orEmpty().mapNotNull { it.clip?.id }.filter { id -> gradeOf(id)?.layer?.hasAlpha == true }
         if (TRACE.on) for (l in plan.layers) TRACE.log("plan", "layer=${l.name} " + l.segs.joinToString(" ") { sg -> "%.2f+%.2f:%d%s%s".format(java.util.Locale.ROOT, sg.start, sg.dur, sg.src.item, if (sg.hasFx) "fx" else "", if (sg.ramp != null) "ramp" else "") })
         val oneRenderer = se.gendut.klipp.engine.LiveCuts.oneRenderer
-        val handoff = remember(plan, se.gendut.klipp.engine.Proxies.revision, stabilized, se.gendut.klipp.engine.CutTrace.stabHandoff, oneRenderer, se.gendut.klipp.engine.HoldVideos.revision) {
+        val handoff = remember(plan, se.gendut.klipp.engine.Proxies.revision, stabilized, seeThrough, se.gendut.klipp.engine.CutTrace.stabHandoff, oneRenderer, se.gendut.klipp.engine.HoldVideos.revision) {
             plan.layers.lastOrNull()?.let { base ->
                 Handoff.layer(base, oneRenderer, gapPlayed = { p, n ->
                     se.gendut.klipp.engine.LiveCuts.gapAsVideo(n.start - (p?.end ?: 0.0), p?.let { controller.uriOf(it.src.item) }, controller.uriOf(n.src.item))
@@ -119,6 +124,7 @@ fun UpperLayers(
                     (sg.src as? se.gendut.klipp.engine.SegSrc.Still)?.let { st -> se.gendut.klipp.engine.HoldVideos.playable(controller.uriOf(st.item), st.sec, st.pick, sg.dur) } == true
                 }) { s ->
                     val u = controller.uriOf(s.src.item) ?: return@layer false
+                    if (s.clip?.id in seeThrough) return@layer false
                     // (diagnostics: CutTrace.stabHandoff lets clips with motion blur in, to measure them first)
                     if (s.clip?.id in stabilized && !se.gendut.klipp.engine.CutTrace.stabHandoff) return@layer false
                     // originals without a proxy: HDR is tone mapped differently in the two players, and a heavy codec (APV,

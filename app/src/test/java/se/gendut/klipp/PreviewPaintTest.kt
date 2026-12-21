@@ -17,4 +17,17 @@ class PreviewPaintTest {
         assertTrue(PreviewPaint.draws(allReady = true, force = false, playerShowing = true, hasLastPicture = false))
         assertFalse(PreviewPaint.draws(allReady = false, force = false, playerShowing = false, hasLastPicture = false))
     }
+
+    /** The player built again while it plays: its last frame stands on the surface – black never goes over it. */
+    @Test fun aRebuildWhilePlayingNeverPaintsBlack() {
+        assertFalse(PreviewPaint.draws(allReady = false, force = true, playerShowing = false, hasLastPicture = false, playing = true))
+        assertTrue(PreviewPaint.draws(allReady = true, force = true, playerShowing = false, hasLastPicture = false, playing = true))
+    }
+
+    /** Green screen on a clip that has a mask already is a pass more: the player is built again for it. */
+    @Test fun aKeyBesideAMaskIsAnotherStructure() {
+        val mask = se.gendut.klipp.engine.LayerFx(mask = se.gendut.klipp.engine.LayerMask())
+        fun key(l: se.gendut.klipp.engine.LayerFx) = se.gendut.klipp.engine.LiveGrades.structureKey(mapOf(1L to se.gendut.klipp.engine.ClipGrade(layer = l)))
+        org.junit.Assert.assertNotEquals(key(mask), key(mask.copy(key = se.gendut.klipp.engine.ChromaKey())))
+    }
 }

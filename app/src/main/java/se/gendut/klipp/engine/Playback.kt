@@ -1654,6 +1654,13 @@ class ProgramPlayback(private val context: Context) {
     var masterBoostDb: Float = 0f
     /** The clips' grades (the color mode). */
     var grades: Map<Long, ClipGrade> = emptyMap()
+    /**
+     * The grades the playing composition was planned with: which player shows a clip hangs on them (a mask or a blend mode
+     * keeps it in a layer of its own, see RenderCache.playPlan). The layers over the main player plan with these, never
+     * with the newest: those reach the main player a moment later, and in between a clip had two players or none.
+     */
+    var planGrades by androidx.compose.runtime.mutableStateOf<Map<Long, ClipGrade>>(emptyMap())
+        private set
     private var shownGrades: Map<Long, ClipGrade>? = null
     /** The [LutStore.generation] the shown frame was drawn under: another LUT under a name in use needs a new frame. */
     private var shownLuts = -1
@@ -1749,6 +1756,7 @@ class ProgramPlayback(private val context: Context) {
             if ((grades !== shownGrades || lutGen != shownLuts) && !wantsPlayback) nudge()
             shownGrades = grades
             shownLuts = lutGen
+            planGrades = grades
             return null
         }
         shownGrades = grades
@@ -1782,6 +1790,7 @@ class ProgramPlayback(private val context: Context) {
             cancelStart()
             hasContent = false
             lastKey = key
+            planGrades = grades
             player.stop()
             return null
         }
@@ -1826,6 +1835,8 @@ class ProgramPlayback(private val context: Context) {
             // scrubbing mode only applies to the players that existed when it was turned on – the new ones (new build) get it too
             if (player.isScrubbingModeEnabled) { player.isScrubbingModeEnabled = false; player.isScrubbingModeEnabled = true }
             handed = true
+            // (from here the main player plays the new plan: the layers over it take the same one)
+            planGrades = grades
             player.prepare()
             hasContent = true
             if (wasPlaying) playWhenPrepared()
