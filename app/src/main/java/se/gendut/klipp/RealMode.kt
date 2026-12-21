@@ -558,6 +558,7 @@ fun PlaybackSync(
         var last = state.playhead
         // (left mid-scrub – the project closed: nothing stays "scrubbing", the titles go with the playhead)
         try { snapshotFlow { state.playhead }.collect { ph ->
+            if (se.gendut.klipp.BuildConfig.TEST_HOOKS && se.gendut.klipp.engine.CutTrace.on) se.gendut.klipp.engine.CutTrace.log("scrub", "ph=$ph")
             // playing: no scrub – one still settling is dropped (it sought and held the titles at its place while the film
             // played), and the titles go with the playhead
             if (state.playing) { last = ph; settle?.cancel(); settle = null; state.scrubbing = false; state.pictureAt = null; return@collect }

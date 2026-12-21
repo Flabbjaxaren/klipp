@@ -67,6 +67,12 @@ object ScrubFrames {
     internal fun dirName(key: String) = "s_" + CacheNames.id(key)
     private fun dirOf(key: String) = File(root, dirName(key))
 
+    /**
+     * What [media]'s frames are kept under, on disk and in memory: its address and generation. Building and looking up
+     * must ask the same way: the lookup went by the address alone, found nothing, and every scrub waited for the decoder.
+     */
+    internal fun keyOf(media: Uri) = media.toString() + "|" + SourceIds.tag(media)
+
     /** The file in a folder that names whose frames they are (written before the first frame). */
     private const val KEY_FILE = "key"
 
@@ -120,7 +126,7 @@ object ScrubFrames {
     fun ensure(context: Context, media: Uri) {
         init(context)
         // (with the source's generation, F08: frames of an older file are never shown for the new one)
-        val key = media.toString() + "|" + SourceIds.tag(media)
+        val key = keyOf(media)
         if (key in done || building.containsKey(key)) return
         val attempt = key + "|" + Proxies.videoUri(media)
         if (attempt in skipped) return
@@ -239,8 +245,12 @@ object ScrubFrames {
     }
 
     /** Time (s) of the nearest scrub frame within [lo]–[hi] and at most [maxGap] s from [sec]. */
-    fun nearestTime(media: Uri, sec: Double, lo: Double = 0.0, hi: Double = Double.MAX_VALUE, maxGap: Double = 0.5): Double? {
-        val m = index[media.toString()] ?: return null
+    fun nearestTime(media: Uri, sec: Double, lo: Double = 0.0, hi: Double = Double.MAX_VALUE, maxGap: Double = 0.5): Double? =
+        nearest(keyOf(media), sec, lo, hi, maxGap)
+
+    // (by the key: each lookup asks for it once – the file replaced halfway must not put its frame under the old one's name)
+    private fun nearest(key: String, sec: Double, lo: Double, hi: Double, maxGap: Double = 0.5): Double? {
+        val m = index[key] ?: return null
         val ms = (sec * 1000).toLong()
         val cands = listOfNotNull(m.floorKey(ms), m.ceilingKey(ms)).map { it / 1000.0 }
             .filter { it >= lo - 0.001 && it < hi && abs(it - sec) <= maxGap }
@@ -253,11 +263,12 @@ object ScrubFrames {
      * Without it the clip before's picture stayed for a moment under the titles of the new place.
      */
     fun peek(media: Uri, sec: Double, lo: Double = 0.0, hi: Double = Double.MAX_VALUE, read: Boolean = false): Pair<Double, ImageBitmap>? {
-        val t = nearestTime(media, sec, lo, hi) ?: return null
-        val k = "$media@${(t * 1000).roundToInt()}"
+        val key = keyOf(media)
+        val t = nearest(key, sec, lo, hi) ?: return null
+        val k = "$key@${(t * 1000).roundToInt()}"
         synchronized(memory) { memory[k] }?.let { return t to it }
         if (!read || k in unreadable) return null
-        val f = File(dirOf(media.toString()), "${(t * 1000).roundToInt()}.jpg")
+        val f = File(dirOf(key), "${(t * 1000).roundToInt()}.jpg")
         // (a file that can't be read is tried once, not at every frame drawn)
         val b = runCatching { BitmapFactory.decodeFile(f.path) }.getOrNull()?.asImageBitmap() ?: run { unreadable += k; return null }
         synchronized(memory) { memory[k] = b }
@@ -266,11 +277,12 @@ object ScrubFrames {
 
     /** The scrub frame nearest [sec] (from memory or disk, a few milliseconds). */
     suspend fun load(media: Uri, sec: Double, lo: Double = 0.0, hi: Double = Double.MAX_VALUE): Pair<Double, ImageBitmap>? {
-        val t = nearestTime(media, sec, lo, hi) ?: return null
-        val k = "$media@${(t * 1000).roundToInt()}"
+        val key = keyOf(media)
+        val t = nearest(key, sec, lo, hi) ?: return null
+        val k = "$key@${(t * 1000).roundToInt()}"
         synchronized(memory) { memory[k] }?.let { return t to it }
         return withContext(reader) {
-            val f = File(dirOf(media.toString()), "${(t * 1000).roundToInt()}.jpg")
+            val f = File(dirOf(key), "${(t * 1000).roundToInt()}.jpg")
             val b = runCatching { BitmapFactory.decodeFile(f.path) }.getOrNull()?.asImageBitmap() ?: return@withContext null
             synchronized(memory) { memory[k] = b }
             t to b
@@ -283,15 +295,16 @@ object ScrubFrames {
     fun prefetch(media: Uri, sec: Double, lo: Double, hi: Double) {
         // only the latest: the previous finger position's prefetch must not be queued ahead of the frame needed now
         prefetchJob?.cancel()
+        val key = keyOf(media)
         prefetchJob = scope.launch(prefetcher) {
             for (i in -3..6) {
                 if (!isActive) return@launch
                 val s = sec + i / PER_SEC.toDouble()
                 if (s < lo || s >= hi) continue
-                val t = nearestTime(media, s, lo, hi, 0.2) ?: continue
-                val k = "$media@${(t * 1000).roundToInt()}"
+                val t = nearest(key, s, lo, hi, 0.2) ?: continue
+                val k = "$key@${(t * 1000).roundToInt()}"
                 if (synchronized(memory) { memory.containsKey(k) }) continue
-                val f = File(dirOf(media.toString()), "${(t * 1000).roundToInt()}.jpg")
+                val f = File(dirOf(key), "${(t * 1000).roundToInt()}.jpg")
                 runCatching { BitmapFactory.decodeFile(f.path) }.getOrNull()?.let { b -> synchronized(memory) { memory[k] = b.asImageBitmap() } }
             }
         }

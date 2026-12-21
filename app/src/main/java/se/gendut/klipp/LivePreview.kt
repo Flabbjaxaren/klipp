@@ -334,6 +334,7 @@ private fun LivePreviewOf(
     // the preview rests, so a new drag never starts with a picture from an earlier one
     val lastBottom = remember { arrayOfNulls<ImageBitmap>(1) }
     val lastBottomAt = remember { floatArrayOf(Float.NaN) }
+    val lastBottomClip = remember { longArrayOf(-1L) }
     // the last whole picture drawn (the clip with the layers over it and its titles), kept for the moment a clip just
     // scrubbed into has no still yet: the bottom picture alone dropped the layers and titles for that moment – a frame of
     // the clip under without its picture-in-picture or title, measured on the vivo scrubbing back over a cut
@@ -355,6 +356,10 @@ private fun LivePreviewOf(
         }
     }
     val atCut = edge?.ids
+    // The exact picture is for a playhead that stands on the cut. While the finger moves the quick scrub stills and the last
+    // picture serve there as everywhere else: a drag over a cut (the magnet holds it there) waited for a full decode, and
+    // the player's picture from before the drag showed meanwhile.
+    val exactCut = atCut != null && !state.scrubbing
     val inspectingOut = edge != null && edge.slot < Math.round(state.playhead * controller.snapshot.fps)
     if (live == null && !state.scrubbing && gs?.live == null && gs?.shownKey == null && !force && atCut == null) {
         // the color page at rest: the still through the video chain is fetched ahead, so a drag starts with it
@@ -376,7 +381,7 @@ private fun LivePreviewOf(
     } else q.video.filter { it.enabled }.flatMap { tr -> tr.clips.filter { it.id in atCut } }
     val layers = visible.map { c -> c.at(t).copy(kf = emptyMap()).let { if (live != null && it.id == live.id) it.withLive(live) else it } }
     // latest frame per clip, with its own source time – shown until the next one is decoded (never black in between)
-    val frames = remember(edge) { mutableStateMapOf<Long, Pair<Double, ImageBitmap>>() }
+    val frames = remember(if (exactCut) edge else null) { mutableStateMapOf<Long, Pair<Double, ImageBitmap>>() }
     // stills already in the cache (written into frames after composition)
     val hits = HashMap<Long, Pair<Double, ImageBitmap>>()
     // FrameSnap can finish after the gesture, while the playhead stays still.
@@ -410,17 +415,17 @@ private fun LivePreviewOf(
         val hi = c.sourceIn + c.duration * c.speed
         LaunchedEffect(media) { se.gendut.klipp.engine.ScrubFrames.ensure(ctx, media) }
         // on the color page the still comes through the video chain (super-whites and sub-blacks kept for the grade)
-        val deep = gs?.active == true || atCut != null
+        val deep = gs?.active == true || exactCut
         // exact frame from the cache, otherwise (while the finger drags) the low-res scrub frame already in memory
         ((if (deep) Frames.cachedDeep(uri, sec) else null)?.let { sec to it } ?: Frames.cached(uri, sec)?.let { sec to it }
-            ?: if (state.scrubbing && atCut == null) se.gendut.klipp.engine.ScrubFrames.peek(media, sec, lo, hi, read = true) else null)
+            ?: if (state.scrubbing) se.gendut.klipp.engine.ScrubFrames.peek(media, sec, lo, hi, read = true) else null)
             ?.let { hits[c.id] = it }
         // while the finger drags: the scrub frame (low-res, immediate) or the nearest keyframe; the exact frame at full
         // resolution once the playhead has rested for a moment or the finger is lifted
         // (asked again for every frame and every file: by 25ths of a second, two frames of a 50 or 60 fps clip shared one
         // ask and the second kept the first's picture; a proxy that became ready, or a relink, asked nothing new)
-        LaunchedEffect(Frames.stillAsk(c.id, uri, sec, deep), edge, frameRevision) {
-            if (state.scrubbing && atCut == null) {
+        LaunchedEffect(Frames.stillAsk(c.id, uri, sec, deep), edge, exactCut, frameRevision) {
+            if (state.scrubbing) {
                 val quick = se.gendut.klipp.engine.ScrubFrames.load(media, sec, lo, hi)
                 if (quick != null) { frames[c.id] = quick; se.gendut.klipp.engine.ScrubFrames.prefetch(media, sec, lo, hi) }
                 else Frames.loadTimed(ctx, uri, sec, exact = false, lo = lo, hi = hi)?.let { frames[c.id] = it }
@@ -429,7 +434,6 @@ private fun LivePreviewOf(
             if (deep) Frames.cachedDeep(uri, sec)?.let { frames[c.id] = sec to it; return@LaunchedEffect }
             Frames.loadTimed(ctx, uri, sec, exact = true)?.let { frames[c.id] = it }
             // then the same frame through the video chain (takes a few hundred ms; the ordinary still is shown meanwhile)
-            if (atCut != null && state.scrubbing) kotlinx.coroutines.delay(120)
             if (deep) Frames.loadDeep(ctx, uri, sec, if (inspectingOut && hi > lo) lo..hi else null)?.let { frames[c.id] = it }
         }
     }
@@ -524,7 +528,7 @@ private fun LivePreviewOf(
     // at most [GRADE_FRESH_MS] ago (of a still near its place then) is the newest there is – shown, never the ungraded one
     val now = android.os.SystemClock.uptimeMillis()
     fun gradedFor(c: ClipSnap): ImageBitmap? = graded[c.id]?.takeIf { gr ->
-        showGraded(moving && atCut == null, state.scrubbing, near(c, gr.at), gr.near, now - gr.askedMs,
+        showGraded(moving && !exactCut, state.scrubbing, near(c, gr.at), gr.near, now - gr.askedMs,
             sameFrame = (hits[c.id] ?: frames[c.id])?.first?.let { at -> kotlin.math.abs(gr.at - at) < 1e-3 } == true)
     }?.img
     val bottom = layers.firstOrNull { it.text == null }
@@ -533,7 +537,7 @@ private fun LivePreviewOf(
     val bottomImg = bottom?.let { b -> stillFor(b)?.let { gradedFor(b) ?: it.second.takeIf { b.id in ungraded } } }
     // write after composition, and drop images for clips no longer shown
     SideEffect {
-        if (bottomImg != null) { lastBottom[0] = bottomImg; lastBottomAt[0] = t.toFloat() }
+        if (bottomImg != null) { lastBottom[0] = bottomImg; lastBottomAt[0] = t.toFloat(); lastBottomClip[0] = bottom.id }
         // (no clip under the playhead – a gap: the picture before it isn't brought back on the other side)
         else if (bottom == null) { lastBottom[0] = null; lastBottomAt[0] = Float.NaN }
         val ids = layers.mapTo(HashSet()) { it.id }
@@ -557,8 +561,14 @@ private fun LivePreviewOf(
     // the picture behind the playhead (a clip just scrubbed into, its still not there yet): the last one stays, and the
     // titles over it are drawn for its time – not the player's older frame under the new place's titles
     val behind = !ready || (bottom != null && bottomImg == null)
-    val hasLast = atCut == null && state.scrubbing && lastBottom[0] != null && !lastBottomAt[0].isNaN()
+    // (let go on a clip's end before a gap: the player has only black there – that clip's last picture until the exact one is in)
+    val hasLast = (state.scrubbing || (inspectingOut && lastBottomClip[0] == bottom?.id)) && lastBottom[0] != null && !lastBottomAt[0].isNaN()
     val stale = if (behind && hasLast) lastBottomAt[0] else null
+    // (test builds, the cut trace on: what the monitor shows for each place while scrubbing – this picture, the last one, or the player's)
+    if (se.gendut.klipp.BuildConfig.TEST_HOOKS && se.gendut.klipp.engine.CutTrace.on) SideEffect {
+        se.gendut.klipp.engine.CutTrace.log("live", "t=${"%.4f".format(java.util.Locale.ROOT, t)} scrub=${state.scrubbing} cut=${atCut != null} " +
+            "shows=${if (ready && !(bottom != null && bottomImg == null)) "own" else if (hasLast) "last" else "player"} clip=${bottom?.id} still=${bottom?.let { stillFor(it)?.first }}")
+    }
     SideEffect {
         // nothing of its own in sight (behind, no last picture): the player's picture shows – its time is kept as it is
         state.previewCovers = ready || hasLast

@@ -81,6 +81,22 @@ class CacheCollisionTest {
         assertTrue(ScrubFrames.isDone(own))
     }
 
+    /** What the build keeps, the scrub finds: the lookup asked by the address alone, without the generation, and found nothing. */
+    @Test fun theScrubFindsTheFramesTheBuildKept() {
+        val root = File(ctx.cacheDir, "scrub-find").apply { deleteRecursively(); mkdirs() }
+        ScrubFrames.useRoot(root)
+        val media = Uri.parse("content://media/found/clip.mp4")
+        val key = ScrubFrames.keyOf(media)
+        File(root, ScrubFrames.dirName(key)).apply {
+            mkdirs(); File(this, "key").writeText(key); File(this, "klar").createNewFile()
+            val b = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888)
+            File(this, "500.jpg").outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        }
+        ScrubFrames.indexOf(key)
+        assertEquals(0.5, ScrubFrames.nearestTime(media, 0.55)!!, 1e-9)
+        assertEquals(0.5, ScrubFrames.peek(media, 0.55, read = true)!!.first, 1e-9)
+    }
+
     @Test fun motionCamDevelopsOfTheCollidingPairAreFilesOfTheirOwn() {
         val ma = Uri.parse("content://media/Aa/clip.mcraw")
         val mb = Uri.parse("content://media/BB/clip.mcraw")

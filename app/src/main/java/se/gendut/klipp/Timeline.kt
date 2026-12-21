@@ -349,6 +349,12 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
         if (state.centerPlayhead) state.playhead = ((v + laneWidth / 2f) / pps).coerceAtLeast(0f)
         else freeScroll = v.coerceAtLeast(0f)
     }
+    /** A scrub let go (or its fling over): the playhead glides the last bit to the nearest whole frame. */
+    suspend fun settleOnFrame() {
+        val target = snapFrame(state.playhead.coerceAtLeast(0f))
+        if (state.playing || target == state.playhead) return
+        animate(state.playhead, target, animationSpec = Springs.settle()) { v, _ -> state.playhead = v.coerceAtLeast(0f) }
+    }
     var dragId by remember { mutableStateOf<Long?>(null) }
     /** Selection box (hold a finger on an empty area, drag over clips): the corners in content coordinates. */
     var lassoPts by remember { mutableStateOf<List<Offset>?>(null) }
@@ -773,9 +779,14 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                 .pointerInput(tool, state.showCaptionLane, focus != null) {
                     if (focus != null) return@pointerInput
                     awaitEachGesture {
+                      // (a glide this finger stops – a fling, or the last bit to a whole frame – is finished when it lifts)
+                      var glideStopped = false
+                      var ph0 = Float.NaN // (none yet: no finger down)
                       try {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         touching[0] = true
+                        ph0 = state.playhead
+                        glideStopped = flingJob?.isActive == true
                         flingJob?.cancel()
                         followJob?.cancel()
                         val start = down.position
@@ -1242,7 +1253,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             val lo = min(lastScrubPh, t); val hi = max(lastScrubPh, t)
                             if (lastSnap == null && scrubEdges.any { it > lo && it <= hi }) haptics.tick()
                             lastScrubPh = t
-                            state.playhead = snapFrame(t)
+                            // (the finger's own way, not the frame grid's: the timeline under a locked playhead moved a whole
+                            // frame at a time, 40 dp zoomed in – the monitor picks its frame itself, monitorTime)
+                            state.playhead = t
                         }
                         var pinchB: androidx.compose.ui.input.pointer.PointerId? = null
                         var lastCentroid = Offset.Zero
@@ -1923,7 +1936,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                     // A new gesture, starting playback or opening a panel cancels this motion.
                                     flingJob = scope.launch {
                                         animate(state.playhead, target, animationSpec = Springs.settle()) { v, _ ->
-                                            state.playhead = snapFrame(v.coerceAtLeast(0f))
+                                            state.playhead = v.coerceAtLeast(0f)
                                         }
                                     }
                                 }
@@ -2039,6 +2052,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                         }
                         val snappedInCenter = state.centerPlayhead && lastSnap != null
                         val slowScrub = scrubTier > 0
+                        // (a tap on the ruler has its own way to its frame)
+                        val scrubbed = moved && !vertical && (hit is Hit.Ruler || state.centerPlayhead && (hit is Hit.Empty || (hit is Hit.Body && tool == Tool.RAZOR)))
                         scrubTier = 0
                         if (!vertical && !snappedInCenter && !slowScrub && (hit is Hit.Empty || (hit is Hit.Body && tool == Tool.RAZOR) || (hit is Hit.Ruler && state.centerPlayhead))) {
                             val v = -vt.calculateVelocity().x
@@ -2046,6 +2061,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 animateDecay(sx(), v, FloatExponentialDecaySpec(frictionMultiplier = 1.4f)) { value, _ ->
                                     setScroll(value)
                                 }
+                                // (or the timeline flung while the playhead was on its last bit to a frame: that is finished too)
+                                if (scrubbed || glideStopped) settleOnFrame()
                             }
                         }
                       } catch (e: kotlinx.coroutines.CancellationException) {
@@ -2054,6 +2071,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                         throw e
                       } finally {
                         touching[0] = false
+                        // however the gesture ended (lifted, two fingers, a tap on a clip): a playhead it moved or stopped stands on
+                        // a whole frame
+                        if (!ph0.isNaN() && (glideStopped || state.playhead != ph0) && !state.playing && flingJob?.isActive != true) flingJob = scope.launch { settleOnFrame() }
                         magDragging = false
                         magRepreview[0] = null
                         state.keepConnected = false
