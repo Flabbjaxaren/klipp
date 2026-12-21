@@ -76,4 +76,22 @@ class FrameEdgesTest {
         assertEquals(1.0, on.start, 1e-9)
         assertEquals(c.sourceAt(c.start), on.sourceAt(on.start), 1e-9)
     }
+
+    /** What a transition closes before it goes on a cut: only what is shown edge to edge. */
+    @Test fun aSliverIsWhatIsShownAsACut() {
+        fun at(gapFrames: Double, fps: Double, cut: Double = 60.0) =
+            se.gendut.klipp.engine.EdgeTransition.sliver(track(clip(1, 0.0, cut / fps), clip(2, (cut + gapFrames) / fps, 90 / fps), clip(3, 95 / fps, 99 / fps)), 2, true, fps)
+        for (f in rates) {
+            val s = at(0.3, f)!!
+            assertEquals(1L, s.left.id); assertEquals(2L, s.right.id)
+            assertEquals(0.3 / f, s.ticks / 254_016_000_000.0, 1e-9)
+            assertEquals(null, at(0.0, f)); assertEquals(null, at(0.55, f)); assertEquals(null, at(1.0, f)); assertEquals(null, at(-0.3, f))
+            // short, but the clips are shown on different frames: a black one between them
+            assertEquals(null, at(0.3, f, cut = 60.4))
+        }
+        val t = track(clip(1, 0.0, 2.0), clip(2, 2.004, 3.0))
+        assertEquals(2L, se.gendut.klipp.engine.EdgeTransition.sliver(t, 1, false, 30.0)!!.right.id)
+        assertEquals(null, se.gendut.klipp.engine.EdgeTransition.sliver(t, 1, true, 30.0))
+        assertEquals(null, se.gendut.klipp.engine.EdgeTransition.sliver(t, 2, false, 30.0))
+    }
 }

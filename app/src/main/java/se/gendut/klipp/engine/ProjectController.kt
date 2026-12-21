@@ -1699,12 +1699,15 @@ class ProjectController(
             val r = tr.clips.first { it.id == to }
             if (abs(l.start + l.duration - r.start) > half) continue
             val cutBefore = t.clips.firstOrNull { it.id == to }?.start ?: continue
+            if (!audio) closeSliver(to, true)
             val frames = Math.round(x.duration * snapshot.fps).toInt().coerceAtLeast(1)
             val ok = engine.tryExec(if (audio) "sequence.applyAudioTransition" else "sequence.applyVideoTransition",
                 JSONObject().put("clip", to).put("effect", x.effect).put("frames", frames).put("edge", "in").put("reverse", x.reverse)).isSuccess
             if (!ok) { se.gendut.klipp.CrashReport.note("magnetic: transition $from|$to not put back"); lost++; continue }
             val back = engine.snapshot().sequence?.let { q -> (if (audio) q.audio else q.video).flatMap { it.transitions } }?.firstOrNull { it.from == from && it.to == to } ?: continue
-            val start = r.start + (x.start - cutBefore)
+            // (its start now: a sliver closed above can have moved it)
+            val cutNow = engine.snapshot().sequence?.let { q -> (if (audio) q.audio else q.video).flatMap { it.clips } }?.firstOrNull { it.id == to }?.start ?: r.start
+            val start = cutNow + (x.start - cutBefore)
             if (abs(back.start - start) > 1e-4 || abs(back.duration - x.duration) > 1e-4) {
                 engine.tryExec("sequence.setTransition", JSONObject().put("transition", back.id).put("start", secToTicks(start)).put("duration", secToTicks(x.duration)))
             }
@@ -1779,6 +1782,7 @@ class ProjectController(
         var lost = 0
         for ((l, r, x) in targets) {
             if ((l to r) in have) continue
+            if (!x.audio) closeSliver(r, true)
             val frames = Math.round(x.duration * fps).toInt().coerceAtLeast(1)
             val ok = engine.tryExec(if (x.audio) "sequence.applyAudioTransition" else "sequence.applyVideoTransition",
                 JSONObject().put("clip", r).put("effect", x.effect).put("frames", frames).put("edge", "in").put("reverse", x.reverse)).isSuccess
@@ -4474,6 +4478,28 @@ class ProjectController(
         } }
     }
 
+    /**
+     * Closes a sliver at [id]'s edge before a transition goes there ([EdgeTransition.sliver]), so the engine finds both
+     * clips: the left one plays on over it, or the right one starts earlier, or – neither has any more footage – the
+     * right one moves up, with its sound. Within the caller's group. Nothing done where that would touch another clip.
+     */
+    private suspend fun closeSliver(id: Long, edgeIn: Boolean) {
+        suspend fun now() = engine.snapshot().sequence?.let { q -> q.video.firstOrNull { t -> t.clips.any { it.id == id } }?.let { q to it } }
+        val fps = snapshot.fps.coerceAtLeast(1.0)
+        for (left in listOf(true, false)) {
+            val s = EdgeTransition.sliver(now()?.second ?: return, id, edgeIn, fps) ?: return
+            engine.tryExec("timeline.trim", JSONObject().put("clip", if (left) s.left.id else s.right.id).put("edge", if (left) "out" else "in")
+                .put("mode", "regular").put("delta", if (left) s.ticks else -s.ticks).put("linked", false))
+        }
+        val (q, t) = now() ?: return
+        val s = EdgeTransition.sliver(t, id, edgeIn, fps) ?: return
+        if (t.transitions.any { it.from == s.right.id }) return
+        val partners = q.audio.flatMap { a -> a.clips.filter { s.right.link != null && it.link == s.right.link }.map { a to it } }
+        if (partners.any { (a, c) -> a.locked || a.transitions.any { it.from == c.id } || a.clips.any { it.id != c.id && it.start < c.start && it.end > c.start - s.ticks.toDouble() / TICKS_PER_SECOND } }) return
+        engine.tryExec("timeline.move", JSONObject().put("moves", JSONArray().put(JSONObject().put("clip", s.right.id).put("track", t.id)
+            .put("time", exactTicks(s.right.start) - s.ticks))).put("insert", false).put("linked", true))
+    }
+
     override fun setTransition(id: Long, edgeIn: Boolean, seconds: Float?) {
         scope.launch { editLock.withLock {
             val (_, t, audio) = find(id) ?: return@launch
@@ -4481,7 +4507,14 @@ class ProjectController(
             val frames = seconds?.let { Math.round(it * snapshot.fps).toInt().coerceAtLeast(1) }
             // one engine edit, replacing what is on that edge: one undo step, and nothing half done when it is refused
             EdgeTransition.command(id, edgeIn, frames, audio, old)?.let { (cmd, p) ->
-                engine.tryExec(cmd, p).onFailure {
+                val sliver = !audio && frames != null && EdgeTransition.sliver(t, id, edgeIn, snapshot.fps.coerceAtLeast(1.0)) != null
+                val top = if (sliver) undoTop() else null
+                val r = group(Str.t(R.string.projectcontroller_undo_transition), on = sliver) {
+                    if (sliver) closeSliver(id, edgeIn)
+                    engine.tryExec(cmd, p)
+                }
+                r.onFailure {
+                    if (sliver) rollBackTo(top)
                     onMessage(if (seconds == null) friendly(it.message) else Str.t(R.string.projectcontroller_fade_failed, friendly(it.message)))
                 }
             }
@@ -4553,10 +4586,16 @@ class ProjectController(
             // already a transition at the edit point: select it instead
             t.transitions.firstOrNull { it.to == right }?.let { refresh(); onAdded(it.id); return@launch }
             val frames = Math.round(seconds * snapshot.fps).toInt().coerceAtLeast(1)
-            val r = engine.tryExec(
-                if (audio) "sequence.applyAudioTransition" else "sequence.applyVideoTransition",
-                JSONObject().put("clip", right).put("effect", if (audio) "constant_power" else effect).put("frames", frames).put("edge", "in"),
-            )
+            val sliver = !audio && EdgeTransition.sliver(t, right, true, snapshot.fps.coerceAtLeast(1.0)) != null
+            val top = if (sliver) undoTop() else null
+            val r = group(Str.t(R.string.projectcontroller_undo_transition), on = sliver) {
+                if (sliver) closeSliver(right, true)
+                engine.tryExec(
+                    if (audio) "sequence.applyAudioTransition" else "sequence.applyVideoTransition",
+                    JSONObject().put("clip", right).put("effect", if (audio) "constant_power" else effect).put("frames", frames).put("edge", "in"),
+                )
+            }
+            if (sliver && r.isFailure) rollBackTo(top)
             refresh()
             r.onFailure { onMessage(Str.t(R.string.projectcontroller_transition_failed, friendly(it.message))); return@launch }
             val q = snapshot.sequence ?: return@launch
