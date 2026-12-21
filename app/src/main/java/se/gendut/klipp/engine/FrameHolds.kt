@@ -306,7 +306,8 @@ object FrameHolds {
     fun previewHoldsOf(s: Snapshot, uriOf: (Long) -> Uri?): List<Hold> = holdsOf(s, uriOf, waiting = true)
 
     private fun holdsOf(s: Snapshot, uriOf: (Long) -> Uri?, waiting: Boolean): List<Hold> {
-        val q = s.sequence ?: return emptyList()
+        // (the edges as the plan has them: the same pick, the same picture)
+        val q = s.playable().sequence ?: return emptyList()
         // same lengths as playback's plan (Playback.buildPlayable)
         val durs = s.media.associate { it.id to it.duration.takeIf { d -> d > 0 } }
         val plan = runCatching { LayerPlanner.plan(s, uriOf = uriOf) { MediaProbe.length(uriOf(it), durs[it]) } }.getOrNull()

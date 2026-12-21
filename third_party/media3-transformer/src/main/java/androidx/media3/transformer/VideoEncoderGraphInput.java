@@ -56,7 +56,10 @@ import java.util.concurrent.atomic.AtomicLong;
       boolean isLast,
       @IntRange(from = 0) long positionOffsetUs) {
     boolean isSurfaceAssetLoaderMediaItem = isMediaItemForSurfaceAssetLoader(editedMediaItem);
-    durationUs = editedMediaItem.getDurationAfterEffectsApplied(durationUs);
+    // Klipp (see KLIPP.md): the next item starts where the timeline has it, also after a file that ended early
+    durationUs =
+        SequenceAssetLoader.klippItemLengthUs(
+            editedMediaItem, editedMediaItem.getDurationAfterEffectsApplied(durationUs));
     // Klipp (test builds' prototype, 526): each fill of the item is told the offset added to its frames, here where it is
     // added, before the item's stream is registered (KlippFrameFill.Planner#onItemOffset; the default planner ignores it)
     for (int i = 0; i < editedMediaItem.effects.videoEffects.size(); i++) {

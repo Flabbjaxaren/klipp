@@ -320,7 +320,7 @@ fun ProgramMonitor(
                 // color page: windows to drag, eyedropper, comparison with a still
                 // the window is drawn for the same source time as the visible image (the still while scrubbing, otherwise the playhead)
                 if (gs != null) GradeOverlay(gs, srcOf = { id ->
-                    gs.stillTimes[id] ?: controller.snapshot.sequence?.video?.firstNotNullOfOrNull { tr -> tr.clips.firstOrNull { it.id == id } }
+                    gs.stillTimes[id] ?: controller.snapshot.playable().sequence?.video?.firstNotNullOfOrNull { tr -> tr.clips.firstOrNull { it.id == id } }
                         ?.let { c -> c.sourceAt(state.monitorTime()) }
                 })
             }

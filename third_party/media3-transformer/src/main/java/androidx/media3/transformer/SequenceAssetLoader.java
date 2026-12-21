@@ -25,6 +25,7 @@ import static androidx.media3.transformer.TransformerUtil.getProcessedTrackType;
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkNotNull;
 import static com.google.common.base.Preconditions.checkState;
+import static java.lang.Math.max;
 
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -529,6 +530,17 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     sequenceAssetLoaderListener.onError(exportException);
   }
 
+  /**
+   * Klipp: how far an item moves the next one – its own length in the sequence, also when its file ended before it
+   * ({@code readUs}: what the file gave). Only for items without sound, whose picture the app fills to the item's end.
+   */
+  /* package */ static long klippItemLengthUs(EditedMediaItem item, long readUs) {
+    if (!item.removeAudio || item.removeVideo || item.durationUs == C.TIME_UNSET || item.isGap()) {
+      return readUs;
+    }
+    return max(readUs, item.getPresentationDurationUs());
+  }
+
   private boolean isLastMediaItemInSequence() {
     return currentMediaItemIndex == editedMediaItems.size() - 1;
   }
@@ -739,7 +751,12 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
                 return;
               }
               addCurrentProcessedInput();
-              totalDurationUs += currentAssetDurationAfterEffectsAppliedUs;
+              // Klipp (see KLIPP.md): a clip that reads to its file's end can ask for a little more than
+              // the file has. The next item still starts where the timeline has it.
+              totalDurationUs +=
+                  klippItemLengthUs(
+                      editedMediaItems.get(currentMediaItemIndex),
+                      currentAssetDurationAfterEffectsAppliedUs);
               currentAssetLoader.release();
               isCurrentAssetFirstAsset = false;
               currentMediaItemIndex++;

@@ -113,6 +113,11 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
   (`klippItemOffset`), before the item's input stream is registered. Nothing changes a timestamp: with no sink and the
   default planner the code paths are Media3's.
 
+- `SequenceAssetLoader.klippItemLengthUs` (581), used there and in `VideoEncoderGraphInput` (the picture's offsets): in an export or render a silent item moves the next one by its own length
+  in the sequence, also when its file ended a little before it. Media3 added what the file gave: a clip played to its
+  file's last frame could be up to a frame short, and every clip after it came that much early – measured, a sixth clip
+  1.2 source frames ahead of its sound. The app fills the item's last slots with its last frame (KlippFrameFill).
+
 ### AAC-LC export
 
 For the Android C2 AAC-LC encoder, DefaultCodec and AudioSampleExporter account for the two

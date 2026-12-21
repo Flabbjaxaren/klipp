@@ -563,9 +563,17 @@ data class CaptionStyle(
  * What is played and exported: disabled clips are removed (they become gaps), as are transitions to or from them.
  * Reversed clips play forward from their reversed files once those are ready ([Reversals.rewrite]); audio clips with
  * rendered effects play their rendered files once those are ready ([AudioRenders.rewrite]).
- * Without disabled or reversed clips it's the same object.
+ * The video clips' edges lie on the project's frames ([FrameEdges]).
+ * Without disabled or reversed clips or edges between frames it's the same object.
  */
 fun Snapshot.playable(): Snapshot {
+    val p = playableClips()
+    val q = p.sequence ?: return p
+    val on = FrameEdges.of(q, p.fps)
+    return if (on === q) p else p.copy(sequence = on)
+}
+
+private fun Snapshot.playableClips(): Snapshot {
     val q = sequence ?: return this
     val anyOff = !(q.video + q.audio).all { t -> t.clips.all { it.enabled } }
     val anyRev = Reversals.any && (q.video + q.audio).any { t -> t.clips.any { it.reverse && it.hold == null } }

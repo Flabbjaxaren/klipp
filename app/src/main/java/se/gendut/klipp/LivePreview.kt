@@ -350,7 +350,7 @@ private fun LivePreviewOf(
         val fps = snapshot.fps
         val slot = Math.round(state.playhead * fps)
         remember(snapshot, slot, fps, se.gendut.klipp.engine.Reversals.revision) {
-            snapshot.sequence?.let { pausedPreviewEdge(it, slot, fps) }
+            snapshot.playable().sequence?.let { pausedPreviewEdge(it, slot, fps) }
         }
     }
     val atCut = edge?.ids
