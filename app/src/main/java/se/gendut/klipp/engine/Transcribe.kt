@@ -545,7 +545,7 @@ object SpeechText {
     fun srt(lines: List<SpeechLine>): String = buildString {
         fun tc(t: Double): String {
             val ms = (t.coerceAtLeast(0.0) * 1000).roundToInt()
-            return "%02d:%02d:%02d,%03d".format(ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+            return "%02d:%02d:%02d,%03d".format(java.util.Locale.ROOT, ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
         }
         lines.forEachIndexed { i, l -> append(i + 1).append('\n').append(tc(l.start)).append(" --> ").append(tc(l.end)).append('\n').append(l.text).append("\n\n") }
     }
@@ -682,11 +682,14 @@ object AutoCaptions {
         if (clips.isEmpty()) { message = Str.t(R.string.transcribe_no_audio, track + 1); return }
         // (the project load the clips are of: the captions and transcripts are stored only in it)
         val epoch = controller.projectEpoch
+        // (the last run's captions as they were confirmed to be replaced; a track given that name meanwhile isn't one of them)
+        val auto = Str.t(R.string.transcribe_track_name)
+        val replace = CaptionReplace.asConfirmed(q, auto)
         captions(context, clips, object : CaptionProject {
             override fun sameLoad() = controller.projectEpoch == epoch
             override fun clips() = controller.snapshot.sequence?.audio?.firstOrNull { it.id == trackId }?.clips.orEmpty()
             override suspend fun words(sound: SpeechSource) = controller.mediaWords(sound.item, sound)
-            override suspend fun import(srt: File) = controller.importCaptionFile(srt, Str.t(R.string.transcribe_track_name), epoch)
+            override suspend fun import(srt: File) = controller.importCaptionFile(srt, Str.t(R.string.transcribe_track_name), epoch, replace)
             override suspend fun transcribe(run: Run, sounds: List<SpeechSource>, then: suspend () -> String): String {
                 if (!Whisper.available) return Str.t(R.string.transcribe_unavailable)
                 val sources = sourcesFor(controller, sounds, trackId)
@@ -724,17 +727,32 @@ object AutoCaptions {
         message = null
         val asked = captionable(clips)
         launchRun {
-            // (by sound: two clips of one camera file playing its two microphones have their own words)
-            val known = asked.map { SpeechSource.of(it) }.distinct().associateWith { project.words(it) }
-            // (another project was opened while they were read: what was read is that project's)
-            if (!project.sameLoad()) throw NotKept()
-            val missing = known.filterValues { it.isEmpty() }.keys.toList()
             // the words are placed by the clips as they are when the captions are made – one moved, trimmed, sped up or
             // turned off while it was listened to gets them where it plays now (the alpha.15 review's F09: the clips as
             // they were at the tap; recognition can take minutes, and editing goes on meanwhile)
             fun now() = project.clips()?.let { captionable(it) } ?: asked
-            if (missing.isEmpty()) captionsFrom(context, now(), known, this, project::import)
-            else project.transcribe(this, missing) { captionsFrom(context, now(), known + missing.associateWith { project.words(it) }, this, project::import) }
+            // (by sound: two clips of one camera file playing its two microphones have their own words)
+            val words = HashMap<SpeechSource, List<SpeechLine>>()
+            var clips = asked
+            while (true) {
+                // (a clip of another file added meanwhile too: it was left without captions, and nothing said so)
+                val need = clips.map { SpeechSource.of(it) }.distinct().filter { it !in words }
+                if (need.isEmpty()) break
+                val known = need.associateWith { project.words(it) }
+                // (another project was opened while they were read: what was read is that project's)
+                if (!project.sameLoad()) throw NotKept()
+                words += known
+                val missing = known.filterValues { it.isEmpty() }.keys.toList()
+                if (missing.isNotEmpty()) {
+                    var heard = false
+                    val said = project.transcribe(this, missing) { heard = true; "" }
+                    if (!heard) return@launchRun said
+                    for (m in missing) words[m] = project.words(m)
+                    if (!project.sameLoad()) throw NotKept()
+                }
+                clips = now()
+            }
+            captionsFrom(context, now(), words, this, project::import)
         }
     }
 
@@ -894,7 +912,8 @@ object AutoCaptions {
                     val heard = SpeechText.words(json, a)
                     if (align && heard.isNotEmpty()) {
                         phase = Str.t(R.string.transcribe_aligning, i + 1, items.size)
-                        val s = aligner ?: withContext(Dispatchers.IO) { WordAligner.Session(context) }.also { aligner = it }
+                        // (noted where it is made: called off meanwhile, it never came back here and its 1.3 GB stayed)
+                        val s = aligner ?: withContext(Dispatchers.IO) { WordAligner.Session(context).also { aligner = it } }
                         val t0 = System.nanoTime()
                         // (times relative to the decoded piece, then back to media seconds)
                         val exact = runCatching { WordAligner.align(s, pcm, heard.map { it.copy(start = it.start - a, end = it.end - a) }) }

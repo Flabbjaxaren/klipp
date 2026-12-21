@@ -375,6 +375,9 @@ object Reversals {
         err?.let { throw IllegalStateException("${it.errorCodeName} ${it.message}", it) }
     }
 
+    /** Where frame [i] of [times] (rising, µs) begins in the reversed file of length [end]; [frame]: the last one's length. */
+    internal fun reversedStart(times: List<Long>, i: Int, frame: Long, end: Long): Long = end - (times.getOrNull(i + 1) ?: (times[i] + frame))
+
     /**
      * The frames in reverse order (file time r ↔ source time b − r). false = the file has inter frames (cannot be
      * reversed without decoding).
@@ -409,13 +412,15 @@ object Reversals {
             val buf = ByteBuffer.allocateDirect(maxSize.coerceAtLeast(1))
             val info = MediaCodec.BufferInfo()
             var last = -1L
-            for (t in times.asReversed()) {
+            for (i in times.indices.reversed()) {
+                val t = times[i]
                 ex.seekTo(t, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
                 if (ex.sampleTime != t) error("could not read the frame at ${t / 1000} ms")
                 buf.clear()
                 val size = ex.readSampleData(buf, 0)
-                // the frame was shown [t, t + frame) → reversed: [end − t − frame, end − t)
-                val pts = (end - t - frame).coerceAtLeast(last + 1)
+                // the frame was shown until the next one (a phone's frames aren't evenly spaced: with one length for all, the
+                // picture drifted from its sound) → reversed: [end − next, end − t)
+                val pts = reversedStart(times, i, frame, end).coerceAtLeast(last + 1)
                 // a video shorter than the range (the audio track runs longer): the muxer moves the first frame to 0,
                 // which would slide the whole file forward – the first frame is held from 0 instead
                 if (last < 0 && pts > 0) {

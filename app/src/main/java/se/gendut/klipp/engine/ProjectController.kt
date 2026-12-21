@@ -2583,6 +2583,8 @@ class ProjectController(
         // what a process death left in the projects' files (once a run: nothing new is left while the app runs)
         if (!leftoversSwept) {
             leftoversSwept = true
+            // (done before the project is handed over: an Undo step of this run may name a flow no saved file does)
+            withContext(Dispatchers.IO) { runCatching { MotionFlow.sweep(context, projectDir) } }
             // (the open project's links read once the sweep has the lock: started here inside an open's lock, it waits)
             scope.launch { runCatching { store.sweepLeftovers({ openRefs() }) } }
         }
@@ -5101,15 +5103,16 @@ class ProjectController(
     /**
      * Captions from a file the app wrote itself (auto captions). A previous run with the same name
      * is replaced (its lines removed) instead of remaining as duplicates. One undo step per command.
+     * [replace]: only these tracks (those there when the run was asked for – one that got the name or lines meanwhile stays).
      */
-    suspend fun importCaptionFile(f: java.io.File, name: String, epoch: Long? = null): Boolean = editLock.withLock {
+    suspend fun importCaptionFile(f: java.io.File, name: String, epoch: Long? = null, replace: Map<Long, Map<Long, String>>? = null): Boolean = editLock.withLock {
         // (made in another project load – auto captions finished after another project was opened: not imported there)
         if (!se.gendut.klipp.AnalysisGuard.sameLoad(epoch, projectEpoch)) return@withLock false
         // (the snapshot read again however it ends: a failed step left it stale)
         try {
             group(Str.t(R.string.projectcontroller_undo_auto_captions)) {
                 if (snapshot.sequence == null) engine.exec("file.newSequence", newSeqParams())
-                CaptionReplace.run(snapshot.sequence?.captionTracks.orEmpty().filter { CaptionStyle.shownName(it.name) == name }, f.absolutePath, name) { id, p -> engine.exec(id, p) }
+                CaptionReplace.run(snapshot.sequence?.captionTracks.orEmpty().filter { CaptionStyle.shownName(it.name) == name && (replace == null || CaptionReplace.unchanged(it.id, snapshot.sequence, replace)) }, f.absolutePath, name) { id, p -> engine.exec(id, p) }
             }
         } finally {
             refresh()

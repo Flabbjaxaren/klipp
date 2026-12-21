@@ -145,7 +145,10 @@ object ExportSources {
                         else -> throw Refused(Str.t(R.string.export_sources_unstable, SourceIds.nameOf(u)))
                     }
                 }
-                val copy = File(d, "${h!!.take(16)}-${safe(SourceIds.nameOf(u))}")
+                // (one copy per source: two files alike to the byte and by name shared one, and with it the channel layout
+                // chosen for the last of them)
+                val copy = generateSequence(0) { it + 1 }.map { n -> File(d, h!!.take(16) + (if (n == 0) "" else "-$n") + "-" + safe(SourceIds.nameOf(u))) }
+                    .first { f -> aliases[Uri.fromFile(f).toString()].let { it == null || it == u } }
                 if (copy.exists()) part.delete() else if (!part.renameTo(copy)) throw Refused(Str.t(R.string.export_sources_unreadable_copy, SourceIds.nameOf(u)))
                 copy.setLastModified(FIXED_TIME)
                 active += copy.path

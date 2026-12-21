@@ -758,7 +758,14 @@ private fun LayerSection(gs: GradeState, clip: Long, state: EditorState, part: I
     val scope = rememberCoroutineScope()
     val shown = gs.shown(clip) ?: ClipGrade()
     val fx = shown.layer ?: se.gendut.klipp.engine.LayerFx()
-    fun set(f: se.gendut.klipp.engine.LayerFx) = gs.set(clip, gs.of(clip).copy(layer = f.takeUnless { it.isNone }))
+    // (while the mask is being tracked, what is shown holds the track so far: a feather set then kept half a track when the
+    // tracking was called off – the saved place and keyframes go in instead, the track's own come when it is done)
+    fun tracking(f: se.gendut.klipp.engine.LayerFx): se.gendut.klipp.engine.LayerFx {
+        val m = f.mask?.takeIf { MaskTrackService.target == clip } ?: return f
+        val was = gs.of(clip).layer?.mask ?: return f
+        return f.copy(mask = m.copy(cx = was.cx, cy = was.cy, w = was.w, h = was.h, keys = was.keys))
+    }
+    fun set(f: se.gendut.klipp.engine.LayerFx) = gs.set(clip, gs.of(clip).copy(layer = tracking(f).takeUnless { it.isNone }))
     fun live(f: se.gendut.klipp.engine.LayerFx) = gs.setLive(clip, gs.of(clip).copy(layer = f))
     fun done() { scope.launch { gs.endLive() } }
 

@@ -29,6 +29,24 @@ object MotionFlow {
     fun dir(context: Context) = File(context.filesDir, "flow")
     fun file(context: Context, id: String) = File(dir(context), "$id.kflw")
 
+    private val started = System.currentTimeMillis()
+
+    /**
+     * The flow files no project names go: each analysis makes a new one, and the one before stayed for good. Kept: one made
+     * in this run (Undo may ask for it), and every one when a project's file couldn't be read.
+     * Once a run, before the first project is there to edit. Blocking.
+     */
+    fun sweep(context: Context, projectDir: File, before: Long = started): Int {
+        val old = dir(context).listFiles { f -> f.isFile && f.name.endsWith(".kflw") && f.lastModified() < before }.orEmpty().toMutableList()
+        if (old.isEmpty()) return 0
+        var whole = true
+        MediaRefs.eachText(projectDir, 3, { ".media.json" in it.name }) { _, text ->
+            if (text == null) whole = false else old.removeAll { it.name.substringBefore('.') in text }
+            whole && old.isNotEmpty()
+        }
+        return if (whole) old.count { it.delete() } else 0
+    }
+
     /** The flow of [id], or null if it is not on this phone (or unreadable). */
     fun open(context: Context, id: String): Field? = file(context, id).takeIf { it.isFile }?.let { runCatching { Field(it) }.getOrNull() }
 

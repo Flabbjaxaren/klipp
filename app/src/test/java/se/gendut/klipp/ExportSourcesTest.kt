@@ -190,4 +190,15 @@ class ExportSourcesTest {
         f.release()
         assertFalse(copy.exists())
     }
+
+    /** Two files alike to the byte and by name, with different channel layouts chosen: each keeps its own copy. */
+    @Test fun twoFilesAlikeKeepACopyEach() {
+        val v = Uri.parse("content://other/77")
+        runBlocking { SourceIds.verified(c, listOf(v)) }
+        val f = runBlocking { ExportSources.freeze(c, listOf(u, v), emptyMap(), "t") }
+        val (cu, cv) = f.copies.getValue(u) to f.copies.getValue(v)
+        assertTrue(cu != cv)
+        assertEquals(u, ExportSources.originalOf(cu))
+        assertEquals(v, ExportSources.originalOf(cv))
+    }
 }

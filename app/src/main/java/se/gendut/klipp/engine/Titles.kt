@@ -221,10 +221,23 @@ object TitleMotion {
 object TitleArt {
     /** The height of a credits roll's lines, from the top of its picture. */
     fun rollTextHeight(t: TextSnap, w: Int, h: Int): Int {
-        val lines = t.text.split('\n').size
-        val size = t.size.toFloat().coerceIn(8f, h * 0.2f)
-        return (lines * size * 1.5f * t.look.leading + size).toInt()
+        val size = rollSize(t, h)
+        return (t.text.split('\n').size * size * 1.5f * t.look.leading + size).toInt()
     }
+
+    /**
+     * The size a credits roll's text is drawn at – its picture and its scrolling go by the same (counted at most a fifth
+     * of the frame, a larger text ran past its picture and the last names were gone). A roll that would be taller than
+     * [ROLL_FRAMES] frames at more than that fifth is drawn smaller instead: a picture has to fit in memory.
+     */
+    internal fun rollSize(t: TextSnap, h: Int): Float {
+        val size = t.size.toFloat().coerceIn(4f, h * 2f)
+        val perSize = t.text.split('\n').size * 1.5f * t.look.leading + 1f
+        return min(min(size, max(h * ROLL_FRAMES / perSize, h * 0.2f)), h * ROLL_MOST / perSize)
+    }
+    /** Taller than this no phone's GPU takes the picture (16 384 px) in a 1080 project. */
+    private const val ROLL_MOST = 14f
+    private const val ROLL_FRAMES = 5f
 
     /** The height of a credits roll's picture: its lines, and never less than the frame. */
     fun rollHeight(t: TextSnap, w: Int, h: Int): Int = max(h, rollTextHeight(t, w, h))
@@ -298,7 +311,7 @@ object TitleArt {
         if (crop != null) { cv.scale(k, k); cv.translate(-crop.left, -crop.top) }
         val c = t.color
         val fill = Color.argb((c[3] * 255).toInt(), (c[0] * 255).toInt(), (c[1] * 255).toInt(), (c[2] * 255).toInt())
-        val size = t.size.toFloat().coerceIn(4f, h * 2f)
+        val size = if (look.template == TitleTemplate.ROLL) rollSize(t, h) else t.size.toFloat().coerceIn(4f, h * 2f)
         val lines = t.text.split('\n')
         val main = lines.firstOrNull().orEmpty()
         val rest = lines.drop(1)

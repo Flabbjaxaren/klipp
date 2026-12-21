@@ -229,9 +229,12 @@ object ProRes {
         if (pro) marks[k] = mark else marks.remove(k)
         // a file replaced at the same address (another size, another file of the same size, or no longer ProRes): its old
         // intermediate goes, and a ProRes file is converted anew
+        // (the key as [run] makes it, with the source's generation – compared without it, every intermediate was thrown away
+        // and made again at each start; an older one's has none)
+        SourceIds.ensureLoaded(context.applicationContext)
         val size = sizes[k]
         ready[k]?.let { e ->
-            val other = (size != null && size > 0 && e.key != ProResPlan.key(k, size, VERSION)) || (e.mark.isNotEmpty() && mark.isNotEmpty() && e.mark != mark)
+            val other = (size != null && size > 0 && e.key != keyOf(uri, size) && e.key != ProResPlan.key(k, size, VERSION)) || (e.mark.isNotEmpty() && mark.isNotEmpty() && e.mark != mark)
             if (!pro || other) { ready.remove(k); e.file.delete(); save(context.applicationContext) }
             // an intermediate from before marks were kept: the file it is found with now is taken as its source
             else if (e.mark.isEmpty() && mark.isNotEmpty()) { ready[k] = Entry(e.file, e.key, e.note, e.audio, mark); save(context.applicationContext) }
@@ -379,13 +382,16 @@ object ProRes {
 
     // ------------------------------------------------------------------ the conversion (worker thread)
 
+    /** An intermediate's key: the source's address, size and generation. */
+    internal fun keyOf(uri: Uri, size: Long, gen: Int = SourceIds.gen(uri)) = ProResPlan.key("$uri|g$gen", size, VERSION)
+
     private fun run(c: Context, uri: Uri) {
         val k = uri.toString()
         if (k in cancelled || ready.containsKey(k)) { main.post { progress.remove(k) }; return }
         val name = names[k] ?: uri.lastPathSegment.orEmpty()
         // (with the source's generation, F08: a conversion of an older file is never kept for the new one)
         val gen = SourceIds.gen(uri)
-        val key = ProResPlan.key(k + "|g$gen", sizes[k] ?: -1L, VERSION)
+        val key = keyOf(uri, sizes[k] ?: -1L, gen)
         val out = File(dir(c), "$key.mov")
         val tmp = File(dir(c), "$key.tmp.mov")
         main.post { if (progress.containsKey(k)) progress[k] = 0; onMessage?.invoke(Str.t(R.string.prores_converting, name)) }

@@ -45,10 +45,8 @@ object MaskTrackService {
         val hi = c.srcIn + (c.end - c.start) * kotlin.math.abs(c.speed)
         val ref = c.srcAt(playhead).coerceIn(lo, hi)
         val base = mask0.at(ref)
-        val win = se.gendut.klipp.engine.Window(
-            shape = if (base.shape == LayerMask.RECT) 2 else 1, cx = base.cx, cy = base.cy,
-            rx = (base.w / 2).coerceIn(0.01f, 0.5f), ry = (base.h / 2).coerceIn(0.01f, 0.5f),
-        )
+        // (the mask lies on the stabilized picture, the tracker looks at the file: there and back again – see MaskOnStab)
+        val stab = gs.of(c.id).stab?.takeIf { it.path.size > 0 }
         target = c.id
         lastClip = c.id
         progress = 0f
@@ -62,6 +60,8 @@ object MaskTrackService {
             val cur = gs.shown(c.id)?.layer?.mask ?: return null
             return cur.replaceKeys(lo, hi, MaskKey.fromTrack(track.withSmooth(SMOOTH), base, lo, hi))
         }
+        val sized = WindowTracker.followSize
+        var onStab: se.gendut.klipp.engine.MaskOnStab? = null
         // (the project's grades the mask is in: the track – and its preview, and the playhead following it – only there,
         // on this clip; see GradeState.stillSame)
         val session = gs.session
@@ -77,7 +77,7 @@ object MaskTrackService {
                     kotlinx.coroutines.delay(200)
                     val sorted = samples.toList().sortedBy { it.t }
                     if (sorted.isEmpty()) continue
-                    val part = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { WindowTracker.merge(sorted) }.getOrNull() }
+                    val part = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { WindowTracker.merge(sorted).let { onStab?.shown(it, sized) ?: it } }.getOrNull() }
                     if (!gs.stillSame(session, c)) continue
                     part?.let { withTrack(it) }?.let { m -> gs.publishLive(session, c) { g -> g.layer?.let { l -> g.copy(layer = l.copy(mask = m)) } } }
                     // forward first, then backward (forward counts as done once it has stalled a couple of times)
@@ -89,11 +89,22 @@ object MaskTrackService {
             }
             try {
                 val t0 = System.nanoTime()
+                if (stab != null) onStab = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val aspect = StabService.aspectOf(ctx, uri) ?: (16f / 9f)
+                    stab.zoom(aspect)
+                    se.gendut.klipp.engine.MaskOnStab(stab, aspect, base.cx, base.cy, ref)
+                }
+                val at = onStab
+                val zoomed = at?.scaleAtRef ?: 1f
+                val win = se.gendut.klipp.engine.Window(
+                    shape = if (base.shape == LayerMask.RECT) 2 else 1, cx = at?.srcX ?: base.cx, cy = at?.srcY ?: base.cy,
+                    rx = (base.w / 2 / zoomed).coerceIn(0.01f, 0.5f), ry = (base.h / 2 / zoomed).coerceIn(0.01f, 0.5f),
+                )
                 val track = WindowTracker.track(ctx, uri, ref, lo, hi, win, { p -> scope.launch { if (ours()) progress = p } },
                     onSample = { smp ->
                         samples += smp
                         if (smp.t >= ref) fwd.set(smp.t) else bwd.set(smp.t)
-                    }, onRestart = { samples.clear(); fwd.set(null); bwd.set(null) })
+                    }, onRestart = { samples.clear(); fwd.set(null); bwd.set(null) }).let { at?.shown(it, sized) ?: it }
                 ticker.cancel()
                 // (another project's clip with the same number, or another clip under it after an Undo: not this one's track)
                 if (!gs.stillSame(session, c)) { message = Str.t(R.string.analysis_not_kept); return@launch }

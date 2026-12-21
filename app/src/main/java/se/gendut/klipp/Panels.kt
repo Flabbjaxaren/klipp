@@ -785,7 +785,7 @@ internal fun TextToSpeechCard(add: (java.io.File, String, Double) -> Unit, choos
                 val r = runCatching { se.gendut.klipp.engine.SpeechFile.make(context, draft) }.getOrNull()
                 if (r == null) failed = true
                 else if (place && choose != null) choose(r.file, draft.take(40), r.seconds)
-                else { add(r.file, draft.take(40), r.seconds); text = "" }
+                else { add(r.file, draft.take(40), r.seconds); if (text.trim() == draft) text = "" }
                 busy = false
             }
         }

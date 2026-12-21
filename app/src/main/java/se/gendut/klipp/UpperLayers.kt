@@ -139,7 +139,8 @@ fun UpperLayers(
         if (handoff != null && se.gendut.klipp.engine.CutTrace.mode != 1) key("klippbyten") { LayerVideo(handoff, plan, controller, state, main, gradeOf, handoffLook, handoff = true) }
         // back-to-back segments (a dissolve's two halves, clips next to each other in an upper track): two players
         // taking turns, see Alternate
-        for (layer in uppers) for (part in Alternate.split(layer)) key(part.name) {
+        for (layer in uppers) {
+            for (part in Alternate.split(layer)) key(part.name) {
             // Keep the retry budget outside the player. A broken GL graph must
             // not be reused, even if prepare() would accept the old player.
             val faults = remember { LayerFault() }
@@ -151,10 +152,14 @@ fun UpperLayers(
                     planName = layer.name, covered = covered, playback = playback, faults = faults,
                     restart = { generation.intValue++ })
             }
+            }
+            // its pictures with transparency (a logo), under the tracks above – drawn last, a logo on V2 lay over V3's film
+            // in the preview and under it in the export. (With the look over the whole picture: [ProgramTitles], as before)
+            if (titles && PictureOverlays.any(controller, layer)) key("pictures:${layer.name}") { PictureLayers(listOf(layer), plan, state, controller) }
         }
         // the project's matte over the pictures, under the titles and captions (as the export draws it)
         if (titles) MatteOverlay(state)
-        if (titles && (plan.overlays.isNotEmpty() || PictureOverlays.any(controller, plan))) OverlayText(plan, state, controller)
+        if (titles && plan.overlays.isNotEmpty()) OverlayText(plan, state, controller)
         if (stackOnlyRendered && planned.second.isNotEmpty()) StackWaitNote(planned.second, state)
     }
 }
@@ -228,7 +233,10 @@ fun rememberPreviewPlanAndWait(
 @Composable
 fun ProgramTitles(controller: ProjectController, state: EditorState, gradeOf: (Long) -> se.gendut.klipp.engine.ClipGrade?, gradesKey: Any?) {
     val plan = rememberPreviewPlan(controller, state, gradeOf, gradesKey) ?: return
-    if (plan.overlays.isNotEmpty() || PictureOverlays.any(controller, plan)) Box(Modifier.fillMaxSize().testTag("programTitles")) { OverlayText(plan, state, controller) }
+    if (plan.overlays.isNotEmpty() || PictureOverlays.any(controller, plan)) Box(Modifier.fillMaxSize().testTag("programTitles")) {
+        PictureLayers(plan.layers.dropLast(1).asReversed(), plan, state, controller)
+        OverlayText(plan, state, controller)
+    }
 }
 
 @OptIn(UnstableApi::class)
@@ -1265,26 +1273,22 @@ internal fun composeBlend(b: se.gendut.klipp.engine.BlendMode): androidx.compose
     se.gendut.klipp.engine.BlendMode.DIFFERENCE -> androidx.compose.ui.graphics.BlendMode.Difference
 }
 
-/** Titles and captions drawn by the app, in step with the playhead. */
+/** The pictures with transparency of [layers] (the lowest first), in step with the playhead (see [PictureOverlays]). */
 @Composable
-private fun OverlayText(plan: LayerPlan, state: EditorState, controller: ProjectController) {
+private fun PictureLayers(layers: List<Layer>, plan: LayerPlan, state: EditorState, controller: ProjectController) {
     val hw = plan.width / 2
     val hh = plan.height / 2
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // a picture's blend mode, as the export's compositor (the program image is then in a TextureView: usesBlendModes)
     val grades = LocalGradeState.current?.grades
     Canvas(Modifier.fillMaxSize()) {
-        // read in the draw phase: during playback only the drawing is redone, nothing is recomposed every frame
-        // (at – or past – the timeline's very end: its last frame's titles and captions, as the picture under them – lastFrameAt)
-        // (while scrubbing with the picture behind: the picture's time – a title never over another clip's picture)
+        // (the time as [OverlayText] reads it, in the draw phase)
         val t = state.overlayTime().let { p -> lastFrameAt(controller.snapshot)?.let { minOf(p, it) } ?: p }
-        // titles that follow a tracked object are redrawn when the tracking or the link changes
-        se.gendut.klipp.engine.TitleFollow.revision
         // pictures with transparency in the tracks above the storyline (a logo), the lowest first: fitted in the frame,
         // then the clip's motion and opacity – a layer's player shows video, without transparency (the export
         // composes them itself, as it does the titles)
         PictureOverlays.revision
-        for (l in plan.layers.dropLast(1).asReversed()) for (sg in l.segs) {
+        for (l in layers) for (sg in l.segs) {
             if (!previewContains(t, sg.start, sg.end)) continue
             val f = PictureOverlays.fileOf(controller, sg) ?: continue
             val img = PictureOverlays.get(ctx, f, hw, hh) ?: continue
@@ -1295,6 +1299,22 @@ private fun OverlayText(plan: LayerPlan, state: EditorState, controller: Project
             val bm = sg.clip?.let { cl -> grades?.get(cl.id)?.layer?.blend }?.let(::composeBlend) ?: androidx.compose.ui.graphics.BlendMode.SrcOver
             drawPlaced(img, se.gendut.klipp.engine.Placement(0f, 0f, mx, my, k, -(c?.rotation ?: 0.0).toFloat(), sg.alpha(t)), hw, hh, bm)
         }
+    }
+}
+
+/** Titles and captions drawn by the app, in step with the playhead. */
+@Composable
+private fun OverlayText(plan: LayerPlan, state: EditorState, controller: ProjectController) {
+    val hw = plan.width / 2
+    val hh = plan.height / 2
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    Canvas(Modifier.fillMaxSize()) {
+        // read in the draw phase: during playback only the drawing is redone, nothing is recomposed every frame
+        // (at – or past – the timeline's very end: its last frame's titles and captions, as the picture under them – lastFrameAt)
+        // (while scrubbing with the picture behind: the picture's time – a title never over another clip's picture)
+        val t = state.overlayTime().let { p -> lastFrameAt(controller.snapshot)?.let { minOf(p, it) } ?: p }
+        // titles that follow a tracked object are redrawn when the tracking or the link changes
+        se.gendut.klipp.engine.TitleFollow.revision
         for (captions in OVERLAY_KINDS) {
             // the playhead is a Float: a frame's time can come out a hair before the title's start – the same margin as the clips.
             // Titles: every one that shows (two during a dissolve), in start order. Captions: one per lane – a caption's
@@ -1965,7 +1985,12 @@ internal fun lastFrameAt(s: se.gendut.klipp.engine.Snapshot): Double? {
 object PictureOverlays {
     var revision by androidx.compose.runtime.mutableIntStateOf(0)
         private set
-    private val cache = HashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
+    /** The pictures made, the one used longest ago first, each with when it was last asked for. */
+    private val cache = object : LinkedHashMap<String, Made>(16, 0.75f, true) {}
+    private class Made(val image: androidx.compose.ui.graphics.ImageBitmap, var usedAt: Long) { val bytes get() = image.width.toLong() * image.height * 4 }
+    /** Past this, those not drawn since the last one came go (never one on screen: it would be made again, over and over). */
+    private const val MAX_BYTES = 64L * 1024 * 1024
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "picture-overlays").apply { isDaemon = true } }
     private val loading = HashSet<String>()
 
     /** [sg]'s picture file if it is a picture with transparency, else null. */
@@ -1974,14 +1999,22 @@ object PictureOverlays {
             ?.path?.let { java.io.File(it) }
 
     /** Whether [plan] has such a picture above the storyline. */
-    fun any(controller: ProjectController, plan: LayerPlan): Boolean = plan.layers.dropLast(1).any { l -> l.segs.any { fileOf(controller, it) != null } }
+    fun any(controller: ProjectController, plan: LayerPlan): Boolean = plan.layers.dropLast(1).any { any(controller, it) }
+    fun any(controller: ProjectController, layer: Layer): Boolean = layer.segs.any { fileOf(controller, it) != null }
+
+    /** The pictures not drawn since [at] let go, the longest unused first, until the rest fit. */
+    private fun trim(at: Long) = synchronized(cache) {
+        var bytes = cache.values.sumOf { it.bytes }
+        val i = cache.values.iterator()
+        while (bytes > MAX_BYTES && i.hasNext()) { val m = i.next(); if (m.usedAt < at) { bytes -= m.bytes; i.remove() } }
+    }
 
     /** The picture fitted into a [w]×[h] frame; null until it is made (the preview is redrawn then). */
     fun get(ctx: android.content.Context, f: java.io.File, w: Int, h: Int): androidx.compose.ui.graphics.ImageBitmap? {
         val key = "${f.path}@${w}x$h"
-        synchronized(cache) { cache[key]?.let { return it }; if (!loading.add(key)) return null }
+        synchronized(cache) { cache[key]?.let { it.usedAt = android.os.SystemClock.uptimeMillis(); return it.image }; if (!loading.add(key)) return null }
         val app = ctx.applicationContext
-        Thread {
+        worker.execute {
             val bmp = runCatching {
                 val src = se.gendut.klipp.engine.Stills.thumbnail(app, android.net.Uri.fromFile(f), maxOf(w, h)) ?: return@runCatching null
                 val out = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
@@ -1992,9 +2025,15 @@ object PictureOverlays {
                 src.recycle()
                 out.asImageBitmap()
             }.getOrNull()
-            synchronized(cache) { loading.remove(key); if (bmp != null) cache[key] = bmp }
-            android.os.Handler(android.os.Looper.getMainLooper()).post { revision++ }
-        }.start()
+            synchronized(cache) { loading.remove(key); if (bmp != null) { cache[key] = Made(bmp, android.os.SystemClock.uptimeMillis()) } }
+            android.os.Handler(android.os.Looper.getMainLooper()).let { main ->
+                main.post {
+                    val at = android.os.SystemClock.uptimeMillis()
+                    revision++  // (every picture on screen is drawn anew)
+                    main.postDelayed({ trim(at) }, 500)
+                }
+            }
+        }
         return null
     }
 }

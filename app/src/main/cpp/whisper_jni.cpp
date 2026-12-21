@@ -189,7 +189,8 @@ JNIEXPORT jbyteArray JNICALL Java_se_gendut_klipp_engine_Whisper_nativeTranscrib
         jint dtwStartMs, jint dtwEndMs, jint dtwStartCharMs, jint dtwEndCharMs, jboolean dtwRaw, jobject listener) {
     auto *c = reinterpret_cast<Ctx *>(h);
     if (!c || !pcm) return nullptr;
-    c->abort.store(false);
+    // (an abort asked for before this began holds: the context is one job's, never used again after a call-off)
+    if (c->abort.load()) return nullptr;
 
     whisper_full_params wp = whisper_full_default_params(WHISPER_SAMPLING_BEAM_SEARCH);
     wp.beam_search.beam_size = 2;

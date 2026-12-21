@@ -23,13 +23,16 @@ internal object Placeholder {
     /** In the file name (after the clip's own name, which the timeline shows until the develop replaces it). */
     const val MARK = "_placeholder_"
 
-    fun isPlaceholder(u: Uri?): Boolean = u?.scheme == "file" && File(u.path ?: "").name.contains(MARK)
+    /** How a placeholder's name ends: a clip whose own name has the word in it is none (its finished develop held up every export). */
+    private val NAME = Regex(MARK + "[qf]\\d+\\.mp4$")
+
+    fun isPlaceholder(u: Uri?): Boolean = u?.scheme == "file" && NAME.containsMatchIn(File(u.path ?: "").name)
 
     /** A placeholder at a quick develop's (half) size. */
-    fun isDraft(u: Uri?): Boolean = isPlaceholder(u) && File(u?.path ?: "").name.substringAfter(MARK).startsWith("q")
+    fun isDraft(u: Uri?): Boolean = isPlaceholder(u) && File(u?.path ?: "").name.substringAfterLast(MARK).startsWith("q")
 
     /** The RAW clip's name (without its extension) a placeholder was made for. */
-    fun clipName(u: Uri): String? = File(u.path ?: return null).name.substringBefore(MARK).takeIf { it.isNotEmpty() }
+    fun clipName(u: Uri): String? = File(u.path ?: return null).name.substringBeforeLast(MARK).takeIf { it.isNotEmpty() }
 
     /** The stand-in for the RAW video [src] (see [RawLib]), or null when it can't be made (the import then waits for the develops). */
     fun make(ctx: Context, src: Uri, name: String, draft: Boolean): Uri? = runCatching { make0(ctx, src, name, draft) }

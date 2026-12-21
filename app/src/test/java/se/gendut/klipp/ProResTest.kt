@@ -367,6 +367,20 @@ class ProResTest {
         assertEquals(OpenDrt.Input.VLOG, CameraLog.of(same))
     }
 
+    /** The key a conversion stores holds the source's generation: compared without it, each start threw the file away. */
+    @Test fun aConversionIsKeptOverARestart() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val dir = File(ctx.filesDir, "prores").apply { mkdirs() }
+        val src = File(ctx.cacheDir, "gen${System.nanoTime()}.mov").apply { writeBytes(panasonicFile()) }
+        val uri = Uri.fromFile(src)
+        val inter = File(dir, "g${System.nanoTime()}.mov").apply { writeBytes(ByteArray(16)) }
+        val item = org.json.JSONObject().put("f", inter.name).put("key", ProRes.keyOf(uri, src.length())).put("note", "")
+        File(dir, "index.json").writeText(org.json.JSONObject().put("version", ProRes.VERSION).put("items", org.json.JSONObject().put(uri.toString(), item)).toString())
+        ProRes.clearForTest(); ProRes.init(ctx)
+        assertTrue(ProRes.probe(ctx, uri))
+        assertTrue(inter.exists())
+    }
+
     /** The size says nothing when another file of the very same size has taken the place: the file's own mark does. */
     @Test fun anotherFileOfTheSameSizeLosesTheOldIntermediateToo() {
         val ctx = org.robolectric.RuntimeEnvironment.getApplication()

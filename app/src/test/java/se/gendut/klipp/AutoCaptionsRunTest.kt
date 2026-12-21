@@ -146,6 +146,41 @@ class AutoCaptionsRunTest {
         assertTrue(p.srt, p.srt.contains("00:00:10,500"))
     }
 
+    /** A clip of another file added to the track while the first was listened to: listened to as well, and captioned. */
+    @Test
+    fun aClipOfAnotherFileAddedMeanwhileIsCaptionedToo() {
+        val stored = HashMap<Long, List<SpeechLine>>()
+        var now = clips
+        var srt = ""
+        val asked = ArrayList<Long>()
+        AutoCaptions.captions(ctx, clips, object : AutoCaptions.CaptionProject {
+            override fun sameLoad() = true
+            override fun clips() = now
+            override suspend fun words(sound: SpeechSource) = stored[sound.item].orEmpty()
+            override suspend fun import(srt0: File): Boolean { srt = srt0.readText(); return true }
+            override suspend fun transcribe(run: AutoCaptions.Run, sounds: List<SpeechSource>, then: suspend () -> String): String {
+                for (s in sounds) { asked += s.item; stored[s.item] = heard }
+                now = clips + ClipSnap(2, 8, "b", 5.0, 4.0, 0.0, 1.0, null)
+                return then()
+            }
+        })
+        pump { !AutoCaptions.running }
+        assertEquals(listOf(7L, 8L), asked)
+        assertTrue(srt, srt.contains("00:00:00,500") && srt.contains("00:00:05,500"))
+    }
+
+    /** The app's own captions file is read by the engine, which knows only the digits 0–9. */
+    @Test
+    fun theCaptionsFileHasPlainDigitsInEveryLanguage() {
+        val was = java.util.Locale.getDefault()
+        try {
+            for (l in listOf("ar-EG", "fa-IR", "sv-SE")) {
+                java.util.Locale.setDefault(java.util.Locale.forLanguageTag("$l-u-nu-" + if (l == "sv-SE") "latn" else "arab"))
+                assertTrue(l, "00:01:02,500 --> 00:01:03,000" in se.gendut.klipp.engine.SpeechText.srt(listOf(SpeechLine(62.5, 63.0, "x"))))
+            }
+        } finally { java.util.Locale.setDefault(was) }
+    }
+
     /** F26: a disabled clip's speech is not captioned (the transcript's own choice of clips already left it out). */
     @Test
     fun aDisabledClipIsNotCaptioned() {

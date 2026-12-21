@@ -170,7 +170,10 @@ class GradeState {
     fun setAll(changes0: Map<Long, ClipGrade>, record: Boolean = true) {
         val changes = LinkedHashMap(changes0)
         // (stabilization, tracking and the layer – key, mask – belong to each clip and are not carried over)
-        if (record) siblings?.let { sib -> for ((id, g) in changes0) for (o in sib(id)) if (o !in changes0) changes[o] = g.forOtherClip(of(o).stab, of(o).layer, of(o).mblur) }
+        // (and only a changed color is: a mask, a key, the blur or a window's track set on one clip gave the others its whole
+        // grade in place of their own, and took their windows' tracking)
+        fun color(g: ClipGrade) = g.forOtherClip(null).nodes
+        if (record) siblings?.let { sib -> for ((id, g) in changes0) if (color(g) != color(of(id))) for (o in sib(id)) if (o !in changes0) changes[o] = g.forOtherClip(of(o).stab, of(o).layer, of(o).mblur) }
         val before = changes.keys.associateWith { grades[it] }
         for ((id, g) in changes) put(id, g)
         val after = changes.keys.associateWith { grades[it] }
@@ -189,6 +192,8 @@ class GradeState {
      * undo steps can bring the analyses back.
      */
     fun sourceReplaced(ids: Collection<Long>) {
+        // (those no longer in the grade too: a stabilization taken off before the file was replaced came back with Undo)
+        for (id in ids) made.remove(id)?.let { stale.addAll(it) }
         val changed = LinkedHashMap<Long, ClipGrade>()
         for (id in ids) grades[id]?.let { g -> g.forReplacedSource(stale).let { n -> if (n != g) changed[id] = n } }
         stale.remove(se.gendut.klipp.engine.WindowTrack.EMPTY)
@@ -196,8 +201,17 @@ class GradeState {
         for ((title, p) in pins.toMap()) p.track?.takeIf { it.clip in ids }?.let { t -> stale.add(t); putPin(title, p.copy(track = null)) }
     }
 
+    /** The analyses each clip has had since the project was opened (by identity): what an Undo step may hold. */
+    private val made = HashMap<Long, MutableSet<Any>>()
+
+    private fun noteAnalyses(id: Long, g: ClipGrade?) {
+        val a = g?.analyses().orEmpty()
+        if (a.isNotEmpty()) made.getOrPut(id) { java.util.Collections.newSetFromMap(java.util.IdentityHashMap()) }.addAll(a)
+    }
+
     private fun put(id: Long, g0: ClipGrade?) {
         val g = g0?.withoutStale(stale)
+        noteAnalyses(id, grades[id]); noteAnalyses(id, g)
         // empty = a node that neither grades nor has a window/qualifier (those must stay while being set up)
         // (a film turned off is kept for when it is turned on again)
         // (a node turned off or at 0 % mix still holds its settings – only what would be neutral when on goes: turning the
@@ -440,6 +454,7 @@ class GradeState {
 
     private fun putPin(title: Long, p0: se.gendut.klipp.engine.CornerPin?) {
         val p = p0?.let { if (it.track != null && it.track in stale) it.copy(track = null) else it }
+        for (t in listOfNotNull(pins[title]?.track, p?.track)) made.getOrPut(t.clip) { java.util.Collections.newSetFromMap(java.util.IdentityHashMap()) }.add(t)
         if (p == null) pins.remove(title) else pins[title] = p
         revision++
     }
@@ -456,6 +471,7 @@ class GradeState {
         session++
         live = null
         stale.clear()
+        made.clear()
         grades.clear()
         follows.clear()
         pins.clear()

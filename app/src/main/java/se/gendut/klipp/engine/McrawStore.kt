@@ -34,6 +34,8 @@ object McrawStore {
 
     /** A quick develop's file name mark (half size, see [develop]'s draft). */
     private const val DRAFT = "_draft"
+    /** A quick develop's name ends so ([nameFor]) – a clip that only has the word in its own name is no draft. */
+    private val DRAFT_NAME = Regex(DRAFT + "_[^_]+\\.mp4$")
 
     /**
      * The develop of [src] (named [name]) at [ei] into [out] (an [OpenDrt.Input] key): the same source at the same
@@ -78,7 +80,7 @@ object McrawStore {
     fun isDraft(c: Context, uri: Uri?): Boolean {
         if (uri == null || uri.scheme != "file") return false
         val f = File(uri.path ?: return false)
-        return f.parentFile?.absolutePath == dir(c).absolutePath && f.name.contains(DRAFT + "_")
+        return f.parentFile?.absolutePath == dir(c).absolutePath && DRAFT_NAME.containsMatchIn(f.name)
     }
 
     /**
@@ -97,6 +99,8 @@ object McrawStore {
                 is RawJobs.Ended.Stuck -> return McrawConvert.stuckResult(a.what)
             }
         }
+        // (the RAW file itself is in no project: nothing else noticed another one under its address, and its old develop was used)
+        SourceIds.validate(c, listOf(src), full = false)
         val f = fileFor(c, src, name, ei, out, draft, high)
         if (f.exists() && f.length() > 0) {
             // another source's develop under this name is never handed out, nor written over (its clips use it)

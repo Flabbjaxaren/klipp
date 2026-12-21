@@ -110,7 +110,7 @@ object NodeCache {
         // same grade object, same part of the file and the same surroundings: same answer (the key hashes all node values).
         // The surroundings are what compute() reads beside the grade – the LUTs' contents, the headroom, the decoding, the
         // 10-bit profile: without them a LUT imported again under its name, or the decoding changed, kept the old file
-        val memoKey = "${clip.id}|$uri|${clip.sourceIn}|${clip.duration}|${clip.speed}|$mediaDur|${environment()}"
+        val memoKey = "${clip.id}|$uri|${SourceIds.tag(uri)}|${clip.sourceIn}|${clip.duration}|${clip.speed}|$mediaDur|${environment()}"
         synchronized(memo) { memo[g]?.let { (k, r) -> if (k == memoKey) return r } }
         val r = compute(clip, uri, mediaDur, g)
         synchronized(memo) { if (memo.size > 128) memo.clear(); memo[g] = memoKey to r }

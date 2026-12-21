@@ -831,11 +831,27 @@ data class ClipGrade(
         stab?.path?.let { stale?.add(it) }
         mblur?.path?.let { stale?.add(it) }
         for (n in nodes) n.win.track?.let { stale?.add(it) }
+        layer?.mask?.keys?.takeIf { k -> k.any { it.tracked } }?.let { stale?.add(it) }
         return copy(
+            layer = layer.withoutTrackedMask(),
             stab = stab?.let { Stabilization(WindowTrack.EMPTY, it.strength, it.mode, it.maxZoom) },
             mblur = mblur?.let { MotionBlur(WindowTrack.EMPTY, it.shutter, null) },
             nodes = nodes.map { n -> if (n.win.track == null) n else n.copy(win = n.win.copy(track = null)) },
         )
+    }
+
+    /** The mask's keyframes that followed something in the old file, gone; the person's own and the mask itself stay. */
+    private fun LayerFx?.withoutTrackedMask(): LayerFx? {
+        val m = this?.mask ?: return this
+        return if (m.keys.none { it.tracked }) this else copy(mask = m.copy(keys = m.keys.filter { !it.tracked }))
+    }
+
+    /** What of this grade was analysed in the clip's file (compared by identity, see [forReplacedSource]). */
+    fun analyses(): List<Any> = buildList {
+        stab?.path?.takeIf { it.size > 0 }?.let { add(it) }
+        mblur?.path?.takeIf { it.size > 0 }?.let { add(it) }
+        for (n in nodes) n.win.track?.let { add(it) }
+        layer?.mask?.keys?.takeIf { k -> k.any { it.tracked } }?.let { add(it) }
     }
 
     /** [forReplacedSource] for what of this grade is in [stale] (an Undo or Redo handing back the old file's analyses). */
@@ -844,8 +860,10 @@ data class ClipGrade(
         val s = stab?.takeIf { it.path in stale }
         val m = mblur?.takeIf { it.path in stale }
         val w = nodes.any { it.win.track?.let { t -> t in stale } == true }
-        if (s == null && m == null && !w) return this
+        val k = layer?.mask?.keys?.let { it.isNotEmpty() && it in stale } == true
+        if (s == null && m == null && !w && !k) return this
         return copy(
+            layer = if (k) layer.withoutTrackedMask() else layer,
             stab = if (s != null) Stabilization(WindowTrack.EMPTY, s.strength, s.mode, s.maxZoom) else stab,
             mblur = if (m != null) MotionBlur(WindowTrack.EMPTY, m.shutter, null) else mblur,
             nodes = nodes.map { n -> if (n.win.track?.let { it in stale } == true) n.copy(win = n.win.copy(track = null)) else n },
