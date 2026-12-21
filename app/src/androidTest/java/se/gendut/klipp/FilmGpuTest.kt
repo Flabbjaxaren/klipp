@@ -125,4 +125,20 @@ class FilmGpuTest {
         assertClose("halation", with, cpu(f))
         p.release(); p0.release()
     }
+
+    /** Where the whole film can't be made, its colors still keep to the node's window: the rest of the picture is untouched. */
+    @Test fun theColorOnlyFilmStaysInsideItsKey() {
+        val f = Film(grain = false)
+        val input = upload(image)
+        val link = se.gendut.klipp.engine.NodeKeyLink()
+        val p = FilmGl.ColorProgram(f, null, false, 1f, link, false, 1).also { it.configure(w, h) }
+        val everywhere = gl.draw(p, input)
+        android.opengl.GLES20.glBindFramebuffer(android.opengl.GLES20.GL_FRAMEBUFFER, link.target(w, h))
+        android.opengl.GLES20.glClearColor(0f, 0f, 0f, 1f)
+        android.opengl.GLES20.glClear(android.opengl.GLES20.GL_COLOR_BUFFER_BIT)
+        val outside = gl.draw(p, input)
+        assertTrue("outside the window nothing changes: ${diff(outside, image)}", diff(outside, image).second < 0.01f)
+        assertTrue("the film does color where it applies: ${diff(everywhere, image)}", diff(everywhere, image).first > 0.02f)
+        link.release(); p.release()
+    }
 }

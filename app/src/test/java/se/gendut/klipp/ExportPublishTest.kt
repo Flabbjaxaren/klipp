@@ -274,6 +274,29 @@ class ExportPublishTest {
         assertFalse(file.exists())
     }
 
+    /** The folder's provider keeps the half file: the export goes to Movies, and the half file is removed at a later start. */
+    @Test fun aHalfFileTheFolderKeepsIsNotForgotten() {
+        val file = export()
+        val doc = Uri.parse("content://com.example.documents/tree/a/document/half")
+        val folder = object : ExportPublish.Target {
+            override val uri = doc
+            override fun open() = FakeOut(failSync = true)
+            override fun verify(length: Long) = Unit
+            override fun publish() = Unit
+            override fun discard() = error("the provider kept it")
+        }
+        val movies = FakeTarget(FakeOut())
+        ExportGuard.begin(c, "kvar")
+        ExportPublish.folderOrMovies(c, folder, file, { false }) { ExportPublish.save(c, movies, file) { false }; movies.uri }
+        ExportGuard.end(c)
+        assertTrue(movies.published)
+        val e = Entries(movies.uri, false)
+        val real = ExportGuard.entries
+        ExportGuard.entries = e
+        try { ExportGuard.interrupted(c) } finally { ExportGuard.entries = real }
+        assertEquals(listOf(doc), e.deleted)
+    }
+
     @Test fun cancelledFolderCopyNeverFallsBack() {
         val file = export()
         val folder = FakeTarget(FakeOut())

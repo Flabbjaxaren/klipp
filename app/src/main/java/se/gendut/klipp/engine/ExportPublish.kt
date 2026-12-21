@@ -147,8 +147,8 @@ internal object ExportPublish {
         var published = false
         try {
             // recorded before a byte is written: if the process dies before publishing, the next start removes the entry
-            ExportGuard.writing(context, target.uri)
             val length = file.length()
+            ExportGuard.writing(context, target.uri, length)
             val sync = write(target.open(), file, length, cancelled)
             target.verify(length); step("verified")
             if (cancelled()) throw kotlinx.coroutines.CancellationException("export cancelled before its file was published")
@@ -160,7 +160,11 @@ internal object ExportPublish {
             se.gendut.klipp.CrashReport.note(confirmed(sync, target.provider))
             return sync
         } catch (e: Exception) {
-            if (!published) runCatching { target.discard() }.onFailure { se.gendut.klipp.CrashReport.note("export: unsaved file not removed: ${it.message}") }
+            if (!published) runCatching { target.discard() }.onFailure {
+                se.gendut.klipp.CrashReport.note("export: unsaved file not removed: ${it.message}")
+                // (the export may go on to Movies, whose entry takes this one's place in the marks)
+                runCatching { ExportGuard.leave(context, target.uri, file.length()) }
+            }
             if (!published) beforePublishFailure()
             throw e
         }
@@ -243,7 +247,7 @@ internal object ExportPublish {
         override fun open() = openFd(context, uri, "wt")
         override fun verify(length: Long) = Exporter.verifyCopy(context, uri, length)
         override fun publish() = Unit
-        override fun discard() { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
+        override fun discard() { check(android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri)) { "the provider kept it" } }
         override val provider get() = true
     }
 }

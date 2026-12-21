@@ -47,9 +47,17 @@ class FilmEffect(val film: Film, val live: Pair<Long, Int>? = null, val main: Bo
                 se.gendut.klipp.CrashReport.note("film: GPU path could not start (${e.message}) – color only")
             }
         }
+        if (live == null) FilmGl.colorOnly.incrementAndGet()
+        // the colors alone, still within the node's window and qualifier (its key)
+        try {
+            return FilmGl.ColorProgram(film, live, useHdr, mix, link, wide, curve)
+        } catch (e: Exception) {
+            se.gendut.klipp.CrashReport.note("film: color pass could not start (${e.message}) – LUT")
+        }
         // color only: spektrafilm's chain baked into a LUT (as the node did before the spatial effects); effects only:
         // nothing
-        val p = if (film.effectsOnly) GradeNode(0).params() else GradeNode(0).params().let { n ->
+        // (and nothing where the film was only for a part of the picture: this pass doesn't know which)
+        val p = if (film.effectsOnly || link?.keyed == true) GradeNode(0).params() else GradeNode(0).params().let { n ->
             GradeNode.Params(n.lift, n.gammaExp, n.gain, n.offset, n.contrast, n.pivot, n.wb, n.sat, n.hueMat, mix.coerceIn(0f, 1f), null, Spektra.composite(null, 0f, film), 1f)
         }
         return GradeNodeEffect(p, wideGrade = wide, filmFallback = curve).toGlShaderProgram(context, useHdr)
@@ -62,6 +70,8 @@ class FilmEffect(val film: Film, val live: Pair<Long, Int>? = null, val main: Bo
 @UnstableApi
 object FilmGl {
     @Volatile private var probed: Boolean? = null
+    /** How many times a film that isn't being edited live (an export, a render) got its colors without grain, halation and the rest. */
+    internal val colorOnly = java.util.concurrent.atomic.AtomicInteger()
     // The export dialog has no GL context. Only the renderer may run the probe.
     internal val knownColorOnlyFallback: Boolean get() = probed == false
 
@@ -636,7 +646,7 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
 
         init {
             val v = compile(GLES20.GL_VERTEX_SHADER, VS)
-            val f = compile(GLES20.GL_FRAGMENT_SHADER, fs)
+            val f = try { compile(GLES20.GL_FRAGMENT_SHADER, fs) } catch (e: Exception) { GLES20.glDeleteShader(v); throw e }
             id = GLES20.glCreateProgram()
             GLES20.glAttachShader(id, v); GLES20.glAttachShader(id, f)
             GLES20.glBindAttribLocation(id, 0, "aPos")
@@ -735,6 +745,61 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
     }
 
     // ------------------------------------------------------------------------------------------- the program
+
+    /**
+     * The film's colors alone, where [Program] can't be made: its chain baked into a LUT, blended by the node's mix and
+     * its key. (A plain grade node was used, which knows neither: a film in a window colored the whole picture.)
+     */
+    class ColorProgram(first: Film, private val live: Pair<Long, Int>?, useHdr: Boolean, private val fixedMix: Float,
+                       private val link: se.gendut.klipp.engine.NodeKeyLink?, private val wide: Boolean, private val curve: Int) : BaseGlShaderProgram(useHdr, 1) {
+        private val prog = Prog(COLOR_ONLY)
+        private var film = first
+        private var made: Film? = null
+        private var tLut = 0
+        private var lutN = 0
+
+        init { try { lut() } catch (e: Exception) { prog.delete(); throw e } }
+
+        private fun lut() {
+            if (made == film) return
+            val l = Spektra.composite(null, 0f, film)
+            if (tLut != 0) GLES20.glDeleteTextures(1, intArrayOf(tLut), 0)
+            tLut = tex3(l.data, l.size); lutN = l.size; made = film
+        }
+
+        override fun configure(inputWidth: Int, inputHeight: Int) = Size(inputWidth, inputHeight)
+
+        override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+            try {
+                val now = live?.let { LiveGrades.get(it) }
+                film = now?.film ?: film
+                lut()
+                GLES20.glDisable(GLES20.GL_BLEND)
+                prog.use()
+                prog.tex("uIn", GLES20.GL_TEXTURE_2D, inputTexId)
+                prog.tex("uLut", GLES30.GL_TEXTURE_3D, tLut)
+                prog.i1("uWideFilm", if (wide) curve else 0)
+                prog.i1("uPass", if (film.effectsOnly) 1 else 0)
+                prog.f1("uMix", (now?.mix ?: fixedMix).coerceIn(0f, 1f))
+                val k = link?.key()
+                prog.i1("uUseKey", if (k != null) 1 else 0)
+                if (k != null) prog.tex("uKey", GLES20.GL_TEXTURE_2D, k)
+                prog.f1("uLutN", lutN.toFloat())
+                GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+                GLES20.glEnableVertexAttribArray(0)
+                GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, QUAD)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                GlUtil.checkGlError()
+            } catch (e: Exception) {
+                throw VideoFrameProcessingException(e, presentationTimeUs)
+            }
+        }
+
+        override fun release() {
+            super.release()
+            runCatching { prog.delete(); GLES20.glDeleteTextures(1, intArrayOf(tLut), 0) }
+        }
+    }
 
     /** [main]: in the main player's chain (see Occlusion.hideMain). */
     class Program(private var film: Film, private val live: Pair<Long, Int>?, useHdr: Boolean, private val main: Boolean = false,
@@ -1108,6 +1173,7 @@ void main() { outColor = texelFetch(uIn, ivec2(gl_FragCoord.xy), 0); }
                 // better color only than no image: free the images and continue with the baked LUT
                 se.gendut.klipp.CrashReport.note("film: GPU path failed (${e.message}) – color only")
                 broken = true
+                if (live == null) FilmGl.colorOnly.incrementAndGet()
                 runCatching { freeImages() }
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, prevFbo[0])
                 GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])

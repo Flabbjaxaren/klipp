@@ -960,7 +960,7 @@ data class ClipGrade(
             val p = n.params(hlg && i == active.lastIndex)
             val key = clip?.let { c -> c to n.id }
             // a node with film: its key (window, qualifier) is handed to the film pass, which applies only there
-            val link = if (p.film != null) NodeKeyLink() else null
+            val link = if (p.film != null) NodeKeyLink(keyed = p.win != null || p.qual != null) else null
             listOf(GradeNodeEffect(p, key, clock, main = main && i == 0, link, extendedInput)) + listOfNotNull(p.film?.let {
                 FilmEffect(it, key, main, filmRef, p.mix, link, extendedInput || expandHere,
                     if (i == firstPrint) filmSource else null, expandPrint = expandHere)
@@ -1758,7 +1758,7 @@ object LiveGrades {
  * have. The color pass draws the key into a texture here every frame; the film pass right after it (same chain, same
  * GL thread) blends by mix × key. Per GL context – two players never share textures. No key this frame: null.
  */
-class NodeKeyLink {
+class NodeKeyLink(/** The node has a window or a qualifier as the chain is made. */ val keyed: Boolean = false) {
     private class Target(val tex: Int, val fbo: Int, val w: Int, val h: Int) { var valid = false }
     private val byContext = java.util.concurrent.ConcurrentHashMap<Long, Target>()
     private fun ctx(): Long = android.opengl.EGL14.eglGetCurrentContext().nativeHandle

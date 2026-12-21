@@ -102,6 +102,9 @@ data class ExportSettings(
         return (v + a) * seconds / 8.0
     }
 
+    /** As a project without its own settings starts from them. */
+    private fun inherited() = if (wideGrade || wideFilm || matchShots) copy(wideGrade = false, wideFilm = false, matchShots = false) else this
+
     companion object {
         private fun even(v: Int) = (v.coerceAtLeast(2) / 2) * 2
 
@@ -131,8 +134,9 @@ data class ExportSettings(
         /** Settings for project [projectId] (otherwise the last used, otherwise the defaults). */
         fun load(c: Context, projectId: String?): ExportSettings {
             val p = prefs(c)
-            val s = projectId?.let { p.getString("p:$it", null) } ?: p.getString("last", null)
-            return runCatching { fromJson(s?.let { JSONObject(it) }) }.getOrDefault(ExportSettings())
+            val own = projectId?.let { p.getString("p:$it", null) }
+            val s = runCatching { fromJson((own ?: p.getString("last", null))?.let { JSONObject(it) }) }.getOrDefault(ExportSettings())
+            return if (own != null) s else s.inherited()
         }
 
         /** [last]: also the settings projects without their own start from (an imported project's own aren't). */
@@ -140,9 +144,9 @@ data class ExportSettings(
             val j = s.toJson().toString()
             prefs(c).edit().apply {
                 projectId?.let { putString("p:$it", j) }
-                // A beta grade changes the image. Never inherit it from another project.
+                // What changes the image is chosen per project: never inherited from another one.
                 if (last || projectId == null)
-                    putString("last", if (s.wideGrade || s.wideFilm) s.copy(wideGrade = false, wideFilm = false).toJson().toString() else j)
+                    putString("last", s.inherited().toJson().toString())
             }.apply()
         }
 

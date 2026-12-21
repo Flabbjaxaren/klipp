@@ -380,4 +380,16 @@ class ExportPlanTest {
         org.junit.Assert.assertFalse(se.gendut.klipp.engine.ExportSettings.fromJson(org.json.JSONObject("""{"hlg":true,"matchShots":true}""")).matchShots)
         for (on in listOf(true, false)) org.junit.Assert.assertEquals(on, se.gendut.klipp.engine.ExportSettings.fromJson(org.json.JSONObject(e.copy(matchShots = on).toJson().toString())).matchShots)
     }
+
+    /** What changes the picture is a project's own choice: a new project never starts with another's. */
+    @Test fun aNewProjectInheritsNoPictureChanges() {
+        val c = org.robolectric.RuntimeEnvironment.getApplication()
+        val a = se.gendut.klipp.engine.ExportSettings(height = 720, matchShots = true, wideGrade = true)
+        se.gendut.klipp.engine.ExportSettings.save(c, "a", a)
+        assertEquals(a, se.gendut.klipp.engine.ExportSettings.load(c, "a"))
+        assertEquals(a.copy(matchShots = false, wideGrade = false), se.gendut.klipp.engine.ExportSettings.load(c, "b"))
+        // saved by 580 and 581
+        c.getSharedPreferences("export", 0).edit().putString("last", a.toJson().toString()).commit()
+        assertEquals(false, se.gendut.klipp.engine.ExportSettings.load(c, "b").matchShots)
+    }
 }

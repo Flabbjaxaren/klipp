@@ -2245,6 +2245,8 @@ object Exporter {
     }
 
     /** The sources' check after the file is made (an error message: one changed) – set by [exportWith] for its run. */
+    /** [FilmGl.colorOnly] when the latest attempt began: a film that lost its effects in one that failed isn't said of the file. */
+    @Volatile private var filmFallbacks = 0
     @Volatile private var sourcesCheck: (suspend () -> String?)? = null
 
     /** The user's files the timeline's clips read (a ProRes intermediate stands for its source file). */
@@ -2339,12 +2341,15 @@ object Exporter {
                 val result = exportAttempts(context, s, xUriOf, name, look, master, grades, fx, settings, side, onProgress, mix)
                 if (liveAudio && result.isSuccess)
                     lastResult = listOfNotNull(lastResult, Str.t(R.string.export_audio_live_fallback)).joinToString(" · ")
+                if (result.isSuccess && FilmGl.colorOnly.get() != filmFallbacks)
+                    lastResult = listOfNotNull(lastResult, Str.t(R.string.export_film_color_only)).joinToString(" · ")
                 return result
             } finally {
                 se.gendut.klipp.engine.mix.ContinuousExport.discard(mix)
-                sourcesCheck = null
             }
         } finally {
+            // (also when a preparation failed: left set, it checked this project's files for the next export)
+            sourcesCheck = null
             watch?.stop()
             frozen?.release()
         }
@@ -2592,6 +2597,7 @@ object Exporter {
                                  /** Test builds' prototype: the build's run (null with it off). */
                                  run: TimeMap.Run? = null, pq: Boolean = false): Result<Uri> {
         val filmProgress = withContext(Dispatchers.Main.immediate) { ExportJobs.filmProgress() }
+        filmFallbacks = FilmGl.colorOnly.get()
         val result = transform(context, comp, out, st, tenBit, expect = expect, onFilmProgress = filmProgress, onProgress = onProgress)
         result.exceptionOrNull()?.let { return Result.failure(it) }
         // (test builds' prototype: a run made invalid while the file was made – also after its last frame, before an error

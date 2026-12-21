@@ -52,7 +52,54 @@ class ExportGuardTest {
             whileListing()
             return rows.filter { (u, p) -> p && (added[u] ?: 0) < before }.keys.toList()
         }
-        override fun delete(c: android.content.Context, uri: Uri) { deleted += uri; rows.remove(uri) }
+        /** Documents in a chosen folder: whole, half or not to be told; [stuck]: the provider keeps them. */
+        val docs = mutableMapOf<Uri, Boolean?>()
+        var stuck = false
+        override fun whole(c: android.content.Context, uri: Uri, length: Long) = docs[uri]
+        override fun delete(c: android.content.Context, uri: Uri) { if (stuck) error("kept"); deleted += uri; rows.remove(uri) }
+    }
+
+    private val doc = Uri.parse("content://com.example.documents/tree/a/document/b")
+
+    /** The mark that says "published" didn't reach the disk: the document itself tells, and a finished film is never removed. */
+    @Test fun aWholeDocumentWithoutItsMarkIsKeptAndSaidSaved() {
+        Str.init(c)
+        val f = FakeEntries(mutableMapOf()).apply { docs[doc] = true }
+        withEntries(f) {
+            ExportGuard.begin(c, "Hel"); ExportGuard.writing(c, doc, 1000)
+            assertEquals(true, ExportGuard.interrupted(c)?.saved)
+            assertTrue(f.deleted.isEmpty())
+            assertNull(ExportGuard.interrupted(c)); assertTrue(f.deleted.isEmpty())
+        }
+    }
+
+    /** A half document is removed – at a later start too, when the process went or the folder didn't answer at the first. */
+    @Test fun aHalfDocumentIsRemovedOnceItsFolderAnswers() {
+        Str.init(c)
+        val f = FakeEntries(mutableMapOf()).apply { docs[doc] = null }
+        withEntries(f) {
+            ExportGuard.begin(c, "Halv"); ExportGuard.writing(c, doc, 1000)
+            // the marks taken, then the process goes before the work on them is done
+            ExportGuard.captureInterrupted(c)
+            assertNull(ExportGuard.interrupted(c)); assertTrue("not told: left alone", f.deleted.isEmpty())
+            f.docs[doc] = false; f.stuck = true
+            ExportGuard.interrupted(c); assertTrue(f.deleted.isEmpty())
+            f.stuck = false
+            ExportGuard.interrupted(c); assertEquals(listOf(doc), f.deleted)
+            ExportGuard.interrupted(c); assertEquals("once", listOf(doc), f.deleted)
+        }
+    }
+
+    @Test fun aFolderThatNeverAnswersIsForgottenInTheEnd() {
+        Str.init(c)
+        val f = FakeEntries(mutableMapOf()).apply { docs[doc] = null }
+        withEntries(f) {
+            ExportGuard.leave(c, doc, 1000)
+            repeat(20) { ExportGuard.interrupted(c) }
+            f.docs[doc] = false
+            ExportGuard.interrupted(c)
+            assertTrue(f.deleted.isEmpty())
+        }
     }
 
     private fun withEntries(f: FakeEntries, block: () -> Unit) {
@@ -166,7 +213,7 @@ class ExportGuardTest {
         Str.init(c)
         val old = Uri.parse("content://cloud/tree/a/document/old")
         val next = Uri.parse("content://cloud/tree/a/document/new")
-        val f = FakeEntries(mutableMapOf(old to true, next to true))
+        val f = FakeEntries(mutableMapOf(old to true, next to true)).apply { docs[old] = false; docs[next] = false }
         withEntries(f) {
             ExportGuard.begin(c, "Old")
             ExportGuard.writing(c, old)

@@ -237,6 +237,7 @@
     <string name="hlg_log_active">HDR highlight recovery for Log — Active</string>
     <string name="hlg_log_depth">HDR highlight recovery for Log is off. Enable floating point processing to use it.</string>
     <string name="hlg_log_fallback">HDR highlight recovery for Log is unavailable in color-only mode.</string>
+    <string name="export_film_color_only">Film grain, halation and other film effects were left out of all or part of the video because the graphics processor could not render them. The film\'s colors are there.</string>
     <string name="export_audio_live_fallback">Some audio effects used real-time processing because pre-rendering failed. Sound quality may differ.</string>
     <string name="export_video_kept">Saving failed. The video is in Klipp. Open Projects to save it again.</string>
     <string name="export_video_keep_hint">Save the finished video to another folder.</string>

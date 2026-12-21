@@ -237,6 +237,7 @@
     <string name="hlg_log_active">HDR för högdagrar i Log-material – aktivt</string>
     <string name="hlg_log_depth">HDR för högdagrar i Log-material är avstängt. Aktivera flyttalsbearbetning för att använda funktionen.</string>
     <string name="hlg_log_fallback">HDR för högdagrar i Log-material är inte tillgängligt när endast färg bearbetas.</string>
+    <string name="export_film_color_only">Filmkorn, halation och andra filmeffekter saknas i hela eller delar av videon eftersom grafikprocessorn inte klarade dem. Filmens färger finns med.</string>
     <string name="export_audio_live_fallback">Vissa ljudeffekter bearbetades i realtid eftersom förrenderingen misslyckades. Ljudkvaliteten kan skilja sig.</string>
     <string name="export_video_kept">Det gick inte att spara. Videon finns i Klipp. Öppna Projekt för att spara den igen.</string>
     <string name="export_video_keep_hint">Spara den färdiga videon i en annan mapp.</string>
