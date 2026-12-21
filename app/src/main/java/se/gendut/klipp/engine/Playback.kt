@@ -1212,6 +1212,15 @@ object CutSeek {
         return p
     }
     const val STALL_WINDOW = 0.5
+
+    /**
+     * Where the player stuck at [now] is sought on to: [step] on – or the next edge itself, when that would land right
+     * before it (up to four frames before an edge the composition player stood still; on it, it played).
+     */
+    fun stallTarget(now: Double, step: Double, edges: DoubleArray): Double {
+        val to = now + step
+        return edges.filter { it > now + 1e-6 && it - to <= 0.16 }.minOrNull()?.let { maxOf(it, to) } ?: to
+    }
     const val PRE_ROLL = 0.6
 
     /** Every place a piece of the composition ends: clips and sound clips, transitions and the pre-rendered chunks. */
@@ -1850,6 +1859,27 @@ class ProgramPlayback(private val context: Context) {
         reload(positionSec)
     }
 
+    /** The seeks asked for so far (not the stall watch's own): after one, the player gets time before it counts as stuck. */
+    internal var seeksAsked = 0
+        private set
+
+    /**
+     * The first try at a stall: the picture a frame on (at least 40 ms), its seek's flush and new reading freeing the
+     * player; the sound's session goes on (the picture's own seek, not a start). Not to the same place: a seek to the
+     * player's own millisecond is ignored. One seek, not away and back: the composition player holds the second until a
+     * frame of the first is out. False: no room for it (the timeline's end) – rebuild instead.
+     */
+    internal fun nudgeOn(): Boolean {
+        if (disposed || !hasContent || !player.playWhenReady) return false
+        if (runCatching { player.isScrubbingModeEnabled }.getOrDefault(false)) runCatching { player.isScrubbingModeEnabled = false }
+        val now = player.currentPosition
+        val to = seekMs(CutSeek.stallTarget(now / 1000.0, maxOf(0.04, 1.0 / cutFps.coerceAtLeast(1.0)), edges))
+        if (to <= now) return false
+        seekTrace("stall: $now → $to ms")
+        player.seekTo(to)
+        return true
+    }
+
     /** Rebuild both the video renderer and continuous mix at the same position.
      * update() carries playWhenReady across the replacement and registers the mix seek. */
     internal fun recoverBuffering(): String? {
@@ -1986,6 +2016,7 @@ class ProgramPlayback(private val context: Context) {
      * new session at the playhead with no history; otherwise the session the user started going on.
      */
     private fun plainSeek(sec: Double, silentUntil: Double? = null, start: Boolean = false, fresh: Boolean = false) {
+        seeksAsked++
         // (a seek that isn't the scrub's – playing – calls its wait off)
         if (!scrubSeeking) cancelHandoff()
         // a paused pick leaves the frame rate effect holding its input until the next seek's flush (see PausedPick)
@@ -2946,39 +2977,68 @@ internal class CodecRetry {
     }
 }
 
-/** One fresh player per stall. A seek or a new player's initial position is
- * not proof of progress. Only advancing playback restores the retry budget. */
+/**
+ * What to do about a player that should play and stands still: first a frame on (NUDGE – the seek's flush frees most
+ * stalls, and a rebuild costs far more), then a fresh player (REBUILD), then stop and say so. One of each: only two
+ * seconds of advancing playback gives them back – seeks on without end stepped through the project. A seek or a new
+ * player's first position is not progress.
+ */
 internal class BufferingWatch {
-    enum class Action { WAIT, REBUILD, STOP }
+    enum class Action { WAIT, NUDGE, REBUILD, STOP }
     private var since: Long? = null
-    private var retried = false
+    /** How many of the steps are used: 0 none, 1 the seek, 2 the rebuild. */
+    private var used = 0
     private var previous: Long? = null
+    private var buffered: Long? = null
     private var advancingSince: Long? = null
+    /** The position last changed by a seek: the decoder may still be on its way from the keyframe before it. */
+    private var sought = false
+    private var seeksSeen = -1
+    /** The seek on couldn't be made (the timeline's end): a rebuild took its place, and is used too. */
+    fun rebuilt() { used = 2 }
     val stable get() = advancingSince == Long.MIN_VALUE
 
-    fun poll(timeMs: Long, positionMs: Long, playing: Boolean, blocked: Boolean, ready: Boolean = false): Action {
+    /**
+     * [blocked]: buffering though it should play; [ready]: says it plays. [bufferedMs]: how far is loaded – growing, it
+     * is only slow, not stuck (Media3's composition player never says that it loads: its isLoading is always false).
+     * [seeks]: how many seeks were asked for so far (a short one can't be told from playing on by its position).
+     */
+    fun poll(timeMs: Long, positionMs: Long, playing: Boolean, blocked: Boolean, ready: Boolean = false, bufferedMs: Long = 0, seeks: Int = 0): Action {
         val before = previous
         val moved = before != positionMs
         previous = positionMs
+        val loading = blocked && buffered.let { it != null && bufferedMs > it }
+        buffered = bufferedMs
+        if (moved && before != null) sought = positionMs < before || positionMs - before > 500
+        if (seeks != seeksSeen) { sought = seeksSeen >= 0; seeksSeen = seeks; since = null }
         // A seek or the first ticks from a replacement are not recovery.
         if (!playing || before == null || positionMs <= before || positionMs - before > 500) {
             advancingSince = null
         } else if (!stable) {
             val first = advancingSince ?: timeMs.also { advancingSince = it }
             if (timeMs - first >= 2000L) {
-                retried = false
+                used = 0
                 advancingSince = Long.MIN_VALUE
             }
         }
-        if ((!ready && (!blocked || playing)) || moved) {
+        if ((!ready && (!blocked || playing)) || moved || loading) {
             since = null
             return Action.WAIT
         }
         val start = since ?: timeMs.also { since = it }
-        if (timeMs - start < (if (retried) 5000L else if (ready) 3000L else 500L)) return Action.WAIT
+        val limit = when {
+            used == 2 -> 5000L
+            ready -> 3000L
+            used == 1 || sought -> 1500L
+            else -> 300L
+        }
+        if (timeMs - start < limit) return Action.WAIT
         since = null
-        if (retried) return Action.STOP
-        retried = true
-        return Action.REBUILD
+        // (READY and standing: a seek on never freed that one, measured on the vivo – a fresh player at once)
+        return when {
+            used == 2 -> Action.STOP
+            used == 1 || ready -> { used = 2; Action.REBUILD }
+            else -> { used = 1; Action.NUDGE }
+        }
     }
 }

@@ -122,6 +122,12 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
             var frame = 0L
             private var sentFormat = false
             private val buf = FloatArray(1024 * ch)
+            /** (test builds: see [StallTest]) */
+            private var stalled = false
+            private fun stall(): Boolean {
+                if (se.gendut.klipp.BuildConfig.TEST_HOOKS && !stalled && StallTest.take(usOf(frame))) stalled = true
+                return stalled && StallTest.mode != StallTest.OFF
+            }
             /** Frames read from the feeder and not yet given (a peek keeps them). */
             private var held = 0
             private var readSince = false
@@ -135,6 +141,7 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
             private var synced = -1L
 
             fun seekTo(us: Long) {
+                stalled = stalled && StallTest.mode == StallTest.KEEP
                 frame = frameOf(us); held = 0; readSince = false
                 val own = entry.ownedBy(this@Period)
                 if (own == null) { silentUntil = -1; trace("seek $us µs → frame $frame (not owning the feeder)"); return }
@@ -168,6 +175,7 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
             }
 
             override fun isReady(): Boolean {
+                if (stall()) return false
                 if (orphan) return true
                 val f = owned() ?: return false
                 return !f.isClosed && (frame < silentUntil || held > 0 || f.buffered > 0 || frame >= entry.plan.totalFrames || f.failed != null)
@@ -179,6 +187,7 @@ internal class MixMediaSource(private val entry: MixPreview.Entry, private val d
                     formatHolder.format = format; sentFormat = true
                     return C.RESULT_FORMAT_READ
                 }
+                if (stall()) return C.RESULT_NOTHING_READ
                 if (frame >= entry.plan.totalFrames) { buffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM); return C.RESULT_BUFFER_READ }
                 if (orphan) {
                     // (an order let go: silence to its end)
@@ -475,4 +484,24 @@ internal object MixPreview {
     /** Some mix has nothing ready where its player reads (the stall watch waits: a seek on would start it over). */
     val anyWaiting: Boolean get() = entries.values.any { it.waiting }
 
+}
+
+/**
+ * Test builds: the preview's sound stops coming at a place, so the player buffers without loading – the stall the watch
+ * is for. SEEK: until the next seek; KEEP: until the player is built anew; [times] players or seeks in a row.
+ */
+internal object StallTest {
+    const val OFF = 0
+    const val SEEK = 1
+    const val KEEP = 2
+    @Volatile var mode = OFF
+    @Volatile var atUs = 0L
+    @Volatile var times = 0
+
+    @Synchronized fun take(us: Long): Boolean {
+        if (times <= 0 || us < atUs) return false
+        times--
+        se.gendut.klipp.CrashReport.note("stall test: held at ${us / 1000} ms (mode $mode, $times left)")
+        return true
+    }
 }

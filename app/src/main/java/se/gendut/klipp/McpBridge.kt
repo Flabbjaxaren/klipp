@@ -648,6 +648,16 @@ object McpBridge {
             }
         },
         // (each test tool behind its own TEST_HOOKS: listOfNotNull's arguments are separate – an if covers only the first)
+        if (!BuildConfig.TEST_HOOKS) null else Tool("stall_test", "Test build only (TEST_HOOKS): the preview's sound stops coming from seconds on, so the player " +
+            "stalls: mode seek (until the next seek), keep (until the player is built anew) or off; times: how often in a row.",
+            JSONObject().put("mode", prop("string", "seek | keep | off")).put("seconds", prop("number", "")).put("times", prop("number", "default 1")), listOf("mode")) { a ->
+            val t = se.gendut.klipp.engine.mix.StallTest
+            t.times = 0
+            t.atUs = (a.optDouble("seconds", 0.0) * 1e6).toLong()
+            t.mode = when (a.getString("mode")) { "seek" -> t.SEEK; "keep" -> t.KEEP; else -> t.OFF }
+            if (t.mode != t.OFF) t.times = a.optInt("times", 1)
+            texts("stall test: mode ${t.mode} from ${t.atUs / 1000} ms, ${t.times} times")
+        },
         if (!BuildConfig.TEST_HOOKS) null else Tool("font_import", "Test build only (TEST_HOOKS): imports the font file at path as the caption " +
             "style's font import does, under name (its file name as the picker would give it, e.g. Acme.ttf); returns the name it got.",
             JSONObject().put("path", prop("string", "absolute path")).put("name", prop("string", "display name")), listOf("path", "name")) { a ->

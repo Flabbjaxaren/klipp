@@ -630,19 +630,22 @@ fun PlaybackSync(
                 }
                 last = now
                 val blocked = p.playbackState == Player.STATE_BUFFERING && p.playWhenReady &&
-                    !p.isLoading && !se.gendut.klipp.engine.mix.MixPreview.anyWaiting &&
+                    p.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+                    !se.gendut.klipp.engine.mix.MixPreview.anyWaiting &&
                     (started || time - pressed >= 1500L)
                 // Wall time, independent of display refresh. A suppressed
                 // player or a pending start is allowed to stand still.
                 val ready = p.playbackState == Player.STATE_READY && p.isPlaying &&
                     !playback.startPending && !se.gendut.klipp.engine.mix.MixPreview.anyWaiting
-                val action = watch.poll(time, now, p.isPlaying, blocked, ready)
+                val action = watch.poll(time, now, p.isPlaying, blocked, ready, p.bufferedPosition, playback.seeksAsked)
                 if (watch.stable) playback.onStableProgress()
                 when (action) {
                     BufferingWatch.Action.WAIT -> Unit
-                    BufferingWatch.Action.REBUILD -> {
-                        CrashReport.note("stall: rebuild at $now ms (buffered ${p.bufferedPosition})")
-                        playback.recoverBuffering()?.let { message ->
+                    BufferingWatch.Action.NUDGE, BufferingWatch.Action.REBUILD -> {
+                        val on = action == BufferingWatch.Action.NUDGE && playback.nudgeOn()
+                        if (!on) watch.rebuilt()
+                        CrashReport.note("stall: ${if (on) "a frame on" else "rebuild"} at $now ms (buffered ${p.bufferedPosition}); loads: ${se.gendut.klipp.engine.Perf.asksLine()}")
+                        if (!on) playback.recoverBuffering()?.let { message ->
                             state.playing = false
                             onErrorNow(Str.t(R.string.realmode_playback_error, message))
                         }
