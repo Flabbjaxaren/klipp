@@ -84,7 +84,8 @@ class PreviewClipAtTest {
                 for (q in listOf(sequence(track(1, a, b)), sequence(track(1, b), track(2, a)),
                     sequence(track(1, a), track(2, b)), sequence(track(1, b)))) {
                     assertNull(pausedPreviewEdge(q, slot - 1, fps))
-                    assertEquals(PausedEdge(slot, setOf(2L)), pausedPreviewEdge(q, slot, fps))
+                    // (the cut a hair after the frame's time: the player's frame lies before it, and the clip's own picture is held)
+                    assertEquals(if (shift > 0) PausedEdge(slot, setOf(2L)) else null, pausedPreviewEdge(q, slot, fps))
                     assertNull(pausedPreviewEdge(q, slot + 1, fps))
                 }
             }
@@ -98,7 +99,7 @@ class PreviewClipAtTest {
         val last = PausedEdge(338, setOf(1L))
         assertEquals(last, pausedPreviewEdge(gap, 339, 30.0))
         assertEquals(false, hasPreviewVideo(gap, 11.3))
-        assertEquals(PausedEdge(340, setOf(2L)), pausedPreviewEdge(gap, 340, 30.0))
+        assertNull(pausedPreviewEdge(gap, 340, 30.0))
         assertEquals(last, pausedPreviewEdge(sequence(track(1, b).copy(enabled = false), track(2, a)), 339, 30.0))
         assertEquals(last, pausedPreviewEdge(sequence(track(1, a, b.copy(enabled = false))), 339, 30.0))
         assertNull(pausedPreviewEdge(sequence(track(1, a)), 0, 30.0))
@@ -132,7 +133,11 @@ class PreviewClipAtTest {
     @Test fun continuingLayerRemainsAndTransitionsKeepTheirOwnRenderer() {
         val base = track(1, clip(1, 0.0, 11.3), clip(2, 11.3, 16.0))
         val top = track(2, clip(3, 10.0, 15.0))
-        assertEquals(PausedEdge(339, setOf(2L, 3L)), pausedPreviewEdge(sequence(base, top), 339, 30.0))
+        assertNull(pausedPreviewEdge(sequence(base, top), 339, 30.0))
+        val off = track(1, clip(1, 0.0, 11.3), clip(2, 11.3004, 16.0))
+        assertEquals(PausedEdge(339, setOf(2L, 3L)), pausedPreviewEdge(sequence(off, top), 339, 30.0))
+        // the clip above ends a hair after the frame's time: the player still shows it
+        assertEquals(PausedEdge(339, setOf(2L)), pausedPreviewEdge(sequence(base, track(2, clip(3, 10.0, 11.3004))), 339, 30.0))
         val transition = TransitionSnap(5, "dissolve", 11.1, 0.4, 1, 2)
         assertNull(pausedPreviewEdge(sequence(base.copy(transitions = listOf(transition)), top), 339, 30.0))
     }

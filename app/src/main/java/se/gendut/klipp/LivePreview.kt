@@ -343,16 +343,14 @@ private fun LivePreviewOf(
     // shown while dragging a slider/in the image/a color wheel, scrubbing, or when the player has no frame yet
     state.trimView?.let { SideEffect { if (state.pictureAt != null) state.pictureAt = null }; TrimFrame(controller, it, modifier); return }
     val live = state.live?.takeUnless { it.isAudio }
-    // A player's timestamp alone cannot tell an incoming image from the last
-    // image of the outgoing item (including a black gap). Keep the timeline's
-    // own decoded picture for the entire pause on a hard cut, including after
-    // the scrub handoff. Playing and transitions stay on their normal paths.
+    // The timeline's own decoded picture for the entire pause where the player's would be another one (see
+    // pausedPreviewEdge), including after the scrub handoff. Playing and transitions stay on their normal paths.
     val edge = if (state.playing || live != null) null else {
         val snapshot = controller.snapshot
         val fps = snapshot.fps
         val slot = Math.round(state.playhead * fps)
-        remember(snapshot, slot, fps, se.gendut.klipp.engine.Reversals.revision, PausedEdgeTest.playerOnly) {
-            snapshot.sequence?.let { pausedPreviewEdge(it, slot, fps) }?.takeUnless { PausedEdgeTest.playerOnly && it.slot == slot }
+        remember(snapshot, slot, fps, se.gendut.klipp.engine.Reversals.revision) {
+            snapshot.sequence?.let { pausedPreviewEdge(it, slot, fps) }
         }
     }
     val atCut = edge?.ids
@@ -889,13 +887,12 @@ internal fun outFrameTime(sec: Double, bounds: ClosedFloatingPointRange<Double>,
     return sample / 1e6
 }
 
-/** Test builds: on a clip's start the player's own picture, not the still – to compare the two. */
-internal object PausedEdgeTest { var playerOnly by androidx.compose.runtime.mutableStateOf(false) }
-
 internal data class PausedEdge(val slot: Long, val ids: Set<Long>)
 
 /**
- * The incoming composition wins on every track. Only at an exact video out
+ * The incoming composition wins on every track. On a clip's start the player shows it itself (measured on both phones,
+ * SDR, HDR and film) – except where a clip starts or ends a hair after the frame's own time: there the frame lies in the
+ * sliver before the cut, and the player stood black, or on the clip before. Only at an exact video out
  * into empty space, inspect the previous project frame without seeking back.
  * Keep transitions on their own renderer and resolve playable media by id.
  */
@@ -905,6 +902,9 @@ internal fun pausedPreviewEdge(q: SequenceSnap, slot: Long, fps: Double): Paused
     var incoming = false
     var outgoing = false
     var occupied = false
+    // a boundary on this frame, but after its time (2 µs: the player's own rounding)
+    var late = false
+    fun after(t: Double) = t - slot / fps > 2e-6
     for (tr in q.video) if (tr.enabled) {
         if (tr.transitions.any { slot >= frame(it.start) && slot < frame(it.end) }) return null
         for (c in tr.clips) if (c.enabled) {
@@ -912,13 +912,13 @@ internal fun pausedPreviewEdge(q: SequenceSnap, slot: Long, fps: Double): Paused
             val end = frame(c.end)
             if (start <= slot && slot < end) {
                 occupied = true
-                if (start == slot && c.text == null) incoming = true
+                if (start == slot && c.text == null) { incoming = true; if (after(c.start)) late = true }
             }
-            if (end == slot && start < end && c.text == null) outgoing = true
+            if (end == slot && start < end && c.text == null) { outgoing = true; if (after(c.end)) late = true }
         }
     }
     val display = when {
-        incoming -> slot
+        incoming && late -> slot
         occupied || !outgoing -> return null
         q.captions.any { frame(it.start) <= slot && slot < frame(it.end) } -> return null
         else -> slot - 1

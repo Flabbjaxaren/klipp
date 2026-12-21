@@ -648,11 +648,6 @@ object McpBridge {
             }
         },
         // (each test tool behind its own TEST_HOOKS: listOfNotNull's arguments are separate – an if covers only the first)
-        if (!BuildConfig.TEST_HOOKS) null else Tool("paused_edge", "Test build only (TEST_HOOKS): paused on a clip's start, player=true shows the player's own picture, false the still as always.",
-            JSONObject().put("player", prop("boolean", "")), listOf("player")) { a ->
-            onMain { PausedEdgeTest.playerOnly = a.getBoolean("player") }
-            texts("player only: ${PausedEdgeTest.playerOnly}")
-        },
         if (!BuildConfig.TEST_HOOKS) null else Tool("stall_test", "Test build only (TEST_HOOKS): the preview's sound stops coming from seconds on, so the player " +
             "stalls: mode seek (until the next seek), keep (until the player is built anew) or off; times: how often in a row.",
             JSONObject().put("mode", prop("string", "seek | keep | off")).put("seconds", prop("number", "")).put("times", prop("number", "default 1")), listOf("mode")) { a ->

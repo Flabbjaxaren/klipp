@@ -66,11 +66,12 @@ data class ExportSettings(
     val wideGrade: Boolean = false,
     /** Independent opt-in for HDR clips containing a Rec.709 film grade. */
     val wideFilm: Boolean = false,
-    val matchShots: Boolean = true,
+    /** Opt-in per project: SDR clips' exposure matched to an HDR shot of the same scene beside them ([HlgMatch]). */
+    val matchShots: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject().put("h", height).put("fps", fps).put("codec", codec).put("mbps", bitrateMbps.toDouble())
         .put("cbr", cbr).put("key", keyframeSec.toDouble()).put("high", highProfile).put("hdr", hdr)
-        .put("audio", audio).put("akbps", audioKbps).put("sr", sampleRate).put("mono", mono).put("bits", bitDepth).put("hlg", hlg).put("now", exportDate).put("dv", dolby).put("copy", copySources).put("wideGrade", wideGrade).put("wideFilm", wideFilm).put("matchShots", matchShots)
+        .put("audio", audio).put("akbps", audioKbps).put("sr", sampleRate).put("mono", mono).put("bits", bitDepth).put("hlg", hlg).put("now", exportDate).put("dv", dolby).put("copy", copySources).put("wideGrade", wideGrade).put("wideFilm", wideFilm).put("matchExposure", matchShots)
 
     /** Output frame size for a [w]×[h] project (even dimensions, as encoders require). */
     fun outputSize(w: Int, h: Int): Pair<Int, Int> {
@@ -120,7 +121,8 @@ data class ExportSettings(
                 copySources = o.optBoolean("copy", true),
                 wideGrade = o.optBoolean("wideGrade", false),
                 wideFilm = o.optBoolean("wideFilm", false),
-                matchShots = o.optBoolean("matchShots", true),
+                // ("matchShots" was saved as on in every project while that was the default: never anyone's choice)
+                matchShots = o.optBoolean("matchExposure", false),
             )
         }
 

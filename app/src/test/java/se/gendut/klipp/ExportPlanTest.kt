@@ -372,4 +372,12 @@ class ExportPlanTest {
         // no HEVC on the phone: H.264 for all of them
         assertEquals(H264, se.gendut.klipp.engine.ExportPreset.SMALLER.apply(mine, 1920, 1080, 30.0, Fake(mapOf(H264 to 2160))).codec)
     }
+
+    @Test fun matchingIsOnlyOnWhereSomeoneTurnedItOn() {
+        val e = se.gendut.klipp.engine.ExportSettings()
+        org.junit.Assert.assertFalse(e.matchShots); org.junit.Assert.assertFalse(se.gendut.klipp.engine.ExportSettings.fromJson(null).matchShots)
+        // saved while it was on by default
+        org.junit.Assert.assertFalse(se.gendut.klipp.engine.ExportSettings.fromJson(org.json.JSONObject("""{"hlg":true,"matchShots":true}""")).matchShots)
+        for (on in listOf(true, false)) org.junit.Assert.assertEquals(on, se.gendut.klipp.engine.ExportSettings.fromJson(org.json.JSONObject(e.copy(matchShots = on).toJson().toString())).matchShots)
+    }
 }
