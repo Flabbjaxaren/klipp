@@ -110,10 +110,20 @@ object FrameHook {
     // over synthetic gaps. Identify the program by its actual output surface.
     @Volatile var monitor: android.view.Surface? = null
 
+    /** The last frame drawn into the monitor's surface: its number (since the app started) and the size it was drawn at. */
+    class Drawn(val count: Long, val width: Int, val height: Int)
+    @Volatile var drawn: Drawn? = null
+        private set
+
     fun install() {
-        androidx.media3.effect.KlippPrecision.frameTrace = androidx.media3.effect.KlippPrecision.FrameTrace { output, chain, ptsUs, presentNs, dropped ->
-            if (CutTrace.on) CutTrace.log("gl", "chain=$chain pts=$ptsUs ${if (dropped) "DROPPED" else "present=$presentNs"} thread=${Thread.currentThread().name}")
-            if (output != null && output === monitor) PlaybackMargin.onFrame(ptsUs, presentNs, dropped)
+        androidx.media3.effect.KlippPrecision.frameTrace = object : androidx.media3.effect.KlippPrecision.FrameTrace {
+            override fun onFrame(output: android.view.Surface?, chain: Int, ptsUs: Long, presentNs: Long, dropped: Boolean) {
+                if (CutTrace.on) CutTrace.log("gl", "chain=$chain pts=$ptsUs ${if (dropped) "DROPPED" else "present=$presentNs"} thread=${Thread.currentThread().name}")
+                if (output != null && output === monitor) PlaybackMargin.onFrame(ptsUs, presentNs, dropped)
+            }
+            override fun onDrawn(output: android.view.Surface, width: Int, height: Int) {
+                if (output === monitor) drawn = Drawn((drawn?.count ?: 0) + 1, width, height)
+            }
         }
     }
 }

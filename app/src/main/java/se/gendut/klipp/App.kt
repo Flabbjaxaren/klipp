@@ -321,6 +321,16 @@ private fun KlippAppContent(
     var showAppSettings by remember { mutableStateOf(false) }
     /** The picture in full screen (double tap on it); tap there = play/pause, double tap or back = out again. */
     var fullscreen by remember { mutableStateOf(false) }
+    // (the picture shown now stands in for the new surface until it has drawn)
+    val monitorCover = remember { SurfaceCover() }
+    var fullJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun showFull(on: Boolean) {
+        if (fullJob?.isActive == true) return
+        fullJob = scope.launch {
+            monitorCover.handOver(controller?.snapshot?.playable()?.sequence, state.monitorTime())
+            fullscreen = on
+        }
+    }
     // messages from the timeline (locked track …)
     androidx.compose.runtime.DisposableEffect(state, toaster) { state.onNotice = { toaster.show(it) }; onDispose { state.onNotice = null } }
     // the "playhead locked in the center by default" setting
@@ -1307,7 +1317,7 @@ private fun KlippAppContent(
                 state,
                 enabled = !state.inspecting && sourceMedia == null && (!gs.active || grading && gs.pick == null && gs.compare == null && gs.windowEdit == null),
                 haptics = haptics,
-                onTier = { monitorTier = it }, onDoubleTap = { state.playing = false; fullscreen = true },
+                onTier = { monitorTier = it }, onDoubleTap = { state.playing = false; showFull(true) },
                 within = if (grading) ({ currentColorClip(clipsNow.value, state)?.let { it.start..(it.end - 1f / FPS).coerceAtLeast(it.start) } }) else null,
                 pictureZoom = controller != null && playback != null && !grading && pictureZoomable(state, gs) && hasPicture(controller),
                 // hold to compare: the clip being graded without its grade while a finger is held on the picture
@@ -1317,11 +1327,11 @@ private fun KlippAppContent(
             )
             // the picture a little in from the screen's edges, with square corners (rounded ones looked like a crop)
             Box(mod.padding(start = 8.dp, end = 8.dp, top = 4.dp).clipToBounds().background(Color.Black).then(pictureTouch).testTag("monitorArea"), contentAlignment = Alignment.Center) {
-                if (controller != null && playback != null) ProgramMonitor(controller, playback, state, gs, lookOf(grade), Modifier.fillMaxSize(), onFullscreen = { state.playing = false; fullscreen = true }) { if (controller.snapshot.media.isEmpty()) openImport() else mediaOpen = true }
+                if (controller != null && playback != null) ProgramMonitor(controller, playback, state, gs, lookOf(grade), Modifier.fillMaxSize(), onFullscreen = { state.playing = false; showFull(true) }, cover = monitorCover) { if (controller.snapshot.media.isEmpty()) openImport() else mediaOpen = true }
                 else Monitor(state, grade, title)
                 ScrubSpeedBadge(monitorTier, Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
                 // the color page's tools over the picture: compare, scopes, full screen
-                if (grading) ColorViewerTools(state, gs, clips, lookOf(grade), onFullscreen = { state.playing = false; fullscreen = true })
+                if (grading) ColorViewerTools(state, gs, clips, lookOf(grade), onFullscreen = { state.playing = false; showFull(true) })
                 // the program's audio level (what is heard, after the master)
                 else if (controller != null) ProgramMeter(state.playing, Modifier.align(Alignment.CenterEnd).padding(end = 6.dp, top = 10.dp, bottom = 10.dp).width(16.dp).fillMaxHeight())
                 // the platforms' safe zones over the picture (edit page, a portrait sequence only; kept in the project)
@@ -1464,7 +1474,7 @@ private fun KlippAppContent(
         }
 
         if (fullscreen) {
-            FullViewer(state, controller, playback, sourcePlayback, sourceMedia, grade, title, gs) { fullscreen = false }
+            FullViewer(state, controller, playback, sourcePlayback, sourceMedia, grade, title, gs, monitorCover) { showFull(false) }
         } else {
         if (landscape) {
             // landscape: picture (and source) on the left, the modes with the timeline on the right; the split between
@@ -2284,6 +2294,7 @@ private fun FullViewer(
     grade: ColorGrade,
     title: TitleState,
     gs: GradeState? = null,
+    cover: SurfaceCover? = null,
     onExit: () -> Unit,
 ) {
     androidx.activity.compose.BackHandler { onExit() }
@@ -2363,7 +2374,7 @@ private fun FullViewer(
                 isSource -> FitPlayerSurface(source.player, Modifier.fillMaxSize())
                 controller != null && playback != null -> {
                     val lookPath = rememberLookPath(controller, playback, state, gs)
-                    ProgramStack(controller, playback, state, gs, usesBlendModes() || lookPath == se.gendut.klipp.engine.LookPath.SCREEN, lookPath, previewLook = lookOf(grade), fullscreen = true)
+                    ProgramStack(controller, playback, state, gs, usesBlendModes() || lookPath == se.gendut.klipp.engine.LookPath.SCREEN, lookPath, cover = cover, previewLook = lookOf(grade), fullscreen = true)
                     LaunchedEffect(Unit) { playback.onSurfaceAttached(state.monitorTime()) }
                 }
                 else -> Monitor(state, grade, title, Modifier.fillMaxSize())

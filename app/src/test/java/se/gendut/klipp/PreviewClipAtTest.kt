@@ -38,6 +38,27 @@ class PreviewClipAtTest {
         assertNull(previewClipAt(v2, 41.8799995, 50.04))
     }
 
+    /** The main player's picture stands in for the whole one only where no other clip shows with it. */
+    @Test fun theSurfaceStandsInOnlyForAClipAloneInThePicture() {
+        fun q(vararg tracks: List<ClipSnap>) = SequenceSnap(1080, 1920, 20.0,
+            tracks.mapIndexed { i, c -> TrackSnap(i + 1L, "V${i + 1}", false, false, c) }, emptyList())
+        val v1 = listOf(clip(1, 0.0, 5.0), clip(2, 5.0, 10.0))
+        val two = q(v1, listOf(clip(3, 7.0, 9.0)))
+        org.junit.Assert.assertTrue(aloneInPicture(two, 5.0)); org.junit.Assert.assertTrue(aloneInPicture(two, 6.9))
+        org.junit.Assert.assertFalse(aloneInPicture(two, 7.0)); org.junit.Assert.assertFalse(aloneInPicture(two, 8.0))
+        org.junit.Assert.assertTrue(aloneInPicture(two, 9.0)); org.junit.Assert.assertFalse(aloneInPicture(null, 0.0))
+    }
+
+    /** A standing picture gives way 300 ms after the first move, however often it is asked. */
+    @Test fun theStandingPictureGivesWayOnceThePlaceIsAnother() {
+        val leave = LeaveTime()
+        org.junit.Assert.assertFalse(leave.reached(false, 1_000)); org.junit.Assert.assertFalse(leave.reached(false, 9_000))
+        org.junit.Assert.assertFalse(leave.reached(true, 10_000))
+        // (the scrub over: the picture is still an old one)
+        org.junit.Assert.assertFalse(leave.reached(false, 10_200)); org.junit.Assert.assertTrue(leave.reached(false, 10_300))
+        org.junit.Assert.assertTrue(leave.reached(true, 10_400))
+    }
+
     /** At the film's end the player stands on its last frame: the clip ending there still shows. */
     @Test fun atTheFilmsEndTheLastClipStillShows() {
         val v1 = listOf(clip(1, 0.0, 10.0), clip(2, 10.0, 50.04))

@@ -166,3 +166,6 @@ DefaultShaderProgram includes KlippVideoColor in the external YUV and HDR intern
 The OpenGL HLG and PQ paths convert to BT.2020 display light before the common BT.2446-1
 Method A transform. Film processing and SDR video expansion share this shader source.
 Update KlippVideoColor.VERSION when changing the mapping. See docs/hdr-curve.md.
+
+FinalShaderProgramWrapper reports the size each frame was drawn at for its surface (KlippPrecision.FrameTrace.onDrawn):
+the app hides a resized monitor surface behind its own picture until a frame of the new size is in it.

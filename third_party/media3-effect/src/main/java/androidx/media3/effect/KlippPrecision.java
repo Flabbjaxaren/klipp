@@ -85,6 +85,13 @@ public final class KlippPrecision {
   public interface FrameTrace {
     /** [chain]: which chain (one per player), [ptsUs]: the frame's time, [presentNs]: when it is to be shown, -1 = dropped. */
     void onFrame(@androidx.annotation.Nullable android.view.Surface output, int chain, long ptsUs, long presentNs, boolean dropped);
+    /** A frame was drawn for [output] as [width] x [height] (a resized surface can still get one of the old size). */
+    default void onDrawn(android.view.Surface output, int width, int height) {}
+  }
+
+  static void drawn(android.view.Surface output, int width, int height) {
+    FrameTrace t = frameTrace;
+    if (t != null) t.onDrawn(output, width, height);
   }
 
   /** The app's frame hook (its cut trace and the playback margin); null: no cost. */

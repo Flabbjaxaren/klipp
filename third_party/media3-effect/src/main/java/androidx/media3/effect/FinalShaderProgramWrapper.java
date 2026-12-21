@@ -673,6 +673,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       finishTrace.log("finish pts=" + presentationTimeUs + " gpu_ms=" + ((System.nanoTime() - finishFromNs) / 100_000) / 10.0);
     }
     KlippPrecision.framesShown++; // Klipp: diagnostics
+    if (queued) KlippPrecision.drawn(outputSurfaceInfo.surface, outputSurfaceInfo.width, outputSurfaceInfo.height); // Klipp
     KlippPrecision.trace(outputSurfaceInfo.surface, System.identityHashCode(this), presentationTimeUs, eglPresentationTimeNs, false); // Klipp: cut trace
     checkNotNull(listener).onFrameRendered(presentationTimeUs);
     DebugTraceUtil.logEvent(COMPONENT_VFP, EVENT_RENDERED_TO_OUTPUT_SURFACE, presentationTimeUs);

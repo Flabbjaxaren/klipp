@@ -243,6 +243,8 @@ fun ProgramMonitor(
     modifier: Modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
     /** Double tap on the picture at 100 % (where the picture can be zoomed, see [pictureZoomable]). */
     onFullscreen: (() -> Unit)? = null,
+    /** Shared with full screen, so its picture stands in while the one opens and the other closes. */
+    cover: SurfaceCover = remember { SurfaceCover() },
     onImport: () -> Unit,
 ) {
     // disabled clips aren't shown (gap)
@@ -277,11 +279,12 @@ fun ProgramMonitor(
                 val wantTexture = usesBlendModes() || zoom.zoomed || state.pinEdit != null || lookPath == se.gendut.klipp.engine.LookPath.SCREEN
                 // the surface is changed once the picture it shows now has been taken: it stands in for the new one until
                 // that has drawn (the new surface was black for half a second when zooming in or out)
-                val cover = remember { SurfaceCover() }
                 var texture by remember { mutableStateOf(wantTexture) }
+                // (shared with full screen: a monitor that goes in the middle of a change takes its picture with it)
+                DisposableEffect(cover) { onDispose { cover.image = null } }
                 LaunchedEffect(wantTexture) {
                     if (wantTexture == texture) return@LaunchedEffect
-                    if (!state.playing) cover.image = cover.grab(texture)
+                    if (!state.playing) cover.image = cover.take(texture, state.monitorTime())
                     texture = wantTexture
                 }
                 ProgramStack(controller, playback, state, gs, texture, lookPath, cover = cover, previewLook = look, between = {
@@ -290,17 +293,18 @@ fun ProgramMonitor(
                 LaunchedEffect(texture) {
                     if (texture == lastTexture) return@LaunchedEffect
                     lastTexture = texture
-                    kotlinx.coroutines.delay(150)
+                    // (asked meanwhile too: its time starts with the first move)
+                    repeat(10) { cover.image?.outdated(state); kotlinx.coroutines.delay(15) }
                     if (!state.playing) {
                         playback.reload(state.monitorTime())
                         // until the new surface shows the frame (the paused pick's, not the first one after the build)
-                        kotlinx.coroutines.withTimeoutOrNull(3000) { snapshotFlow { playback.frameShown && !playback.picking }.first { it } }
+                        kotlinx.coroutines.withTimeoutOrNull(3000) { while (cover.image?.outdated(state) == false && (!playback.frameShown || playback.picking)) kotlinx.coroutines.delay(16) }
                         androidx.compose.runtime.withFrameNanos { }
                         androidx.compose.runtime.withFrameNanos { }
                     }
                     cover.image = null
                 }
-                cover.image?.let { androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize().testTag("surfaceCover"), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds) }
+                cover.image?.let { androidx.compose.foundation.Image(it.image, null, Modifier.fillMaxSize().testTag("surfaceCover"), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds) }
                 })
                 // a platform's safe zones (edit page): drawn over the picture here only, never in the render or the export
                 if (gs?.active != true && q != null && q.height > q.width) se.gendut.klipp.engine.SafeZones.byKey(state.safeZone)?.let {
@@ -1240,6 +1244,7 @@ fun ProgramStack(
             kotlinx.coroutines.delay(600)
             if (!state.playing && !playback.frameShown) playback.reload(state.monitorTime())
         }
+        val standIn = cover ?: remember { SurfaceCover() }
         val maximum = rememberProgramBuffer(controller)
         // Keep the existing surface and its last frame while dragging. Commit one
         // new size after the gesture, before redrawOnResize repaints a paused frame.
@@ -1251,10 +1256,48 @@ fun ProgramStack(
             settled = measured
         }
         val sizes = remember { MonitorSizes() }
-        val buffer = sizes.pick(maximum, settled, texture, fullscreen, state.playing)
+        val want = sizes.pick(maximum, settled, texture, fullscreen, state.playing)
+        // a new surface or format starts with its own size; another size for the surface that stands is a change to hide
+        var buffer by remember(texture, fullscreen, maximum) { mutableStateOf(want) }
+        var sized by remember { mutableStateOf(false) }
         ProgramSurface(playback.player, texture,
             Modifier.fillMaxSize().onSizeChanged { measured = it }.redrawOnResize(playback, state),
-            buffer, cover, playback)
+            buffer, standIn, playback)
+        // The surface gets its new size behind its own picture: the frame drawn for the old size stood small in a corner,
+        // or cropped, until the player had drawn again (a third of a second on the vivo). The same picture stands in
+        // when full screen opens or closes (see SurfaceCover.handOver).
+        LaunchedEffect(want, texture, fullscreen, maximum) {
+            val first = !sized
+            sized = settled != IntSize.Zero
+            val resized = want != buffer
+            if (resized) {
+                if (!first && !state.playing && standIn.standing == null) {
+                    standIn.standing = standIn.take(texture, state.monitorTime())
+                    // (on the screen before the surface changes)
+                    if (standIn.standing != null) repeat(3) { androidx.compose.runtime.withFrameNanos { } }
+                }
+                buffer = want
+            }
+            if (standIn.standing == null) return@LaunchedEffect
+            val before = se.gendut.klipp.engine.FrameHook.drawn?.count ?: 0
+            fun late() = standIn.standing?.outdated(state) != false
+            fun drawn() = late() || se.gendut.klipp.engine.FrameHook.drawn?.let { it.count > before && (want == null || it.width == want.width && it.height == want.height) } == true
+            kotlinx.coroutines.withTimeoutOrNull(2500) {
+                var wait = if (resized) 150L else 600L
+                while (!drawn()) {
+                    val asked = android.os.SystemClock.elapsedRealtime()
+                    while (!drawn() && android.os.SystemClock.elapsedRealtime() - asked < wait) kotlinx.coroutines.delay(16)
+                    if (!drawn() && !state.playing) playback.redraw()
+                    wait = 500
+                }
+                while (!late() && (!playback.frameShown || playback.picking)) kotlinx.coroutines.delay(16)
+                // (queued is not yet on the screen: a heavy film takes the GPU a while)
+                val shown = android.os.SystemClock.elapsedRealtime() + if (state.playing) 0 else 150
+                while (!late() && android.os.SystemClock.elapsedRealtime() < shown) kotlinx.coroutines.delay(16)
+            }
+            standIn.standing = null
+        }
+        standIn.standing?.let { androidx.compose.foundation.Image(it.image, null, Modifier.fillMaxSize().testTag("surfaceStandIn"), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds) }
         // a new size of the surface's own (another format, another window): the standing frame is drawn again for it
         var lastBuffer by remember { mutableStateOf(buffer) }
         LaunchedEffect(buffer) {
@@ -1369,13 +1412,47 @@ internal fun rememberProgramBuffer(controller: se.gendut.klipp.engine.ProjectCon
     return remember(w, h, win) { programBufferSize(w, h, win.width, win.height) }
 }
 
+/** A picture standing in for a surface, taken with the playhead at [place]. */
+class StandingPicture(val image: androidx.compose.ui.graphics.ImageBitmap, private val place: Double) {
+    private val leave = LeaveTime()
+    internal fun outdated(state: EditorState): Boolean =
+        leave.reached(state.playing || state.scrubbing || state.monitorTime() != place, android.os.SystemClock.elapsedRealtime())
+}
+
+/**
+ * Play, a scrub or another place: a standing picture is an old one and gives way within 300 ms, drawn or not – counted
+ * from the first of them, however often the surface changes meanwhile.
+ */
+internal class LeaveTime {
+    private var by = Long.MAX_VALUE
+    fun reached(moved: Boolean, now: Long): Boolean {
+        if (moved && by == Long.MAX_VALUE) by = now + 300
+        return now >= by
+    }
+}
+
+/** At most one video clip shows: the main player's own picture is the whole one (a clip above it would be missing from it). */
+internal fun aloneInPicture(q: se.gendut.klipp.engine.SequenceSnap?, at: Double): Boolean =
+    q != null && q.video.filter { it.enabled }.sumOf { tr -> tr.clips.count { it.enabled && it.text == null && it.start <= at + 1e-6 && at + 1e-6 < it.end } } <= 1
+
 /**
  * The program surface's picture standing in for it while the surface is changed (a SurfaceView for a TextureView and
  * back: zooming in and out, a blend mode, placing corners): the new surface is black until the player has been reloaded
  * into it and has drawn – half a second on the OnePlus. [image] is drawn over the surface until then.
  */
 class SurfaceCover {
-    var image by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+    var image by mutableStateOf<StandingPicture?>(null)
+    /** The same for a surface that gets another size, or is replaced by full screen's (and back). */
+    var standing by mutableStateOf<StandingPicture?>(null)
+
+    /** Before full screen opens or closes: the picture now stands in for the new surface until that has drawn. */
+    suspend fun handOver(q: se.gendut.klipp.engine.SequenceSnap?, at: Double) {
+        image = null
+        standing = if (aloneInPicture(q, at)) take(textureView?.isAvailable == true, at) else null
+    }
+
+    /** [grab], as the standing picture of the place [at]. */
+    suspend fun take(texture: Boolean, at: Double): StandingPicture? = grab(texture)?.let { StandingPicture(it, at) }
     internal var surfaceView: android.view.SurfaceView? = null
     internal var textureView: android.view.TextureView? = null
 
@@ -1397,7 +1474,7 @@ class SurfaceCover {
                 }
             }?.takeIf { it }?.let { bmp }
         }
-    }.getOrNull()?.asImageBitmap()
+    }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()?.asImageBitmap()
 
     private fun bufferOf(tv: android.view.TextureView): android.util.Size? = tv.tag as? android.util.Size
 }
