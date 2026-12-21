@@ -1715,6 +1715,11 @@ private fun KlippAppContent(
             )
         }
 
+        // another project is being opened: no touches on the one still shown (see ProjectController.switching)
+        if (controller != null && controller.switching > 0) Box(Modifier.fillMaxSize().pointerInput(Unit) {
+            awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
+        })
+
         // the projects page slides in over everything
         if (controller != null) {
             AnimatedVisibility(

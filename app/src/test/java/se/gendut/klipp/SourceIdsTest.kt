@@ -199,6 +199,11 @@ class SourceIdsTest {
         // relinked to another address: the stamp says nothing about it
         val other = Uri.parse("content://media/external/video/media/99")
         assertTrue(se.gendut.klipp.engine.SourceStamps.stale(mapOf(3L to other), stamps) { 2 }.isEmpty())
+        // linked in place of another file and stopped before the old one's data was dropped: that item's, not the file's
+        val linked = hashMapOf(3L to (u.toString() to -1), 4L to (u.toString() to 1))
+        val both = mapOf(3L to u, 4L to u)
+        assertTrue(se.gendut.klipp.engine.SourceStamps.stale(both, linked) { 1 }.isEmpty())
+        assertEquals(listOf(3L), se.gendut.klipp.engine.SourceStamps.replaced(both, linked))
         // no record on this phone: no evidence – the stamp goes, nothing is dropped
         assertTrue(se.gendut.klipp.engine.SourceStamps.stale(uris, stamps) { null }.isEmpty())
         assertNull(stamps[3L])

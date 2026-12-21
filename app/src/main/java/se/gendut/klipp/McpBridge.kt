@@ -340,7 +340,7 @@ object McpBridge {
             JSONObject().put("op", prop("string", "list | open | new | export_package | import_package | files")).put("id", prop("string", "project id (open, export_package)"))
                 .put("name", prop("string", "new")).put("width", prop("number", "new")).put("height", prop("number", "new")).put("fps", prop("number", "new"))
                 .put("path", prop("string", "export_package, import_package")).put("media", prop("boolean", "export_package"))
-                .put("cancel_ms", prop("number", "import_package")),
+                .put("cancel_ms", prop("number", "import_package")).put("first_clip", prop("boolean", "new: mono, its sequence made by the first import")),
             listOf("op")) { a ->
             val c = ctl()
             when (a.getString("op")) {
@@ -353,7 +353,8 @@ object McpBridge {
                     texts(JSONObject().put("current", c.currentId).put("opened", c.currentId == id).toString())
                 }
                 "new" -> {
-                    runBlocking { c.newProject(a.optString("name"), a.optInt("width", 1920), a.optInt("height", 1080), a.optDouble("fps", 25.0)).join() }
+                    if (a.optBoolean("first_clip")) runBlocking { c.newProject(name = a.optString("name"), fps = a.optDouble("fps", 24.0), mono = true).join() }
+                    else runBlocking { c.newProject(a.optString("name"), a.optInt("width", 1920), a.optInt("height", 1080), a.optDouble("fps", 25.0)).join() }
                     texts(JSONObject().put("current", c.currentId).toString())
                 }
                 "export_package" -> {
@@ -660,7 +661,7 @@ object McpBridge {
         },
         if (!BuildConfig.TEST_HOOKS) null else Tool("app_edit", "Test build only (TEST_HOOKS): the app's own edits, as its gestures make them. op=trim (clip, " +
             "edge: in|out, delta s; ripple, or the magnetic trim), speed (clip, percent), ramp (clip, name), group (clips, captions, delta, insert), " +
-            "copy (clips), paste (at, insert), delete_track (row), magnetic (on), undo.",
+            "copy (clips), paste (at, insert), delete_track (row), magnetic (on), undo, redo, remove_media (items), link (item, path: a missing file linked as the relink question does).",
             JSONObject().put("op", prop("string", "")).put("clip", prop("number", "")).put("edge", prop("string", "")).put("delta", prop("number", "s")), listOf("op")) { a ->
             val c = ctl(); val s = st()
             fun ids(k: String) = a.optJSONArray(k)?.let { arr -> (0 until arr.length()).map { arr.getLong(it) } }.orEmpty()
@@ -681,6 +682,9 @@ object McpBridge {
                     "delete_track" -> { c.deleteTrack(a.getInt("row")); null }
                     "magnetic" -> { s.magnetic = a.optBoolean("on", true); null }
                     "undo" -> { c.undo(); null }
+                    "redo" -> { c.redo(); null }
+                    "remove_media" -> c.deleteMedia(ids("items"), emptyList())
+                    "link" -> c.linkForTest(a.getLong("item"), android.net.Uri.fromFile(java.io.File(a.getString("path"))))
                     else -> error("no such op")
                 }
             }

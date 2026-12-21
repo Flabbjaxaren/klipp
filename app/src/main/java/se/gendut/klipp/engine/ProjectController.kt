@@ -95,6 +95,12 @@ class ProjectController(
     }
     /** Addresses of media that couldn't be opened – saved anyway, otherwise they're gone after the next save. */
     private val offline = mutableMapOf<Long, Uri>()
+
+    /**
+     * The missing files linked in this session ([linkFile], a step the user can undo): item → the address it had and the
+     * file it got. [followLinks] keeps [uris] and [offline] with the engine's undo and redo.
+     */
+    private val relinked = HashMap<Long, Pair<Uri?, Uri>>()
     private val projectDir = java.io.File(context.filesDir, "projekt").apply { mkdirs() }
     /** [ProjectStore.sweepLeftovers] has run in this process. */
     private var leftoversSwept = false
@@ -138,6 +144,12 @@ class ProjectController(
      * reframe) is stored only in the same one – the engine's clip and media numbers start from 1 in every project.
      */
     @Volatile var projectEpoch = 0L
+        private set
+    /**
+     * Project switches asked for and not done. The screen takes no touches meanwhile: it still shows the project being left,
+     * and an edit made there waited for the switch and then hit the clip with the same number in the one opened.
+     */
+    var switching by androidx.compose.runtime.mutableIntStateOf(0)
         private set
     /** True while a saved project exists and is being opened. */
     var restoring by mutableStateOf(false)
@@ -184,6 +196,16 @@ class ProjectController(
     private val editLock = EditLock()
     /** Set if a project couldn't be opened and neither could the previous one – nothing is then saved over the files. */
     private var saveBlocked = false
+    /** The project whose content the engine holds: read from its file, saved to it, or made by the user with a name or settings. */
+    private var readId: String? = null
+    /**
+     * The project [snapshot] was read of ([refresh]); null from the moment the engine is emptied for another one until that
+     * one is read. Nothing is saved meanwhile: an opening broken off there left the new project's number with the last
+     * one's timeline and an empty engine.
+     */
+    private var snapshotOf: String? = null
+    /** The engine's last answer couldn't be read: [snapshot] is older than what a save would write ([saveLocked] reads again). */
+    private var snapshotLost = false
 
     // the open project's side of the MotionCam develops (McrawStore): set while this controller lives
     private val mcrawRelink: (Uri, Uri) -> Unit = { old, new -> relinkMcraw(old, new) }
@@ -409,6 +431,11 @@ class ProjectController(
     var relinkDoubts by mutableStateOf<List<RelinkDoubt>>(emptyList())
         private set
 
+    internal fun linkForTest(item: Long, doc: Uri): kotlinx.coroutines.Job {
+        relinkDoubts = listOf(RelinkDoubt(item, "", null, 0.0, emptyList(), projectEpoch))
+        return relinkAnyway(item, doc)
+    }
+
     /** Links missing file [item] to the file [doc] the user chose among its [relinkDoubts] – as it is, unchecked. */
     fun relinkAnyway(item: Long, doc: Uri) = scope.launch {
         val asked = relinkDoubts.firstOrNull { it.item == item }
@@ -417,11 +444,20 @@ class ProjectController(
             // (a question from another project's search – its item number is other media here: nothing linked, R02)
             if (asked == null || asked.epoch != projectEpoch) return@withLock
             if (snapshot.media.none { it.id == item && it.offline }) return@withLock
+            val before = snapshot.media.firstOrNull { it.id == item }?.duration
             val ok = linkFile(item, doc, checked = false)
             if (ok) {
                 validateSources(full = true, only = listOf(doc))
                 refresh()
+                // another recording, not a converted copy of the same take (that one is as long): what was heard and
+                // tracked in the old file isn't in this one. (Stamped as made of an earlier file in the save: stopped
+                // before it is dropped, it is at the next opening, see [staleSinceSaved])
+                val now = snapshot.media.firstOrNull { it.id == item }?.duration
+                // (its length not read: taken for another)
+                val other = snapshotLost || before != null && now != null && before > 0.0 && abs(now - before) > 0.5
+                if (other) analysedGens[item] = doc.toString() to -1
                 saveLocked()
+                if (other) sourceChanged(doc, only = item)
             } else {
                 val name = withContext(kotlinx.coroutines.Dispatchers.IO) { displayName(doc) }
                 onMessage(Str.t(R.string.projectcontroller_relink_failed, name))
@@ -460,6 +496,7 @@ class ProjectController(
             if (engine.tryExec("media.relink", p).isFailure) return false
             fds += checkNotNull(opened)
             opened = null
+            relinked[item] = offline[item] to doc
             uris[item] = doc
             offline.remove(item)
             MediaProbe.forget(doc)
@@ -1946,6 +1983,20 @@ class ProjectController(
         return engine.tryExec("timeline.place", p).complaint()?.let { onMessage(friendly(it)); false } ?: true
     }
 
+    /**
+     * After an undo or a redo: a file linked to a missing item is linked no more, or again. The engine takes the item back;
+     * the app kept the new address, saved it, and the next opening linked the undone file once more.
+     */
+    private suspend fun followLinks() {
+        if (relinked.isEmpty()) return
+        val media = runCatching { engine.snapshot().media }.getOrNull() ?: return
+        for ((item, l) in relinked) {
+            val off = media.firstOrNull { it.id == item }?.offline ?: continue
+            if (off && uris[item] == l.second) { uris.remove(item); l.first?.let { offline[item] = it } }
+            else if (!off && item !in uris) { uris[item] = l.second; offline.remove(item) }
+        }
+    }
+
     /** Undo the user's latest step – through the app's own steps above it (see [silentSteps]). */
     override fun undo() = scope.launch {
         editLock.withLock {
@@ -1954,6 +2005,7 @@ class ProjectController(
                 val ok = engine.tryExec("edit.undo", JSONObject()).onFailure { onMessage(friendly(it.message)) }.isSuccess
                 if (!ok || top == null || top !in silentSteps) break
             }
+            followLinks()
             refresh()
         }
     }.let { }
@@ -1967,6 +2019,7 @@ class ProjectController(
                 if (next !in silentSteps) break
                 ok = engine.tryExec("edit.redo", JSONObject()).isSuccess
             }
+            followLinks()
             refresh()
         }
     }.let { }
@@ -1998,12 +2051,15 @@ class ProjectController(
             throw e
         } catch (e: Exception) {
             // keep what's shown – an empty timeline would look like the project had vanished
+            snapshotLost = true
             se.gendut.klipp.CrashReport.note("snapshot failed: ${e.message}")
             onMessage(Str.t(R.string.projectcontroller_read_project_failed, e.message.orEmpty()))
             return
         }
         // (also when it reads the same as the one shown: a copy of a project opened unchanged is another project)
         snapshotProject = currentId
+        snapshotOf = currentId
+        snapshotLost = false
         if (!force && snap == snapshot && revision > 0) return
         // new clips from a new edit (not undo/redo): the engine can reuse ids after an undo – a
         // leftover grade on such an id must not follow the new clip (the split's inheritance is set afterwards)
@@ -2197,16 +2253,25 @@ class ProjectController(
 
     /** Like [save]; the caller holds [editLock]. How it went: a failed save must stop a project switch ([ProjectSwitch]). */
     private suspend fun saveLocked(): SaveOutcome {
-        if (restoring || saveBlocked) return SaveOutcome.SKIPPED
+        if (restoring || saveBlocked || snapshotOf != currentId) return SaveOutcome.SKIPPED
+        // (the media's addresses are saved for the media the snapshot has: by an old one, a file just imported lost its own)
+        if (snapshotLost) { refresh(); if (snapshotLost) return SaveOutcome.FAILED }
         val snap = snapshot
-        if (snap.sequence == null && snap.media.isEmpty()) return SaveOutcome.SKIPPED
+        // (nothing in it: only a project that is on disk or was asked for by name is saved so – its first import undone came
+        // back at the next opening, and a new project left before its first import was gone with its name and settings.
+        // [readId]: never one that is still to be read, whose empty engine would be written over it)
+        if (snap.sequence == null && snap.media.isEmpty() && snap.bins.isEmpty() && readId != currentId) return SaveOutcome.SKIPPED
         // everything is read before anything waits – a project switch during the save must not mix up the projects
         val id = currentId
         val pf = projectFile
         val mf = mediaFile
         val links = uris.toMap()
         val arr = JSONArray()
+        // (the project's media only: a file removed from it keeps its address for this session's undo, but went on into the
+        // saved project – and into a package shared with its media, a private film the user had taken out)
+        val inProject = snap.media.mapTo(HashSet()) { it.id }
         for ((item, u) in offline + links) {
+            if (item !in inProject) continue
             val link = JSONObject().put("item", item).put("uri", u.toString())
             crawSources[item]?.let { link.put("craw", it.toJson()) }
             // (the content generation this project's transcript and analyses of the item were made of – F08)
@@ -2252,6 +2317,7 @@ class ProjectController(
                 SaveSteps.Stop.PROJECT_FILE -> Str.t(R.string.projectcontroller_save_failed, r.detail.orEmpty()).let { onMessage(it); saveProblem = it }
                 SaveSteps.Stop.SIDE_FILE -> Str.t(R.string.projectcontroller_save_media_failed, r.detail.orEmpty()).let { onMessage(it); saveProblem = it }
                 null -> {
+                    if (currentId == id) readId = id
                     if (currentId == id && prefs.getString("current", null) != id)
                         prefs.edit().putString("current", id).apply()
                     projectsRevision++
@@ -2369,6 +2435,7 @@ class ProjectController(
 
     /** The sources whose content is another generation than this project's data was made of: handled as changed. */
     private fun staleSinceSaved() {
+        for (i in SourceStamps.replaced(uris, analysedGens)) uris[i]?.let { sourceChanged(it, only = i) }
         for (u in SourceStamps.stale(uris.toMap(), analysedGens) { SourceIds.record(it)?.gen }) sourceChanged(u)
     }
 
@@ -2382,10 +2449,11 @@ class ProjectController(
      * A source's content changed under its address ([SourceIds]): its transcript and analyses were of the old file – gone,
      * said; the playback is planned again (the caches key by the generation and make the rest anew).
      */
-    private fun sourceChanged(u: Uri, told: Boolean = false) {
+    private fun sourceChanged(u: Uri, told: Boolean = false, only: Long? = null) {
         // ([told]: by SourceIds, which an export asks whether the change has been dealt with – also when this is cancelled)
         scope.launch {
-            val items = uris.filterValues { it == u }.keys
+            // ([only]: this item got the file in place of another; others that use it are what they were)
+            val items = uris.filterValues { it == u }.keys.filterTo(HashSet()) { only == null || it == only }
             if (items.isEmpty()) return@launch
             val epoch = projectEpoch
             // (out of the project and every undo and redo step – an Undo never brings back the old file's words)
@@ -2426,6 +2494,7 @@ class ProjectController(
     /** Opens [projectFile] in the engine (throws if it fails). The caller sets [restoring] and holds [editLock]. */
     private suspend fun restoreNow() {
         projectEpoch++
+        snapshotOf = null
         sameFrames.clear()
         val (side, sideNote0) = withContext(kotlinx.coroutines.Dispatchers.IO) { readSide(mediaFile) }
         // the project file the side file was written for (the app stopped between the two: the earlier pair, whole)
@@ -2505,7 +2574,10 @@ class ProjectController(
         // leftovers (clips shorter than half a frame) from earlier versions are cleaned up
         if (sliverIds().isNotEmpty()) group(Str.t(R.string.projectcontroller_undo_clean_slivers)) { sweepSlivers() }
         refresh()
+        // (the engine's answer couldn't be read: not opened – what is shown is still the last project's)
+        if (snapshotOf != currentId) throw java.io.IOException(Str.t(R.string.projectcontroller_generic_failed))
         state.playhead = snapshot.playhead.toFloat()
+        readId = currentId
         // intermediates of ProRes sources no project uses any more are deleted (big files)
         scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { ProRes.sweep(context, projectRefs()) } }
         // what a process death left in the projects' files (once a run: nothing new is left while the app runs)
@@ -2584,6 +2656,8 @@ class ProjectController(
     /** Empty engine under a new project id: old addresses and file handles are released. */
     private suspend fun clearFor(id: String, recovery: Boolean = false) {
         projectEpoch++
+        readId = null
+        snapshotOf = null
         sameFrames.clear()
         if (recovery) engine.exec("file.newProject") else engine.tryExec("file.newProject")
         // (what was copied belongs to the project it was copied in: its clips are of that project's files)
@@ -2593,6 +2667,7 @@ class ProjectController(
         relinkDoubts = emptyList()
         uris.clear()
         offline.clear()
+        relinked.clear()
         crawSources.clear()
         fds.forEach { runCatching { it.close() } }
         fds.clear()
@@ -2620,7 +2695,7 @@ class ProjectController(
     fun newProject(
         name: String = "", width: Int? = null, height: Int? = null, fps: Double? = null,
         sampleRate: Int = 48_000, mono: Boolean = false, export: ExportSettings? = null,
-    ) = scope.launch {
+    ): kotlinx.coroutines.Job { switching++; return scope.launch { try {
         if (restoring) return@launch
         // (before the save, also before a save that fails: an analysis for this project stops here – its result is
         // never finished into the next one)
@@ -2639,6 +2714,7 @@ class ProjectController(
             try { clearFor(nid) } finally { store.release(nid) }
             currentName = name.ifBlank { defaultName() }
             pendingSeq = PendingSequence(sampleRate, mono, fps?.takeIf { it.isFinite() && it >= 1.0 })
+            if (name.isNotBlank() || pendingSeq != PendingSequence()) readId = nid
             export?.let { ExportSettings.save(context, currentId, it) }
             if (width != null && height != null) {
                 engine.tryExec("file.newSequence", newSeqParams().put("width", width).put("height", height).put("fps", fps ?: 25.0))
@@ -2652,12 +2728,12 @@ class ProjectController(
         saveLocked()
         }
         onMessage(Str.t(R.string.projectcontroller_new_project, currentName))
-    }
+    } finally { switching-- } } }
 
     /** Open a saved project (the current one is saved first). If that fails, the previous one is reopened. */
-    fun openProject(id: String) = scope.launch {
+    fun openProject(id: String): kotlinx.coroutines.Job { switching++; return scope.launch {
         // (a delete of this project tapped meanwhile waits for it, then finds it open and leaves it)
-        store.exclusive {
+        try { store.exclusive {
         if (id == currentId || restoring) return@launch
         if (!File(projectDir, "$id.fcproj").exists()) { onMessage(Str.t(R.string.projectcontroller_project_missing)); return@launch }
         runCatching { onProjectLeaving() }
@@ -2694,14 +2770,14 @@ class ProjectController(
             restoring = false
         }
         }
-        }
+        } } finally { switching-- }
         projectsRevision++
         // MotionCam develops no project uses any more go; and a word when Klipp's files pass the user's limit
         withContext(Dispatchers.IO) {
             runCatching { McrawStore.clean(context, projectDir) }
             runCatching { StorageUse.check(context) }.getOrNull()
         }?.let { onMessage(it) }
-    }
+    } }
 
     fun renameProject(id: String, name: String) = scope.launch {
         val f = java.io.File(projectDir, "$id.media.json")

@@ -62,6 +62,10 @@ class SourceWatch(private val c: Context, sources: Collection<Uri>, periodMs: Lo
  * another project was open, or just before the app died with this project unsaved.
  */
 internal object SourceStamps {
+    /** The items whose file was linked in place of another, stopped before the old one's data was dropped (stamped −1). */
+    fun replaced(uris: Map<Long, Uri>, stamps: Map<Long, Pair<String, Int>>): List<Long> =
+        stamps.filter { (item, st) -> st.second < 0 && uris[item]?.toString() == st.first }.keys.toList()
+
     /**
      * [genOf]: the generation known for an address now, null when this phone has no record of it (a moved project,
      * cleared data) – no evidence either way: that stamp is dropped (the next save stamps what is known then).
@@ -71,6 +75,8 @@ internal object SourceStamps {
         val out = LinkedHashSet<Uri>()
         for ((item, u) in uris) {
             val st = stamps[item]?.takeIf { it.first == u.toString() } ?: continue
+            // (a file linked in place of another: that item's own business, not its file's – see [replaced])
+            if (st.second < 0) continue
             val now = genOf(u)
             if (now == null) { stamps.remove(item); continue }
             if (now != st.second) out += u
