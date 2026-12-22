@@ -1865,7 +1865,7 @@ class ProgramPlayback(private val context: Context) {
             val wasPlaying = wantsPlayback
             cancelStart()
             main.removeCallbacks(assumeShown)
-            if (dead) replacePlayer(if (lastError == null) "buffering stall" else "error ($lastError)")
+            if (dead) replacePlayer(if (lastError == null) "a player standing still" else "error ($lastError)")
             if (player.playWhenReady) player.pause()
             videoExpected = built.hasVideo
             renderedRanges = built.plan?.rendered.orEmpty()
@@ -1963,6 +1963,18 @@ class ProgramPlayback(private val context: Context) {
         seekTrace("stall: $now → $to ms")
         player.seekTo(to)
         return true
+    }
+
+    /**
+     * Paused, and no frame came of two seeks to [positionSec]: a new player. The composition built again on the same one
+     * stood just as still, at every place and every try – for minutes, until Play's own stall watch replaced it 4 s after
+     * the press (the vivo, two 4K APV clips with film). The new one showed its frame at once.
+     */
+    internal fun renew(positionSec: Double): String? {
+        if (disposed || !hasContent) return null
+        dead = true
+        lastError = null
+        return reload(positionSec)
     }
 
     /** Rebuild both the video renderer and continuous mix at the same position.

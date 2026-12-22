@@ -732,10 +732,10 @@ fun PlaybackSync(
                             if (onItsWay) {
                                 snapshotFlow { playback.handoffView }.first { it.request != id || it.phase.final }
                             } else if (came == null) {
-                                // the first: the composition rebuilt at the place – its own paused pick is this request's
+                                // the first: a new player at the place – its own paused pick is this request's
                                 // (a frame of it, late, still confirms); then a seek of its own each time
                                 if (holdTries == 0) {
-                                    playback.reload(playheadSec(ph))
+                                    playback.renew(playheadSec(ph))
                                     // (a rebuild that sought plainly called the wait off: a seek of the scrub's own then)
                                     if (playback.handoffView.let { it.request == id && it.phase == se.gendut.klipp.engine.ScrubHandoff.Phase.CANCELLED }) id = playback.scrubSeek(playheadSec(ph))
                                 } else id = playback.scrubSeek(playheadSec(ph))
