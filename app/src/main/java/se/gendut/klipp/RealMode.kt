@@ -1417,6 +1417,12 @@ fun ProgramStack(
         // Keep the composed still until the surface can take over.
         force = !playback.frameShown || previewLook != playback.look,
         playerShowing = playback.frameShown, surfaceHeld = playback.surfaceHeld, screenLook = screen)
+    // past the film's end: black at once, over the still too – while the finger dragged there the film's last frame stood
+    // (the places are held to it, see LivePreview), and gave way to black a second after it was lifted (the user, filmed)
+    val pastEnd by remember(controller, state) {
+        derivedStateOf { state.live == null && state.trimView == null && pastFilm(controller.snapshot.sequence?.duration, state.monitorTime(), controller.snapshot.fps) }
+    }
+    if (pastEnd && gs?.live == null) Box(Modifier.fillMaxSize().background(Color.Black).testTag("pastEnd"))
     // the whole picture as it was shown – every layer, the look and the titles – over all of it, until all have drawn
     if (cover != null) {
         Box(Modifier.fillMaxSize().onGloballyPositioned { cover.at = it })

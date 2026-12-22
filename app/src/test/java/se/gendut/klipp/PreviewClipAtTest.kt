@@ -130,6 +130,18 @@ class PreviewClipAtTest {
         }
     }
 
+    /** Test 593: the last frame on the film's end, nothing from the slot after it on – while dragging as at rest. */
+    @Test fun pastTheFilmNothingShows() {
+        for (fps in listOf(24.0, 25.0, 30000.0 / 1001, 30.0, 60.0)) {
+            val end = Math.round(16.8 * fps) / fps
+            assertEquals(false, pastFilm(end, end - 1 / fps, fps))
+            assertEquals(false, pastFilm(end, end, fps))
+            assertEquals(true, pastFilm(end, end + 1 / fps, fps))
+            assertEquals(true, pastFilm(end, end + 2.4, fps))
+        }
+        assertEquals(false, pastFilm(null, 3.0, 30.0))
+    }
+
     /** Test 590: an edge or a transition under a clip that covers the frame is not looked at; a visible one still is. */
     @Test fun whatACoveringClipHidesDecidesNothing() {
         val off = track(1, clip(1, 0.0, 11.3), clip(2, 11.3004, 16.0))

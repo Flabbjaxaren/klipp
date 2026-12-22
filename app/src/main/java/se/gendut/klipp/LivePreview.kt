@@ -868,6 +868,10 @@ internal fun previewContains(t: Double, start: Double, end: Double): Boolean =
     // 41.88 can leave 41.8799995 on the wrong side in binary floating point.
     Math.round(t * 1e6).let { us -> us >= Math.round(start * 1e6) && us < Math.round(end * 1e6) }
 
+/** Whether [t] lies past a film of [duration] (s): from the slot after its end on – on the end itself its last frame shows. */
+internal fun pastFilm(duration: Double?, t: Double, fps: Double): Boolean =
+    duration != null && Math.round(t * fps.coerceAtLeast(1.0)) > Math.round(duration * fps.coerceAtLeast(1.0))
+
 internal fun hasPreviewVideo(q: SequenceSnap, t: Double): Boolean {
     // The mask sits above the player. A fractional seam in the edit list
     // must not paint over a continuous cut. Require pictures on both sides
