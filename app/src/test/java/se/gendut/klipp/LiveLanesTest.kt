@@ -116,12 +116,30 @@ class LiveLanesTest {
         val fade = se.gendut.klipp.engine.Ramp(10.3, 11.3, 1f, 0f)
         for (p in listOf(
             plan(listOf(a), listOf(seg(10.0, 16.0))),
-            plan(listOf(a), listOf(seg(11.3 + 1.0 / 30, 16.0))),
             plan(listOf(a.copy(ramp = fade)), listOf(b)),
-            plan(listOf(a.copy(cut = true)), listOf(b)),
-            plan(listOf(a), listOf(seg(1.0, 3.0)), listOf(b)),
-            plan(listOf(a.copy(src = SegSrc.Still(1, 0.0))), listOf(b))
         )) assertSame(p, RenderCache.playPlan(p, emptyList(), emptyList(), 30.0))
+        // three tracks: the top one stays over the middle one; the middle one, with nothing under it, goes down (test 589)
+        val middle = seg(1.0, 3.0)
+        val three = RenderCache.playPlan(plan(listOf(a), listOf(middle), listOf(b)), emptyList(), emptyList(), 30.0)
+        assertEquals(listOf(listOf(a), listOf(middle, b)), three.layers.map { it.segs })
+    }
+
+    /**
+     * Test 589 (StackCover): an upper picture with nothing under it is the only one seen – the main player plays it, also
+     * with a gap after it, beginning mid-clip, or as a freeze frame (before, only one ending where the bottom resumed).
+     */
+    @Test fun aLoneUpperPictureIsPlayedByTheMainPlayer() {
+        val a = seg(0.0, 11.3)
+        val b = seg(11.3, 16.0)
+        for (p in listOf(
+            plan(listOf(a), listOf(seg(11.3 + 1.0 / 30, 16.0))),
+            plan(listOf(a.copy(cut = true)), listOf(b)),
+            plan(listOf(a.copy(src = SegSrc.Still(1, 0.0))), listOf(b))
+        )) {
+            val play = RenderCache.playPlan(p, emptyList(), emptyList(), 30.0)
+            assertEquals(1, play.layers.size)
+            assertEquals(p.layers.flatMap { it.segs }.sortedBy { it.start }, play.layers.single().segs)
+        }
     }
 
     @Test fun aSeparateStackLaterDoesNotPreventTheCutOrGetFlattened() {

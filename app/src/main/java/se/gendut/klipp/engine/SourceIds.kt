@@ -232,6 +232,7 @@ object SourceIds {
         // what the memory caches know of the address is the old file's (the disk caches key by the generation)
         runCatching { MediaProbe.sourceChanged(u) }
         runCatching { SourceSizes.sourceChanged(u) }
+        runCatching { CoverSizes.sourceChanged(u) }
         runCatching { AudioStreams.sourceChanged(u) }
         runCatching { ChannelLayouts.sourceChanged(u) }
         appContext?.let { c -> runCatching { ProRes.sourceChanged(c, u) } }

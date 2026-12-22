@@ -494,47 +494,16 @@ object RenderCache {
                   * ahead like transitions, see [stackWindows]) – never shown with a look of its own.
                   */
                  stackOnlyRendered: Boolean = false,
-                 gradeOf: (Long) -> ClipGrade? = { null }): LayerPlan {
-        val sub = joinTrackCuts(substituteReady(cuts, playable(chunks, windows, ready), fps), gradeOf)
+                 gradeOf: (Long) -> ClipGrade? = { null },
+                 /** The sources' shapes ([CoverSizes]): what an opaque picture covers is left out ([StackCover]). */
+                 pictureOf: (Long) -> StackCover.Picture? = { null }): LayerPlan {
+        // (the first frames after a piece are pinned by flatten, once the layers are flattened: substituted unpinned)
+        val sub = StackCover.flatten(substituteReady(cuts, playable(chunks, windows, ready), fps = 0.0), fps,
+            pictureOf = { item -> if (isChunk(item)) StackCover.Picture(cuts.width, cuts.height) else pictureOf(item) },
+            gradeOf = gradeOf, isChunk = ::isChunk)
         if (!stackOnlyRendered || sub.layers.size <= 1) return liveLanes(sub)
         val base = sub.layers.last()
-        return sub.copy(layers = listOf(base), blackFades = base.segs.mapNotNull { it.ramp }.distinct())
-    }
-
-    /**
-     * An isolated upper clip ending where the base resumes is a straight cut.
-     * Playing it on a separate surface exposes the base player's black gap if
-     * the two surfaces swap a frame apart. Use one sequence, preserving the
-     * original segments and their source clocks. Never split a stacked shot.
-     */
-    private fun joinTrackCuts(plan: LayerPlan, gradeOf: (Long) -> ClipGrade?): LayerPlan {
-        if (plan.layers.size < 2) return plan
-        val base = plan.layers.last()
-        val baseStarts = base.segs.mapTo(HashSet()) { Math.round(it.start * 1e6) }
-        val ordered = plan.layers.flatMap { it.segs }.sortedBy { it.start }
-        val move = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Seg, Boolean>())
-        var through = Double.NEGATIVE_INFINITY
-        for ((i, s) in ordered.withIndex()) {
-            val isolated = through <= s.start + Layer.EDGE
-            through = maxOf(through, s.end)
-            if (!isolated || s.src !is SegSrc.Media || s.hasFx || s.ramp != null || s.cut ||
-                s.clip?.hasOpacity == true || isChunk(s.src.item)) continue
-            val next = ordered.getOrNull(i + 1) ?: break
-            if (kotlin.math.abs(next.start - s.end) > Layer.EDGE) continue
-            if (Math.round(s.start * 1e6) in baseStarts || Math.round(next.start * 1e6) !in baseStarts) continue
-            // (nothing lies under it: a key, a mask or a crop shows black there in either player, and set or taken off it
-            // doesn't move the clip to the other one, a black blink while playing. Only a blend mode asks for its own)
-            if (s.clip?.let { gradeOf(it.id)?.layer?.blend }.let { it != null && it != BlendMode.NORMAL }) continue
-            move.add(s)
-        }
-        if (move.isEmpty()) return plan
-        val remaining = plan.layers.dropLast(1).mapNotNull { l ->
-            val keep = l.segs.filterNot { it in move }
-            if (keep.isEmpty()) null else l.copy(segs = keep)
-        }
-        val joined = base.copy(segs = (base.segs + move).sortedBy { it.start })
-        return plan.copy(layers = remaining + joined,
-            blackFades = if (remaining.isEmpty()) joined.segs.mapNotNull { it.ramp }.distinct() else plan.blackFades)
+        return sub.copy(layers = listOf(base), blackFades = Ramp.ofSegs(base.segs))
     }
 
     /**
@@ -544,12 +513,22 @@ object RenderCache {
     fun stackWindows(plan: LayerPlan): List<ClosedFloatingPointRange<Double>> = overloadWindows(plan, 0)
 
     /** [stackWindows] for a snapshot (playback's plan, transitions as cuts). */
-    fun stackWindows(s: Snapshot, uriOf: (Long) -> Uri?): List<ClosedFloatingPointRange<Double>> =
-        runCatching { CompositionBuilder.previewPlan(s, uriOf, transitions = false)?.let { stackWindows(it) } }.getOrNull().orEmpty()
+    fun stackWindows(s: Snapshot, uriOf: (Long) -> Uri?, cover: (LayerPlan) -> LayerPlan = { it }): List<ClosedFloatingPointRange<Double>> =
+        runCatching { CompositionBuilder.previewPlan(s, uriOf, transitions = false)?.let { stackWindows(cover(it)) } }.getOrNull().orEmpty()
 
     /** On the RENDERED look path: the stretches whose upper layers still wait for their render (the monitor says so). */
-    fun waitingStacks(cuts: LayerPlan, chunks: List<Chunk>, windows: List<ClosedFloatingPointRange<Double>>, fps: Double = 0.0, ready: (Chunk) -> Boolean = ::isReady): List<ClosedFloatingPointRange<Double>> =
-        stackWindows(substituteReady(cuts, playable(chunks, windows, ready), fps))
+    fun waitingStacks(cuts: LayerPlan, chunks: List<Chunk>, windows: List<ClosedFloatingPointRange<Double>>, fps: Double = 0.0, ready: (Chunk) -> Boolean = ::isReady,
+                      gradeOf: (Long) -> ClipGrade? = { null }, pictureOf: (Long) -> StackCover.Picture? = { null }): List<ClosedFloatingPointRange<Double>> =
+        stackWindows(covered(substituteReady(cuts, playable(chunks, windows, ready)), gradeOf, pictureOf))
+
+    /**
+     * [plan] as playback plays it: covered pictures left out ([StackCover], no first frames pinned – for the spans only).
+     * What is stacked, overloaded or waiting is counted on this: four full-frame 4K clips on top of each other are one
+     * picture, and were rendered ahead as a heavy stack.
+     */
+    fun covered(plan: LayerPlan, gradeOf: (Long) -> ClipGrade?, pictureOf: (Long) -> StackCover.Picture?): LayerPlan =
+        StackCover.flatten(plan, 0.0, pictureOf = { item -> if (isChunk(item)) StackCover.Picture(plan.width, plan.height) else pictureOf(item) },
+            gradeOf = gradeOf, isChunk = ::isChunk)
 
     /**
      * How many upper video layers (all but the bottom one) live playback carries at once. Each is its own player and
@@ -580,8 +559,8 @@ object RenderCache {
     }
 
     /** [overloadWindows] for a snapshot (playback's plan, transitions as cuts – as the live players see it). */
-    fun overloadWindows(s: Snapshot, uriOf: (Long) -> Uri?): List<ClosedFloatingPointRange<Double>> =
-        runCatching { CompositionBuilder.previewPlan(s, uriOf, transitions = false)?.let { overloadWindows(it) } }.getOrNull().orEmpty()
+    fun overloadWindows(s: Snapshot, uriOf: (Long) -> Uri?, cover: (LayerPlan) -> LayerPlan = { it }): List<ClosedFloatingPointRange<Double>> =
+        runCatching { CompositionBuilder.previewPlan(s, uriOf, transitions = false)?.let { overloadWindows(cover(it)) } }.getOrNull().orEmpty()
 
     /** The elementary spans (between segment edges) where more than [live] of [layers] have a segment. */
     private fun overloadSpans(layers: List<List<Seg>>, live: Int): List<Pair<Double, Double>> {
@@ -685,7 +664,7 @@ object RenderCache {
         val bottom = layers.removeAt(layers.lastIndex)
         val base = bottom.copy(segs = liveAfterChunks((bottom.segs + rendered).sortedBy { it.start }, rendered, fps))
         val kept = layers.filter { it.segs.isNotEmpty() } + base
-        val fades = if (kept.size == 1) base.segs.mapNotNull { it.ramp }.distinct() else emptyList()
+        val fades = if (kept.size == 1) Ramp.ofSegs(base.segs) else emptyList()
         return plan.copy(layers = kept, blackFades = fades, rendered = ranges)
     }
 
@@ -699,20 +678,32 @@ object RenderCache {
      * and paused). The rule pins the clip's first frame on the piece's end slot, as the export shows it.
      */
     internal fun liveAfterChunks(segs: List<Seg>, rendered: List<Seg>, fps: Double): List<Seg> {
-        if (fps <= 0.0 || rendered.isEmpty()) return segs
+        if (rendered.isEmpty()) return segs
+        return pinAfter(segs, fps) { piece, next -> rendered.any { it === piece } && rendered.none { it === next } }
+    }
+
+    /**
+     * The same rule for a clip taking up again in the middle where the piece before it ends ([take]: whether the pair
+     * is one): a clip uncovered when the picture over it ends ([StackCover]) begins inside that picture's last slot, so
+     * its first frame is the export's for the slot at the cut – not the next source frame.
+     */
+    internal fun pinAfter(segs: List<Seg>, fps: Double, take: (Seg, Seg) -> Boolean): List<Seg> {
+        if (fps <= 0.0) return segs
         val g = FrameGrid(fps)
         val out = segs.toMutableList()
         for (i in 0 until out.size - 1) {
             val piece = out[i]; val next = out[i + 1]
-            if (rendered.none { it === piece }) continue
+            if (!take(piece, next)) continue
             val src = next.src as? SegSrc.Media ?: continue
-            if (rendered.any { it === next } || kotlin.math.abs(next.start - piece.end) > 1e-6 || src.speed <= 1e-6) continue
+            if (kotlin.math.abs(next.start - piece.end) > 1e-6 || src.speed <= 1e-6) continue
             val endUs = Math.round(piece.end * 1e6)
             val k = g.slotAtOrAfter(endUs - FrameGrid.LEAD_US)
             // (after everything that belongs to the slot before: a frame up to half a slot after it does, see FrameGrid.slotOf)
             val from = (g.timeOf(k - 1) + FrameGrid.LEAD_US + g.tolUs + 2) / 1e6
             val shift = piece.end - from
             if (shift <= 1e-6 || from <= piece.start + 1e-6 || shift >= next.dur) continue
+            // (no material before the file's start: a clip beginning at its first frame keeps its start)
+            if (src.srcIn - shift * src.speed < -1e-9) continue
             out[i] = piece.copy(dur = piece.dur - shift)
             out[i + 1] = next.copy(start = from, dur = next.dur + shift, src = src.copy(srcIn = src.srcIn - shift * src.speed), cut = true)
         }

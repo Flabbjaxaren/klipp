@@ -109,6 +109,20 @@ data class Ramp(val t0: Double, val t1: Double, val a0: Float, val a1: Float) {
         return a0 + (a1 - a0) * k
     }
     fun covers(t: Double) = t >= t0 && t < t1
+
+    companion object {
+        /**
+         * The fades to black of a layer played alone (BlackFade, over the whole picture): each segment's fade within its
+         * own times only. A clip's fade taken whole darkened whatever plays in its place: under a full-frame clip moved
+         * down beside it (StackCover) a fade 0–4 s on V1 with V2 over 1–3 s darkened V2 too.
+         */
+        fun ofSegs(segs: List<Seg>): List<Ramp> = segs.mapNotNull { s ->
+            val r = s.ramp ?: return@mapNotNull null
+            val a = maxOf(r.t0, s.start)
+            val b = minOf(r.t1, s.end)
+            if (b - a <= 1e-9) null else if (a == r.t0 && b == r.t1) r else Ramp(a, b, r.at(a), r.at(b))
+        }.distinct()
+    }
 }
 
 /**

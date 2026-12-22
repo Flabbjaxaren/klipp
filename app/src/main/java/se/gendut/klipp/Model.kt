@@ -689,6 +689,12 @@ class EditorState(initial: List<Clip> = initialClips()) {
      */
     var holdStill by mutableStateOf(false)
     /**
+     * Paused upper layers (by name) whose frame for the playhead's slot is not on their surface yet (UpperLayers' pick).
+     * A scrub's still stays until none is left: the main player's frame alone ended it, and a layer above still showed
+     * its frame from before the scrub – for 2 s, until its pick gave up (measured on the vivo, 4K APV in both layers).
+     */
+    val layersPicking = androidx.compose.runtime.mutableStateMapOf<String, Long>()
+    /**
      * While scrubbing, the timeline time of the picture the monitor shows when it is behind the playhead (its still for
      * the new place not decoded yet); null = the playhead's. The titles and captions over the picture follow it – drawn
      * for the playhead, a title appeared over another clip's picture.

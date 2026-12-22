@@ -297,6 +297,8 @@ fun LivePreview(
     force: Boolean = false,
     /** The player has a frame on screen (a forced preview that isn't ready leaves it in sight rather than cover it with black). */
     playerShowing: Boolean = false,
+    /** The player's surface still shows its last frame (a rebuild): an unfinished preview stays off it. */
+    surfaceHeld: Boolean = false,
     screenLook: Boolean = false,
 ) {
     // everything the preview keeps (the graded stills, the last picture, the stills and titles) is the project's whose
@@ -304,7 +306,7 @@ fun LivePreview(
     // found by clip id alone – ids start at 1 in every project, so a clip of the new one was shown the old one's graded
     // picture (a copied project: the same clips and times, only the grade differs). Keyed by the project the snapshot was
     // read in, not the one chosen: that changes before the new timeline is there
-    ForProject(controller.snapshotProject) { LivePreviewOf(controller, state, modifier, gs, look, force, playerShowing, screenLook) }
+    ForProject(controller.snapshotProject) { LivePreviewOf(controller, state, modifier, gs, look, force, playerShowing, screenLook, surfaceHeld) }
 }
 
 /**
@@ -319,7 +321,7 @@ internal fun ForProject(project: String, content: @Composable () -> Unit) {
 @Composable
 private fun LivePreviewOf(
     controller: ProjectController, state: EditorState, modifier: Modifier, gs: GradeState?,
-    look: se.gendut.klipp.engine.Look, force: Boolean, playerShowing: Boolean, screenLook: Boolean,
+    look: se.gendut.klipp.engine.Look, force: Boolean, playerShowing: Boolean, screenLook: Boolean, surfaceHeld: Boolean,
 ) {
     // the graded stills, kept while the preview is away (remembered before the returns below): when the player is
     // rebuilt after a change (no frame for a moment, see [force]) the last graded still is shown at once instead of the
@@ -361,7 +363,7 @@ private fun LivePreviewOf(
     val inspectingOut = edge != null && edge.slot < Math.round(state.playhead * controller.snapshot.fps)
     if (live == null && !state.scrubbing && !state.holdStill && gs?.live == null && gs?.shownKey == null && !force && atCut == null) {
         // the color page at rest: the still through the video chain is fetched ahead, so a drag starts with it
-        if (gs?.active == true && !state.playing) DeepPrefetch(controller, state)
+        if (gs?.active == true && !state.playing) DeepPrefetch(controller, state, gs)
         // (no picture of its own: the titles follow the playhead; the last picture is forgotten)
         SideEffect { state.previewCovers = false; if (state.pictureAt != null) state.pictureAt = null; lastBottom[0] = null; lastBottomAt[0] = Float.NaN; hasScene[0] = false }
         return
@@ -374,10 +376,17 @@ private fun LivePreviewOf(
     val h = q.height.coerceAtLeast(2)
     val filmEnd = q.duration
     // V1 at the bottom; clips covering the playhead (the selected clip is shown even if the playhead is outside it)
-    val visible = if (atCut == null) q.video.filter { it.enabled }.mapNotNull { tr ->
+    val stack = if (atCut == null) q.video.filter { it.enabled }.mapNotNull { tr ->
         previewClipAt(tr.clips, t, filmEnd) ?: live?.let { l -> tr.clips.firstOrNull { it.id == l.id } }
     } else q.video.filter { it.enabled }.flatMap { tr -> tr.clips.filter { it.id in atCut } }
-    val layers = visible.map { c -> c.at(t).copy(kf = emptyMap()).let { if (live != null && it.id == live.id) it.withLive(live) else it } }
+    val stackAt = stack.map { c -> c.at(t).copy(kf = emptyMap()).let { if (live != null && it.id == live.id) it.withLive(live) else it } }
+    // what can be seen (as playback plays it, StackCover): below the top clip that covers the whole frame opaque, nothing –
+    // its still isn't fetched, graded or drawn (a 4K clip under a full-frame one was decoded on every scrub for nothing).
+    // Not a clip in a transition right now, nor one being changed live (the slider may be opening it up)
+    val keepFrom = coverFrom(q, stackAt, t, setOfNotNull(live?.id, gs?.live?.first), gs?.grades, controller::uriOf)
+    // (titles stay whatever lies over them: the preview, as playback, draws them over the whole picture)
+    val visible = stack.filterIndexed { i, c -> i >= keepFrom || c.text != null }
+    val layers = stackAt.filterIndexed { i, c -> i >= keepFrom || c.text != null }
     // latest frame per clip, with its own source time – shown until the next one is decoded (never black in between)
     val frames = remember(if (exactCut) edge else null) { mutableStateMapOf<Long, Pair<Double, ImageBitmap>>() }
     // stills already in the cache (written into frames after composition)
@@ -557,7 +566,9 @@ private fun LivePreviewOf(
         if (c.text != null) titleFailed[c.id] == true || (halves[c.id]?.let { TitleBitmaps.cached(it, w / 2, h / 2) } ?: titles[c.id]) != null
         else if (c.id in ungraded) stillFor(c) != null else stillFor(c) != null && gradedFor(c) != null
     }
-    val ready = PreviewPaint.draws(allReady, force, playerShowing, hasScene[0], state.playing)
+    // (playing or paused: while the surface keeps the player's last frame, only finished stills go over it – a paused
+    // rebuild drew black over it for 0.1 s, measured on the vivo after moving a clip)
+    val ready = PreviewPaint.draws(allReady, force, playerShowing, hasScene[0], state.playing, surfaceHeld && !se.gendut.klipp.engine.CutTrace.before588)
     // the picture behind the playhead (a clip just scrubbed into, its still not there yet): the last one stays, and the
     // titles over it are drawn for its time – not the player's older frame under the new place's titles
     val behind = !ready || (bottom != null && bottomImg == null)
@@ -700,12 +711,14 @@ private fun LivePreviewOf(
 
 /** Fetches the video-chain stills ([Frames.loadDeep]) of the clips under a resting playhead (the color page). */
 @Composable
-private fun DeepPrefetch(controller: ProjectController, state: EditorState) {
+private fun DeepPrefetch(controller: ProjectController, state: EditorState, gs: GradeState) {
     val q = controller.snapshot.playable().sequence ?: return
     val ctx = LocalContext.current
     val t = minOf(state.monitorTime(), lastFrameAt(controller.snapshot) ?: Double.MAX_VALUE)
-    for (tr in q.video.filter { it.enabled }) {
-        val c = tr.clips.firstOrNull { it.text == null && previewContains(t, it.start, it.end) } ?: continue
+    val here = q.video.filter { it.enabled }.mapNotNull { tr -> tr.clips.firstOrNull { it.text == null && previewContains(t, it.start, it.end) } }
+    // (only what can be seen: under a full-frame clip nothing is fetched – the same rule as the stills, coverFrom)
+    val from = coverFrom(q, here.map { it.at(t).copy(kf = emptyMap()) }, t, setOfNotNull(state.live?.id, gs.live?.first), gs.grades, controller::uriOf)
+    for (c in here.drop(from)) {
         val media = controller.uriOf(c.item) ?: continue
         val uri = se.gendut.klipp.engine.Proxies.videoUri(media)
         val sec = se.gendut.klipp.engine.FrameSnap.clip(c, uri).let { sc -> sc.sourceAt(sc.start + (t - sc.start).coerceIn(0.0, (sc.duration - FRAME).coerceAtLeast(0.0))) }
@@ -934,6 +947,28 @@ internal fun pausedPreviewEdge(q: SequenceSnap, slot: Long, fps: Double): Paused
     return PausedEdge(display, ids)
 }
 
+/**
+ * Where what can be seen begins in [stackAt] (the clips at [t], bottom track first, with their values at [t]): the top
+ * clip covering the whole frame opaque ([se.gendut.klipp.engine.StackCover.coversAt], as playback leaves out what it
+ * covers) – nothing under it is fetched, graded or drawn. 0 when none covers. Not a clip in a transition or fade at [t],
+ * nor one of [liveIds] (being changed – its motion in EditorState.live, its crop/mask/key in GradeState.live: the drag may
+ * be opening it up while the saved grade still covers); without [grades] (stabilization, mask unknown) none.
+ * Reads [se.gendut.klipp.engine.CoverSizes.revision]: a size becoming known recomposes.
+ */
+internal fun coverFrom(q: SequenceSnap, stackAt: List<ClipSnap>, t: Double, liveIds: Set<Long>, grades: Map<Long, se.gendut.klipp.engine.ClipGrade>?,
+                       uriOf: (Long) -> android.net.Uri?): Int {
+    se.gendut.klipp.engine.CoverSizes.revision
+    if (grades == null) return 0
+    val inTransition = q.video.filter { it.enabled }.flatMap { tr ->
+        tr.transitions.filter { x -> t >= x.start - 1e-6 && t <= x.end + 1e-6 }.flatMap { listOfNotNull(it.from, it.to) }
+    }.toSet()
+    return stackAt.indices.reversed().firstOrNull { i ->
+        val c = stackAt[i]
+        c.id !in inTransition && c.id !in liveIds &&
+            se.gendut.klipp.engine.StackCover.coversAt(c, q.width, q.height, se.gendut.klipp.engine.CoverSizes.of(uriOf(c.item)), grades[c.id])
+    } ?: 0
+}
+
 /** How far (source seconds, at normal speed) a clip's still may be from the place shown while scrubbing. */
 private const val STILL_LAG_S = 0.3
 
@@ -969,7 +1004,9 @@ internal object PreviewPaint {
      * preview drew regardless, black and then the raw still over the player's valid frame.
      * [playing]: the player is being built again in the middle of playback (a mask, a node) – its last frame still stands
      * on the surface until the new one's first: only a finished still goes over it, never black (a blink of 0.15 s).
+     * [surfaceHeld]: the same paused – a rebuild (a clip moved, a pre-render ready) keeps the surface's last frame, and
+     * black went over it for 0.1 s (measured on the vivo).
      */
-    fun draws(allReady: Boolean, force: Boolean, playerShowing: Boolean, hasLastPicture: Boolean, playing: Boolean = false): Boolean =
-        allReady || (force && !playerShowing && !hasLastPicture && !playing)
+    fun draws(allReady: Boolean, force: Boolean, playerShowing: Boolean, hasLastPicture: Boolean, playing: Boolean = false, surfaceHeld: Boolean = false): Boolean =
+        allReady || (force && !playerShowing && !hasLastPicture && !playing && !surfaceHeld)
 }

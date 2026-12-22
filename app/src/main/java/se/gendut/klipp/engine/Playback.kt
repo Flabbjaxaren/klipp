@@ -993,7 +993,7 @@ object CompositionBuilder {
         if (output == null) plan?.timeMap?.waiting?.forEach { w -> FrameHolds.file(w.uri, w.sec, pick = w.pick)?.let { HoldVideos.ensure(it, w.dur) } }
         if (plan != null && forceSingle && plan.layers.size > 1) {
             val base = plan.layers.last()
-            plan = plan.copy(layers = listOf(base), blackFades = base.segs.mapNotNull { it.ramp }.distinct())
+            plan = plan.copy(layers = listOf(base), blackFades = Ramp.ofSegs(base.segs))
         }
         val multi = plan?.needsCompositor == true
         val seqs = ArrayList<EditedMediaItemSequence>()
@@ -1365,6 +1365,12 @@ class ProgramPlayback(private val context: Context) {
     /** The player has shown a frame since the composition was built (otherwise the app shows a still instead of black). */
     var frameShown by androidx.compose.runtime.mutableStateOf(false)
         private set
+    /**
+     * The surface holds a frame of this playback's: set by the first frame shown, kept over a rebuild (the surface keeps
+     * its last frame until the new composition's first) – off when the surface is attached anew (RealMode). While it is
+     * on, an unfinished preview never covers it: a paused rebuild (a clip moved, a pre-render ready) blinked black.
+     */
+    var surfaceHeld by androidx.compose.runtime.mutableStateOf(false)
     /** Counted up for every frame the player shows after a seek/reload. */
     var framesShown by androidx.compose.runtime.mutableIntStateOf(0)
         private set
@@ -1429,7 +1435,7 @@ class ProgramPlayback(private val context: Context) {
     }
 
     /** If the phone never reports the first frame: assume it shows a while after the player became ready. */
-    private val assumeShown = Runnable { if (player.playbackState == androidx.media3.common.Player.STATE_READY) { frameShown = true; framesShown++ } }
+    private val assumeShown = Runnable { if (player.playbackState == androidx.media3.common.Player.STATE_READY) { frameShown = true; surfaceHeld = true; framesShown++ } }
 
     /** Diagnostics (the cut trace): what the sequence's own player does with its renderers around an item boundary. */
     private val traced = java.util.Collections.newSetFromMap(java.util.WeakHashMap<ExoPlayer, Boolean>())
@@ -1508,6 +1514,7 @@ class ProgramPlayback(private val context: Context) {
             if (!wantsPlayback && !dead) timeoutRetried = false
             renderedFirstFrame = true
             frameShown = true
+            surfaceHeld = true
             framesShown++
             main.removeCallbacks(assumeShown)
             firstFrameAt = android.os.SystemClock.elapsedRealtime()
@@ -1665,6 +1672,13 @@ class ProgramPlayback(private val context: Context) {
      */
     var planGrades by androidx.compose.runtime.mutableStateOf<Map<Long, ClipGrade>>(emptyMap())
         private set
+    /**
+     * The plan the playing composition was built from (its bottom layer is the main player's; with the pictures covered
+     * left out and lone ones in the main player, see [StackCover]): the layers over the main player play its upper layers –
+     * the same plan, never one made apart (a size read in between left a clip with two players or none).
+     */
+    var shownPlan by androidx.compose.runtime.mutableStateOf<LayerPlan?>(null)
+        private set
     private var shownGrades: Map<Long, ClipGrade>? = null
     /** The [LutStore.generation] the shown frame was drawn under: another LUT under a name in use needs a new frame. */
     private var shownLuts = -1
@@ -1745,7 +1759,9 @@ class ProgramPlayback(private val context: Context) {
         monitorBase = plans.play?.layers?.lastOrNull()
         val key = "#mix" + (mix?.uri ?: mixPreview.state) + "#render" + plans.usedFiles + keyOf(s, uriOf) + "#hdr" + hdrMode + "#cache" + cacheUsage + "#preview" + VideoPipeline.previewShort + "/" + VideoPipeline.renderFull + "#dc" + DecodeCalibration.stamp + "#snap" + FrameSnap.revision + "#holds" + FrameHolds.revision + "#hv" + HoldVideos.revision + "#rev" + Reversals.revision + "#ar" + AudioRenders.revision + "#as" + AudioStreams.revision + "#cl" + ChannelLayouts.revision + "#src" + SourceIds.revision +
             // the film's reference and the preview's downscale follow the sources' sizes: a size that came late rebuilds
-            "#sizes" + SourceSizes.revision + (if (CompositionBuilder.testUnscaledFilm) "#unscaled" else "") +
+            "#sizes" + SourceSizes.revision + 
+            // which picture each player plays (a grade can move a clip between them: a blend mode, a mask, stabilization)
+            "#plan" + StackCover.shape(plans.play) + (if (CompositionBuilder.testUnscaledFilm) "#unscaled" else "") +
             // (test builds' prototype: its decision – switched, waiting freeze frames made, a baseline after an invalid run)
             (if (TimeMap.enabled) "#tm" + plans.planned?.plan?.timeMap?.reason else "")
         // the grades' values go directly to the shader passes; only which nodes exist requires a rebuild. (The LUT generation
@@ -1761,6 +1777,7 @@ class ProgramPlayback(private val context: Context) {
             shownGrades = grades
             shownLuts = lutGen
             planGrades = grades
+            if (shownPlan != plans.play) shownPlan = plans.play
             return null
         }
         shownGrades = grades
@@ -1795,6 +1812,7 @@ class ProgramPlayback(private val context: Context) {
             hasContent = false
             lastKey = key
             planGrades = grades
+            shownPlan = null
             player.stop()
             return null
         }
@@ -1841,6 +1859,7 @@ class ProgramPlayback(private val context: Context) {
             handed = true
             // (from here the main player plays the new plan: the layers over it take the same one)
             planGrades = grades
+            shownPlan = plans.play
             player.prepare()
             hasContent = true
             if (wasPlaying) playWhenPrepared()
@@ -2943,10 +2962,11 @@ internal class PlaybackPlans private constructor(
     private val fps: Double,
     private val ready: (RenderCache.Chunk) -> Boolean,
     private val grades: Map<Long, ClipGrade>,
+    private val pictureOf: (Long) -> StackCover.Picture? = { null },
 ) {
     /** The build's planTransform: [play] for [planned]'s plan; a plan the build made itself is substituted as before. */
     fun transform(p: LayerPlan): LayerPlan =
-        if (play != null && p === planned?.plan) play else RenderCache.playPlan(p, chunks, windows, fps, ready, gradeOf = grades::get)
+        if (play != null && p === planned?.plan) play else RenderCache.playPlan(p, chunks, windows, fps, ready, gradeOf = grades::get, pictureOf = pictureOf)
 
     companion object {
         /** [isReady] = whether a chunk's file is there ([RenderCache.isReady]); asked at most once per chunk here. */
@@ -2961,9 +2981,10 @@ internal class PlaybackPlans private constructor(
             val windows = RenderCache.transitionWindows(s)
             val playable = RenderCache.playable(chunks, windows, ready)
             val planned = runCatching { CompositionBuilder.planned(s, uriOf, videoUriOf, transitions = false) }.getOrNull()
-            val play = runCatching { planned?.plan?.let { RenderCache.playPlan(it, chunks, windows, s.fps, ready, gradeOf = grades::get) } }.getOrNull()
+            val pictureOf = { item: Long -> CoverSizes.of(uriOf(item)) }
+            val play = runCatching { planned?.plan?.let { RenderCache.playPlan(it, chunks, windows, s.fps, ready, gradeOf = grades::get, pictureOf = pictureOf) } }.getOrNull()
             val cuts = play?.let { CutSeek.cutsOf(it.layers.lastOrNull()) } ?: CutSeek.cutsOf(s)
-            return PlaybackPlans(chunks, windows, planned, play, cuts, RenderCache.usedFiles(playable, ready), s.fps, ready, grades)
+            return PlaybackPlans(chunks, windows, planned, play, cuts, RenderCache.usedFiles(playable, ready), s.fps, ready, grades, pictureOf)
         }
     }
 }

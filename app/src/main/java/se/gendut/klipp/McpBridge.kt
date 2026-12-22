@@ -520,9 +520,12 @@ object McpBridge {
         Tool("cut_trace","Edit point diagnostics (CutTrace): configure it (trace, mode 0–3, stab), or read and clear its lines.",
             JSONObject().put("trace", prop("boolean", "turn the trace on/off")).put("mode", prop("number", "0 normal, 1 no edit point layer, 2 layer without takeover, 3 layer marked red"))
                 .put("read", prop("boolean", "return the lines collected since the last read and clear them"))
+                .put("before588", prop("boolean", "diagnostics: the paused landing as before test 588")).put("only", prop("string", "comma-separated kinds logged without turning the trace on (e.g. pick,firstFrame); empty = none"))
                 .put("stab", prop("boolean", "diagnostics: stabilized clips get the edit point layer too"))) { a ->
             if (a.has("stab")) se.gendut.klipp.engine.CutTrace.stabHandoff = a.getBoolean("stab")
             if (a.has("trace") || a.has("mode")) se.gendut.klipp.engine.CutTrace.configure(a.optBoolean("trace", se.gendut.klipp.engine.CutTrace.on), a.optInt("mode", se.gendut.klipp.engine.CutTrace.mode))
+            if (a.has("before588")) se.gendut.klipp.engine.CutTrace.before588 = a.optBoolean("before588")
+            if (a.has("only")) se.gendut.klipp.engine.CutTrace.only = a.optString("only").split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
             if (a.optBoolean("read")) texts(se.gendut.klipp.engine.CutTrace.drain())
             else texts("trace=${se.gendut.klipp.engine.CutTrace.on} mode=${se.gendut.klipp.engine.CutTrace.mode} stab=${se.gendut.klipp.engine.CutTrace.stabHandoff}")
         },
@@ -693,7 +696,21 @@ object McpBridge {
                     "simple" -> { s.switchMode(a.optBoolean("on", true)); null }
                     "simple_trim" -> { s.clips.firstOrNull { it.id == id }?.let { se.gendut.klipp.SimpleStripModel.trim(s, it, a.optString("edge") == "in", d) }; null }
                     "pinned" -> { said = "pinned ${s.magSide.disconnected.sorted()}"; null }
+                    // the plan the playing composition was built from: which player plays which piece (StackCover)
+                    "shown_plan" -> {
+                        said = playbackRef?.shownPlan?.let { p ->
+                            JSONObject().put("layers", org.json.JSONArray(p.layers.map { l ->
+                                JSONObject().put("name", l.name).put("segs", org.json.JSONArray(l.segs.map { sg ->
+                                    JSONObject().put("item", sg.src.item).put("clip", sg.clip?.id ?: -1).put("start", sg.start).put("dur", sg.dur).put("cut", sg.cut)
+                                        .put("srcIn", (sg.src as? se.gendut.klipp.engine.SegSrc.Media)?.srcIn ?: -1.0)
+                                }))
+                            })).toString()
+                        } ?: "none"
+                        null
+                    }
                     // the player's frames are no scrub receipts for [delta] s (a player that doesn't show the scrub's frame)
+                    // as if a proxy had just been finished (the layers' items set again, then sought at once)
+                    "proxy_bump" -> { se.gendut.klipp.engine.Proxies.bumpForTest(); null }
                     "scrub_block" -> { playbackRef?.blockReceiptsUntil = android.os.SystemClock.uptimeMillis() + (d * 1000).toLong(); null }
                     // the timeline look's exposure as its slider sets it (snapTo), and what it is now
                     "look_exposure" -> { timelineLook?.let { g -> if (a.has("value")) g.exposure.snapTo(a.getDouble("value").toFloat()); said = "exposure ${g.exposure.value}" }; null }
@@ -1155,13 +1172,15 @@ object McpBridge {
                     val chunks = se.gendut.klipp.engine.CompositionBuilder.previewPlan(snap, c::uriOf)
                         ?.let { p -> se.gendut.klipp.engine.RenderCache.chunks(p, { id -> grades[id] }, c::uriOf, snap.fps, se.gendut.klipp.engine.VideoPipeline.renderShortFor(p.width, p.height)) }.orEmpty()
                     val windows = se.gendut.klipp.engine.RenderCache.transitionWindows(snap)
+                    val coverOf = { item: Long -> se.gendut.klipp.engine.CoverSizes.of(c.uriOf(item)) }
                     fun spans(l: List<ClosedFloatingPointRange<Double>>) = org.json.JSONArray(l.map { "%.3f–%.3f".format(java.util.Locale.ROOT, it.start, it.endInclusive) })
                     texts(JSONObject().put("sdk", android.os.Build.VERSION.SDK_INT)
                         .put("gpuSupported", se.gendut.klipp.engine.GpuGrade.supported).put("gpuBroken", se.gendut.klipp.engine.GpuGrade.broken)
                         .put("path", path.name).put("tag", se.gendut.klipp.engine.LookOrder.tag(path)).put("describe", se.gendut.klipp.engine.LookOrder.describe(path))
                         .put("upperLayersLook", "none").put("stackOnlyRendered", se.gendut.klipp.engine.LookOrder.stackOnlyRendered(path))
-                        .put("stacked", spans(cuts?.let { se.gendut.klipp.engine.RenderCache.stackWindows(it) }.orEmpty()))
-                        .put("waiting", spans(cuts?.let { se.gendut.klipp.engine.RenderCache.waitingStacks(it, chunks, windows, snap.fps) }.orEmpty()))
+                        .put("stacked", spans(cuts?.let { se.gendut.klipp.engine.RenderCache.stackWindows(se.gendut.klipp.engine.RenderCache.covered(it, { id -> grades[id] }, coverOf)) }.orEmpty()))
+                        .put("stackedUncovered", spans(cuts?.let { se.gendut.klipp.engine.RenderCache.stackWindows(it) }.orEmpty()))
+                        .put("waiting", spans(cuts?.let { se.gendut.klipp.engine.RenderCache.waitingStacks(it, chunks, windows, snap.fps, gradeOf = { id -> grades[id] }, pictureOf = coverOf) }.orEmpty()))
                         .toString())
                 }
                 else -> error("op is unscaled, preview, proxies, late, holds or look")

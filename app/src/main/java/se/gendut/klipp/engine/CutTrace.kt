@@ -49,8 +49,14 @@ object CutTrace {
     private val lines = java.util.concurrent.ConcurrentLinkedQueue<String>()
     private val count = java.util.concurrent.atomic.AtomicInteger()
 
+    /** Diagnostics (test runs): the paused landing as before test 588 – layer seeks, layer wait, held surface. */
+    @Volatile var before588 = false
+
+    /** Diagnostics: only these kinds, without turning the trace on (it changes the frame path's timing). */
+    @Volatile var only: Set<String> = emptySet()
+
     fun log(kind: String, msg: String) {
-        if (!on) return
+        if (!on && kind !in only) return
         val line = "${System.nanoTime()} $kind $msg"
         Log.i("KlippCut", line)
         lines.add(line)

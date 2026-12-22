@@ -95,6 +95,29 @@ class LayerSyncTest {
 
     @Test fun wrongPieceSeeks() { assertEquals(1000L + LayerSync.SEEK_LEAD_MS, d(0, 1000, idx = 3).seekMs) }
 
+    /** Test 589: paused, a layer is sought down to the millisecond – the slot's frame lies just before the rounded time. */
+    @Test fun aPausedLayerIsSoughtToItsSlotsFrame() {
+        val seg = se.gendut.klipp.engine.Seg(6.0, 4.0, se.gendut.klipp.engine.SegSrc.Media(1, 0.0, 1.0), null)
+        val slot = 269 / 30.0
+        val frame89 = 89 / 30.0 * 1000 // 2966.67 ms: the slot's frame
+        // rounded, the seek lies after it: the player showed frame 90
+        assertTrue(LayerSync.targetMs(slot, seg, 0) > frame89)
+        val ms = LayerSync.pausedMs(slot, seg, 0)
+        assertTrue(ms <= frame89 && ms > 88 / 30.0 * 1000)
+        // a frame on a whole millisecond is still its own (3.0 s: frame 90 at slot 270)
+        assertEquals(3000L, LayerSync.pausedMs(270 / 30.0, seg, 0))
+        // with a pre-roll (the item begins 250 ms before an in point of 1 s): 3 s into the segment
+        val later = se.gendut.klipp.engine.Seg(6.0, 4.0, se.gendut.klipp.engine.SegSrc.Media(1, 1.0, 1.0), null)
+        assertEquals(3250L, LayerSync.pausedMs(270 / 30.0, later, 250))
+        // an in point between milliseconds (a piece taken up mid-clip): the item begins at its rounded in point less the
+        // pre-roll – the seek lands on the slot's frame in the file all the same (review round 4)
+        val mid = se.gendut.klipp.engine.Seg(6.0, 4.0, se.gendut.klipp.engine.SegSrc.Media(1, 2 / 30.0, 1.0), null)
+        val inFile = clipStartMs(mid, 1) + LayerSync.pausedMs(6.0 + 30 / 30.0, mid, 1)
+        assertTrue("$inFile", inFile <= 32 / 30.0 * 1000 && inFile > 31 / 30.0 * 1000)
+        // before the segment (the edit point layer's pre-roll): never before the item
+        assertEquals(0L, LayerSync.pausedMs(5.5, mid, 1))
+    }
+
     @Test fun thePrerollTargetGrowsBeforeTheSegment() {
         val seg = se.gendut.klipp.engine.Seg(50.0, 1.0, se.gendut.klipp.engine.SegSrc.Media(1, 60.0, 1.0), null)
         // 250 ms of pre-roll: the item begins at 49.75 s on the timeline

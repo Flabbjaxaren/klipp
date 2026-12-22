@@ -65,6 +65,8 @@ object Proxies {
     /** Incremented when a proxy is done (playback then switches to it). */
     var revision by mutableIntStateOf(0)
         private set
+    /** Test runs (bridge): as if a proxy had just been finished – every player's items are set again. */
+    fun bumpForTest() { revision++ }
     /** Running/queued: source → percent (−1 = queued). */
     val progress = mutableStateMapOf<String, Int>()
     /** Sources whose transcode failed (not retried in this session). */

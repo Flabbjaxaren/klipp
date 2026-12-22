@@ -161,6 +161,8 @@ object Thumbs {
  * rebuilt after the first, sought again after the others; past the last, it waits for the frame, play or a new place.
  */
 private val HOLD_RETRY_MS = longArrayOf(500L, 1500L, 3000L, 6000L).toList()
+/** The longest a scrub's still waits for the layers above (a pick gives up after 2 s, its plain seek's frame then). */
+private const val LAYERS_WAIT_MS = 4000L
 
 @Composable
 fun Thumb(uri: Uri?, modifier: Modifier) {
@@ -456,9 +458,14 @@ fun PlaybackSync(
     val ctx = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(controller.revision) {
         playback.update(controller.snapshot, controller::uriOf, state.monitorTime())?.let { onError(Str.t(R.string.realmode_playback_error, it)) }
-        // the scrub frames are built in the background for the clips on the timeline (once per file)
-        controller.snapshot.sequence?.video?.flatMap { it.clips }?.filter { it.text == null }?.mapNotNull { controller.uriOf(it.item) }?.distinct()
-            ?.forEach { se.gendut.klipp.engine.ScrubFrames.ensure(ctx, it) }
+    }
+    // the scrub frames are built in the background (once per file) for the pictures that can be seen: a clip covered all
+    // along by an opaque one above it is never shown (StackCover) – its 4K file isn't decoded for nothing
+    LaunchedEffect(playback.shownPlan, controller.revision) {
+        val plan = playback.shownPlan
+        val items = plan?.layers?.flatMap { l -> l.segs.map { it.src.item } }?.toSet()
+        controller.snapshot.sequence?.video?.flatMap { it.clips }?.filter { it.text == null && (items == null || it.item in items) }
+            ?.mapNotNull { controller.uriOf(it.item) }?.distinct()?.forEach { se.gendut.klipp.engine.ScrubFrames.ensure(ctx, it) }
     }
     // Media3's scrubbing mode while the finger drags: the decoders keep running and stale seeks are skipped
     // (audio is off meanwhile). It is only turned off when playback starts – not when the finger is lifted, since
@@ -475,7 +482,7 @@ fun PlaybackSync(
     LaunchedEffect(lutRevision) {
         if (lutRevision != lutSeen[0]) { lutSeen[0] = lutRevision; playback.refresh(state.monitorTime()) }
     }
-    LaunchedEffect(se.gendut.klipp.engine.Proxies.revision, se.gendut.klipp.engine.Perf.hdrRevision, se.gendut.klipp.engine.VideoPipeline.previewShort, se.gendut.klipp.engine.VideoPipeline.renderFull, se.gendut.klipp.engine.SourceSizes.revision, state.playing) {
+    LaunchedEffect(se.gendut.klipp.engine.Proxies.revision, se.gendut.klipp.engine.Perf.hdrRevision, se.gendut.klipp.engine.VideoPipeline.previewShort, se.gendut.klipp.engine.VideoPipeline.renderFull, se.gendut.klipp.engine.SourceSizes.revision, se.gendut.klipp.engine.CoverSizes.revision, state.playing) {
         if (!state.playing) playback.refresh(state.monitorTime())
     }
     // the playhead set when playback paused (see there) – the scrub watch leaves it alone
@@ -606,6 +613,11 @@ fun PlaybackSync(
                             // not before the frame's own release time and a margin (see ScrubHandoff.dropAt)
                             val waitMs = (v.dropAtNs - System.nanoTime()) / 1_000_000
                             if (waitMs > 0) kotlinx.coroutines.delay(waitMs)
+                            // nor before every layer above has this place's frame: the main player's frame alone let
+                            // a layer's frame from before the scrub show for 2 s (the vivo, 4K APV over 4K APV)
+                            if (!se.gendut.klipp.engine.CutTrace.before588 && state.layersPicking.isNotEmpty() && kotlinx.coroutines.withTimeoutOrNull(LAYERS_WAIT_MS) {
+                                    snapshotFlow { state.layersPicking.isEmpty() }.first { it } } == null)
+                                se.gendut.klipp.CrashReport.note("scrub at %.3f s: layers %s without their frame – the still leaves anyway".format(java.util.Locale.ROOT, playheadSec(ph), state.layersPicking.keys.joinToString()))
                             state.scrubbing = false
                             state.holdStill = false
                             state.pictureAt = null
@@ -1243,7 +1255,9 @@ fun usesBlendModes(): Boolean = LocalGradeState.current?.grades?.values?.any { i
  */
 @Composable
 fun rememberLookPath(controller: se.gendut.klipp.engine.ProjectController, playback: ProgramPlayback, state: EditorState, gs: GradeState?): se.gendut.klipp.engine.LookPath {
-    val plan = rememberPreviewPlan(controller, state, playback.planGrades::get, playback.planGrades)
+    val own = rememberPreviewPlan(controller, state, playback.planGrades::get, playback.planGrades)
+    // (the plan the main player plays when there is one: the layers that are really there – StackCover – decide)
+    val plan = playback.shownPlan ?: own
     val path = se.gendut.klipp.engine.LookOrder.current(playback.look.isNeutral, stacked = plan?.needsCompositor == true)
     val onScreen = path == se.gendut.klipp.engine.LookPath.SCREEN
     LaunchedEffect(path) {
@@ -1370,7 +1384,7 @@ fun ProgramStack(
         // Play can be pressed before the new decoder has produced a frame.
         // Keep the composed still until the surface can take over.
         force = !playback.frameShown || previewLook != playback.look,
-        playerShowing = playback.frameShown, screenLook = screen)
+        playerShowing = playback.frameShown, surfaceHeld = playback.surfaceHeld, screenLook = screen)
 
 }
 
@@ -1537,7 +1551,11 @@ fun ProgramSurface(
 ) {
     val comp = player as? androidx.media3.transformer.CompositionPlayer
     if (!texture || comp == null) {
-        if (buffer == null) PlayerSurface(player, modifier) else FixedSizeSurface(player, buffer, cover, modifier, playback)
+        if (buffer == null) {
+            // (this surface's frames aren't followed: never taken for one holding the player's frame)
+            if (playback != null) androidx.compose.runtime.SideEffect { playback.surfaceHeld = false }
+            PlayerSurface(player, modifier)
+        } else FixedSizeSurface(player, buffer, cover, modifier, playback)
         return
     }
     val current = androidx.compose.runtime.rememberUpdatedState(comp)
@@ -1589,7 +1607,7 @@ fun ProgramSurface(
     MonitorLoop(playback, surface?.first)
     DisposableEffect(comp, surface) {
         val s = surface
-        if (s != null) comp.setVideoSurface(s.first, s.second)
+        if (s != null) { comp.setVideoSurface(s.first, s.second); playback?.surfaceHeld = false }
         onDispose { if (s != null && surface?.first !== s.first) runCatching { comp.clearVideoSurface(s.first) } }
     }
 }
@@ -1627,6 +1645,16 @@ private fun FixedSizeSurface(player: Player, buffer: androidx.compose.ui.unit.In
             player.addListener(l)
             onDispose { player.removeListener(l) }
         }
+        // a surface made again (the app away and back) holds nothing until the player draws on it
+        DisposableEffect(v, playback) {
+            val cb = object : android.view.SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: android.view.SurfaceHolder) { playback?.surfaceHeld = false }
+                override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {}
+                override fun surfaceDestroyed(holder: android.view.SurfaceHolder) { playback?.surfaceHeld = false }
+            }
+            v.holder.addCallback(cb)
+            onDispose { v.holder.removeCallback(cb) }
+        }
         LaunchedEffect(v, player) {
             v.attached?.let { prev ->
                 if (prev !== player && prev.isCommandAvailable(Player.COMMAND_SET_VIDEO_SURFACE)) prev.clearVideoSurfaceView(v)
@@ -1634,6 +1662,7 @@ private fun FixedSizeSurface(player: Player, buffer: androidx.compose.ui.unit.In
             if (player.isCommandAvailable(Player.COMMAND_SET_VIDEO_SURFACE)) {
                 player.setVideoSurfaceView(v)
                 v.attached = player
+                playback?.surfaceHeld = false
             }
         }
     }

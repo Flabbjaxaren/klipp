@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
         // video pipeline settings (float, 10-bit surface) before the player
         se.gendut.klipp.engine.VideoPipeline.init(applicationContext)
         se.gendut.klipp.engine.Proxies.init(applicationContext)
+        se.gendut.klipp.engine.CoverSizes.init(applicationContext)
         se.gendut.klipp.engine.NodeCache.init(applicationContext)
         // once per phone: may SDR video be sampled as YUV (super-whites kept)?
         se.gendut.klipp.engine.SdrYuvCheck.check(applicationContext)

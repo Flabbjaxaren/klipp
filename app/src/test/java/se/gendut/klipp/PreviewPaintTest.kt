@@ -31,3 +31,30 @@ class PreviewPaintTest {
         org.junit.Assert.assertNotEquals(key(mask), key(mask.copy(key = se.gendut.klipp.engine.ChromaKey())))
     }
 }
+
+/** Test 588: what a paused rebuild and a scrub's landing may show. */
+class PausedLandingTest {
+    /** A clip moved while paused rebuilds the player: its last frame stays on the surface – black never goes over it. */
+    @Test fun aPausedRebuildNeverPaintsBlackOverTheHeldFrame() {
+        assertFalse(PreviewPaint.draws(allReady = false, force = true, playerShowing = false, hasLastPicture = false, surfaceHeld = true))
+        // the finished stills still may (graded, the same place)
+        assertTrue(PreviewPaint.draws(allReady = true, force = true, playerShowing = false, hasLastPicture = false, surfaceHeld = true))
+        // a surface just attached holds nothing of the player's: what there is
+        assertTrue(PreviewPaint.draws(allReady = false, force = true, playerShowing = false, hasLastPicture = false, surfaceHeld = false))
+    }
+
+    /** A layer's pick is shown once a new frame is on its surface – not by the pick's word alone, nor before. */
+    @Test fun aLayersPickCountsWhenItsFrameIsOnTheSurface() {
+        // found, the surface still at the frame from before the scrub: not yet
+        assertFalse(PickShown.done(stamp = 100, stampAtStart = 100, found = true, msSinceDone = 50))
+        // a new frame there: shown
+        assertTrue(PickShown.done(stamp = 200, stampAtStart = 100, found = true, msSinceDone = 0))
+        // the slot repeats the picture already there (no new stamp): after a short wait
+        assertTrue(PickShown.done(stamp = 100, stampAtStart = 100, found = true, msSinceDone = PickShown.FOUND_MS))
+        // given up and sought plainly: that seek's frame, or a longer wait
+        assertFalse(PickShown.done(stamp = 100, stampAtStart = 100, found = false, msSinceDone = PickShown.FOUND_MS))
+        assertTrue(PickShown.done(stamp = 100, stampAtStart = 100, found = false, msSinceDone = PickShown.FALLBACK_MS))
+        // no surface yet (stamp 0) is no frame
+        assertFalse(PickShown.done(stamp = 0, stampAtStart = 100, found = true, msSinceDone = 10))
+    }
+}
