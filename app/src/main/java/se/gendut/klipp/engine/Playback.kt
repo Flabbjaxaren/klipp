@@ -1936,6 +1936,13 @@ class ProgramPlayback(private val context: Context) {
         reload(positionSec)
     }
 
+    /** Frames given to the video decoders so far (they work: see [BufferingWatch]); -1 = can't be told. */
+    internal fun decoderWork(): Long = runCatching {
+        androidx.media3.transformer.KlippPlayerOptions.sequencePlayers(player).sumOf { p ->
+            p.videoDecoderCounters?.let { it.ensureUpdated(); it.queuedInputBufferCount.toLong() } ?: 0L
+        }
+    }.getOrDefault(-1L)
+
     /** The seeks asked for so far (not the stall watch's own): after one, the player gets time before it counts as stuck. */
     internal var seeksAsked = 0
         private set
@@ -3009,10 +3016,11 @@ internal class PlaybackPlans private constructor(
     private val ready: (RenderCache.Chunk) -> Boolean,
     private val grades: Map<Long, ClipGrade>,
     private val pictureOf: (Long) -> StackCover.Picture? = { null },
+    private val fpsOf: (Long) -> Double = { 0.0 },
 ) {
     /** The build's planTransform: [play] for [planned]'s plan; a plan the build made itself is substituted as before. */
     fun transform(p: LayerPlan): LayerPlan =
-        if (play != null && p === planned?.plan) play else RenderCache.playPlan(p, chunks, windows, fps, ready, gradeOf = grades::get, pictureOf = pictureOf)
+        if (play != null && p === planned?.plan) play else RenderCache.playPlan(p, chunks, windows, fps, ready, gradeOf = grades::get, pictureOf = pictureOf, fpsOf = fpsOf)
 
     companion object {
         /** [isReady] = whether a chunk's file is there ([RenderCache.isReady]); asked at most once per chunk here. */
@@ -3028,9 +3036,10 @@ internal class PlaybackPlans private constructor(
             val playable = RenderCache.playable(chunks, windows, ready)
             val planned = runCatching { CompositionBuilder.planned(s, uriOf, videoUriOf, transitions = false) }.getOrNull()
             val pictureOf = { item: Long -> CoverSizes.of(uriOf(item)) }
-            val play = runCatching { planned?.plan?.let { RenderCache.playPlan(it, chunks, windows, s.fps, ready, gradeOf = grades::get, pictureOf = pictureOf) } }.getOrNull()
+            val fpsOf = s::fpsOf
+            val play = runCatching { planned?.plan?.let { RenderCache.playPlan(it, chunks, windows, s.fps, ready, gradeOf = grades::get, pictureOf = pictureOf, fpsOf = fpsOf) } }.getOrNull()
             val cuts = play?.let { CutSeek.cutsOf(it.layers.lastOrNull()) } ?: CutSeek.cutsOf(s)
-            return PlaybackPlans(chunks, windows, planned, play, cuts, RenderCache.usedFiles(playable, ready), s.fps, ready, grades, pictureOf)
+            return PlaybackPlans(chunks, windows, planned, play, cuts, RenderCache.usedFiles(playable, ready), s.fps, ready, grades, pictureOf, s::fpsOf)
         }
     }
 }
@@ -3086,6 +3095,9 @@ internal class CodecRetry {
 internal class BufferingWatch {
     enum class Action { WAIT, NUDGE, REBUILD, STOP }
     private var since: Long? = null
+    /** The decoder's own work (frames it was given), and since when it has been at it without a picture. */
+    private var worked = -1L
+    private var workingSince: Long? = null
     /** How many of the steps are used: 0 none, 1 the seek, 2 the rebuild. */
     private var used = 0
     private var previous: Long? = null
@@ -3101,13 +3113,20 @@ internal class BufferingWatch {
     /**
      * [blocked]: buffering though it should play; [ready]: says it plays. [bufferedMs]: how far is loaded – growing, it
      * is only slow, not stuck (Media3's composition player never says that it loads: its isLoading is always false).
+     * [work]: how many frames the decoder has been given – growing, it is on its way from the keyframe before (4K with 8 s
+     * between them takes seconds; the seek on and the rebuild made it start over twice, 6 s instead of 2). Not for
+     * longer than [WORK_LIMIT_MS]: a decoder that never gets there is stuck too.
      * [seeks]: how many seeks were asked for so far (a short one can't be told from playing on by its position).
      */
-    fun poll(timeMs: Long, positionMs: Long, playing: Boolean, blocked: Boolean, ready: Boolean = false, bufferedMs: Long = 0, seeks: Int = 0): Action {
+    fun poll(timeMs: Long, positionMs: Long, playing: Boolean, blocked: Boolean, ready: Boolean = false, bufferedMs: Long = 0, seeks: Int = 0, work: Long = -1): Action {
         val before = previous
         val moved = before != positionMs
         previous = positionMs
-        val loading = blocked && buffered.let { it != null && bufferedMs > it }
+        val decoding = blocked && worked >= 0 && work > worked
+        worked = work
+        if (!blocked || moved) workingSince = null
+        else if (decoding && workingSince == null) workingSince = timeMs
+        val loading = blocked && (buffered.let { it != null && bufferedMs > it } || (decoding && timeMs - (workingSince ?: timeMs) < WORK_LIMIT_MS))
         buffered = bufferedMs
         if (moved && before != null) sought = positionMs < before || positionMs - before > 500
         if (seeks != seeksSeen) { sought = seeksSeen >= 0; seeksSeen = seeks; since = null }
@@ -3141,4 +3160,6 @@ internal class BufferingWatch {
             else -> { used = 1; Action.NUDGE }
         }
     }
+
+    private companion object { const val WORK_LIMIT_MS = 10_000L }
 }

@@ -317,4 +317,39 @@ class StackCoverPartlyTest {
         assertEquals(listOf(8.0, 9.0, 13.0), edges { it == 3L })
         assertEquals(listOf(4.0, 8.0, 9.0, 13.0, 17.0), edges { true })
     }
+
+    /**
+     * A 25 fps clip on 30 fps coming back when the clip over it ends, at every slot: the first slot shows what the
+     * uncut clip shows there – also where that is a frame held from the slot before (test 592) – in both layers.
+     */
+    @Test fun aSlowerSourceComesBackOnTheFrameItHolds() {
+        fun shown(from: Double, frames: List<Double>, cut: Boolean, slots: LongRange): Map<Long, Double> {
+            val s = se.gendut.klipp.engine.SourceSampler(30.0)
+            s.startSegment(Math.round(from * 1e6), 40_000, pinFirst = !cut)
+            val out = HashMap<Long, Double>()
+            for (f in frames) if (f >= from - 0.001) s.next(Math.round(f * 1e6))?.let { out.putIfAbsent(Math.round(it * 30 / 1e6), f) }
+            // (a slot without a frame of its own holds the one before)
+            var last: Double? = null
+            return (0L..slots.last).mapNotNull { k -> out[k]?.let { last = it }; last?.let { k to it } }.toMap().filterKeys { it in slots }
+        }
+        val frames = (0..200).map { it * 0.04 }
+        val whole = shown(0.0, frames, false, 0L..90L)
+        var held = 0
+        for (k in 60L..77L) {
+            val end = k / 30.0
+            val v1 = clip(1, 0.0, 6.0); val cover = clip(2, 1.0, end - 1.0)
+            for (upper in listOf(false, true)) {
+                val out = if (!upper) StackCover.flatten(plan(listOf(seg(cover)), listOf(seg(v1))), 30.0, { hd }, { null }, fpsOf = { if (it == 1L) 25.0 else 30.0 })
+                    else StackCover.flatten(plan(listOf(seg(cover)), listOf(seg(v1.copy(opacity = 50.0))), listOf(seg(clip(3, 0.0, 6.0)))), 30.0, { hd }, { null }, fpsOf = { if (it == 1L) 25.0 else 30.0 })
+                val back = out.layers.flatMap { it.segs }.last { it.clip!!.id == 1L }
+                val got = shown(back.start, frames, back.cut, k..k + 6)
+                for (j in k..k + 6) assertEquals("slot $j after a return at $k, upper=$upper", whole[j], got[j])
+                assertEquals(back.start, (back.src as SegSrc.Media).srcIn, 1e-9)
+                if (!back.cut) held++
+                // the covering clip keeps its last slot
+                assertTrue(back.start > (k - 1) / 30.0 + 0.001)
+            }
+        }
+        assertTrue("some slots hold a frame: $held", held >= 6)
+    }
 }

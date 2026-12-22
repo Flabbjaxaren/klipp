@@ -1,6 +1,7 @@
 package se.gendut.klipp.engine
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import se.gendut.klipp.engine.BufferingWatch.Action.*
 
@@ -49,6 +50,23 @@ class BufferingWatchTest {
         assertEquals(WAIT, w.until(3000, 3000, limit = 5000) { it / 200 }.second)
         // and once nothing comes any more, it is one
         assertEquals(NUDGE, w.until(8000, 3000) { 40 }.second)
+    }
+
+    /** 4K with 8 s between keyframes: the decoder works its way there for seconds – not a stall; standing still, or for ever, is. */
+    @Test fun aDecoderAtWorkIsNotAStall() {
+        fun BufferingWatch.run(from: Long, until: Long, work: (Long) -> Long): Pair<Long, BufferingWatch.Action> {
+            var t = from
+            while (t < until) { t += 50; val a = poll(t, 3000, false, true, false, 0, 0, work(t)); if (a != WAIT) return t to a }
+            return t to WAIT
+        }
+        val w = BufferingWatch()
+        w.play(0, 0, 3000)
+        assertEquals(WAIT, w.run(3000, 8000) { it / 50 }.second)
+        assertEquals(NUDGE, w.run(8000, 12_000) { 160 }.second)
+        val u = BufferingWatch()
+        u.play(0, 0, 3000)
+        val (t, a) = u.run(3000, 30_000) { it / 50 }
+        assertEquals(NUDGE, a); assertTrue("$t", t in 13_000L..14_000L)
     }
 
     /** After a seek the decoder starts from the keyframe before: more time before it counts as stuck. */

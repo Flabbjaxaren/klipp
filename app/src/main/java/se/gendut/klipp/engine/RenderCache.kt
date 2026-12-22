@@ -497,6 +497,8 @@ object RenderCache {
                  gradeOf: (Long) -> ClipGrade? = { null },
                  /** The sources' shapes ([CoverSizes]): what an opaque picture covers is left out ([StackCover]). */
                  pictureOf: (Long) -> StackCover.Picture? = { null },
+                 /** An item's frame rate, 0 = not known (see [heldStart]). */
+                 fpsOf: (Long) -> Double = { 0.0 },
                  /**
                   * What a clip covers only for a while is left out too (a fade, a zoom that comes to rest). Not on a phone
                   * whose upper layers can wait for their render unseen ([stackOnlyRendered]): the picture below stands in
@@ -504,7 +506,7 @@ object RenderCache {
                   */
                  partial: Boolean = LookOrder.rendersNever()): LayerPlan {
         // (the first frames after a piece are pinned by flatten, once the layers are flattened: substituted unpinned)
-        val sub = flat(substituteReady(cuts, playable(chunks, windows, ready), fps = 0.0), fps, gradeOf, pictureOf, partial && !stackOnlyRendered)
+        val sub = flat(substituteReady(cuts, playable(chunks, windows, ready), fps = 0.0), fps, gradeOf, pictureOf, partial && !stackOnlyRendered, fpsOf)
         if (!stackOnlyRendered || sub.layers.size <= 1) return liveLanes(sub)
         val base = sub.layers.last()
         return sub.copy(layers = listOf(base), blackFades = Ramp.ofSegs(base.segs))
@@ -538,10 +540,11 @@ object RenderCache {
      * ([partial]) is left out only if every upper layer has a player of its own: with more of them, [liveLanes] can leave
      * the covering clip itself out, and the picture under it would be gone too – black.
      */
-    private fun flat(plan: LayerPlan, fps: Double, gradeOf: (Long) -> ClipGrade?, pictureOf: (Long) -> StackCover.Picture?, partial: Boolean): LayerPlan {
+    private fun flat(plan: LayerPlan, fps: Double, gradeOf: (Long) -> ClipGrade?, pictureOf: (Long) -> StackCover.Picture?, partial: Boolean,
+                     fpsOf: (Long) -> Double = { 0.0 }): LayerPlan {
         fun of(partial: Boolean) = StackCover.flatten(plan, fps,
             pictureOf = { item -> if (isChunk(item)) StackCover.Picture(plan.width, plan.height) else pictureOf(item) },
-            gradeOf = gradeOf, isChunk = ::isChunk, partial = partial)
+            gradeOf = gradeOf, isChunk = ::isChunk, partial = partial, fpsOf = fpsOf)
         val out = of(partial)
         return if (partial && out.layers.size - 1 > liveUpperLayers) of(false) else out
     }
@@ -701,11 +704,38 @@ object RenderCache {
     }
 
     /**
+     * Where [next], taken up again at slot [k], must begin so its first frame is the one that slot holds – when that is a
+     * frame from the slot before (a source slower than the timeline: 25 fps on 30, one slot in six has no frame of its
+     * own). Null: the slot has its own frame, or the held one can't be told ([srcFps] 0 = not known, a reversed file) or
+     * lies too early to begin at (before the slot before's own frame, which is the picture's that ends). The segment
+     * begins just before that frame, after the slot before – so an ordinary segment start: its first frame shows
+     * from the next slot on, slot [k].
+     */
+    internal fun heldStart(next: Seg, k: Long, g: FrameGrid, srcFps: Double): Double? {
+        val c = next.clip ?: return null
+        val src = next.src as? SegSrc.Media ?: return null
+        if (srcFps < 1.0 || src.speed <= 1e-6 || c.reverse || c.reversedFile) return null
+        // (the clip's in point is on one of its frames, see FrameSnap: the others lie whole frames from it)
+        val step = 1e6 / (srcFps * src.speed)
+        val at = c.start * 1e6
+        val own = g.timeOf(k - 1) + FrameGrid.LEAD_US + g.tolUs
+        val n = Math.ceil((own - at) / step - 1e-6)
+        val first = at + n * step
+        // (clearly after the slot: a frame that may just as well be the slot's own, by the file's real times, is left to it)
+        if (first <= g.timeOf(k) + FrameGrid.LEAD_US + g.tolUs + 1_500) return null
+        val from = first - step - HELD_MARGIN_US
+        return if (n < 1 || from <= g.timeOf(k - 1) + 2 * FrameGrid.LEAD_US) null else from / 1e6
+    }
+
+    /** A phone's frame times waver by a millisecond or two around their rate. */
+    private const val HELD_MARGIN_US = 3_000.0
+
+    /**
      * The same rule for a clip taking up again in the middle where the piece before it ends ([take]: whether the pair
      * is one): a clip uncovered when the picture over it ends ([StackCover]) begins inside that picture's last slot, so
      * its first frame is the export's for the slot at the cut – not the next source frame.
      */
-    internal fun pinAfter(segs: List<Seg>, fps: Double, take: (Seg, Seg) -> Boolean): List<Seg> {
+    internal fun pinAfter(segs: List<Seg>, fps: Double, srcFps: (Seg) -> Double = { 0.0 }, take: (Seg, Seg) -> Boolean): List<Seg> {
         if (fps <= 0.0) return segs
         val g = FrameGrid(fps)
         val out = segs.toMutableList()
@@ -717,13 +747,14 @@ object RenderCache {
             val endUs = Math.round(piece.end * 1e6)
             val k = g.slotAtOrAfter(endUs - FrameGrid.LEAD_US)
             // (after everything that belongs to the slot before: a frame up to half a slot after it does, see FrameGrid.slotOf)
-            val from = (g.timeOf(k - 1) + FrameGrid.LEAD_US + g.tolUs + 2) / 1e6
+            val held = heldStart(next, k, g, srcFps(next))
+            val from = held ?: ((g.timeOf(k - 1) + FrameGrid.LEAD_US + g.tolUs + 2) / 1e6)
             val shift = piece.end - from
             if (shift <= 1e-6 || from <= piece.start + 1e-6 || shift >= next.dur) continue
             // (no material before the file's start: a clip beginning at its first frame keeps its start)
             if (src.srcIn - shift * src.speed < -1e-9) continue
             out[i] = piece.copy(dur = piece.dur - shift)
-            out[i + 1] = next.copy(start = from, dur = next.dur + shift, src = src.copy(srcIn = src.srcIn - shift * src.speed), cut = true)
+            out[i + 1] = next.copy(start = from, dur = next.dur + shift, src = src.copy(srcIn = src.srcIn - shift * src.speed), cut = held == null)
         }
         return out
     }

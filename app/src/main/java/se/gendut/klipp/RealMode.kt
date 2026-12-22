@@ -76,6 +76,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -314,6 +318,7 @@ fun ProgramMonitor(
                 }
                 cover.image?.let { androidx.compose.foundation.Image(it.image, null, Modifier.fillMaxSize().testTag("surfaceCover"), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds) }
                 })
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (cover.taking) 0f else 1f }) {
                 // a platform's safe zones (edit page): drawn over the picture here only, never in the render or the export
                 if (gs?.active != true && q != null && q.height > q.width) se.gendut.klipp.engine.SafeZones.byKey(state.safeZone)?.let {
                     SafeZoneOverlay(it, state.safeZoneAlpha, vertical = q != null && q.height * 9 == q.width * 16)
@@ -331,6 +336,7 @@ fun ProgramMonitor(
                     gs.stillTimes[id] ?: controller.snapshot.playable().sequence?.video?.firstNotNullOfOrNull { tr -> tr.clips.firstOrNull { it.id == id } }
                         ?.let { c -> c.sourceAt(state.monitorTime()) }
                 })
+                }
             }
             // the video surface is re-attached when the source panel closes – reload so the image comes back
             LaunchedEffect(Unit) { playback.onSurfaceAttached(state.monitorTime()) }
@@ -345,7 +351,7 @@ fun ProgramMonitor(
             // on the picture with a way to try again, whatever else shows (the "Program" chip showed it only while proxies
             // were being made – the alpha.14 review's B06)
             val mixShown = se.gendut.klipp.engine.mix.ContinuousPreview.shown
-            if (mixShown.startsWith("failed")) MixFailedBanner(mixShown, Modifier.align(Alignment.BottomCenter).padding(10.dp)) {
+            if (mixShown.startsWith("failed")) MixFailedBanner(mixShown, Modifier.align(Alignment.BottomCenter).padding(10.dp).graphicsLayer { alpha = if (cover.taking) 0f else 1f }) {
                 playback.mixPreview.retry()
                 playback.refresh(state.monitorTime())
             }
@@ -356,7 +362,7 @@ fun ProgramMonitor(
             // mix's state beside it, were in the way on the picture (the user); the mix's reason and error stay in the
             // diagnostics, which the chip opens while it shows
             val proxies = se.gendut.klipp.engine.Proxies.progress.values
-            if (gs?.active != true && (proxies.isNotEmpty() || diag)) Column(Modifier.align(Alignment.TopStart).padding(10.dp)) {
+            if (gs?.active != true && (proxies.isNotEmpty() || diag)) Column(Modifier.align(Alignment.TopStart).padding(10.dp).graphicsLayer { alpha = if (cover.taking) 0f else 1f }) {
                 Text(
                     stringResource(R.string.realmode_program) +
                         proxies.let { v -> if (v.isEmpty()) "" else " · " + stringResource(R.string.realmode_proxy_status, v.firstOrNull { it >= 0 }?.let { "$it %" } ?: stringResource(R.string.realmode_proxy_queued)) + (if (v.size > 1) " (${v.size})" else "") },
@@ -723,7 +729,7 @@ fun PlaybackSync(
                 // player or a pending start is allowed to stand still.
                 val ready = p.playbackState == Player.STATE_READY && p.isPlaying &&
                     !playback.startPending && !se.gendut.klipp.engine.mix.MixPreview.anyWaiting
-                val action = watch.poll(time, now, p.isPlaying, blocked, ready, p.bufferedPosition, playback.seeksAsked)
+                val action = watch.poll(time, now, p.isPlaying, blocked, ready, p.bufferedPosition, playback.seeksAsked, if (blocked) playback.decoderWork() else -1L)
                 if (watch.stable) playback.onStableProgress()
                 when (action) {
                     BufferingWatch.Action.WAIT -> Unit
@@ -1375,14 +1381,16 @@ fun ProgramStack(
                     if (!drawn() && !state.playing) playback.redraw()
                     wait = 500
                 }
-                while (!late() && (!playback.frameShown || playback.picking)) kotlinx.coroutines.delay(16)
+                val whole = standIn.standing?.whole == true
+                while (!late() && (!playback.frameShown || playback.picking ||
+                    (whole && (state.layersPicking.isNotEmpty() || state.layersReady.values.any { !it() })))) kotlinx.coroutines.delay(16)
                 // (queued is not yet on the screen: a heavy film takes the GPU a while)
                 val shown = android.os.SystemClock.elapsedRealtime() + if (state.playing) 0 else 150
                 while (!late() && android.os.SystemClock.elapsedRealtime() < shown) kotlinx.coroutines.delay(16)
             }
             standIn.standing = null
         }
-        standIn.standing?.let { androidx.compose.foundation.Image(it.image, null, Modifier.fillMaxSize().testTag("surfaceStandIn"), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds) }
+        standIn.standing?.takeIf { !it.whole }?.let { androidx.compose.foundation.Image(it.image, null, Modifier.fillMaxSize().testTag("surfaceStandIn"), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds) }
         // a new size of the surface's own (another format, another window): the standing frame is drawn again for it
         var lastBuffer by remember { mutableStateOf(buffer) }
         LaunchedEffect(buffer) {
@@ -1409,7 +1417,11 @@ fun ProgramStack(
         // Keep the composed still until the surface can take over.
         force = !playback.frameShown || previewLook != playback.look,
         playerShowing = playback.frameShown, surfaceHeld = playback.surfaceHeld, screenLook = screen)
-
+    // the whole picture as it was shown – every layer, the look and the titles – over all of it, until all have drawn
+    if (cover != null) {
+        Box(Modifier.fillMaxSize().onGloballyPositioned { cover.at = it })
+        cover.standing?.takeIf { it.whole }?.let { androidx.compose.foundation.Image(it.image, null, Modifier.fillMaxSize().testTag("wholeStandIn"), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds) }
+    }
 }
 
 /**
@@ -1498,7 +1510,11 @@ internal fun rememberProgramBuffer(controller: se.gendut.klipp.engine.ProjectCon
 }
 
 /** A picture standing in for a surface, taken with the playhead at [place]. */
-class StandingPicture(val image: androidx.compose.ui.graphics.ImageBitmap, private val place: Double) {
+class StandingPicture(
+    val image: androidx.compose.ui.graphics.ImageBitmap, private val place: Double,
+    /** Everything the monitor showed (all layers, look, titles) – drawn over all of it; false: the main player's picture alone. */
+    val whole: Boolean = false,
+) {
     private val leave = LeaveTime()
     internal fun outdated(state: EditorState): Boolean =
         leave.reached(state.playing || state.scrubbing || state.monitorTime() != place, android.os.SystemClock.elapsedRealtime())
@@ -1533,7 +1549,51 @@ class SurfaceCover {
     /** Before full screen opens or closes: the picture now stands in for the new surface until that has drawn. */
     suspend fun handOver(q: se.gendut.klipp.engine.SequenceSnap?, at: Double) {
         image = null
-        standing = if (aloneInPicture(q, at)) take(textureView?.isAvailable == true, at) else null
+        val texture = textureView?.isAvailable == true
+        standing = if (aloneInPicture(q, at)) take(texture, at) else grabWhole(texture)?.let { StandingPicture(it, at, whole = true) }
+    }
+
+    /** Where the picture lies in the window (set by the stack that shows it). */
+    internal var at: androidx.compose.ui.layout.LayoutCoordinates? = null
+
+    /** The picture is being taken as the window shows it: what lies over it (handles, the sound meter) stays out of it. */
+    var taking by mutableStateOf(false)
+        private set
+
+    /**
+     * The whole picture as the monitor shows it now: the main player's surface, and over it what the window draws there –
+     * the upper layers' surfaces with their opacity and blend modes, the look, titles and captions. (The window is see-
+     * through where a SurfaceView lies behind it.) With several layers there was no stand-in: full screen opened over
+     * black and the layers came one by one. Null: none, zoomed or partly outside, or it couldn't be read.
+     */
+    private suspend fun grabWhole(texture: Boolean): androidx.compose.ui.graphics.ImageBitmap? {
+        val view = (if (texture) textureView else surfaceView) ?: return null
+        val window = generateSequence(view.context) { (it as? android.content.ContextWrapper)?.baseContext }
+            .firstNotNullOfOrNull { it as? android.app.Activity }?.window ?: return null
+        taking = true
+        return try {
+            repeat(3) { androidx.compose.runtime.withFrameNanos { } }
+            val c = at?.takeIf { it.isAttached } ?: return null
+            val p = c.positionInWindow()
+            val b = c.boundsInWindow()
+            if (kotlin.math.abs(b.width - c.size.width) > 2f || kotlin.math.abs(b.height - c.size.height) > 2f) return null
+            val r = android.graphics.Rect(p.x.toInt(), p.y.toInt(), p.x.toInt() + c.size.width, p.y.toInt() + c.size.height)
+            if (r.width() <= 0 || r.height() <= 0) return null
+            val main = if (texture) null else grab(false) ?: return null
+            val over = Bitmap.createBitmap(r.width(), r.height(), Bitmap.Config.ARGB_8888)
+            val ok = kotlinx.coroutines.withTimeoutOrNull(150) {
+                kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+                    android.view.PixelCopy.request(window, r, over, { res -> if (cont.isActive) cont.resumeWith(Result.success(res == android.view.PixelCopy.SUCCESS)) },
+                        android.os.Handler(android.os.Looper.getMainLooper()))
+                }
+            }
+            if (ok != true) null else if (main == null) over.asImageBitmap()
+            else Bitmap.createBitmap(r.width(), r.height(), Bitmap.Config.ARGB_8888).also { out ->
+                val canvas = android.graphics.Canvas(out)
+                canvas.drawBitmap(main.asAndroidBitmap(), null, android.graphics.Rect(0, 0, out.width, out.height), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                canvas.drawBitmap(over, 0f, 0f, null)
+            }.asImageBitmap()
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } finally { taking = false }
     }
 
     /** [grab], as the standing picture of the place [at]. */

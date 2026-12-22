@@ -559,6 +559,9 @@ data class CaptionStyle(
     }
 }
 
+/** A media item's frame rate; 0 = not known (or not the snapshot's own: a reversed file, a pre-rendered piece). */
+fun Snapshot.fpsOf(item: Long): Double = media.firstOrNull { it.id == item }?.fps?.takeIf { it.isFinite() } ?: 0.0
+
 /**
  * What is played and exported: disabled clips are removed (they become gaps), as are transitions to or from them.
  * Reversed clips play forward from their reversed files once those are ready ([Reversals.rewrite]); audio clips with

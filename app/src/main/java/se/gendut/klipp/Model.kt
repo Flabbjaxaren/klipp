@@ -694,6 +694,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
      * its frame from before the scrub – for 2 s, until its pick gave up (measured on the vivo, 4K APV in both layers).
      */
     val layersPicking = androidx.compose.runtime.mutableStateMapOf<String, Long>()
+    /** The upper layers' players on the screen now (by name): whether each has its picture for the playhead (UpperLayers). */
+    val layersReady = HashMap<String, () -> Boolean>()
     /**
      * While scrubbing, the timeline time of the picture the monitor shows when it is behind the playhead (its still for
      * the new place not decoded yet); null = the playhead's. The titles and captions over the picture follow it – drawn

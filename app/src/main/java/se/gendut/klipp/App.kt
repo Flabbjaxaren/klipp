@@ -1367,14 +1367,14 @@ private fun KlippAppContent(
                 else Monitor(state, grade, title)
                 ScrubSpeedBadge(monitorTier, Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
                 // the color page's tools over the picture: compare, scopes, full screen
-                if (grading) ColorViewerTools(state, gs, clips, lookOf(grade), onFullscreen = { state.playing = false; showFull(true) })
+                if (grading) Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (monitorCover.taking) 0f else 1f }) { ColorViewerTools(state, gs, clips, lookOf(grade), onFullscreen = { state.playing = false; showFull(true) }) }
                 // the program's audio level (what is heard, after the master)
-                else if (controller != null) ProgramMeter(state.playing, Modifier.align(Alignment.CenterEnd).padding(end = 6.dp, top = 10.dp, bottom = 10.dp).width(16.dp).fillMaxHeight())
+                else if (controller != null) ProgramMeter(state.playing, Modifier.align(Alignment.CenterEnd).padding(end = 6.dp, top = 10.dp, bottom = 10.dp).width(16.dp).fillMaxHeight().graphicsLayer { alpha = if (monitorCover.taking) 0f else 1f })
                 // the platforms' safe zones over the picture (edit page, a portrait sequence only; kept in the project)
                 if (!grading && controller != null && playback != null && hasPicture(controller) && controller.portrait) {
                     val q = controller.snapshot.sequence
                     SafeZoneButton(state, vertical = q != null && q.height * 9 == q.width * 16, onChanged = { controller.requestSave() },
-                        modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 28.dp))
+                        modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 28.dp).graphicsLayer { alpha = if (monitorCover.taking) 0f else 1f })
                 }
             }
         }
@@ -1660,7 +1660,9 @@ private fun KlippAppContent(
         // the color page's scope, floating over the whole screen (move it, size it by its corner; advanced mode)
         if (!fullscreen && gs.active && controller != null && playback != null && !state.simple && gs.scopeKind > 0) {
             val sc = colorClips().let { currentColorClip(it, state) }
-            if (sc != null) FloatingScope(gs.pictureBounds, ScopePlace.aspectOf(gs.scopeKind)) { m -> Scopes(sc, state, gs, gs.scopeKind, lookOf(grade), m) }
+            if (sc != null) Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (monitorCover.taking) 0f else 1f }) {
+                FloatingScope(gs.pictureBounds, ScopePlace.aspectOf(gs.scopeKind)) { m -> Scopes(sc, state, gs, gs.scopeKind, lookOf(grade), m) }
+            }
         }
 
         // Finger indicator for multi-finger gestures
@@ -2423,7 +2425,7 @@ private fun FullViewer(
                 else -> Monitor(state, grade, title, Modifier.fillMaxSize())
             }
         }
-        if (overlayA > 0.01f) {
+        if (overlayA > 0.01f && cover?.taking != true) {
             Box(
                 Modifier.size(88.dp).graphicsLayer { alpha = overlayA; scaleX = 0.8f + 0.2f * overlayA; scaleY = 0.8f + 0.2f * overlayA }
                     .clip(RoundedCornerShape(44.dp)).background(Color(0x99000000)),

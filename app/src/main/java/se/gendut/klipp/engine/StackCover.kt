@@ -113,7 +113,7 @@ object StackCover {
      * see RenderCache.substituteReady) begins inside the slot before, its in point along with it – the same point as [RenderCache.pinAfter], with the layer's gap before it
      * (never into the piece before it, never before the file's start).
      */
-    private fun pinReturns(segs: List<Seg>, fps: Double): MutableList<Seg> {
+    private fun pinReturns(segs: List<Seg>, fps: Double, fpsOf: (Long) -> Double): MutableList<Seg> {
         val out = segs.toMutableList()
         if (fps <= 0.0) return out
         val g = FrameGrid(fps)
@@ -123,11 +123,12 @@ object StackCover {
             val src = s.src as? SegSrc.Media ?: continue
             if (src.speed <= 1e-6) continue
             val k = g.slotAtOrAfter(Math.round(s.start * 1e6) - FrameGrid.LEAD_US)
-            val from = (g.timeOf(k - 1) + FrameGrid.LEAD_US + g.tolUs + 2) / 1e6
+            val held = RenderCache.heldStart(s, k, g, fpsOf(s.src.item))
+            val from = held ?: ((g.timeOf(k - 1) + FrameGrid.LEAD_US + g.tolUs + 2) / 1e6)
             val shift = s.start - from
             val prevEnd = out.getOrNull(i - 1)?.end ?: Double.NEGATIVE_INFINITY
             if (shift <= 1e-6 || from < prevEnd + 1e-6 || src.srcIn - shift * src.speed < -1e-9) continue
-            out[i] = s.copy(start = from, dur = s.dur + shift, src = src.copy(srcIn = src.srcIn - shift * src.speed))
+            out[i] = s.copy(start = from, dur = s.dur + shift, cut = held == null, src = src.copy(srcIn = src.srcIn - shift * src.speed))
         }
         return out
     }
@@ -181,7 +182,9 @@ object StackCover {
     fun flatten(plan: LayerPlan, fps: Double, pictureOf: (Long) -> Picture?, gradeOf: (Long) -> ClipGrade?,
                 isChunk: (Long) -> Boolean = { false },
                 /** Leave out what is covered only for a while too ([partly])? Not where upper layers may wait unseen. */
-                partial: Boolean = true): LayerPlan {
+                partial: Boolean = true,
+                /** An item's frame rate, 0 = not known (see [RenderCache.heldStart]). */
+                fpsOf: (Long) -> Double = { 0.0 }): LayerPlan {
         // (one layer: nothing to flatten, but its first frames after a pre-rendered piece are still pinned below)
         if (plan.layers.isEmpty()) return plan
         val w = plan.width; val h = plan.height
@@ -220,7 +223,7 @@ object StackCover {
         }
         // (the main player with nothing at all to play, its only picture seen never: the clock is its – what is covered for a
         // while is kept then)
-        if (bottom.isEmpty() && some) return flatten(plan, fps, pictureOf, gradeOf, isChunk, partial = false)
+        if (bottom.isEmpty() && some) return flatten(plan, fps, pictureOf, gradeOf, isChunk, partial = false, fpsOf = fpsOf)
         bottom.sortBy { it.start }
         val upper = plan.layers.indices.toList().dropLast(1).filter { kept[it].isNotEmpty() }
         // the bottom's first frames, decided here once the bottom is known: a clip taken up again mid-way where a picture
@@ -228,14 +231,14 @@ object StackCover {
         // After a piece only once the layers are flattened: pinned before, the clip under a covering one was pinned
         // there and the covering one, moved down after the piece, was not
         val original = plan.layers.flatMap { it.segs }.let { l -> java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Seg, Boolean>()).also { it.addAll(l) } }
-        val base = RenderCache.pinAfter(bottom, fps) { piece, next ->
+        val base = RenderCache.pinAfter(bottom, fps, { fpsOf(it.src.item) }) { piece, next ->
             (isChunk(piece.src.item) && !isChunk(next.src.item)) || (next !in original && next.cut)
         }
         // an upper layer taken up again mid-clip (it was covered, or a pre-rendered piece ended): begun inside the slot before,
         // as the bottom's are – with a gap before it, nothing to shorten. Its first slot's source frame can lie before the
         // slot (a 24 fps picture in picture on 25 fps: 10 ms); begun at the slot, the item never held it and the layer
         // came back a frame late
-        for (i in upper) kept[i] = pinReturns(kept[i], fps)
+        for (i in upper) kept[i] = pinReturns(kept[i], fps, fpsOf)
         val changed = upper.size != plan.layers.size - 1 || plan.layers.indices.any { i -> kept[i] != plan.layers[i].segs } ||
             base != plan.layers.last().segs
         if (!changed) return plan

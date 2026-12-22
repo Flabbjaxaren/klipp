@@ -1,5 +1,6 @@
 package se.gendut.klipp
 
+import se.gendut.klipp.engine.fpsOf
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Canvas
@@ -227,7 +228,7 @@ fun rememberPreviewPlanAndWait(
                 val windows = se.gendut.klipp.engine.RenderCache.transitionWindows(snap)
                 val pictureOf = { item: Long -> se.gendut.klipp.engine.CoverSizes.of(controller.uriOf(item)) }
                 se.gendut.klipp.engine.RenderCache.playPlan(cuts, chunks, windows, snap.fps, stackOnlyRendered = stackOnlyRendered, gradeOf = gradeOf,
-                    pictureOf = pictureOf) to
+                    pictureOf = pictureOf, fpsOf = snap::fpsOf) to
                     (if (stackOnlyRendered) se.gendut.klipp.engine.RenderCache.waitingStacks(cuts, chunks, windows, snap.fps, gradeOf = gradeOf, pictureOf = pictureOf) else emptyList())
             }
         }.getOrNull() ?: (null to emptyList())
@@ -316,10 +317,14 @@ private fun LayerVideo(
     // Re-pick the same slot at the settled size, so Play cannot briefly
     // display the old buffer cropped to a different viewport.
     var resize by remember(player) { mutableIntStateOf(0) }
+    // (a layer without a pick too – at the timeline's own rate: a paused player given a surface of another size draws the
+    // next frames it holds on it, and stood a third of a second on after full screen, measured on the vivo)
+    val resizing = remember(player) { booleanArrayOf(false) }
     LaunchedEffect(player, resize) {
         if (resize > 0) {
             kotlinx.coroutines.delay(100)
-            if (!state.playing && pickActive.get()) repick.intValue++
+            if (!state.playing) { if (pickActive.get()) repick.intValue++ else { repaint(player); kotlinx.coroutines.delay(150) } }
+            resizing[0] = false
         }
     }
     // the segment (index in the player) whose frame has actually been drawn on the layer's surface – until then the layer
@@ -345,7 +350,7 @@ private fun LayerVideo(
             }
             override fun onSurfaceSizeChanged(width: Int, height: Int) {
                 if (width <= 0 || height <= 0) return
-                if (sized && !state.playing && !handoff) resize++
+                if (sized && !state.playing && !handoff) { resize++; resizing[0] = true }
                 sized = true
             }
             override fun onVideoSizeChanged(v: VideoSize) { videoSize = v }
@@ -966,6 +971,17 @@ private fun LayerVideo(
             } else if (!run || lastSeek == now) { rate.reset(); rateFromNs = 0L }
             if (!state.playing && d.seekMs == null && player.playbackState != Player.STATE_BUFFERING) idle()
         } } finally { unhide(); state.layersPicking.remove(pickName) }
+    }
+    // whether this layer's surface has a picture where the playhead stands (full screen's stand-in waits for it: a new
+    // surface and a new player – the layers came one after another over black)
+    if (!handoff) DisposableEffect(layer, player) {
+        val ready = {
+            val t = se.gendut.klipp.playheadSec(state.playhead).let { p -> lastFrameAt(controller.snapshot)?.let { minOf(p, it) } ?: p }
+            val i = segs.indices.indexOfFirst { k -> previewContains(t, segs[k].start, segs[k].end) }
+            i < 0 || segs[i].alpha(t) <= 0f || (!resizing[0] && drawnIndex == i && (view?.surfaceTexture?.timestamp ?: 0L) != 0L)
+        }
+        state.layersReady[layer.name] = ready
+        onDispose { if (state.layersReady[layer.name] === ready) state.layersReady.remove(layer.name) }
     }
     val seg = segs.getOrNull(active)
     val c = seg?.clip
