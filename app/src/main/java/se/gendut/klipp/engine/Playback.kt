@@ -1245,7 +1245,7 @@ object CutSeek {
      * two beside it is [doubtful] – and, with [audio], the sound's pieces.
      *
      * With one renderer reading on over the cuts ([LiveCuts]) the player no longer stands still before an edge. Measured on
-     * the OnePlus (test 590), 1–14 frames before: clips on proxies and in 4K, into and out of freeze frames, reversed and
+     * the OnePlus and the vivo (tests 590–591; on the vivo 4K APV too, from proxies and originals), 1–14 frames before: clips on proxies and in 4K, into and out of freeze frames, reversed and
      * faster clips, pre-rendered pieces, empty stretches, HDR – every start went from the playhead in 0.1–0.7 s (1.0 at
      * most), while moved back it took 0.7–1.1 s and the picture jumped up to half a second back when Play was pressed.
      * Left where it isn't measured: see [doubtful]'s caller. An edge on a track the main player doesn't play, under a clip
@@ -1788,13 +1788,13 @@ class ProgramPlayback(private val context: Context) {
         renderChunks = chunks
         // (F68, test builds: the preview's continuous mix when its order is ready, the old path – and why – until then)
         val mix = mixPreview.update(s, uriOf, mixToken(), master, masterBoostDb)
-        // (asked at each start: a codec is probed in the background, and may be known only after this)
+        // (asked at each start: a freeze frame's video may be made only after this)
         edges = { CutSeek.edgesOf(s, plans.play?.layers?.lastOrNull(), audio = mix?.uri == null) { g ->
-            // (not measured with one renderer: a heavy codec from the original – APV, ProRes –, a freeze frame shown as an
-            // image until its video is made; and Media3's own prewarming, where the standstill was)
+            // (not measured with one renderer: a freeze frame shown as an image until its video is made; and Media3's own
+            // prewarming, where the standstill was)
             !LiveCuts.oneRenderer || when (val src = g.src) {
                 is SegSrc.Still -> !HoldVideos.playable(uriOf(src.item), src.sec, src.pick, g.dur)
-                is SegSrc.Media -> !RenderCache.isChunk(src.item) && videoUri(src.item)?.let { Perf.heavy(Perf.cachedCodec(it)) } == true
+                is SegSrc.Media -> false
             }
         } }
         stallEdges = CutSeek.edgesOf(s, plans.play?.layers?.lastOrNull(), audio = mix?.uri == null) { true }
