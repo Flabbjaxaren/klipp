@@ -496,11 +496,15 @@ object RenderCache {
                  stackOnlyRendered: Boolean = false,
                  gradeOf: (Long) -> ClipGrade? = { null },
                  /** The sources' shapes ([CoverSizes]): what an opaque picture covers is left out ([StackCover]). */
-                 pictureOf: (Long) -> StackCover.Picture? = { null }): LayerPlan {
+                 pictureOf: (Long) -> StackCover.Picture? = { null },
+                 /**
+                  * What a clip covers only for a while is left out too (a fade, a zoom that comes to rest). Not on a phone
+                  * whose upper layers can wait for their render unseen ([stackOnlyRendered]): the picture below stands in
+                  * for them there, and it would be gone.
+                  */
+                 partial: Boolean = LookOrder.rendersNever()): LayerPlan {
         // (the first frames after a piece are pinned by flatten, once the layers are flattened: substituted unpinned)
-        val sub = StackCover.flatten(substituteReady(cuts, playable(chunks, windows, ready), fps = 0.0), fps,
-            pictureOf = { item -> if (isChunk(item)) StackCover.Picture(cuts.width, cuts.height) else pictureOf(item) },
-            gradeOf = gradeOf, isChunk = ::isChunk)
+        val sub = flat(substituteReady(cuts, playable(chunks, windows, ready), fps = 0.0), fps, gradeOf, pictureOf, partial && !stackOnlyRendered)
         if (!stackOnlyRendered || sub.layers.size <= 1) return liveLanes(sub)
         val base = sub.layers.last()
         return sub.copy(layers = listOf(base), blackFades = Ramp.ofSegs(base.segs))
@@ -527,8 +531,20 @@ object RenderCache {
      * picture, and were rendered ahead as a heavy stack.
      */
     fun covered(plan: LayerPlan, gradeOf: (Long) -> ClipGrade?, pictureOf: (Long) -> StackCover.Picture?): LayerPlan =
-        StackCover.flatten(plan, 0.0, pictureOf = { item -> if (isChunk(item)) StackCover.Picture(plan.width, plan.height) else pictureOf(item) },
-            gradeOf = gradeOf, isChunk = ::isChunk)
+        flat(plan, 0.0, gradeOf, pictureOf, LookOrder.rendersNever())
+
+    /**
+     * [StackCover.flatten] with the pre-rendered pieces as the full pictures they are. What is covered only for a while
+     * ([partial]) is left out only if every upper layer has a player of its own: with more of them, [liveLanes] can leave
+     * the covering clip itself out, and the picture under it would be gone too – black.
+     */
+    private fun flat(plan: LayerPlan, fps: Double, gradeOf: (Long) -> ClipGrade?, pictureOf: (Long) -> StackCover.Picture?, partial: Boolean): LayerPlan {
+        fun of(partial: Boolean) = StackCover.flatten(plan, fps,
+            pictureOf = { item -> if (isChunk(item)) StackCover.Picture(plan.width, plan.height) else pictureOf(item) },
+            gradeOf = gradeOf, isChunk = ::isChunk, partial = partial)
+        val out = of(partial)
+        return if (partial && out.layers.size - 1 > liveUpperLayers) of(false) else out
+    }
 
     /**
      * How many upper video layers (all but the bottom one) live playback carries at once. Each is its own player and
@@ -642,7 +658,9 @@ object RenderCache {
         if (ready.isEmpty() || plan.layers.isEmpty()) return plan
         // adjacent ready chunks merge into one interval (but play as separate files)
         val ranges = ready.map { it.a..it.b }
-        fun cut(segs: List<Seg>): List<Seg> {
+        // ([upper]: the piece after a rendered one is marked as begun mid-clip – StackCover pins its first frame; the bottom's
+        // is told by the piece before it, see liveAfterChunks)
+        fun cut(segs: List<Seg>, upper: Boolean): List<Seg> {
             val out = ArrayList<Seg>()
             for (sg in segs) {
                 var pieces = listOf(sg)
@@ -651,7 +669,7 @@ object RenderCache {
                         if (p.end <= rg.start + 1e-9 || p.start >= rg.endInclusive - 1e-9) listOf(p)
                         else listOfNotNull(
                             if (rg.start - p.start > 1e-6) p.copy(dur = rg.start - p.start) else null,
-                            if (p.end - rg.endInclusive > 1e-6) p.copy(start = rg.endInclusive, dur = p.end - rg.endInclusive, src = shiftSrc(p.src, rg.endInclusive - p.start)) else null,
+                            if (p.end - rg.endInclusive > 1e-6) p.copy(start = rg.endInclusive, dur = p.end - rg.endInclusive, src = shiftSrc(p.src, rg.endInclusive - p.start), cut = p.cut || upper) else null,
                         )
                     }
                 }
@@ -659,7 +677,7 @@ object RenderCache {
             }
             return out
         }
-        val layers = plan.layers.map { it.copy(segs = cut(it.segs)) }.toMutableList()
+        val layers = plan.layers.mapIndexed { i, l -> l.copy(segs = cut(l.segs, upper = i < plan.layers.lastIndex)) }.toMutableList()
         val rendered = renderedSegs(ready)
         val bottom = layers.removeAt(layers.lastIndex)
         val base = bottom.copy(segs = liveAfterChunks((bottom.segs + rendered).sortedBy { it.start }, rendered, fps))

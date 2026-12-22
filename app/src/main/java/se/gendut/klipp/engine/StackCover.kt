@@ -42,6 +42,44 @@ object StackCover {
     }
 
     /**
+     * Where [seg] covers the whole frame, opaque, for only part of its length (a fade in or out, a zoom that comes to rest):
+     * its still stretches – between the keyframes and fades that change the picture – each judged as [covers] judges a
+     * whole segment. Such a clip keeps its own player throughout (a change of player in the middle would show); only
+     * what is under it is left out meanwhile. So the stretch is taken in at both ends ([IN_S], [OUT_S]): the picture
+     * below plays on a moment after it is covered and is running again before it is seen. Shorter ones than [LEAST_S]
+     * are left alone (a player stopped and started for nothing).
+     */
+    internal fun partly(seg: Seg, w: Int, h: Int, picture: Picture?, grade: ClipGrade?): List<ClosedFloatingPointRange<Double>> {
+        val c = seg.clip ?: return emptyList()
+        if (seg.dur <= EPS || seg.hasFx || seg.src is SegSrc.Still || c.text != null) return emptyList()
+        val keys = c.kf.filter { (k, v) -> k != KfKeys.LEVEL && v.size > 1 }
+        val ramp = seg.ramp
+        if (keys.isEmpty() && ramp == null) return emptyList()
+        val at = (keys.values.flatten().map { it.t } + listOfNotNull(ramp?.t0, ramp?.t1))
+            .filter { it > seg.start + EPS && it < seg.end - EPS } + listOf(seg.start, seg.end)
+        val edges = at.distinct().sorted()
+        val still = ArrayList<ClosedFloatingPointRange<Double>>()
+        for (k in 0 until edges.size - 1) {
+            val a = edges[k]; val b = edges[k + 1]
+            if (b - a <= EPS) continue
+            val mid = (a + b) / 2
+            // (between two keys: only when they hold the very same values – whatever the curve, it is then a line)
+            val moves = keys.values.any { v ->
+                mid > v.first().t && mid < v.last().t && v.segmentAt(mid).let { i -> i < 0 || v[i].v != v[i + 1].v }
+            }
+            if (moves || ramp != null && (ramp.at(a) < 1f || ramp.at(b) < 1f || ramp.at(mid) < 1f)) continue
+            if (coversAt(c.at(mid), w, h, picture, grade)) still += a..b
+        }
+        return merge(still).map { it.start + IN_S..it.endInclusive - OUT_S }.filter { it.endInclusive - it.start >= LEAST_S }
+    }
+
+    /** The picture below plays this much on under one that covers it only for a while ([partly]) … */
+    internal const val IN_S = 0.1
+    /** … and is taken up again this long before it can be seen (its decoder has started by then). */
+    internal const val OUT_S = 0.5
+    private const val LEAST_S = 1.0
+
+    /**
      * Does clip [at] (its values at one moment, see ClipSnap.at) cover the whole [w]×[h] frame, opaque, at that moment?
      * The same rule as [covers] for one moment – the preview's stills (a transition over it is the caller's to rule out).
      */
@@ -71,17 +109,17 @@ object StackCover {
     }
 
     /**
-     * In an upper layer: each piece [flatten] made that begins mid-clip ([Seg.cut], not in [original]) begins inside the
-     * slot before, its in point along with it – the same point as [RenderCache.pinAfter], with the layer's gap before it
+     * In an upper layer: each piece that begins mid-clip ([Seg.cut] – [flatten] made it, or a pre-rendered piece ended there,
+     * see RenderCache.substituteReady) begins inside the slot before, its in point along with it – the same point as [RenderCache.pinAfter], with the layer's gap before it
      * (never into the piece before it, never before the file's start).
      */
-    private fun pinReturns(segs: List<Seg>, fps: Double, original: Set<Seg>): MutableList<Seg> {
+    private fun pinReturns(segs: List<Seg>, fps: Double): MutableList<Seg> {
         val out = segs.toMutableList()
         if (fps <= 0.0) return out
         val g = FrameGrid(fps)
         for (i in out.indices) {
             val s = out[i]
-            if (s in original || !s.cut) continue
+            if (!s.cut) continue
             val src = s.src as? SegSrc.Media ?: continue
             if (src.speed <= 1e-6) continue
             val k = g.slotAtOrAfter(Math.round(s.start * 1e6) - FrameGrid.LEAD_US)
@@ -141,7 +179,9 @@ object StackCover {
      * clip's grade (its key/mask/crop/blend, stabilization). A plan where nothing is covered or alone comes back as it is.
      */
     fun flatten(plan: LayerPlan, fps: Double, pictureOf: (Long) -> Picture?, gradeOf: (Long) -> ClipGrade?,
-                isChunk: (Long) -> Boolean = { false }): LayerPlan {
+                isChunk: (Long) -> Boolean = { false },
+                /** Leave out what is covered only for a while too ([partly])? Not where upper layers may wait unseen. */
+                partial: Boolean = true): LayerPlan {
         // (one layer: nothing to flatten, but its first frames after a pre-rendered piece are still pinned below)
         if (plan.layers.isEmpty()) return plan
         val w = plan.width; val h = plan.height
@@ -152,13 +192,16 @@ object StackCover {
         // the pieces that cover: once nothing under them is left they always go down – kept up (an opacity keyframe channel
         // at 100 %, which liftable refuses) the bottom layer would be left empty and the main player without video
         val coverers = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Seg, Boolean>())
+        var some = false
         for (layer in plan.layers) {
             val segs = ArrayList<Seg>()
             for (s in layer.segs) segs += if (covered.isEmpty()) listOf(s) else without(s, covered)
             kept += segs
             val mine = segs.filter { s -> covers(s, w, h, pictureOf(s.src.item), gradeOf(s)) }
             coverers.addAll(mine)
-            if (mine.isNotEmpty()) covered = merge(covered + mine.map { it.start..it.end })
+            val whiles = if (!partial) emptyList() else segs.filter { it !in coverers }.flatMap { s -> partly(s, w, h, pictureOf(s.src.item), gradeOf(s)) }
+            some = some || whiles.isNotEmpty()
+            if (mine.isNotEmpty() || whiles.isNotEmpty()) covered = merge(covered + mine.map { it.start..it.end } + whiles)
         }
         // bottom up: an upper piece with nothing under it (in every layer below) goes down to the bottom layer
         val bottom = kept.last()
@@ -175,6 +218,9 @@ object StackCover {
             kept[i] = stay
             below += segs.map { it.start..it.end }
         }
+        // (the main player with nothing at all to play, its only picture seen never: the clock is its – what is covered for a
+        // while is kept then)
+        if (bottom.isEmpty() && some) return flatten(plan, fps, pictureOf, gradeOf, isChunk, partial = false)
         bottom.sortBy { it.start }
         val upper = plan.layers.indices.toList().dropLast(1).filter { kept[it].isNotEmpty() }
         // the bottom's first frames, decided here once the bottom is known: a clip taken up again mid-way where a picture
@@ -185,14 +231,14 @@ object StackCover {
         val base = RenderCache.pinAfter(bottom, fps) { piece, next ->
             (isChunk(piece.src.item) && !isChunk(next.src.item)) || (next !in original && next.cut)
         }
+        // an upper layer taken up again mid-clip (it was covered, or a pre-rendered piece ended): begun inside the slot before,
+        // as the bottom's are – with a gap before it, nothing to shorten. Its first slot's source frame can lie before the
+        // slot (a 24 fps picture in picture on 25 fps: 10 ms); begun at the slot, the item never held it and the layer
+        // came back a frame late
+        for (i in upper) kept[i] = pinReturns(kept[i], fps)
         val changed = upper.size != plan.layers.size - 1 || plan.layers.indices.any { i -> kept[i] != plan.layers[i].segs } ||
             base != plan.layers.last().segs
         if (!changed) return plan
-        // (only once something changed: a piece taken up mid-clip exists only then)
-        // an upper layer taken up again mid-clip (it was covered): begun inside the slot before, as the bottom's are – with
-        // a gap before it, nothing to shorten. Its first slot's source frame can lie before the slot (a 24 fps picture in
-        // picture on 25 fps: 10 ms); begun at the slot, the item never held it and the layer came back a frame late
-        for (i in upper) kept[i] = pinReturns(kept[i], fps, original)
         val layers = upper.map { plan.layers[it].copy(segs = kept[it].toList()) } + plan.layers.last().copy(segs = base)
         return plan.copy(layers = layers, blackFades = if (layers.size == 1) Ramp.ofSegs(base) else plan.blackFades)
     }

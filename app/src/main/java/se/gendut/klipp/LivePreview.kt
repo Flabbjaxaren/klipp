@@ -351,8 +351,11 @@ private fun LivePreviewOf(
         val snapshot = controller.snapshot
         val fps = snapshot.fps
         val slot = Math.round(state.playhead * fps)
-        remember(snapshot, slot, fps, se.gendut.klipp.engine.Reversals.revision) {
-            snapshot.playable().sequence?.let { pausedPreviewEdge(it, slot, fps) }
+        val changing = gs?.live?.first
+        remember(snapshot, slot, fps, se.gendut.klipp.engine.Reversals.revision, se.gendut.klipp.engine.CoverSizes.revision, gs?.revision, changing) {
+            snapshot.playable().sequence?.let { q ->
+                pausedPreviewEdge(q, slot, fps) { k -> visibleTracksFrom(q, k, fps, setOfNotNull(changing), gs?.grades, controller::uriOf) }
+            }
         }
     }
     val atCut = edge?.ids
@@ -910,8 +913,10 @@ internal data class PausedEdge(val slot: Long, val ids: Set<Long>)
  * sliver before the cut, and the player stood black, or on the clip before. Only at an exact video out
  * into empty space, inspect the previous project frame without seeking back.
  * Keep transitions on their own renderer and resolve playable media by id.
+ * [visibleFrom]: the track (its index in the sequence) from which up anything can be seen on a slot – an edge or a
+ * transition under a clip that covers the frame is nobody's business ([visibleTracksFrom]).
  */
-internal fun pausedPreviewEdge(q: SequenceSnap, slot: Long, fps: Double): PausedEdge? {
+internal fun pausedPreviewEdge(q: SequenceSnap, slot: Long, fps: Double, visibleFrom: (Long) -> Int = { 0 }): PausedEdge? {
     if (slot <= 0 || !fps.isFinite() || fps < 1.0) return null
     fun frame(t: Double) = Math.round(t * fps)
     var incoming = false
@@ -920,16 +925,19 @@ internal fun pausedPreviewEdge(q: SequenceSnap, slot: Long, fps: Double): Paused
     // a boundary on this frame, but after its time (2 µs: the player's own rounding)
     var late = false
     fun after(t: Double) = t - slot / fps > 2e-6
-    for (tr in q.video) if (tr.enabled) {
-        if (tr.transitions.any { slot >= frame(it.start) && slot < frame(it.end) }) return null
+    // (what starts here is seen on this slot, what ends here on the one before)
+    val here = visibleFrom(slot)
+    val before = visibleFrom(slot - 1)
+    for ((i, tr) in q.video.withIndex()) if (tr.enabled && i >= minOf(here, before)) {
+        if (i >= here && tr.transitions.any { slot >= frame(it.start) && slot < frame(it.end) }) return null
         for (c in tr.clips) if (c.enabled) {
             val start = frame(c.start)
             val end = frame(c.end)
-            if (start <= slot && slot < end) {
+            if (i >= here && start <= slot && slot < end) {
                 occupied = true
                 if (start == slot && c.text == null) { incoming = true; if (after(c.start)) late = true }
             }
-            if (end == slot && start < end && c.text == null) { outgoing = true; if (after(c.end)) late = true }
+            if (i >= before && end == slot && start < end && c.text == null) { outgoing = true; if (after(c.end)) late = true }
         }
     }
     val display = when {
@@ -939,12 +947,29 @@ internal fun pausedPreviewEdge(q: SequenceSnap, slot: Long, fps: Double): Paused
         else -> slot - 1
     }
     val ids = LinkedHashSet<Long>()
-    for (tr in q.video) if (tr.enabled) {
-        if (display != slot && tr.transitions.any { display >= frame(it.start) && display < frame(it.end) }) return null
+    val shown = if (display == slot) here else before
+    for ((i, tr) in q.video.withIndex()) if (tr.enabled) {
+        if (i >= shown && display != slot && tr.transitions.any { display >= frame(it.start) && display < frame(it.end) }) return null
+        // (a title is drawn over every picture, whatever track it is on: never covered)
         tr.clips.firstOrNull { it.enabled && frame(it.start) <= display && display < frame(it.end) }
-            ?.let { ids.add(it.id) }
+            ?.let { if (i >= shown || it.text != null) ids.add(it.id) }
     }
     return PausedEdge(display, ids)
+}
+
+/**
+ * The lowest track (its index in [q]) that can be seen on [slot]: the topmost one whose clip there covers the frame
+ * ([coverFrom]), 0 when none does. The clips are taken by the slots their edges round to, as [pausedPreviewEdge] takes them.
+ */
+internal fun visibleTracksFrom(q: SequenceSnap, slot: Long, fps: Double, liveIds: Set<Long>, grades: Map<Long, se.gendut.klipp.engine.ClipGrade>?,
+                               uriOf: (Long) -> android.net.Uri?): Int {
+    val t = slot / fps
+    val on = q.video.withIndex().filter { it.value.enabled }.mapNotNull { (i, tr) ->
+        tr.clips.firstOrNull { it.enabled && Math.round(it.start * fps) <= slot && slot < Math.round((it.start + it.duration) * fps) }?.let { i to it }
+    }
+    if (on.isEmpty()) return 0
+    val k = coverFrom(q, on.map { it.second.at(t).copy(kf = emptyMap()) }, t, liveIds, grades, uriOf)
+    return if (k == 0) 0 else on[k].first
 }
 
 /**

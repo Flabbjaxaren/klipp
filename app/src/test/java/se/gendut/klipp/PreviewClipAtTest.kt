@@ -130,6 +130,25 @@ class PreviewClipAtTest {
         }
     }
 
+    /** Test 590: an edge or a transition under a clip that covers the frame is not looked at; a visible one still is. */
+    @Test fun whatACoveringClipHidesDecidesNothing() {
+        val off = track(1, clip(1, 0.0, 11.3), clip(2, 11.3004, 16.0))
+        val top = track(2, clip(3, 10.0, 15.0))
+        assertNull(pausedPreviewEdge(sequence(off, top), 339, 30.0) { 1 })
+        // seen again on the slot itself, or only on the one before (the covering clip ends here): the edge counts
+        assertEquals(PausedEdge(339, setOf(2L, 3L)), pausedPreviewEdge(sequence(off, top), 339, 30.0) { if (it == 339L) 0 else 1 })
+        // a dissolve under the covering clip doesn't keep the late clip above from its own picture
+        val dissolve = track(1, clip(1, 0.0, 11.3), clip(2, 11.3, 16.0)).copy(transitions = listOf(TransitionSnap(5, "dissolve", 11.1, 0.4, 1, 2)))
+        val late = track(2, clip(3, 10.0, 11.3004), clip(4, 11.3004, 16.0))
+        assertNull(pausedPreviewEdge(sequence(dissolve, late), 339, 30.0))
+        assertEquals(PausedEdge(339, setOf(4L)), pausedPreviewEdge(sequence(dissolve, late), 339, 30.0) { 1 })
+        // (a title under the covering clip is drawn over it all the same)
+        val title = clip(6, 0.0, 11.3).copy(text = se.gendut.klipp.engine.TextSnap("Title", 24.0, null, null))
+        assertEquals(PausedEdge(338, setOf(6L, 3L)), pausedPreviewEdge(sequence(track(1, title), track(2, clip(3, 5.0, 11.3))), 339, 30.0) { if (it < 339) 1 else 0 })
+        // out into nothing: the last frame's own clips, those that were seen
+        assertEquals(PausedEdge(338, setOf(3L)), pausedPreviewEdge(sequence(track(1, clip(1, 0.0, 11.3)), track(2, clip(3, 5.0, 11.3))), 339, 30.0) { if (it < 339) 1 else 0 })
+    }
+
     @Test fun continuingLayerRemainsAndTransitionsKeepTheirOwnRenderer() {
         val base = track(1, clip(1, 0.0, 11.3), clip(2, 11.3, 16.0))
         val top = track(2, clip(3, 10.0, 15.0))

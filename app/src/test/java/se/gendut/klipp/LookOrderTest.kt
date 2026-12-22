@@ -91,7 +91,10 @@ class LookOrderTest {
         val p = RenderCache.playPlan(plan, chunks, emptyList(), 30.0, ready, stackOnlyRendered = false)
         assertEquals(2, p.layers.size)
         assertEquals(1, p.layers.first().segs.size)
-        assertEquals(4.0, p.layers.first().segs.single().start, 1e-9)
+        // (taken up after the rendered piece: begun inside the slot before, its source along with it – StackCover.pinReturns)
+        val up = p.layers.first().segs.single()
+        assertTrue("${up.start}", up.start < 4.0 && up.start > 4.0 - 1 / 30.0)
+        assertEquals(10.0 + (up.start - 2.0), (up.src as SegSrc.Media).srcIn, 1e-9)
     }
 }
 

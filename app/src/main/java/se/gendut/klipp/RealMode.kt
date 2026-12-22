@@ -437,6 +437,25 @@ fun BigButton(label: String, onClick: () -> Unit, color: Color = K.SurfaceHighes
 }
 
 /** Syncs playback with the timeline: playhead, play/pause and reloading after edits. */
+/** The files whose pictures can be seen somewhere on [snap]'s timeline (as [se.gendut.klipp.engine.StackCover] leaves them out). */
+internal fun scrubFiles(snap: se.gendut.klipp.engine.Snapshot, uriOf: (Long) -> android.net.Uri?,
+                        gradeOf: (Long) -> se.gendut.klipp.engine.ClipGrade?): List<android.net.Uri> {
+    val plan = runCatching {
+        se.gendut.klipp.engine.CompositionBuilder.previewPlan(snap, uriOf, transitions = false)?.let { p ->
+            se.gendut.klipp.engine.RenderCache.covered(p, gradeOf) { se.gendut.klipp.engine.CoverSizes.of(uriOf(it)) }
+        }
+    }.getOrNull()
+    val tracks = snap.playable().sequence?.video.orEmpty().filter { it.enabled }
+    // (a clip in a transition covers nothing while it lasts: what is under it is drawn. The plan has transitions as cuts)
+    val windows = tracks.flatMap { it.transitions }
+    val clips = tracks.flatMap { it.clips }.filter { c ->
+        // (no plan: every clip's file, as before there was one)
+        c.text == null && (plan == null || windows.any { it.start < c.start + c.duration && it.end > c.start })
+    }
+    val items = plan?.layers.orEmpty().flatMap { l -> l.segs.map { it.src.item } } + clips.map { it.item }
+    return items.distinct().mapNotNull(uriOf).distinct()
+}
+
 @OptIn(FlowPreview::class)
 @Composable
 fun PlaybackSync(
@@ -461,11 +480,13 @@ fun PlaybackSync(
     }
     // the scrub frames are built in the background (once per file) for the pictures that can be seen: a clip covered all
     // along by an opaque one above it is never shown (StackCover) – its 4K file isn't decoded for nothing
-    LaunchedEffect(playback.shownPlan, controller.revision) {
-        val plan = playback.shownPlan
-        val items = plan?.layers?.flatMap { l -> l.segs.map { it.src.item } }?.toSet()
-        controller.snapshot.sequence?.video?.flatMap { it.clips }?.filter { it.text == null && (items == null || it.item in items) }
-            ?.mapNotNull { controller.uriOf(it.item) }?.distinct()?.forEach { se.gendut.klipp.engine.ScrubFrames.ensure(ctx, it) }
+    // (told from the timeline itself, not from the plan being played: a clip that is pre-rendered all through isn't in that,
+    // and scrubbing still draws it from its own file; a reversed clip's is its reversed file)
+    LaunchedEffect(playback.shownPlan, controller.revision, se.gendut.klipp.engine.CoverSizes.revision, se.gendut.klipp.engine.Reversals.revision) {
+        val snap = controller.snapshot
+        val grades = playback.planGrades
+        val files = withContext(kotlinx.coroutines.Dispatchers.Default) { scrubFiles(snap, controller::uriOf) { grades?.get(it) } }
+        files.forEach { se.gendut.klipp.engine.ScrubFrames.ensure(ctx, it) }
     }
     // Media3's scrubbing mode while the finger drags: the decoders keep running and stale seeks are skipped
     // (audio is off meanwhile). It is only turned off when playback starts – not when the finger is lifted, since
@@ -510,6 +531,9 @@ fun PlaybackSync(
             var idleFrames = 0
             while (state.playing) {
                 withFrameNanos { }
+                // (stopped and the playhead moved while the frame was waited for – a caption tapped, a word in the transcript,
+                // a clip on the color page: the position written below went over the new place, and the playhead sprang back)
+                if (!state.playing) break
                 val p = playback.player
                 val pos = playback.positionSec
                 playback.hint(pos)

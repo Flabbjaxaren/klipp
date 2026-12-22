@@ -57,6 +57,9 @@ object LookOrder {
     /** Whether, with [look] (null: none), this phone shows stacked parts only rendered (the render's scheduling). */
     fun rendersStack(look: Look?): Boolean = stackOnlyRendered(current(lookNeutral = look?.isNeutral != false, stacked = true))
 
+    /** Whether no look at all can bring this phone to [LookPath.RENDERED] (StackCover may then leave more out). */
+    fun rendersNever(): Boolean = current(lookNeutral = false, stacked = true) != LookPath.RENDERED
+
     /** The program stack's test tag (and what the bridge reports). */
     fun tag(path: LookPath): String = when (path) {
         LookPath.SCREEN -> "wholeLook"

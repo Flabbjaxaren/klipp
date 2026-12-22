@@ -1206,12 +1206,15 @@ object CutSeek {
         var p = sec
         // (a step back can land just before an earlier edge – short pieces, e.g. a transition's: until it doesn't)
         repeat(10) {
-            val e = edges.firstOrNull { it - p > 1e-6 && it - p <= STALL_WINDOW + 1e-6 } ?: return p
+            val e = edges.firstOrNull { it - p > 1e-6 && it - p <= stallWindow + 1e-6 } ?: return p
             p = (e - PRE_ROLL).coerceAtLeast(0.0)
         }
         return p
     }
     const val STALL_WINDOW = 0.5
+
+    /** [STALL_WINDOW] in use (diagnostics may change it, to measure whether the player still stands still there). */
+    @Volatile var stallWindow = STALL_WINDOW
 
     /**
      * Where the player stuck at [now] is sought on to: [step] on – or the next edge itself, when that would land right
@@ -1234,6 +1237,37 @@ object CutSeek {
             for (x in t.transitions) { e += x.start; e += x.end }
         }
         for (c in chunks) { e += c.a; e += c.b }
+        return e.filter { it > 0.0 }.distinct().sorted().toDoubleArray()
+    }
+
+    /**
+     * The edges a start is moved back from ([startSec]): those of the main player's own pieces ([bottom]) where one of the
+     * two beside it is [doubtful] – and, with [audio], the sound's pieces.
+     *
+     * With one renderer reading on over the cuts ([LiveCuts]) the player no longer stands still before an edge. Measured on
+     * the OnePlus (test 590), 1–14 frames before: clips on proxies and in 4K, into and out of freeze frames, reversed and
+     * faster clips, pre-rendered pieces, empty stretches, HDR – every start went from the playhead in 0.1–0.7 s (1.0 at
+     * most), while moved back it took 0.7–1.1 s and the picture jumped up to half a second back when Play was pressed.
+     * Left where it isn't measured: see [doubtful]'s caller. An edge on a track the main player doesn't play, under a clip
+     * that covers it, or of a render that isn't made yet was never its own.
+     */
+    fun edgesOf(s: Snapshot, bottom: Layer?, audio: Boolean = true, doubtful: (Seg) -> Boolean): DoubleArray {
+        if (bottom == null) return edgesOf(s, emptyList<RenderCache.Chunk>(), audio)
+        val segs = bottom.segs.sortedBy { it.start }
+        val e = ArrayList<Double>()
+        for ((i, g) in segs.withIndex()) if (doubtful(g)) {
+            e += g.start; e += g.end
+            // (over an empty stretch: the neighbours' edges too)
+            segs.getOrNull(i - 1)?.let { e += it.end }
+            segs.getOrNull(i + 1)?.let { e += it.start }
+        }
+        // (only sound that plays: a muted track or a clip that is off has no piece in the composition)
+        val tracks = s.sequence?.audio.orEmpty()
+        val solo = tracks.any { it.solo }
+        if (audio) for (t in tracks) if (!t.muted && (!solo || t.solo)) {
+            for (c in t.clips) if (c.enabled) { e += c.start; e += c.start + c.duration }
+            for (x in t.transitions) { e += x.start; e += x.end }
+        }
         return e.filter { it > 0.0 }.distinct().sorted().toDoubleArray()
     }
 
@@ -1754,7 +1788,16 @@ class ProgramPlayback(private val context: Context) {
         renderChunks = chunks
         // (F68, test builds: the preview's continuous mix when its order is ready, the old path – and why – until then)
         val mix = mixPreview.update(s, uriOf, mixToken(), master, masterBoostDb)
-        edges = CutSeek.edgesOf(s, chunks, audio = mix?.uri == null)
+        // (asked at each start: a codec is probed in the background, and may be known only after this)
+        edges = { CutSeek.edgesOf(s, plans.play?.layers?.lastOrNull(), audio = mix?.uri == null) { g ->
+            // (not measured with one renderer: a heavy codec from the original – APV, ProRes –, a freeze frame shown as an
+            // image until its video is made; and Media3's own prewarming, where the standstill was)
+            !LiveCuts.oneRenderer || when (val src = g.src) {
+                is SegSrc.Still -> !HoldVideos.playable(uriOf(src.item), src.sec, src.pick, g.dur)
+                is SegSrc.Media -> !RenderCache.isChunk(src.item) && videoUri(src.item)?.let { Perf.heavy(Perf.cachedCodec(it)) } == true
+            }
+        } }
+        stallEdges = CutSeek.edgesOf(s, plans.play?.layers?.lastOrNull(), audio = mix?.uri == null) { true }
         cuts = plans.cuts
         monitorBase = plans.play?.layers?.lastOrNull()
         val key = "#mix" + (mix?.uri ?: mixPreview.state) + "#render" + plans.usedFiles + keyOf(s, uriOf) + "#hdr" + hdrMode + "#cache" + cacheUsage + "#preview" + VideoPipeline.previewShort + "/" + VideoPipeline.renderFull + "#dc" + DecodeCalibration.stamp + "#snap" + FrameSnap.revision + "#holds" + FrameHolds.revision + "#hv" + HoldVideos.revision + "#rev" + Reversals.revision + "#ar" + AudioRenders.revision + "#as" + AudioStreams.revision + "#cl" + ChannelLayouts.revision + "#src" + SourceIds.revision +
@@ -1907,7 +1950,7 @@ class ProgramPlayback(private val context: Context) {
         if (disposed || !hasContent || !player.playWhenReady) return false
         if (runCatching { player.isScrubbingModeEnabled }.getOrDefault(false)) runCatching { player.isScrubbingModeEnabled = false }
         val now = player.currentPosition
-        val to = seekMs(CutSeek.stallTarget(now / 1000.0, maxOf(0.04, 1.0 / cutFps.coerceAtLeast(1.0)), edges))
+        val to = seekMs(CutSeek.stallTarget(now / 1000.0, maxOf(0.04, 1.0 / cutFps.coerceAtLeast(1.0)), stallEdges))
         if (to <= now) return false
         seekTrace("stall: $now → $to ms")
         player.seekTo(to)
@@ -1982,7 +2025,7 @@ class ProgramPlayback(private val context: Context) {
         val mix = mixPreview.active
         val fresh = mixStarts.starting(mix, positionSec, ended, mixPreview.liveChanges)
         // not a few frames before the end of a piece: there the composition player never starts (see CutSeek.startSec)
-        val from = CutSeek.startSec(positionSec, edges)
+        val from = CutSeek.startSec(positionSec, edges())
         if (from != positionSec) se.gendut.klipp.CrashReport.note("start: %.3f s is just before an edge – from %.3f s".format(java.util.Locale.ROOT, positionSec, from))
         preRollTo = if (from < positionSec) positionSec else null
         // (playing: no scrub waits for its frame any more)
@@ -2009,7 +2052,10 @@ class ProgramPlayback(private val context: Context) {
         !CutSeek.directOrigin(sec, monitorBase?.segs?.firstOrNull()) &&
         !(endSec > 0.0 && sec >= endSec - 0.000001) &&
             (monitorBase?.let { it.at(sec) != null } ?: true)
-    private var edges = DoubleArray(0)
+    /** The edges a start is moved back from ([CutSeek.startSec]). */
+    private var edges: () -> DoubleArray = { DoubleArray(0) }
+    /** Every edge of the main player's pieces (the stuck watch steps past them, see [CutSeek.stallTarget]). */
+    private var stallEdges = DoubleArray(0)
     private var cutFps = 25.0
     private fun seekMs(sec: Double) = CutSeek.ms(inside(sec), cuts, cutFps, wantsPlayback)
 

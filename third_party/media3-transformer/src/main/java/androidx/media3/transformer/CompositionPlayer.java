@@ -1056,6 +1056,12 @@ public final class CompositionPlayer extends SimpleBasePlayer {
 
   @Override
   protected ListenableFuture<?> handleSetPlayWhenReady(boolean playWhenReady) {
+    // Klipp: a pause asked for during scrubbing mode holds when the mode ends. The mode remembers that the player was
+    // playing when it was turned on and plays on afterwards: with the mode on a moment before the pause (a drag begun
+    // while playing), the film ran on although the app had paused it.
+    if (!playWhenReady) {
+      this.playWhenReadyBeforeScrubbingEnabled = false;
+    }
     updatePlayWhenReadyWithAudioFocus(
         playWhenReady, playbackSuppressionReason, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST);
     return Futures.immediateVoidFuture();

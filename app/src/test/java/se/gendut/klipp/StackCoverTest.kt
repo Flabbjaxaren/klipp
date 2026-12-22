@@ -230,3 +230,91 @@ class StackCoverGradeTest {
         assertSame(p, StackCover.flatten(p, 30.0, { hd }, { null }))
     }
 }
+
+/** Test 590: a clip that covers only for a while (fades, a zoom that comes to rest); layers taken up after a rendered piece. */
+class StackCoverPartlyTest {
+    private val hd = StackCover.Picture(1920, 1080)
+    private fun clip(id: Long, start: Double, dur: Double, kf: Map<String, List<Kf>> = emptyMap(), opacity: Double = 100.0) =
+        ClipSnap(id, id, "c$id", start, dur, 0.0, 1.0, null, opacity = opacity, kf = kf)
+    private fun seg(c: ClipSnap, ramp: se.gendut.klipp.engine.Ramp? = null) = Seg(c.start, c.duration, SegSrc.Media(c.item, c.sourceIn, 1.0), c, ramp)
+    private fun plan(vararg layers: List<Seg>) = LayerPlan(1920, 1080, 30.0, layers.mapIndexed { i, s -> Layer("Video ${layers.size - i}", s) })
+    private fun flat(p: LayerPlan, partial: Boolean = true) = StackCover.flatten(p, 30.0, { hd }, { null }, partial = partial)
+    private fun keys(key: String, vararg k: Pair<Double, Double>) = mapOf(key to k.map { Kf(0, it.first, listOf(it.second)) })
+    private fun spans(l: Layer) = l.segs.map { Triple(it.clip!!.id, Math.round(it.start * 1e3) / 1e3, Math.round(it.end * 1e3) / 1e3) }
+
+    /** V2 comes in over the first 2 s: it stays whole in its own player, V1 is left out once it is hidden. */
+    @Test fun afterAFadeInThePictureBelowIsLeftOut() {
+        for (top in listOf(
+            seg(clip(2, 0.0, 10.0, keys(KfKeys.OPACITY, 0.0 to 0.0, 2.0 to 100.0))),
+            seg(clip(2, 0.0, 10.0, keys(KfKeys.SCALE, 0.0 to 50.0, 2.0 to 100.0))),
+            seg(clip(2, 0.0, 10.0), se.gendut.klipp.engine.Ramp(0.0, 2.0, 0f, 1f)))) {
+            val p = plan(listOf(top), listOf(seg(clip(1, 0.0, 12.0))))
+            val out = flat(p)
+            assertEquals(2, out.layers.size)
+            assertSame("the covering clip is not cut", top, out.layers[0].segs.single())
+            // V1 on until just after it is covered, and running again before V2 ends
+            assertEquals(listOf(Triple(1L, 0.0, 2.1), Triple(1L, 9.5, 12.0)), spans(out.layers[1]))
+            assertEquals(9.5, (out.layers[1].segs[1].src as SegSrc.Media).srcIn, 1e-9)
+            assertSame(p, flat(p, partial = false))
+        }
+    }
+
+    /** Equal keys are rest whatever comes around them; a move in the middle of it is not. */
+    @Test fun onlyStretchesWhereNothingMoves() {
+        val fade = keys(KfKeys.OPACITY, 0.0 to 0.0, 2.0 to 100.0, 10.0 to 100.0, 12.0 to 0.0)
+        val v1 = listOf(seg(clip(1, 0.0, 12.0)))
+        assertEquals(listOf(Triple(1L, 0.0, 2.1), Triple(1L, 9.5, 12.0)), spans(flat(plan(listOf(seg(clip(2, 0.0, 12.0, fade))), v1)).layers.last()))
+        val move = fade + mapOf(KfKeys.POSITION to listOf(Kf(0, 5.0, listOf(960.0, 540.0)), Kf(0, 6.0, listOf(1000.0, 540.0)), Kf(0, 7.0, listOf(960.0, 540.0))))
+        assertEquals(listOf(Triple(1L, 0.0, 2.1), Triple(1L, 4.5, 7.1), Triple(1L, 9.5, 12.0)), spans(flat(plan(listOf(seg(clip(2, 0.0, 12.0, move))), v1)).layers.last()))
+        // at rest but not covering (80 %), or at rest for too short a while
+        for (k in listOf(keys(KfKeys.SCALE, 0.0 to 50.0, 2.0 to 80.0), keys(KfKeys.OPACITY, 0.0 to 0.0, 10.6 to 100.0))) {
+            val p = plan(listOf(seg(clip(2, 0.0, 12.0, k))), v1)
+            assertSame(p, flat(p))
+        }
+    }
+
+    /** V1 lies only where it is hidden: the main player isn't left without any picture. */
+    @Test fun theBottomIsNeverLeftEmpty() {
+        val p = plan(listOf(seg(clip(2, 0.0, 12.0, keys(KfKeys.OPACITY, 0.0 to 0.0, 2.0 to 100.0)))), listOf(seg(clip(1, 4.0, 3.0))))
+        assertEquals(listOf(Triple(1L, 4.0, 7.0)), spans(flat(p).layers.last()))
+    }
+
+    /** The full stack: V3 fades in over V2 and V1 – both are left out meanwhile. */
+    @Test fun everyTrackBelowIsLeftOut() {
+        val out = flat(plan(listOf(seg(clip(3, 0.0, 10.0, keys(KfKeys.OPACITY, 0.0 to 0.0, 2.0 to 100.0)))), listOf(seg(clip(2, 0.0, 10.0, opacity = 50.0))), listOf(seg(clip(1, 0.0, 10.0)))))
+        assertEquals(3, out.layers.size)
+        // (V2 is an upper layer: begun inside the slot before)
+        assertEquals(listOf(2.1, 10.0), out.layers[1].segs.map { it.end })
+        assertEquals(9.5, out.layers[1].segs[1].start, 1 / 30.0)
+        assertEquals(listOf(Triple(1L, 0.0, 2.1), Triple(1L, 9.5, 10.0)), spans(out.layers[2]))
+    }
+
+    /** A half-transparent V2 after a pre-rendered piece ending at 1.68 s (25 fps): its first frame may lie before the slot. */
+    @Test fun anUpperLayerAfterAPieceBeginsInsideTheSlotBefore() {
+        val p = plan(listOf(seg(clip(2, 0.0, 10.0, opacity = 50.0))), listOf(seg(clip(1, 0.0, 10.0))))
+        val play = se.gendut.klipp.engine.RenderCache.playPlan(p, listOf(se.gendut.klipp.engine.RenderCache.Chunk(0.0, 1.68, "5890a1b2c3d5", false)), emptyList(), 25.0,
+            ready = { true }, pictureOf = { hd })
+        val s = play.layers.first().segs.single()
+        // the 24 fps source's frame for that slot, 1.6667 s, is in it
+        assertTrue("${s.start}", s.cut && s.start < 40 / 24.0 && s.start > 1.64)
+        assertEquals(s.start, (s.src as SegSrc.Media).srcIn, 1e-9)
+    }
+
+    /** More upper tracks than players: the covering clip may be the one left out – then what is under it stays. */
+    @Test fun withMoreTracksThanPlayersNothingIsLeftOutForAWhile() {
+        fun pip(id: Long, a: Double, b: Double) = listOf(seg(clip(id, a, b - a).copy(scale = 40.0)))
+        val p = plan(listOf(seg(clip(5, 6.0, 8.0, keys(KfKeys.OPACITY, 6.0 to 0.0, 7.0 to 100.0)))), pip(4, 4.0, 7.0), pip(3, 2.0, 5.0), pip(2, 0.0, 3.0), listOf(seg(clip(1, 0.0, 16.0))))
+        val out = se.gendut.klipp.engine.RenderCache.playPlan(p, emptyList(), emptyList(), 30.0, pictureOf = { hd }, partial = true)
+        assertTrue(out.layers.last().segs.any { it.start <= 10.0 && it.end > 10.0 })
+    }
+
+    /** Play is moved back only from an edge of the main player's own where a doubtful piece begins or ends. */
+    @Test fun aStartIsMovedBackOnlyFromTheMainPlayersDoubtfulEdges() {
+        val base = Layer("V1", listOf(seg(clip(1, 0.0, 4.0)), seg(clip(2, 4.0, 4.0)), seg(clip(3, 9.0, 4.0)), seg(clip(4, 13.0, 4.0))))
+        val s = se.gendut.klipp.engine.Snapshot(0.0, 30.0, false, false, emptyList(), null)
+        fun edges(d: (Long) -> Boolean) = se.gendut.klipp.engine.CutSeek.edgesOf(s, base, audio = false) { d(it.src.item) }.toList()
+        assertEquals(emptyList<Double>(), edges { false })
+        assertEquals(listOf(8.0, 9.0, 13.0), edges { it == 3L })
+        assertEquals(listOf(4.0, 8.0, 9.0, 13.0, 17.0), edges { true })
+    }
+}
