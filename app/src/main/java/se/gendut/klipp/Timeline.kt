@@ -4,9 +4,7 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FloatExponentialDecaySpec
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -1247,6 +1245,18 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                         var pinchA: androidx.compose.ui.input.pointer.PointerId? = null
                         // scrubbing the playhead (ruler, or the timeline under a locked playhead): slower the further down the finger goes
                         val scrubT = ScrubTiers(28.dp.toPx(), 44.dp.toPx())
+                        // (a finger held still wanders: the playhead doesn't, see FingerLeash)
+                        val leash = FingerLeash.of(this)
+                        leash.start(start.x, down.uptimeMillis)
+                        // where the playhead stood while the finger rested: a thumb rolling as it lifts leaves it there
+                        // (itself, not the finger's place again: snapping and the scrub's speed may answer otherwise)
+                        var restPh = state.playhead
+                        var scrubs = false
+                        var rested = false
+                        fun scrubX(ch: androidx.compose.ui.input.pointer.PointerInputChange): Float {
+                            scrubs = true
+                            return leash.at(ch.position.x, ch.uptimeMillis).also { if (leash.leaving) restPh = state.playhead }
+                        }
                         scrubT.start(start.x, start.y, if (state.centerPlayhead) state.playhead.toDouble() else ((start.x + sx()) / pps).toDouble())
                         // clip edges and markers: a tick when the playhead passes one while scrubbing
                         val scrubEdges = centerCands.sorted()
@@ -1447,7 +1457,14 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 break
                             }
                             val pressed = ev.changes.filter { it.pressed }
-                            if (pressed.isEmpty()) break
+                            if (pressed.isEmpty()) {
+                                val up = ev.changes.first().uptimeMillis
+                                if (scrubs && !multi) {
+                                    if (leash.rolled(up)) state.playhead = restPh
+                                    rested = leash.resting(up)
+                                }
+                                break
+                            }
 
                             if (pressed.size >= 2) {
                                 // the same two fingers for the whole pinch (by id, not position in the list – a third finger
@@ -1771,7 +1788,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                     }
                                 }
                                 hit is Hit.Ruler && !state.centerPlayhead -> {
-                                    val raw = scrubT.at(ch.position.x, ch.position.y, 1.0 / pps).toFloat().coerceAtLeast(0f)
+                                    val raw = scrubT.at(scrubX(ch), ch.position.y, 1.0 / pps).toFloat().coerceAtLeast(0f)
                                     if (scrubT.changed) { scrubTier = scrubT.tier; haptics.tick() }
                                     // snapping only at full speed (slowed down = precise positioning)
                                     val snap = if (state.magnet && scrubT.tier == 0) state.stickySnap(raw, seekPoints, thr, lastSnap) else null
@@ -1784,7 +1801,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 else -> {
                                     if (state.centerPlayhead) {
                                         // drag the timeline under the playhead (slower further down); snap to clip edges at full speed
-                                        val raw = scrubT.at(ch.position.x, ch.position.y, -1.0 / pps).toFloat().coerceAtLeast(0f)
+                                        val raw = scrubT.at(scrubX(ch), ch.position.y, -1.0 / pps).toFloat().coerceAtLeast(0f)
                                         if (scrubT.changed) { scrubTier = scrubT.tier; haptics.tick() }
                                         val snap = if (state.magnet && scrubT.tier == 0) state.stickySnap(raw, centerCands, thr, lastSnap) else null
                                         applySnap(snap)
@@ -2061,10 +2078,13 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                         val scrubbed = moved && !vertical && (hit is Hit.Ruler || state.centerPlayhead && (hit is Hit.Empty || (hit is Hit.Body && tool == Tool.RAZOR)))
                         scrubTier = 0
                         if (!vertical && !snappedInCenter && !slowScrub && (hit is Hit.Empty || (hit is Hit.Body && tool == Tool.RAZOR) || (hit is Hit.Ruler && state.centerPlayhead))) {
-                            val v = -vt.calculateVelocity().x
+                            val v = if (rested) 0f else -vt.calculateVelocity().x
                             flingJob = scope.launch {
-                                animateDecay(sx(), v, FloatExponentialDecaySpec(frictionMultiplier = 1.4f)) { value, _ ->
-                                    setScroll(value)
+                                val center = laneWidth / 2f
+                                val centred = state.centerPlayhead
+                                runOut(sx(), v, density.density, grid = if (centred) FRAME * pps else 0f, origin = if (centred) -center else 0f) { x ->
+                                    // (at the film's start: only what goes on into it ends there)
+                                    setScroll(x); v > 0f || x > (if (centred) -center else 0f)
                                 }
                                 // (or the timeline flung while the playhead was on its last bit to a frame: that is finished too)
                                 if (scrubbed || glideStopped) settleOnFrame()

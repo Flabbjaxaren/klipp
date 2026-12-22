@@ -122,10 +122,14 @@ internal fun PlacementStrip(p: Placement, modifier: Modifier = Modifier) {
             try {
                 fun move(x: Float) = seek(placementTime(start, (x - lead).coerceAtLeast(0f), scale, end))
                 move(down.position.x)
+                // (a finger held still wanders, and rolls as it lifts: see FingerLeash)
+                val leash = FingerLeash.of(this)
+                leash.start(down.position.x, down.uptimeMillis)
                 while (true) {
                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                    if (!change.pressed || change.isConsumed) break
-                    move(change.position.x)
+                    if (change.isConsumed) break
+                    if (!change.pressed) { if (leash.rolled(change.uptimeMillis)) move(leash.lift(change.uptimeMillis)); break }
+                    move(leash.at(change.position.x, change.uptimeMillis))
                     change.consume()
                 }
             } finally { heldOrigin = null; state.scrubbing = false }
@@ -265,6 +269,9 @@ internal fun PlacementInput(p: Placement, scale: Float, scroll: () -> Float, mod
         awaitEachGesture {
             val down = awaitFirstDown()
             down.consume()
+            // (a finger held still wanders, and rolls as it lifts: see FingerLeash)
+            val leash = FingerLeash.of(this)
+            leash.start(down.position.x, down.uptimeMillis)
             val old = state.playhead
             val origin = current()
             var moved = false
@@ -306,7 +313,8 @@ internal fun PlacementInput(p: Placement, scale: Float, scroll: () -> Float, mod
                 val delta = ch.position.x - down.position.x
                 if (!p.recording && kotlin.math.abs(delta) > viewConfiguration.touchSlop) moved = true
                 if (moved) {
-                    place(if (state.centerPlayhead) old - delta / pixels else (origin + ch.position.x) / pixels)
+                    val x = if (ch.pressed) leash.at(ch.position.x, ch.uptimeMillis) else leash.lift(ch.uptimeMillis)
+                    place(if (state.centerPlayhead) old - (x - down.position.x) / pixels else (origin + x) / pixels)
                 } else if (!ch.pressed && !p.recording) place((origin + ch.position.x) / pixels)
                 ch.consume()
                 if (!ch.pressed) break

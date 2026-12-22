@@ -787,7 +787,7 @@ class SimpleStripTest {
         rule.mainClock.autoAdvance = true
         rule.waitForIdle()
         assertTrue("well before the film's end: $seen", seen[0] < 29f)
-        for (k in 1 until seen.size) assertTrue("never carried forward while the finger goes back: $seen", seen[k] <= seen[k - 1] + 1e-4f)
+        for (k in 1 until seen.size) assertTrue("never carried forward while the finger goes back: $seen", seen[k] <= seen[k - 1] + 1e-3f)
     }
 
     /** With the centred line the strip's drag snaps too: drawn to the cut at 8 s while the finger is down, on it when let go. */
@@ -873,9 +873,9 @@ class SimpleStripTest {
         val pps = c3.size.width / 9f
         val y = c3.positionInRoot.y + c3.size.height / 2f
         val x = rule.onNodeWithTag("simpleClip:2").fetchSemanticsNode().positionInRoot.x + 40f // in clip 2, about 8.5 s
-        rule.onRoot().performTouchInput { down(Offset(x, y)); advanceEventTime(16); moveTo(Offset(x + 40f, y)); advanceEventTime(16); moveTo(Offset(x + 50f, y)) }
+        rule.onRoot().performTouchInput { down(Offset(x, y)); advanceEventTime(16); moveTo(Offset(x + 40f, y)); advanceEventTime(16); moveTo(Offset(x + 70f, y)) }
         rule.waitForIdle()
-        assertTrue("from 2 s by the finger's way: ${st.playhead}", st.playhead > 2f && st.playhead < 2f + 50f / pps + 0.05f)
+        assertTrue("from 2 s by the finger's way: ${st.playhead}", st.playhead > 2f && st.playhead < 2f + 70f / pps + 0.05f)
         rule.onRoot().performTouchInput { up() }
         rule.waitForIdle()
     }

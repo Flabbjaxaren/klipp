@@ -62,7 +62,6 @@ import androidx.compose.ui.semantics.scrollBy
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import kotlinx.coroutines.launch
@@ -738,11 +737,10 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             }
             // let go moving ([v] px a second, + = later in the film): it runs on, slowing
             suspend fun runOn(v: Float, step: (Float) -> Float) {
-                if (abs(v) < 400f) return
                 var last = 0f
-                androidx.compose.animation.core.AnimationState(0f, v).animateDecay(androidx.compose.animation.core.exponentialDecay(frictionMultiplier = 1.4f)) {
+                runOut(0f, v, density.density) { value ->
                     val d = value - last; last = value
-                    if (d != 0f && step(d) == 0f) cancelAnimation()
+                    d == 0f || step(d) != 0f
                 }
             }
             // without the centred line the scrubbed playhead is kept in view: as it comes to the strip's edge the strip
@@ -873,18 +871,25 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                             state.playing = false
                             // (from where the drag began, past the touch slop: the slop's own way isn't added at once)
                             var lastX = drag.position.x - over
+                            // (a finger held still wanders: the playhead doesn't, see FingerLeash)
+                            val leash = FingerLeash.of(this)
                             val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
                             when {
                                 centered -> {
                                     var raw = state.playhead.coerceIn(0f, total)
                                     fun to(x: Float, ms: Long) {
                                         vt.addPosition(ms, Offset(x, 0f))
-                                        raw = (raw - (x - lastX) / pps).coerceIn(0f, total); lastX = x
+                                        val held = leash.at(x, ms)
+                                        raw = (raw - (held - lastX) / pps).coerceIn(0f, total); lastX = held
                                         scrubTo(raw, within)
                                     }
+                                    leash.start(lastX, drag.uptimeMillis)
                                     to(drag.position.x, drag.uptimeMillis)
-                                    val ended = horizontalDrag(drag.id) { ch -> ch.consume(); to(ch.position.x, ch.uptimeMillis) }
-                                    val v = if (ended) -vt.calculateVelocity().x else 0f
+                                    var upMs = drag.uptimeMillis
+                                    val ended = horizontalDrag(drag.id) { ch -> ch.consume(); upMs = ch.uptimeMillis; to(ch.position.x, ch.uptimeMillis) }
+                                    upMs = currentEvent.changes.firstOrNull { it.id == drag.id }?.uptimeMillis ?: upMs
+                                    if (ended) { val x = leash.lift(upMs); raw = (raw - (x - lastX) / pps).coerceIn(0f, total); lastX = x; scrubTo(raw, within) }
+                                    val v = if (ended && !leash.resting(upMs)) -vt.calculateVelocity().x else 0f
                                     flingJob[0] = stripScope.launch { runOn(v) { d -> panBy(d) }; settle(within) }
                                 }
                                 down.position.y < bottom -> {
@@ -892,16 +897,25 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                                     // jump to show it, and no line is seen to leap)
                                     val lineX = sidePx + state.playhead * pps - scrollPx()
                                     scrubRaw[0] = if (lineX < 0f || lineX > viewPx) ((scrollPx() + lastX - sidePx) / pps).coerceIn(0f, total) else state.playhead
-                                    fun to(x: Float) {
-                                        if (kotlin.math.abs(x - lastX) > 0.5f) scrubDir[0] = kotlin.math.sign(x - lastX)
+                                    var lastFinger = lastX
+                                    fun to(finger: Float, ms: Long) {
+                                        val x = leash.at(finger, ms)
+                                        // (the finger's own way, at once: turned back at the edge, the carry stops with it)
+                                        if (kotlin.math.abs(finger - lastFinger) > 0.5f) scrubDir[0] = kotlin.math.sign(finger - lastFinger)
+                                        lastFinger = finger
                                         scrubRaw[0] = (scrubRaw[0] + (x - lastX) / pps).coerceIn(0f, total); lastX = x
-                                        scrubX = x
+                                        scrubX = finger
                                         keepInView(scrubTo(scrubRaw[0], within))
                                     }
                                     val ended = try {
-                                        to(drag.position.x)
-                                        horizontalDrag(drag.id) { ch -> ch.consume(); to(ch.position.x) }
+                                        leash.start(lastX, drag.uptimeMillis)
+                                        to(drag.position.x, drag.uptimeMillis)
+                                        horizontalDrag(drag.id) { ch -> ch.consume(); to(ch.position.x, ch.uptimeMillis) }
                                     } finally { scrubX = null }
+                                    if (ended) {
+                                        val x = leash.lift(currentEvent.changes.firstOrNull { it.id == drag.id }?.uptimeMillis ?: drag.uptimeMillis)
+                                        if (x != lastX) { scrubRaw[0] = (scrubRaw[0] + (x - lastX) / pps).coerceIn(0f, total); lastX = x; scrubTo(scrubRaw[0], within) }
+                                    }
                                     if (ended) flingJob[0] = stripScope.launch { settle(within) } else snapAt = null
                                 }
                                 else -> {

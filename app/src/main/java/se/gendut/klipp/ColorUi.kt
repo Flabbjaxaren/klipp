@@ -427,14 +427,17 @@ private fun Modifier.scrubGesture(onPos: (Float, Float, Boolean) -> Unit): Modif
         awaitEachGesture {
             val down = awaitFirstDown()
             down.consume()
+            // (a finger held still wanders, and rolls as it lifts: see FingerLeash)
+            val leash = FingerLeash.of(this)
+            leash.start(down.position.x, down.uptimeMillis)
             onPos(down.position.x, size.width.toFloat(), true)
             while (true) {
                 val ev = awaitPointerEvent()
                 val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                if (!ch.pressed) break
+                if (!ch.pressed) { if (leash.rolled(ch.uptimeMillis)) onPos(leash.lift(ch.uptimeMillis), size.width.toFloat(), false); break }
                 if (ch.positionChanged()) {
                     ch.consume()
-                    onPos(ch.position.x, size.width.toFloat(), false)
+                    onPos(leash.at(ch.position.x, ch.uptimeMillis), size.width.toFloat(), false)
                 }
             }
         }

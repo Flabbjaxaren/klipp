@@ -1160,6 +1160,9 @@ fun ScrubBar(
                     // finer the further down the finger goes (re-anchored at each step so nothing jumps)
                     val tiers = ScrubTiers(32.dp.toPx(), 48.dp.toPx())
                     tiers.start(down.position.x, down.position.y, anchorT)
+                    // (a finger held still wanders: see FingerLeash)
+                    val leash = FingerLeash.of(this)
+                    leash.start(down.position.x, down.uptimeMillis)
                     if (dragging == 0) scrub(anchorT) else haptics.tick()
                     var snapped = false
                     down.consume()
@@ -1167,7 +1170,7 @@ fun ScrubBar(
                         val ev = awaitPointerEvent()
                         val c = ev.changes.firstOrNull { it.id == down.id } ?: break
                         if (!c.pressed) break
-                        var tt = tiers.at(c.position.x, c.position.y, dur / w).coerceIn(0.0, dur)
+                        var tt = tiers.at(if (dragging == 0) leash.at(c.position.x, c.uptimeMillis) else c.position.x, c.position.y, dur / w).coerceIn(0.0, dur)
                         if (tiers.changed) { tier = tiers.tier; haptics.tick() }
                         if (dragging != 0 && abs(xOf(tt) - xOf(curPos)) < 10.dp.toPx()) {
                             if (!snapped) haptics.tick(); snapped = true; tt = curPos
