@@ -334,7 +334,7 @@ fun ProgramMonitor(
                 // the window is drawn for the same source time as the visible image (the still while scrubbing, otherwise the playhead)
                 if (gs != null) GradeOverlay(gs, srcOf = { id ->
                     gs.stillTimes[id] ?: controller.snapshot.playable().sequence?.video?.firstNotNullOfOrNull { tr -> tr.clips.firstOrNull { it.id == id } }
-                        ?.let { c -> c.sourceAt(state.monitorTime()) }
+                        ?.let { c -> c.sourceAt(state.overlayTime()) }
                 })
                 }
             }
@@ -473,6 +473,7 @@ fun PlaybackSync(
      */
     loopRange: () -> ClosedFloatingPointRange<Double>? = { null },
     loopKey: () -> Any? = { null },
+    grades: GradeState? = null,
     onError: (String) -> Unit,
 ) {
     // always the latest callback (not the one from the first composition)
@@ -494,12 +495,6 @@ fun PlaybackSync(
         val files = withContext(kotlinx.coroutines.Dispatchers.Default) { scrubFiles(snap, controller::uriOf) { grades?.get(it) } }
         files.forEach { se.gendut.klipp.engine.ScrubFrames.ensure(ctx, it) }
     }
-    // Media3's scrubbing mode while the finger drags: the decoders keep running and stale seeks are skipped
-    // (audio is off meanwhile). It is only turned off when playback starts – not when the finger is lifted, since
-    // the player would otherwise reselect tracks just as the frame is about to show.
-    LaunchedEffect(playback) {
-        snapshotFlow { state.scrubbing }.collect { on -> if (on && !state.playing) runCatching { playback.player.isScrubbingModeEnabled = true } }
-    }
     // a proxy became ready (or was turned on/off): switch files while playback is stopped
     // (or a source's size became known: the film's reference and the preview's downscale, see SourceSizes)
     // a LUT imported (also under a name in use) or deleted: the passes take its values again ([ProgramPlayback.update]
@@ -510,7 +505,8 @@ fun PlaybackSync(
         if (lutRevision != lutSeen[0]) { lutSeen[0] = lutRevision; playback.refresh(state.monitorTime()) }
     }
     LaunchedEffect(se.gendut.klipp.engine.Proxies.revision, se.gendut.klipp.engine.Perf.hdrRevision, se.gendut.klipp.engine.VideoPipeline.previewShort, se.gendut.klipp.engine.VideoPipeline.renderFull, se.gendut.klipp.engine.SourceSizes.revision, se.gendut.klipp.engine.CoverSizes.revision, state.playing) {
-        if (!state.playing) playback.refresh(state.monitorTime())
+        snapshotFlow { !state.playing && !state.scrubbing }.first { it }
+        playback.refresh(state.monitorTime())
     }
     // the playhead set when playback paused (see there) – the scrub watch leaves it alone
     var pauseSnap by remember { androidx.compose.runtime.mutableFloatStateOf(-1f) }
@@ -601,12 +597,113 @@ fun PlaybackSync(
             }
         }
     }
-    // scrubbing: the app shows stills from the clips (LivePreview) while the finger moves; the player seeks when
-    // the finger rests for a moment and the still is only dropped once the player actually shows the frame (never black)
-    LaunchedEffect(controller.snapshotProject, playback) {
+    val meters = remember(playback) { mutableMapOf<String, ScrubDrive.Meter>() }
+    // One frame loop for the drag, independent of the debounce for the exact pick.
+    LaunchedEffect(controller.snapshotProject, playback, grades) {
+        var dragging: kotlinx.coroutines.Job? = null
+        var swap: ScrubSwap? = null
+        fun releaseSwap() {
+            swap?.cancel()
+            if (swap != null) androidx.media3.effect.KlippPrecision.scrubSwap = null
+            swap = null
+        }
+        fun pairSurfaces(sec: Double, target: Long, fps: Double) {
+            val frames = se.gendut.klipp.engine.MainFrames
+            releaseSwap()
+            if (state.dragSurfaces.isNotEmpty()) {
+                val surfaces = state.dragSurfaces.values.mapNotNull { it(sec) }.toMutableList()
+                if (surfaces.isNotEmpty()) {
+                    val origin = frames.originUs
+                    surfaces.add { ns -> frames.released.ptsAt(ns)?.let { Math.round((it + origin) * fps / 1e6) } == target }
+                    val gate = ScrubSwap(surfaces)
+                    swap = gate
+                    val issued = System.nanoTime()
+                    androidx.media3.effect.KlippPrecision.scrubSwap = androidx.media3.effect.KlippPrecision.ScrubSwap { ns ->
+                        if (ns >= issued) gate.beforeSwap(ns)
+                    }
+                }
+            }
+        }
+        fun stopDrive() {
+            releaseSwap()
+            if (dragging != null) playback.endDrag()
+            dragging?.cancel()
+            dragging = null
+            state.dragTarget = null
+        }
+        fun startDrive() {
+            if (dragging != null) return
+            se.gendut.klipp.engine.Proxies.scrub(true)
+            val key = playback.scrubKey
+            val trace = se.gendut.klipp.engine.CutTrace
+            val fps = controller.snapshot.fps
+            val policy = if (playback.hasContent) trace.playerScrub else "off"
+            val meter = key?.let { meters.getOrPut(it) { ScrubDrive.Meter() } } ?: ScrubDrive.Meter()
+            val drive = ScrubDrive(fps, policy, meter)
+            state.hidePlayer = state.previewCovers
+            state.playerScrub = drive.mode == ScrubDrive.Mode.PLAYER
+            dragging = launch {
+                var lastMode: ScrubDrive.Mode? = null
+                var shown: Long? = null // A still’s pictureAt is never a player receipt.
+                var stamp = Long.MIN_VALUE
+                while (state.scrubbing && !state.playing && state.live == null && grades?.live == null) {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    val target = Math.round(state.playhead * fps)
+                    val frames = se.gendut.klipp.engine.MainFrames
+                    val frame = frames.released.latest(System.nanoTime())
+                    if (frame != null && frame.second != stamp) {
+                        stamp = frame.second
+                        shown = Math.round((frame.first + frames.originUs) * fps / 1e6)
+                        if (!state.previewCovers) trace.log("drag", "target=$target shown=$shown")
+                    }
+                    val sent = state.dragTarget
+                    val previous = sent?.let { Math.round(it * fps) }
+                    var layered = false
+                    var together = previous != null && previous == shown
+                    if (sent != null) for (receipt in state.dragLayers.values) {
+                        val ready = receipt(sent) ?: continue
+                        layered = true
+                        if (!ready) together = false
+                    }
+                    val mode = drive.sample(now, state.playhead.toDouble(), shown, !layered || together)
+                    if (mode != lastMode) {
+                        trace.log("mode", "$mode reason=${drive.reason} speed=${drive.speed} lag=${drive.lag} rate=${drive.rate}")
+                        lastMode = mode
+                        state.playerScrub = mode == ScrubDrive.Mode.PLAYER
+                        state.hidePlayer = state.previewCovers
+                    }
+                    if (state.playerScrub) {
+                        // Single-player coalescing can already have a newer request in flight.
+                        if (drive.reveal(together || shown != null && state.dragLayers.isEmpty(),
+                                still = if (state.hidePlayer) state.pictureAt?.let { Math.round(it * fps) } else null)) {
+                            if (state.hidePlayer) trace.log("drag", "target=$target shown=$shown reveal")
+                            state.hidePlayer = false
+                        }
+                        if (drive.issue(now, target, previous, layered, together)) {
+                            val sec = target / fps
+                            state.dragTarget = sec
+                            pairSurfaces(sec, target, fps)
+                            if (trace.on) trace.log("dragseek", "slot=$target")
+                            playback.dragSeek(sec)
+                            state.dragSeeks.values.forEach { it(sec) }
+                        }
+                    } else {
+                        releaseSwap()
+                        state.dragTarget = null
+                    }
+                    if (shown != null && (state.playerScrub && !state.hidePlayer || !state.previewCovers))
+                        state.pictureAt = (shown / fps).toFloat()
+                    withFrameNanos { }
+                }
+            }
+        }
         var settle: kotlinx.coroutines.Job? = null
         var fallbackTimer: kotlinx.coroutines.Job? = null
         fun endScrub() {
+            stopDrive()
+            se.gendut.klipp.engine.Proxies.scrub(false)
+            state.playerScrub = false
+            state.hidePlayer = false
             fallbackTimer?.cancel()
             state.landing = null
             state.scrubbing = false
@@ -616,7 +713,7 @@ fun PlaybackSync(
         val cursor = ScrubLanding.Cursor(state.playhead)
         try { snapshotFlow {
             // End immediately on play or live edit. The loop already tracks every playback write.
-            if (state.playing) null else state.playhead to (state.live != null)
+            if (state.playing) null else state.playhead to (state.live != null || grades?.live != null || grades?.shownKey != null || state.trimView != null)
         }.collect { sample ->
             if (sample == null) {
                 settle?.cancel()
@@ -644,21 +741,27 @@ fun PlaybackSync(
             if (se.gendut.klipp.BuildConfig.TEST_HOOKS && se.gendut.klipp.engine.CutTrace.on) se.gendut.klipp.engine.CutTrace.log("scrub", "ph=$ph")
             state.landing = null
             state.scrubbing = true
+            startDrive()
             state.holdStill = false
             settle?.cancel()
             settle = launch {
-                kotlinx.coroutines.delay(70)
+                // Known gestures end on lift. Programmatic moves and flings
+                // have no up event, so wait for quiet on the slot grid.
+                kotlinx.coroutines.delay(ScrubDrive.quietMs(state.playerScrub, state.scrubFinger))
+                if (state.scrubFinger) snapshotFlow { state.scrubFinger }.first { !it }
                 // this seek's frame on the screen – not any frame, not READY, not a timer (ScrubHandoff): the still
                 // stays until then. Its own request id: an earlier seek's frame or pick never ends this wait
                 val place = playheadSec(ph)
-                if (state.playing || state.live != null || state.monitorTime() != place) return@launch
+                if (state.playing || state.live != null || grades?.live != null || state.monitorTime() != place) return@launch
                 val slot = Math.round(place * controller.snapshot.fps)
                 val start = android.os.SystemClock.uptimeMillis()
                 val trace = se.gendut.klipp.engine.CutTrace
                 fun logLand(event: String) {
                     if (trace.on) trace.log("land", "place=$place slot=$slot $event ms=${android.os.SystemClock.uptimeMillis() - start}")
                 }
+                stopDrive()
                 state.landing = place
+                if (!state.previewCovers) pairSurfaces(place, slot, controller.snapshot.fps)
                 logLand("seek")
                 // One timer for the entire landing, independent of the player's retry deadlines.
                 fallbackTimer = launch {
@@ -667,6 +770,8 @@ fun PlaybackSync(
                         logLand("fallback")
                         state.holdStill = true
                         state.scrubbing = false
+                        // A failed decoder may wait indefinitely. A ready proxy can rescue it.
+                        se.gendut.klipp.engine.Proxies.scrub(false)
                     }
                 }
                 var id = playback.scrubSeek(place)

@@ -336,10 +336,18 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       this.playbackAudioGraphWrapper = playbackAudioGraphWrapper;
     }
 
-    // MediaCodecAudioRenderer methods
+    // Klipp: no audio preroll while video seeks. No buffer is consumed or
+    // discarded. On exit the renderer resumes at the most recent seek.
+    @Override
+    public boolean isReady() {
+      return playbackAudioGraphWrapper.klippScrubbing || super.isReady();
+    }
 
     @Override
     public void render(long positionUs, long elapsedRealtimeUs) throws ExoPlaybackException {
+      if (playbackAudioGraphWrapper.klippScrubbing) {
+        return;
+      }
       super.render(positionUs, elapsedRealtimeUs);
       try {
         while (playbackAudioGraphWrapper.processData()) {}
@@ -370,6 +378,21 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     private final java.util.TreeMap<Long, KlippStream> klippStreams = new java.util.TreeMap<>();
     /** Klipp (test builds' trace, KlippTimeTrace): this renderer, its streams counted, its position resets counted. */
     private final int klippTraceId = System.identityHashCode(this);
+    private boolean klippAwaitFirstOutput;
+
+    @Override
+    protected void renderOutputBufferV21(
+        MediaCodecAdapter codec, int index, long presentationTimeUs, long releaseTimeNs) {
+      super.renderOutputBufferV21(codec, index, presentationTimeUs, releaseTimeNs);
+      if (klippAwaitFirstOutput) {
+        klippAwaitFirstOutput = false;
+        androidx.media3.effect.KlippPrecision.CompositeTrace trace =
+            androidx.media3.effect.KlippPrecision.compositeTrace;
+        if (trace != null) {
+          trace.log("decoder first renderer=" + klippTraceId + " pts=" + presentationTimeUs);
+        }
+      }
+    }
     private long klippTraceSerial;
     private long klippTraceResets;
 
@@ -448,7 +471,16 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     protected void onPositionReset(
         long positionUs, boolean joining, boolean sampleStreamIsResetToKeyFrame)
         throws ExoPlaybackException {
+      androidx.media3.effect.KlippPrecision.CompositeTrace trace =
+          androidx.media3.effect.KlippPrecision.compositeTrace;
+      if (trace != null) {
+        trace.log("decoder reset begin renderer=" + klippTraceId + " position=" + positionUs);
+      }
       super.onPositionReset(positionUs, joining, sampleStreamIsResetToKeyFrame);
+      klippAwaitFirstOutput = trace != null;
+      if (trace != null) {
+        trace.log("decoder reset end renderer=" + klippTraceId);
+      }
       targetFrameRateHelper.onPositionReset();
       klippQueued.clear();
       klippPreroll.clear();

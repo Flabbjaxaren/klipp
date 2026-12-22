@@ -68,6 +68,7 @@ private data class GradeReq(
     val keyNode: Int?, val interacting: Boolean,
     /** The still's source time. */
     val at: Double = 0.0,
+    val filmUs: Long = 0L,
     /** Scrubbing: graded small ([SCRUB_GRADE_PX]) – fast enough to keep up with the finger. */
     val scrub: Boolean = false,
     /** The still belonged near the place shown when it was asked for (see [GradedStill.ok]). */
@@ -342,6 +343,9 @@ internal object ScrubLanding {
         else -> Action.START
     }
 
+    fun keepPrevious(complete: Boolean, atomic: Boolean, recorded: Boolean, scrubbing: Boolean, fallback: Boolean) =
+        !complete && (atomic || !recorded) && (scrubbing || fallback)
+
     fun fallbackDelayMs(elapsedMs: Long) = (700L - elapsedMs).coerceAtLeast(0L)
 
     fun freeze(landing: Boolean, scene: Boolean, holding: Boolean, complete: Boolean, held: Boolean = false) =
@@ -384,20 +388,22 @@ private fun LivePreviewOf(
     // Capture once per seek. Even toggling Show Key back must not refreeze the new scene.
     val frozen = remember(place) { scene.takeIf { settling && hasScene[0] } }
     val landing = settling && frozen === scene
-    val fallback = landing && state.holdStill
+    val fallback = settling && state.holdStill
     // the graded stills, kept while the preview is away (remembered before the returns below): when the player is
     // rebuilt after a change (no frame for a moment, see [force]) the last graded still is shown at once instead of the
     // ungraded (log) one while the new grade is worked out – with a film node on the CPU that took a few hundred ms, a
     // visible flash every time a value was changed
     // (with its source time: an older one is only shown for the same frame, or while dragging/scrubbing)
-    val graded = remember(fallback) { mutableStateMapOf<Long, GradedStill>() }
+    val retainedGrades = remember(fallback) { mutableStateMapOf<Long, GradedStill>() }
     if (!fallback) SideEffect { scene.held = false }
     // shown while dragging a slider/in the image/a color wheel, scrubbing, or when the player has no frame yet
     state.trimView?.let { SideEffect { if (state.pictureAt != null) state.pictureAt = null }; TrimFrame(controller, it, modifier); return }
+    val surface = state.playerScrub && state.scrubbing && !state.playing && state.live == null &&
+        gs?.live == null && gs?.shownKey == null
     val live = state.live?.takeUnless { it.isAudio }
     // The timeline's own decoded picture for the entire pause where the player's would be another one (see
     // pausedPreviewEdge), including after the scrub handoff. Playing and transitions stay on their normal paths.
-    val edge = if (state.playing || live != null) null else {
+    val edge = if (surface || state.playing || live != null) null else {
         val snapshot = controller.snapshot
         val fps = snapshot.fps
         val slot = Math.round(state.playhead * fps)
@@ -435,6 +441,28 @@ private fun LivePreviewOf(
         state.pictureAt = scene.at
         if (gs != null && gs.stillTimes != scene.sources) gs.stillTimes = scene.sources
     }
+    if (surface) {
+        if (state.hidePlayer && hasScene[0]) {
+            SideEffect { keepScene() }
+            Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) { drawLayer(lastScene) }
+        } else {
+            val at = state.overlayTime()
+            val times = if (gs?.active == true) controller.snapshot.playable().sequence?.video.orEmpty()
+                .filter { it.enabled }.mapNotNull { track ->
+                    track.clips.firstOrNull { it.enabled && previewContains(at, it.start, it.end) }?.let { clip ->
+                        val uri = controller.uriOf(clip.item)?.let { se.gendut.klipp.engine.Proxies.videoUri(it) }
+                        clip.id to se.gendut.klipp.engine.FrameSnap.clip(clip, uri).sourceAt(at)
+                    }
+                }.toMap() else emptyMap()
+            SideEffect {
+                state.previewCovers = false
+                hasScene[0] = false
+                lastBottom[0] = null
+                if (gs != null) gs.stillTimes = times
+            }
+        }
+        return
+    }
     if (ScrubLanding.freeze(landing, hasScene[0], fallback, complete = true, held = scene.held)) {
         SideEffect { keepScene() }
         Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) { drawLayer(lastScene) }
@@ -442,8 +470,16 @@ private fun LivePreviewOf(
     }
     val q = controller.snapshot.playable().sequence ?: return
     val ctx = LocalContext.current
-    val t = edge?.let { it.slot / controller.snapshot.fps }
+    val requested = edge?.let { it.slot / controller.snapshot.fps }
         ?: minOf(state.monitorTime(), lastFrameAt(controller.snapshot) ?: Double.MAX_VALUE)
+    // Keep a single scene in flight. Workers may finish on different ticks,
+    // but no layer can advance to another request while its peers catch up.
+    val atomic = (state.scrubbing || fallback) && live == null && gs?.live == null && q.video.count { it.enabled } > 1
+    var pending by remember(picture, atomic, place) { androidx.compose.runtime.mutableStateOf(requested) }
+    val revision = picture.takeIf { atomic }
+    val batch = pending.takeIf { atomic }
+    val t = batch ?: requested
+    val graded = if (atomic) remember(batch, picture, fallback) { mutableStateMapOf<Long, GradedStill>() } else retainedGrades
     val w = q.width.coerceAtLeast(2)
     val h = q.height.coerceAtLeast(2)
     val filmEnd = q.duration
@@ -460,7 +496,7 @@ private fun LivePreviewOf(
     val visible = stack.filterIndexed { i, c -> i >= keepFrom || c.text != null }
     val layers = stackAt.filterIndexedTo(ArrayList<ClipSnap>()) { i, c -> i >= keepFrom || c.text != null }
     // latest frame per clip, with its own source time – shown until the next one is decoded (never black in between)
-    val frames = remember(if (exactCut) edge else null, fallback) { mutableStateMapOf<Long, Pair<Double, ImageBitmap>>() }
+    val frames = remember(if (exactCut) edge else null, fallback, batch, revision) { mutableStateMapOf<Long, Pair<Double, ImageBitmap>>() }
     // stills already in the cache (written into frames after composition)
     val hits = HashMap<Long, Pair<Double, ImageBitmap>>()
     // FrameSnap can finish after the gesture, while the playhead stays still.
@@ -484,7 +520,7 @@ private fun LivePreviewOf(
         if (se.gendut.klipp.engine.Stills.isStillFile(media)) {
             pictures += original.id
             Frames.cachedPicture(media)?.let { hits[original.id] = 0.0 to it }
-            LaunchedEffect(media, fallback) { Frames.loadPicture(ctx, media)?.let { frames[original.id] = 0.0 to it } }
+            LaunchedEffect(media, fallback, batch, revision) { Frames.loadPicture(ctx, media)?.let { frames[original.id] = 0.0 to it } }
             continue
         }
         // the proxy when there is one: 1080p with dense keyframes = much faster stills while scrubbing
@@ -509,7 +545,7 @@ private fun LivePreviewOf(
         // ask and the second kept the first's picture; a proxy that became ready, or a relink, asked nothing new)
         // (and again when a scrub's still is held for want of the player's frame: the exact one is asked anew – the quick
         // small one stayed when the exact load of the scrub had failed)
-        LaunchedEffect(Frames.stillAsk(c.id, uri, sec, deep), edge, exactCut, frameRevision, state.holdStill, fallback) {
+        LaunchedEffect(Frames.stillAsk(c.id, uri, sec, deep), edge, exactCut, frameRevision, state.holdStill, fallback, batch, revision) {
             if (state.scrubbing) {
                 val quick = se.gendut.klipp.engine.ScrubFrames.load(media, sec, lo, hi)
                 if (quick != null) { frames[c.id] = quick; se.gendut.klipp.engine.ScrubFrames.prefetch(media, sec, lo, hi) }
@@ -553,15 +589,19 @@ private fun LivePreviewOf(
             // one grading at a time per clip, always of the latest request; a grading in progress is never cancelled –
             // with a slow chain (a heavy node chain at full size) and a finger that keeps moving, cancelling meant that
             // nothing was ever shown until the finger stopped
-            val req by androidx.compose.runtime.rememberUpdatedState(GradeReq(tag, src, g, lk, keyNode, interacting, srcTime, scrub = state.scrubbing, near = near(c, srcTime)))
+            val filmAt = if (c.hold != null || c.id in pictures) t else c.keyTimeAt(srcTime)
+            val filmUs = if (!se.gendut.klipp.engine.GlStill.wants(g)) 0L else
+                state.layerFilmUs.values.firstNotNullOfOrNull { it(c.id, filmAt) }
+                    ?: se.gendut.klipp.engine.MainFrames.filmUs(filmAt, c.sourceIn, c.speed)
+            val req by androidx.compose.runtime.rememberUpdatedState(GradeReq(tag, src, g, lk, keyNode, interacting, srcTime, filmUs, scrub = state.scrubbing, near = near(c, srcTime)))
             val filmRef = se.gendut.klipp.engine.CompositionBuilder.filmRefOf(controller.uriOf(c.item))
-            LaunchedEffect(fallback) {
+            LaunchedEffect(fallback, batch, revision) {
                 var done: GradeReq? = null
                 snapshotFlow { req }.distinctUntilChanged().conflate().collect { first ->
                     // the time limit counts from the previous frame: during a drag the latest position is graded every
                     // 66 ms at most instead of on every pointer event (less garbage, no queue); scrubbing, every 33 ms
                     val gap = if (first.scrub) GradeWorker.SCRUB_GAP_MS else GradeWorker.MIN_GAP_MS
-                    val wait = GradeWorker.lastRun + gap - android.os.SystemClock.uptimeMillis()
+                    val wait = if (atomic) 0L else GradeWorker.lastRun + gap - android.os.SystemClock.uptimeMillis()
                     if (wait > 0) kotlinx.coroutines.delay(wait)
                     // the latest request after the wait – not the one that started it: grading the older one put the
                     // picture a wait behind the finger, past the still's lag when scrubbing fast, and it wasn't shown
@@ -575,9 +615,9 @@ private fun LivePreviewOf(
                         // size rebuilt them), and a full frame through the film took 70–100 ms on the OnePlus (a scrub
                         // still about 10): the picture stood still or showed the ungraded one meanwhile
                         val b = r.src.asAndroidBitmap().let { if (r.scrub) scrubSized(it) else it }
-                        se.gendut.klipp.engine.GpuGrade.apply(b, r.g, r.look, r.keyNode, filmColorOnly = true, filmRef = filmRef)?.asImageBitmap() ?: run {
+                        se.gendut.klipp.engine.GpuGrade.apply(b, r.g, r.look, r.keyNode, filmColorOnly = true, filmRef = filmRef, filmUs = r.filmUs)?.asImageBitmap() ?: run {
                             var small = android.graphics.Bitmap.createScaledBitmap(b, 480, (480f * b.height / b.width).roundToInt().coerceAtLeast(1), true)
-                            if (r.g != null) small = r.g.applyTo(small, r.keyNode, filmRef)
+                            if (r.g != null) small = r.g.applyTo(small, r.keyNode, filmRef, r.filmUs)
                             r.look.applyTo(small).asImageBitmap()
                         }
                     } }
@@ -587,7 +627,7 @@ private fun LivePreviewOf(
         }
     }
     // titles are rendered at half resolution on a background thread; the previous image is shown until the new one is ready
-    val titles = remember(fallback) { mutableStateMapOf<Long, ImageBitmap>() }
+    val titles = remember(fallback, batch, revision) { mutableStateMapOf<Long, ImageBitmap>() }
     // (a title whose picture couldn't be drawn: the preview doesn't wait for it)
     val titleFailed = remember { mutableStateMapOf<Long, Boolean>() }
     val halves = HashMap<Long, TextSnap>()
@@ -595,7 +635,7 @@ private fun LivePreviewOf(
         val text = c.text ?: continue
         val half = TextSnap(text.text, text.size / 2, text.x?.div(2), text.y?.div(2), text.color, text.name)
         halves[c.id] = half
-        LaunchedEffect(c.id, half, w, h, fallback) {
+        LaunchedEffect(c.id, half, w, h, fallback, batch, revision) {
             val img = TitleBitmaps.cached(half, w / 2, h / 2)
                 ?: withContext(Dispatchers.Default) { runCatching { TitleBitmaps.get(half, w / 2, h / 2) }.getOrNull() } ?: run { titleFailed[c.id] = true; return@LaunchedEffect }
             titleFailed.remove(c.id)
@@ -605,11 +645,16 @@ private fun LivePreviewOf(
     // a graded still for what is shown: the same frame, or (while a finger moves) the previous one – one frame late is
     // better than an ungraded flash, but another frame's picture is not shown when the player merely has no frame
     val moving = state.scrubbing || live != null || gs?.live != null
-    fun stillFor(c: ClipSnap) = (hits[c.id] ?: frames[c.id])?.takeIf { near(c, it.first) }
+    // Freeze the inputs to this draw too. A worker can publish between
+    // composition and Canvas.record.
+    val samples = if (atomic) frames.toMap() + hits else null
+    val results: Map<Long, GradedStill> = if (atomic) graded.toMap() else graded
+    fun stillFor(c: ClipSnap) = (samples?.get(c.id) ?: hits[c.id] ?: frames[c.id])?.takeIf { near(c, it.first) }
     // scrubbing fast, the place moves on further than the still's lag while a still is graded: a graded still asked for
     // at most [GRADE_FRESH_MS] ago (of a still near its place then) is the newest there is – shown, never the ungraded one
     val now = android.os.SystemClock.uptimeMillis()
-    fun gradedFor(c: ClipSnap): ImageBitmap? = graded[c.id]?.takeIf { gr ->
+    fun gradedFor(c: ClipSnap): ImageBitmap? = results[c.id]?.takeIf { gr ->
+        if (atomic) return@takeIf c.id !in ungraded && gr.at == samples?.get(c.id)?.first
         showGraded(moving && !exactCut, state.scrubbing, near(c, gr.at), gr.near, now - gr.askedMs,
             sameFrame = (hits[c.id] ?: frames[c.id])?.first?.let { at -> kotlin.math.abs(gr.at - at) < 1e-3 } == true)
     }?.img
@@ -631,8 +676,9 @@ private fun LivePreviewOf(
     // new look): the same while the player has a frame to show – it was covered with black and then the raw still; only
     // with no frame of the player's and no last picture of its own is what there is drawn (never a graded clip's raw still)
     // (and every title's picture: without it the preview stood without its title for the moment it took to draw)
+    val sceneTitles = halves.mapValues { (id, half) -> TitleBitmaps.cached(half, w / 2, h / 2) ?: titles[id] }
     val allReady = layers.all { c ->
-        if (c.text != null) (!fallback && titleFailed[c.id] == true) || (halves[c.id]?.let { TitleBitmaps.cached(it, w / 2, h / 2) } ?: titles[c.id]) != null
+        if (c.text != null) (!atomic && !fallback && titleFailed[c.id] == true) || sceneTitles[c.id] != null
         else if (c.id in ungraded) stillFor(c) != null else stillFor(c) != null && gradedFor(c) != null
     }
     // Compare the picture actually drawn (a grade may be one still behind), per visible clip.
@@ -645,19 +691,36 @@ private fun LivePreviewOf(
             val candidate = (if (c.id in ungraded) shownTimes[c.id] else graded[c.id]?.at) ?: continue
             if (shownTimes[c.id] != candidate) shownTimes[c.id] = candidate
             val player = !hasScene[0]
+            if (player && !near(c, candidate)) {
+                farther = true
+                break
+            }
             val standing = if (player) {
                 if (!playerShowing) continue
                 val at = state.pictureAt?.let { playheadSec(it) } ?: continue
                 if (!previewContains(at, c.start, c.start + c.duration)) continue
                 c.sourceAt(at)
             } else scene.sources[c.id] ?: continue
-            if (!ScrubLanding.nearer(srcSec(c), candidate, standing, player)) {
+            val goal = if (atomic && requested != t && previewContains(requested, c.start, c.end)) c.sourceAt(requested) else srcSec(c)
+            if (!ScrubLanding.nearer(goal, candidate, standing, player)) {
                 farther = true
                 break
             }
         }
     }
-    if (farther || ScrubLanding.freeze(landing, hasScene[0], fallback, allReady)) {
+    if (atomic) {
+        val latest by androidx.compose.runtime.rememberUpdatedState(requested)
+        LaunchedEffect(batch, allReady, requested != t) {
+            if (latest == t) return@LaunchedEffect
+            // Give the complete scene a draw before changing the target. An
+            // unavailable clip must not stall later scenes across a cut.
+            if (allReady) androidx.compose.runtime.withFrameNanos { }
+            else kotlinx.coroutines.delay(160)
+            pending = latest
+        }
+    }
+    // Never paint a partial scene over a surface, including during the exact fallback.
+    if (ScrubLanding.keepPrevious(allReady, atomic, hasScene[0], state.scrubbing, fallback) || farther || ScrubLanding.freeze(landing, hasScene[0], fallback, allReady)) {
         if (hasScene[0]) {
             SideEffect { keepScene() }
             Canvas(modifier.fillMaxSize().clipToBounds().testTag("livepreview")) { drawLayer(lastScene) }
@@ -687,7 +750,8 @@ private fun LivePreviewOf(
     SideEffect {
         // nothing of its own in sight (behind, no last picture): the player's picture shows – its time is kept as it is
         state.previewCovers = ready || hasLast
-        if ((!behind || hasLast) && state.pictureAt != stale) state.pictureAt = stale
+        val pictureTime = if (atomic && ready) t.toFloat() else stale
+        if ((!behind || hasLast) && state.pictureAt != pictureTime) state.pictureAt = pictureTime
     }
     if (!ready) {
         val img = lastBottom[0]
@@ -719,6 +783,12 @@ private fun LivePreviewOf(
             drawLayer(lastScene)
             hasScene[0] = allReady
             scene.at = stale ?: t.toFloat()
+            if (state.scrubbing && allReady && se.gendut.klipp.engine.CutTrace.let { it.on || "drag" in it.only }) {
+                val shown = bottom?.takeIf { it.hold == null && it.id !in pictures }?.let { c ->
+                    shownTimes[c.id]?.let { c.keyTimeAt(it) }
+                } ?: t
+                se.gendut.klipp.engine.CutTrace.log("drag", "still target=${Math.round(t * projectFps)} shown=${Math.round(shown * projectFps)}")
+            }
             scene.sources = shownTimes
             scene.held = fallback && allReady
         }
@@ -792,7 +862,7 @@ private fun LivePreviewOf(
         for (c in titlesInOrder) {
             val text = c.text ?: continue
             val half = halves[c.id]
-            val img = half?.let { TitleBitmaps.cached(it, w / 2, h / 2) } ?: titles[c.id] ?: continue
+            val img = sceneTitles[c.id] ?: continue
             // (the picture behind the playhead: the titles of its time – not one of the new place over it)
             val tp = stale?.toDouble() ?: t
             if (stale != null && (tp < c.start - 5e-4 || tp >= c.end - 5e-4)) continue

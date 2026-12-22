@@ -249,9 +249,23 @@ object Proxies {
         restartPending(context)
     }
 
+    // A still lookup can ask videoUri directly, even without observing revision.
+    // Pin the table only if something actually finishes during a gesture.
+    private var dragging = false
+    @Volatile private var pinned: Map<String, Entry>? = null
+    internal fun scrub(active: Boolean) {
+        dragging = active
+        if (active) return
+        val old = pinned ?: return
+        pinned = null
+        val used = ready.values.mapTo(HashSet()) { it.file }
+        old.values.forEach { if (it.file !in used) it.file.delete() }
+        revision++
+    }
+
     // Do not display a proxy with the previous curve while its replacement is being made.
     // Keep it indexed so normal replacement can reclaim its file.
-    private fun usable(uri: Uri): Entry? = ready[key(uri)]?.takeIf { e ->
+    private fun usable(uri: Uri): Entry? = (pinned ?: ready)[key(uri)]?.takeIf { e ->
         '~' !in e.sig || e.sig.endsWith("c" + HDR_COLOUR_VERSION + VideoPipeline.curveTag)
     }
 
@@ -435,12 +449,13 @@ object Proxies {
                     running = null; runningJob = null; runningBoost = null
                     if (tmp.renameTo(out)) {
                         se.gendut.klipp.CrashReport.note("proxy done: ${u.lastPathSegment} (${job.sig}) ${out.length() shr 20} MB")
+                        if (dragging && pinned == null) pinned = ready.toMap()
                         val old = ready[k]
                         ready[k] = Entry(out, job.sig, hdrMode.takeIf { job.hdr })
                         // (the old file only if no other source's entry points at it)
-                        if (old != null && old.file != out && ready.values.none { it.file == old.file }) old.file.delete()
+                        if (old != null && pinned?.get(k) !== old && old.file != out && ready.values.none { it.file == old.file }) old.file.delete()
                         save(c)
-                        revision++
+                        if (!dragging) revision++
                     } else failed += k
                     progress.remove(k)
                     next()
@@ -501,6 +516,7 @@ object Proxies {
         formatGen++; clearGen++
         running?.cancel(); running = null
         queue.clear(); progress.clear(); failed.clear(); checked.clear()
+        pinned = null
         ready.clear()
         dir(context).listFiles()?.forEach { it.delete() }
         revision++

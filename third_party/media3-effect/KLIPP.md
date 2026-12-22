@@ -169,3 +169,5 @@ Update KlippVideoColor.VERSION when changing the mapping. See docs/hdr-curve.md.
 
 FinalShaderProgramWrapper reports the size each frame was drawn at for its surface (KlippPrecision.FrameTrace.onDrawn):
 the app hides a resized monitor surface behind its own picture until a frame of the new size is in it.
+- `FinalShaderProgramWrapper.java`, `KlippPrecision.ScrubSwap`: the monitor's surfaces (the program player's and the upper
+  layers') may wait up to 24 ms for one another before a drag's frame is queued, so the tracks change together (test 597).

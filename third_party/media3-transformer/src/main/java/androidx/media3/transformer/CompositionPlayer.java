@@ -909,6 +909,10 @@ public final class CompositionPlayer extends SimpleBasePlayer {
       return;
     }
     this.scrubbingModeEnabled = scrubbingModeEnabled;
+    // Klipp: order the audio gate with seeks on the sequences' shared playback
+    // looper. Capture this graph, since replacing a composition replaces it.
+    PlaybackAudioGraphWrapper graph = playbackAudioGraphWrapper;
+    playbackThreadHandler.post(() -> graph.klippSetScrubbing(scrubbingModeEnabled));
     if (scrubbingModeEnabled) {
       this.playWhenReadyBeforeScrubbingEnabled = this.playWhenReady;
     }
@@ -1532,6 +1536,7 @@ public final class CompositionPlayer extends SimpleBasePlayer {
     // PlaybackAudioGraphWrapper needs to be recreated everytime a new composition is set.
     if (compositionPlayerInternalPrepared) {
       playbackAudioGraphWrapper = new PlaybackAudioGraphWrapper(audioMixerFactory, finalAudioSink);
+      playbackAudioGraphWrapper.klippScrubbing = scrubbingModeEnabled; // Klipp
       checkNotNull(compositionPlayerInternal)
           .replacePlaybackAudioGraphWrapper(playbackAudioGraphWrapper);
       return;

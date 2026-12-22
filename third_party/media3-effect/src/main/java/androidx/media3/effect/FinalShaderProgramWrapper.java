@@ -663,6 +663,11 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       finishFromNs = System.nanoTime();
       android.opengl.GLES20.glFinish();
     }
+    // Klipp: give sibling monitor chains a bounded chance to queue together.
+    KlippPrecision.ScrubSwap swap = KlippPrecision.scrubSwap;
+    if (swap != null) {
+      swap.beforeSwap(eglPresentationTimeNs);
+    }
     EGLExt.eglPresentationTimeANDROID(eglDisplay, outputEglSurface, eglPresentationTimeNs);
     boolean queued = EGL14.eglSwapBuffers(eglDisplay, outputEglSurface);
     if (queued && receipt != null) {

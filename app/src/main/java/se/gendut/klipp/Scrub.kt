@@ -312,6 +312,7 @@ fun Modifier.monitorTouch(
             if (d.getDistance() > viewConfiguration.touchSlop) moved = true
             if (!scrubbing && !stepped && !multi && ev.changes.count { it.pressed } == 1 && abs(d.x) > viewConfiguration.touchSlop && abs(d.x) > abs(d.y)) {
                 scrubbing = true
+                state.scrubFinger = true
                 state.playing = false
                 tiers.start(c.position.x, down.position.y, state.playhead.toDouble())
                 leash.start(c.position.x, c.uptimeMillis)
@@ -326,6 +327,7 @@ fun Modifier.monitorTouch(
                 c.consume()
             }
         } } finally {
+            if (scrubbing) state.scrubFinger = false
             if (holding) onHold?.invoke(false)
         }
         if (scrubbing) onTier(0)

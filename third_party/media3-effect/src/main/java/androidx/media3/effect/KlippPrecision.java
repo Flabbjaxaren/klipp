@@ -40,6 +40,12 @@ public final class KlippPrecision {
   }
   @androidx.annotation.Nullable public static volatile MonitorHold monitorHold;
 
+  /** Klipp: rendezvous of monitor surfaces for one layered drag seek. */
+  public interface ScrubSwap {
+    void beforeSwap(long presentNs);
+  }
+  @androidx.annotation.Nullable public static volatile ScrubSwap scrubSwap;
+
   private KlippPrecision() {}
 
   /** Floating point (RGBA16F) in all texture pools when the context supports it. Default: on. */

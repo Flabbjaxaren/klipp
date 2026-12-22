@@ -874,7 +874,9 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                             // (a finger held still wanders: the playhead doesn't, see FingerLeash)
                             val leash = FingerLeash.of(this)
                             val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
-                            when {
+                            val tracking = centered || down.position.y < bottom
+                            if (tracking) state.scrubFinger = true
+                            try { when {
                                 centered -> {
                                     var raw = state.playhead.coerceIn(0f, total)
                                     fun to(x: Float, ms: Long) {
@@ -925,7 +927,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                                     val v = if (ended) -vt.calculateVelocity().x else 0f
                                     flingJob[0] = stripScope.launch { runOn(v) { d -> panBy(d) } }
                                 }
-                            }
+                            } } finally { if (tracking) state.scrubFinger = false }
                         }
                     }
             ) {

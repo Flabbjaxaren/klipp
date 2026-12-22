@@ -69,10 +69,10 @@ object GlStill {
      * [src] graded with [grade] and [look] (code values, as playback's chain sees them), null when this path doesn't
      * work (then the caller uses its own). Blocks until the image is done.
      */
-    fun apply(src: Bitmap, grade: ClipGrade, look: Look, filmRef: Int = 0): Bitmap? {
+    fun apply(src: Bitmap, grade: ClipGrade, look: Look, filmRef: Int = 0, filmUs: Long = 0L): Bitmap? {
         if (broken != null) return null
         val ctx = app ?: return null
-        val task = FutureTask { runCatching { render(ctx, src, grade, look, filmRef) }.getOrElse { e ->
+        val task = FutureTask { runCatching { render(ctx, src, grade, look, filmRef, filmUs) }.getOrElse { e ->
             broken = e.message ?: e.javaClass.simpleName
             se.gendut.klipp.CrashReport.note("still film off: $broken")
             freeAll()
@@ -93,21 +93,21 @@ object GlStill {
         if (!FilmGl.floatTargets()) error("no float render targets")
     }
 
-    private fun render(ctx: android.content.Context, src0: Bitmap, grade: ClipGrade, look: Look, filmRef: Int): Bitmap? {
+    private fun render(ctx: android.content.Context, src0: Bitmap, grade: ClipGrade, look: Look, filmRef: Int, filmUs: Long): Bitmap? {
         // GLUtils.texSubImage2D can reject a packed 10-bit bitmap with
         // GL_INVALID_ENUM. Expand to half floats before upload so we keep
         // the extra precision and do not disable Film for the session.
         val packed = android.os.Build.VERSION.SDK_INT >= 33 && src0.config == Bitmap.Config.RGBA_1010102
-        if (!packed && src0.config != Bitmap.Config.HARDWARE) return renderBitmap(ctx, src0, grade, look, filmRef)
+        if (!packed && src0.config != Bitmap.Config.HARDWARE) return renderBitmap(ctx, src0, grade, look, filmRef, filmUs)
         val copy = src0.copy(Bitmap.Config.RGBA_F16, false) ?: return null
         return try {
-            renderBitmap(ctx, copy, grade, look, filmRef)
+            renderBitmap(ctx, copy, grade, look, filmRef, filmUs)
         } finally {
             copy.recycle()
         }
     }
 
-    private fun renderBitmap(ctx: android.content.Context, src: Bitmap, grade: ClipGrade, look: Look, filmRef: Int): Bitmap? {
+    private fun renderBitmap(ctx: android.content.Context, src: Bitmap, grade: ClipGrade, look: Look, filmRef: Int, filmUs: Long): Bitmap? {
         ensureContext()
         val sw = src.width; val sh = src.height
         if (sw != w || sh != h) {
@@ -149,7 +149,7 @@ object GlStill {
         for (s in stages) {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, otherFbo)
             GLES20.glViewport(0, 0, w, h)
-            s.program.drawFrame(cur, 0)
+            s.program.drawFrame(cur, filmUs)
             val t = cur; cur = other; other = t
             val f = curFbo; curFbo = otherFbo; otherFbo = f
         }

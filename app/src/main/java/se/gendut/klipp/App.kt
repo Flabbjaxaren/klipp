@@ -630,7 +630,7 @@ private fun KlippAppContent(
     }
     // on the color page playback goes round in the clip being graded, never on through the timeline; so too while a
     // video clip's own panel (its picture) is open
-    if (controller != null && playback != null) PlaybackSync(controller, playback, state,
+    if (controller != null && playback != null) PlaybackSync(controller, playback, state, grades = gs,
         loopRange = {
             val clip = when {
                 gs.active -> currentColorClip(colorClipsOf(controller), state)

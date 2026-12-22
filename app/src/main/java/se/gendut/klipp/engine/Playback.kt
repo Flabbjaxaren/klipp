@@ -1344,6 +1344,7 @@ class ProgramPlayback(private val context: Context) {
      * [ScrubHandoff]). Returns its id.
      */
     fun scrubSeek(sec: Double): Int {
+        endDrag()
         val paused = !wantsPlayback && cutFps > 0.0 && needsBasePick(sec)
         handoffSince = nowMs()
         val slot = slotUsOf(sec)
@@ -1637,6 +1638,7 @@ class ProgramPlayback(private val context: Context) {
     var hasContent = false
         private set
     private var lastKey: String? = null
+    internal val scrubKey get() = lastKey
     private var lastSnapshot: Snapshot? = null
     private var lastUriOf: ((Long) -> Uri?)? = null
     private var times: List<TimeBase> = emptyList()
@@ -1875,7 +1877,9 @@ class ProgramPlayback(private val context: Context) {
             frameShown = false
             hint(positionSec)
             playOriginUs = Math.round((built.plan?.origin ?: 0.0) * 1e6)
+            MainFrames.released.clear()
             MainFrames.originUs = playOriginUs
+            MainFrames.clipTime = times.firstOrNull()
             pick.clear(); pausedSec = null; picking = false
             // the mix at the project's sample rate: Media3 took the first input's, a gap's silence at 44.1 kHz whenever a
             // track began with one – every clip was resampled to it, the output back to the phone's 48 kHz, and the
@@ -1977,6 +1981,29 @@ class ProgramPlayback(private val context: Context) {
         return reload(positionSec)
     }
 
+    internal fun endDrag() {
+        if (!disposed && player.isScrubbingModeEnabled) player.isScrubbingModeEnabled = false
+    }
+
+    /** The drag's own seek, on and on: Media3's scrubbing mode runs the newest once the one before has shown its frame. */
+    internal fun dragSeek(sec: Double) {
+        if (disposed || !hasContent || wantsPlayback) return
+        if (handoff.awaitsDrawn) cancelHandoff()
+        hint(sec)
+        Occlusion.clear()
+        coveredCuts?.resetBackdrop()
+        val held = pick.active && !pick.dragging
+        pick.drag(); pausedSec = null; picking = false; main.removeCallbacks(pickTimeout)
+        val at = inside(sec)
+        val grid = FrameGrid(cutFps)
+        val slot = Math.round(at * cutFps)
+        val ms = if (CutSeek.firstSlot(grid.timeOf(slot), cuts)) seekMs(at)
+            else (grid.dragStartUs(slot) + FrameGrid.LEAD_US) / 1000
+        if (!player.isScrubbingModeEnabled) player.isScrubbingModeEnabled = true
+        if (held && ms == player.currentPosition) player.seekTo(ms + 1)
+        player.seekTo(ms)
+    }
+
     /** Rebuild both the video renderer and continuous mix at the same position.
      * update() carries playWhenReady across the replacement and registers the mix seek. */
     internal fun recoverBuffering(): String? {
@@ -2053,7 +2080,7 @@ class ProgramPlayback(private val context: Context) {
         // (a paused pick left the player before the playhead: playback starts at the playhead)
         seekTrace("start at $positionSec s: from $from, pausedSec $pausedSec, pos ${positionSec()}")
         // (F68: started before the playhead – the continuous mix is silent until it and starts there)
-        if (mix || ended || from != positionSec || pausedSec != null || kotlin.math.abs(from - positionSec()) > 0.05) plainSeek(from, positionSec.takeIf { from < it }, start = mix, fresh = fresh)
+        if (pick.dragging || mix || ended || from != positionSec || pausedSec != null || kotlin.math.abs(from - positionSec()) > 0.05) plainSeek(from, positionSec.takeIf { from < it }, start = mix, fresh = fresh)
         playWhenPrepared()
         return null
     }
@@ -3006,6 +3033,14 @@ fun Look.applyTo(src: android.graphics.Bitmap): android.graphics.Bitmap {
 object MainFrames {
     internal val released = se.gendut.klipp.ReleasedFrames(kind = "mainreleased")
     @Volatile var originUs = 0L
+    internal var clipTime: TimeBase? = null
+
+    /** Undo the renderer offset removed by TimeBase.seconds. Film runs before grid presentation. */
+    internal fun filmUs(at: Double, sourceIn: Double, speed: Double): Long {
+        val offset = clipTime?.last?.let { it.first - Math.round(it.second * 1e6) } ?: 0L
+        val lead = minOf(FrameGrid.LEAD_US, Math.round(sourceIn * 1e6)).coerceAtLeast(0L)
+        return Math.round(at * 1e6 + lead / kotlin.math.abs(speed).coerceAtLeast(1e-6)) - originUs + offset
+    }
 }
 
 /**

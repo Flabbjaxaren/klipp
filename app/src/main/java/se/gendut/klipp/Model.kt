@@ -680,7 +680,7 @@ class EditorState(initial: List<Clip> = initialClips()) {
     /** Live values for the selected clip while a slider/gesture is dragged (previewed in the image). */
     var live by mutableStateOf<ClipProps?>(null)
     var liveToken = 0
-    /** The playhead is moved by hand (scrubbing) – the program monitor shows stills meanwhile. */
+    /** The playhead is moved by hand (scrubbing) – the program monitor follows the drag. */
     var scrubbing by mutableStateOf(false)
     /**
      * After 700 ms of waiting for a scrub landing: the program monitor keeps the still – a sharp one, as at
@@ -708,6 +708,15 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var pictureAt by mutableStateOf<Float?>(null)
     /** The scrub preview draws a picture of its own over the player's (then the picture's time is its to tell). */
     var previewCovers = false
+    internal var scrubFinger by mutableStateOf(false)
+    internal val dragSeeks = HashMap<String, (Double) -> Unit>()
+    internal val dragSurfaces = HashMap<String, (Double) -> ((Long) -> Boolean)?>()
+    /** Null when invisible at this target, otherwise whether its texture has caught up. */
+    internal val dragLayers = HashMap<String, (Double) -> Boolean?>()
+    internal val layerFilmUs = HashMap<String, (Long, Double) -> Long?>()
+    internal var playerScrub by mutableStateOf(false)
+    internal var dragTarget by mutableStateOf<Double?>(null)
+    internal var hidePlayer by mutableStateOf(false)
     /** While a clip edge is trimmed: the frame at the edit point (source time), as in other editing programs. */
     var trimView by mutableStateOf<TrimView?>(null)
     /** Each audio clip's level and its keyframes (the volume line on the clips). */

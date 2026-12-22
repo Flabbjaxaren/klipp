@@ -11,6 +11,9 @@ class FrameGrid(fps: Double) {
     /** Where slot [slot] is on the timeline (µs). */
     fun timeOf(slot: Long): Long = Math.round(slot * stepUs)
 
+    /** First microsecond past the previous slot's inclusive half-frame. */
+    internal fun dragStartUs(slot: Long) = (timeOf(slot - 1) + tolUs + 1).coerceAtLeast(0L)
+
     /** The first slot at or after [tUs] (timeline µs). */
     fun slotAtOrAfter(tUs: Long): Long = Math.ceil(tUs * fpsV / 1e6 - 1e-6).toLong()
 

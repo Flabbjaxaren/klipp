@@ -355,7 +355,7 @@ fun ClipScrubStrip(state: EditorState, clip: ColorClip, track: ClosedFloatingPoi
     val clipRef = androidx.compose.runtime.rememberUpdatedState(clip)
     BoxWithConstraints(
         modifier.clip(RoundedCornerShape(14.dp)).background(K.SurfaceHigh).testTag("scrub")
-            .scrubGesture { x, w, first ->
+            .scrubGesture(state) { x, w, first ->
                 val c = clipRef.value
                 val l = (c.end - c.start).coerceAtLeast(FRAME)
                 // whole frames, within the clip (the last frame starts one frame before the end)
@@ -422,7 +422,7 @@ private fun ScrubTc(state: EditorState, start: Float, len: Float) {
 private fun Float.roundToIntCompat(): Int = kotlin.math.round(this).toInt()
 
 /** Press and drag horizontally: [onPos] (x, width, first) – vertical is left to the page's scrolling. */
-private fun Modifier.scrubGesture(onPos: (Float, Float, Boolean) -> Unit): Modifier =
+private fun Modifier.scrubGesture(state: EditorState, onPos: (Float, Float, Boolean) -> Unit): Modifier =
     this.pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown()
@@ -430,15 +430,18 @@ private fun Modifier.scrubGesture(onPos: (Float, Float, Boolean) -> Unit): Modif
             // (a finger held still wanders, and rolls as it lifts: see FingerLeash)
             val leash = FingerLeash.of(this)
             leash.start(down.position.x, down.uptimeMillis)
-            onPos(down.position.x, size.width.toFloat(), true)
-            while (true) {
-                val ev = awaitPointerEvent()
-                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                if (!ch.pressed) { if (leash.rolled(ch.uptimeMillis)) onPos(leash.lift(ch.uptimeMillis), size.width.toFloat(), false); break }
-                if (ch.positionChanged()) {
-                    ch.consume()
-                    onPos(leash.at(ch.position.x, ch.uptimeMillis), size.width.toFloat(), false)
+            state.scrubFinger = true
+            try {
+                onPos(down.position.x, size.width.toFloat(), true)
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!ch.pressed) { if (leash.rolled(ch.uptimeMillis)) onPos(leash.lift(ch.uptimeMillis), size.width.toFloat(), false); break }
+                    if (ch.positionChanged()) {
+                        ch.consume()
+                        onPos(leash.at(ch.position.x, ch.uptimeMillis), size.width.toFloat(), false)
+                    }
                 }
-            }
+            } finally { state.scrubFinger = false }
         }
     }

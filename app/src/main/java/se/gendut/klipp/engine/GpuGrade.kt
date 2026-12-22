@@ -41,10 +41,10 @@ object GpuGrade {
      */
     fun apply(src: Bitmap, grade: ClipGrade?, look: Look, keyOf: Int? = null, filmColorOnly: Boolean = false,
               /** The short side of the clip's original (the film's sizes in pixels, see [FilmFx.Frame]); 0 = unknown. */
-              filmRef: Int = 0): Bitmap? {
+              filmRef: Int = 0, filmUs: Long = 0L): Bitmap? {
         // a film node: the whole chain through playback's own GPU programs, so the still is the played picture (the
         // film's couplers, halation and sharpening work across neighbouring pixels – a LUT was a few code values off)
-        if (keyOf == null && grade != null && GlStill.wants(grade)) GlStill.apply(src, grade, look, filmRef)?.let { return it }
+        if (keyOf == null && grade != null && GlStill.wants(grade)) GlStill.apply(src, grade, look, filmRef, filmUs)?.let { return it }
         if (android.os.Build.VERSION.SDK_INT < 33 || !supported || broken) return null
         // the full film (grain, halation, diffusion) only exists on the CPU and in playback's GL path
         if (!filmColorOnly && grade?.chain?.any { !it.isNeutral && it.film != null } == true) return null

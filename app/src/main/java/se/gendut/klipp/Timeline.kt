@@ -1262,6 +1262,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                         val scrubEdges = centerCands.sorted()
                         var lastScrubPh = state.playhead
                         fun scrubTo(t: Float) {
+                            state.scrubFinger = true
                             val lo = min(lastScrubPh, t); val hi = max(lastScrubPh, t)
                             if (lastSnap == null && scrubEdges.any { it > lo && it <= hi }) haptics.tick()
                             lastScrubPh = t
@@ -2095,6 +2096,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                         abandonGesture()
                         throw e
                       } finally {
+                        state.scrubFinger = false
                         touching[0] = false
                         // however the gesture ended (lifted, two fingers, a tap on a clip): a playhead it moved or stopped stands on
                         // a whole frame

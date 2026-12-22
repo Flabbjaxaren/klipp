@@ -31,7 +31,7 @@ import kotlin.math.roundToInt
  * rests or lifts. Without a cache (yet) the nearest keyframe is used as before.
  */
 object ScrubFrames {
-    const val SIZE = 320
+    const val SIZE = 640
     const val PER_SEC = 6
     /** Files longer than this aren't built (it takes too long; keyframes will have to do). */
     private const val MAX_SEC = 30 * 60
@@ -52,7 +52,7 @@ object ScrubFrames {
     /** Scrub frames whose file couldn't be read (missing, damaged). */
     private val unreadable = ConcurrentHashMap.newKeySet<String>()
     private val memory = object : LinkedHashMap<String, ImageBitmap>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > 72
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > 32
     }
     private val builder = Executors.newSingleThreadExecutor { r -> Thread(r, "scrub-build").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }.asCoroutineDispatcher()
     private val reader = Executors.newSingleThreadExecutor { r -> Thread(r, "scrub-read").apply { isDaemon = true } }.asCoroutineDispatcher()
@@ -64,7 +64,8 @@ object ScrubFrames {
      * The folder name of [key]'s frames. It was the key's String.hashCode and length, which two addresses can share:
      * the second file was shown the first one's frames (or its build filled the first one's folder with its own).
      */
-    internal fun dirName(key: String) = "s_" + CacheNames.id(key)
+    internal fun dirName(key: String) = PREFIX + CacheNames.id(key)
+    private const val PREFIX = "s2_"
     private fun dirOf(key: String) = File(root, dirName(key))
 
     /**
@@ -89,12 +90,9 @@ object ScrubFrames {
     /** Whether [key]'s frames are all built (read from the folder by [indexOf]). */
     internal fun isDone(key: String) = key in done
 
-    /**
-     * Removes the folders named the old way (by the hash code): they can't be told apart from another file's, so their
-     * frames are built again instead of read.
-     */
+    /** Drop earlier sizes and the original hash-code folders. */
     internal fun sweep() {
-        root?.listFiles()?.forEach { if (it.isDirectory && !it.name.startsWith("s_")) it.deleteRecursively() }
+        root?.listFiles()?.forEach { if (it.isDirectory && !it.name.startsWith(PREFIX)) it.deleteRecursively() }
     }
 
     /** Delete old files' frames when the cache gets too big (least recently used first). */
@@ -170,12 +168,12 @@ object ScrubFrames {
                 while (paused) kotlinx.coroutines.delay(200)
                 if (pts + 1e-4 < next) return@decode
                 next = (Math.floor(pts / step + 1e-6) + 1) * step
-                val ms = (pts * 1000).roundToInt().toLong()
+                val ms = Math.round(pts * 1e6) / 1000 // FilmGl seeds with truncated milliseconds
                 if (m.containsKey(ms)) return@decode
                 val bmp = Headroom.fix(src, small(img, v.rotation, yuv)) ?: return@decode
                 val f = File(d, "$ms.jpg")
                 val tmp = File(d, "$ms.tmp")
-                tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 72, it) }
+                tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
                 bmp.recycle()
                 if (tmp.renameTo(f)) m[ms] = true
             }
@@ -203,10 +201,42 @@ object ScrubFrames {
         }
     }
 
-    /**
-     * The YUV image from the decoder → small ARGB image: luma as the mean of 2×2 samples, color from the nearest
-     * chroma sample (the file's color standard and range), rotated the way the file should be displayed.
-     */
+    // Each output pixel integrates its own footprint, including fractional edge samples.
+    // In a 4:2:0 plane one sample spans two luma pixels in each direction.
+    private class Axis(offset: Int, extent: Int, count: Int, scale: Int) {
+        val first = IntArray(count)
+        val weights = Array(count) { i ->
+            val start = (offset + i.toDouble() * extent / count) / scale
+            val end = (offset + (i + 1.0) * extent / count) / scale
+            first[i] = start.toInt()
+            FloatArray(Math.ceil(end).toInt() - first[i]) { j ->
+                val x = first[i] + j
+                ((minOf(x + 1.0, end) - maxOf(x.toDouble(), start)) / (end - start)).toFloat()
+            }
+        }
+    }
+
+    private class Samples(plane: Image.Plane, val x: Axis, val y: Axis) {
+        private val data = plane.buffer
+        private val base = data.position()
+        private val row = plane.rowStride
+        private val step = plane.pixelStride
+
+        fun at(i: Int, j: Int): Float {
+            val wx = x.weights[i]
+            val wy = y.weights[j]
+            var offset = base + y.first[j] * row + x.first[i] * step
+            var sum = 0f
+            for (v in wy) {
+                var line = 0f
+                for (u in wx.indices) line += wx[u] * (data.get(offset + u * step).toInt() and 255)
+                sum += line * v
+                offset += row
+            }
+            return sum
+        }
+    }
+
     internal fun small(img: Image, rotation: Int, yuv: Yuv = Yuv(false, 1.793f, 0.213f, 0.533f, 2.112f)): Bitmap? {
         if (img.format != ImageFormat.YUV_420_888) return null
         val crop = img.cropRect
@@ -215,23 +245,19 @@ object ScrubFrames {
         val sc = SIZE.toFloat() / maxOf(w, h)
         val ow = (w * sc).roundToInt().coerceAtLeast(1)
         val oh = (h * sc).roundToInt().coerceAtLeast(1)
-        val yP = img.planes[0]; val uP = img.planes[1]; val vP = img.planes[2]
-        val yB = yP.buffer; val uB = uP.buffer; val vB = vP.buffer
-        val yRs = yP.rowStride; val yPs = yP.pixelStride
-        val uRs = uP.rowStride; val uPs = uP.pixelStride
-        val vRs = vP.rowStride; val vPs = vP.pixelStride
+        val planes = img.planes
+        val y = Samples(planes[0], Axis(crop.left, w, ow, 1), Axis(crop.top, h, oh, 1))
+        val cx = Axis(crop.left, w, ow, 2)
+        val cy = Axis(crop.top, h, oh, 2)
+        val u = Samples(planes[1], cx, cy)
+        val v = Samples(planes[2], cx, cy)
         val px = IntArray(ow * oh)
-        val fx = w.toFloat() / ow; val fy = h.toFloat() / oh
         for (oy in 0 until oh) {
-            val sy = crop.top + minOf(h - 2, (oy * fy).toInt())
             for (ox in 0 until ow) {
-                val sx = crop.left + minOf(w - 2, (ox * fx).toInt())
-                val y0 = sy * yRs + sx * yPs
-                val yy = ((yB.get(y0).toInt() and 255) + (yB.get(y0 + yPs).toInt() and 255) +
-                    (yB.get(y0 + yRs).toInt() and 255) + (yB.get(y0 + yRs + yPs).toInt() and 255)) / 4
-                val cu = (uB.get((sy / 2) * uRs + (sx / 2) * uPs).toInt() and 255) - 128
-                val cv = (vB.get((sy / 2) * vRs + (sx / 2) * vPs).toInt() and 255) - 128
-                val l = if (yuv.full) yy.toFloat() else 1.164f * (yy - 16)
+                val yy = y.at(ox, oy)
+                val cu = u.at(ox, oy) - 128
+                val cv = v.at(ox, oy) - 128
+                val l = if (yuv.full) yy else 1.164f * (yy - 16)
                 val r = (l + yuv.rv * cv).roundToInt().coerceIn(0, 255)
                 val g = (l - yuv.gu * cu - yuv.gv * cv).roundToInt().coerceIn(0, 255)
                 val b = (l + yuv.bu * cu).roundToInt().coerceIn(0, 255)

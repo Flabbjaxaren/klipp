@@ -895,7 +895,7 @@ data class ClipGrade(
      * the sharpening's halo came out as many times wider as the picture is smaller, and the grain weaker. 0 = [src] is
      * the picture itself.
      */
-    fun applyTo(src: android.graphics.Bitmap, keyOf: Int? = null, filmRef: Int = 0): android.graphics.Bitmap {
+    fun applyTo(src: android.graphics.Bitmap, keyOf: Int? = null, filmRef: Int = 0, filmUs: Long = 0L): android.graphics.Bitmap {
         val w = src.width; val h = src.height
         val px = IntArray(w * h)
         src.getPixels(px, 0, w, 0, 0, w, h)
@@ -936,7 +936,7 @@ data class ClipGrade(
                 // (blended with the node's output by the node's mix × key, as the GPU's last film pass does)
                 p.film?.let { f ->
                     val before = img
-                    val filmed = FilmFx.applyEncoded(FilmFx.setup(f), img, w, h, 0L, filmRef)
+                    val filmed = FilmFx.applyEncoded(FilmFx.setup(f), img, w, h, filmUs, filmRef)
                     img = if (p.mix >= 0.9999f && keys == null) filmed
                         else FloatArray(filmed.size) { i -> before[i] + (filmed[i] - before[i]) * p.mix * (keys?.get(i / 3) ?: 1f) }
                 }

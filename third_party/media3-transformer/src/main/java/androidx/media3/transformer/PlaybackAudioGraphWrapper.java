@@ -55,6 +55,23 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
   private final Supplier<Thread> thread;
 
   private @MonotonicNonNull AudioGraph audioGraph;
+  // Klipp: shared by this composition's sequence renderers only. Keep seek/reset
+  // ordering intact, but don't decode, mix or prime the final sink during a drag.
+  boolean klippScrubbing;
+  private long klippDeferredSeekUs = C.TIME_UNSET;
+
+  void klippSetScrubbing(boolean enabled) {
+    checkThread();
+    klippScrubbing = enabled;
+    if (!enabled && klippDeferredSeekUs != C.TIME_UNSET) {
+      // The audio renderers took no input. Reset once, even if the caller
+      // resumes directly without a separate landing seek.
+      startSeek(klippDeferredSeekUs);
+      endSeek();
+      klippDeferredSeekUs = C.TIME_UNSET;
+    }
+  }
+
   private int audioGraphInputsCreated;
   private int inputAudioSinksCreated;
   private boolean hasRegisteredPrimaryFormat;
@@ -196,6 +213,10 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       positionUs = 0;
     }
     stopRendering();
+    if (klippScrubbing) {
+      klippDeferredSeekUs = positionUs;
+      return;
+    }
     checkNotNull(audioGraph).blockInput();
     checkNotNull(audioGraph).flush(positionUs);
     finalAudioSink.flush();
@@ -206,7 +227,9 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
   /** Handles the steps that need to be executed for a seek after seeking the upstream players. */
   public void endSeek() {
     checkThread();
-    checkNotNull(audioGraph).unblockInput();
+    if (!klippScrubbing) {
+      checkNotNull(audioGraph).unblockInput();
+    }
   }
 
   /** Updates the {@link AudioAttributes} on the {@linkplain #finalAudioSink final audio sink}. */
@@ -262,7 +285,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
     @Override
     public long getCurrentPositionUs(boolean sourceEnded) {
       checkThread();
-      return finalAudioSink.getCurrentPositionUs(sourceEnded);
+      return klippScrubbing ? AudioSink.CURRENT_POSITION_NOT_SET : finalAudioSink.getCurrentPositionUs(sourceEnded);
     }
 
     @Override
