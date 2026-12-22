@@ -705,6 +705,15 @@ object CompositionBuilder {
         return q.video.any { it.clips.isNotEmpty() } || q.captions.isNotEmpty()
     }
 
+    /** Cheap preflight. The final rendered samples also catch silent source files and cancellation between channels. */
+    fun hasSound(s: Snapshot, master: Float): Boolean {
+        val q = s.sequence ?: return false
+        val solo = q.audio.any { it.solo }
+        return q.duration > 0 && q.audio.any { track ->
+            trackPlays(track, solo, master) && track.clips.any { it.enabled }
+        }
+    }
+
     /**
      * Does the export need a black picture under its text: titles or captions, but no picture sequence ([videoSeqs] = the
      * layers' sequences). Only the whole timeline's export – the preview draws the text itself (and plays without a picture
@@ -2312,8 +2321,11 @@ class SourcePlayback(context: Context) {
     var currentItem: Long? = null
         private set
 
+    private var currentUri: Uri? = null
+
     fun open(item: Long, uri: Uri, startSec: Double) {
-        if (currentItem != item || player.playbackState == androidx.media3.common.Player.STATE_IDLE) {
+        if (currentItem != item || currentUri != uri || player.playbackState == androidx.media3.common.Player.STATE_IDLE) {
+            currentUri = uri
             player.setMediaItem(MediaItem.fromUri(uri), (startSec * 1000).roundToLong())
             player.prepare()
             currentItem = item
@@ -2355,10 +2367,20 @@ object Exporter {
         onProgress: (Int) -> Unit,
     ): Result<Uri> {
         lastResult = null
+        val effective = if (settings.soundOnly) {
+            val q = s.sequence
+            val rate = q?.sampleRate?.takeIf { it > 0 } ?: 48000
+            val spec = SoundOutput(settings, rate, q?.mono == true)
+            val plan = ExportPlan.resolve(settings, 0, 0, s.fps, false, false, false, PhoneEncoders,
+                hasSound = CompositionBuilder.hasSound(s, master), soundSupported = spec.supported(),
+                wavTooLarge = spec.wavTooLarge(q?.duration ?: 0.0, rate))
+            plan.errors.firstOrNull()?.let { return Result.failure(IllegalStateException(se.gendut.klipp.exportIssueText(it, plan))) }
+            plan.effective
+        } else settings
         // separate effect chains for the export (released when it is done)
         val fx = FxRegistry()
         try {
-            return exportWith(context, s, uriOf, name, look, master, grades, fx, settings, side, onProgress, boostDb)
+            return exportWith(context, s, uriOf, name, look, master, grades, fx, effective, side, onProgress, boostDb)
         } finally {
             fx.free(fx.takeAll())
         }
@@ -2386,7 +2408,7 @@ object Exporter {
         boostDb: Float = 0f,
     ): Result<Uri> {
         // the blank image (a black base under titles and captions without a picture, see CompositionBuilder.blankBase)
-        BlankFrame.init(context)
+        if (!settings.soundOnly) BlankFrame.init(context)
         // the sources read in full first (F08): what they hold now, by its hash – a source that can't be read stops the
         // export; one whose content changed meanwhile gets a new generation, so nothing made of the old file is used
         val sources = sourcesOf(s, uriOf)
@@ -2445,7 +2467,7 @@ object Exporter {
                     }
             }
             // the freeze frames must exist (otherwise they became gaps in the file)
-            runCatching { FrameHolds.await(context, FrameHolds.holdsOf(s, xUriOf)) }.onFailure { return Result.failure(it) }
+            if (!settings.soundOnly) runCatching { FrameHolds.await(context, FrameHolds.holdsOf(s, xUriOf)) }.onFailure { return Result.failure(it) }
             // the reversed clips' files likewise (otherwise they played forwards in the file)
             runCatching { Reversals.await(context, s, xUriOf) }.onFailure { return Result.failure(it) }
             // audio clips of a file's second, third … stream: their stand-ins (otherwise they played the first stream; one
@@ -2457,19 +2479,25 @@ object Exporter {
             runCatching { FrameSnap.await(context, s, xUriOf) }
             // (F68, test builds: the sound mixed by the continuous core, once for every attempt below; a failure fails the
             // export – a project it can't play is exported the old way, the reason noted)
-            val mix = if (!se.gendut.klipp.engine.mix.ContinuousAudio.export || !settings.audio) null else try {
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            val mix = if (!settings.soundOnly && (!se.gendut.klipp.engine.mix.ContinuousAudio.export || !settings.audio)) null else try {
                 se.gendut.klipp.engine.mix.ContinuousExport.render(
                     context, s, xUriOf, master, s.sequence?.sampleRate?.takeIf { it > 0 } ?: 48000, note = { se.gendut.klipp.CrashReport.note(it) },
                     // (the dialog says it: the sound is mixed first, how far)
-                    progress = { ExportJobs.mixing(Math.round(it * 100)) },
+                    progress = { fraction ->
+                        if (settings.soundOnly) main.post { onProgress(Math.round(fraction * 65)) }
+                        else ExportJobs.mixing(Math.round(fraction * 100))
+                    },
                     boostDb = boostDb,
                 )
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { return Result.failure(e) }
             try {
-                val result = exportAttempts(context, s, xUriOf, name, look, master, grades, fx, settings, side, onProgress, mix)
+                val result = if (settings.soundOnly) exportSound(context, s, name, settings, mix) { pc ->
+                    main.post { onProgress(65 + pc / 3) }
+                } else exportAttempts(context, s, xUriOf, name, look, master, grades, fx, settings, side, onProgress, mix)
                 if (liveAudio && result.isSuccess)
                     lastResult = listOfNotNull(lastResult, Str.t(R.string.export_audio_live_fallback)).joinToString(" · ")
-                if (result.isSuccess && FilmGl.colorOnly.get() != filmFallbacks)
+                if (!settings.soundOnly && result.isSuccess && FilmGl.colorOnly.get() != filmFallbacks)
                     lastResult = listOfNotNull(lastResult, Str.t(R.string.export_film_color_only)).joinToString(" · ")
                 return result
             } finally {
@@ -2480,6 +2508,29 @@ object Exporter {
             sourcesCheck = null
             watch?.stop()
             frozen?.release()
+        }
+    }
+
+    private suspend fun exportSound(
+        context: Context, s: Snapshot, name: String, settings: ExportSettings,
+        mix: se.gendut.klipp.engine.mix.ContinuousExport.Mix?, progress: (Int) -> Unit,
+    ): Result<Uri> {
+        if (mix == null) return Result.failure(IllegalStateException(Str.t(R.string.sound_mix_unsupported)))
+        if (mix.file == null) return Result.failure(IllegalStateException(Str.t(R.string.sound_empty)))
+        val spec = SoundOutput(settings, mix.rate, s.sequence?.mono == true)
+        val title = SoundFormat.title(name)
+        return runCatching {
+            val out = File.createTempFile("export_", ".${spec.format.ext}", context.cacheDir)
+            try {
+                withContext(Dispatchers.IO) {
+                    SoundExport.encode(mix, out, title, spec, { ensureActive() }, progress)
+                }
+                sourcesCheck?.invoke()?.let { throw SourceChangedException(it) }
+                withContext(Dispatchers.IO) {
+                    ensureActive()
+                    publish(context, out, title, coroutineContext[kotlinx.coroutines.Job], spec.format)
+                }
+            } finally { out.delete() }
         }
     }
 
@@ -2749,18 +2800,7 @@ object Exporter {
                     se.gendut.klipp.CrashReport.note("HDR verification failed ($target): $e")
                     throw IllegalStateException(Str.t(R.string.playback_hdr_invalid, target), e)
                 }
-                // the folder chosen for exports; one that can't be reached (its grant taken back, the card out, the
-                // folder gone) is said, and the file goes to Movies/Klipp rather than being lost after the whole render
-                val tree = ExportPlace.load(context)
-                val usable = runCatching { ExportPlace.usable(context) }.getOrNull()
-                val folder = usable?.let { t -> runCatching { createInFolder(context, t, name) }.onFailure { se.gendut.klipp.CrashReport.note("export: chosen folder not written: ${it.message}") }.getOrNull() }
-                fun movies(): Uri {
-                    if (job?.isActive == false) throw kotlinx.coroutines.CancellationException("export cancelled")
-                    if (tree != null) lastResult = listOfNotNull(lastResult, Str.t(R.string.playback_place_unreachable, ExportPlace.label(context, tree))).joinToString(" · ")
-                    return saveToMovies(context, out, name) { job?.isActive == false }
-                }
-                if (folder == null) movies()
-                else ExportPublish.folderOrMovies(context, ExportPublish.Folder(context, folder), out, { job?.isActive == false }, ::movies)
+                publish(context, out, name, job, null)
             }.let { r ->
                 // (a failure here is the save's: the file was made – it is not encoded again, see ExportAttempts)
                 val e = r.exceptionOrNull()
@@ -2769,10 +2809,25 @@ object Exporter {
         }
     }
 
-    /** A new file [name].mp4 in the chosen folder [tree] (Android adds " (1)" to a name already taken). */
-    private fun createInFolder(context: Context, tree: Uri, name: String): Uri {
+    private fun publish(context: Context, out: File, name: String, job: kotlinx.coroutines.Job?, sound: SoundFormat?): Uri {
+        // the folder chosen for exports; one that can't be reached (its grant taken back, the card out, the
+        // folder gone) is said, and the finished file goes to MediaStore
+        val tree = ExportPlace.load(context)
+        val usable = runCatching { ExportPlace.usable(context) }.getOrNull()
+        val folder = usable?.let { t -> runCatching { createInFolder(context, t, name, sound) }.onFailure { se.gendut.klipp.CrashReport.note("export: chosen folder not written: ${it.message}") }.getOrNull() }
+        fun movies(): Uri {
+            if (job?.isActive == false) throw kotlinx.coroutines.CancellationException("export cancelled")
+            if (tree != null) lastResult = listOfNotNull(lastResult, Str.t(if (sound == null) R.string.playback_place_unreachable else R.string.sound_fallback, ExportPlace.label(context, tree))).joinToString(" · ")
+            return saveToMovies(context, out, name, sound) { job?.isActive == false }
+        }
+        return if (folder == null) movies()
+        else ExportPublish.folderOrMovies(context, ExportPublish.Folder(context, folder), out, { job?.isActive == false }, ::movies)
+    }
+
+    /** A new file with the selected extension in the chosen folder [tree] (Android adds " (1)" to a name already taken). */
+    private fun createInFolder(context: Context, tree: Uri, name: String, sound: SoundFormat?): Uri {
         val dir = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree))
-        return android.provider.DocumentsContract.createDocument(context.contentResolver, dir, "video/mp4", "$name.mp4")
+        return android.provider.DocumentsContract.createDocument(context.contentResolver, dir, sound?.mime ?: "video/mp4", "$name.${sound?.ext ?: "mp4"}")
             ?: error(Str.t(R.string.playback_create_file_failed))
     }
 
@@ -2942,17 +2997,18 @@ object Exporter {
     }
 
     /** [file] → Movies/Klipp as [name] (pending until written, synced, closed and checked); [cancelled] is asked during the copy and before publishing, never after ([ExportPublish]). */
-    private fun saveToMovies(context: Context, file: File, name: String, cancelled: () -> Boolean): Uri {
+    private fun saveToMovies(context: Context, file: File, name: String, sound: SoundFormat?, cancelled: () -> Boolean): Uri {
         val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, "$name.mp4")
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.DISPLAY_NAME, "$name.${sound?.ext ?: "mp4"}")
+            if (sound != null) put(MediaStore.Audio.Media.TITLE, name)
+            put(MediaStore.Video.Media.MIME_TYPE, sound?.mime ?: "video/mp4")
             if (Build.VERSION.SDK_INT >= 29) {
-                put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Klipp")
+                put(MediaStore.Video.Media.RELATIVE_PATH, (if (sound == null) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_MUSIC) + "/Klipp")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
         }
         return ExportPublish.moviesOrKeep(context, file, name, cancelled) {
-            val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+            val uri = context.contentResolver.insert(if (sound == null) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
                 ?: error(Str.t(R.string.playback_create_file_failed))
             ExportPublish.Movies(context, uri)
         }

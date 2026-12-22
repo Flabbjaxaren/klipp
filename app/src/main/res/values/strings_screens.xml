@@ -264,7 +264,10 @@
     <string name="medialibrary_deselect">Deselect</string>
     <string name="medialibrary_selected_count">%1$d selected</string>
     <string name="medialibrary_move">Move</string>
-    <string name="medialibrary_add_to_timeline">Add %1$d to the timeline, in this order</string>
+    <plurals name="medialibrary_add_selected">
+        <item quantity="one">Add %1$d selected clip to the timeline</item>
+        <item quantity="other">Add %1$d selected clips to the timeline</item>
+    </plurals>
     <string name="medialibrary_top_level">Top level</string>
     <string name="medialibrary_rename">Rename</string>
     <string name="medialibrary_rename_folder">Rename folder</string>
@@ -295,6 +298,7 @@
     <string name="realmode_proxy_queued">queued</string>
     <string name="realmode_no_media">No media yet</string>
     <string name="realmode_timeline_empty">The timeline is empty</string>
+    <string name="realmode_sound_only">Only sound on the timeline</string>
     <string name="realmode_import_video">Import video</string>
     <string name="realmode_open_media">Open media</string>
     <string name="realmode_playback_error">Playback: %1$s</string>
@@ -359,7 +363,7 @@
     <string name="exportplan_fix">Use %1$s</string>
     <!-- ExportService.kt -->
     <string name="exportservice_channel">Exports</string>
-    <string name="exportservice_title">Exporting video</string>
+    <string name="exportservice_title">Exporting</string>
     <string name="settings_storage_summary">Klipp uses %1$.1f GB · %2$.1f GB free on the phone</string>
     <string name="settings_storage_parts">Proxies %1$.1f · node cache %2$.1f · renders %3$.1f · freeze frames and reversed clips %4$.1f GB</string>
     <string name="settings_storage_kept">Your projects and their media, voice-overs, speech, LUTs and fonts %1$.1f GB – never cleared</string>
@@ -479,7 +483,7 @@
     <string name="exportplan_dv_none">Dolby Vision is unavailable at this resolution. Exporting HEVC instead.</string>
     <string name="exportplan_dv_pq">Dolby Vision 8.4 is HLG underneath, and this export keeps HDR as PQ (HDR10) because its first HDR clip is PQ – the file is HEVC HDR10.</string>
     <string name="playback_copy_not_whole">The saved file isn\'t whole (%1$d of %2$d bytes) – it was removed</string>
-    <string name="playback_copy_unreadable">The saved file can\'t be read as a video – it was removed</string>
+    <string name="playback_copy_unreadable">The saved file could not be read and was removed</string>
     <string name="playback_sync_failed">The file couldn\'t be written safely to storage (%1$s) – nothing was saved</string>
     <string name="scope_float_desc">Scope: drag to move, drag its corner to size it, double tap to put it back</string>
     <string name="scope_act_back">Put the scope back over the picture</string>

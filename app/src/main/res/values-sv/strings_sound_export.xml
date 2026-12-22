@@ -1,0 +1,15 @@
+<resources>
+    <string name="sound_only">Bara ljud</string>
+    <string name="sound_format">Ljudformat</string>
+    <string name="sound_empty">Inget ljud hörs. Lägg till ett ljudklipp eller kontrollera tystade spår, solo och volym.</string>
+    <string name="sound_unsupported">Formatet stöds inte med de här inställningarna. Prova 48 kHz, lägre bithastighet eller WAV.</string>
+    <string name="sound_no_lame">MP3 finns inte i den här versionen än.</string>
+    <string name="sound_pcm">24-bitars PCM · Okomprimerat ljud för redigering och mastring</string>
+    <string name="sound_mix_unsupported">Tidslinjen kan inte mixas till en ljudfil. Prova att exportera en kortare del.</string>
+    <string name="sound_large">WAV-filen blir större än 4 GB. Välj mono, lägre samplingsfrekvens eller ett komprimerat format.</string>
+    <string name="sound_place">Musik/Klipp</string>
+    <string name="sound_reset">Använd Musik/Klipp</string>
+    <string name="sound_fallback">Kunde inte nå %1$s – sparade i Musik/Klipp i stället</string>
+    <string name="sound_share">Dela</string>
+    <string name="sound_open_failed">Ingen app kunde öppna filen.</string>
+</resources>

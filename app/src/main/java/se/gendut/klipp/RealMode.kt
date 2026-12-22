@@ -415,8 +415,10 @@ fun ProgramMonitor(
             }
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                // (only sound on the timeline isn't an empty one)
+                val sound = q?.audio?.any { it.clips.isNotEmpty() } == true
                 Text(
-                    stringResource(if (controller.snapshot.media.isEmpty()) R.string.realmode_no_media else R.string.realmode_timeline_empty),
+                    stringResource(if (sound) R.string.realmode_sound_only else if (controller.snapshot.media.isEmpty()) R.string.realmode_no_media else R.string.realmode_timeline_empty),
                     color = K.OnSurfaceVar, fontSize = 14.sp
                 )
                 Spacer(Modifier.height(12.dp))
@@ -530,6 +532,19 @@ fun PlaybackSync(
             range?.let { r -> if (state.playhead < r.start || state.playhead >= r.endInclusive - 1.0 / fps0) state.playhead = r.start.toFloat() }
             loopHead[0] = state.playhead
             pauseSnap = -1f
+            // a voice-over goes on past the film's end, or without any film: the playhead then follows the clock alone,
+            // until the recording is stopped
+            suspend fun recordOn(from: Float) {
+                val since = System.nanoTime()
+                while (state.playing) {
+                    withFrameNanos { }
+                    if (!state.playing) break
+                    state.playhead = from + (System.nanoTime() - since) / 1e9f
+                    loopHead[0] = state.playhead
+                }
+            }
+            fun filmEnd() = controller.snapshot.sequence?.duration?.takeIf { it > 0.0 } ?: 0.0
+            if (playback.recordingMute && state.playhead >= filmEnd() - 0.5 / fps0) { recordOn(state.playhead); return@LaunchedEffect }
             val err = playback.start(playheadSec(state.playhead))
             if (err != null) { onError(err); state.playing = false; return@LaunchedEffect }
             var idleFrames = 0
@@ -566,6 +581,10 @@ fun PlaybackSync(
                         (p.isPlaying && end != null && pos >= end) -> if (state.loop && !playback.recordingMute && state.projectEnd > 0f) {
                         state.playhead = 0f; loopHead[0] = 0f
                         playback.start(0.0)?.let { e -> onError(e); state.playing = false }
+                    } else if (playback.recordingMute) {
+                        playback.pause(null)
+                        recordOn(state.playhead)
+                        break
                     } else state.playing = false
                     // the player paused itself (e.g. headphones unplugged) – not while its start waits for the first frame
                     !p.playWhenReady -> if (!playback.startPending) state.playing = false
@@ -1030,7 +1049,8 @@ fun SourcePanel(
     var sentencesMarked by remember(m) { mutableStateOf<IntRange?>(null) }
 
     // (a picture has nothing to play: shown as an image, the player let go)
-    LaunchedEffect(m) { state.playing = false; if (m.still) source.close() else source.open(m.id, uri, pos) }
+    // (the file too: a RAW clip's placeholder gives way to its develop while it is open here)
+    LaunchedEffect(m, uri) { state.playing = false; if (m.still) source.close() else source.open(m.id, uri, pos) }
     LaunchedEffect(playing) {
         if (playing) {
             // ExoPlayer stays ended on play() until it is explicitly repositioned.

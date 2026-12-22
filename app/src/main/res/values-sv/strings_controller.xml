@@ -257,6 +257,7 @@
     <string name="tts_failed">Telefonen har ingen egen röst för språket (en röst som behöver nätet används inte: texten stannar på telefonen)</string>
     <string name="projectcontroller_undo_caption_style">Undertextstil</string>
     <string name="projectcontroller_undo_delete_caption_tracks">Ta bort tomma undertextspår</string>
+    <string name="projectcontroller_import_elsewhere">Importen blev klar efter att ett annat projekt öppnats – inget lades till</string>
     <string name="projectcontroller_relink_elsewhere">Mappsökningen blev klar efter att ett annat projekt öppnats – inget länkades</string>
     <string name="projectcontroller_relinked">Hittade %1$d av %2$d saknade filer</string>
     <string name="projectcontroller_relink_failed">%1$s gick inte att öppna</string>

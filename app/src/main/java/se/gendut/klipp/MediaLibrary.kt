@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import se.gendut.klipp.engine.BinSnap
 import se.gendut.klipp.engine.MediaInfo
@@ -116,6 +117,8 @@ fun MediaSheet(
     visible: Boolean, lib: MediaLibrary, onImport: () -> Unit, onOpen: (MediaInfo) -> Unit, onClose: () -> Unit,
     /** Text-based editing: the file opens in the source monitor's text view (null = no such tab). */
     onOpenText: ((MediaInfo) -> Unit)? = null,
+    /** What an import just brought in, in order: shown and selected, ready to be added to the timeline. */
+    fresh: List<Long> = emptyList(),
 ) {
     val haptics = rememberHaptics()
     // the library, or text-based editing (pick a file, then its text)
@@ -137,6 +140,22 @@ fun MediaSheet(
     fun clearPick() { picked = emptySet(); pickedBins = emptySet() }
     // closing the sheet closes what was open in it – the name card too (it lies outside the sheet's animation)
     LaunchedEffect(visible) { if (!visible) { clearPick(); ask = null; confirmDelete = false; moveMenu = false } }
+    // (the items of one import can come in turns – RAW video as it is developed: the new ones join those selected, and one
+    // the user took out stays out)
+    val freshSeen = remember { mutableSetOf<Long>() }
+    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    LaunchedEffect(visible, fresh) {
+        if (!visible || fresh.isEmpty()) { freshSeen.clear(); return@LaunchedEffect }
+        val new = fresh.filter { it !in freshSeen }
+        if (new.isEmpty()) return@LaunchedEffect
+        // (the snapshot that has them: the sheet can be told a moment before the list is read again)
+        androidx.compose.runtime.snapshotFlow { lib.media.mapTo(HashSet()) { it.id }.containsAll(new) }.first { it }
+        if (freshSeen.isEmpty()) { pickedBins = emptySet(); picked = emptySet(); folder = null; filter = MediaKindFilter.ALL; tab = 0 }
+        freshSeen += new
+        picked = picked + new
+        val at = lib.media.filter { it.bin == null }.indexOfFirst { it.id == fresh.first() }
+        if (at >= 0) gridState.animateScrollToItem(lib.bins.count { it.parent == null } + at)
+    }
     // back: the name card, then the selection, before the sheet itself (the app's handler, see Back.kt)
     androidx.activity.compose.BackHandler(enabled = visible && (ask != null || selecting)) { if (ask != null) ask = null else clearPick() }
 
@@ -194,7 +213,7 @@ fun MediaSheet(
                 }
                 if (selecting) {
                     // selection mode: actions in the header
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         RoundIcon(Ic.Close, stringResource(R.string.medialibrary_deselect)) { clearPick() }
                         Text(stringResource(R.string.medialibrary_selected_count, picked.size + pickedBins.size), color = K.OnSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Box {
@@ -230,9 +249,9 @@ fun MediaSheet(
                     }
                     // the selected clips onto the timeline, in the order they were selected (a Set keeps it)
                     if (picked.isNotEmpty() && pickedBins.isEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp)) {
-                        PillButton(stringResource(R.string.medialibrary_add_to_timeline, picked.size), {
+                        PillButton(pluralStringResource(R.plurals.medialibrary_add_selected, picked.size, picked.size), {
                             haptics.confirm(); lib.appendToTimeline(picked.toList()); clearPick(); onClose()
-                        }, filled = true, modifier = Modifier.fillMaxWidth().testTag("mediaAdd"))
+                        }, on = true, modifier = Modifier.fillMaxWidth().testTag("mediaAdd"))
                     }
                 } else {
                     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -321,6 +340,7 @@ fun MediaSheet(
                     LazyVerticalGrid(
                         GridCells.Fixed(2),
                         Modifier.fillMaxSize().padding(horizontal = 12.dp).testTag("mediaGrid"),
+                        state = gridState,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {

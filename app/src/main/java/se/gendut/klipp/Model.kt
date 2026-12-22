@@ -1336,6 +1336,13 @@ class EditorState(initial: List<Clip> = initialClips()) {
         if (stepSides.size > 200) stepSides.keys.minOrNull()?.let { stepSides.remove(it) }
     }
 
+    /** As [linkToStep], beside what the step already takes with it. */
+    fun alsoToStep(step: Long, undo: () -> Unit, redo: () -> Unit) {
+        val had = stepSides[step]
+        if (had == null) linkToStep(step, undo, redo)
+        else linkToStep(step, { undo(); had.first() }, { had.second(); redo() })
+    }
+
     private var nextId = 1000L
     fun newId() = nextId++
 

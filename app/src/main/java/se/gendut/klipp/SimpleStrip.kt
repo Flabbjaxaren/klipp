@@ -409,7 +409,11 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
     val stripScope = androidx.compose.runtime.rememberCoroutineScope()
     val line = SimpleStripModel.storyline(state)
     val others = SimpleStripModel.others(state)
-    val total = maxOf(state.clips.maxOfOrNull { it.end } ?: 0f, 1f)
+    val audioOnly = line.isEmpty() && state.clips.isNotEmpty() && state.clips.all { it.kind.track == TrackKind.AUDIO }
+    // no storyline yet (sound alone, or nothing at all): the first clip is offered where it will land, at zero
+    val noLine = audioOnly || state.clips.isEmpty()
+    // Include sound past V1. Keep the existing minimum scale for films and the empty strip.
+    val total = state.projectEnd.let { if (audioOnly && it > 0f) it else maxOf(it, 1f) }
     val lanes = SimpleStripModel.lanes(state)
     val laneClips = lanes.flatMap { it.clips }
     // (a clip in the storyline or on a row: its handles and the line over the strip)
@@ -460,7 +464,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             // (only when zoomed in past the whole film – a short film fits from the start)
             onOverview = if (zoomNow <= 1.01f) null else ({ zoom = 1f }))
         SimpleTip()
-        if (line.isEmpty() && state.clips.isNotEmpty()) {
+        if (line.isEmpty() && state.clips.isNotEmpty() && !audioOnly) {
             // the film is only on other tracks: the strip can't show it – left as it is
             AdvancedOnly(stringResource(R.string.simple_only_other_tracks)) { state.switchMode(false) }
             return@Column
@@ -938,7 +942,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                         .graphicsLayer { translationX = -scrollPx().roundToInt().toFloat() }
                         // a tap beside the clips: nothing stays selected; in the ruler and the storyline's row the
                         // playhead goes there too (elsewhere, in the black, the tap only deselects)
-                        .pointerInput(pps, sidePx, mainTopPx) {
+                        .pointerInput(pps, sidePx, mainTopPx, total) {
                             detectTapGestures { o ->
                                 state.playing = false
                                 if (state.selected != null || state.multi.isNotEmpty()) haptics.press()
@@ -1024,11 +1028,15 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                     KnifeLine(knife, pps, sidePx)
                     // the new layer's place, over the ruler (lit when the finger is over it)
                     if (offerNew) NewLayerRow(with(density) { scrollPx().toDp() }, with(density) { viewPx.toDp() }, overNew)
-                    // after the last clip: add more (the media import, as the bar's Add)
-                    if (!centered) state.onAddAction?.let { add ->
+                    // Without a storyline, offer the first clip at zero in the space reserved for V1.
+                    // Otherwise keep the add tile after the last clip.
+                    if (noLine || !centered) state.onAddAction?.let { add ->
                         val addDesc = stringResource(R.string.simple_add_clips)
                         Box(
-                            Modifier.offset { IntOffset((sidePx + total * pps + 8.dp.toPx()).roundToInt(), mainTop.roundToPx()) }
+                            Modifier.offset {
+                                val x = sidePx + (if (noLine) 0f else total * pps) + 8.dp.toPx()
+                                IntOffset(x.roundToInt(), mainTop.roundToPx())
+                            }
                                 .size(MAIN_H).clip(RoundedCornerShape(12.dp)).background(K.SurfaceHigh)
                                 .clickable(onClickLabel = addDesc, role = Role.Button) { haptics.press(); add(AddAction.MEDIA) }
                                 .semantics { contentDescription = addDesc }.testTag("simpleStrip:add"),
@@ -1510,7 +1518,7 @@ private fun TrimHandle(
 private fun Playhead(state: EditorState, pps: Float, side: androidx.compose.ui.unit.Dp, total: Float, width: Float, lineH: androidx.compose.ui.unit.Dp) {
     val density = LocalDensity.current
     val x = with(density) { side.toPx() } + state.playhead.coerceIn(0f, total) * pps
-    val text = stringResource(R.string.simple_playhead, SimpleStripModel.clock(state.playhead.coerceIn(0f, total)), SimpleStripModel.clock(total))
+    val text = stringResource(R.string.simple_playhead, SimpleStripModel.clock(state.playhead.coerceIn(0f, total)), SimpleStripModel.clock(minOf(total, state.projectEnd)))
     Box(
         Modifier.offset { IntOffset((x - 1.dp.toPx()).roundToInt(), 22.dp.roundToPx()) }.zIndex(5f).width(2.dp).height(lineH).background(Color.White)
             .testTag("simplePlayhead")
@@ -1552,7 +1560,7 @@ private fun Ruler(pps: Float, sidePx: Float, total: Float) {
 /** The centred playhead: a line in the middle of the strip (which moves under it) with the time over it. */
 @Composable
 private fun CenterPlayhead(state: EditorState, total: Float, lineH: androidx.compose.ui.unit.Dp, modifier: Modifier) {
-    val text = stringResource(R.string.simple_playhead, SimpleStripModel.clock(state.playhead.coerceIn(0f, total)), SimpleStripModel.clock(total))
+    val text = stringResource(R.string.simple_playhead, SimpleStripModel.clock(state.playhead.coerceIn(0f, total)), SimpleStripModel.clock(minOf(total, state.projectEnd)))
     Column(modifier.testTag("simplePlayhead"), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text, color = K.OnSurface, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,

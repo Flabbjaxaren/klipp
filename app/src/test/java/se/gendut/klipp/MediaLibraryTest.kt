@@ -43,6 +43,8 @@ class FakeLibrary : MediaLibrary {
     override val busy = false
     var used = mutableMapOf(1L to 2)
     val log = mutableListOf<String>()
+    var appended = emptyList<Long>()
+    override fun appendToTimeline(items: List<Long>) { appended = items }
     private var next = 100L
     override fun uriOf(item: Long): Uri? = null
     override fun usage(item: Long) = used[item] ?: 0
@@ -102,6 +104,28 @@ class MediaLibraryTest {
         rule.onNodeWithTag("media:relink", useUnmergedTree = true).assertIsDisplayed()
         // and each missing file's card says so
         assertEquals(2, rule.onAllNodes(androidx.compose.ui.test.hasText("Saknas"), useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    /** Several imported files come in selected, with one button that adds them; one taken out stays out when more arrive. */
+    @Test fun whatAnImportBroughtInIsSelectedAndAdded() {
+        val lib = FakeLibrary()
+        val fresh = androidx.compose.runtime.mutableStateOf(emptyList<Long>())
+        val open = androidx.compose.runtime.mutableStateOf(true)
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { MediaSheet(open.value, lib, {}, {}, { open.value = false }, fresh = fresh.value) } } }
+        idle()
+        assertEquals(0, rule.onAllNodes(androidx.compose.ui.test.hasTestTag("mediaAdd"), useUnmergedTree = true).fetchSemanticsNodes().size)
+        fresh.value = listOf(1L, 2L)
+        idle()
+        rule.onNode(androidx.compose.ui.test.hasText("Lägg till 2 markerade klipp på tidslinjen"), useUnmergedTree = true).assertIsDisplayed()
+        rule.onRoot().captureRoboImage("$dir/import_markerade.png")
+        rule.onNodeWithTag("media:${lib.media.first { it.id == 1L }.name}", useUnmergedTree = true).performClick()
+        idle()
+        fresh.value = listOf(1L, 2L, 3L)
+        idle()
+        rule.onNodeWithTag("mediaAdd", useUnmergedTree = true).performClick()
+        idle()
+        assertEquals(listOf(2L, 3L), lib.appended)
+        assertEquals(false, open.value)
     }
 
     /** A missing file the folder had only other files of the same name for: asked, never linked by itself. */

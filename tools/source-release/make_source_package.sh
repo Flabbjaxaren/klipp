@@ -219,6 +219,12 @@ if [ -f "$PKG/tools/ffmpeg/build.sh" ]; then
   echo "$FF_TAR  (sha256 $FF_SHA)"
 fi
 
+if [ -f "$PKG/tools/lame/fetch.sh" ]; then
+  mkdir -p "$PKG/third_party"
+  if [ -f "$ROOT/third_party/lame-3.100.tar.gz" ]; then cp "$ROOT/third_party/lame-3.100.tar.gz" "$PKG/third_party/"; fi
+  bash "$PKG/tools/lame/fetch.sh"
+fi
+
 echo "== native libraries in the APK, each with its source"
 python3 - "$APK" "$ROOT" "$PKG" "$NAME" <<'EOF'
 import hashlib, json, os, struct, sys, zipfile

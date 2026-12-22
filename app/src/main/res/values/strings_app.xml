@@ -94,7 +94,7 @@
     <string name="app_projects">Projects</string>
     <string name="app_undo">Undo</string>
     <string name="app_redo">Redo</string>
-    <string name="app_export">Export video</string>
+    <string name="app_export">Export</string>
     <string name="app_add_marker">Add marker</string>
     <string name="app_remove_marker">Remove marker</string>
     <string name="app_marker_removed">Marker removed</string>
@@ -225,7 +225,7 @@
     </plurals>
     <string name="app_hlg_tm_8bit">the video chain is 8-bit – Floating point is off in Settings</string>
     <string name="app_hlg_tm_nodes">film, LUT, HSL or an earlier OpenDRT node</string>
-    <string name="app_export_missing_media">The film can\'t be exported – a file it uses is missing: %1$s. Relink it in Media first.</string>
+    <string name="app_export_missing_media">Export failed because a file is missing: %1$s. Relink it in Media first.</string>
     <string name="app_export_prores_failed">%1$s couldn\'t be converted from ProRes, so it can\'t be exported: %2$s</string>
     <string name="app_source_still_converting">%1$s is still being converted – it opens when it\'s ready</string>
     <string name="app_loop">Loop: play the film again from the start</string>
@@ -240,6 +240,6 @@
     <string name="hlg_log_fallback">HDR highlight recovery for Log is unavailable in color-only mode.</string>
     <string name="export_film_color_only">Film grain, halation and other film effects were left out of all or part of the video because the graphics processor could not render them. The film\'s colors are there.</string>
     <string name="export_audio_live_fallback">Some audio effects used real-time processing because pre-rendering failed. Sound quality may differ.</string>
-    <string name="export_video_kept">Saving failed. The video is in Klipp. Open Projects to save it again.</string>
-    <string name="export_video_keep_hint">Save the finished video to another folder.</string>
+    <string name="export_video_kept">Saving failed. The file is in Klipp. Open Projects to save it again.</string>
+    <string name="export_video_keep_hint">Save the finished file to another folder.</string>
 </resources>

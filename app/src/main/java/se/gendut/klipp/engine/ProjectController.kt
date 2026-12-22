@@ -357,16 +357,16 @@ class ProjectController(
     fun proResStatus(item: Long): ProRes.Status? = uris[item]?.let { ProRes.statusOf(it) }
 
     /** The sequence's ProRes sources whose intermediate isn't ready (the export waits for them). */
-    fun proResWaiting(): List<Uri> = sequenceSources().filter { ProRes.isProRes(it) == true && ProRes.playable(it) == null }
+    fun proResWaiting(s: Snapshot = snapshot): List<Uri> = sequenceSources(s).filter { ProRes.isProRes(it) == true && ProRes.playable(it) == null }
 
     /** A sequence's ProRes source that couldn't be converted: its name and the reason (the export refuses). */
-    fun proResFailure(): Pair<String, String>? = snapshot.sequence?.let { q ->
+    fun proResFailure(s: Snapshot = snapshot): Pair<String, String>? = s.sequence?.let { q ->
         (q.video + q.audio).flatMap { it.clips }.map { it.item }.distinct().firstNotNullOfOrNull { item ->
             (proResStatus(item) as? ProRes.Status.Failed)?.let { f -> (snapshot.media.firstOrNull { it.id == item }?.name ?: "") to f.message }
         }
     }
 
-    private fun sequenceSources(): List<Uri> = snapshot.sequence?.let { q ->
+    private fun sequenceSources(s: Snapshot = snapshot): List<Uri> = s.sequence?.let { q ->
         (q.video + q.audio).flatMap { it.clips }.filter { it.text == null }.mapNotNull { uris[it.item] }.distinct()
     }.orEmpty()
 
@@ -594,9 +594,16 @@ class ProjectController(
         files.any { displayName(it).endsWith(".craw", ignoreCase = true) }
     }
 
-    fun import(picked: List<Uri>, crawSettings: CrawSettings = CrawSettings()) = scope.launch {
+    /**
+     * [onDone] gets the media items the files became, in the order they were picked (none when all were refused).
+     * [epoch]: the project load they were picked in ([projectEpoch]) – RAW video is developed first, and another project
+     * can be open by the time it is handed over.
+     */
+    fun import(picked: List<Uri>, crawSettings: CrawSettings = CrawSettings(), epoch: Long = projectEpoch, onDone: (List<Long>) -> Unit = {}) = scope.launch {
         // (no early return while busy: an import picked during another one was silently dropped)
-        if (picked.isEmpty()) return@launch
+        if (picked.isEmpty()) { onDone(emptyList()); return@launch }
+        if (epoch != projectEpoch) { onMessage(Str.t(R.string.projectcontroller_import_elsewhere)); onDone(emptyList()); return@launch }
+        var made = emptyList<Long>()
         busyJobs++
         val project = currentId
         val opened = mutableListOf<ImportSource>()
@@ -675,12 +682,13 @@ class ProjectController(
             var count = 0
             var added = 0
             editLock.withLock {
-                if (currentId != project) return@launch
+                if (currentId != project || epoch != projectEpoch) { onMessage(Str.t(R.string.projectcontroller_import_elsewhere)); return@launch }
                 // the whole import (files, names, new sequence) is one undo step
                 group(Str.t(R.string.projectcontroller_undo_import)) {
                     val r = engine.exec("file.import", JSONObject().put("paths", paths))
                     val items = r.optJSONArray("items") ?: JSONArray()
                     count = items.length()
+                    made = (0 until items.length()).map { items.getLong(it) }
                     // files that failed to import are missing from the list – match by path, not position
                     val byPath = engine.snapshot().media.associate { it.id to it.path }
                     for (i in 0 until items.length()) {
@@ -701,18 +709,10 @@ class ProjectController(
                     validateSources(full = true, only = used.map { opened[it].uri })
                     val snap = engine.snapshot()
                     if (snap.sequence == null) {
-                        // (the first video's size and rate – not a picture's: a phone photo is 3:4 and has no frame rate)
-                        val first = snap.media.firstOrNull { it.hasVideo && !it.still }
-                        val p = newSeqParams()
-                        if (first != null && first.width > 0) {
-                            // (the rate the frames are at, measured from the file: a file can state another – see MediaProbe.rateOf)
-                            val measured = withContext(kotlinx.coroutines.Dispatchers.IO) { uriOf(first.id)?.let { MediaProbe.probe(context, it)?.fps } }
-                            // a MotionCam quick develop (or its placeholder) is half size: the project gets the full develop's size
-                            val k = if (McrawStore.isDraft(context, uris[first.id]) || Placeholder.isDraft(uris[first.id])) 2 else 1
-                            p.put("width", first.width * k).put("height", first.height * k).put("fps", pendingSeq.fps ?: firstFps(measured ?: first.fps, uriOf(first.id)))
-                        } else pendingSeq.fps?.let { p.put("fps", it) }
-                        engine.exec("file.newSequence", p)
-                    }
+                        val p = formatOfFirstVideo(snap)
+                        if (p != null) engine.exec("file.newSequence", newSeqParams().put("width", p.width).put("height", p.height).put("fps", p.fps))
+                        else newSequenceForSound()
+                    } else takeFormatOfFirstVideo(snap)
                     // with the setting on, the imported clips go straight to the end of the timeline, in name order
                     // (a camera's names carry the date and time, so this is the order they were shot in)
                     if (se.gendut.klipp.AppPrefs.addOnImport(context)) {
@@ -748,7 +748,40 @@ class ProjectController(
             }
             developed.filterNot { it in retained }.forEach { it.delete() }
             busyJobs--
+            // (another project opened meanwhile: these items are not in it)
+            onDone(if (epoch == projectEpoch) made else emptyList())
         }
+    }
+
+    /**
+     * The format a project takes from its first video (not from a picture: a phone photo is 3:4 and has no frame rate).
+     * The rate is the one its frames are at, measured from the file: a file can state another (see [MediaProbe.rateOf]).
+     */
+    private suspend fun formatOfFirstVideo(snap: Snapshot): SequenceFormat? {
+        val first = snap.media.firstOrNull { it.hasVideo && !it.still }?.takeIf { it.width > 0 } ?: return null
+        val measured = withContext(Dispatchers.IO) { uriOf(first.id)?.let { MediaProbe.probe(context, it)?.fps } }
+        // a MotionCam quick develop (or its placeholder) is half size: the project gets the full develop's size
+        val k = if (McrawStore.isDraft(context, uris[first.id]) || Placeholder.isDraft(uris[first.id])) 2 else 1
+        return SequenceFormat(first.width * k, first.height * k, pendingSeq.fps ?: firstFps(measured ?: first.fps, uriOf(first.id)))
+    }
+
+    /**
+     * A sequence made before the project has any video – for a voice-over, a sound or a picture. Its format is the engine's
+     * own and nobody's choice, so the first video still decides it ([takeFormatOfFirstVideo]).
+     */
+    private suspend fun newSequenceForSound() {
+        engine.exec("file.newSequence", newSeqParams().apply { pendingSeq.fps?.let { put("fps", it) } })
+        openFormat = formatNow()
+    }
+
+    private suspend fun formatNow(): SequenceFormat? = engine.snapshot().let { s -> s.sequence?.let { SequenceFormat(it.width, it.height, s.fps) } }
+
+    /** The project's first video sets the format of a sequence made for sound, as long as nothing is seen in it. */
+    private suspend fun takeFormatOfFirstVideo(snap: Snapshot) {
+        val q = snap.sequence ?: return
+        if (!formatIsOpen(openFormat, SequenceFormat(q.width, q.height, snap.fps), q.video.any { it.clips.isNotEmpty() } || q.captions.isNotEmpty())) return
+        val f = formatOfFirstVideo(snap) ?: return
+        engine.tryExec("sequence.settings", JSONObject().put("width", f.width).put("height", f.height).put("fps", f.fps).put("scaleMotion", false))
     }
 
     /** A file the import check refused: [message] is said as it is. */
@@ -939,10 +972,12 @@ class ProjectController(
     private suspend fun insertAtEnd(ids: List<Long>): Int {
         // magnetic timeline: appended to the storyline (sound-only items connected at the playhead)
         if (state.magnetic) {
-            var n = 0
+            var videos = 0
+            var sounds = 0
             val at = state.playhead.toDouble()
-            runMagnetic(Str.t(R.string.projectcontroller_undo_add_to_timeline), { placeAfterAll(ids, at).also { n = it.size } }) { m, placed -> m.append(placed) }
-            return n
+            val ok = runMagnetic(Str.t(R.string.projectcontroller_undo_add_to_timeline), { placeAfterAll(ids, at) { sounds++ }.also { videos = it.size } }) { m, placed -> m.append(placed) }
+            // (an edit that failed was taken back whole, with the sounds in it)
+            return if (!ok && videos > 0) 0 else videos + sounds
         }
         val now = engine.snapshot()
         val fps = now.fps
@@ -1979,13 +2014,13 @@ class ProjectController(
      * New media placed after everything (V1 and A1 are free there), to be moved into the storyline by the plan; the
      * sound-only items are connected at [connectAt] instead. Returns the V1 clips placed, in order. Inside a group.
      */
-    private suspend fun placeAfterAll(items: List<Long>, connectAt: Double): List<Long> {
+    private suspend fun placeAfterAll(items: List<Long>, connectAt: Double, onSound: () -> Unit = {}): List<Long> {
         val out = ArrayList<Long>()
         for (id in items) {
             val snap = engine.snapshot()
             val q = snap.sequence ?: continue
             val m = snap.media.firstOrNull { it.id == id } ?: continue
-            if (!m.hasVideo) { placeConnected(id, connectAt); continue }
+            if (!m.hasVideo) { if (placeConnected(id, connectAt)) onSound(); continue }
             val end = (q.video + q.audio).flatMap { it.clips }.maxOfOrNull { it.start + it.duration } ?: 0.0
             val p = JSONObject().put("item", id).put("track", "V1").put("time", frameTicks(end)).put("insert", false)
             if (m.hasAudio) p.put("audioTrack", "A1")
@@ -2005,8 +2040,8 @@ class ProjectController(
         val rows = rowsOf(snap)
         val mt = se.gendut.klipp.magTimelineOf(toUi(snap, rows), rows, transitionsOf(snap), state.magSide)
         val len = markedLength(m).toFloat()
-        val vl = if (m.hasVideo) mt.connectLevel(true, at.toFloat(), len) else null
-        val al = if (m.hasAudio) mt.connectLevel(false, at.toFloat(), len) else null
+        val vl = if (m.hasVideo) mt.connectLevel(true, at.toFloat(), len) { q.video.getOrNull(it)?.locked == true || state.locked(rows.videoRow(it)) } else null
+        val al = if (m.hasAudio) mt.connectLevel(false, at.toFloat(), len) { q.audio.getOrNull(it)?.locked == true || state.locked(rows.audioRow(it)) } else null
         if ((m.hasVideo && vl == null) || (m.hasAudio && al == null)) { onMessage(Str.t(R.string.magnetic_no_free_track)); return false }
         val addV = ((vl ?: 0) + 1 - q.video.size).coerceAtLeast(0)
         val addA = ((al ?: 0) + 1 - q.audio.size).coerceAtLeast(0)
@@ -2198,6 +2233,8 @@ class ProjectController(
      * markers and transitions were still drawn over the empty one (seen on the OnePlus, 2026-11-12).
      */
     private fun clearSequenceState() {
+        // (the first sound undone: the next one starts at the beginning, not where the undone one ended)
+        if (!state.playing) state.playhead = 0f
         state.markers = emptyList()
         state.transitions = emptyList(); state.selectedTransition = null
         state.captions = emptyList(); state.hasCaptionLane = false; state.captionsOn = true
@@ -2320,7 +2357,9 @@ class ProjectController(
             .put("clips", (q?.video?.sumOf { it.clips.size } ?: 0) + (q?.audio?.sumOf { it.clips.size } ?: 0))
         val side = JSONObject().put("media", arr).put("extra", extraSave()).put("meta", meta)
         // a project without a sequence yet keeps the choices its sequence will be made with
-        if (q == null) side.put(PendingSequence.KEY, pendingSeq.toJson())
+        // (as does one whose sequence was made for sound: its first video decides the format)
+        if (q == null || openFormat != null) side.put(PendingSequence.KEY, pendingSeq.toJson())
+        openFormat?.let { side.put(SequenceFormat.KEY, it.toJson()) }
         // the playhead where it stands: the engine knows only where its own edits left it (after an insert, the inserted
         // clip's end), so a project opened there instead of where it was left
         if (q != null) engine.tryExec("playhead.set", JSONObject().put("time", frameTicks(state.playhead.toDouble().coerceIn(0.0, q.duration.coerceAtLeast(0.0)))))
@@ -2558,6 +2597,7 @@ class ProjectController(
         }
         side.optJSONObject("extra")?.let { runCatching { onExtraRestore(it) } }
         pendingSeq = PendingSequence.fromJson(side.optJSONObject(PendingSequence.KEY))
+        openFormat = SequenceFormat.fromJson(side.optJSONObject(SequenceFormat.KEY))
         // the media the project has: a file removed from the project keeps its address in the list (undo brings it back
         // during the session), and on every later opening it was linked to nothing, failed and was counted – "Project
         // restored – 1 clip missing" with nothing missing. Only what the project still has is linked.
@@ -2714,6 +2754,7 @@ class ProjectController(
         currentName = ""
         // (the choices of the project left are not this one's; an opened project's come from its side file)
         pendingSeq = PendingSequence()
+        openFormat = null
         runCatching { onExtraRestore(JSONObject()) }
     }
 
@@ -2727,6 +2768,9 @@ class ProjectController(
      * Mono sequence at its first import, and a Mono project reopened before it had one got a Stereo one.
      */
     private var pendingSeq = PendingSequence()
+
+    /** The format of a sequence made for sound alone, while no video and no choice in Project settings has decided it. */
+    private var openFormat: SequenceFormat? = null
 
     /** Parameters for a new sequence, with the project's audio choices. */
     private fun newSeqParams(): JSONObject = JSONObject().put("name", Str.t(R.string.projectcontroller_default_sequence_name)).put("sampleRate", pendingSeq.sampleRate).put("mix", if (pendingSeq.mono) "Mono" else "Stereo")
@@ -3446,6 +3490,12 @@ class ProjectController(
             return@withLock
         }
         if (fill != null && fitWas != null) fitStep(top, fitWas, fill)
+        // (chosen by hand: a video imported later leaves it – undone, the format is open again)
+        openFormat?.let { was ->
+            openFormat = null
+            val now = runCatching { engine.snapshot().undoIds.lastOrNull() }.getOrNull()
+            if (now != null && now != top) state.alsoToStep(now, { openFormat = was; requestSave() }, { openFormat = null; requestSave() })
+        }
         // (what the sequence is now, as the engine has it)
         val q = snapshot.sequence
         onMessage(Str.t(R.string.projectcontroller_sequence_now, q?.width ?: width, q?.height ?: height, "%.3f".format(snapshot.fps).trimEnd('0').trimEnd(',', '.')))
@@ -4151,9 +4201,9 @@ class ProjectController(
     }
 
     /** Places a recorded file (voice-over) on audio track A(track+1) at [atSec], audio only, overwriting. */
-    fun placeRecording(file: File, atSec: Double, track: Int, name: String) = placeAudio(file, atSec, track, name,
+    fun placeRecording(file: File, atSec: Double, track: Int, name: String, lead: Double = 0.0) = placeAudio(file, atSec, track, name,
         Str.t(R.string.projectcontroller_undo_voiceover), { Str.t(R.string.projectcontroller_voiceover_placed, it + 1) },
-        { Str.t(R.string.projectcontroller_voiceover_failed, it) })
+        { Str.t(R.string.projectcontroller_voiceover_failed, it) }, lead)
 
     /** Places a sound effect ([seconds] long) at [atSec] on the first free audio track (see SoundFx.freeTrack). */
     fun placeSound(file: File, atSec: Double, seconds: Double, name: String) {
@@ -4165,11 +4215,14 @@ class ProjectController(
             { Str.t(R.string.projectcontroller_sound_placed, it + 1) }, { Str.t(R.string.projectcontroller_sound_failed, it) })
     }
 
-    private fun placeAudio(file: File, atSec: Double, track: Int, name: String, undo: String, placed: (Int) -> String, failed: (String) -> String) =
-        scope.launch { editLock.withLock { placeAudioLocked(file, atSec, track, name, undo, placed, failed) } }
+    private fun placeAudio(file: File, atSec: Double, track: Int, name: String, undo: String, placed: (Int) -> String, failed: (String) -> String, lead: Double = 0.0) =
+        scope.launch { editLock.withLock { placeAudioLocked(file, atSec, track, name, undo, placed, failed, lead) } }
 
-    /** [placeAudio]'s work; the caller holds [editLock]. */
-    private suspend fun placeAudioLocked(file: File, atSec: Double, track: Int, name: String, undo: String, placed: (Int) -> String, failed: (String) -> String) {
+    /**
+     * [placeAudio]'s work; the caller holds [editLock]. [lead]: the first seconds of the file, recorded before the film
+     * had started moving – cut off at the clip's start (still in the file), so what was said at a picture is heard at it.
+     */
+    private suspend fun placeAudioLocked(file: File, atSec: Double, track: Int, name: String, undo: String, placed: (Int) -> String, failed: (String) -> String, lead: Double = 0.0) {
         // a placement the engine refuses takes its import back: an orphan media item and an undo step of the import
         // alone stayed behind, with the file held open (the file itself is never deleted – a voice-over's is the take)
         val top = undoTop()
@@ -4187,11 +4240,16 @@ class ProjectController(
                 uris[id] = u
                 MediaProbe.forget(u)
                 engine.tryExec("clip.rename", JSONObject().put("item", id).put("name", name))
+                // (the project's first sound can come before any video: it had no timeline to go on)
+                if (engine.snapshot().sequence == null) newSequenceForSound()
+                val cut = lead > 0.01 && engine.snapshot().media.firstOrNull { it.id == id }?.let { it.duration > lead + 0.1 } == true &&
+                    engine.tryExec("project.setMarks", JSONObject().put("item", id).put("in", secToTicks(lead)).put("out", JSONObject.NULL)).isSuccess
                 // magnetic: connected below the storyline on the first free track (a new one when all are taken) – it
                 // never covers other sound; on tracks: on the track asked for
                 // (placeConnected has said why it couldn't)
                 if (state.magnetic) { if (!placeConnected(id, atSec)) throw IllegalStateException("") }
                 else engine.exec("timeline.place", JSONObject().put("item", id).put("track", "A${track + 1}").put("time", frameTicks(atSec)).put("insert", false).put("video", false))
+                if (cut) engine.tryExec("project.setMarks", JSONObject().put("item", id).put("in", JSONObject.NULL).put("out", JSONObject.NULL))
                 id
             }
             refresh()
@@ -4212,9 +4270,9 @@ class ProjectController(
      * was recorded in, under the lock, before its last save – the switch's own lock came first, and a placement queued
      * for the lock landed in the next project.
      */
-    fun placeRecordingBeforeLeaving(file: File, atSec: Double, track: Int, name: String) = beforeLeaving {
+    fun placeRecordingBeforeLeaving(file: File, atSec: Double, track: Int, name: String, lead: Double = 0.0) = beforeLeaving {
         placeAudioLocked(file, atSec, track, name, Str.t(R.string.projectcontroller_undo_voiceover),
-            { Str.t(R.string.projectcontroller_voiceover_placed, it + 1) }, { Str.t(R.string.projectcontroller_voiceover_failed, it) })
+            { Str.t(R.string.projectcontroller_voiceover_placed, it + 1) }, { Str.t(R.string.projectcontroller_voiceover_failed, it) }, lead)
     }
 
     /** Work for the project being left, run in it under the lock just before its last save ([runLeaveWorkLocked]). */
@@ -5535,6 +5593,27 @@ data class PendingSequence(val sampleRate: Int = 48_000, val mono: Boolean = fal
         }
     }
 }
+
+/** A sequence's frame size and rate. */
+data class SequenceFormat(val width: Int, val height: Int, val fps: Double) {
+    fun toJson(): JSONObject = JSONObject().put("width", width).put("height", height).put("fps", fps)
+
+    companion object {
+        const val KEY = "openFormat"
+
+        fun fromJson(o: JSONObject?): SequenceFormat? {
+            val f = SequenceFormat(o?.optInt("width") ?: return null, o.optInt("height"), o.optDouble("fps", 0.0))
+            return f.takeIf { it.width > 0 && it.height > 0 && it.fps.isFinite() && it.fps >= 1.0 }
+        }
+    }
+}
+
+/**
+ * Whether the first video may still set the sequence's format: it was made for sound alone ([open], the format it got
+ * then), has that format [now], and nothing is seen in it. Once a video has set it the two differ; undone, it is open again.
+ */
+internal fun formatIsOpen(open: SequenceFormat?, now: SequenceFormat, seen: Boolean): Boolean =
+    open != null && !seen && open.width == now.width && open.height == now.height && Math.abs(open.fps - now.fps) < 0.001
 
 /**
  * The path a media file is handed to the engine by: its open handle (`/proc/self/fd/N`, read through it – see the bridge's

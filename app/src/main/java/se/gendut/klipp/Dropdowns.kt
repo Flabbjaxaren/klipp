@@ -64,8 +64,8 @@ fun <T> DropField(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(cur?.label ?: "–", color = K.OnSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    cur?.hint?.let { Text(it, color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    Text(cur?.label ?: "–", color = K.OnSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    cur?.hint?.let { Text(it, color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                 }
                 Icon(Ic.ChevronDown, null, tint = K.OnSurfaceVar, modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = if (open) 180f else 0f })
             }

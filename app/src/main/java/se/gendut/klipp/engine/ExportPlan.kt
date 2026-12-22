@@ -91,6 +91,7 @@ data class ExportPlan(
     data class Issue(val kind: Kind, val codec: String? = null, val other: String? = null, val fix: ExportSettings? = null, val names: String? = null)
 
     enum class Kind {
+        NO_SOUND, SOUND_UNAVAILABLE, WAV_TOO_LARGE,
         /** No codec can make the size (error). */
         SIZE_NONE,
         /** The chosen codec can't make the size, [other] can – the export uses [other]. */
@@ -147,7 +148,19 @@ data class ExportPlan(
             sdrVideo: List<String> = emptyList(),
             /** Keeping HDR keeps PQ: the first HDR clip is PQ (see HdrKeep.keepsPq and [Kind.DV_PQ]). */
             hdrPq: Boolean = false,
+            hasSound: Boolean = true,
+            soundSupported: Boolean = true,
+            wavTooLarge: Boolean = false,
         ): ExportPlan {
+            if (s.soundOnly) {
+                val issues = when {
+                    !hasSound -> listOf(Issue(Kind.NO_SOUND))
+                    !soundSupported -> listOf(Issue(Kind.SOUND_UNAVAILABLE))
+                    wavTooLarge -> listOf(Issue(Kind.WAV_TOO_LARGE))
+                    else -> emptyList()
+                }
+                return ExportPlan(s.copy(audio = true, hdr = false, hlg = false, dolby = false), 0, 0, 0.0, false, false, issues, emptyList())
+            }
             val errors = ArrayList<Issue>()
             val warnings = ArrayList<Issue>()
             val (w, h) = s.outputSize(projectW, projectH)

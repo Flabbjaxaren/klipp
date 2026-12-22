@@ -257,6 +257,7 @@
     <string name="tts_failed">This phone has no voice of its own for the language (a voice that needs the network isn\'t used: the text stays on the phone)</string>
     <string name="projectcontroller_undo_caption_style">Caption style</string>
     <string name="projectcontroller_undo_delete_caption_tracks">Delete empty caption tracks</string>
+    <string name="projectcontroller_import_elsewhere">The import ended after another project was opened – nothing was added</string>
     <string name="projectcontroller_relink_elsewhere">The folder search ended after another project was opened – nothing was linked</string>
     <string name="projectcontroller_relinked">Found %1$d of %2$d missing files</string>
     <string name="projectcontroller_relink_failed">%1$s could not be opened</string>

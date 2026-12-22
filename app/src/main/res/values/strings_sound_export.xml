@@ -1,0 +1,15 @@
+<resources>
+    <string name="sound_only">Sound only</string>
+    <string name="sound_format">Audio format</string>
+    <string name="sound_empty">Nothing to hear. Add an audio clip or check mute, solo and volume.</string>
+    <string name="sound_unsupported">This format is unavailable with these settings. Try 48 kHz, a lower bitrate or WAV.</string>
+    <string name="sound_no_lame">MP3 isn\'t in this version yet.</string>
+    <string name="sound_pcm">24-bit PCM · Uncompressed audio for editing and mastering</string>
+    <string name="sound_mix_unsupported">This timeline cannot be mixed into one audio file. Try exporting a shorter section.</string>
+    <string name="sound_large">WAV exceeds 4 GB. Choose mono, a lower sample rate or a compressed format.</string>
+    <string name="sound_place">Music/Klipp</string>
+    <string name="sound_reset">Use Music/Klipp</string>
+    <string name="sound_fallback">Could not access %1$s – saved to Music/Klipp instead</string>
+    <string name="sound_share">Share</string>
+    <string name="sound_open_failed">No app could open this file.</string>
+</resources>

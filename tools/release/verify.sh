@@ -21,9 +21,11 @@ export PATH="$HOME/.cargo/bin:$PATH" ANDROID_HOME="${ANDROID_HOME:-$HOME/Library
 [ -f third_party/mediapipe/out/mediapipe-tasks-klipp.aar ] || { echo "Klipp's MediaPipe isn't built: tools/mediapipe/build.sh" >&2; exit 1; }
 TMP=$(mktemp -d -t klipp-verify); trap 'rm -rf "$TMP"' EXIT
 
-echo "== 1. engine bridge and ProRes import library"
+echo "== 1. engine bridge, MP3 and ProRes libraries"
 (cd rust && RUSTFLAGS="--remap-path-prefix=$HOME=~" cargo ndk -t arm64-v8a --platform 29 -o ../app/src/main/jniLibs build --release 2>&1 | tail -2)
 bash tools/ffmpeg/build.sh 2>&1 | tail -2
+bash tools/lame/fetch.sh
+bash tools/lame/build.sh 2>&1 | tail -2
 ls -la app/src/main/jniLibs/arm64-v8a/
 
 echo "== 2. host tool and the ProRes test media (all required)"

@@ -68,10 +68,14 @@ data class ExportSettings(
     val wideFilm: Boolean = false,
     /** Opt-in per project: SDR clips' exposure matched to an HDR shot of the same scene beside them ([HlgMatch]). */
     val matchShots: Boolean = false,
+    val soundOnly: Boolean = false,
+    val soundFormat: SoundFormat = SoundFormat.WAV,
+    val mp3Kbps: Int = 256,
 ) {
     fun toJson(): JSONObject = JSONObject().put("h", height).put("fps", fps).put("codec", codec).put("mbps", bitrateMbps.toDouble())
         .put("cbr", cbr).put("key", keyframeSec.toDouble()).put("high", highProfile).put("hdr", hdr)
         .put("audio", audio).put("akbps", audioKbps).put("sr", sampleRate).put("mono", mono).put("bits", bitDepth).put("hlg", hlg).put("now", exportDate).put("dv", dolby).put("copy", copySources).put("wideGrade", wideGrade).put("wideFilm", wideFilm).put("matchExposure", matchShots)
+        .put("soundOnly", soundOnly).put("soundFormat", soundFormat.name).put("mp3Kbps", mp3Kbps)
 
     /** Output frame size for a [w]×[h] project (even dimensions, as encoders require). */
     fun outputSize(w: Int, h: Int): Pair<Int, Int> {
@@ -103,7 +107,7 @@ data class ExportSettings(
     }
 
     /** As a project without its own settings starts from them. */
-    private fun inherited() = if (wideGrade || wideFilm || matchShots) copy(wideGrade = false, wideFilm = false, matchShots = false) else this
+    private fun inherited() = copy(soundOnly = false, wideGrade = false, wideFilm = false, matchShots = false)
 
     companion object {
         private fun even(v: Int) = (v.coerceAtLeast(2) / 2) * 2
@@ -126,6 +130,9 @@ data class ExportSettings(
                 wideFilm = o.optBoolean("wideFilm", false),
                 // ("matchShots" was saved as on in every project while that was the default: never anyone's choice)
                 matchShots = o.optBoolean("matchExposure", false),
+                soundOnly = o.optBoolean("soundOnly", false),
+                soundFormat = SoundFormat.entries.find { it.name == o.optString("soundFormat") } ?: SoundFormat.WAV,
+                mp3Kbps = o.optInt("mp3Kbps").takeIf { it in SoundFormat.mp3Rates } ?: d.mp3Kbps,
             )
         }
 

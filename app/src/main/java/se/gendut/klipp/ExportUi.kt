@@ -36,6 +36,9 @@ import se.gendut.klipp.engine.HlgRoute.Limit as HlgLimit
 import se.gendut.klipp.engine.EncoderCaps
 import se.gendut.klipp.engine.ExportPresets
 import se.gendut.klipp.engine.ExportSettings
+import se.gendut.klipp.engine.SoundFormat
+import se.gendut.klipp.engine.SoundOutput
+import se.gendut.klipp.engine.Lame
 import androidx.media3.common.MimeTypes
 
 /** Short sides to choose from (0 = the project's). */
@@ -340,15 +343,21 @@ fun ExportDialog(
     wideInputs: HlgInputs? = null,
     filmInputs: HlgInputs? = null, bothInputs: HlgInputs? = null,
     canMatchShots: Boolean = hdrSdrVideo.isNotEmpty(),
+    hasVideo: Boolean = true,
+    hasSound: Boolean = true,
+    projectRate: Int = 48000,
     onDismiss: () -> Unit,
     /** Simple mode's *Save and share*: the same export, then the phone's share sheet for the file (null: not offered). */
     onShare: ((ExportSettings, String) -> Unit)? = null,
     onExport: (ExportSettings, String) -> Unit,
 ) {
     val simple = LocalSimple.current
-    var s by remember { mutableStateOf(initial) }
+    var s by remember { mutableStateOf(if (hasVideo) initial else initial.copy(soundOnly = true)) }
+    val sound = SoundOutput(s, projectRate, projectMono)
+    val supported = remember(sound, s.soundOnly) { !s.soundOnly || sound.supported() }
     var name by remember { mutableStateOf(defaultName) }
-    val plan = se.gendut.klipp.engine.ExportPlan.resolve(s, seqW, seqH, projectFps, hdrPossible, anyTenBit, hdrBlocked != null && !hdrStills && hdrSdrVideo.isEmpty(), caps, hlgReady, stills = hdrStills, sdrVideo = hdrSdrVideo, hdrPq = hdrPq)
+    val plan = se.gendut.klipp.engine.ExportPlan.resolve(s, seqW, seqH, projectFps, hdrPossible, anyTenBit, hdrBlocked != null && !hdrStills && hdrSdrVideo.isEmpty(), caps, hlgReady, stills = hdrStills, sdrVideo = hdrSdrVideo, hdrPq = hdrPq, hasSound = hasSound, soundSupported = supported,
+        wavTooLarge = s.soundOnly && sound.wavTooLarge(seconds, projectRate))
     val wide = when {
         !plan.hlg -> null
         s.wideGrade && s.wideFilm && bothInputs != null -> bothInputs
@@ -361,12 +370,12 @@ fun ExportDialog(
     val ow = plan.width
     val oh = plan.height
     // (the export would stop on clips it can't tell HDR or SDR; until the facts are in, nothing is started on half of them)
-    val canGo = plan.ok && !hdrChecking && hdrUnknown.isEmpty()
+    val canGo = plan.ok && (s.soundOnly || (!hdrChecking && hdrUnknown.isEmpty()))
     // the estimate and the summary are for what is actually made (the codec may have been swapped)
-    val mb = plan.effective.estimateMb(seqW, seqH, projectFps, seconds)
+    val mb = if (s.soundOnly) sound.mb(seconds) else plan.effective.estimateMb(seqW, seqH, projectFps, seconds)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(if (simple) R.string.simple_save_video else R.string.exportui_title)) },
+        title = { Text(stringResource(if (simple && !s.soundOnly) R.string.simple_save_video else R.string.exportui_title)) },
         text = { androidx.compose.foundation.layout.Column {
             // a low window (a phone on its side): everything scrolls together – the options' own 420 dp scroll area got
             // squeezed to a line between the title, the summary and the buttons, so nothing could be chosen
@@ -375,38 +384,43 @@ fun ExportDialog(
                 // the same height on every tab, so the dialog stays where it is when the tab changes; the summary is always in view
                 Column(if (low) Modifier else Modifier.weight(1f, fill = false).then(if (simple) Modifier.heightIn(max = 420.dp) else Modifier.height(420.dp)).verticalScroll(rememberScrollState())) {
                     // (simple mode: the file gets the date as its name)
-                    if (!simple) TextInput(stringResource(R.string.exportui_file_name), name) { name = it.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80) }
-                    ExportPlaceRow()
+                    Chips {
+                        Choice(stringResource(R.string.exportui_tab_video), !s.soundOnly, hasVideo, "exp:video") { s = s.copy(soundOnly = false) }
+                        Choice(stringResource(R.string.sound_only), s.soundOnly, true, "exp:soundOnly") { s = s.copy(soundOnly = true) }
+                    }
+                    if (!simple || s.soundOnly) TextInput(stringResource(R.string.exportui_file_name), name) { name = it.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80) }
+                    ExportPlaceRow(s.soundOnly)
                     // the file's date (galleries sort by it): the first clip's recording date, so the export sits beside
                     // that footage, or the export's own, so it comes first (simple mode: as it is)
-                    if (!simple) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text(stringResource(R.string.exportui_file_date), color = K.OnSurfaceVar, fontSize = 13.sp)
+                    if (!simple && !s.soundOnly) LabeledChoice(stringResource(R.string.exportui_file_date)) { wide ->
                         ConnectedToggleGroup(listOf(stringResource(R.string.exportui_date_first_clip), stringResource(R.string.exportui_date_export)),
                             if (s.exportDate) 1 else 0, { s = s.copy(exportDate = it == 1) },
-                            Modifier.weight(1f), height = 40.dp, tag = { if (it == 0) "exp:dateFirst" else "exp:dateNow" })
+                            wide, height = 40.dp, tag = { if (it == 0) "exp:dateFirst" else "exp:dateNow" })
                     }
                     // the sources: copied and verified first (a file changed while the export runs can't reach it), or
                     // read in place (no room for copies – said what that can't see)
-                    if (!simple) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text(stringResource(R.string.exportui_sources), color = K.OnSurfaceVar, fontSize = 13.sp)
+                    if (!simple) LabeledChoice(stringResource(R.string.exportui_sources)) { wide ->
                         ConnectedToggleGroup(listOf(stringResource(R.string.exportui_sources_copy), stringResource(R.string.exportui_sources_direct)),
                             if (s.copySources) 0 else 1, { s = s.copy(copySources = it == 0) },
-                            Modifier.weight(1f), height = 40.dp, tag = { if (it == 0) "exp:srcCopy" else "exp:srcDirect" })
+                            wide, height = 40.dp, tag = { if (it == 0) "exp:srcCopy" else "exp:srcDirect" })
                     }
                     if (!simple && !s.copySources) Text(stringResource(R.string.exportui_sources_direct_note), color = K.OnSurfaceVar, fontSize = 12.sp,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("exp:srcDirectNote"))
-                    ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, currentNote, projectMono, hdrStills, hdrSdrVideo, hdrPq, canGradeWide = wideInputs != null, canFilmWide = filmInputs != null, canMatchShots = canMatchShots) { s = it }
+                    if (s.soundOnly) SoundOptions(s, projectMono, projectRate) { s = it }
+                    else ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, currentNote, projectMono, hdrStills, hdrSdrVideo, hdrPq, canGradeWide = wideInputs != null, canFilmWide = filmInputs != null, canMatchShots = canMatchShots) { s = it }
                 }
                 if (plan.hlg && !hdrChecking && hdrUnknown.isEmpty() && affected.isNotEmpty())
                     HlgAffectedList(affected)
-                if (hdrChecking) Text(stringResource(R.string.exportui_hdr_checking), color = K.OnSurfaceVar, fontSize = 12.sp,
+                if (s.soundOnly) {
+                    plan.errors.firstOrNull()?.let { Text(exportIssueText(it, plan), color = K.Error, fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp).testTag("exp:soundError")) }
+                } else if (hdrChecking) Text(stringResource(R.string.exportui_hdr_checking), color = K.OnSurfaceVar, fontSize = 12.sp,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp).testTag("exp:hdrChecking"))
                 else if (hdrUnknown.isNotEmpty()) Text(stringResource(R.string.playback_hdr_unknown, hdrUnknown.joinToString(", ")), color = K.Error, fontSize = 12.sp,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp).testTag("exp:hdrUnknown"))
                 Text(
-                    "${ow}×$oh · ${stringResource(R.string.exportui_fps_value, fpsLabel(plan.fps))} · ${codecName(plan.effective.codec)}" +
+                    if (s.soundOnly) "${sound.format.name} · ${srLabel(sound.rate)} · ${if (sound.channels == 1) stringResource(R.string.exportui_mono) else stringResource(R.string.exportui_stereo)} · ≈ ${sizeLabel(mb)}"
+                    else "${ow}×$oh · ${stringResource(R.string.exportui_fps_value, fpsLabel(plan.fps))} · ${codecName(plan.effective.codec)}" +
                         (if (hdrChecking || hdrUnknown.isNotEmpty()) "" else " · " + plan.colorLabel(hdrPq)) + " · " +
                         (if (s.bitrateMbps > 0f) mbpsLabel(s.bitrateMbps.toDouble()) else stringResource(R.string.exportui_auto_lower)) + " · ≈ ${sizeLabel(mb)}",
                     color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold,
@@ -415,11 +429,11 @@ fun ExportDialog(
                 // (in the scrolling column on a low window, so they can always be reached)
                 // simple mode: the mockup's two big buttons – to the gallery, or saved and then shared
                 if (simple) Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BigButton(stringResource(R.string.simple_export_gallery), { if (canGo) onExport(s, name.ifBlank { defaultName }) }, color = K.Primary, textColor = K.OnPrimary,
+                    BigButton(stringResource(if (s.soundOnly) R.string.exportui_go else R.string.simple_export_gallery), { if (canGo) onExport(s, name.ifBlank { defaultName }) }, color = K.Primary, textColor = K.OnPrimary,
                         modifier = Modifier.fillMaxWidth().testTag("exp:go"), enabled = canGo)
                     if (onShare != null) BigButton(stringResource(R.string.simple_export_share), { if (canGo) onShare(s, name.ifBlank { defaultName }) },
                         modifier = Modifier.fillMaxWidth().testTag("exp:share"), enabled = canGo)
-                    Text(stringResource(R.string.simple_export_keep_editing), color = K.OnSurfaceVar, fontSize = 12.sp,
+                    if (!s.soundOnly) Text(stringResource(R.string.simple_export_keep_editing), color = K.OnSurfaceVar, fontSize = 12.sp,
                         modifier = Modifier.align(Alignment.CenterHorizontally))
                 }
             }
@@ -528,6 +542,9 @@ fun exportIssueText(i: se.gendut.klipp.engine.ExportPlan.Issue, plan: se.gendut.
     val h = plan.height
     val c = i.codec?.let(::codecName).orEmpty()
     return when (i.kind) {
+        se.gendut.klipp.engine.ExportPlan.Kind.WAV_TOO_LARGE -> Str.t(R.string.sound_large)
+        se.gendut.klipp.engine.ExportPlan.Kind.NO_SOUND -> Str.t(R.string.sound_empty)
+        se.gendut.klipp.engine.ExportPlan.Kind.SOUND_UNAVAILABLE -> Str.t(R.string.sound_unsupported)
         se.gendut.klipp.engine.ExportPlan.Kind.SIZE_NONE -> Str.t(R.string.exportplan_size_none, w, h)
         se.gendut.klipp.engine.ExportPlan.Kind.SIZE_OTHER_CODEC -> Str.t(R.string.exportplan_size_other, c, w, h, i.other?.let(::codecName).orEmpty())
         se.gendut.klipp.engine.ExportPlan.Kind.SIZE_UNKNOWN -> Str.t(R.string.exportplan_size_unknown, c, w, h)
@@ -649,7 +666,7 @@ private fun QualityCard(label: String, hint: String, on: Boolean, recommended: B
 
 /** Where the file is saved: Movies/Klipp or a folder chosen with the phone's folder picker (kept for every project). */
 @Composable
-private fun ExportPlaceRow() {
+private fun ExportPlaceRow(sound: Boolean) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val tree = se.gendut.klipp.engine.ExportPlace.load(ctx)
     val failed = stringResource(R.string.exportui_place_failed)
@@ -668,13 +685,57 @@ private fun ExportPlaceRow() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.exportui_place), color = K.OnSurfaceVar, fontSize = 12.sp)
-                Text(label, color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2,
+                Text(if (sound && tree == null) stringResource(R.string.sound_place) else label, color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.testTag("exp:placeName"))
             }
             FlatTextButton(onClick = { runCatching { pick.launch(tree) } }, modifier = Modifier.testTag("exp:placeChange")) { Text(stringResource(R.string.exportui_place_change)) }
         }
         if (tree != null) FlatTextButton(onClick = { se.gendut.klipp.engine.ExportPlace.choose(ctx, null) }, modifier = Modifier.testTag("exp:placeReset")) {
-            Text(stringResource(R.string.exportui_place_reset), fontSize = 13.sp)
+            Text(stringResource(if (sound) R.string.sound_reset else R.string.exportui_place_reset), fontSize = 13.sp)
         }
     }
+}
+
+/** [label] and its choices on one row – or, where they wouldn't be read whole (a narrow window, large text), one over the other. */
+@Composable
+private fun LabeledChoice(label: String, choices: @Composable (Modifier) -> Unit) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        val text = @Composable { Text(label, color = K.OnSurfaceVar, fontSize = 13.sp) }
+        if (maxWidth / androidx.compose.ui.platform.LocalDensity.current.fontScale < 260.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { text(); choices(Modifier.fillMaxWidth()) }
+        else Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { text(); choices(Modifier.weight(1f)) }
+    }
+}
+
+@Composable
+private fun SoundOptions(s: ExportSettings, projectMono: Boolean, projectRate: Int, change: (ExportSettings) -> Unit) {
+    SectionLabel(stringResource(R.string.sound_format))
+    Chips {
+        for (f in SoundFormat.entries) {
+            val enabled = f != SoundFormat.MP3 || Lame.available
+            Choice(if (f == SoundFormat.AAC) "AAC · .m4a" else f.name, enabled && s.soundFormat == f, enabled, "exp:${f.ext}") {
+                change(s.copy(soundFormat = f))
+            }
+        }
+    }
+    if (!Lame.available) Note(stringResource(R.string.sound_no_lame))
+    when (s.soundFormat) {
+        SoundFormat.WAV -> Note(stringResource(R.string.sound_pcm))
+        SoundFormat.MP3 -> DropField(stringResource(R.string.exportui_audio_quality), SoundFormat.mp3Rates.map { k ->
+            Opt(k, "$k kbps · CBR", key = "mp3$k")
+        }, s.mp3Kbps, "exp:mp3kbps") { change(s.copy(mp3Kbps = it)) }
+        SoundFormat.AAC -> DropField(stringResource(R.string.exportui_audio_quality), AUDIO_KBPS.map { k ->
+            Opt(k, stringResource(R.string.exportui_aac, k), key = "a$k")
+        }, s.audioKbps, "exp:akbps") { change(s.copy(audioKbps = it)) }
+    }
+    val project = stringResource(R.string.exportui_project_setting)
+    DropField(stringResource(R.string.exportui_sample_rate), SAMPLE_RATES.map { r ->
+        Opt(r, if (r == 0) "$project · ${srLabel(projectRate)}" else srLabel(r), key = "sr$r")
+    }, s.sampleRate, "exp:sr") { change(s.copy(sampleRate = it)) }
+    Chips {
+        Choice(stringResource(R.string.exportui_stereo), !s.mono && !projectMono, !projectMono, "exp:stereo") { change(s.copy(mono = false)) }
+        Choice(stringResource(R.string.exportui_mono), s.mono || projectMono, !projectMono, "exp:mono") { change(s.copy(mono = true)) }
+    }
+    if (projectMono) Text(stringResource(R.string.exportui_project_mono), color = K.OnSurfaceVar, fontSize = 12.sp,
+        modifier = Modifier.padding(horizontal = 16.dp).testTag("exp:projectMono"))
 }

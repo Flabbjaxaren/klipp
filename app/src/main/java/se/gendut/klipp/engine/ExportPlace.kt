@@ -83,6 +83,8 @@ object ExportPlace {
      * named by the place chosen now, which may have changed since the file was made (A15-F38).
      */
     fun labelOf(c: Context, file: Uri?): String {
+        if (file != null && file.authority == android.provider.MediaStore.AUTHORITY && "audio" in file.pathSegments)
+            return Str.t(R.string.sound_place)
         if (file == null || file.authority == android.provider.MediaStore.AUTHORITY) return Str.t(R.string.exportui_place_default)
         val doc = runCatching { DocumentsContract.getDocumentId(file) }.getOrNull()
         // the phone's storage and SD cards: the document's own path, less its name

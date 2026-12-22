@@ -264,7 +264,10 @@
     <string name="medialibrary_deselect">Avmarkera</string>
     <string name="medialibrary_selected_count">%1$d markerade</string>
     <string name="medialibrary_move">Flytta</string>
-    <string name="medialibrary_add_to_timeline">Lägg %1$d på tidslinjen, i den här ordningen</string>
+    <plurals name="medialibrary_add_selected">
+        <item quantity="one">Lägg till %1$d markerat klipp på tidslinjen</item>
+        <item quantity="other">Lägg till %1$d markerade klipp på tidslinjen</item>
+    </plurals>
     <string name="medialibrary_top_level">Översta nivån</string>
     <string name="medialibrary_rename">Byt namn</string>
     <string name="medialibrary_rename_folder">Byt namn på mappen</string>
@@ -295,6 +298,7 @@
     <string name="realmode_proxy_queued">i kö</string>
     <string name="realmode_no_media">Inget material än</string>
     <string name="realmode_timeline_empty">Tidslinjen är tom</string>
+    <string name="realmode_sound_only">Bara ljud på tidslinjen</string>
     <string name="realmode_import_video">Importera video</string>
     <string name="realmode_open_media">Öppna media</string>
     <string name="realmode_playback_error">Uppspelning: %1$s</string>
@@ -359,7 +363,7 @@
     <string name="exportplan_fix">Använd %1$s</string>
     <!-- ExportService.kt -->
     <string name="exportservice_channel">Exporter</string>
-    <string name="exportservice_title">Exporterar video</string>
+    <string name="exportservice_title">Exporterar</string>
     <string name="settings_storage_summary">Klipp använder %1$.1f GB · %2$.1f GB ledigt på telefonen</string>
     <string name="settings_storage_parts">Proxyer %1$.1f · nodcache %2$.1f · förrenderat %3$.1f · frysta bilder och bakvända klipp %4$.1f GB</string>
     <string name="settings_storage_kept">Dina projekt och deras media, voice-over, tal, LUT:ar och typsnitt %1$.1f GB – rensas aldrig</string>
@@ -479,7 +483,7 @@
     <string name="exportplan_dv_none">Dolby Vision är inte tillgängligt i den här upplösningen. Exporterar HEVC i stället.</string>
     <string name="exportplan_dv_pq">Dolby Vision 8.4 bygger på HLG, och exporten behåller HDR som PQ (HDR10) eftersom det första HDR-klippet är PQ – filen blir HEVC HDR10.</string>
     <string name="playback_copy_not_whole">Den sparade filen blev inte hel (%1$d av %2$d byte) – den togs bort</string>
-    <string name="playback_copy_unreadable">Den sparade filen går inte att läsa som video – den togs bort</string>
+    <string name="playback_copy_unreadable">Den sparade filen kunde inte läsas och togs bort</string>
     <string name="playback_sync_failed">Filen kunde inte skrivas säkert till lagringen (%1$s) – inget sparades</string>
     <string name="scope_float_desc">Scope: dra för att flytta, dra i hörnet för storleken, dubbeltryck för att lägga tillbaka</string>
     <string name="scope_act_back">Lägg tillbaka scopet över bilden</string>

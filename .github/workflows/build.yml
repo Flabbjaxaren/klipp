@@ -51,6 +51,11 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
           tools/ffmpeg/build.sh
+      - name: Build the MP3 encoder
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+          bash tools/lame/fetch.sh
+          bash tools/lame/build.sh
       # Klipp's MediaPipe (face following, Follow person: third_party/mediapipe/out/mediapipe-tasks-klipp.aar, not in the
       # repository) – built from MediaPipe's public tag by tools/mediapipe/build.sh (Bazel, NDK r28c). The AAR is cached
       # per build script, patches and module lock; Bazel's repository cache (every archive by SHA-256) too

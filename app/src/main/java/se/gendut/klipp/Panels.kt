@@ -404,6 +404,12 @@ class VoiceOverUi {
     var tracks by mutableIntStateOf(DEFAULT_AUDIO_TRACKS)
     var startTime by mutableStateOf(0f)
     var startedAt by mutableStateOf(0L)
+    /** How long the take had been recording when the film began to move (s). */
+    var lead: Double? = null
+    /** When the microphone came on (elapsedRealtime), and [lead] as the playhead stands at [playhead] while it runs. */
+    var recordingFrom = 0L
+    fun leadAt(playhead: Float): Double =
+        if (playhead <= startTime) 0.0 else ((android.os.SystemClock.elapsedRealtime() - recordingFrom) / 1000.0 - (playhead - startTime)).coerceIn(0.0, 5.0)
     var onStart: () -> Unit = {}
     var onStop: () -> Unit = {}
     /**

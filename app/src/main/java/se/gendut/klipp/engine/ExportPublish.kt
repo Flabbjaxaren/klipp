@@ -130,9 +130,10 @@ internal object ExportPublish {
             val kept = runCatching {
                 val dir = File(context.filesDir, "package-replace").apply { mkdirs() }
                 val base = name.replace('/', '-').replace('\u0000', '-').take(48).ifBlank { "Klipp" }
+                val extension = file.extension.takeIf { ext -> SoundFormat.entries.any { it.ext == ext } } ?: "mp4"
                 val prefix = "video${java.util.UUID.randomUUID()}_"
                 fun move(title: String) = java.nio.file.Files.move(file.toPath(),
-                    File(dir, "$prefix$title.mp4").toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                    File(dir, "$prefix$title.$extension").toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
                 try { move(base.dropLastWhile { it.isHighSurrogate() }) }
                 catch (_: Exception) { move("Klipp") }
             }.isSuccess

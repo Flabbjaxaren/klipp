@@ -562,11 +562,12 @@ class MagTimeline(
 
     /**
      * The track a new connected clip of [len] s at [start] goes on: the first free one above V1 (video) or below A1
-     * (sound); a number past the tracks there are means a new track; null = no room up to the limit.
+     * (sound), not a [locked] one; a number past the tracks there are means a new track; null = no room up to the limit.
      */
-    fun connectLevel(video: Boolean, start: Float, len: Float): Int? {
+    fun connectLevel(video: Boolean, start: Float, len: Float, locked: (Int) -> Boolean = { false }): Int? {
         val max = if (video) maxVideo else maxAudio
         for (lvl in 1 until max) {
+            if (locked(lvl)) continue
             if (clips.none { it.video == video && it.level == lvl && it.start < start + len - EPS && it.end > start + EPS }) return lvl
         }
         return null

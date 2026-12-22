@@ -170,6 +170,23 @@
    "notes": "Same build id as the NDK's sysroot copy (the APK's copy is stripped by the build). Shipped as its own shared library, so the LLVM exception for code embedded in object files does not apply: the notice ships."
   },
   {
+   "id": "lame",
+   "component": "LAME MP3 encoder",
+   "version": "3.100",
+   "kind": "vendored-source",
+   "category": "code",
+   "origin": "https://lame.sourceforge.io/",
+   "license": "LGPL-2.0-or-later",
+   "copyright": "© The LAME Project and contributors",
+   "notices": [
+    "LICENSES/third-party/lame/COPYING"
+   ],
+   "changes": "Unmodified LAME 3.100. Klipp supplies a separate JNI wrapper.",
+   "included_in": "lib/arm64-v8a/libklipp_lame.so",
+   "status": "verified",
+   "notes": "Optional. To rebuild with a modified encoder, edit third_party/lame-3.100 and run tools/lame/build.sh before rebuilding the APK."
+  },
+  {
    "id": "ffmpeg",
    "component": "FFmpeg (ProRes, CineForm, PCM, AC-3 and E-AC-3 decoders, MOV demuxer and muxer)",
    "version": "9.0.2",

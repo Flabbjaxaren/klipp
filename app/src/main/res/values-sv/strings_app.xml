@@ -94,7 +94,7 @@
     <string name="app_projects">Projekt</string>
     <string name="app_undo">Ångra</string>
     <string name="app_redo">Gör om</string>
-    <string name="app_export">Exportera film</string>
+    <string name="app_export">Exportera</string>
     <string name="app_add_marker">Lägg till markör</string>
     <string name="app_remove_marker">Ta bort markören</string>
     <string name="app_marker_removed">Markören borttagen</string>
@@ -225,7 +225,7 @@
     </plurals>
     <string name="app_hlg_tm_8bit">videokedjan är 8-bitars – Flyttal är av i Inställningar</string>
     <string name="app_hlg_tm_nodes">film, LUT, HSL eller en tidigare OpenDRT-nod</string>
-    <string name="app_export_missing_media">Filmen kan inte exporteras – en fil den använder saknas: %1$s. Länka om den under Media först.</string>
+    <string name="app_export_missing_media">En fil saknas för exporten: %1$s. Länka om den under Media först.</string>
     <string name="app_export_prores_failed">%1$s kunde inte konverteras från ProRes och kan därför inte exporteras: %2$s</string>
     <string name="app_source_still_converting">%1$s konverteras fortfarande – den öppnas när den är klar</string>
     <string name="app_loop">Loopa: spela filmen igen från början</string>
@@ -240,6 +240,6 @@
     <string name="hlg_log_fallback">HDR för högdagrar i Log-material är inte tillgängligt när endast färg bearbetas.</string>
     <string name="export_film_color_only">Filmkorn, halation och andra filmeffekter saknas i hela eller delar av videon eftersom grafikprocessorn inte klarade dem. Filmens färger finns med.</string>
     <string name="export_audio_live_fallback">Vissa ljudeffekter bearbetades i realtid eftersom förrenderingen misslyckades. Ljudkvaliteten kan skilja sig.</string>
-    <string name="export_video_kept">Det gick inte att spara. Videon finns i Klipp. Öppna Projekt för att spara den igen.</string>
-    <string name="export_video_keep_hint">Spara den färdiga videon i en annan mapp.</string>
+    <string name="export_video_kept">Det gick inte att spara. Filen finns i Klipp. Öppna Projekt för att spara den igen.</string>
+    <string name="export_video_keep_hint">Spara den färdiga filen i en annan mapp.</string>
 </resources>

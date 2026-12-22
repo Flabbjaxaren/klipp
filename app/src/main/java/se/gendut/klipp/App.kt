@@ -358,13 +358,43 @@ private fun KlippAppContent(
     // settings (importMcraw: a placeholder at once, its develop in its place when ready); the progress shows in a strip
     // that takes no touches
     var mcrawProgress by remember { mutableStateOf<String?>(null) }
-    fun importPicked(uris: List<android.net.Uri>, raw: se.gendut.klipp.engine.CrawSettings = se.gendut.klipp.engine.CrawSettings()) {
+    /** The latest import, and the media items it has brought in so far: selected in the media panel. */
+    var importRun by remember { mutableIntStateOf(0) }
+    var freshMedia by remember { mutableStateOf<List<Long>>(emptyList()) }
+    /** One file is on its way in, and then the media item it became: opened in the source monitor. */
+    var importingOne by remember { mutableStateOf(false) }
+    var openFresh by remember { mutableStateOf<se.gendut.klipp.engine.MediaInfo?>(null) }
+    /** A file still being converted (ProRes): opened once it can be, if that is soon and the media panel still waits. */
+    var openWhenReady by remember { mutableStateOf<Long?>(null) }
+    /** The files picked in import [run], for the project load [epoch] they were picked in. */
+    fun importPicked(uris: List<android.net.Uri>, run: Int, epoch: Long, raw: se.gendut.klipp.engine.CrawSettings = se.gendut.klipp.engine.CrawSettings()) {
         val c = controller ?: return
         if (uris.isEmpty()) return
-        scope.launch {
-            try { importMcraw(context, uris, onEach = { c.import(it, raw) }) { mcrawProgress = it } } finally { mcrawProgress = null }
+        val straightOn = AppPrefs.addOnImport(context)
+        // one file opens by itself, with its in and out points; several are shown in the media panel, selected and
+        // ready to be added (with "add imported clips to the timeline" they are there already, and nothing opens)
+        val one = !straightOn && uris.size == 1
+        // (what is shown belongs to the latest import: an earlier one that took longer to look through goes in quietly)
+        if (run == importRun && epoch == c.projectEpoch) {
+            freshMedia = emptyList()
+            openWhenReady = null
+            importingOne = one
+            if (one) mediaOpen = false else if (!straightOn) mediaOpen = true
         }
-        if (!AppPrefs.addOnImport(context)) mediaOpen = true
+        fun arrived(ids: List<Long>) {
+            if (run != importRun) return
+            importingOne = false
+            if (straightOn || ids.isEmpty() || c.projectEpoch != epoch) return
+            if (!one) { if (mediaOpen) freshMedia = freshMedia + ids.filter { it !in freshMedia }; return }
+            // (onto the editor as it was left: not over something opened while the file was read)
+            if (state.playing || state.scrubbing || state.inspecting || fullscreen || addSheet != null || mediaOpen || showSettings || showProjects) return
+            openFresh = c.snapshot.media.firstOrNull { it.id == ids.first() }
+        }
+        scope.launch {
+            var handed = false
+            try { importMcraw(context, uris, onEach = { handed = true; c.import(it, raw, epoch) { ids -> arrived(ids) } }) { mcrawProgress = it } }
+            finally { mcrawProgress = null; if (!handed && run == importRun) importingOne = false }
+        }
     }
     /**
      * Picked files (the system picker or Klipp's own) go in; with RAW video among them – any format – its develop is
@@ -373,16 +403,22 @@ private fun KlippAppContent(
      */
     var pendingRawImport by remember(controller, controller?.currentId) { mutableStateOf<List<android.net.Uri>?>(null) }
     fun pick(uris: List<android.net.Uri>) {
-        if (controller == null || uris.isEmpty()) return
+        val c = controller ?: return
+        if (uris.isEmpty()) return
+        val run = ++importRun
+        val epoch = c.projectEpoch
+        // (what an earlier import still showed or waited to open is no longer asked for)
+        importingOne = false
+        openWhenReady = null
         scope.launch {
             val raw = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { uris.count { se.gendut.klipp.engine.RawKind.of(context, it) != null } }
-            if (raw > 0) pendingRawImport = uris else importPicked(uris)
+            if (raw > 0) { if (epoch == c.projectEpoch && run == importRun) pendingRawImport = uris } else importPicked(uris, run, epoch)
         }
     }
     val picker = rememberVideoPicker { uris -> pick(uris) }
     pendingRawImport?.let { files ->
         val count = remember(files) { files.size }
-        RawImportDialog(count, onClose = { pendingRawImport = null }) { importPicked(files, McrawFolder.crawSettings(context)) }
+        RawImportDialog(count, onClose = { pendingRawImport = null }) { controller?.let { importPicked(files, ++importRun, it.projectEpoch, McrawFolder.crawSettings(context)) } }
     }
     // Klipp's own video picker (previews of log video, newest first); its "Files app" opens the system one
     var videoPicker by remember { mutableStateOf(false) }
@@ -429,6 +465,15 @@ private fun KlippAppContent(
     // an export that ended while no screen watched (cut off with the process, ended with the app left or closed): a
     // dialog that stays until read (a toast would be gone, or pushed aside by "Project restored") – saved only if its
     // file is whole in Movies
+    fun sendSound(uri: android.net.Uri, mime: String, share: Boolean) {
+        val intent = if (share) android.content.Intent(android.content.Intent.ACTION_SEND)
+            .setType(mime).putExtra(android.content.Intent.EXTRA_STREAM, uri)
+        else android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
+        intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching {
+            context.startActivity(android.content.Intent.createChooser(intent, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { toaster.show(Str.t(R.string.sound_open_failed)) }
+    }
     se.gendut.klipp.engine.ExportGuard.notice?.let { n ->
         val tag = when { n.saved -> "exportSavedLate"; n.failure != null -> "exportFailedLate"; else -> "exportInterrupted" }
         val close = { se.gendut.klipp.engine.ExportGuard.dismiss(context) }
@@ -436,7 +481,14 @@ private fun KlippAppContent(
             onDismissRequest = close,
             title = { Text(stringResource(when { n.saved -> R.string.app_export_saved_late_title; n.failure != null -> R.string.app_export_failed_title; else -> R.string.app_export_interrupted_title })) },
             text = { androidx.compose.foundation.layout.Column { Text(if (n.failure != null) stringResource(R.string.app_export_failed, se.gendut.klipp.engine.Reasons.short(n.failure)) else if (n.saved) stringResource(R.string.app_export_saved_late, n.name, n.place ?: se.gendut.klipp.engine.ExportPlace.label(context)) + (n.detail?.let { " · $it" } ?: "") else stringResource(R.string.app_export_interrupted, n.name))
-                // a message (an action refused, an error) shows in the dialog, not behind it
+                if (n.saved && n.soundUri != null && n.soundMime != null) {
+                    FlatTextButton(onClick = { sendSound(n.soundUri, n.soundMime, false) }, modifier = Modifier.testTag("exp:openSound")) {
+                        Text(stringResource(R.string.projectsscreen_open))
+                    }
+                    FlatTextButton(onClick = { sendSound(n.soundUri, n.soundMime, true) }, modifier = Modifier.testTag("exp:shareSound")) {
+                        Text(stringResource(R.string.sound_share))
+                    }
+                }
                 MessageHost(inline = true)
             } },
             confirmButton = {
@@ -456,10 +508,7 @@ private fun KlippAppContent(
             AppPrefs.setNotifyAsked(context)
             notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (!se.gendut.klipp.engine.CompositionBuilder.exportHasContent(c.snapshot)) { toaster.show(Str.t(R.string.app_timeline_empty)); return }
-        // MotionCam clips still in their placeholder or quick (half size) develop: the export waits for the full ones
-        val drafts = c.snapshot.media.count { m -> c.uriOf(m.id).let { se.gendut.klipp.engine.McrawStore.isDraft(context, it) || se.gendut.klipp.engine.Placeholder.isPlaceholder(it) } }
-        if (drafts > 0) { toaster.show(Str.p(R.plurals.mcraw_export_wait, drafts, drafts)); return }
+        if (!se.gendut.klipp.engine.CompositionBuilder.exportHasContent(c.snapshot) && c.snapshot.sequence?.audio?.any { it.clips.isNotEmpty() } != true) { toaster.show(Str.t(R.string.app_timeline_empty)); return }
         state.playing = false
         exportAsk = true
     }
@@ -470,22 +519,28 @@ private fun KlippAppContent(
     fun runExport(settings: se.gendut.klipp.engine.ExportSettings, name: String) {
         val c = controller ?: return
         // (also asked here: "Try again" after a refused start comes straight here, with the timeline as it is now)
-        if (!se.gendut.klipp.engine.CompositionBuilder.exportHasContent(c.snapshot)) { toaster.show(Str.t(R.string.app_timeline_empty)); return }
-        se.gendut.klipp.engine.ExportSettings.save(context, c.currentId, settings)
+        if (!settings.soundOnly && !se.gendut.klipp.engine.CompositionBuilder.exportHasContent(c.snapshot)) { toaster.show(Str.t(R.string.app_timeline_empty)); return }
+        if (!settings.soundOnly) {
+            val drafts = c.snapshot.media.count { m -> c.uriOf(m.id).let { se.gendut.klipp.engine.McrawStore.isDraft(context, it) || se.gendut.klipp.engine.Placeholder.isPlaceholder(it) } }
+            if (drafts > 0) { toaster.show(Str.p(R.plurals.mcraw_export_wait, drafts, drafts)); return }
+        }
+        // (Sound only is remembered when it was a choice: a project that has no picture yet can export nothing else)
+        val picture = se.gendut.klipp.engine.CompositionBuilder.exportHasContent(c.snapshot)
+        se.gendut.klipp.engine.ExportSettings.save(context, c.currentId, if (picture) settings else settings.copy(soundOnly = false))
         lastExportAsk = settings to name
         // color-graded clips always become SDR (grading is done in SDR) – except HLG made from the grades' OpenDRT
         val inUse = gradesInUse(c.snapshot, gs.grades)
         val graded = inUse.any { !it.isNeutral } || !lookOf(grade).isNeutral
         val st = (if (graded) settings.copy(hdr = false) else settings).let { if (it.hlg && !hlgReadyOf(inUse, lookOf(grade))) it.copy(hlg = false) else it }
         // a ProRes clip that couldn't be converted can't be exported (nothing decodes it): said, nothing started
-        c.proResFailure()?.let { (n, why) -> toaster.show(Str.t(R.string.app_export_prores_failed, n, why)); return }
+        val snap = if (st.soundOnly) c.snapshot.copy(sequence = c.snapshot.sequence?.copy(video = emptyList())) else c.snapshot
+        c.proResFailure(snap)?.let { (n, why) -> toaster.show(Str.t(R.string.app_export_prores_failed, n, why)); return }
         // a file the film needs is missing: said, nothing made (it came out with black where the clip was, "saved")
-        c.missingInUse(audio = st.audio, master = mixMaster(mix)).takeIf { it.isNotEmpty() }?.let { toaster.show(Str.t(R.string.app_export_missing_media, it.joinToString(", "))); return }
+        c.missingInUse(snap, audio = st.audio || st.soundOnly, master = mixMaster(mix)).takeIf { it.isNotEmpty() }?.let { toaster.show(Str.t(R.string.app_export_missing_media, it.joinToString(", "))); return }
         // everything the export reads, taken now: the job outlives this screen (and its controller)
-        val snap = c.snapshot
         val uris = c.frozenUris()
         // ProRes clips still being converted: the export waits for them first
-        val proRes = c.proResWaiting()
+        val proRes = c.proResWaiting(snap)
         val look = lookOf(grade)
         val master = mixMaster(mix)
         val boost = mix.normBoostDb
@@ -495,7 +550,7 @@ private fun KlippAppContent(
         val side = se.gendut.klipp.engine.ProjectSide.frozen()
         state.playing = false
         // run by the export service once it is in the foreground (refused: the dialog below, nothing made)
-        se.gendut.klipp.engine.ExportJobs.start(context, name) { ctx, onProgress ->
+        se.gendut.klipp.engine.ExportJobs.start(context, name, st.soundFormat.mime.takeIf { st.soundOnly }) { ctx, onProgress ->
             if (proRes.isNotEmpty()) try { se.gendut.klipp.engine.ProRes.await(ctx, proRes) }
                 catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e } catch (e: Exception) { return@start Result.failure(e) }
             se.gendut.klipp.engine.Exporter.export(ctx, snap, uris, name, look, master, grades, st, side, boost, onProgress)
@@ -520,9 +575,14 @@ private fun KlippAppContent(
         val j = exportJob ?: return@LaunchedEffect
         when (j.phase) {
             se.gendut.klipp.engine.ExportJobs.Phase.SAVED -> {
-                haptics.confirm(); toaster.show(Str.t(R.string.app_export_saved, j.place ?: se.gendut.klipp.engine.ExportPlace.labelOf(context, j.uri)) + (j.message?.let { " · $it" } ?: ""))
+                haptics.confirm()
+                if (j.soundMime != null && !shareNext) {
+                    se.gendut.klipp.engine.ExportGuard.keep(context, se.gendut.klipp.engine.ExportGuard.Notice(
+                        j.name, true, place = j.place, detail = j.message, soundUri = j.uri, soundMime = j.soundMime))
+                } else toaster.show(Str.t(R.string.app_export_saved, j.place ?: se.gendut.klipp.engine.ExportPlace.labelOf(context, j.uri)) + (j.message?.let { " · $it" } ?: ""))
                 // simple mode's Save and share: the phone's share sheet for the file
-                if (shareNext) j.uri?.let { u -> runCatching {
+                if (shareNext && j.soundMime != null && j.uri != null) sendSound(j.uri, j.soundMime, true)
+                else if (shareNext) j.uri?.let { u -> runCatching {
                     context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)
                         .setType("video/*").putExtra(android.content.Intent.EXTRA_STREAM, u).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION), null)
                         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -596,6 +656,9 @@ private fun KlippAppContent(
         CompositionLocalProvider(LocalSimple provides state.simple) {
         ExportDialog(
             initial = remember { se.gendut.klipp.engine.ExportSettings.load(context, controller.currentId) },
+            hasVideo = se.gendut.klipp.engine.CompositionBuilder.exportHasContent(controller.snapshot),
+            projectRate = q?.sampleRate?.takeIf { it > 0 } ?: 48000,
+            hasSound = se.gendut.klipp.engine.CompositionBuilder.hasSound(controller.snapshot, mixMaster(mix)),
             defaultName = remember { "Klipp_" + java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.ROOT).format(java.util.Date()) },
             seqW = q?.width ?: 1920, seqH = q?.height ?: 1080, projectFps = controller.snapshot.fps, seconds = q?.duration ?: 0.0,
             hdrPossible = anyHdr && se.gendut.klipp.engine.EncoderCaps.hdrSupported,
@@ -660,7 +723,13 @@ private fun KlippAppContent(
             voice.phase = -1
             voice.startedAt = System.currentTimeMillis()
             playback.recordingMute = true
+            voice.recordingFrom = android.os.SystemClock.elapsedRealtime()
+            voice.lead = null
             state.playing = true
+            // the microphone is on before the film moves (its start takes a moment, longer the heavier the film): how much,
+            // told once the playhead is well under way
+            androidx.compose.runtime.snapshotFlow { voice.phase != -1 || state.playhead - voice.startTime > 0.25f }.first { it }
+            if (voice.phase == -1) voice.lead = voice.leadAt(state.playhead)
         }
     }
     /**
@@ -670,14 +739,16 @@ private fun KlippAppContent(
     fun stopVoice(leaving: Boolean = false) {
         if (voice.phase in 1..3) { voiceJob[0]?.cancel(); voiceJob[0] = null; voice.phase = 0; return }
         if (voice.phase != -1) return
+        // (a take stopped before that: told now)
+        val lead = voice.lead ?: voice.leadAt(state.playhead)
         state.playing = false
         playback?.recordingMute = false
         voice.phase = 0
         val f = recorder.stop()
         if (f == null) { toaster.show(Str.t(R.string.app_nothing_recorded)); return }
         val name = Str.t(R.string.app_voiceover_name, java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date()))
-        if (leaving) controller?.placeRecordingBeforeLeaving(f, voiceStart, voice.track, name)
-        else controller?.placeRecording(f, voiceStart, voice.track, name)
+        if (leaving) controller?.placeRecordingBeforeLeaving(f, voiceStart, voice.track, name, lead)
+        else controller?.placeRecording(f, voiceStart, voice.track, name, lead)
     }
     val micPermission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startVoice() else toaster.show(Str.t(R.string.app_mic_permission))
@@ -1150,6 +1221,30 @@ private fun KlippAppContent(
         if (target != page.targetValue.roundToInt()) haptics.press()
         scope.launch { page.animateTo(target.toFloat(), Springs.page()) }
     }
+    /** A file in the source monitor (its picture, its text, in and out points), over the edit page. */
+    fun openSource(m: se.gendut.klipp.engine.MediaInfo, text: Boolean = false) {
+        // (one still being converted can't be shown yet: said, and its card in the media panel shows how far it is)
+        if (!openableSource(m)) { mediaOpen = true; openWhenReady = m.id; return }
+        openWhenReady = null
+        if (text) state.sourceInText = true
+        state.playing = false
+        playback?.player?.pause()
+        sourceMedia = m
+        mediaOpen = false
+        goTo(0)
+    }
+    LaunchedEffect(mediaOpen) { if (!mediaOpen) { freshMedia = emptyList(); openWhenReady = null } }
+    LaunchedEffect(openWhenReady, controller) {
+        val id = openWhenReady ?: return@LaunchedEffect
+        val c = controller ?: return@LaunchedEffect
+        val epoch = c.projectEpoch
+        // (a long conversion opens nothing by itself: by then something else is being done)
+        kotlinx.coroutines.withTimeoutOrNull(20_000) { androidx.compose.runtime.snapshotFlow { c.revision; c.uriOf(id) != null }.first { it } }
+        val m = c.snapshot.media.firstOrNull { it.id == id }
+        openWhenReady = null
+        if (mediaOpen && m != null && c.projectEpoch == epoch && c.uriOf(id) != null) openSource(m)
+    }
+    LaunchedEffect(openFresh) { openFresh?.let { openSource(it); openFresh = null } }
     // (a badge's "Open in advanced mode" goes to the page of the tool it opens)
     androidx.compose.runtime.DisposableEffect(state) { state.onShowPage = { goTo(it) }; onDispose { state.onShowPage = null } }
     // the edit page's row for an empty selection: what is added. Each opens its sheet over the edit page (it used to
@@ -1717,8 +1812,8 @@ private fun KlippAppContent(
         }
 
         if (controller != null && sourcePlayback != null) {
-            MediaSheet(mediaOpen, remember(controller) { controllerLibrary(controller) }, ::openImport, onOpen = { if (openableSource(it)) { state.playing = false; playback?.player?.pause(); sourceMedia = it; mediaOpen = false; goTo(0) } }, onClose = { mediaOpen = false },
-                onOpenText = { if (openableSource(it)) { state.sourceInText = true; state.playing = false; playback?.player?.pause(); sourceMedia = it; mediaOpen = false; goTo(0) } })
+            MediaSheet(mediaOpen, remember(controller) { controllerLibrary(controller) }, ::openImport, onOpen = { openSource(it) },
+                onClose = { mediaOpen = false }, onOpenText = { openSource(it, text = true) }, fresh = freshMedia)
             ExportOverlay(exportJob?.takeIf { it.active }?.percent, mixing = exportJob?.takeIf { it.active }?.mixing, checking = exportJob?.takeIf { it.active }?.checking, film = exportJob?.takeIf { it.active }?.film) { se.gendut.klipp.engine.ExportJobs.cancel(se.gendut.klipp.engine.ExportJobs.Reason.USER) }
         }
 
@@ -1853,11 +1948,12 @@ private fun KlippAppContent(
         // the MotionCam develops' progress: a strip that doesn't block – it takes no touches, and the clips already in can
         // be edited (a develop from the RAW settings, and quick develops' full ones, show here too)
         (mcrawProgress ?: se.gendut.klipp.engine.McrawStore.working?.let { stringResource(R.string.mcraw_status, it) })?.let { text ->
-            Text(text, color = K.OnSurface, fontSize = 13.sp, maxLines = 2,
-                modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 80.dp, start = 16.dp, end = 16.dp)
-                    .clip(RoundedCornerShape(12.dp)).background(K.SurfaceHigh.copy(alpha = 0.92f)).padding(horizontal = 14.dp, vertical = 8.dp)
-                    .testTag("mcraw:progress"))
+            ProgressStrip(text, "mcraw:progress")
         }
+        // one file on its way in: said when it takes a moment (a big picture, a check that reads far into the file)
+        var slowImport by remember { mutableStateOf(false) }
+        LaunchedEffect(importingOne) { slowImport = false; if (importingOne) { kotlinx.coroutines.delay(400); slowImport = true } }
+        if (slowImport && mcrawProgress == null) ProgressStrip(stringResource(R.string.medialibrary_importing), "import:progress")
         // a save that failed: the work is in memory only – said for as long as it lasts, with Try again (F03)
         controller?.saveProblem?.let { why ->
             SaveProblemBanner(why, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 96.dp, start = 12.dp, end = 12.dp)) {
@@ -1867,6 +1963,15 @@ private fun KlippAppContent(
         MessageHost(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 70.dp), toaster = toaster, layer = 0)
     }
     }
+}
+
+/** What goes on in the background, at the top of the screen: it takes no touches. */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.ProgressStrip(text: String, tag: String) {
+    Text(text, color = K.OnSurface, fontSize = 13.sp, maxLines = 2,
+        modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 80.dp, start = 16.dp, end = 16.dp)
+            .clip(RoundedCornerShape(12.dp)).background(K.SurfaceHigh.copy(alpha = 0.92f)).padding(horizontal = 14.dp, vertical = 8.dp)
+            .testTag(tag))
 }
 
 /** Unsaved work ([why] the last save failed), with Try again – shown until a save succeeds. */

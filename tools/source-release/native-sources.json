@@ -1,6 +1,7 @@
 {
  "_about": "Every native library in the APK (lib/<abi>/*.so) and where its source is in the Corresponding Source. make_source_package.sh lists the APK's libraries and stops on one that isn't here, so a library added by a dependency can't ship without its source being looked for. Reviewed by hand.",
  "libklipp_bridge.so": {"kind": "built by Klipp", "source": "rust/ – Klipp's engine bridge; every crate it links in rust/vendor/, its git dependencies' repositories in third_party-sources/git/; built with cargo ndk (BUILDING-FROM-SOURCE.md)"},
+ "libklipp_lame.so": {"kind": "built by Klipp", "source": "third_party/lame-3.100/ and tools/lame/bridge.c, relink with tools/lame/build.sh"},
  "libklipp_prores.so": {"kind": "built by Klipp", "source": "FFmpeg's release tarball in third_party-sources/ffmpeg/ and tools/ffmpeg/build.sh (Klipp's wrapper in tools/ffmpeg/); LGPL-2.1-or-later, relinkable"},
  "libklipp_whisper.so": {"kind": "built by Klipp", "source": "app/src/main/cpp/ (CMakeLists.txt, built by Gradle) and third_party/whisper.cpp/"},
  "libklipp_craw.so": {"kind": "built by Klipp", "source": "app/src/main/cpp/ (CMakeLists.txt, built by Gradle) and third_party/craw/, third_party/lj92/"},

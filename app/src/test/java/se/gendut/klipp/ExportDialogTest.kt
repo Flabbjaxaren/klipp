@@ -43,6 +43,25 @@ class ExportDialogTest {
         override val hdr = if (hdrOk) Support.YES else Support.NO
     }
 
+    @Test fun baraLjudUtanVideo() {
+        var started: ExportSettings? = null
+        rule.setContent {
+            KlippTheme {
+                ExportDialog(ExportSettings(audio = false), "Musik", 1920, 1080, 25.0, 8.0, false, null,
+                    caps = Phone(emptyMap()), hasVideo = false, hdrChecking = true, projectMono = true,
+                    onDismiss = {}) { s, _ -> started = s }
+            }
+        }
+        rule.onNodeWithTag("exp:soundOnly").assertIsSelected()
+        rule.onNodeWithTag("exp:video").assertIsNotEnabled()
+        rule.onNodeWithTag("exp:wav").assertIsSelected()
+        rule.onNodeWithTag("exp:hdrChecking").assertDoesNotExist()
+        rule.onNodeWithTag("exp:dateNow").assertDoesNotExist()
+        rule.onNodeWithTag("exp:stereo").assertIsNotEnabled()
+        rule.onNodeWithTag("exp:go").assertIsEnabled().performClick()
+        assertEquals(true, started?.soundOnly)
+    }
+
     @Test fun exportCantBeStartedForWhatCantBeMade() {
         var caps by mutableStateOf<EncoderInfo>(Phone(mapOf(MimeTypes.VIDEO_H264 to 1080, MimeTypes.VIDEO_H265 to 1080)))
         var started: ExportSettings? = null
@@ -233,7 +252,7 @@ class ExportDialogTest {
         }
         rule.waitForIdle()
         rule.onNodeWithTag("exp:summary").assertTextContains("HLG", substring = true)
-        rule.onNodeWithTag("exp:preset").performClick()
+        rule.onNodeWithTag("exp:preset").performScrollTo().performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("exp:preset:COMPATIBLE").performClick()
         rule.waitForIdle()

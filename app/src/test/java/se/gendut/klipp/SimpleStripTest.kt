@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeDown
@@ -436,6 +437,93 @@ class SimpleStripTest {
         rule.waitForIdle()
         assertFalse(st.simple)
         assertEquals(before, st.clips)
+    }
+
+    @Test fun audioOnlyUsesTheSameRowsAndEndWhenTheFirstFilmIsAppended() {
+        val st = simple()
+        val video = st.clip(1)
+        val music = st.clip(11).copy(start = 2f, length = 58f, srcLen = 65f)
+        st.commit(listOf(st.clip(7), music))
+        // App pins standalone sound on import in simple mode.
+        SimpleStripModel.pinInTime(st, listOf(7L, 11L))
+        var asked: AddAction? = null
+        st.onAddAction = { asked = it }
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.onNodeWithTag("simpleStrip:advancedOnly").assertDoesNotExist()
+        rule.onNodeWithTag("simpleStrip:ruler").assertIsDisplayed()
+        rule.onNodeWithTag("simplePlayhead").assertIsDisplayed()
+        rule.onNodeWithText("1:00", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("simpleStrip:add").performClick()
+        assertEquals(AddAction.MEDIA, asked)
+        val sound = rule.onNodeWithTag("simpleLaneClip:11")
+        val zoomed = sound.fetchSemanticsNode().size.width
+        rule.onNodeWithTag("simpleStrip:overview").performClick()
+        rule.waitForIdle()
+        val before = sound.fetchSemanticsNode().boundsInRoot
+        assertTrue(before.width < zoomed)
+        assertEquals(sound.fetchSemanticsNode().size.width.toFloat(), before.width, 1f)
+        val voice = rule.onNodeWithTag("simpleLaneClip:7").fetchSemanticsNode().boundsInRoot
+        assertTrue(voice.bottom < before.top)
+        rule.runOnIdle {
+            // As in placeAfterAll, stage the new clip beyond the sound before magnetic append.
+            val staged = st.clips + video.copy(start = st.projectEnd)
+            val plan = magTimelineOf(staged, st.tracks, st.transitions, st.magSide).append(listOf(video.id))!!
+            st.commit(applyMagPlan(staged, plan, st.tracks) { error("unexpected split") })
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("simpleClip:1").assertIsDisplayed()
+        assertEquals(0f, st.clip(1).start, 1e-4f)
+        assertEquals(music.start, st.clip(11).start, 1e-4f)
+        assertEquals(before, sound.fetchSemanticsNode().boundsInRoot)
+        assertEquals(voice, rule.onNodeWithTag("simpleLaneClip:7").fetchSemanticsNode().boundsInRoot)
+        rule.onNodeWithText("1:00", substring = true).assertIsDisplayed()
+        // The last seconds of music remain reachable past the eight-second film.
+        rule.onNodeWithTag("simpleStrip:ruler").performTouchInput { click(Offset(width * 0.9f, centerY)) }
+        rule.waitForIdle()
+        assertTrue(st.playhead in 50f..60f)
+    }
+
+    @Test fun soundWithoutFilmCanBeMovedTrimmedAndDeleted() {
+        val st = simple()
+        st.commit(listOf(st.clip(7)))
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        val sound = rule.onNodeWithTag("simpleLaneClip:7")
+        sound.performClick()
+        rule.waitForIdle()
+        assertEquals(7L, st.selected)
+        rule.onNodeWithTag("simpleHandle:end").performTouchInput {
+            swipeLeft(startX = centerX, endX = centerX - 160f, durationMillis = 400)
+        }
+        rule.waitForIdle()
+        assertTrue(st.clip(7).length < 8f)
+        sound.performTouchInput {
+            down(center); advanceEventTime(800)
+            repeat(6) { advanceEventTime(16); moveBy(Offset(20f, 0f)) }
+            up()
+        }
+        rule.waitForIdle()
+        assertTrue(st.clip(7).start > 0f)
+        st.requestRemove(7L, ripple = true)
+        rule.waitForIdle()
+        sound.assertDoesNotExist()
+        assertTrue(st.clips.isEmpty())
+    }
+
+    @Test fun audioOnlyHasVolumeAndACentredPlayhead() {
+        val st = simple().apply {
+            props = FakeProps().apply { p = p.copy(id = 7L, isAudio = true) }
+            centerPlayhead = true
+        }
+        st.commit(listOf(st.clip(7)))
+        rule.setContent { KlippTheme { KlippApp(st) } }
+        rule.waitForIdle()
+        // (the app reads its mode and playhead settings as it starts)
+        rule.runOnIdle { st.switchMode(true); st.centerPlayhead = true }
+        rule.waitForIdle()
+        rule.onNodeWithTag("simplePlayhead").assertIsDisplayed()
+        rule.onNodeWithTag("simpleLaneClip:7").performClick()
+        rule.onNodeWithTag("ctx:volume").performClick()
+        rule.onNodeWithTag("dockVolume").assertIsDisplayed()
     }
 
     @Test fun aFilmOnlyOnOtherTracksIsLeftAsItIs() {

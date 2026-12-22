@@ -36,3 +36,7 @@ third_party/mediapipe/work/
 third_party/mediapipe/work/
 # the source packager's downloads (ONNX Runtime archives)
 tools/source-release/cache/
+
+# Optional LAME source, fetched and verified by tools/lame/fetch.sh
+/third_party/lame-3.100/
+/third_party/lame-3.100.tar.gz*
