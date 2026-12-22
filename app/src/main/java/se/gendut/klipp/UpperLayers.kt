@@ -331,11 +331,13 @@ private fun LayerVideo(
     // isn't shown at all, so a dissolve never blends in an empty (black) surface while the decoder starts
     var drawnIndex by remember { mutableIntStateOf(-1) }
     var view by remember { mutableStateOf<android.view.TextureView?>(null) }
+    val paused = remember(player) { LayerLanding() }
     val receipt = remember(player) { LayerPicture() }
     var confirmed by remember(player) { mutableIntStateOf(-1) }
     val repeatedIds by androidx.compose.runtime.rememberUpdatedState(repeated)
     val currentCuts by androidx.compose.runtime.rememberUpdatedState(covered)
     fun invalidatePicture() {
+        paused.seek(view?.surfaceTexture?.timestamp ?: 0L)
         receipt.reset(view?.surfaceTexture?.timestamp ?: 0L)
         released.clear()
         confirmed = -1
@@ -369,6 +371,7 @@ private fun LayerVideo(
             }
             override fun onRenderedFirstFrame() {
                 drawnIndex = player.currentMediaItemIndex
+                paused.first(drawnIndex)
                 receipt.first(drawnIndex)
                 if (player.playerError == null) faults?.rendered(drawnIndex, android.os.SystemClock.uptimeMillis())
                 TRACE.log("firstFrame", "layer=${layer.name} idx=${player.currentMediaItemIndex} pos=${player.currentPosition}")
@@ -477,6 +480,7 @@ private fun LayerVideo(
      * transitions got the wrong frame's values (plan risk 6). To another item: a fresh start, from a known point.
      */
     fun seekLayer(idx: Int, ms: Long) {
+        paused.seek(view?.surfaceTexture?.timestamp ?: 0L)
         // Preserve the visible texture across a same-item sync correction.
         if (idx != player.currentMediaItemIndex || player.playbackState == Player.STATE_IDLE ||
             active != idx || preRolling) invalidatePicture()
@@ -556,6 +560,10 @@ private fun LayerVideo(
         // (marks left by the edit point layer are lifted right away when it stops, not after they lapse)
         try { while (true) {
             val now = withFrameNanos { it } / 1_000_000
+            if (state.playing) paused.clear()
+            // a step from a standing picture, no still over it: the main player is sought once the playhead has rested
+            // (PlaybackSync) – the layer with it, not ahead of it (it changed up to 0.1 s before the clip under it, measured)
+            if (!state.playing && !handoff && state.scrubbing && state.landing == null && !state.previewCovers) continue
             val mainMs = main?.currentPosition
             val advancing = mainMs != null && lastMainMs >= 0 && mainMs != lastMainMs && main.isPlaying
             lastMainMs = mainMs ?: -1L
@@ -910,7 +918,10 @@ private fun LayerVideo(
                         state.layersPicking.remove(pickName)
                     else continue
                 }
-                if (pickDone) idle()
+                if (pickDone) {
+                    paused.picked(i, k)
+                    idle()
+                }
                 continue
             } else if (pickKey != Long.MIN_VALUE) {
                 state.layersPicking.remove(pickName)
@@ -939,17 +950,29 @@ private fun LayerVideo(
             }
             if (run && fromShownHeld) { rate.start(startLateMs); rateFromNs = System.nanoTime(); rateSeg = i }
             if (run || !state.playing) fromShownHeld = false
+            val wantMs = if (!run && media != null) LayerSync.pausedMs(if (fpsP > 0.0) Math.round(t * fpsP) / fpsP else t, seg, preMs[i]) else target
             val d = if (fromShownHeld) LayerSync.Decision(null) else LayerSync.decide(
                 curIndex = player.currentMediaItemIndex, curMs = player.currentPosition, wantIndex = i,
-                wantMs = if (!run && media != null) LayerSync.pausedMs(if (fpsP > 0.0) Math.round(t * fpsP) / fpsP else t, seg, preMs[i]) else target,
+                wantMs = wantMs,
                 running = run, ready = player.playbackState == Player.STATE_READY, msSinceSeek = now - lastSeek,
             )
+            // A plain paused seek shows the first sample at or after its position. Moving forward
+            // within that interval can leave both the stamp and first-frame count unchanged.
+            val sameSample = if (!state.playing && !handoff && d.seekMs != null &&
+                player.currentMediaItemIndex == i && drawnIndex == i && player.playbackState == Player.STATE_READY) {
+                val stamp = view?.surfaceTexture?.timestamp ?: 0L
+                val pts = released.ptsAt(stamp)
+                pts != null && paused.repeats(i, stamp, player.currentPosition, wantMs, clock.itemUs(pts, clipStartMs[i]))
+            } else false
             if (d.seekMs != null && handoff && handHid.isNotEmpty() && !handDown) {
                 // the edit point layer has the main player's film off: a seek would hide it (until its frame comes) and
                 // show the main player's picture without film – it stands down instead, still showing, see above
                 if (handReadyAt == 0L) { handReadyAt = now; unhide(); handFilmBase = filmedOf(handHid) }
                 handForced = true
             } else d.seekMs?.let { seekLayer(i, it); lastSeek = now; stats.seeks++; TRACE.log("seek", "layer=${layer.name} sync idx=$i ms=$it t=$t cur=${player.currentMediaItemIndex}/${player.currentPosition} state=${player.playbackState} drawn=$drawnIndex err=${player.playerError?.errorCodeName}") }
+            if (!state.playing && !handoff && player.currentMediaItemIndex == i &&
+                (d.seekMs != null || abs(player.currentPosition - wantMs) <= LayerLanding.TOLERANCE_MS))
+                paused.plain(i, Math.round(t * fpsP), sameSample)
             if (player.playWhenReady != run) player.playWhenReady = run
             if (run && player.isPlaying && d.seekMs == null) stats.record(player.currentPosition - target)
             if (!handoff && run && player.isPlaying && main?.isPlaying == true && d.seekMs == null && lastSeek != now && fpsP > 0.0) {
@@ -980,8 +1003,20 @@ private fun LayerVideo(
             val i = segs.indices.indexOfFirst { k -> previewContains(t, segs[k].start, segs[k].end) }
             i < 0 || segs[i].alpha(t) <= 0f || (!resizing[0] && drawnIndex == i && (view?.surfaceTexture?.timestamp ?: 0L) != 0L)
         }
+        // Register at composition, before the next display tick can start a pick or a plain seek.
+        val atTarget = {
+            val t = state.monitorTime().let { p -> lastFrameAt(controller.snapshot)?.let { minOf(p, it) } ?: p }
+            val i = segs.indices.indexOfFirst { k -> previewContains(t, segs[k].start, segs[k].end) }
+            i < 0 || segs[i].alpha(t) <= 0f || (!resizing[0] && drawnIndex == i &&
+                player.currentMediaItemIndex == i && player.playbackState != Player.STATE_BUFFERING &&
+                paused.shown(i, Math.round(t * controller.snapshot.fps), view?.surfaceTexture?.timestamp ?: 0L))
+        }
+        state.layerAtTarget[layer.name] = atTarget
         state.layersReady[layer.name] = ready
-        onDispose { if (state.layersReady[layer.name] === ready) state.layersReady.remove(layer.name) }
+        onDispose {
+            if (state.layerAtTarget[layer.name] === atTarget) state.layerAtTarget.remove(layer.name)
+            if (state.layersReady[layer.name] === ready) state.layersReady.remove(layer.name)
+        }
     }
     val seg = segs.getOrNull(active)
     val c = seg?.clip
@@ -1235,6 +1270,40 @@ internal class EarlyRamp(val maxUs: Long) {
  * read from the same screen frames) – it hands its frames out earlier.
  */
 private const val HANDOFF_EARLY_US = 35_000L
+/** A position changes synchronously on seek. Its picture can be several display ticks behind. */
+internal class LayerLanding {
+    companion object { const val TOLERANCE_MS = 15L }
+    private var item = -1
+    private var slot = Long.MIN_VALUE
+    private var before = 0L
+    private var firstItem = -1
+    private var pending = false
+
+    fun clear() { item = -1; pending = false }
+    fun seek(stamp: Long) {
+        item = -1
+        before = stamp
+        firstItem = -1
+        pending = true
+    }
+    fun first(index: Int) { firstItem = index }
+    fun picked(index: Int, k: Long) {
+        pending = false
+        plain(index, k)
+    }
+    // A neighbouring slot within the seek tolerance needs no new frame, but cannot
+    // discharge a seek still in flight. A repeated source frame can keep its timestamp.
+    fun plain(index: Int, k: Long, repeated: Boolean = false) {
+        item = index
+        slot = k
+        if (repeated) pending = false
+    }
+    fun repeats(index: Int, stamp: Long, currentMs: Long, targetMs: Long, displayedUs: Long): Boolean =
+        shown(index, slot, stamp) && currentMs <= targetMs && targetMs * 1000 <= displayedUs
+    fun shown(index: Int, k: Long, stamp: Long): Boolean =
+        item == index && slot == k && stamp != 0L && (!pending || firstItem == index || stamp != before)
+}
+
 /** When a paused layer's pick counts as shown (see EditorState.layersPicking). */
 internal object PickShown {
     /** A pick's frame found: at most this long to reach the surface (a slot repeating its picture keeps its stamp). */
@@ -1723,7 +1792,7 @@ object LayerSync {
         if (curIndex != wantIndex) return Decision(if (!running || msSinceSeek > 250) wantMs + if (running) SEEK_LEAD_MS else 0 else null)
         val drift = curMs - wantMs // + = the layer is ahead
         // still (or about to start): exact frame
-        if (!running) return Decision(if (abs(drift) > 15 && (ready || msSinceSeek > 300)) wantMs else null)
+        if (!running) return Decision(if (abs(drift) > LayerLanding.TOLERANCE_MS && (ready || msSinceSeek > 300)) wantMs else null)
         if (!ready) return Decision(null)
         if (abs(drift) > SEEK_MS && msSinceSeek > 1000) return Decision(wantMs + SEEK_LEAD_MS)
         return Decision(null)

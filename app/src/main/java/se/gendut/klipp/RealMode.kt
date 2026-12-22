@@ -532,6 +532,8 @@ fun PlaybackSync(
             var range = readLoop()
             // (outside the stretch, or on its last frame: from its start)
             range?.let { r -> if (state.playhead < r.start || state.playhead >= r.endInclusive - 1.0 / fps0) state.playhead = r.start.toFloat() }
+            loopHead[0] = state.playhead
+            pauseSnap = -1f
             val err = playback.start(playheadSec(state.playhead))
             if (err != null) { onError(err); state.playing = false; return@LaunchedEffect }
             var idleFrames = 0
@@ -601,26 +603,46 @@ fun PlaybackSync(
     }
     // scrubbing: the app shows stills from the clips (LivePreview) while the finger moves; the player seeks when
     // the finger rests for a moment and the still is only dropped once the player actually shows the frame (never black)
-    LaunchedEffect(Unit) {
+    LaunchedEffect(controller.snapshotProject, playback) {
         var settle: kotlinx.coroutines.Job? = null
-        var last = state.playhead
-        // (left mid-scrub – the project closed: nothing stays "scrubbing", the titles go with the playhead)
-        try { snapshotFlow { state.playhead }.collect { ph ->
-            if (se.gendut.klipp.BuildConfig.TEST_HOOKS && se.gendut.klipp.engine.CutTrace.on) se.gendut.klipp.engine.CutTrace.log("scrub", "ph=$ph")
-            // playing: no scrub – one still settling is dropped (it sought and held the titles at its place while the film
-            // played), and the titles go with the playhead
-            if (state.playing) { last = ph; settle?.cancel(); settle = null; state.scrubbing = false; state.holdStill = false; state.pictureAt = null; return@collect }
-            // (no scrub comes of it: the titles go with the playhead)
-            if (playheadSec(ph) == playheadSec(last)) { last = ph; if (!state.scrubbing && !state.holdStill) state.pictureAt = null; return@collect }
-            // (the playhead set where playback paused: already sought, no still)
-            if (ph == pauseSnap) {
-                last = ph; pauseSnap = -1f
-                // (a still held for an earlier scrub's place is not this one's: its retries would seek back there)
-                if (state.holdStill) { settle?.cancel(); settle = null; state.holdStill = false; state.scrubbing = false }
-                if (!state.scrubbing) state.pictureAt = null
+        var fallbackTimer: kotlinx.coroutines.Job? = null
+        fun endScrub() {
+            fallbackTimer?.cancel()
+            state.landing = null
+            state.scrubbing = false
+            state.holdStill = false
+            state.pictureAt = null
+        }
+        val cursor = ScrubLanding.Cursor(state.playhead)
+        try { snapshotFlow {
+            // End immediately on play or live edit. The loop already tracks every playback write.
+            if (state.playing) null else state.playhead to (state.live != null)
+        }.collect { sample ->
+            if (sample == null) {
+                settle?.cancel()
+                settle = null
+                cursor.playing()
+                endScrub()
                 return@collect
             }
-            last = ph
+            val (ph, live) = sample
+            val action = cursor.sample(ph, loopHead[0], pauseSnap, live, projectFps)
+            pauseSnap = -1f
+            when (action) {
+                ScrubLanding.Action.END -> {
+                    settle?.cancel()
+                    settle = null
+                    endScrub()
+                    return@collect
+                }
+                ScrubLanding.Action.IGNORE -> {
+                    if (!state.scrubbing && !state.holdStill) state.pictureAt = null
+                    return@collect
+                }
+                ScrubLanding.Action.START -> Unit
+            }
+            if (se.gendut.klipp.BuildConfig.TEST_HOOKS && se.gendut.klipp.engine.CutTrace.on) se.gendut.klipp.engine.CutTrace.log("scrub", "ph=$ph")
+            state.landing = null
             state.scrubbing = true
             state.holdStill = false
             settle?.cancel()
@@ -628,14 +650,36 @@ fun PlaybackSync(
                 kotlinx.coroutines.delay(70)
                 // this seek's frame on the screen – not any frame, not READY, not a timer (ScrubHandoff): the still
                 // stays until then. Its own request id: an earlier seek's frame or pick never ends this wait
-                var id = playback.scrubSeek(playheadSec(ph))
+                val place = playheadSec(ph)
+                if (state.playing || state.live != null || state.monitorTime() != place) return@launch
+                val slot = Math.round(place * controller.snapshot.fps)
+                val start = android.os.SystemClock.uptimeMillis()
+                val trace = se.gendut.klipp.engine.CutTrace
+                fun logLand(event: String) {
+                    if (trace.on) trace.log("land", "place=$place slot=$slot $event ms=${android.os.SystemClock.uptimeMillis() - start}")
+                }
+                state.landing = place
+                logLand("seek")
+                // One timer for the entire landing, independent of the player's retry deadlines.
+                fallbackTimer = launch {
+                    kotlinx.coroutines.delay(ScrubLanding.fallbackDelayMs(android.os.SystemClock.uptimeMillis() - start))
+                    if (state.landing == place && !state.playing && state.live == null && state.monitorTime() == place) {
+                        logLand("fallback")
+                        state.holdStill = true
+                        state.scrubbing = false
+                    }
+                }
+                var id = playback.scrubSeek(place)
                 var soughtAgain = false
                 // tries while the still is held (KEEP_STILL): the player rebuilt, then sought again at growing gaps
                 var holdTries = 0
                 while (true) {
                     val v = snapshotFlow { playback.handoffView }.first { it.request != id || it.phase.final }
                     // (another seek took over – its own wait follows)
-                    if (v.request != id) return@launch
+                    if (v.request != id) {
+                        endScrub()
+                        return@launch
+                    }
                     when (se.gendut.klipp.engine.ScrubHandoff.Policy.next(v.phase, soughtAgain)) {
                         se.gendut.klipp.engine.ScrubHandoff.Policy.Action.DROP_STILL -> {
                             // (the player's own picture in sight: it is this place's – the titles with it)
@@ -645,12 +689,22 @@ fun PlaybackSync(
                             if (waitMs > 0) kotlinx.coroutines.delay(waitMs)
                             // nor before every layer above has this place's frame: the main player's frame alone let
                             // a layer's frame from before the scrub show for 2 s (the vivo, 4K APV over 4K APV)
-                            if (!se.gendut.klipp.engine.CutTrace.before588 && state.layersPicking.isNotEmpty() && kotlinx.coroutines.withTimeoutOrNull(LAYERS_WAIT_MS) {
-                                    snapshotFlow { state.layersPicking.isEmpty() }.first { it } } == null)
-                                se.gendut.klipp.CrashReport.note("scrub at %.3f s: layers %s without their frame – the still leaves anyway".format(java.util.Locale.ROOT, playheadSec(ph), state.layersPicking.keys.joinToString()))
-                            state.scrubbing = false
-                            state.holdStill = false
-                            state.pictureAt = null
+                            if (!trace.before588) {
+                                fun waiting() = state.layerAtTarget.filterValues { !it() }.keys
+                                val pending = waiting()
+                                if (pending.isNotEmpty()) {
+                                    logLand("waiting=$pending")
+                                    // Texture timestamps are not snapshot state. Poll only during the bounded handoff.
+                                    if (kotlinx.coroutines.withTimeoutOrNull(LAYERS_WAIT_MS) {
+                                            while (state.layerAtTarget.values.any { !it() }) withFrameNanos { }
+                                        } == null) {
+                                        logLand("timeout=${waiting()}")
+                                        se.gendut.klipp.CrashReport.note("scrub at $place s: layers ${waiting()} without their frame – the still leaves anyway")
+                                    }
+                                }
+                            }
+                            logLand("drop")
+                            endScrub()
                             return@launch
                         }
                         se.gendut.klipp.engine.ScrubHandoff.Policy.Action.SEEK_AGAIN -> {
@@ -664,8 +718,7 @@ fun PlaybackSync(
                             se.gendut.klipp.CrashReport.note("scrub at %.3f s: no frame of the player's twice – a sharp still, try %d".format(java.util.Locale.ROOT, ph, holdTries + 1))
                             // (the titles stay where they are until the still or the player's frame is shown – LivePreview
                             // puts them at the still's place once it covers)
-                            state.holdStill = true
-                            state.scrubbing = false
+                            logLand("hold")
                             val gap = HOLD_RETRY_MS.getOrNull(holdTries)
                             // (a frame on its way – released, its picture being finished – is waited for, not cut off)
                             val wake: (se.gendut.klipp.engine.ScrubHandoff.View) -> Boolean = {
@@ -692,15 +745,13 @@ fun PlaybackSync(
                             }
                         }
                         se.gendut.klipp.engine.ScrubHandoff.Policy.Action.END -> {
-                            state.scrubbing = false
-                            state.holdStill = false
-                            state.pictureAt = null
+                            endScrub()
                             return@launch
                         }
                     }
                 }
             }
-        } } finally { state.scrubbing = false; state.holdStill = false; state.pictureAt = null }
+        } } finally { settle?.cancel(); endScrub() }
     }
     // A renderer can be stuck before its first frame even with seconds of
     // media buffered. Repeated forward seeks used to skip through the project.

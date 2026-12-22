@@ -1176,10 +1176,11 @@ object CutSeek {
 
     fun ms(sec: Double, cuts: DoubleArray, fps: Double, playing: Boolean): Long {
         val ms = Math.round(sec * 1000).coerceAtLeast(0)
-        if (playing || cuts.isEmpty()) return ms
+        if (playing) return ms
         val tol = 0.3 / fps.coerceAtLeast(1.0)
         for (c in cuts) if (kotlin.math.abs(c - sec) <= tol) return kotlin.math.ceil(c * 1000).toLong() + 1
-        return ms
+        // A synthetic gap shows the first sample at or after the seek. Rounding up skips the slot.
+        return Math.floor(sec * 1000 + 1e-3).toLong().coerceAtLeast(0L)
     }
 
     /**

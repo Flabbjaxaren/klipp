@@ -683,11 +683,15 @@ class EditorState(initial: List<Clip> = initialClips()) {
     /** The playhead is moved by hand (scrubbing) – the program monitor shows stills meanwhile. */
     var scrubbing by mutableStateOf(false)
     /**
-     * After a scrub the player hasn't shown its frame (twice): the program monitor keeps the still – a sharp one, as at
+     * After 700 ms of waiting for a scrub landing: the program monitor keeps the still – a sharp one, as at
      * rest, not the small quick one of the scrub (it stayed small until the next scrub or play) – while the player is
      * tried again. Off once the player's frame is up, the playhead moves or play is pressed.
      */
     var holdStill by mutableStateOf(false)
+    /** Settled scrub, including retries. The place also guards a draw before the movement collector runs. */
+    var landing by mutableStateOf<Double?>(null)
+    /** Registered even before the layer loop sees a move. An empty picking set alone proves nothing then. */
+    val layerAtTarget = HashMap<String, () -> Boolean>()
     /**
      * Paused upper layers (by name) whose frame for the playhead's slot is not on their surface yet (UpperLayers' pick).
      * A scrub's still stays until none is left: the main player's frame alone ended it, and a layer above still showed
