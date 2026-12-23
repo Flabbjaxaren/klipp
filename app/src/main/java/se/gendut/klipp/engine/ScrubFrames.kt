@@ -185,7 +185,7 @@ object ScrubFrames {
         }
     }
 
-    /** YUV → RGB conversion per the file's color standard and range (BT.709/BT.601, limited/full). */
+    /** YUV → RGB conversion per the file's color standard and range (BT.709/BT.601/BT.2020, limited/full). */
     internal class Yuv(val full: Boolean, val rv: Float, val gu: Float, val gv: Float, val bu: Float) {
         companion object {
             fun of(f: android.media.MediaFormat): Yuv {
@@ -193,7 +193,11 @@ object ScrubFrames {
                 val std = if (f.containsKey(android.media.MediaFormat.KEY_COLOR_STANDARD)) f.getInteger(android.media.MediaFormat.KEY_COLOR_STANDARD) else -1
                 val bt601 = std == android.media.MediaFormat.COLOR_STANDARD_BT601_NTSC || std == android.media.MediaFormat.COLOR_STANDARD_BT601_PAL
                 // the Kr/Kb coefficients, scaled for the range (limited: 224/255 for chroma)
-                val (kr, kb) = if (bt601) 0.299f to 0.114f else 0.2126f to 0.0722f
+                val (kr, kb) = when {
+                    bt601 -> 0.299f to 0.114f
+                    std == android.media.MediaFormat.COLOR_STANDARD_BT2020 -> 0.2627f to 0.0593f
+                    else -> 0.2126f to 0.0722f
+                }
                 val kg = 1f - kr - kb
                 val c = if (full) 1f else 255f / 224f
                 return Yuv(full, 2f * (1f - kr) * c, 2f * (1f - kb) * kb / kg * c, 2f * (1f - kr) * kr / kg * c, 2f * (1f - kb) * c)

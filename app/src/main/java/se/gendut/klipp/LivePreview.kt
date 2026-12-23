@@ -139,7 +139,23 @@ object Frames {
     /** What the preview's still for a clip is fetched by: the clip, its file, the source time to the millisecond, the kind. */
     data class StillAsk(val clip: Long, val uri: String, val ms: Long, val deep: Boolean)
     fun stillAsk(clip: Long, uri: Uri, sec: Double, deep: Boolean) = StillAsk(clip, uri.toString(), Math.round(sec * 1000.0), deep)
-    fun cached(uri: Uri, sec: Double): ImageBitmap? = synchronized(cache) { cache[key(uri, sec, true)] }
+    fun cached(uri: Uri, sec: Double): ImageBitmap? = if (uri in otherColors) null else synchronized(cache) { cache[key(uri, sec, true)] }
+    /** Files whose colours the frame grabber gives otherwise than playback ([StillColor]): its stills don't stand in for them. */
+    private val otherColors: MutableSet<Uri> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    fun trusts(uri: Uri) = uri !in otherColors
+    /** The grabber's still [img] of [uri] shows the file's own colours, going by [like] (the scrub frame there; null: not known). */
+    private fun trusted(uri: Uri, img: ImageBitmap, like: ImageBitmap?): Boolean {
+        if (uri in otherColors) return false
+        if (like == null || runCatching { StillColor.alike(img.asAndroidBitmap(), like.asAndroidBitmap()) }.getOrDefault(true)) return true
+        otherColors += uri
+        se.gendut.klipp.CrashReport.note("stills: the frame grabber's colours differ from the file's own – not used for it")
+        return false
+    }
+    /** [loadTimed]'s exact still if its colours are right ([like], as [trusted]); null otherwise. */
+    suspend fun loadAlike(context: Context, uri: Uri, sec: Double, like: ImageBitmap?): Pair<Double, ImageBitmap>? {
+        if (uri in otherColors) return null
+        return loadTimed(context, uri, sec, exact = true, like = like)?.takeIf { uri !in otherColors }
+    }
     /** The still through the video chain ([loadDeep]), if it is in the cache. */
     fun cachedDeep(uri: Uri, sec: Double): ImageBitmap? = synchronized(cache) { cache[key(uri, sec, true) + "d"] }
 
@@ -234,8 +250,9 @@ object Frames {
         loadTimed(context, uri, sec, exact, lo, hi)?.second
 
     /** Like [load], but with the frame's own source time (a fast scrub frame is the keyframe – not [sec]). */
-    suspend fun loadTimed(context: Context, uri: Uri, sec: Double, exact: Boolean = true, lo: Double = 0.0, hi: Double = Double.MAX_VALUE): Pair<Double, ImageBitmap>? {
-        synchronized(cache) { cache[key(uri, sec, true)] }?.let { return sec to it }
+    suspend fun loadTimed(context: Context, uri: Uri, sec: Double, exact: Boolean = true, lo: Double = 0.0, hi: Double = Double.MAX_VALUE, like: ImageBitmap? = null): Pair<Double, ImageBitmap>? {
+        // (one fetched before there was anything to compare it with is compared now)
+        synchronized(cache) { cache[key(uri, sec, true)] }?.let { if (like != null) withContext(worker) { trusted(uri, it, like) }; return sec to it }
         return withContext(worker) {
             runCatching {
                 val at = if (exact) sec else (runCatching { syncNear(context, uri, sec, lo, hi) }.getOrNull() ?: sec)
@@ -252,7 +269,10 @@ object Frames {
                 // (decoding happens in mediaserver, not on this thread – a performance hint here does nothing)
                 // a proxy stored with headroom: its values back (see Headroom)
                 val f = se.gendut.klipp.engine.Headroom.fix(uri, if (android.os.Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(us, opt, px, px) else r.getFrameAtTime(us, opt))
+                    ?.let { if (se.gendut.klipp.BuildConfig.TEST_HOOKS && se.gendut.klipp.engine.CutTrace.grabberColors) StillColor.stronger(it) else it }
                 val img = f?.asImageBitmap() ?: return@runCatching null
+                // (compared before it is kept: from the cache it would be shown at once)
+                if (like != null) trusted(uri, img, like)
                 put(k, img)
                 at to img
             }.getOrNull()
@@ -559,7 +579,15 @@ private fun LivePreviewOf(
                 frames[c.id] = img ?: Frames.loadTimed(ctx, uri, sec, exact = true) ?: return@LaunchedEffect
                 return@LaunchedEffect
             }
-            Frames.loadTimed(ctx, uri, sec, exact = true)?.let { frames[c.id] = it }
+            val like = se.gendut.klipp.engine.ScrubFrames.load(media, sec, lo, hi)
+            val exact = Frames.loadAlike(ctx, uri, sec, like?.second)
+            if (exact != null) frames[c.id] = exact
+            // (the grabber's colours are wrong for this file: the scrub frame stays while the finger drags, and for a still
+            // that is to stand the video chain makes it – the grabber's only when there is nothing else)
+            else if (!state.scrubbing && !deep) {
+                (Frames.loadDeep(ctx, uri, sec) ?: like ?: Frames.loadTimed(ctx, uri, sec, exact = true))?.let { frames[c.id] = it }
+                return@LaunchedEffect
+            } else if (frames[c.id] == null) (like ?: Frames.loadTimed(ctx, uri, sec, exact = true))?.let { frames[c.id] = it }
             // then the same frame through the video chain (takes a few hundred ms; the ordinary still is shown meanwhile)
             if (deep) Frames.loadDeep(ctx, uri, sec, if (inspectingOut && hi > lo) lo..hi else null)?.let { frames[c.id] = it }
         }
@@ -947,16 +975,19 @@ private fun TrimFrame(controller: ProjectController, v: TrimView, modifier: Modi
 @Composable
 private fun trimImage(controller: ProjectController, v: TrimView): ImageBitmap? {
     val ctx = LocalContext.current
-    val uri = controller.uriOf(v.item)?.let { se.gendut.klipp.engine.Proxies.videoUri(it) } ?: return null
+    val media = controller.uriOf(v.item) ?: return null
+    val uri = se.gendut.klipp.engine.Proxies.videoUri(media)
     var img by remember(v.item) { androidx.compose.runtime.mutableStateOf<ImageBitmap?>(null) }
     // the time of the frame meant (the lookup takes the nearest frame); asked again for every frame – it went by 25ths of
     // a second, so at 50 or 60 fps a step of one frame often kept the frame before
     val at = se.gendut.klipp.sourceFrameTime(v.sec, v.ending, controller.snapshot.media.firstOrNull { it.id == v.item }?.fps)
     Frames.cached(uri, at)?.let { if (img !== it) img = it }
     LaunchedEffect(uri, Math.round(at * 1000.0)) {
-        Frames.load(ctx, uri, at, exact = false)?.let { img = it }
+        // (the scrub frame there: the file's own colours, for the grabber's to be compared with – and instead of them)
+        val like = se.gendut.klipp.engine.ScrubFrames.load(media, at)?.second
+        if (Frames.trusts(uri)) Frames.load(ctx, uri, at, exact = false)?.let { img = it } else like?.let { img = it }
         kotlinx.coroutines.delay(90)
-        Frames.load(ctx, uri, at, exact = true)?.let { img = it }
+        (Frames.loadAlike(ctx, uri, at, like) ?: Frames.loadDeep(ctx, uri, at))?.let { img = it.second }
     }
     return img
 }

@@ -52,6 +52,8 @@ object CutTrace {
     /** Diagnostics (test runs): the paused landing as before test 588 – layer seeks, layer wait, held surface. */
     @Volatile var before588 = false
     @Volatile var playerScrub = "auto"
+    /** Test runs: the frame grabber's stills get stronger colours, as on phones that convert them (StillColor). */
+    @Volatile var grabberColors = false
 
     /** Diagnostics: only these kinds, without turning the trace on (it changes the frame path's timing). */
     @Volatile var only: Set<String> = emptySet()

@@ -520,11 +520,12 @@ object McpBridge {
         Tool("cut_trace","Edit point diagnostics (CutTrace): configure it (trace, mode 0–3, stab), or read and clear its lines.",
             JSONObject().put("trace", prop("boolean", "turn the trace on/off")).put("mode", prop("number", "0 normal, 1 no edit point layer, 2 layer without takeover, 3 layer marked red"))
                 .put("read", prop("boolean", "return the lines collected since the last read and clear them"))
-                .put("before588", prop("boolean", "diagnostics: the paused landing as before test 588")).put("player_scrub", prop("string", "drag preview: auto, off (stills), on (player)")).put("stall_window", prop("number", "diagnostics: how long before a piece's end (s) a start is moved back (0.5; 0 = never)")).put("only", prop("string", "comma-separated kinds logged without turning the trace on (e.g. pick,firstFrame); empty = none"))
+                .put("before588", prop("boolean", "diagnostics: the paused landing as before test 588")).put("player_scrub", prop("string", "drag preview: auto, off (stills), on (player)")).put("grabber_colors", prop("boolean", "test: the frame grabber's stills with too strong colours")).put("stall_window", prop("number", "diagnostics: how long before a piece's end (s) a start is moved back (0.5; 0 = never)")).put("only", prop("string", "comma-separated kinds logged without turning the trace on (e.g. pick,firstFrame); empty = none"))
                 .put("stab", prop("boolean", "diagnostics: stabilized clips get the edit point layer too"))) { a ->
             if (a.has("stab")) se.gendut.klipp.engine.CutTrace.stabHandoff = a.getBoolean("stab")
             if (a.has("trace") || a.has("mode")) se.gendut.klipp.engine.CutTrace.configure(a.optBoolean("trace", se.gendut.klipp.engine.CutTrace.on), a.optInt("mode", se.gendut.klipp.engine.CutTrace.mode))
             if (a.has("player_scrub")) se.gendut.klipp.engine.CutTrace.playerScrub = a.getString("player_scrub").also { require(it in listOf("auto", "off", "on")) }
+            if (a.has("grabber_colors")) se.gendut.klipp.engine.CutTrace.grabberColors = a.getBoolean("grabber_colors")
             if (a.has("stall_window")) se.gendut.klipp.engine.CutSeek.stallWindow = a.optDouble("stall_window", se.gendut.klipp.engine.CutSeek.STALL_WINDOW)
             if (a.has("before588")) se.gendut.klipp.engine.CutTrace.before588 = a.optBoolean("before588")
             if (a.has("only")) se.gendut.klipp.engine.CutTrace.only = a.optString("only").split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
