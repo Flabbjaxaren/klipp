@@ -341,8 +341,9 @@ fun PropertiesPanel(state: EditorState, onClose: () -> Unit) {
         }
         ClipSheetHead(
             groupTitle ?: p?.name ?: stringResource(R.string.properties_title),
-            if (p != null && groupTitle != null) stringResource(R.string.design_selection, p.name, p.clipEnd - p.clipStart) else null,
+            if (p != null && groupTitle != null) p.name else null,
             state, undo = LocalBarSpace.current > 0.dp,
+            length = if (p != null) stringResource(R.string.design_length, p.clipEnd - p.clipStart) else null,
         ) { haptics.tick(); onClose() }
         if (p == null) {
             Text(stringResource(R.string.properties_select_clip), color = K.OnSurfaceVar, fontSize = 14.sp, modifier = Modifier.padding(16.dp))

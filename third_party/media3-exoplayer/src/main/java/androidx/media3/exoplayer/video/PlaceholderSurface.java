@@ -13,6 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+/*
+ * Modified for Klipp (2026) – this file differs from Media3 1.11.1; the changes are marked "Klipp" and
+ * listed in third_party/media3-exoplayer/KLIPP.md.
+ */
 package androidx.media3.exoplayer.video;
 
 import static androidx.media3.common.util.EGLSurfaceTexture.SECURE_MODE_NONE;
@@ -169,6 +174,10 @@ public final class PlaceholderSurface extends Surface {
       if (wasInterrupted) {
         // Restore the interrupted status.
         Thread.currentThread().interrupt();
+      }
+      // Klipp: no surface reaches the caller on failure, so retire the EGL thread here.
+      if (initException != null || initError != null) {
+        release();
       }
       if (initException != null) {
         throw initException;

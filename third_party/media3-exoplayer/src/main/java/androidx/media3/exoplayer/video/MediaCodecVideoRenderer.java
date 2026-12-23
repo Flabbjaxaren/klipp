@@ -13,6 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+/*
+ * Modified for Klipp (2026) – this file differs from Media3 1.11.1; the changes are marked "Klipp" and
+ * listed in third_party/media3-exoplayer/KLIPP.md.
+ */
 package androidx.media3.exoplayer.video;
 
 import static android.os.Build.VERSION.SDK_INT;
@@ -1098,6 +1103,7 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer
   protected void onPositionReset(
       long positionUs, boolean joining, boolean sampleStreamIsResetToKeyFrame)
       throws ExoPlaybackException {
+    klippCancelWarmCodec(); // Klipp: fence the input surface before flushing the graph.
     if (videoSink != null) {
       if (!joining) {
         // Flush the video sink first to ensure it stops reading textures that will be owned by
@@ -1299,6 +1305,7 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer
         }
         break;
       case MSG_SET_SCRUBBING_MODE:
+        klippCancelWarmCodec();
         boolean codecRateAlreadyIncreasedForScrubbing =
             scrubbingModeParameters != null
                 && scrubbingModeParameters.shouldIncreaseCodecOperatingRate;
@@ -1320,6 +1327,7 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer
     @Nullable Surface displaySurface = output instanceof Surface ? (Surface) output : null;
 
     if (this.displaySurface != displaySurface) {
+      klippCancelWarmCodec();
       this.displaySurface = displaySurface;
       if (videoSink == null) {
         videoFrameReleaseControl.setOutputSurface(displaySurface);
@@ -1387,19 +1395,27 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer
       @Nullable MediaCrypto crypto,
       float codecOperatingRate) {
     String codecMimeType = codecInfo.codecMimeType;
-    codecMaxValues = getCodecMaxValues(codecInfo, format, getStreamFormats());
+    CodecMaxValues values = getCodecMaxValues(codecInfo, format, getStreamFormats());
+    if (!klippPreparingCodec) {
+      codecMaxValues = values;
+    }
     MediaFormat mediaFormat =
         getMediaFormat(
             format,
             codecMimeType,
-            codecMaxValues,
+            values,
             codecOperatingRate,
             deviceNeedsNoPostProcessWorkaround,
             tunneling ? tunnelingAudioSessionId : C.AUDIO_SESSION_ID_UNSET);
-    Surface codecSurface = getSurfaceForCodec(codecInfo);
+    Surface codecSurface = klippPreparingCodec ? null : getSurfaceForCodec(codecInfo);
     maybeSetKeyAllowFrameDrop(mediaFormat);
     return MediaCodecAdapter.Configuration.createForVideoDecoding(
         codecInfo, mediaFormat, format, codecSurface, crypto);
+  }
+
+  @Override
+  protected boolean klippCanSwitchSurface(MediaCodecInfo info) {
+    return scrubbingModeParameters == null && videoSink != null && shouldUsePlaceholderSurface(info);
   }
 
   @SuppressWarnings("InlinedApi") // The API level is checked in the utility method
@@ -1624,6 +1640,7 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer
     }
 
     if (frameRate == -1
+        && !klippPreparingCodec
         && getCodec() != null
         && frameRateEstimator.getFrameDurationNs() != C.TIME_UNSET) {
       // Only use the fallback after the codec is initialized to avoid using a stale

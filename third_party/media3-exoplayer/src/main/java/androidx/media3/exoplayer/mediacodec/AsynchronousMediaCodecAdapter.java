@@ -14,6 +14,11 @@
  * limitations under the License.
  */
 
+
+/*
+ * Modified for Klipp (2026) – this file differs from Media3 1.11.1; the changes are marked "Klipp" and
+ * listed in third_party/media3-exoplayer/KLIPP.md.
+ */
 package androidx.media3.exoplayer.mediacodec;
 
 import static android.os.Build.VERSION.SDK_INT;
@@ -150,7 +155,7 @@ import java.util.List;
         codecAdapter.initialize(
             configuration.mediaFormat, configuration.surface, configuration.crypto, flags);
         return codecAdapter;
-      } catch (Exception e) {
+      } catch (Exception | OutOfMemoryError e) {
         if (codecAdapter != null) {
           codecAdapter.release();
         } else if (codec != null) {
@@ -298,9 +303,13 @@ import java.util.List;
   @Override
   public void release() {
     try {
-      if (state == STATE_INITIALIZED) {
-        bufferEnqueuer.shutdown();
-        asynchronousMediaCodecCallback.shutdown();
+      // Klipp: configure or start can fail after one or both threads have started.
+      if (state != STATE_SHUT_DOWN) {
+        try {
+          bufferEnqueuer.shutdown();
+        } finally {
+          asynchronousMediaCodecCallback.shutdown();
+        }
       }
       state = STATE_SHUT_DOWN;
     } finally {

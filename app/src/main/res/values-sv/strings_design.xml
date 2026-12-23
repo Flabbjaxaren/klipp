@@ -25,6 +25,7 @@
     <string name="design_transition_blur">Rörelseoskärpa</string>
     <string name="design_seconds_decimal">%1$.1f s</string>
     <string name="design_selection">%1$s · %2$.1f s</string>
+    <string name="design_length">%1$.1f s</string>
     <string name="design_color_compare">Jämför</string>
     <string name="design_color_scope">Scope</string>
     <string name="design_color_fullscreen">Helskärm</string>

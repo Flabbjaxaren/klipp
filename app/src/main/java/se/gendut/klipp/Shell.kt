@@ -1330,7 +1330,7 @@ internal fun SelectionChip(state: EditorState, pageOf: () -> Float, modifier: Mo
     val cap = state.selectedCaption?.let { id -> state.captions.firstOrNull { it.id == id } }
     val text = when {
         page != 0 || sheet -> null
-        sel != null -> stringResource(R.string.design_selection, sel.name, sel.length)
+        sel != null -> stringResource(R.string.design_selection, shownName(sel.name), sel.length)
         state.groupSelected -> {
             val nClips = state.multi.size
             val nCaps = state.multiCaptions.size
@@ -1357,7 +1357,7 @@ internal fun SelectionChip(state: EditorState, pageOf: () -> Float, modifier: Mo
                     .padding(start = 12.dp, end = 32.dp).testTag("selectionChip"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(last[0], color = K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
+                Text(last[0], color = K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.widthIn(max = 220.dp))
             }
             Box(
                 Modifier.align(Alignment.CenterEnd).size(44.dp).clip(CircleShape).clickable { haptics.tick(); state.clearSelection() }.testTag("selection:clear"),

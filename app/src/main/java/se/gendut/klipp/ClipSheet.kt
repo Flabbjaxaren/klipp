@@ -105,19 +105,28 @@ internal fun SheetGrip() {
 }
 
 /**
+ * A clip's name where there is little room: without its file's extension – cut in the middle, the end that is left is
+ * then the digits that tell takes apart, not ".mp4".
+ */
+internal fun shownName(name: String): String = name.replace(Regex("(?<=.)\\.(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{2,5}$"), "")
+
+/**
  * The clip sheet's head: what it is (the title emphasized), and of which clip under it; undo and redo – plain icons –
  * where the floating bar has stepped aside for the sheet ([undo]: portrait – sideways the bar stays under the picture),
  * and Done, the one filled button (tonal). Every button 48 dp to touch.
  */
 @Composable
-internal fun ClipSheetHead(title: String, subtitle: String?, state: EditorState, undo: Boolean, onDone: () -> Unit) {
+internal fun ClipSheetHead(title: String, subtitle: String?, state: EditorState, undo: Boolean, length: String? = null, onDone: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 4.dp), verticalArrangement = Arrangement.Center) {
             // (cut in the middle: takes from one camera differ in their last digits)
-            Text(title, color = K.OnSurface, fontSize = 23.sp, lineHeight = 27.sp, fontFamily = Type.Heavy, maxLines = 1, softWrap = false, overflow = TextOverflow.MiddleEllipsis,
+            Text(shownName(title), color = K.OnSurface, fontSize = 23.sp, lineHeight = 27.sp, fontFamily = Type.Heavy, maxLines = 1, softWrap = false, overflow = TextOverflow.MiddleEllipsis,
                 modifier = Modifier.testTag("sheet:title"))
-            if (subtitle != null) Text(subtitle, color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
-                modifier = Modifier.testTag("sheet:subtitle"))
+            if (subtitle != null) Row {
+                Text(shownName(subtitle), color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                    modifier = Modifier.weight(1f, fill = false).testTag("sheet:subtitle"))
+                if (length != null) Text(" · $length", color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, softWrap = false)
+            }
         }
         if (undo) {
             HeadIcon(Ic.Undo, stringResource(R.string.app_undo), state.undoCount > 0 || state.pendingChange, "sheet:undo") { state.undoRedo?.invoke(true) }

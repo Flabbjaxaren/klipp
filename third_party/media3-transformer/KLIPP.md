@@ -7,6 +7,14 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
 
 ## Changes
 
+- `SequenceRenderersFactory.SequenceVideoRenderer`, `KlippWarmPlayback`: with video prewarming
+  off, opt each sequence into ExoPlayer's spare decoder during drain (see its KLIPP.md). Synchronous
+  decoder changes made outgoing frames late at rotation and codec cuts. Test builds can switch this
+  off on the running player with `cut_trace` (`warm_codec`). The composite trace gives elapsed ms
+  from start, worker timings in `parts` (check, detach, attach) and `used switchMs`, and playback
+  time inside the handover helper in `blockedMs` (dispatch plus collection, excluding the gap
+  between renders and ordinary codec init). On discard this includes synchronous cleanup.
+
 - `MuxerWrapper.addTrackFormat`: a QuickTime (`mdta`) metadata entry with an empty value is not passed to the muxer
   (`isEmptyMdtaEntry`). Media3 copies a source's metadata into what it writes; Blackmagic Camera leaves its project,
   title and director fields empty, and Android's own MP4 reader (MediaExtractor, MediaMetadataRetriever, the media

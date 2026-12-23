@@ -412,6 +412,18 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
               .setMaxDroppedFramesToNotify(MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
               .setAssumedMinimumCodecOperatingRate(DEFAULT_FRAME_RATE)
               .setVideoSink(bufferingVideoSink));
+      // Klipp: the one renderer reads the next format while the old decoder still has frames.
+      if (!videoPrewarmingEnabled) {
+        klippEnableWarmCodec(
+            () -> KlippWarmPlayback.enabled,
+            line -> {
+              androidx.media3.effect.KlippPrecision.CompositeTrace trace =
+                  androidx.media3.effect.KlippPrecision.compositeTrace;
+              if (trace != null) {
+                trace.log(line + " renderer=" + klippTraceId);
+              }
+            });
+      }
       this.bufferingVideoSink = bufferingVideoSink;
       this.targetFrameRateHelper = new TargetFrameRateHelper();
       this.pendingEffects = ImmutableList.of();
@@ -456,6 +468,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 
     @Override
     protected void onRelease() {
+      klippCancelWarmCodec();
       super.onRelease();
       // Klipp: the frame processing sink belongs to the composition player (one video graph for every sequence player, kept
       // for the next composition and released by CompositionPlayerInternal): never release it from here. With prewarming

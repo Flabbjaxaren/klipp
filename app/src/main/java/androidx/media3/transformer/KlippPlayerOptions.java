@@ -14,6 +14,15 @@ package androidx.media3.transformer;
 public final class KlippPlayerOptions {
   private KlippPlayerOptions() {}
 
+  /** Start the next decoder while the single video renderer drains the previous one. */
+  public static void setWarmCodec(boolean enabled) {
+    KlippWarmPlayback.enabled = enabled;
+  }
+
+  public static boolean warmCodec() {
+    return KlippWarmPlayback.enabled;
+  }
+
   public static CompositionPlayer.Builder videoPrewarming(CompositionPlayer.Builder builder, boolean enabled) {
     return builder.setVideoPrewarmingEnabled(enabled);
   }

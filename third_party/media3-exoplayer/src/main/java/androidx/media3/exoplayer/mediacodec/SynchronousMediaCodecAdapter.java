@@ -14,6 +14,11 @@
  * limitations under the License.
  */
 
+
+/*
+ * Modified for Klipp (2026) – this file differs from Media3 1.11.1; the changes are marked "Klipp" and
+ * listed in third_party/media3-exoplayer/KLIPP.md.
+ */
 package androidx.media3.exoplayer.mediacodec;
 
 import static android.os.Build.VERSION.SDK_INT;
@@ -65,7 +70,7 @@ public final class SynchronousMediaCodecAdapter implements MediaCodecAdapter {
         codec.start();
         TraceUtil.endSection();
         return new SynchronousMediaCodecAdapter(codec, configuration.loudnessCodecController);
-      } catch (IOException | RuntimeException e) {
+      } catch (IOException | RuntimeException | OutOfMemoryError e) { // Klipp: release on memory pressure too.
         if (codec != null) {
           codec.release();
         }

@@ -8,6 +8,30 @@ upgrade: take the new version's sources (the `-sources.jar` of the same version)
 
 ## Changes
 
+- `MediaCodecRenderer`, `MediaCodecVideoRenderer`, new `KlippWarmCodec` and `KlippCodecSlot`: on a
+  non-reusable format with buffers to drain, the single video renderer can start the next clear
+  decoder on a placeholder while the previous frames still go out. Build the format on the playback
+  thread without changing the current decoder's limits. Compare the decoder, Format and all typed
+  MediaFormat values at EOS on the playback thread. A late start never holds up the drain. One slot
+  across all players, held through cleanup. `AsynchronousMediaCodecAdapter` also shuts down its
+  threads if configure or start fails. Both it and `SynchronousMediaCodecAdapter` release on allocation
+  failure. `PlaceholderSurface` retires its thread on failed EGL setup. App tests in `KlippWarmCodecTest`.
+
+- `KlippCodecSwitch` tracks one transfer. After EOS the worker checks the spare, parks the old
+  decoder, attaches the spare to the graph input and signals the playback wakeup listener. While
+  waiting, render the sink but never skip, peek or feed source samples. Reinitialization EOS does
+  not end the stream. Keep decoding ready during a normal switch, subject to sink readiness and
+  pending graph flushes. On completion run normal init again with the retained candidate, recheck
+  the configuration and Surface identity, install through the usual listener and workaround path,
+  and retire the parked decoder on the worker. A pause does not expire a completed transfer.
+  Display output is distinct from graph input. Renderer output changes, scrubbing mode changes,
+  seeks (before sink flush), disable, reset and release cancel the transfer. Wait for native calls
+  and release both adapters before reuse on cancellation, mismatch or failure.
+  The 500 ms deadline stops readiness during a stall, suppresses a remaining attach and rejects
+  late results. It cannot interrupt a stuck HAL call. In that case even teardown must wait.
+  Test with `cut_trace` / `warm_codec`, checking late frames, audio underruns, buffering and
+  repeated seeks or composition replacement during both surface calls.
+
 - `VideoSink.klippGraphGeneration()` exposes completed graph flushes on the playback thread.
   `PlaybackVideoGraphWrapper` counts once per initialized graph flush across its input sinks.
   Other sinks return −1. TimeMap compares this stamp with its own rule flush count.

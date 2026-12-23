@@ -13,6 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+/*
+ * Modified for Klipp (2026) – this file differs from Media3 1.11.1; the changes are marked "Klipp" and
+ * listed in third_party/media3-exoplayer/KLIPP.md.
+ */
 package androidx.media3.exoplayer.mediacodec;
 
 import static android.os.Build.VERSION.SDK_INT;
@@ -336,6 +341,9 @@ public abstract class MediaCodecRenderer extends BaseRenderer {
 
   private final Context context;
   private final MediaCodecAdapter.Factory codecAdapterFactory;
+  @Nullable private KlippWarmCodec klippWarmCodec;
+  protected boolean klippPreparingCodec;
+  private boolean klippReinitializing;
   private final MediaCodecSelector mediaCodecSelector;
   private final boolean enableDecoderFallback;
   private final float assumedMinimumCodecOperatingRate;
@@ -602,6 +610,9 @@ public abstract class MediaCodecRenderer extends BaseRenderer {
       // We have a codec, are bypassing it, or don't have a format to decide how to render.
       return;
     }
+    if (klippWarmCodec != null && klippWarmCodec.waiting()) {
+      return;
+    }
     Format inputFormat = this.inputFormat;
 
     if (isBypassPossible(inputFormat)) {
@@ -809,6 +820,7 @@ public abstract class MediaCodecRenderer extends BaseRenderer {
   protected void onPositionReset(
       long positionUs, boolean joining, boolean sampleStreamIsResetToKeyFrame)
       throws ExoPlaybackException {
+    klippCancelWarmCodec();
     if (!pendingOutputStreamChanges.isEmpty()) {
       // Update current outputStreamInfo to represent current stream provided by sample queue.
       outputStreamInfo = pendingOutputStreamChanges.getLast();
@@ -853,6 +865,7 @@ public abstract class MediaCodecRenderer extends BaseRenderer {
 
   @Override
   protected void onDisabled() {
+    klippCancelWarmCodec();
     inputFormat = null;
     setOutputStreamInfo(OutputStreamInfo.UNSET);
     pendingOutputStreamChanges.clear();
@@ -865,6 +878,7 @@ public abstract class MediaCodecRenderer extends BaseRenderer {
 
   @Override
   protected void onReset() {
+    klippCancelWarmCodec();
     try {
       disableBypass();
       releaseCodec();
@@ -888,9 +902,14 @@ public abstract class MediaCodecRenderer extends BaseRenderer {
   }
 
   protected void releaseCodec() {
+    if (!klippReinitializing) {
+      klippCancelWarmCodec();
+    }
     try {
       if (codec != null) {
-        codec.release();
+        if (!klippReinitializing || klippWarmCodec == null || !klippWarmCodec.deferRelease(codec)) {
+          codec.release();
+        }
         decoderCounters.decoderReleaseCount++;
         onCodecReleased(checkNotNull(codecInfo).name);
       }
@@ -982,7 +1001,8 @@ public abstract class MediaCodecRenderer extends BaseRenderer {
             && shouldContinueRendering(renderStartTimeMs)) {}
         while (feedInputBuffer() && shouldContinueRendering(renderStartTimeMs)) {}
         TraceUtil.endSection();
-      } else {
+      } else if (klippWarmCodec == null || !klippWarmCodec.switching()) {
+        // Klipp: leave the first sample (and any following format) queued during a transfer.
         decoderCounters.skippedInputBufferCount += skipSource(positionUs);
         // We need to read any format changes despite not having a codec so that drmSession can be
         // updated, and so that we have the most recent format should the codec be initialized. We
@@ -1337,7 +1357,14 @@ public abstract class MediaCodecRenderer extends BaseRenderer {
       }
       try {
         initCodec(codecInfo, crypto);
+        if (klippWarmCodec != null && klippWarmCodec.switching()) {
+          // Keep the selected candidate for the second pass through ordinary init.
+          return;
+        }
       } catch (Exception e) {
+        if (klippWarmCodec != null) {
+          klippWarmCodec.finish("init error");
+        }
         Log.w(TAG, "Failed to initialize decoder: " + codecInfo, e);
         // This codec failed to initialize, so fall back to the next codec in the list (if any). We
         // won't try to use this codec again unless there's a format change or the renderer is
@@ -1403,17 +1430,67 @@ public abstract class MediaCodecRenderer extends BaseRenderer {
     bypassEnabled = true;
   }
 
+  /** Klipp: only the composition player's single video renderer opts in. */
+  protected final void klippEnableWarmCodec(
+      java.util.function.BooleanSupplier enabled, java.util.function.Consumer<String> trace) {
+    if (SDK_INT >= 29) {
+      klippWarmCodec = new KlippWarmCodec(context, codecAdapterFactory, enabled, trace);
+    }
+  }
+
+  protected boolean klippCanSwitchSurface(MediaCodecInfo info) {
+    return false;
+  }
+
+  protected final void klippCancelWarmCodec() {
+    if (klippWarmCodec != null) {
+      if (klippWarmCodec.switching()) {
+        availableCodecInfos = null;
+      }
+      klippWarmCodec.cancel();
+    }
+  }
+
+  private void klippPrepareCodec(MediaCodecInfo current, Format format) {
+    if (klippWarmCodec == null || !klippWarmCodec.enabled() || !codecReceivedBuffers
+        || codecDrmSession != null || sourceDrmSession != null || mediaCrypto != null
+        || format.cryptoType != C.CRYPTO_TYPE_NONE || format.drmInitData != null
+        || current.secure || !klippCanSwitchSurface(current)) {
+      return;
+    }
+    try {
+      MediaCodecInfo next = getAvailableCodecInfos(false).get(0);
+      if (next.secure || !klippCanSwitchSurface(next)
+          || (current.name.equals(next.name) && next.capabilities != null
+              && next.capabilities.getMaxSupportedInstances() < 2)) {
+        return;
+      }
+      klippPreparingCodec = true;
+      MediaCodecAdapter.Configuration config =
+          getMediaCodecConfiguration(next, format, null, initialOperatingRate(format));
+      if (SDK_INT >= 31) {
+        Api31.setLogSessionIdToMediaCodecFormat(config, getPlayerId());
+      }
+      klippWarmCodec.start(config);
+    } catch (DecoderQueryException | RuntimeException ignored) {
+      // The regular decoder selection and error handling still run at the end of the drain.
+    } finally {
+      klippPreparingCodec = false;
+    }
+  }
+
+  private float initialOperatingRate(Format format) {
+    float rate = getCodecOperatingRateV23(targetPlaybackSpeed, format, getStreamFormats());
+    return rate <= assumedMinimumCodecOperatingRate ? CODEC_OPERATING_RATE_UNSET : rate;
+  }
+
   private void initCodec(MediaCodecInfo codecInfo, @Nullable MediaCrypto crypto) throws Exception {
     this.codecInfo = codecInfo;
     Format inputFormat = checkNotNull(this.inputFormat);
     long codecInitializingTimestamp;
     long codecInitializedTimestamp;
     String codecName = codecInfo.name;
-    float codecOperatingRate =
-        getCodecOperatingRateV23(targetPlaybackSpeed, inputFormat, getStreamFormats());
-    if (codecOperatingRate <= assumedMinimumCodecOperatingRate) {
-      codecOperatingRate = CODEC_OPERATING_RATE_UNSET;
-    }
+    float codecOperatingRate = initialOperatingRate(inputFormat);
     codecInitializingTimestamp = getClock().elapsedRealtime();
     MediaCodecAdapter.Configuration configuration =
         getMediaCodecConfiguration(codecInfo, inputFormat, crypto, codecOperatingRate);
@@ -1422,7 +1499,21 @@ public abstract class MediaCodecRenderer extends BaseRenderer {
     }
     try {
       TraceUtil.beginSection("createCodec:" + codecName);
-      codec = codecAdapterFactory.createAdapter(configuration);
+      if (klippWarmCodec != null) {
+        WakeupListener listener = wakeupListener;
+        codec = klippWarmCodec.take(configuration, () -> {
+          if (listener != null) {
+            listener.onWakeup();
+          }
+        });
+        if (klippWarmCodec.switching()) {
+          this.codecInfo = null;
+          return;
+        }
+      }
+      if (codec == null) {
+        codec = codecAdapterFactory.createAdapter(configuration);
+      }
       codecRegisteredOnBufferAvailableListener =
           codec.registerOnBufferAvailableListener(new MediaCodecRendererCodecAdapterListener());
     } finally {
@@ -1806,6 +1897,7 @@ public abstract class MediaCodecRenderer extends BaseRenderer {
               + ", input format changed="
               + formatHolder.format);
     }
+    klippCancelWarmCodec();
     waitingForFirstSampleInFormat = true;
     Format newFormat = checkNotNull(formatHolder.format);
     if (newFormat.sampleMimeType == null) {
@@ -1876,6 +1968,7 @@ public abstract class MediaCodecRenderer extends BaseRenderer {
     @DecoderDiscardReasons int overridingDiscardReasons = 0;
     switch (evaluation.result) {
       case REUSE_RESULT_NO:
+        klippPrepareCodec(codecInfo, newFormat);
         drainAndReinitializeCodec();
         break;
       case REUSE_RESULT_YES_WITH_FLUSH:
@@ -2101,6 +2194,10 @@ public abstract class MediaCodecRenderer extends BaseRenderer {
 
   /** Returns whether the renderer is ready to start or continue decoding. */
   protected final boolean isReadyForDecoding() {
+    if (klippWarmCodec != null && klippWarmCodec.switching()) {
+      // Keep the sink's own first-frame and flush checks. Stop advancing audio on a HAL stall.
+      return klippWarmCodec.readyDuringSwitch();
+    }
     return inputFormat != null
         && (isSourceReady()
             || hasOutputBuffer()
@@ -2626,8 +2723,17 @@ public abstract class MediaCodecRenderer extends BaseRenderer {
   }
 
   private void reinitializeCodec() throws ExoPlaybackException {
-    releaseCodec();
-    maybeInitCodecOrBypass();
+    try {
+      klippReinitializing = true;
+      releaseCodec();
+      klippReinitializing = false;
+      maybeInitCodecOrBypass();
+    } finally {
+      klippReinitializing = false;
+      if (klippWarmCodec != null && !klippWarmCodec.switching()) {
+        klippWarmCodec.finish("init");
+      }
+    }
   }
 
   private void updateDrmSession() throws ExoPlaybackException {

@@ -520,8 +520,10 @@ object McpBridge {
         Tool("cut_trace","Edit point diagnostics (CutTrace): configure it (trace, mode 0–3, stab), or read and clear its lines.",
             JSONObject().put("trace", prop("boolean", "turn the trace on/off")).put("mode", prop("number", "0 normal, 1 no edit point layer, 2 layer without takeover, 3 layer marked red"))
                 .put("read", prop("boolean", "return the lines collected since the last read and clear them"))
+                .put("warm_codec", prop("boolean", "prepare the next playback decoder during drain (default true)"))
                 .put("before588", prop("boolean", "diagnostics: the paused landing as before test 588")).put("player_scrub", prop("string", "drag preview: auto, off (stills), on (player)")).put("grabber_colors", prop("boolean", "test: the frame grabber's stills with too strong colours")).put("stall_window", prop("number", "diagnostics: how long before a piece's end (s) a start is moved back (0.5; 0 = never)")).put("only", prop("string", "comma-separated kinds logged without turning the trace on (e.g. pick,firstFrame); empty = none"))
                 .put("stab", prop("boolean", "diagnostics: stabilized clips get the edit point layer too"))) { a ->
+            if (a.has("warm_codec")) androidx.media3.transformer.KlippPlayerOptions.setWarmCodec(a.getBoolean("warm_codec"))
             if (a.has("stab")) se.gendut.klipp.engine.CutTrace.stabHandoff = a.getBoolean("stab")
             if (a.has("trace") || a.has("mode")) se.gendut.klipp.engine.CutTrace.configure(a.optBoolean("trace", se.gendut.klipp.engine.CutTrace.on), a.optInt("mode", se.gendut.klipp.engine.CutTrace.mode))
             if (a.has("player_scrub")) se.gendut.klipp.engine.CutTrace.playerScrub = a.getString("player_scrub").also { require(it in listOf("auto", "off", "on")) }
@@ -530,7 +532,7 @@ object McpBridge {
             if (a.has("before588")) se.gendut.klipp.engine.CutTrace.before588 = a.optBoolean("before588")
             if (a.has("only")) se.gendut.klipp.engine.CutTrace.only = a.optString("only").split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
             if (a.optBoolean("read")) texts(se.gendut.klipp.engine.CutTrace.drain())
-            else texts("trace=${se.gendut.klipp.engine.CutTrace.on} mode=${se.gendut.klipp.engine.CutTrace.mode} stab=${se.gendut.klipp.engine.CutTrace.stabHandoff}")
+            else texts("trace=${se.gendut.klipp.engine.CutTrace.on} mode=${se.gendut.klipp.engine.CutTrace.mode} stab=${se.gendut.klipp.engine.CutTrace.stabHandoff} warm_codec=${androidx.media3.transformer.KlippPlayerOptions.warmCodec()}")
         },
         Tool("export_status", "The export job: the one running or waiting to be said (id, phase starting/running/saved/failed/cancelled/denied, " +
             "percent, message, reason), the last one ended, whether its foreground service runs, and the notice waiting for the editor.") {
