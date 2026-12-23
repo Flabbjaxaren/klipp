@@ -159,7 +159,7 @@ fun UpperLayers(
             }
             // (its pictures with transparency – a logo – under the tracks above: drawn last, a logo on V2 lay over V3's film
             // in the preview and under it in the export; with a look over the whole picture it lay outside it too)
-            if (PictureOverlays.any(controller, layer)) key("pictures:${layer.name}") { PictureLayers(listOf(layer), plan, state, controller) }
+            if (PictureOverlays.any(controller, layer)) key("pictures:${layer.name}") { PictureLayers(listOf(layer), plan, state, controller, planGrades) }
         }
         // the project's matte over the pictures, under the titles and captions (as the export draws it)
         if (titles) MatteOverlay(state)
@@ -482,6 +482,9 @@ private fun LayerVideo(
      * transitions got the wrong frame's values (plan risk 6). To another item: a fresh start, from a known point.
      */
     fun seekLayer(idx: Int, ms: Long) {
+        // (the layer has been left without that segment – its clip is drawn by the main player now, a blend mode back to
+        // Normal – while a paused pick still held the player: the app went down. There is nothing to show, the player rests)
+        if (idx !in segs.indices) { invalidatePicture(); player.stop(); return }
         paused.seek(view?.surfaceTexture?.timestamp ?: 0L)
         // Preserve the visible texture across a same-item sync correction.
         if (idx != player.currentMediaItemIndex || player.playbackState == Player.STATE_IDLE ||
@@ -1110,7 +1113,17 @@ private fun LayerVideo(
         state.dragLayers[layer.name] = atDrag
         state.layerAtTarget[layer.name] = atTarget
         state.layersReady[layer.name] = ready
+        // A pre-rolled texture or a cut still waiting for its receipt is drawn transparent.
+        val visible = {
+            val i = active
+            val seg = segs.getOrNull(i)
+            seg != null && !preRolling && drawnIndex == i && player.currentMediaItemIndex == i &&
+                receipt.fresh(view?.surfaceTexture?.timestamp ?: 0L) &&
+                (confirmed == i || Math.round(state.monitorTime() * 1e6) >= (currentCuts?.endFor(seg) ?: 0L))
+        }
+        playback?.visibleLayers?.set(layer.name, visible)
         onDispose {
+            playback?.visibleLayers?.remove(layer.name, visible)
             if (state.dragSurfaces[layer.name] === surface) state.dragSurfaces.remove(layer.name)
             if (state.layerFilmUs[layer.name] === filmUs) state.layerFilmUs.remove(layer.name)
             if (state.dragLayers[layer.name] === atDrag) state.dragLayers.remove(layer.name)
@@ -1122,7 +1135,12 @@ private fun LayerVideo(
     val c = seg?.clip
     // the clip's grade and the timeline look in the layer's player (the active or prepared segment, see cue)
     val gc = segs.getOrNull(cue)?.clip
-    val grade = gc?.let { gradeOf(it.id) }
+    // Do not restart the old layer's effects during the grade debounce.
+    val grade = gc?.let {
+        val live = gradeOf(it.id)
+        val planned = playback?.planGrades?.get(it.id)
+        if (playback != null && PictureSwitch.routeChanged(planned?.layer, live?.layer)) planned else live
+    }
     // the effects are only replaced when the nodes (or the look) change – the values are read live from LiveGrades
     // (same key as the main player: nodes, tracking and stabilization)
     val structure = grade?.let { g -> se.gendut.klipp.engine.LiveGrades.structureOf(g) }
@@ -1243,7 +1261,7 @@ private fun LayerVideo(
                     this.alpha = if (seg == null || awaitingTexture() || drawnIndex != active || preRolling || (handoff && !state.playing && !holding) ||
                         (handoff && se.gendut.klipp.engine.CutTrace.mode == 2)) 0f else seg.alpha(frameTime)
                     // the blend mode (the program image is then drawn in a TextureView, see ProgramSurface): like the compositor's in the export
-                    val bm = seg?.clip?.let { cl -> gradeOf(cl.id)?.layer?.blend }?.let(::composeBlend)
+                    val bm = seg?.clip?.let { cl -> (if (playback == null) gradeOf(cl.id) else playback.planGrades[cl.id])?.layer?.blend }?.let(::composeBlend)
                     blendMode = bm ?: androidx.compose.ui.graphics.BlendMode.SrcOver
                     compositingStrategy = if (bm != null) androidx.compose.ui.graphics.CompositingStrategy.Offscreen else androidx.compose.ui.graphics.CompositingStrategy.Auto
                     if (c != null) {
@@ -1525,12 +1543,12 @@ internal fun composeBlend(b: se.gendut.klipp.engine.BlendMode): androidx.compose
 
 /** The pictures with transparency of [layers] (the lowest first), in step with the playhead (see [PictureOverlays]). */
 @Composable
-private fun PictureLayers(layers: List<Layer>, plan: LayerPlan, state: EditorState, controller: ProjectController) {
+private fun PictureLayers(layers: List<Layer>, plan: LayerPlan, state: EditorState, controller: ProjectController, planned: Map<Long, se.gendut.klipp.engine.ClipGrade>?) {
     val hw = plan.width / 2
     val hh = plan.height / 2
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // a picture's blend mode, as the export's compositor (the program image is then in a TextureView: usesBlendModes)
-    val grades = LocalGradeState.current?.grades
+    val grades = planned ?: LocalGradeState.current?.grades
     Canvas(Modifier.fillMaxSize()) {
         // (the time as [OverlayText] reads it, in the draw phase)
         val t = state.overlayTime().let { p -> lastFrameAt(controller.snapshot)?.let { minOf(p, it) } ?: p }
@@ -1732,6 +1750,7 @@ internal class LayerPicture {
     private var firstItem = -1
     fun reset(stamp: Long) { oldStamp = stamp; firstItem = -1 }
     fun first(index: Int) { firstItem = index }
+    fun fresh(stamp: Long) = stamp > 0L && stamp != oldStamp
 
     fun inRange(itemUs: Long, stepUs: Long?, preMs: Long, targetMs: Long): Boolean =
         EditPointFrame.covers(itemUs, stepUs, preMs * 1000) &&
@@ -1740,7 +1759,7 @@ internal class LayerPicture {
     // Some devices do not expose the metadata release time as a texture
     // timestamp. Require a rendered-first-frame callback there as well.
     fun matches(index: Int, stamp: Long, inItem: Boolean, mapped: Boolean): Boolean =
-        stamp > 0L && stamp != oldStamp && (if (mapped) inItem else firstItem == index)
+        fresh(stamp) && (if (mapped) inItem else firstItem == index)
 }
 
 /**

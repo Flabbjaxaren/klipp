@@ -284,13 +284,13 @@ object Proxies {
      * Does the file need a proxy? Larger than the proxy short side, high frame rate above 720p, HDR – or a heavy codec
      * ([heavy]: APV/ProRes, no hardware decoder, very high bitrate) at any resolution.
      */
-    fun needs(m: MediaInfo, hdr: Boolean = false, heavy: Boolean = false, short: Int = SHORT_SIDE): Boolean {
+    fun needs(m: MediaInfo, hdr: Boolean = false, heavy: Boolean = false, short: Int = SHORT_SIDE, fps: Double = m.fps): Boolean {
         // (a picture has no proxy: it is a file of Klipp's own at most 4096 px – see Stills)
         if (!m.hasVideo || m.still) return false
         if (heavy) return true
         if (m.width <= 0 || m.height <= 0) return false
         val s = minOf(m.width, m.height)
-        return s > short || (m.fps > 50 && m.width * m.height > 1280 * 720) || (hdr && s >= 720)
+        return s > short || ((MediaProbe.plausible(fps) ?: 0.0) > 50 && m.width * m.height > 1280 * 720) || (hdr && s >= 720)
     }
 
     /** The proxy bit depth for a source per the setting (Auto: same as the original; 10 only if some encoder supports Main10). */
@@ -317,7 +317,7 @@ object Proxies {
                 val hdr = Perf.isHdr(context, u) == true
                 val codec = Perf.codec(context, u)
                 if (codec != null) se.gendut.klipp.CrashReport.note("media ${u.lastPathSegment}: ${codec.mime} ${codec.bitrate?.div(1_000_000)} Mbit/s hw=${codec.hardware} ${VideoPipeline.bitDepth(context, u)}-bit")
-                if (!needs(m, hdr, Perf.heavy(codec), short)) return@mapNotNull null
+                if (!needs(m, hdr, Perf.heavy(codec), short, MediaProbe.probe(context, u)?.fps ?: m.fps)) return@mapNotNull null
                 val depth = depthFor(context, u, hdr)
                 val target = minOf(short, minOf(m.width, m.height).takeIf { it > 0 } ?: short)
                 val tone = askedTone(hdr)

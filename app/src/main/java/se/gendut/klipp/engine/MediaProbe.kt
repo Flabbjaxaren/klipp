@@ -183,6 +183,15 @@ object MediaProbe {
     fun frameRate(uri: Uri?, engine: Double): Double = cached(uri)?.fps?.takeIf { it > 0.0 } ?: engine
 
     /**
+     * The rate to show and to judge a file by: measured when probed, else the engine's – but not one no camera has. The
+     * engine takes the shortest step between a file's frames in the order they are stored; in files with B-frames from
+     * Android's own writer that is 9 ticks of 90,000: 10,000 fps in the media list, and a proxy for every 1080p clip.
+     */
+    fun shownRate(uri: Uri?, m: MediaInfo): Double? = plausible(frameRate(uri, m.fps))
+
+    fun plausible(fps: Double): Double? = fps.takeIf { it > 0.0 && it <= 1000.0 }
+
+    /**
      * The rate a source's frames are stepped, shown and marked at – the source monitor and the marks it stores
      * (FrameTime.sourceMarkTicks) both ask here, so the frame shown is the frame stored: [m]'s [frameRate] (asked anew
      * each time – a probe can finish while the source is open); null for a file without picture.

@@ -39,8 +39,17 @@ import java.util.Objects;
 public final class ExportException extends Exception {
   /** The encoder ended before returning all submitted video frames. */
   public static final class MissingVideoFrames extends Exception {
-    MissingVideoFrames(long submitted, long received) {
-      super("Encoder returned " + received + " of " + submitted + " video frames");
+    MissingVideoFrames(long submitted, long received, long latestWrittenUs, long finalFrameUs) {
+      super(
+          "Encoder returned "
+              + received
+              + " of "
+              + submitted
+              + " video frames (last written "
+              + latestWrittenUs
+              + " µs, last sent "
+              + finalFrameUs
+              + " µs)");
     }
   }
 

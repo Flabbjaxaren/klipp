@@ -158,3 +158,5 @@ and 48 kHz on a Media3 upgrade. Other encoders and passthrough are unchanged.
   was cancelled. `stallForTest`: a release that takes long, for tests.
 - `CompositionPlayer.java`: a player that never got a composition is released in full too; it left its playback thread
   running (test 600).
+- `ExportException.MissingVideoFrames` says the last time written and the last time sent, so the log tells a lost last
+  frame from one lost on the way.

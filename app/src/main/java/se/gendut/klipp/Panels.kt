@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -945,3 +947,12 @@ fun TextInput(
         input(Modifier.weight(1f))
     }
 }
+
+/**
+ * A tall dialog with a text field: the window reaches under the keyboard, and the dialog keeps above it ([aboveKeyboard]
+ * on its modifier) with its buttons in view – on some phones *Create* was behind the keyboard while the name was typed.
+ */
+internal val TypingDialog = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false)
+
+@Composable
+internal fun Modifier.aboveKeyboard(): Modifier = this.windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing)

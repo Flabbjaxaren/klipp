@@ -337,7 +337,7 @@ fun MediaSheet(
                     }
                 } else if (listView) {
                     MediaTable(
-                        lib, bins, sortMedia(media, sort) { lib.usage(it) }, sort, { sort = it },
+                        lib, bins, sortMedia(media, sort, { m -> se.gendut.klipp.engine.MediaProbe.shownRate(lib.uriOf(m.id), m) }) { lib.usage(it) }, sort, { sort = it },
                         picked, pickedBins,
                         onBin = { b ->
                             val on = b.id in pickedBins
@@ -648,14 +648,14 @@ enum class MediaColumn(val width: Int) { NAME(0), KIND(70), LENGTH(64), SIZE(96)
 data class MediaSort(val column: MediaColumn, val ascending: Boolean)
 
 /** [media] in the order of [sort] (the name breaks ties; [usage] = timeline clips using an item). */
-fun sortMedia(media: List<MediaInfo>, sort: MediaSort, usage: (Long) -> Int): List<MediaInfo> {
+fun sortMedia(media: List<MediaInfo>, sort: MediaSort, rate: (MediaInfo) -> Double? = { it.fps }, usage: (Long) -> Int): List<MediaInfo> {
     val byName = compareBy<MediaInfo> { it.name.lowercase() }
     val key: Comparator<MediaInfo> = when (sort.column) {
         MediaColumn.NAME -> byName
         MediaColumn.KIND -> compareBy<MediaInfo> { it.panelKind.ordinal }.then(byName)
         MediaColumn.LENGTH -> compareBy<MediaInfo> { if (it.still) -1.0 else it.duration }.then(byName)
         MediaColumn.SIZE -> compareBy<MediaInfo> { it.width.toLong() * it.height }.then(byName)
-        MediaColumn.FPS -> compareBy<MediaInfo> { if (it.hasVideo && !it.still) it.fps else 0.0 }.then(byName)
+        MediaColumn.FPS -> compareBy<MediaInfo> { if (it.hasVideo && !it.still) rate(it) ?: 0.0 else 0.0 }.then(byName)
         MediaColumn.CODEC -> compareBy<MediaInfo> { (it.codec ?: it.audioCodec ?: "").lowercase() }.then(byName)
         MediaColumn.AUDIO -> compareBy<MediaInfo> { it.sampleRate.toLong() * 100 + it.channels }.then(byName)
         MediaColumn.FORMAT -> compareBy<MediaInfo> { (it.container ?: "").lowercase() }.then(byName)
@@ -784,7 +784,7 @@ private fun MediaTable(
                     cell(MediaColumn.KIND, when (m.panelKind) { MediaKindFilter.IMAGES -> picture; MediaKindFilter.AUDIO -> sound; else -> video })
                     cell(MediaColumn.LENGTH, if (m.still) "–" else durText(m.duration))
                     cell(MediaColumn.SIZE, if (m.hasVideo && m.width > 0) "${m.width}×${m.height}" else "–")
-                    cell(MediaColumn.FPS, if (isVideo) fpsText(m.fps) else "–")
+                    cell(MediaColumn.FPS, if (isVideo) se.gendut.klipp.engine.MediaProbe.shownRate(lib.uriOf(m.id), m)?.let(::fpsText) ?: "–" else "–")
                     cell(MediaColumn.CODEC, (if (m.hasVideo) m.codec else m.audioCodec)?.substringBefore(" (") ?: "–")
                     cell(MediaColumn.AUDIO, if (m.hasAudio && m.sampleRate > 0) "${"%.1f".format(m.sampleRate / 1000.0)} kHz · ${m.channels} ch" else "–")
                     cell(MediaColumn.FORMAT, m.container?.uppercase() ?: "–")

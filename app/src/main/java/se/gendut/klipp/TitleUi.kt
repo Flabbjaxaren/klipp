@@ -433,7 +433,7 @@ internal fun CaptionsWrite(state: EditorState, backend: PropsBackend) {
             }
         },
     )
-    Text(stringResource(R.string.titleui_caps_write_hint, "%.0f".format(AppPrefs.captionSeconds(ctx).toDouble())), color = K.OnSurfaceVar, fontSize = 13.sp,
+    Text(stringResource(R.string.titleui_caps_write_hint, shortSeconds(AppPrefs.captionSeconds(ctx).toDouble())), color = K.OnSurfaceVar, fontSize = 13.sp,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     // which track the line goes to – always said (a new one is made, with a name of its own, when there is none)
     val tracks = backend.captionTracks
@@ -837,3 +837,7 @@ private fun FollowSection(state: EditorState, p: ClipProps, gs: GradeState) {
         ToggleChip(stringResource(R.string.titleui_follow_rotate), cur.rotate, { haptics.tick(); gs.setFollow(p.id, cur.copy(rotate = !cur.rotate)) }, Modifier.testTag("follow:rotate"))
     }
 }
+
+/** Seconds as short as they can be said: "2", but "1,5" – a length of a second and a half was called two. */
+internal fun shortSeconds(sec: Double): String =
+    if (Math.abs(sec - Math.round(sec)) < 0.05) "%.0f".format(sec) else "%.1f".format(sec)

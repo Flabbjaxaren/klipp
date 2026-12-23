@@ -381,6 +381,7 @@ object McrawConvert {
                 var audioTrack = -1
                 val info2 = MediaCodec.BufferInfo()
                 var outFrames = 0
+                var lastVideoUs = -1L
                 fun drain(end: Boolean) {
                     // (at the end: the encoder's end of stream – waited for without a limit, the import hung for good when
                     // none came)
@@ -418,7 +419,7 @@ object McrawConvert {
                             i >= 0 -> {
                                 val ob = codec.getOutputBuffer(i)!!
                                 if (info2.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) info2.size = 0
-                                if (info2.size > 0 && track >= 0) { ob.position(info2.offset); ob.limit(info2.offset + info2.size); muxer.writeSampleData(track, ob, info2); outFrames++ }
+                                if (info2.size > 0 && track >= 0) { ob.position(info2.offset); ob.limit(info2.offset + info2.size); muxer.writeSampleData(track, ob, info2); outFrames++; lastVideoUs = maxOf(lastVideoUs, info2.presentationTimeUs) }
                                 codec.releaseOutputBuffer(i, false)
                                 if (info2.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
                             }
@@ -492,6 +493,11 @@ object McrawConvert {
                 else if (snd != null) line("sound: encoded but not in the file (no track for it)")
                 soundLost = sound?.let { soundLoss(muxed = soundMuxed, done = it.inTime, failure = it.failure, encoded = snd != null, tracked = audioTrack >= 0) }
                 // the muxer's stop writes the file's index: an error there is no develop – after its release
+                // (where the picture ends, said outright: Android's muxer takes the last frame's length from the one before, and a
+                // folder with a single DNG became a video 0 s long – its clip was missing from the export without a word)
+                if (track >= 0 && lastVideoUs >= 0) runCatching {
+                    muxer.writeSampleData(track, ByteBuffer.allocateDirect(0), MediaCodec.BufferInfo().apply { set(0, 0, videoEndUs(lastVideoUs, fps), MediaCodec.BUFFER_FLAG_END_OF_STREAM) })
+                }.onFailure { line("the video's end couldn't be written – $it") }
                 val muxErr = if (track >= 0) job.call("muxer: stop()") { muxer.stop() } else null
                 openMuxer = null
                 letGo(job, listOf(Open("muxer", null, muxer::release))).forEach { (what, e) -> line("$what: $e") }
@@ -1091,3 +1097,6 @@ void main() {
     color = vec4(encodeOut(lin), 1.0);
 }"""
 }
+
+/** Where a developed video ends (µs): one frame after its last one ([lastUs]), whatever rate it has. */
+internal fun videoEndUs(lastUs: Long, fps: Double): Long = lastUs + Math.round(1_000_000.0 / (fps.takeIf { it.isFinite() && it >= 1.0 } ?: 25.0))

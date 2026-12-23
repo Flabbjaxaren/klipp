@@ -2240,3 +2240,32 @@ fn forgotten_words_never_come_back_through_undo_or_redo() {
         if count(&b).1 == 0 { break; }
     }
 }
+
+/// "Limiter after": the ceiling holds whatever the make-up gain is (the trial's journalist: −26.5 dB asked for, −6.6 out).
+#[test]
+fn the_limiter_comes_after_the_makeup() {
+    let run = |p: Value| {
+        let mut c = audio::FxChain::from_json(&json!([{"i": 0, "id": "dynamics_rack", "on": true, "p": p}])).expect("chain");
+        let mut x: Vec<f32> = (0..48_000).flat_map(|i| [(i as f32 * 0.05).sin() * 0.8; 2]).collect();
+        c.process(&mut x, 2, 48_000);
+        x
+    };
+    let peak = |x: &[f32]| 20.0 * x.iter().fold(0.0f32, |a, v| a.max(v.abs())).log10();
+    let asked = json!({"comp_on": 1.0, "comp_threshold": -50.7, "comp_ratio": 20.3, "comp_attack": 212.6, "comp_release": 2157.0, "comp_makeup": 19.9, "lim_on": 1.0, "lim_threshold": -26.5});
+    let p = peak(&run(asked.clone()));
+    assert!((p + 26.5).abs() < 0.05, "ceiling −26.5 dB, the sound peaks at {p}");
+    // the curve in the editor shows the same ceiling
+    let t = audio::curve(&json!({"id": "dynamics_rack", "p": asked}), "transfer", &[0.0]).unwrap();
+    assert!(t[0] <= -26.49, "{t:?}");
+    // the limiter off: the compressor with its make-up as before (4:1 above −20 dB: −1.9 dB in → −15.5 dB, 6 dB up)
+    let p = peak(&run(json!({"comp_on": 1.0, "comp_threshold": -20.0, "comp_ratio": 4.0, "comp_attack": 0.1, "comp_makeup": 6.0}))[48_000..]);
+    assert!((p + 9.5).abs() < 0.6, "compressed and made up: {p}");
+    // the ceiling dragged while the chain runs
+    let mut c = audio::FxChain::from_json(&json!([{"i": 0, "id": "dynamics_rack", "on": true, "p": {"comp_makeup": 12.0, "lim_on": 1.0, "lim_threshold": -6.0}}])).unwrap();
+    let mut x = vec![0.5f32; 9600];
+    c.process(&mut x, 2, 48_000);
+    assert!(c.set_param(0, "lim_threshold", -12.0));
+    let mut x = vec![0.5f32; 9600];
+    c.process(&mut x, 2, 48_000);
+    assert!((peak(&x[4800..]) + 12.0).abs() < 0.05, "{}", peak(&x[4800..]));
+}

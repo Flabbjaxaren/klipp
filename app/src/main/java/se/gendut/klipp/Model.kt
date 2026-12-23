@@ -107,9 +107,16 @@ val SCENES = listOf(
     Triple(Color(0xFF1C2B33), Color(0xFF214452), Color(0xFF7DD5C6)),
 )
 
+/**
+ * The frame that has begun at [sec], at [rate] frames a second. The player gives its place in whole milliseconds, a hair
+ * before a frame that begins between two (frame 2350 at 30 fps: 78.333 s is 2349.99) – the timecode then said the frame
+ * before the one on screen. A frame counts as begun from a millisecond before it.
+ */
+internal fun frameBegun(sec: Double, rate: Double): Int = (sec.coerceAtLeast(0.0) * rate + minOf(0.001 * rate, 0.25)).toInt()
+
 fun formatTc(sec: Float): String {
     // frame number at the exact rate, split up using the nominal rate (timecode without drop frame)
-    val totalFrames = (sec.coerceAtLeast(0f) * projectFps + 1e-4).toInt()
+    val totalFrames = frameBegun(sec.toDouble(), projectFps.toDouble())
     val f = totalFrames % FPS
     val s = (totalFrames / FPS) % 60
     val m = (totalFrames / FPS / 60) % 60
@@ -129,7 +136,7 @@ fun formatTcAt(sec: Double, fps: Double, nearest: Boolean = false): String {
     val rate = if (fps > 1.0) fps else projectFps
     val n = kotlin.math.round(rate).toInt().coerceAtLeast(1)
     val s0 = sec.coerceAtLeast(0.0)
-    val totalFrames = if (nearest) Math.round(s0 * rate).toInt() else (s0 * rate + 1e-4).toInt()
+    val totalFrames = if (nearest) Math.round(s0 * rate).toInt() else frameBegun(s0, rate)
     return "%02d:%02d:%02d:%02d".format(totalFrames / n / 3600, (totalFrames / n / 60) % 60, (totalFrames / n) % 60, totalFrames % n)
 }
 
@@ -1506,6 +1513,9 @@ class EditorState(initial: List<Clip> = initialClips()) {
 
     /** Receives a new timeline from the engine and prepares the animations for what changed. */
     /** Older form (tests): only whether there is anything to undo/redo. */
+    /** Counts the edits that changed nothing (refused): the timeline then lets go of what the drag showed. */
+    var putBack by androidx.compose.runtime.mutableIntStateOf(0)
+
     fun applyEngine(next: List<Clip>, canUndo: Boolean, canRedo: Boolean) =
         applyEngine(next, if (canUndo) listOf(1L) else emptyList(), if (canRedo) listOf(2L) else emptyList(), engineSerial.coerceAtLeast(0))
 

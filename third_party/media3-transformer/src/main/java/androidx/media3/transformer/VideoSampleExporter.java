@@ -239,7 +239,8 @@ import org.checkerframework.checker.initialization.qual.Initialized;
         return true;
       }
       throw ExportException.createForUnexpected(
-          new ExportException.MissingVideoFrames(submittedFrames, releasedFrames));
+          new ExportException.MissingVideoFrames(
+              submittedFrames, releasedFrames, latestMuxedTimeUs, finalFramePresentationTimeUs));
     }
     return ended;
   }

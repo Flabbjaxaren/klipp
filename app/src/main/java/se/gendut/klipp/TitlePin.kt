@@ -286,13 +286,17 @@ fun PinOverlay(state: EditorState, gs: GradeState, modifier: Modifier = Modifier
             }
         }
         // at the top, beside the monitor's "Program" badge (titles' corners are often low in the frame)
-        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(start = 110.dp, top = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // (a portrait picture has no room beside the badge: the hint became a column of single letters over the corners)
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+        val narrow = maxWidth < 320.dp
+        Row(Modifier.fillMaxWidth().padding(start = if (narrow) 8.dp else 110.dp, top = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             // the hint gives way (wraps) – the done button keeps its size
             Text(stringResource(R.string.titlepin_overlay_hint), color = Color.White, fontSize = 12.sp,
                 modifier = Modifier.weight(1f, fill = false).clip(RoundedCornerShape(8.dp)).background(Color(0xAA000000)).padding(horizontal = 8.dp, vertical = 4.dp))
             Text(stringResource(R.string.titlepin_done), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(start = 6.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xAA000000))
                     .clickable { state.pinEdit = null }.padding(horizontal = 8.dp, vertical = 4.dp).testTag("pin:done"))
+        }
         }
     }
 }

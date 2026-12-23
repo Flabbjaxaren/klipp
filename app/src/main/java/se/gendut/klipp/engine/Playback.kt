@@ -1801,6 +1801,19 @@ class ProgramPlayback(private val context: Context) {
     @Volatile var renderChunks: List<RenderCache.Chunk> = emptyList()
         private set
 
+    // A monitor can keep the old plan on screen until it has taken the whole picture.
+    internal var beforePictureChange: ((LayerPlan, Boolean) -> Boolean)? = null
+    internal fun pictureReady(drawn: Boolean) = !videoExpected || (drawn && renderedFirstFrame && frameShown && !picking)
+    internal val pictureGeneration get() = compositionGen
+    /** The player runs again after a change made while playing (a paused one, or one with nothing to play, always does). */
+    internal val runsAgain get() = !player.playWhenReady || player.playbackState == androidx.media3.common.Player.STATE_ENDED || player.isPlaying
+    internal val visibleLayers = HashMap<String, () -> Boolean>()
+
+    internal fun resumePictureChange(at: Double, force: Boolean) {
+        if (disposed) return
+        (if (force) reload(at) else refresh(at))?.let { onError(Str.t(R.string.playback_error, it)) }
+    }
+
     fun update(s: Snapshot, uriOf: (Long) -> Uri?, positionSec: Double, force: Boolean = false): String? {
         lastSnapshot = s
         cutFps = s.fps
@@ -1824,6 +1837,7 @@ class ProgramPlayback(private val context: Context) {
         // pre-rendered chunks (played from their files – if which exist changes, the player is rebuilt) and what plays:
         // transitions as cuts, each one pre-rendered in its place once it is ready all over (see PlaybackPlans)
         val plans = PlaybackPlans.of(s, uriOf, videoUri, grades)
+        if (plans.play != null && beforePictureChange?.invoke(plans.play, force) == true) return null
         val chunks = plans.chunks
         renderUpper = plans.planned?.plan?.layers.orEmpty().dropLast(1)
         renderChunks = chunks
@@ -2768,12 +2782,16 @@ object Exporter {
         }
     }
 
-    /** The encoders' settings from [st]: bitrate, CBR/VBR, keyframes, profile, audio bitrate. */
-    private fun encoderFactory(context: Context, st: ExportSettings, tenBit: Boolean = false): androidx.media3.transformer.DefaultEncoderFactory {
+    /**
+     * The encoders' settings from [st]: bitrate, CBR/VBR, keyframes, profile, audio bitrate. [calm]: without Media3's
+     * request for the encoder's highest pace.
+     */
+    private fun encoderFactory(context: Context, st: ExportSettings, tenBit: Boolean = false, calm: Boolean = false): androidx.media3.transformer.DefaultEncoderFactory {
         val v = androidx.media3.transformer.VideoEncoderSettings.Builder()
         if (st.bitrateMbps > 0f) v.setBitrate((st.bitrateMbps * 1_000_000).toInt())
         v.setBitrateMode(if (st.cbr) android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR else android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
         if (st.keyframeSec > 0f) v.setiFrameIntervalSeconds(st.keyframeSec)
+        if (calm) androidx.media3.transformer.VideoEncoderSettings.RATE_UNSET.let { v.setEncoderPerformanceParameters(it, it) }
         // 10-bit in SDR: Main10 with the encoder's highest level (Media3 uses the profile only with a supported level).
         // Not in the HLG export: the encoder's format is HDR there (HlgEncoders) and Media3 sets the HDR profile itself,
         // leaving the level to the encoder – with the highest level (6.2) the phone's encoder made 2.5–3 of 6 Mbit/s
@@ -2934,12 +2952,14 @@ object Exporter {
         /** The pre-render: every file with the same color description, whatever its first item is (see [OneColorEncoders]). */
         oneColor: Boolean = false, onFilmProgress: ((Int?) -> Unit)? = null,
         /** The composition built anew for the retry below: a build's effects have counted the first try's frames. */
-        rebuild: (() -> Composition?)? = null, onProgress: (Int) -> Unit,
+        rebuild: (() -> Composition?)? = null,
+        /** The encoder at its ordinary pace from the start (a render begun again after a failure, see [encoderFactory]). */
+        calm: Boolean = false, onProgress: (Int) -> Unit,
     ): Result<Unit> {
         // Prepare the actual export nodes before Transformer starts its no-output timer.
         // Cache renders can use a different input resolution and have their own progress.
         if (note) prepareFilm(context, comp, expect, onFilmProgress)
-        suspend fun encode(comp: Composition): Result<Unit> = withContext(Dispatchers.Main) {
+        suspend fun encode(comp: Composition, calm: Boolean): Result<Unit> = withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { cont ->
                 // Snapdragon: the encoding threads on the big cores while the job runs (see Perf.Boost)
                 val boost = Perf.Boost(context)
@@ -2948,7 +2968,7 @@ object Exporter {
                     .setAssetLoaderFactory(Perf.assetLoaderFactory(context))
                     .setVideoMimeType(st.codec)
                     .setAudioMimeType(MimeTypes.AUDIO_AAC)
-                    .setEncoderFactory(encoderFactory(context, st, tenBit).let { if (st.hlg) HlgEncoders(it) else if (oneColor) OneColorEncoders(it) else it })
+                    .setEncoderFactory(encoderFactory(context, st, tenBit, calm).let { if (st.hlg) HlgEncoders(it) else if (oneColor) OneColorEncoders(it) else it })
                     // Dolby Vision through Android's muxer, which writes the Dolby Vision configuration (profile 8.4,
                     // level) into the MP4 – Media3's own muxer leaves it out
                     .apply { if (st.codec == MimeTypes.VIDEO_DOLBY_VISION) setMuxerFactory(androidx.media3.transformer.FrameworkMuxer.Factory()) }
@@ -3014,9 +3034,10 @@ object Exporter {
             }
         }
         // The encoder can silently lose output during a process suspension.
-        // Retry only that failure, before publishing, with unchanged settings.
+        // Retry only that failure, before publishing, with the same picture settings – but at the encoder's ordinary pace:
+        // asked for its highest (840 frames/s on the S21 Ultra) it lost a frame again in the second try as well.
         // A cancelled job must not start another Transformer.
-        val first = encode(comp)
+        val first = encode(comp, calm)
         androidx.media3.transformer.KlippLastFrame.takeLost().let { if (it > 0) se.gendut.klipp.CrashReport.note("the encoder left out the last frame ($it) – the file ends one frame earlier") }
         val loss = first.exceptionOrNull()?.cause as? androidx.media3.transformer.ExportException.MissingVideoFrames
             ?: return first
@@ -3025,7 +3046,8 @@ object Exporter {
         kotlinx.coroutines.delay(250)
         val fresh = (if (rebuild != null) rebuild() else comp) ?: return first
         if (rebuild != null) prepareFilm(context, fresh, expect, onFilmProgress)
-        val second = encode(fresh)
+        val second = encode(fresh, calm = true)
+        androidx.media3.transformer.KlippLastFrame.takeLost().let { if (it > 0) se.gendut.klipp.CrashReport.note("the encoder left out the last frame ($it) – the file ends one frame earlier") }
         if (second.exceptionOrNull()?.cause is androidx.media3.transformer.ExportException.MissingVideoFrames) {
             withContext(Dispatchers.IO) { out.delete() }
         }

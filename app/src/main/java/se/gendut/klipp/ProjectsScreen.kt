@@ -813,6 +813,7 @@ fun NewProjectDialog(onDismiss: () -> Unit, onCreate: (NewProjectSpec) -> Unit) 
     val shownFps = if (autoFps) fps else fps ?: 25.0
     val size: Pair<Int, Int>? = if (custom) dim(cw)?.let { w -> dim(ch)?.let { h -> w to h } } else preset?.let { it.w to it.h }
     AlertDialog(
+        modifier = Modifier.aboveKeyboard(), properties = TypingDialog,
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.projectsscreen_new_project)) },
         text = { androidx.compose.foundation.layout.Column {
@@ -986,6 +987,7 @@ fun ProjectSettingsDialog(
     var f by remember { mutableStateOf<Double?>(settingsFps(fps)) }
     var sr by remember { mutableStateOf(sampleRate) }
     AlertDialog(
+        modifier = Modifier.aboveKeyboard(), properties = TypingDialog,
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.projectsscreen_project_settings)) },
         text = { androidx.compose.foundation.layout.Column {

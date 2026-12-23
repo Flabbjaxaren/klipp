@@ -790,14 +790,24 @@ class ProjectController(
         engine.tryExec("sequence.settings", JSONObject().put("width", f.width).put("height", f.height).put("fps", f.fps).put("scaleMotion", false))
             .onSuccess {
                 moveWithFrame(q, f.width, f.height)
-                for (clip in q.video.flatMap { it.clips }) {
-                    val old = clip.text ?: continue
-                    val t = FormatChange.title(old, q, f.width, f.height)
-                    if (t.size != old.size) setParam(clip.id, "graphic_text", "size", t.size)
-                    if (t.x != null && t.y != null && (t.x != old.x || t.y != old.y))
-                        setParam(clip.id, "graphic_text", "position", JSONArray().put(t.x).put(t.y))
-                }
+                titlesWithFrame(q, f.width, f.height)
             }
+    }
+
+    /**
+     * The titles' own places and sizes follow the frame as well: they are kept in frame pixels beside the clip's
+     * position. Only a project taking its first video's format did this – a portrait film made square by hand kept its
+     * closing title 1,574 px down in a picture 1,080 px high: gone, in the preview and in the export.
+     */
+    private suspend fun titlesWithFrame(q0: SequenceSnap, width: Int, height: Int) {
+        if (q0.width <= 0 || q0.height <= 0 || (q0.width == width && q0.height == height)) return
+        for (clip in q0.video.flatMap { it.clips }) {
+            val old = clip.text ?: continue
+            val t = FormatChange.title(old, q0, width, height)
+            if (t.size != old.size) setParam(clip.id, "graphic_text", "size", t.size)
+            if (t.x != null && t.y != null && (t.x != old.x || t.y != old.y))
+                setParam(clip.id, "graphic_text", "position", JSONArray().put(t.x).put(t.y))
+        }
     }
 
     private suspend fun moveWithFrame(q0: SequenceSnap, width: Int, height: Int) {
@@ -2163,7 +2173,8 @@ class ProjectController(
         snapshotProject = currentId
         snapshotOf = currentId
         snapshotLost = false
-        if (!force && snap == snapshot && revision > 0) return
+        // (nothing changed: an edit that was refused – the timeline still shows the clip as the finger left it, see putBack)
+        if (!force && snap == snapshot && revision > 0) { state.putBack++; return }
         // new clips from a new edit (not undo/redo): the engine can reuse ids after an undo – a
         // leftover grade on such an id must not follow the new clip (the split's inheritance is set afterwards)
         val fresh = newClips(snapshot, snap, edited = revision > 0 || snap.media.any { it.id in crawSources }, restoring = restoring)
@@ -3516,6 +3527,7 @@ class ProjectController(
                     ok = true
                     // positions follow the new frame (the center stays the center) – see FormatChange
                     moveWithFrame(q0, width, height)
+                    titlesWithFrame(q0, width, height)
                     // then each clip fills the new frame (cropped) or fits inside it (bars), as asked
                     if (old != null && fill != null) refitClips(before, sizes, old.first, old.second, width, height, fill)
                 }

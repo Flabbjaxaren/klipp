@@ -288,7 +288,9 @@ fun ProgramMonitor(
                 // Zoomed: a TextureView – a SurfaceView's image can't be scaled or clipped with the layout.
                 // (placing corners: a TextureView too, so the magnifier sees the picture – it can't read a SurfaceView)
                 val lookPath = rememberLookPath(controller, playback, state, gs)
-                val wantTexture = usesBlendModes() || zoom.zoomed || state.pinEdit != null || lookPath == se.gendut.klipp.engine.LookPath.SCREEN
+                val fixedTexture = zoom.zoomed || state.pinEdit != null || lookPath == se.gendut.klipp.engine.LookPath.SCREEN
+                androidx.compose.runtime.SideEffect { cover.fixedTexture = fixedTexture }
+                val wantTexture = fixedTexture || (cover.nextBlend ?: usesBlendModes(playback.planGrades))
                 // the surface is changed once the picture it shows now has been taken: it stands in for the new one until
                 // that has drawn (the new surface was black for half a second when zooming in or out)
                 var texture by remember { mutableStateOf(wantTexture) }
@@ -296,7 +298,7 @@ fun ProgramMonitor(
                 DisposableEffect(cover) { onDispose { cover.image = null } }
                 LaunchedEffect(wantTexture) {
                     if (wantTexture == texture) return@LaunchedEffect
-                    if (!state.playing) cover.image = cover.take(texture, state.monitorTime())
+                    if (cover.nextBlend == null && !state.playing) cover.image = cover.take(texture, state.monitorTime())
                     texture = wantTexture
                 }
                 ProgramStack(controller, playback, state, gs, texture, lookPath, cover = cover, previewLook = look, between = {
@@ -305,6 +307,7 @@ fun ProgramMonitor(
                 LaunchedEffect(texture) {
                     if (texture == lastTexture) return@LaunchedEffect
                     lastTexture = texture
+                    if (cover.nextBlend != null) return@LaunchedEffect
                     // (asked meanwhile too: its time starts with the first move)
                     repeat(10) { cover.image?.outdated(state); kotlinx.coroutines.delay(15) }
                     if (!state.playing) {
@@ -1482,8 +1485,8 @@ fun WavyProgress(p: Float, modifier: Modifier) {
  * The size comes from the player (after rotation), so vertical phone video stays vertical.
  */
 /** Some clip has a blend mode (the program image is then drawn in a TextureView, see [ProgramSurface]). */
-@Composable
-fun usesBlendModes(): Boolean = LocalGradeState.current?.grades?.values?.any { it.layer?.blend?.let { b -> b != se.gendut.klipp.engine.BlendMode.NORMAL } == true } == true
+internal fun usesBlendModes(grades: Map<Long, se.gendut.klipp.engine.ClipGrade>): Boolean =
+    grades.values.any { it.layer?.blend?.let { b -> b != se.gendut.klipp.engine.BlendMode.NORMAL } == true }
 
 /**
  * The program image. Usually a SurfaceView (fastest, HDR); with [texture] a TextureView – it is then drawn in the same
@@ -1639,6 +1642,7 @@ fun ProgramStack(
     // the whole picture as it was shown – every layer, the look and the titles – over all of it, until all have drawn
     if (cover != null) {
         Box(Modifier.fillMaxSize().onGloballyPositioned { cover.at = it })
+        PictureChange(controller, playback, state, cover)
         cover.standing?.takeIf { it.whole }?.let { androidx.compose.foundation.Image(it.image, null, Modifier.fillMaxSize().testTag("wholeStandIn"), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds) }
     }
 }
@@ -1728,6 +1732,155 @@ internal fun rememberProgramBuffer(controller: se.gendut.klipp.engine.ProjectCon
     return remember(w, h, win) { programBufferSize(w, h, win.width, win.height) }
 }
 
+/** Keep the old stack intact through capture, including when only the monitor surface changes. */
+@Composable
+private fun PictureChange(controller: se.gendut.klipp.engine.ProjectController, playback: ProgramPlayback,
+                          state: EditorState, cover: SurfaceCover) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var crop by remember(cover) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var picture by remember(cover) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    DisposableEffect(playback, cover, controller, state) {
+        var pending = false
+        var force = false
+        var committing = false
+        var job: kotlinx.coroutines.Job? = null
+        fun commit() {
+            if (!pending) return
+            pending = false
+            committing = true
+            try {
+                // Replan at the current playhead. A newer edit may have arrived during PixelCopy.
+                playback.resumePictureChange(state.monitorTime(), force)
+            } finally {
+                force = false
+                committing = false
+            }
+        }
+        fun dragging() = state.scrubbing || state.landing != null || state.dragTarget != null
+        suspend fun switch() {
+            val place = state.monitorTime()
+            val playing = state.playing
+            fun moved() = dragging() || (!playing && !state.playing && state.monitorTime() != place)
+            val start = android.os.SystemClock.elapsedRealtime()
+            fun elapsed() = android.os.SystemClock.elapsedRealtime() - start
+            val trace = se.gendut.klipp.engine.CutTrace
+            var result = "capture failed"
+            if (trace.on) trace.log("pictureSwitch", "begin at=$place playing=$playing")
+            try {
+                if (picture == null) {
+                    picture = kotlinx.coroutines.withTimeoutOrNull(400) {
+                        cover.grabWhole(cover.textureView?.isAvailable == true) { crop = it }
+                    }
+                    if (picture == null || moved()) return
+                }
+                result = "timeout"
+                val gate = PictureSwitch.Gate()
+                var generation = playback.pictureGeneration
+                var before = se.gendut.klipp.engine.FrameHook.drawn?.count ?: 0L
+                var parts = emptyList<se.gendut.klipp.engine.Layer>()
+                var plan: se.gendut.klipp.engine.LayerPlan? = null
+                fun layersReady(): Boolean {
+                    val current = playback.shownPlan ?: return false
+                    if (plan !== current) {
+                        plan = current
+                        parts = current.layers.dropLast(1).flatMap { Alternate.split(it) }
+                    }
+                    val t = state.monitorTime()
+                    val ready = if (state.playing) state.layersReady else state.layerAtTarget
+                    if (!state.playing && state.layersPicking.isNotEmpty()) return false
+                    for (part in parts) {
+                        val seg = part.at(t) ?: continue
+                        if (seg.alpha(t) <= 0f) continue
+                        val file = PictureOverlays.fileOf(controller, seg)
+                        if (file != null) {
+                            if (PictureOverlays.get(context, file, current.width / 2, current.height / 2) == null) return false
+                        } else {
+                            if (ready[part.name]?.invoke() != true) return false
+                            if (state.playing && playback.visibleLayers[part.name]?.invoke() != true) return false
+                        }
+                    }
+                    return true
+                }
+                kotlinx.coroutines.withTimeoutOrNull(1500L - elapsed()) {
+                    repeat(2) { withFrameNanos { } }
+                    while (!moved()) {
+                        if (pending) {
+                            // Attach the new surface before prepare, so the first frame goes to it.
+                            while (cover.nextBlend != usesBlendModes(playback.grades)) {
+                                val blend = usesBlendModes(playback.grades)
+                                val old = cover.nextBlend ?: usesBlendModes(playback.planGrades)
+                                cover.nextBlend = blend
+                                if (blend != old && !cover.fixedTexture) {
+                                    force = true
+                                    val previous = se.gendut.klipp.engine.FrameHook.monitor
+                                    kotlinx.coroutines.withTimeoutOrNull(250) {
+                                        while (se.gendut.klipp.engine.FrameHook.monitor.let { it == null || it === previous || !it.isValid })
+                                            withFrameNanos { }
+                                        withFrameNanos { }
+                                    }
+                                }
+                            }
+                            before = se.gendut.klipp.engine.FrameHook.drawn?.count ?: 0L
+                            generation = playback.pictureGeneration
+                            commit()
+                        }
+                        withFrameNanos { }
+                        // (while playing: a frame of the old composition still on its way was counted as the new one's, and the
+                        // old picture let go 0.7 s before the player ran again – V1 alone meanwhile. Only frames after that count)
+                        val runs = playback.runsAgain
+                        if (!runs) before = se.gendut.klipp.engine.FrameHook.drawn?.count ?: 0L
+                        val drawn = generation == playback.pictureGeneration ||
+                            (se.gendut.klipp.engine.FrameHook.drawn?.count ?: 0L) > before
+                        val main = runs && playback.pictureReady(drawn) && !pending
+                        if (gate.done(elapsed(), moved(), main, main && layersReady())) {
+                            if (elapsed() < 1500) result = "ready"
+                            break
+                        }
+                    }
+                }
+            } finally {
+                commit()
+                if (trace.on) trace.log("pictureSwitch", "${if (moved()) "moved" else result} ms=${elapsed()}")
+                cover.nextBlend = null
+                picture = null
+                crop = null
+            }
+        }
+        val intercept: (se.gendut.klipp.engine.LayerPlan, Boolean) -> Boolean = intercept@{ next, reload ->
+            if (committing) return@intercept false
+            if (!pending) {
+                if (dragging() || cover.standing != null || cover.image != null) return@intercept false
+                val old = playback.planGrades
+                val new = playback.grades
+                val surface = !cover.fixedTexture && usesBlendModes(old) != usesBlendModes(new)
+                val needed = PictureSwitch.needed(playback.shownPlan, next, state.monitorTime(), surface) { id ->
+                    PictureSwitch.routeChanged(old[id]?.layer, new[id]?.layer)
+                }
+                if (!needed) return@intercept false
+            }
+            pending = true
+            force = force || reload
+            if (job?.isActive != true) job = scope.launch { switch() }
+            true
+        }
+        playback.beforePictureChange = intercept
+        onDispose {
+            if (playback.beforePictureChange === intercept) playback.beforePictureChange = null
+            job?.cancel()
+            commit()
+        }
+    }
+    picture?.let { image ->
+        Canvas(Modifier.fillMaxSize().background(Color.Black).testTag("pictureSwitch")) {
+            val rect = crop
+            if (rect == null) drawImage(image, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
+            else drawImage(image, dstOffset = androidx.compose.ui.unit.IntOffset(rect.left.toInt(), rect.top.toInt()),
+                dstSize = IntSize(kotlin.math.ceil(rect.width).toInt(), kotlin.math.ceil(rect.height).toInt()))
+        }
+    }
+}
+
 /** A picture standing in for a surface, taken with the playhead at [place]. */
 class StandingPicture(
     val image: androidx.compose.ui.graphics.ImageBitmap, private val place: Double,
@@ -1761,6 +1914,8 @@ internal fun aloneInPicture(q: se.gendut.klipp.engine.SequenceSnap?, at: Double)
  * into it and has drawn – half a second on the OnePlus. [image] is drawn over the surface until then.
  */
 class SurfaceCover {
+    internal var fixedTexture = false
+    internal var nextBlend by mutableStateOf<Boolean?>(null)
     var image by mutableStateOf<StandingPicture?>(null)
     /** The same for a surface that gets another size, or is replaced by full screen's (and back). */
     var standing by mutableStateOf<StandingPicture?>(null)
@@ -1785,7 +1940,8 @@ class SurfaceCover {
      * through where a SurfaceView lies behind it.) With several layers there was no stand-in: full screen opened over
      * black and the layers came one by one. Null: none, zoomed or partly outside, or it couldn't be read.
      */
-    private suspend fun grabWhole(texture: Boolean): androidx.compose.ui.graphics.ImageBitmap? {
+    internal suspend fun grabWhole(texture: Boolean, crop: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null): androidx.compose.ui.graphics.ImageBitmap? {
+        val monitorOnly = crop != null
         val view = (if (texture) textureView else surfaceView) ?: return null
         val window = generateSequence(view.context) { (it as? android.content.ContextWrapper)?.baseContext }
             .firstNotNullOfOrNull { it as? android.app.Activity }?.window ?: return null
@@ -1795,11 +1951,23 @@ class SurfaceCover {
             val c = at?.takeIf { it.isAttached } ?: return null
             val p = c.positionInWindow()
             val b = c.boundsInWindow()
-            if (kotlin.math.abs(b.width - c.size.width) > 2f || kotlin.math.abs(b.height - c.size.height) > 2f) return null
-            val r = android.graphics.Rect(p.x.toInt(), p.y.toInt(), p.x.toInt() + c.size.width, p.y.toInt() + c.size.height)
+            val r = if (texture && crop != null) {
+                // A zoomed monitor shows just this part of the stack.
+                val a = c.windowToLocal(b.topLeft)
+                val z = c.windowToLocal(b.bottomRight)
+                crop(androidx.compose.ui.geometry.Rect(a, z))
+                android.graphics.Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+            } else {
+                if (kotlin.math.abs(b.width - c.size.width) > 2f || kotlin.math.abs(b.height - c.size.height) > 2f) return null
+                android.graphics.Rect(p.x.toInt(), p.y.toInt(), p.x.toInt() + c.size.width, p.y.toInt() + c.size.height)
+            }
             if (r.width() <= 0 || r.height() <= 0) return null
-            val main = if (texture) null else grab(false) ?: return null
-            val over = Bitmap.createBitmap(r.width(), r.height(), Bitmap.Config.ARGB_8888)
+            // Never copy the decoder buffer at source resolution for an edit.
+            val scale = if (monitorOnly) minOf(1.0, 1600.0 / maxOf(r.width(), r.height())) else 1.0
+            val w = maxOf(1, (r.width() * scale).toInt())
+            val h = maxOf(1, (r.height() * scale).toInt())
+            val main = if (texture) null else grab(false, if (monitorOnly) IntSize(w, h) else null) ?: return null
+            val over = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val ok = kotlinx.coroutines.withTimeoutOrNull(150) {
                 kotlinx.coroutines.suspendCancellableCoroutine { cont ->
                     android.view.PixelCopy.request(window, r, over, { res -> if (cont.isActive) cont.resumeWith(Result.success(res == android.view.PixelCopy.SUCCESS)) },
@@ -1807,7 +1975,8 @@ class SurfaceCover {
                 }
             }
             if (ok != true) null else if (main == null) over.asImageBitmap()
-            else Bitmap.createBitmap(r.width(), r.height(), Bitmap.Config.ARGB_8888).also { out ->
+            else if (monitorOnly) main.also { android.graphics.Canvas(it.asAndroidBitmap()).drawBitmap(over, 0f, 0f, null) }
+            else Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { out ->
                 val canvas = android.graphics.Canvas(out)
                 canvas.drawBitmap(main.asAndroidBitmap(), null, android.graphics.Rect(0, 0, out.width, out.height), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
                 canvas.drawBitmap(over, 0f, 0f, null)
@@ -1821,7 +1990,7 @@ class SurfaceCover {
     internal var textureView: android.view.TextureView? = null
 
     /** The picture the program surface shows now (null: none, or it couldn't be read). */
-    suspend fun grab(texture: Boolean): androidx.compose.ui.graphics.ImageBitmap? = runCatching {
+    suspend fun grab(texture: Boolean, size: IntSize? = null): androidx.compose.ui.graphics.ImageBitmap? = runCatching {
         if (texture) textureView?.takeIf { it.isAvailable }?.let { tv ->
             val st = tv.surfaceTexture
             // (the surface's own size, not the view's: sharp when zoomed)
@@ -1830,7 +1999,7 @@ class SurfaceCover {
         } else surfaceView?.takeIf { it.isShown && it.holder.surface.isValid }?.let { sv ->
             val f = sv.holder.surfaceFrame
             if (f.width() <= 0 || f.height() <= 0) return@let null
-            val bmp = Bitmap.createBitmap(f.width(), f.height(), Bitmap.Config.ARGB_8888)
+            val bmp = Bitmap.createBitmap(size?.width ?: f.width(), size?.height ?: f.height(), Bitmap.Config.ARGB_8888)
             kotlinx.coroutines.withTimeoutOrNull(150) {
                 kotlinx.coroutines.suspendCancellableCoroutine { cont ->
                     android.view.PixelCopy.request(sv, bmp, { r -> if (cont.isActive) cont.resumeWith(Result.success(r == android.view.PixelCopy.SUCCESS)) },

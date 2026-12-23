@@ -31,6 +31,16 @@ class FormatChangeTest {
         assertTrue(q.copy(hiddenCaptions = captions).hasFixedFrame())
     }
 
+    /** The trial's short film: 9:16 made square – the closing title at 1,574 px was 494 px below the picture. */
+    @Test fun aTitleStaysInThePictureWhenPortraitTurnsSquare() {
+        val text = TextSnap("a", 97.2, 540.0, 1574.4)
+        val q = SequenceSnap(1080, 1920, 4.0, listOf(TrackSnap(1, "V1", false, false, listOf(clip(1, 540.0, 960.0).copy(text = text)))), emptyList())
+        val t = FormatChange.title(text, q, 1080, 1080)
+        assertEquals(885.6, t.y!!, 1e-6)
+        assertEquals(540.0, t.x!!, 1e-6)
+        assertEquals("the shorter side is the same", 97.2, t.size, 1e-6)
+    }
+
     @Test fun centeredClipStaysCenteredWhenLandscapeTurnsPortrait() {
         // the engine writes the center when a clip is placed: (960, 540) in 1920×1080
         val m = FormatChange.moves(seq(clip(9, 960.0, 540.0)), 1080, 1920).single()

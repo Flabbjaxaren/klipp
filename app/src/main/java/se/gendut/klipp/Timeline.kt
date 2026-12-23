@@ -543,6 +543,17 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
         }
     }
 
+    // an edit the engine refused (a synced track in the way of a ripple trim): the clips' places never changed, so nothing
+    // moved them back – the edge stood where the finger left it, beside a message that said it couldn't be done
+    LaunchedEffect(state.putBack) {
+        if (state.putBack == 0 || dragId != null || magDragging) return@LaunchedEffect
+        for (c in state.clips) anims[c.id]?.let { a ->
+            if (abs(a.start.targetValue - c.start) > 1e-4f) scope.launch { a.start.animateTo(c.start, Springs.settle()) }
+            if (abs(a.len.targetValue - c.length) > 1e-4f) scope.launch { a.leftEdge = false; a.len.animateTo(c.length, Springs.settle()) }
+            if (abs(a.track.targetValue - c.track) > 1e-4f) scope.launch { a.track.animateTo(c.track.toFloat(), Springs.track()) }
+        }
+    }
+
     /** The gap clip under a touch at [pos] (screen coordinates in the lanes), on the storyline's row; null = none or not magnetic. */
     fun gapAtTouch(pos: Offset): MGap? {
         if (magNow == null) return null

@@ -123,6 +123,70 @@ fn set_value(inst: &mut EffectInstance, param: &str, value: f64) -> bool {
     true
 }
 
+/// An effect's DSP with the instance's values. The compressor's rack is run in two parts, see [`LimiterLast`].
+fn configured(inst: &EffectInstance, t: Tick, rate: u32) -> Option<Box<dyn AudioEffect>> {
+    let d = audio_fx::configured(inst, t, rate)?;
+    if inst.effect != "dynamics_rack" {
+        return Some(d);
+    }
+    Some(Box::new(LimiterLast::new(d, audio_fx::configured(inst, t, rate)?)))
+}
+
+/// The dynamics rack with its limiter last. The engine's rack limits first and puts the make-up gain on afterwards, so
+/// a ceiling of −26.5 dB with 19.9 dB of make-up let −6.6 dB through ("Limiter after" in the app). Two racks in a row
+/// instead: gate, expander and compressor with the make-up in the first, the limiter and the output level in the second.
+struct LimiterLast {
+    comp: Box<dyn AudioEffect>,
+    lim: Box<dyn AudioEffect>,
+}
+
+impl LimiterLast {
+    fn new(mut comp: Box<dyn AudioEffect>, mut lim: Box<dyn AudioEffect>) -> Self {
+        comp.set_param("lim_on", 0.0);
+        comp.set_param("output", 0.0);
+        for part in ["gate_on", "exp_on", "comp_on"] {
+            lim.set_param(part, 0.0);
+        }
+        // (the levels are in place from the first sample, as in a rack made with them)
+        comp.reset();
+        lim.reset();
+        LimiterLast { comp, lim }
+    }
+
+    fn in_limiter(id: &str) -> bool {
+        id.starts_with("lim_") || id == "soft_clip" || id == "output"
+    }
+}
+
+impl AudioEffect for LimiterLast {
+    fn id(&self) -> &'static str {
+        self.comp.id()
+    }
+    fn params(&self) -> &'static [filmcraft_audio_dsp::ParamSpec] {
+        self.comp.params()
+    }
+    fn set_param(&mut self, id: &str, value: f32) -> bool {
+        if Self::in_limiter(id) { self.lim.set_param(id, value) } else { self.comp.set_param(id, value) }
+    }
+    fn param(&self, id: &str) -> Option<f32> {
+        if Self::in_limiter(id) { self.lim.param(id) } else { self.comp.param(id) }
+    }
+    fn reset(&mut self) {
+        self.comp.reset();
+        self.lim.reset();
+    }
+    fn process(&mut self, channels: &mut [&mut [f32]]) {
+        self.comp.process(channels);
+        self.lim.process(channels);
+    }
+    fn latency(&self) -> usize {
+        self.comp.latency() + self.lim.latency()
+    }
+    fn transfer_db(&self, band: usize, input_db: f32) -> Option<f32> {
+        self.comp.transfer_db(band, input_db).and_then(|x| self.lim.transfer_db(band, x))
+    }
+}
+
 impl FxChain {
     /// From the snapshot's description: `[{"i": rack index, "id": "denoise", "on": true, "p": {param: value}}]`.
     /// Needs no session (can be created on any thread).
@@ -231,7 +295,7 @@ impl FxChain {
             return;
         }
         self.rate = rate;
-        self.dsp = self.insts.iter().map(|(_, e)| audio_fx::configured(e, Tick::ZERO, rate)).collect();
+        self.dsp = self.insts.iter().map(|(_, e)| configured(e, Tick::ZERO, rate)).collect();
         self.cold = self.insts.iter().map(|(_, e)| learns(&e.effect) && !self.continuous).collect();
         self.held = self.insts.iter().map(|(_, e)| (self.continuous && learns(&e.effect)).then(Hold::new)).collect();
     }
@@ -264,7 +328,7 @@ impl FxChain {
         if rate == 0 {
             return None;
         }
-        audio_fx::configured(inst, Tick::ZERO, rate)
+        configured(inst, Tick::ZERO, rate)
     }
 
     /// Step 3 (under the lock): writes the value into the instance and the DSP values from `fresh` into the live effect.
@@ -385,7 +449,7 @@ pub fn curve(effect: &serde_json::Value, kind: &str, xs: &[f64]) -> Option<Vec<f
     e["on"] = serde_json::Value::Bool(true);
     let chain = FxChain::from_json(&serde_json::Value::Array(vec![e]))?;
     let (_, inst) = chain.insts.first()?;
-    let d = audio_fx::configured(inst, Tick::ZERO, 48_000)?;
+    let d = configured(inst, Tick::ZERO, 48_000)?;
     Some(match kind {
         "response" => xs.iter().map(|&f| d.response_db(f).unwrap_or(0.0)).collect(),
         "transfer" => xs.iter().map(|&x| d.transfer_db(0, x as f32).map(|v| v as f64).unwrap_or(x)).collect(),

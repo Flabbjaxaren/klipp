@@ -102,7 +102,10 @@ object McrawStore {
         // (the RAW file itself is in no project: nothing else noticed another one under its address, and its old develop was used)
         SourceIds.validate(c, listOf(src), full = false)
         val f = fileFor(c, src, name, ei, out, draft, high)
-        if (f.exists() && f.length() > 0) {
+        // (one from before a single picture got a length: made again in its place, its clips are 0 s of video)
+        val lengthless = f.exists() && f.length() > 0 && reusable(c, f, src) && saysNoLength(f)
+        if (lengthless) se.gendut.klipp.CrashReport.note("mcraw: ${f.name} has a video 0 s long – developed again")
+        if (f.exists() && f.length() > 0 && !lengthless) {
             // another source's develop under this name is never handed out, nor written over (its clips use it)
             if (!reusable(c, f, src)) return McrawConvert.Result(null, se.gendut.klipp.Str.t(se.gendut.klipp.R.string.mcraw_name_taken, f.name), "")
             if (infoOfFile(c, f) == null) record(c, f, src, name, ei, out, auto, high)
@@ -113,17 +116,31 @@ object McrawStore {
         // a develop made under the old name is used only when the index says it is this source's (one without a note
         // is developed again: it may be another source's)
         val old = legacyFileFor(c, src, name, ei, out, draft, high)
-        if (old.exists() && old.length() > 0 && infoOfFile(c, old)?.source == src) {
+        if (old.exists() && old.length() > 0 && infoOfFile(c, old)?.source == src && !saysNoLength(old)) {
             CameraLog.remember(Uri.fromFile(old), OpenDrt.Input.of(out))
             return McrawConvert.Result(Uri.fromFile(old), "Reused ${old.name}", "", soundLost = infoOfFile(c, old)?.soundLost)
         }
         val r = McrawConvert.convert(c, src, f, ei, out, draft, high && !draft, progress)
         if (r.uri != null) {
+            if (lengthless) MediaProbe.sourceChanged(r.uri)
             record(c, f, src, name, ei, out, auto, high, r.soundLost); revision++
             CameraLog.remember(r.uri, OpenDrt.Input.of(out))
         }
         return r
     }
+
+    /** Whether [f]'s video track says it is 0 s long (a file that can't be read, or doesn't say, isn't judged). */
+    internal fun saysNoLength(f: File): Boolean = runCatching {
+        val ex = android.media.MediaExtractor()
+        try {
+            ex.setDataSource(f.path)
+            (0 until ex.trackCount).map { ex.getTrackFormat(it) }
+                .firstOrNull { it.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+                ?.let { it.containsKey(android.media.MediaFormat.KEY_DURATION) && it.getLong(android.media.MediaFormat.KEY_DURATION) <= 0L } ?: false
+        } finally {
+            ex.release()
+        }
+    }.getOrDefault(false)
 
     // A missing index can be created. Preserve an unreadable one for recovery.
     @Synchronized private fun readIndex(c: Context, repair: Boolean = false): JSONObject? = try {

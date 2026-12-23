@@ -2536,7 +2536,8 @@ private fun FullViewer(
                 isSource -> FitPlayerSurface(source.player, Modifier.fillMaxSize())
                 controller != null && playback != null -> {
                     val lookPath = rememberLookPath(controller, playback, state, gs)
-                    ProgramStack(controller, playback, state, gs, usesBlendModes() || lookPath == se.gendut.klipp.engine.LookPath.SCREEN, lookPath, cover = cover, previewLook = lookOf(grade), fullscreen = true)
+                    androidx.compose.runtime.SideEffect { cover?.fixedTexture = lookPath == se.gendut.klipp.engine.LookPath.SCREEN }
+                    ProgramStack(controller, playback, state, gs, (cover?.nextBlend ?: usesBlendModes(playback.planGrades)) || lookPath == se.gendut.klipp.engine.LookPath.SCREEN, lookPath, cover = cover, previewLook = lookOf(grade), fullscreen = true)
                     LaunchedEffect(Unit) { playback.onSurfaceAttached(state.monitorTime()) }
                 }
                 else -> Monitor(state, grade, title, Modifier.fillMaxSize())

@@ -1211,7 +1211,7 @@ object RenderCache {
                     // picture), and so does a change that makes the chunk unwanted; otherwise it is rendered again from its
                     // start once playback is over
                     val out = whileAllowed({ canWork() && c.hash in wanted }) {
-                        Exporter.transform(context, built.composition, tmp, renderSettings(s, short), tenBit = false, note = false, oneColor = true) { p ->
+                        Exporter.transform(context, built.composition, tmp, renderSettings(s, short), tenBit = false, note = false, oneColor = true, calm = attempt > 0) { p ->
                             progress = ((done + (c.b - c.a) * p / 100.0) / total).toFloat().coerceIn(0f, 1f)
                             currentDone = (p / 100f).coerceIn(0f, 1f)
                         }
