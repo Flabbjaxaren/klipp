@@ -87,6 +87,8 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
   `SequenceRenderersFactory.java`: no audio is decoded, mixed or primed in scrubbing mode, and its seeks are put off to one
   reset when the mode ends. Every seek of a drag rebuilt the program's audio track (vivo, test 597). Also trace points for
   the decoder's reset and first picture.
+- `VideoSampleExporter.isMuxerInputEnded`, new `KlippLastFrame.java`: an encoder that ends without the very last picture
+  (Exynos, now and then) ends the file one frame earlier instead of failing the export; any other lost picture still does.
 - `TransformerUtil.java` (`getValidColor`, new `klippUntaggedSdr`), `VideoSampleExporter.java`: a file that gives its
   matrix and range but no transfer (the Xiaomi 17 Ultra's log video, stock MiLog or a camera mod's S-Log3: BT.2020,
   full range, transfer unspecified) is SDR with its own matrix and range instead of BT.709 limited – sampled as BT.709

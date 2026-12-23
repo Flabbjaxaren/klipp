@@ -435,6 +435,14 @@ object ProRes {
 
     private class Cancelled : Exception("called off")
 
+    /** The encoder took the format and then gave nothing. */
+    internal class EncoderStopped(message: String) : IllegalStateException(message)
+
+    /** Whether [e] is the encoder's own failure – another encoder may do it – and not the file's, the disk's or a stop. */
+    internal fun encoderFailed(e: Throwable): Boolean = e is EncoderStopped || e is MediaCodec.CodecException ||
+        // (a codec that went into its error state answers every call so)
+        (e is IllegalStateException && e.stackTrace.firstOrNull()?.className == "android.media.MediaCodec")
+
     /** The HEVC encoder chosen for a source: its name, the size, and 10-bit (P010) or 8-bit input. */
     private data class EncoderPick(val name: String, val size: ProResPlan.Size, val tenBit: Boolean, val maxBitrate: Int?, val vbr: Boolean)
 
@@ -463,9 +471,35 @@ object ProRes {
         return out
     }
 
+    private fun profileOf(tenBit: Boolean) = if (tenBit) MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 else MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
+
     /** One conversion: FFmpeg decodes, the encoder encodes, FFmpeg muxes. Returns a note for the trace (encoder, size). */
     private class Transcode(val c: Context, val uri: Uri, val out: File, val onProgress: (Int) -> Unit, val cancelled: () -> Boolean) {
+        /**
+         * The encoders in turn ([pickEncoders]), the next when one fails – at its first pictures or in the middle, not only
+         * when it refuses the format: the OnePlus 7 Pro's 10-bit encoder took the format of a 1080p file and then stopped
+         * with an error, and the file could not be used though the phone's 8-bit encoder makes it.
+         */
         fun run(): Pair<String, List<ProResPlan.Slot?>> {
+            var from = 0
+            while (true) {
+                var used = -1
+                try { return attempt(from) { used = it } }
+                catch (e: Exception) {
+                    if (e is Cancelled || used < 0 || cancelled() || !encoderFailed(e) || used + 1 >= picks) throw e
+                    se.gendut.klipp.CrashReport.note("prores: the encoder failed (${causesOf(e)}) – the next one")
+                    runCatching { out.delete() }
+                    onProgress(0)
+                    from = used + 1
+                }
+            }
+        }
+
+        /** How many encoders there were to pick from in the last [attempt]. */
+        private var picks = 0
+
+        /** One go with the first encoder from number [from] on that configures; [using] is told which. */
+        private fun attempt(from: Int, using: (Int) -> Unit): Pair<String, List<ProResPlan.Slot?>> {
             ProResNative.loadError?.let { throw IllegalStateException(Str.t(R.string.prores_no_decoder), it) }
             val pfd = c.contentResolver.openFileDescriptor(uri, "r") ?: error("the file can't be opened")
             var h = 0L
@@ -487,11 +521,12 @@ object ProRes {
                 val plan = ProResPlan.audioPlan(tracks)
                 // the encoder: the first that configures (a 10-bit one first)
                 val picks = pickEncoders(w, ht)
+                this.picks = picks.size
                 if (picks.isEmpty()) error(Str.t(R.string.prores_no_encoder, w, ht))
                 var pick: EncoderPick? = null
                 var lastErr: Throwable? = null
-                for (p in picks) {
-                    val mc = runCatching { MediaCodec.createByCodecName(p.name) }.getOrNull() ?: continue
+                for ((n, p) in picks.withIndex()) {
+                    if (n < from) continue
                     val f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, p.size.width, p.size.height).apply {
                         setInteger(MediaFormat.KEY_COLOR_FORMAT, if (p.tenBit) COLOR_FORMAT_P010 else MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
                         setInteger(MediaFormat.KEY_BIT_RATE, ProResPlan.bitrate(p.size.width, p.size.height, fps, p.maxBitrate))
@@ -499,7 +534,7 @@ object ProRes {
                         setFloat(MediaFormat.KEY_FRAME_RATE, (if (fps > 0) fps else 30.0).toFloat())
                         // a keyframe every second: seeking in the intermediate decodes at most a second
                         setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-                        setInteger(MediaFormat.KEY_PROFILE, if (p.tenBit) MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 else MediaCodecInfo.CodecProfileLevel.HEVCProfileMain)
+                        setInteger(MediaFormat.KEY_PROFILE, profileOf(p.tenBit))
                         setInteger(MediaFormat.KEY_COLOR_STANDARD, colors.standard)
                         setInteger(MediaFormat.KEY_COLOR_TRANSFER, colors.transfer)
                         setInteger(MediaFormat.KEY_COLOR_RANGE, colors.range)
@@ -507,9 +542,10 @@ object ProRes {
                         setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                         setInteger(MediaFormat.KEY_PRIORITY, 1)
                     }
+                    val mc = runCatching { MediaCodec.createByCodecName(p.name) }.getOrNull() ?: continue
                     try {
-                        mc.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                        codec = mc; pick = p
+                        mc.configure(EncoderLevel.add(f, mc), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                        codec = mc; pick = p; using(n)
                         break
                     } catch (e: Throwable) {
                         lastErr = e
@@ -587,7 +623,7 @@ object ProRes {
                 while (true) {
                     val o = enc.dequeueOutputBuffer(info, if (inputDone) 10_000 else 0)
                     if (o == MediaCodec.INFO_TRY_AGAIN_LATER) {
-                        if (android.os.SystemClock.elapsedRealtime() - lastOut > 30_000) error("the encoder stopped giving pictures")
+                        if (android.os.SystemClock.elapsedRealtime() - lastOut > 30_000) throw EncoderStopped("the encoder stopped giving pictures")
                         break
                     }
                     if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
@@ -613,7 +649,7 @@ object ProRes {
                                 muxing = true
                             }
                         } else {
-                            if (!muxing) error("the encoder gave no parameter sets")
+                            if (!muxing) throw EncoderStopped("the encoder gave no parameter sets")
                             ProResNative.writeVideo(h, buf, info.offset, info.size, info.presentationTimeUs, info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0)
                         }
                     }

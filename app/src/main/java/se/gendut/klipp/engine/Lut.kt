@@ -270,8 +270,10 @@ varying vec2 vTexSamplingCoord;
 
 vec3 fetchLut(vec3 i) {
   float tile = i.b;
-  float tx = mod(tile, uTilesPerRow);
-  float ty = floor(tile / uTilesPerRow);
+  // (half a tile in: a division that should come out whole may land just under it – the Galaxy S22 Ultra's GPU read the
+  // wrong tile at every row's first, and any LUT or OpenDRT looked like a negative)
+  float ty = floor((tile + 0.5) / uTilesPerRow);
+  float tx = tile - ty * uTilesPerRow;
   vec2 uv = vec2((tx * uSize + i.r + 0.5) / uTexSize.x, (ty * uSize + i.g + 0.5) / uTexSize.y);
   return texture2D(uLut, uv).rgb;
 }
@@ -734,8 +736,8 @@ uniform float uMix;
 varying vec2 vTexSamplingCoord;
 
 vec3 fetchLut(vec3 i) {
-  float tx = mod(i.b, uTilesPerRow);
-  float ty = floor(i.b / uTilesPerRow);
+  float ty = floor((i.b + 0.5) / uTilesPerRow);
+  float tx = i.b - ty * uTilesPerRow;
   vec2 uv = vec2((tx * uSize + i.r + 0.5) / uTexSize.x, (ty * uSize + i.g + 0.5) / uTexSize.y);
   return texture2D(uLut, uv).rgb;
 }

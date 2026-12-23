@@ -122,7 +122,9 @@ object RenderCache {
     // 25: files written while a node kept the values of a LUT imported again under its name hold the old table under the new key
     // 26: a part begun again (stopped by playback, or failed) was rendered with the first try's used build – its first slot
     // held the frame before the part
-    private const val VERSION = 26
+    // 27: LUTs read from the wrong tile on some GPUs (Lut.kt, Grade.kt)
+    // 28: a dissolve between clips of different shapes (Seg.flat)
+    private const val VERSION = 28
     /** Chunks shorter than this merge with the neighbor (a frame on its own would just mean more clip switches). */
     private const val MIN_CHUNK = 0.25
     /** The longest piece a stretch of the timeline is rendered in (s), see [chunks]. */

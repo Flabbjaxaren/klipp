@@ -105,6 +105,7 @@
         <item quantity="one">Synced by sound: %1$d clip moved</item>
         <item quantity="other">Synced by sound: %1$d clips moved</item>
     </plurals>
+    <string name="projectcontroller_sync_would_cover">Nothing was changed: in sync, a clip would cover “%1$s” on the same track. Put one of them on another track and sync again.</string>
     <string name="projectcontroller_sync_nothing">Already in sync</string>
     <string name="projectcontroller_sync_failed">Couldn\'t sync by sound: %1$s</string>
     <string name="projectcontroller_import_project_failed">Couldn\'t import the project: %1$s</string>

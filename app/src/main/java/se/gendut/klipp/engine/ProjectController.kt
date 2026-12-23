@@ -1575,8 +1575,15 @@ class ProjectController(
     override fun syncByAudio(ids: List<Long>) {
         if (ids.size < 2) return
         scope.launch { editLock.withLock {
+            val before = engine.snapshot().sequence
+            val top = undoTop()
             engine.tryExec("clip.synchronize", JSONObject().put("method", "audio").put("clips", JSONArray().apply { ids.forEach { put(it) } }))
-                .onSuccess { r -> val n = r.optInt("moved"); onMessage(if (n > 0) Str.p(R.plurals.projectcontroller_synced, n, n) else Str.t(R.string.projectcontroller_sync_nothing)) }
+                .onSuccess { r ->
+                    // (the engine puts the moved clip over whatever lies there: two parts of one take on the same track – the
+                    // first was gone without a word. Nothing is changed then, and it is said what to do)
+                    val hit = SyncDamage.first(before, engine.snapshot().sequence, snapshot.fps)
+                    if (hit != null) { rollBackTo(top); onMessage(Str.t(R.string.projectcontroller_sync_would_cover, hit)); return@onSuccess }
+                    val n = r.optInt("moved"); onMessage(if (n > 0) Str.p(R.plurals.projectcontroller_synced, n, n) else Str.t(R.string.projectcontroller_sync_nothing)) }
                 .onFailure { onMessage(Str.t(R.string.projectcontroller_sync_failed, friendly(it.message))) }
             refresh()
         } }

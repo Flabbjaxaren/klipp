@@ -429,4 +429,13 @@ class ProResTest {
         val m = ProRes.readyMessage("a.mov", listOf(ProResPlan.Slot(0, 2), null, null))
         assertTrue(m, m.contains("2") && m != Str.t(R.string.prores_ready, "a.mov"))
     }
+
+    /** Another encoder is tried for the encoder's own failure – not for a full disk or a file that can't be read. */
+    @Test fun onlyTheEncodersOwnFailureTriesTheNextEncoder() {
+        org.junit.Assert.assertTrue(se.gendut.klipp.engine.ProRes.encoderFailed(se.gendut.klipp.engine.ProRes.EncoderStopped("gave nothing")))
+        val state = IllegalStateException("Error 0x80001001").apply { stackTrace = arrayOf(StackTraceElement("android.media.MediaCodec", "native_dequeueOutputBuffer", null, 1)) }
+        org.junit.Assert.assertTrue(se.gendut.klipp.engine.ProRes.encoderFailed(state))
+        org.junit.Assert.assertFalse(se.gendut.klipp.engine.ProRes.encoderFailed(IllegalStateException("the file has no picture")))
+        org.junit.Assert.assertFalse(se.gendut.klipp.engine.ProRes.encoderFailed(java.io.IOException("No space left on device")))
+    }
 }

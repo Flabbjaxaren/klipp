@@ -374,6 +374,9 @@ object AudioTiming {
                 if (n and 1023 == 0 && stop()) throw InterruptedException("the check was stopped")
                 if (!ex.advance()) break
             }
+            // (a track it lists and gives not one block of – Android 11's reader with PCM in a .mov: it can't read the stream,
+            // the other reader's word counts. Taken for a reading that ended at 0, the check failed and the clip was silent)
+            if (n == 0) throw Unreadable("the ${if (by == By.ANDROID) "device's" else "player's"} extractor gives no sound from the stream")
             val rate = rate0
             val channels = if (f.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2
             if (rate <= 0) throw Unreadable("the audio stream has no sample rate")

@@ -328,7 +328,7 @@ internal object CrawImport {
         var writer: ImageWriter? = null
         try {
             try {
-                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                codec.configure(EncoderLevel.add(format, codec), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 if (videoInput?.surface == true && Build.VERSION.SDK_INT >= 33) {
                     val inputSurface = codec.createInputSurface()
                     surface = inputSurface

@@ -45,6 +45,17 @@ class MainActivity : ComponentActivity() {
         if (hasFocus) UiLook.applyBars(this)
     }
 
+    private val keys = HardwareKeys { HardwareKeys.playPause?.invoke() }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
+        if (keys.take(event.keyCode, event.action == android.view.KeyEvent.ACTION_DOWN, event.repeatCount > 0, currentFocus?.onCheckIsTextEditor() == true)) true
+        else super.dispatchKeyEvent(event)
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) keys.touched()
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onResume() {
         super.onResume()
         se.gendut.klipp.engine.ExportJobs.watching = true

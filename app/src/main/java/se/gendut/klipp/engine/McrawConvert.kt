@@ -369,7 +369,7 @@ object McrawConvert {
                 job.step("starting the video encoder ($codecName)")
                 val codec = MediaCodec.createByCodecName(codecName)
                 openCodec = codec
-                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                codec.configure(EncoderLevel.add(format, codec), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 val inputSurface = codec.createInputSurface()
                 openSurface = inputSurface
                 codec.start()

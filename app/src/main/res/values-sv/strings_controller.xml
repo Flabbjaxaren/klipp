@@ -105,6 +105,7 @@
         <item quantity="one">Synkat på ljudet: %1$d klipp flyttat</item>
         <item quantity="other">Synkat på ljudet: %1$d klipp flyttade</item>
     </plurals>
+    <string name="projectcontroller_sync_would_cover">Inget ändrades: i synk skulle ett klipp täcka ”%1$s” på samma spår. Lägg det ena på ett annat spår och synka igen.</string>
     <string name="projectcontroller_sync_nothing">Redan i synk</string>
     <string name="projectcontroller_sync_failed">Kunde inte synka på ljudet: %1$s</string>
     <string name="projectcontroller_import_project_failed">Kunde inte importera projektet: %1$s</string>

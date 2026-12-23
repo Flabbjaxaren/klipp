@@ -434,7 +434,8 @@ object AudioStreams {
                 if (shown) start(c, uri, 0)
             }
             Timing.FAILED -> {
-                se.gendut.klipp.CrashReport.note("audio timing of ${uri.lastPathSegment}: not checked (${now.why})")
+                // (once: it is read again every half minute)
+                if (before?.timing != Timing.FAILED || before.why != now.why) se.gendut.klipp.CrashReport.note("audio timing of ${uri.lastPathSegment}: not checked (${now.why})")
                 val name = names[k] ?: uri.lastPathSegment ?: k
                 if (shown && told.add("$k#failed")) main.post { onMessage?.invoke(Str.t(R.string.audio_timing_failed, name, now.why)) }
                 // read again later (a card mounted, a grant back) – also while nothing on the timeline changes

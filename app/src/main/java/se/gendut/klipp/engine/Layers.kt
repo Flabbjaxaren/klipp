@@ -139,6 +139,13 @@ data class Seg(
      * RenderCache.liveAfterChunks): its first frame isn't pinned to its first slot (SourceSampler).
      */
     val cut: Boolean = false,
+    /**
+     * The upper picture of a cross dissolve with nothing on the tracks below: its empty parts (the bars beside a portrait
+     * clip) are black, not see-through ([FlattenBlack]). Seen through, the clip under it stood there at full strength
+     * while the rest was dissolved: a dissolve between a portrait and a landscape clip jumped in brightness half way,
+     * where the two change places (the trial's film editor, preview and export).
+     */
+    val flat: Boolean = false,
 ) {
     val end get() = start + dur
     /** The transition's geometry at timeline time [t] (null = no transition). */
@@ -177,8 +184,15 @@ data class OverlayItem(
     }
 }
 
+/** Whether [seg] is drawn on black ([Seg.flat]) – not one that is blended with what lies below in another way. */
+internal fun flattens(seg: Seg, blendOf: (Long) -> BlendMode): Boolean =
+    seg.flat && (seg.clip?.let { blendOf(it.id) } ?: BlendMode.NORMAL) == BlendMode.NORMAL
+
 object LayerPlanner {
     private const val EPS = 1e-6
+
+    /** A picture of a cross dissolve in the layer above its track: it comes or goes with a ramp over the other clip. */
+    private fun isDissolve(s: Seg) = s.ramp != null && !s.hasFx
 
     /** How many plans have been made (tests: playback's update plans each thing once, see PlaybackPlans). */
     @androidx.annotation.VisibleForTesting
@@ -357,9 +371,14 @@ object LayerPlanner {
                 if (st != null && pick != null) sg.copy(src = st.copy(pick = pick)) else sg
             })
         }
+        val flattened = picked.mapIndexed { i, l ->
+            // (a "transitions" layer lies right above its track: what counts is under that)
+            if (!l.name.endsWith(" transitions") || l.segs.none { isDissolve(it) }) l else l.copy(segs = l.segs.map { sg ->
+                if (isDissolve(sg) && picked.drop(i + 2).none { b -> b.segs.any { it.start < sg.end - EPS && it.end > sg.start + EPS } }) sg.copy(flat = true) else sg })
+        }
         // simple path: fades to black are done as an effect on the whole image
         val fades = if (picked.size == 1) picked[0].segs.mapNotNull { it.ramp }.distinct() else emptyList()
-        return LayerPlan(q.width.coerceAtLeast(2), q.height.coerceAtLeast(2), q.duration, picked, overlays.sortedBy { it.start }, fades, timeMap = timeMap)
+        return LayerPlan(q.width.coerceAtLeast(2), q.height.coerceAtLeast(2), q.duration, flattened, overlays.sortedBy { it.start }, fades, timeMap = timeMap)
     }
 
     /**
@@ -828,6 +847,8 @@ class LayerCompositor(
         val seg = t?.let { layer.at(it) }
         val out = when {
             t == null || seg == null -> if (bottom) StaticOverlaySettings.Builder().build() else hidden
+            // (its place and opacity are in the picture already, on black – see Seg.flat)
+            flattens(seg, blendOf) -> StaticOverlaySettings.Builder().setAlphaScale((seg.ramp?.at(t) ?: 1f).coerceIn(0f, 1f)).build()
             else -> motionSettings(seg.clip?.at(t), seg.alpha(t), plan.width, plan.height).let { o ->
                 val mode = seg.clip?.let { blendOf(it.id) } ?: BlendMode.NORMAL
                 if (mode == BlendMode.NORMAL || bottom) o else BlendOverlay(o, mode.ordinal)

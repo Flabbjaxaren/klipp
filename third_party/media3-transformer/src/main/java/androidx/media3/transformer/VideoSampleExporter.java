@@ -65,6 +65,7 @@ import org.checkerframework.checker.initialization.qual.Initialized;
   private volatile long finalFramePresentationTimeUs;
 
   private long lastMuxerInputBufferTimestampUs;
+  private long latestMuxedTimeUs = C.TIME_UNSET; // Klipp: see KlippLastFrame
   private boolean hasMuxedTimestampZero;
   // Klipp: count actual graph output, including variable-rate sources.
   // onEnded publishes the final count before signalling encoder EOS.
@@ -209,6 +210,9 @@ import org.checkerframework.checker.initialization.qual.Initialized;
     encoderOutputBuffer.timeUs = bufferInfo.presentationTimeUs;
     encoderOutputBuffer.setFlags(bufferInfo.flags);
     lastMuxerInputBufferTimestampUs = bufferInfo.presentationTimeUs;
+    if (bufferInfo.size > 0) {
+      latestMuxedTimeUs = Math.max(latestMuxedTimeUs, bufferInfo.presentationTimeUs);
+    }
     return encoderOutputBuffer;
   }
 
@@ -229,6 +233,11 @@ import org.checkerframework.checker.initialization.qual.Initialized;
     // Treat empty encoder (no frames in progress) as if it has ended.
     boolean ended = encoderWrapper.isEnded() || videoGraph.hasEncoderReleasedAllBuffersAfterEndOfStream();
     if (ended && finalFramePresentationTimeUs != C.TIME_UNSET && submittedFrames > releasedFrames) {
+      if (KlippLastFrame.isOnlyLoss(
+          submittedFrames, releasedFrames, latestMuxedTimeUs, finalFramePresentationTimeUs)) {
+        KlippLastFrame.noteLost();
+        return true;
+      }
       throw ExportException.createForUnexpected(
           new ExportException.MissingVideoFrames(submittedFrames, releasedFrames));
     }

@@ -116,7 +116,7 @@ class HdrKeep(val pq: Boolean, val black: File?, val blackSec: Double) {
             var muxer: MediaMuxer? = null
             var muxing = false
             try {
-                codec.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                codec.configure(EncoderLevel.add(f, codec), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 codec.start()
                 val m = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also { muxer = it }
                 var track = -1

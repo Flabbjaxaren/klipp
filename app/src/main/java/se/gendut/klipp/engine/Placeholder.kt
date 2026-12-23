@@ -144,7 +144,7 @@ internal object Placeholder {
         val codec = MediaCodec.createEncoderByType(mime)
         val samples = ArrayList<Sample>(); val outFmt = arrayOfNulls<MediaFormat>(1)
         try {
-            codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.configure(EncoderLevel.add(fmt, codec), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
             var eos = false; var done = false; var fed = false
             while (!done) {
@@ -182,7 +182,7 @@ internal object Placeholder {
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
         val samples = ArrayList<Sample>(); val outFmt = arrayOfNulls<MediaFormat>(1)
         try {
-            codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.configure(EncoderLevel.add(fmt, codec), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
             val total = durUs * rate / 1_000_000
             var fed = 0L; var eos = false; var done = false

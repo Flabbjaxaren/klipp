@@ -135,6 +135,26 @@ class TransitionsTest {
         }
     }
 
+    /**
+     * The upper picture of a dissolve lies on black when no other track shows below it (the bars beside a portrait clip let
+     * the other clip through at full strength: a jump half way) – with a picture on a lower track the bars still show that.
+     */
+    @Test fun aDissolveOnTheLowestTrackIsDrawnOnBlack() {
+        val plan = LayerPlanner.plan(fxSnap("cross_dissolve")) { 30.0 }!!
+        assertTrue(plan.layers.first().segs.all { it.flat })
+        assertTrue("the track itself isn't", plan.layers.last().segs.none { it.flat })
+        assertTrue("other transitions draw their own", LayerPlanner.plan(fxSnap("push")) { 30.0 }!!.layers.all { l -> l.segs.none { it.flat } })
+        // the same on V2 over a clip on V1
+        val o = JSONObject(javaClass.classLoader!!.getResource("snapshot_fx.json")!!.readText())
+        val v = o.getJSONObject("sequence").getJSONArray("video")
+        val v1 = v.getJSONObject(0); v1.getJSONArray("transitions").getJSONObject(0).put("effect", "cross_dissolve")
+        val below = JSONObject(v1.toString()).put("id", 900).put("name", "Below").put("transitions", org.json.JSONArray())
+        val clip = JSONObject(v1.getJSONArray("clips").getJSONObject(0).toString()).put("id", 901).put("start", 0.0).put("duration", 6.0)
+        below.put("clips", org.json.JSONArray().put(clip))
+        o.getJSONObject("sequence").put("video", org.json.JSONArray().put(below).put(v1))
+        assertTrue(LayerPlanner.plan(Snapshot.parse(o)) { 30.0 }!!.layers.all { l -> l.segs.none { it.flat } })
+    }
+
     @Test fun dipThroughAColourHasNoOverlayLayer() {
         val plan = LayerPlanner.plan(fxSnap("dip_to_white")) { 30.0 }!!
         assertEquals(1, plan.layers.size)

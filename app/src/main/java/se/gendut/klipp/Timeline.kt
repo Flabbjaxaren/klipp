@@ -571,8 +571,13 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
         snapshotFlow { laneWidth }.first { it > 1f }
         var arrived = true
         var glideTo = freeScroll
+        var before = state.playhead
+        var played = false
         snapshotFlow { state.playhead }.collect { ph ->
             val first = arrived
+            // (playback that starts, or goes back to the beginning, with the playhead out of view brings the timeline to it)
+            val sent = state.playing && (!played || playheadJumped(before, ph))
+            before = ph; played = state.playing
             arrived = false
             // back on screen (from another page, the full-screen viewer): only a playhead that has moved meanwhile
             // (the very first time the timeline is shown, it starts where it is)
@@ -584,8 +589,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
             val out = x < 0f || x > laneWidth - edgePx
             when {
                 first -> if (out) freeScroll = (ph * pps - laneWidth * 0.25f).coerceAtLeast(0f)
-                state.playing -> if (followJob?.isActive != true && x > laneWidth * 0.82f) {
-                    glideTo = ph * pps - laneWidth * 0.25f
+                state.playing -> if (sent && out || followJob?.isActive != true && x > laneWidth * 0.82f) {
+                    glideTo = (ph * pps - laneWidth * 0.25f).coerceAtLeast(0f)
+                    followJob?.cancel()
                     followJob = scope.launch { animate(freeScroll, glideTo, animationSpec = Springs.settle()) { v, _ -> freeScroll = v } }
                 }
                 out && !touching[0] -> {
@@ -3243,3 +3249,9 @@ internal fun fadeReach(transitions: List<UiTransition>, preview: UiTransition?, 
 internal val CaptionBg = Color(0xFF1E3350)
 internal val CaptionFg = Color(0xFFCFE3FF)
 private const val CaptionFgArgb = 0xFFCFE3FF.toInt()
+
+/**
+ * Whether the playhead was sent from [before] to [now] (s) rather than played there: back (from the end to the start, the
+ * loop) or further on than playback moves between two pictures. Someone who scrolls away during playback is left alone.
+ */
+internal fun playheadJumped(before: Float, now: Float): Boolean = now < before - 0.05f || now > before + 1f

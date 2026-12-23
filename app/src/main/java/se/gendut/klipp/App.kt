@@ -310,7 +310,9 @@ private fun KlippAppContent(
     // a ProRes / CineForm item opens in the source once converted (before that it has no file to show); a message says so
     fun openableSource(m: se.gendut.klipp.engine.MediaInfo): Boolean {
         if (controller == null || controller.uriOf(m.id) != null) return true
-        toaster.show(Str.t(R.string.app_source_still_converting, m.name))
+        // (one that failed was said to be on its way still)
+        val st = controller.proResStatus(m.id)
+        toaster.show(if (st is se.gendut.klipp.engine.ProRes.Status.Failed) Str.t(R.string.prores_failed, m.name, st.message) else Str.t(R.string.app_source_still_converting, m.name))
         return false
     }
     /** The export job (it belongs to the export service, not to this screen: a new screen finds it running). */
@@ -321,6 +323,13 @@ private fun KlippAppContent(
     var showAppSettings by remember { mutableStateOf(false) }
     /** The picture in full screen (double tap on it); tap there = play/pause, double tap or back = out again. */
     var fullscreen by remember { mutableStateOf(false) }
+    // a keyboard's space bar (see HardwareKeys)
+    androidx.compose.runtime.SideEffect {
+        HardwareKeys.playPause = if (showProjects || showSettings || showAppSettings || mediaOpen || sourceMedia != null) null else ({
+            if (!state.playing && state.playhead >= state.projectEnd - 0.05f) state.playhead = 0f
+            state.playing = !state.playing
+        })
+    }
     // (the picture shown now stands in for the new surface until it has drawn)
     val monitorCover = remember { SurfaceCover() }
     var fullJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -968,7 +977,7 @@ private fun KlippAppContent(
                 }
                 r.onFailure { e ->
                     if (e is kotlinx.coroutines.CancellationException) throw e
-                    se.gendut.klipp.CrashReport.note("pre-render: ${e.message}")
+                    se.gendut.klipp.CrashReport.note("pre-render failed: ${se.gendut.klipp.engine.causesOf(e)}")
                     android.util.Log.w("Klipp", "pre-render failed", e)
                     se.gendut.klipp.engine.RenderCache.renderAll = false
                     se.gendut.klipp.engine.RenderCache.renderRange = null

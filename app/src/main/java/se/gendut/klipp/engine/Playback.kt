@@ -434,7 +434,8 @@ object CompositionBuilder {
             // without the compositor: motion and opacity directly on the clip (opacity = against black)
             // every frame is always fitted to the sequence format (different aspect ratio = black bars, never
             // stretched): the player surface has the sequence's shape and would otherwise stretch a frame of another format
-            val single = if (!multi) listOfNotNull(
+            val onBlack = multi && flattens(seg) { id -> grades[id]?.layer?.blend ?: BlendMode.NORMAL }
+            val single = if (!multi || onBlack) listOfNotNull(
                 fit,
                 if (c != null && c.hasMotion(plan.width, plan.height)) MotionMatrix(c, plan.width, plan.height, time) else null,
                 when {
@@ -443,6 +444,7 @@ object CompositionBuilder {
                     c.hasOpacity -> (c.opacity / 100.0).toFloat().coerceIn(0f, 1f).let { a -> androidx.media3.effect.RgbAdjustment.Builder().setRedScale(a).setGreenScale(a).setBlueScale(a).build() }
                     else -> null
                 },
+                if (onBlack) FlattenBlack() else null,
             ) else emptyList()
             // speed: Media3 requires the speed effect to come first
             // the clip's grade (nodes) before the timeline's look
@@ -583,7 +585,7 @@ object CompositionBuilder {
             // (the prototype in playback: the item is known by its PrerollDrop – an item without one can't be mapped)
             // (a prototype run whose item has no key: the scope said every item would have one – the run is invalid)
             if (timeMap != null && timeMap.prototype && !cfr) { if (preroll != null) preroll.timeMap = mapItem(seg.start) else timeMap.broken("playback: an item without a key (${if (still != null) "a picture" else "one renderer off"})") }
-            val effects = listOfNotNull(preroll, holdVideo?.let(HoldVideos::frameEffect), scaleDown, fill, decodeFix, headroomFix, keyFx) + grade + listOfNotNull(maskFx) + (if (multi) listOf(fit) else single) + listOfNotNull(transition)
+            val effects = listOfNotNull(preroll, holdVideo?.let(HoldVideos::frameEffect), scaleDown, fill, decodeFix, headroomFix, keyFx) + grade + listOfNotNull(maskFx) + (if (multi && !onBlack) listOf(fit) else single) + listOfNotNull(transition)
             val edited = if (holdVideo != null) {
                 EditedMediaItem.Builder(clipped(HoldVideos.carrierOf(holdVideo), 0.0, seg.dur, 1.0, VIDEO_LEAD_US, keyFrameStart = true))
                     .setDurationUs(mediaUs(HoldVideos.mediaLength(holdVideo, seg.dur), 0.0, seg.dur, 1.0, VIDEO_LEAD_US))
@@ -3015,6 +3017,7 @@ object Exporter {
         // Retry only that failure, before publishing, with unchanged settings.
         // A cancelled job must not start another Transformer.
         val first = encode(comp)
+        androidx.media3.transformer.KlippLastFrame.takeLost().let { if (it > 0) se.gendut.klipp.CrashReport.note("the encoder left out the last frame ($it) – the file ends one frame earlier") }
         val loss = first.exceptionOrNull()?.cause as? androidx.media3.transformer.ExportException.MissingVideoFrames
             ?: return first
         se.gendut.klipp.CrashReport.note("export: ${loss.message} – discarding incomplete file")

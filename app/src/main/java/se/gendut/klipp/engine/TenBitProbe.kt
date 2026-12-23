@@ -70,7 +70,7 @@ internal object TenBitProbe {
         var surface: Surface? = null
         try {
             surface = try {
-                codec.configure(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, W, H).apply {
+                codec.configure(EncoderLevel.add(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, W, H).apply {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                     setInteger(MediaFormat.KEY_BIT_RATE, 4_000_000)
                     setInteger(MediaFormat.KEY_FRAME_RATE, 30)
@@ -79,7 +79,7 @@ internal object TenBitProbe {
                     setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
                     setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
                     if (tenBit) setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10)
-                }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                }, codec), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 codec.createInputSurface().also { codec.start() }
             } catch (e: Exception) { return null }
             // (drawn on a thread of its own: a stuck encoder keeps the swap waiting until it is released)
