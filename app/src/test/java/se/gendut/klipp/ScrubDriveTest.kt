@@ -138,14 +138,9 @@ class ScrubDriveTest {
         assertTrue(d.issue(0, 1, null, true, false))
         assertFalse(d.issue(149, 2, 1, true, false))
         assertTrue(d.issue(150, 3, 1, true, false))
-        assertFalse(d.reveal(false))
         assertTrue(d.issue(151, 4, 3, true, true))
         assertFalse(d.issue(152, 4, 4, false, true))
         assertTrue(d.issue(153, 5, 4, false, false))
-        d.sample(154, .2, 4, true)
-        assertFalse(d.reveal(true))
-        d.sample(155, .2, 5, true)
-        assertTrue(d.reveal(true))
     }
 
     @Test fun movingTextureCannotConfirmTheExactLanding() {
@@ -190,11 +185,43 @@ class ScrubDriveTest {
 
     /** The player takes over from the still as soon as it is the nearer of the two, not only on the very place. */
     @Test fun theNearerPictureShows() {
-        val d = ScrubDrive(30.0, "on")
-        d.sample(0, 100 / 30.0, 94, true)
-        assertTrue(d.reveal(true, still = 80))
-        assertFalse(d.reveal(true, still = 97))
-        assertFalse(d.reveal(false, still = 80))
-        assertFalse(d.reveal(true))
+        val same = { _: Long, _: Long -> true }
+        assertTrue(ScrubDrive.reveals(true, 94, 100, 80, same))
+        assertFalse(ScrubDrive.reveals(true, 94, 100, 97, same))
+        assertFalse(ScrubDrive.reveals(false, 94, 100, 80, same))
+        assertFalse(ScrubDrive.reveals(true, 94, 100, null, same))
+        assertTrue(ScrubDrive.reveals(true, 99, 100, null, same))
+        assertFalse("nothing drawn yet", ScrubDrive.reveals(true, null, 100, 80, same))
+    }
+
+    /** The magnet holds the finger on a cut (slot 100), the still right there: only the new clip's own picture takes over. */
+    @Test fun theClipBeforeNeverFlashesAtACut() {
+        val same = { a: Long, b: Long -> (a < 100) == (b < 100) }
+        assertFalse("one slot before is another clip", ScrubDrive.reveals(true, 99, 100, 100, same))
+        assertFalse(ScrubDrive.reveals(true, 99, 101, 105, same))
+        assertFalse("no nearer than the still", ScrubDrive.reveals(true, 101, 100, 100, same))
+        assertTrue(ScrubDrive.reveals(true, 100, 100, 100, same))
+        assertTrue("the still is the wrong clip's", ScrubDrive.reveals(true, 105, 100, 99, same))
+    }
+
+    @Test fun aPictureCountsWhenItIsDrawnNotWhenItIsReleased() {
+        val f = se.gendut.klipp.engine.DrawnFrames()
+        assertNull(f.latest(100))
+        f.add(1000, 50); f.add(2000, 90)
+        assertEquals(1000L, f.latest(89)); assertEquals(2000L, f.latest(90))
+        repeat(20) { f.add(it.toLong(), 200L + it) }
+        assertEquals(19L, f.latest(1000)); assertNull(f.latest(100))
+        f.clear(); assertNull(f.latest(1000))
+    }
+
+    /** Dragged into another clip with the player well behind: the stills at once; behind within a clip is waited out. */
+    @Test fun theWrongClipIsNotWaitedOut() {
+        val d = ScrubDrive(30.0, "auto")
+        assertEquals(PLAYER, d.sample(0, 10.0, 300, true))
+        assertEquals(PLAYER, d.sample(10, 9.9, 300, true, otherScene = true))
+        assertEquals(PLAYER, d.sample(20, 9.8, 294, true, otherScene = false))
+        assertEquals(STILL, d.sample(30, 9.8, 300, true, otherScene = true))
+        assertEquals("cut", d.reason)
+        assertEquals(PLAYER, ScrubDrive(30.0, "on").sample(0, 9.0, 300, true, otherScene = true))
     }
 }

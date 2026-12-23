@@ -645,6 +645,7 @@ fun PlaybackSync(
         }
         fun stopDrive() {
             releaseSwap()
+            playback.awaitsDrag = false
             if (dragging != null) playback.endDrag()
             dragging?.cancel()
             dragging = null
@@ -659,12 +660,22 @@ fun PlaybackSync(
             val policy = if (playback.hasContent) trace.playerScrub else "off"
             val meter = key?.let { meters.getOrPut(it) { ScrubDrive.Meter() } } ?: ScrubDrive.Meter()
             val drive = ScrubDrive(fps, policy, meter)
+            // the slots where a clip begins or ends, on any video track: over one of them the picture is another
+            val edges = state.clips.filter { it.kind == ClipKind.VIDEO && it.enabled }
+                .flatMap { listOf(Math.round(it.start.toDouble() * fps), Math.round(it.end.toDouble() * fps)) }.distinct().sorted().toLongArray()
+            fun same(a: Long, b: Long): Boolean {
+                val i = edges.binarySearch(minOf(a, b) + 1).let { if (it < 0) -it - 1 else it }
+                return i == edges.size || edges[i] > maxOf(a, b)
+            }
+            // (a frame just before an edge is the clip before's, though it rounds to the slot after)
+            fun slotOf(us: Long): Long = Math.round(us * fps / 1e6).let { k -> if (edges.binarySearch(k) >= 0 && us < Math.round(k * 1e6 / fps) - 1) k - 1 else k }
             state.hidePlayer = state.previewCovers
             state.playerScrub = drive.mode == ScrubDrive.Mode.PLAYER
             dragging = launch {
                 var lastMode: ScrubDrive.Mode? = null
                 var shown: Long? = null // A still’s pictureAt is never a player receipt.
                 var stamp = Long.MIN_VALUE
+                var early = false // (traced: when the released frame alone would have uncovered the player)
                 while (state.scrubbing && !state.playing && state.live == null && grades?.live == null) {
                     val now = android.os.SystemClock.uptimeMillis()
                     val target = Math.round(state.playhead * fps)
@@ -684,7 +695,9 @@ fun PlaybackSync(
                         layered = true
                         if (!ready) together = false
                     }
-                    val mode = drive.sample(now, state.playhead.toDouble(), shown, !layered || together)
+                    val mode = drive.sample(now, state.playhead.toDouble(), shown, !layered || together,
+                        // (only a picture in sight: behind the still it may take its time)
+                        otherScene = !state.hidePlayer && shown?.let { !same(it, target) } == true)
                     if (mode != lastMode) {
                         trace.log("mode", "$mode reason=${drive.reason} speed=${drive.speed} lag=${drive.lag} rate=${drive.rate}")
                         lastMode = mode
@@ -692,12 +705,21 @@ fun PlaybackSync(
                         state.hidePlayer = state.previewCovers
                     }
                     if (state.playerScrub) {
-                        // Single-player coalescing can already have a newer request in flight.
-                        if (drive.reveal(together || shown != null && state.dragLayers.isEmpty(),
-                                still = if (state.hidePlayer) state.pictureAt?.let { Math.round(it * fps) } else null)) {
-                            if (state.hidePlayer) trace.log("drag", "target=$target shown=$shown reveal")
-                            state.hidePlayer = false
-                        }
+                        if (state.hidePlayer) {
+                            // Single-player coalescing can already have a newer request in flight.
+                            val ready = together || shown != null && state.dragLayers.isEmpty()
+                            val seen = playback.dragDrawn.latest(System.nanoTime() - se.gendut.klipp.engine.ScrubHandoff.MARGIN_NS)?.let(::slotOf)
+                            val still = state.pictureAt?.let { Math.round(it * fps) }
+                            if (trace.on && ready && !early && (drive.lag <= 1 || still != null && drive.lag < kotlin.math.abs(target - still))) {
+                                early = true
+                                trace.log("drag", "target=$target shown=$shown still=$still seen=$seen released only")
+                            }
+                            if (ScrubDrive.reveals(ready, seen, target, still, ::same)) {
+                                trace.log("drag", "target=$target seen=$seen still=$still reveal")
+                                state.hidePlayer = false
+                            }
+                        } else early = false
+                        playback.awaitsDrag = state.hidePlayer
                         if (drive.issue(now, target, previous, layered, together)) {
                             val sec = target / fps
                             state.dragTarget = sec
@@ -709,6 +731,8 @@ fun PlaybackSync(
                     } else {
                         releaseSwap()
                         state.dragTarget = null
+                        early = false
+                        playback.awaitsDrag = false
                     }
                     if (shown != null && (state.playerScrub && !state.hidePlayer || !state.previewCovers))
                         state.pictureAt = (shown / fps).toFloat()

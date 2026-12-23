@@ -26,6 +26,23 @@ internal class ScrubDrive(private val fps: Double, policy: String, private val m
         private const val RATE_MS = 750L
         /** Fewer pictures a second than this and the stills serve better (a slow drag shows about as many of them). */
         private const val MIN_RATE = 5.0
+        /** So many slots behind and over an edit point: the wrong clip on the screen (a slow drag over a cut lags less). */
+        private const val CUT_LAG = 5L
+
+        /**
+         * Whether the player's picture takes over from the still. [seen]: the slot of the picture that is ON its surface –
+         * drawn, and long enough ago to have reached the screen; one only released can still be on its way, and what the
+         * still uncovered then was the frame before (the magnet held the finger on a cut: the clip before flashed). It takes
+         * over on the finger's place, or nearer to it than the still ([still], its slot) – but never with a picture of other
+         * clips than the place's ([same]), however near, while the still has the right ones.
+         */
+        fun reveals(together: Boolean, seen: Long?, target: Long, still: Long?, same: (Long, Long) -> Boolean): Boolean = when {
+            !together || seen == null -> false
+            seen == target -> true
+            !same(seen, target) -> false
+            still == null -> abs(seen - target) <= 1
+            else -> !same(still, target) || abs(seen - target) < abs(still - target)
+        }
     }
 
     enum class Mode { PLAYER, STILL }
@@ -78,24 +95,14 @@ internal class ScrubDrive(private val fps: Double, policy: String, private val m
         return true
     }
 
-    /**
-     * Whether the player's picture takes over from the still: it stands on the finger's place, or nearer to it than the still
-     * ([still], its slot) does. Waiting for the very place, a finger that went on at an even pace kept the old still for the
-     * rest of the drag – 1.4 s of standing picture on the OnePlus.
-     */
-    fun reveal(together: Boolean, still: Long? = null) =
-        together && (lag <= 1 || still != null && slot != null && lag < abs(slot!! - still))
-    private var slot: Long? = null
-
     private var changes = 0
     private var updates = 0
     private var previous: Long? = null
     private var lastShown: Long? = null
 
     /** Count distinct pictures only when the finger requested at least the minimum rate. */
-    fun sample(now: Long, position: Double, shown: Long?, complete: Boolean): Mode {
+    fun sample(now: Long, position: Double, shown: Long?, complete: Boolean, otherScene: Boolean = false): Mode {
         val slot = Math.round(position * fps)
-        this.slot = slot
         lag = shown?.let { abs(slot - it) } ?: 0
         if (history.isEmpty()) { since = now; entered = now }
         history.addLast(now to position)
@@ -115,6 +122,9 @@ internal class ScrubDrive(private val fps: Double, policy: String, private val m
             val stalled = behind?.let { now - it >= LAG_MS } == true
             if (!forced && speed > FAST) {
                 switch(Mode.STILL, "fast", now)
+            } else if (!forced && otherScene && lag >= CUT_LAG) {
+                // the player still shows another clip than the finger is on: not waited out, as a slow picture of the same is
+                switch(Mode.STILL, "cut", now)
             } else {
                 if (now - since >= RATE_MS || stalled && !forced) {
                     if (!forced) meter.record(now - since, changes, updates)

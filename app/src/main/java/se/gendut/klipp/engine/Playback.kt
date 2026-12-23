@@ -1340,10 +1340,34 @@ class ProgramPlayback(private val context: Context) {
         handoffView = v
         handoffRequest = v.request
         handoffListening = handoff.listening
-        frameOwner?.receipt = if (handoff.awaitsDrawn) receipt(v.request, compositionGen, playOriginUs) else null
+        installReceipt()
         main.removeCallbacks(handoffTick)
         handoff.deadline()?.let { main.postAtTime(handoffTick, it) }
     }
+
+    /** The chain waits for the GPU and reports its frames only while a hand-over listens: the landing's, or the drag's. */
+    private fun installReceipt() {
+        frameOwner?.receipt = when {
+            handoff.awaitsDrawn -> receipt(handoff.view.request, compositionGen, playOriginUs)
+            awaitsDrag -> dragReceipt(compositionGen, playOriginUs)
+            else -> null
+        }
+    }
+
+    /** Pictures finished on the surface since the drag began to wait for one ([awaitsDrag]). */
+    val dragDrawn = DrawnFrames()
+    /** During a drag the still covers a player that is to take over (RealMode): its finished pictures are reported. */
+    var awaitsDrag = false
+        set(value) {
+            if (field == value) return
+            field = value
+            dragDrawn.clear()
+            installReceipt()
+        }
+    private fun dragReceipt(composition: Int, origin: Long) =
+        androidx.media3.effect.KlippPrecision.FrameReceipt { pts, _, done ->
+            if (composition == compositionGen) dragDrawn.add(pts + origin, done)
+        }
 
     private fun noteHandoff() = se.gendut.klipp.CrashReport.note(
         "scrub frame %s after %d ms (request %d)".format(java.util.Locale.ROOT, handoff.phase.name.lowercase(), nowMs() - handoffSince, handoff.request))
@@ -1905,6 +1929,8 @@ class ProgramPlayback(private val context: Context) {
             frameOwner?.receipt = null
             frameOwner = built.frameOwner
             compositionGen++
+            dragDrawn.clear()
+            installReceipt()
             // (test builds' prototype: the run of what plays now – made invalid, playback is paused and built again once)
             timeRun = built.run
             built.run?.whenInvalid { r -> main.post { onTimeMapInvalid(r) } }
