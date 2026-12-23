@@ -90,7 +90,8 @@ fun SoundFxSheet(
         val plan = remember(editor, editor.tracks, editor.clips, editor.trackStates) { AudioPlacement(editor) }
         remember(plan, item) { androidx.compose.runtime.derivedStateOf { plan.suggest(editor.playhead, item.third) } }.value
     } else null
-    DockSheet("sfxDock", onDismiss, low = item != null,
+    var open by remember { mutableStateOf(true) }
+    DockSheet("sfxDock", onDismiss, low = item != null, onClosing = { open = false; preview.stop() },
         placement = if (item != null && editor != null) Placement(editor, PanelTask.SOUND, audioIndex = audio) else null) { close ->
         var tab by remember { mutableStateOf(0) }
         Box(Modifier.fillMaxWidth().weight(1f).upwardStaysInside().testTag("sfxSheet")) {
@@ -110,7 +111,7 @@ fun SoundFxSheet(
             Column(Modifier.fillMaxWidth().weight(1f)) {
                 when (tab) {
                     0 -> PacksTab(preview, inUse, onAdd, choose)
-                    else -> TextToSpeechCard(onAdd, choose)
+                    else -> TextToSpeechCard(onAdd, choose, preview.playing, { f -> if (f == null) preview.stop() else preview.toggle(f.path, f.toURI().toString()) }, open)
                 }
             }
             footer?.invoke()
@@ -138,6 +139,14 @@ private class Preview(ctx: Context) {
     val player: ExoPlayer = ExoPlayer.Builder(ctx).build()
     var playing by mutableStateOf<String?>(null)
         private set
+
+    init {
+        player.addListener(object : androidx.media3.common.Player.Listener {
+            // (at its end, or unplayable: the button is ▶ again)
+            override fun onPlaybackStateChanged(state: Int) { if (state == androidx.media3.common.Player.STATE_ENDED) playing = null }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) { playing = null }
+        })
+    }
 
     fun toggle(key: String, uri: String) {
         if (playing == key) { stop(); return }

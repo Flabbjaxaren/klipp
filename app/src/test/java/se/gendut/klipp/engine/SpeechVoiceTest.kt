@@ -39,4 +39,30 @@ class SpeechVoiceTest {
         assertNotEquals(a, SpeechFile.cacheName(Locale("sv"), "com.google.android.tts", "sv-other", "Hej"))
         assertNotEquals(a, SpeechFile.cacheName(Locale("sv"), "org.other.tts", "sv-local", "Hej"))
     }
+
+    /** Only voices on the phone, one entry per country, three-letter engines too, the double "-language" voice left out. */
+    @Test fun theLanguagesOnThePhone() {
+        val sv = Locale("sv", "SE")
+        val all = SpeechFile.languages(listOf(voice("sv-b", sv, false), voice("sv-a", sv, false), voice("sv-SE-language", sv, false),
+            voice("sv-net", sv, true), voice("us", Locale.US, false), voice("gb", Locale.UK, false), voice("de", Locale.GERMANY, false, missing = true)))
+        assertEquals(setOf("swe-SWE", "eng-USA", "eng-GBR"), all.map { it.key }.toSet())
+        assertEquals(listOf("sv-a", "sv-b"), all.first { it.key == "swe-SWE" }.voices.map { it.name })
+        assertEquals("swe-SWE", SpeechFile.key(Locale("swe", "SWE")))
+        assertEquals("eng-GBR", SpeechFile.choose(all, "eng-GBR", sv)?.key)
+        assertEquals("swe-SWE", SpeechFile.choose(all, "fra-FRA", sv)?.key)
+        assertEquals("swe-SWE", SpeechFile.choose(all, null, Locale("sv"))?.key)
+        assertNull(SpeechFile.choose(all, null, Locale.FRANCE))
+    }
+
+    /** An older engine tells only through the features that a voice is read over the network. */
+    @Suppress("DEPRECATION")
+    @Test fun aNetworkVoiceKnownByItsFeaturesIsLeftOut() {
+        val sv = Locale("sv", "SE")
+        fun old(vararg f: String) = Voice("old", sv, Voice.QUALITY_NORMAL, Voice.LATENCY_NORMAL, false, f.toSet())
+        val net = TextToSpeech.Engine.KEY_FEATURE_NETWORK_SYNTHESIS
+        assertNull(SpeechFile.offlineVoice(listOf(old(net)), sv))
+        assertEquals("old", SpeechFile.offlineVoice(listOf(old(net, TextToSpeech.Engine.KEY_FEATURE_EMBEDDED_SYNTHESIS)), sv)?.name)
+        assertEquals("sv-SE", SpeechFile.shown(Locale("swe", "SWE")).toLanguageTag())
+        assertEquals("en-GB", SpeechFile.shown(Locale("eng", "GBR")).toLanguageTag())
+    }
 }

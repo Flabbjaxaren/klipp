@@ -771,38 +771,6 @@ internal fun VoiceOverCard(vo: VoiceOverUi) {
     }
 }
 
-/** Text read aloud by the phone's own voice, placed at the playhead. */
-@Composable
-internal fun TextToSpeechCard(add: (java.io.File, String, Double) -> Unit, choose: ((java.io.File, String, Double) -> Unit)? = null) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val haptics = rememberHaptics()
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var text by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    androidx.compose.material3.OutlinedTextField(text, { text = it; failed = false }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("ttsText"),
-        placeholder = { Text(stringResource(R.string.tts_hint)) }, maxLines = 4)
-    if (failed) Text(stringResource(R.string.tts_failed), color = K.Error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
-    fun generate(place: Boolean) {
-        if (!busy && text.isNotBlank()) {
-            haptics.confirm(); busy = true; failed = false
-            val draft = text.trim()
-            scope.launch {
-                val r = runCatching { se.gendut.klipp.engine.SpeechFile.make(context, draft) }.getOrNull()
-                if (r == null) failed = true
-                else if (place && choose != null) choose(r.file, draft.take(40), r.seconds)
-                else { add(r.file, draft.take(40), r.seconds); if (text.trim() == draft) text = "" }
-                busy = false
-            }
-        }
-    }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp)) {
-        PillButton(stringResource(if (busy) R.string.tts_busy else R.string.tts_add), { generate(false) }, Modifier.testTag("ttsAdd"))
-        if (choose != null && !busy) PillButton(stringResource(R.string.placement_place), { generate(true) },
-            Modifier.padding(start = 6.dp).testTag("ttsPlace"), filled = false)
-    }
-}
-
 @Composable
 private fun ChannelStrip(name: String, i: Int, mix: AudioMix, scope: CoroutineScope, modifier: Modifier, auto: Int = 0) {
     val haptics = rememberHaptics()
