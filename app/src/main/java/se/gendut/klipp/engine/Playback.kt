@@ -1528,8 +1528,11 @@ class ProgramPlayback(private val context: Context) {
             // effect released by a rebuild; vivo, paused seeks around a pre-rendered push) left the picture standing until the
             // next play – and the fallbacks below would have given up the LUT shader or the tone mapping for good. A failure
             // that comes back before playback stabilizes goes on to them.
+            // So does any other exception thrown inside the player (UNSPECIFIED: a race between its threads, seen while
+            // scrubbing) – it was told as an error, and the picture stood still until the stall watch gave a new player.
             if ((code == androidx.media3.common.PlaybackException.ERROR_CODE_TIMEOUT ||
-                    code == androidx.media3.common.PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK || frameIssue) && !timeoutRetried) {
+                    code == androidx.media3.common.PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK ||
+                    code == androidx.media3.common.PlaybackException.ERROR_CODE_UNSPECIFIED || frameIssue) && !timeoutRetried) {
                 timeoutRetried = true
                 reloadAfterError(pos)
                 return

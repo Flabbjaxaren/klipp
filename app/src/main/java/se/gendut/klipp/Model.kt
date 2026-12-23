@@ -117,6 +117,9 @@ fun formatTc(sec: Float): String {
     return "%02d:%02d:%02d:%02d".format(h, m, s, f)
 }
 
+internal fun sourceLengthTc(seconds: Double, fps: Double) =
+    formatTcAt(seconds, fps, nearest = true).removePrefix("00:")
+
 /**
  * Timecode at a clip's own frame rate [fps] (the source monitor: a 30 fps clip in a 25 fps project counts 30 frames a
  * second there, so a frame step always moves the frame number). [nearest]: a length – the nearest whole frame instead
@@ -1346,7 +1349,7 @@ class EditorState(initial: List<Clip> = initialClips()) {
     private var nextId = 1000L
     fun newId() = nextId++
 
-    val projectEnd: Float get() = clips.maxOfOrNull { it.end } ?: 0f
+    val projectEnd: Float get() = maxOf(clips.maxOfOrNull { it.end } ?: 0f, captions.maxOfOrNull { it.end } ?: 0f)
 
     fun commit(newClips: List<Clip>) {
         undoStack.addLast(clips)

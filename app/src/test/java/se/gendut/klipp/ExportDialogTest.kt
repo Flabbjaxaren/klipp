@@ -125,8 +125,15 @@ class ExportDialogTest {
         // a Full HD project: Good is its own size, nothing blown up
         assertEquals(0, shared?.height)
         rule.onNodeWithTag("exp:quality:BEST").performScrollTo().performClick()
+        // reading the sources in place is offered once an export had no room for its copies
+        rule.onNodeWithTag("exp:srcDirect").assertDoesNotExist()
+        rule.runOnIdle { se.gendut.klipp.engine.ExportSources.setNoRoomForTest(true) }
+        rule.onNodeWithTag("exp:srcDirect").performScrollTo().performClick()
+        rule.runOnIdle { se.gendut.klipp.engine.ExportSources.setNoRoomForTest(false) }
+        rule.onNodeWithTag("exp:srcDirectNote").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("exp:go").performScrollTo().performClick()
         rule.waitForIdle()
+        assertEquals(false, started?.copySources)
         assertEquals(se.gendut.klipp.engine.ExportPreset.QUALITY, se.gendut.klipp.engine.ExportPreset.of(started!!, 1920, 1080, 30.0, Phone(mapOf(MimeTypes.VIDEO_H264 to 2160, MimeTypes.VIDEO_H265 to 2160))))
     }
 

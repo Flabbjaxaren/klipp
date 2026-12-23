@@ -367,12 +367,12 @@ private fun KlippAppContent(
     /** A file still being converted (ProRes): opened once it can be, if that is soon and the media panel still waits. */
     var openWhenReady by remember { mutableStateOf<Long?>(null) }
     /** The files picked in import [run], for the project load [epoch] they were picked in. */
-    fun importPicked(uris: List<android.net.Uri>, run: Int, epoch: Long, raw: se.gendut.klipp.engine.CrawSettings = se.gendut.klipp.engine.CrawSettings()) {
+    fun importPicked(uris: List<android.net.Uri>, run: Int, epoch: Long, bin: Long?, raw: se.gendut.klipp.engine.CrawSettings = se.gendut.klipp.engine.CrawSettings()) {
         val c = controller ?: return
         if (uris.isEmpty()) return
         val straightOn = AppPrefs.addOnImport(context)
-        // one file opens by itself, with its in and out points; several are shown in the media panel, selected and
-        // ready to be added (with "add imported clips to the timeline" they are there already, and nothing opens)
+        // one file opens by itself, with its in and out points; several are shown in the media panel (in the folder they
+        // were picked from), selected and ready to be added (with "add imported clips to the timeline" they are there already, and nothing opens)
         val one = !straightOn && uris.size == 1
         // (what is shown belongs to the latest import: an earlier one that took longer to look through goes in quietly)
         if (run == importRun && epoch == c.projectEpoch) {
@@ -392,7 +392,7 @@ private fun KlippAppContent(
         }
         scope.launch {
             var handed = false
-            try { importMcraw(context, uris, onEach = { handed = true; c.import(it, raw, epoch) { ids -> arrived(ids) } }) { mcrawProgress = it } }
+            try { importMcraw(context, uris, onEach = { handed = true; c.import(it, raw, epoch, bin) { ids -> arrived(ids) } }) { mcrawProgress = it } }
             finally { mcrawProgress = null; if (!handed && run == importRun) importingOne = false }
         }
     }
@@ -401,10 +401,12 @@ private fun KlippAppContent(
      * asked first (log, EI, quality, quick import: RawImportDialog), the same for all (an RGB-cell .CRAW, developed on the
      * CPU, gets the same EI and quality and the nearest log it can make).
      */
-    var pendingRawImport by remember(controller, controller?.currentId) { mutableStateOf<List<android.net.Uri>?>(null) }
+    var pendingRawImport by remember(controller, controller?.currentId) { mutableStateOf<Pair<List<android.net.Uri>, Long?>?>(null) }
+    var pickBin by remember(controller, controller?.currentId) { mutableStateOf<Long?>(null) }
     fun pick(uris: List<android.net.Uri>) {
         val c = controller ?: return
         if (uris.isEmpty()) return
+        val bin = pickBin
         val run = ++importRun
         val epoch = c.projectEpoch
         // (what an earlier import still showed or waited to open is no longer asked for)
@@ -412,17 +414,17 @@ private fun KlippAppContent(
         openWhenReady = null
         scope.launch {
             val raw = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { uris.count { se.gendut.klipp.engine.RawKind.of(context, it) != null } }
-            if (raw > 0) { if (epoch == c.projectEpoch && run == importRun) pendingRawImport = uris } else importPicked(uris, run, epoch)
+            if (raw > 0) { if (epoch == c.projectEpoch && run == importRun) pendingRawImport = uris to bin } else importPicked(uris, run, epoch, bin)
         }
     }
     val picker = rememberVideoPicker { uris -> pick(uris) }
-    pendingRawImport?.let { files ->
+    pendingRawImport?.let { (files, bin) ->
         val count = remember(files) { files.size }
-        RawImportDialog(count, onClose = { pendingRawImport = null }) { controller?.let { importPicked(files, ++importRun, it.projectEpoch, McrawFolder.crawSettings(context)) } }
+        RawImportDialog(count, onClose = { pendingRawImport = null }) { controller?.let { importPicked(files, ++importRun, it.projectEpoch, bin, McrawFolder.crawSettings(context)) } }
     }
     // Klipp's own video picker (previews of log video, newest first); its "Files app" opens the system one
     var videoPicker by remember { mutableStateOf(false) }
-    fun openImport() { videoPicker = true }
+    fun openImport(bin: Long? = null) { pickBin = bin; videoPicker = true }
     // an imported LUT goes into the timeline look, or into a node if the import was started from there
     var lutTarget by remember { mutableStateOf<((String) -> Unit)?>(null) }
     // several .cube files and .zip packs at once (a zip's folders become groups)
@@ -533,7 +535,7 @@ private fun KlippAppContent(
         val graded = inUse.any { !it.isNeutral } || !lookOf(grade).isNeutral
         val st = (if (graded) settings.copy(hdr = false) else settings).let { if (it.hlg && !hlgReadyOf(inUse, lookOf(grade))) it.copy(hlg = false) else it }
         // a ProRes clip that couldn't be converted can't be exported (nothing decodes it): said, nothing started
-        val snap = if (st.soundOnly) c.snapshot.copy(sequence = c.snapshot.sequence?.copy(video = emptyList())) else c.snapshot
+        val snap = if (st.soundOnly) se.gendut.klipp.engine.soundExportSnapshot(c.snapshot, mixMaster(mix)) else c.snapshot
         c.proResFailure(snap)?.let { (n, why) -> toaster.show(Str.t(R.string.app_export_prores_failed, n, why)); return }
         // a file the film needs is missing: said, nothing made (it came out with black where the clip was, "saved")
         c.missingInUse(snap, audio = st.audio || st.soundOnly, master = mixMaster(mix)).takeIf { it.isNotEmpty() }?.let { toaster.show(Str.t(R.string.app_export_missing_media, it.joinToString(", "))); return }

@@ -105,7 +105,9 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
   private boolean automaticReregistration;
 
   @Nullable private Future<?> forceSignalEndOfStreamFuture;
-  @Nullable private CountDownLatch releaseAllFramesLatch;
+  // Klipp: volatile, and read once where it is used (see countDownIfAllFramesReleased): the thread
+  // that waits for it clears it as soon as it is released, while the GL thread can still be here.
+  @Nullable private volatile CountDownLatch releaseAllFramesLatch;
 
   private volatile boolean shouldRejectIncomingFrames;
   @Nullable private volatile RuntimeException releaseAllFramesException;
@@ -166,9 +168,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
                     if (shouldRejectIncomingFrames) {
                       pendingFrames.poll();
                     }
-                    if (releaseAllFramesLatch != null && pendingFrames.isEmpty()) {
-                      releaseAllFramesLatch.countDown();
-                    }
+                    countDownIfAllFramesReleased();
                     return;
                   }
 
@@ -347,9 +347,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
           } catch (RuntimeException e) {
             releaseAllFramesException = e;
             Log.e(TAG, "Failed to remove texture frames", e);
-            if (this.releaseAllFramesLatch != null) {
-              this.releaseAllFramesLatch.countDown();
-            }
+            releaseAllFramesLatch.countDown();
           }
         });
     try {
@@ -417,8 +415,18 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       surfaceTexture.updateTexImage();
       pendingFrames.poll();
     }
-    if (releaseAllFramesLatch != null && pendingFrames.isEmpty()) {
-      releaseAllFramesLatch.countDown();
+    countDownIfAllFramesReleased();
+  }
+
+  /**
+   * Klipp: releases the thread waiting in {@link #releaseAllRegisteredFrames()}. Checking the field
+   * and then reading it again threw a NullPointerException when that thread cleared it in between,
+   * and the player stopped (seen while scrubbing).
+   */
+  private void countDownIfAllFramesReleased() {
+    @Nullable CountDownLatch latch = releaseAllFramesLatch;
+    if (latch != null && pendingFrames.isEmpty()) {
+      latch.countDown();
     }
   }
 

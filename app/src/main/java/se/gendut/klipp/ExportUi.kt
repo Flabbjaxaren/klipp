@@ -399,12 +399,13 @@ fun ExportDialog(
                     }
                     // the sources: copied and verified first (a file changed while the export runs can't reach it), or
                     // read in place (no room for copies – said what that can't see)
-                    if (!simple) LabeledChoice(stringResource(R.string.exportui_sources)) { wide ->
+                    // (simple mode: only once there was no room for the copies, or when it is already chosen)
+                    if (!simple || !s.copySources || se.gendut.klipp.engine.ExportSources.noRoom) LabeledChoice(stringResource(R.string.exportui_sources)) { wide ->
                         ConnectedToggleGroup(listOf(stringResource(R.string.exportui_sources_copy), stringResource(R.string.exportui_sources_direct)),
                             if (s.copySources) 0 else 1, { s = s.copy(copySources = it == 0) },
                             wide, height = 40.dp, tag = { if (it == 0) "exp:srcCopy" else "exp:srcDirect" })
                     }
-                    if (!simple && !s.copySources) Text(stringResource(R.string.exportui_sources_direct_note), color = K.OnSurfaceVar, fontSize = 12.sp,
+                    if (!s.copySources) Text(stringResource(R.string.exportui_sources_direct_note), color = K.OnSurfaceVar, fontSize = 12.sp,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("exp:srcDirectNote"))
                     if (s.soundOnly) SoundOptions(s, projectMono, projectRate) { s = it }
                     else ExportOptions(s, seqW, seqH, projectFps, hdrPossible, hdrBlocked, anyTenBit, caps, seconds, hlgReady, hlgWhyNot, currentNote, projectMono, hdrStills, hdrSdrVideo, hdrPq, canGradeWide = wideInputs != null, canFilmWide = filmInputs != null, canMatchShots = canMatchShots) { s = it }

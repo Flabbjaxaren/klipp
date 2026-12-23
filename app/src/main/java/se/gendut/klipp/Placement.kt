@@ -95,7 +95,7 @@ internal fun PlacementStrip(p: Placement, modifier: Modifier = Modifier) {
     val captions = remember(state.captions, p.captionTrack) {
         state.captions.filter { p.captionTrack == null || it.track == p.captionTrack }
     }
-    val limit = remember(state.clips, state.captions) { max(state.projectEnd, state.captions.maxOfOrNull { it.end } ?: 0f) }
+    val limit = remember(state.clips, state.captions) { state.projectEnd }
     val paint = remember(density) { Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = with(density) { 11.sp.toPx() } } }
     val desc = stringResource(R.string.placement_seek)
     var heldOrigin by remember { mutableStateOf<Float?>(null) }
@@ -249,7 +249,7 @@ internal val playheadSnapReach = 14.dp
 @Composable
 internal fun PlacementInput(p: Placement, scale: Float, scroll: () -> Float, modifier: Modifier) {
     val state = p.editor
-    val end = remember(state.clips, state.captions) { max(state.projectEnd, state.captions.maxOfOrNull { it.end } ?: 0f) }
+    val end = remember(state.clips, state.captions) { state.projectEnd }
     val current by rememberUpdatedState(scroll)
     val pixels by rememberUpdatedState(scale)
     val desc = stringResource(R.string.placement_seek)

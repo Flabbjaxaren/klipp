@@ -1164,7 +1164,7 @@ fun SourcePanel(
             RoundIcon(Ic.Next, stringResource(R.string.realmode_next_frame)) { playing = false; seek(pos + frame) }
             RoundIcon(Ic.MarkOut, stringResource(R.string.realmode_mark_out), haptic = false, label = stringResource(R.string.placement_out)) { markOut = pos; if (markIn != null && markIn!! > pos) markIn = null; haptics.confirm(); pushMarks() }
             Spacer(Modifier.weight(1f))
-            Text(formatTcAt(len, fps, nearest = true).substring(3), color = K.OnSurfaceVar, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            Text(sourceLengthTc(len, fps), color = K.OnSurfaceVar, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
         }
         // where Insert and Overwrite put the source: the target tracks (their names lit on the timeline) – said here, by
         // the buttons, before the edit: a piece of music overwrote the camera's sound on A1 for whoever had not found
@@ -1174,14 +1174,21 @@ fun SourcePanel(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("source:target"))
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            // the magnetic timeline: connect above the storyline first (as its edits go: connect, insert, overwrite)
-            if (connect != null) EditButton(stringResource(R.string.magnetic_connect), Ic.LiftUp, K.SurfaceHighest, K.OnSurface, RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 6.dp, bottomEnd = 6.dp), Modifier.weight(1f).testTag("source:connect"), compact = true) { doEdit(false, connecting = true) }
-            EditButton(stringResource(R.string.realmode_insert), Ic.Split, K.SurfaceHighest, K.OnSurface, RoundedCornerShape(topStart = if (connect != null) 6.dp else 24.dp, bottomStart = if (connect != null) 6.dp else 24.dp, topEnd = 6.dp, bottomEnd = 6.dp), Modifier.weight(1f), compact = connect != null) { doEdit(false) }
-            EditButton(stringResource(R.string.realmode_overwrite), Ic.Overwrite, K.SurfaceHigh, K.OnSurface, RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = if (replace != null) 6.dp else 24.dp, bottomEnd = if (replace != null) 6.dp else 24.dp), Modifier.weight(1f), compact = connect != null) { doEdit(true) }
-            if (replace != null) EditButton(stringResource(R.string.realmode_replace), Ic.Copy, K.SurfaceHigh, K.OnSurface, RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 24.dp, bottomEnd = 24.dp), Modifier.weight(1f).testTag("source:replace"), compact = true) { doEdit(false, replacing = true) }
+            if (connect != null && soundSource(m)) {
+                EditButton(stringResource(R.string.magnetic_connect), Ic.LiftUp, K.Primary, K.OnPrimary,
+                    RoundedCornerShape(24.dp), Modifier.weight(1f).testTag("source:connect")) { doEdit(false, connecting = true) }
+            } else {
+                // the magnetic timeline: connect above the storyline first (as its edits go: connect, insert, overwrite)
+                if (connect != null) EditButton(stringResource(R.string.magnetic_connect), Ic.LiftUp, K.SurfaceHighest, K.OnSurface, RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 6.dp, bottomEnd = 6.dp), Modifier.weight(1f).testTag("source:connect"), compact = true) { doEdit(false, connecting = true) }
+                EditButton(stringResource(R.string.realmode_insert), Ic.Split, K.SurfaceHighest, K.OnSurface, RoundedCornerShape(topStart = if (connect != null) 6.dp else 24.dp, bottomStart = if (connect != null) 6.dp else 24.dp, topEnd = 6.dp, bottomEnd = 6.dp), Modifier.weight(1f), compact = connect != null) { doEdit(false) }
+                EditButton(stringResource(R.string.realmode_overwrite), Ic.Overwrite, K.SurfaceHigh, K.OnSurface, RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = if (replace != null) 6.dp else 24.dp, bottomEnd = if (replace != null) 6.dp else 24.dp), Modifier.weight(1f), compact = connect != null) { doEdit(true) }
+                if (replace != null) EditButton(stringResource(R.string.realmode_replace), Ic.Copy, K.SurfaceHigh, K.OnSurface, RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 24.dp, bottomEnd = 24.dp), Modifier.weight(1f).testTag("source:replace"), compact = true) { doEdit(false, replacing = true) }
+            }
         }
     }
 }
+
+internal fun soundSource(m: MediaInfo) = !m.hasVideo && !m.still
 
 /**
  * The tracks an edit from the source goes to, by name ("V1 + A3"): the target video track for its picture, the target

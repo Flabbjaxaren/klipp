@@ -29,6 +29,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import se.gendut.klipp.engine.BinSnap
+import se.gendut.klipp.engine.importBin
 import se.gendut.klipp.engine.MediaInfo
 import se.gendut.klipp.engine.Snapshot
 
@@ -104,6 +105,80 @@ class MediaLibraryTest {
         rule.onNodeWithTag("media:relink", useUnmergedTree = true).assertIsDisplayed()
         // and each missing file's card says so
         assertEquals(2, rule.onAllNodes(androidx.compose.ui.test.hasText("Saknas"), useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test fun filterCountsAndImportFollowTheOpenFolder() {
+        val lib = FakeLibrary()
+        lib.newBin("Music", null)
+        lib.media = lib.media + lib.media.first().copy(id = 4, name = "song", hasVideo = false, kind = "audio", bin = 100L)
+        var destination: Long? = null
+        rule.setContent { KlippTheme { MediaSheet(true, lib, { destination = it }, {}, {}) } }
+        idle()
+        rule.onNodeWithTag("bin:Music").performClick()
+        idle()
+        rule.onNode(androidx.compose.ui.test.hasText("Video 0"), useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("mediaImport").performClick()
+        assertEquals(100L, destination)
+    }
+
+    @Test fun aVanishedImportFolderFallsBackToTheRoot() {
+        val bins = listOf(BinSnap(3, "a", null))
+        assertEquals(3L, importBin(3L, bins))
+        assertEquals(null, importBin(4L, bins))
+        assertEquals(null, importBin(null, bins))
+    }
+
+    @Test fun arrivalsLeaveTheRenameTargetAlone() {
+        val lib = FakeLibrary()
+        val fresh = mutableStateOf(listOf(1L))
+        rule.setContent { KlippTheme { MediaSheet(true, lib, {}, {}, {}, fresh = fresh.value) } }
+        idle()
+        rule.onNodeWithTag("mediaRename").performClick()
+        idle()
+        fresh.value = listOf(1L, 2L)
+        idle()
+        name("First")
+        assertEquals("rename 1 First", lib.log.last())
+        rule.onNodeWithTag("mediaAdd", useUnmergedTree = true).performClick()
+        idle()
+        assertEquals(listOf(2L), lib.appended)
+    }
+
+    @Test fun arrivalsInAFolderDoNotJoinAnOpenDeleteConfirmation() {
+        val lib = FakeLibrary()
+        lib.newBin("Sound", null)
+        lib.moveToBin(listOf(1L, 2L), 100L)
+        val fresh = mutableStateOf(listOf(1L))
+        rule.setContent { KlippTheme { MediaSheet(true, lib, {}, {}, {}, fresh = fresh.value) } }
+        idle()
+        rule.onNodeWithTag("binUp", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("media:intervju.mp4", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("mediaDelete").performClick()
+        idle()
+        fresh.value = listOf(1L, 2L)
+        idle()
+        rule.onNodeWithTag("deleteOk").performClick()
+        idle()
+        assertEquals("delete [1] []", lib.log.last())
+        assertEquals(100L, lib.media.first { it.id == 2L }.bin)
+        rule.onNodeWithTag("mediaAdd", useUnmergedTree = true).performClick()
+        idle()
+        assertEquals(listOf(2L), lib.appended)
+    }
+
+    @Test fun arrivalsDoNotJoinAnOpenMoveMenu() {
+        val lib = FakeLibrary()
+        lib.newBin("Sound", null)
+        val fresh = mutableStateOf(listOf(1L))
+        rule.setContent { KlippTheme { MediaSheet(true, lib, {}, {}, {}, fresh = fresh.value) } }
+        idle()
+        rule.onNodeWithTag("mediaMove").performClick()
+        idle()
+        fresh.value = listOf(1L, 2L)
+        idle()
+        rule.onNodeWithTag("moveTo:100").performClick()
+        idle()
+        assertEquals("move [1] 100", lib.log.last())
     }
 
     /** Several imported files come in selected, with one button that adds them; one taken out stays out when more arrive. */

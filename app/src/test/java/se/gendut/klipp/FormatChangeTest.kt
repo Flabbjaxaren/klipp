@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import se.gendut.klipp.engine.ClipSnap
+import se.gendut.klipp.engine.hasFixedFrame
+import se.gendut.klipp.engine.CaptionSnap
 import se.gendut.klipp.engine.FormatChange
 import se.gendut.klipp.engine.Kf
 import se.gendut.klipp.engine.KfKeys
@@ -16,6 +18,18 @@ class FormatChangeTest {
         ClipSnap(id, 1, "c", 0.0, 4.0, 0.0, 1.0, null, x = x, y = y, kf = kf)
 
     private fun seq(vararg c: ClipSnap) = SequenceSnap(1920, 1080, 4.0, listOf(TrackSnap(1, "V1", false, false, c.toList())), emptyList())
+
+    @Test fun onlyTitlesFollowTheFirstVideo() {
+        val text = TextSnap("a", 90.0, 480.0, 810.0)
+        val picture = clip(1, 960.0, 540.0)
+        val q = seq(picture.copy(text = text))
+        assertTrue(!q.hasFixedFrame())
+        assertEquals(text.copy(size = 60.0, x = 180.0, y = 960.0), FormatChange.title(text, q, 720, 1280))
+        assertTrue(seq(picture).hasFixedFrame())
+        val captions = listOf(CaptionSnap(2, 0.0, 2.0, "a"))
+        assertTrue(q.copy(captions = captions).hasFixedFrame())
+        assertTrue(q.copy(hiddenCaptions = captions).hasFixedFrame())
+    }
 
     @Test fun centeredClipStaysCenteredWhenLandscapeTurnsPortrait() {
         // the engine writes the center when a clip is placed: (960, 540) in 1920×1080

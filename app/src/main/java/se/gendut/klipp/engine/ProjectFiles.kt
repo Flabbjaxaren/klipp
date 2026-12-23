@@ -547,3 +547,8 @@ internal object SavePacing {
      */
     fun delayMs(now: Long, firstPending: Long): Long = minOf(QUIET_MS, (firstPending + MAX_WAIT_MS - now).coerceAtLeast(0L))
 }
+
+internal fun SequenceSnap.thumbnailClip(): ClipSnap? = video.asSequence().filter { it.enabled }
+    .firstNotNullOfOrNull { track ->
+        track.clips.filter { it.enabled && it.item > 0 && it.text == null }.minByOrNull { it.start }
+    }

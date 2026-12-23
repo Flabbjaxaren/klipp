@@ -5,6 +5,12 @@ import org.junit.Test
 
 /** The source monitor's timecode: in the clip's own frame rate, lengths to the nearest frame. */
 class SourceTimecodeTest {
+    @Test fun onlyZeroHoursAreOmitted() {
+        assertEquals("05:00:00", sourceLengthTc(300.0, 25.0))
+        assertEquals("01:05:00:00", sourceLengthTc(3900.0, 25.0))
+        assertEquals("01:00:00:00", sourceLengthTc(3599.999, 25.0))
+    }
+
     @Test fun aClipCountsItsOwnFramesWhateverTheProjectsRate() {
         // 30 fps clip: one frame on is the next frame number (at 25 fps both read 02:00)
         assertEquals("00:00:02:00", formatTcAt(2.0, 30.0))

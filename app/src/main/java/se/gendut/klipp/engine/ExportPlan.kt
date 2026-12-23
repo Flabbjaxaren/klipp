@@ -297,3 +297,10 @@ enum class ExportPreset {
             entries.firstOrNull { it != CUSTOM && it.apply(s, w, h, fps, caps) == s } ?: CUSTOM
     }
 }
+
+/** Preflight and Copy first must see the same tracks as the sound mixer, at the original sequence length. */
+internal fun soundExportSnapshot(s: Snapshot, master: Float): Snapshot {
+    val q = s.sequence ?: return s
+    val solo = q.audio.any { it.solo }
+    return s.copy(sequence = q.copy(video = emptyList(), audio = q.audio.filter { CompositionBuilder.trackPlays(it, solo, master) }))
+}

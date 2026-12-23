@@ -243,6 +243,26 @@ class KlippUiTest {
     }
 
     @Test
+    fun magneticSoundOffersOnlyConnect() {
+        val state = EditorState()
+        val sound = se.gendut.klipp.engine.MediaInfo(1, "x", null, 42.0, false, true, 0, 0, 25.0, null, null)
+        var connected = false
+        rule.setContent {
+            KlippTheme {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val src = androidx.compose.runtime.remember { se.gendut.klipp.engine.SourcePlayback(ctx) }
+                SourcePanel(sound, android.net.Uri.parse("file:///none.m4a"), src, state, setMarks = { _, _ -> },
+                    edit = { _, _ -> error("insert") }, onClose = {}, connect = { connected = true }, replace = { error("replace") })
+            }
+        }
+        rule.onNodeWithText("Infoga").assertDoesNotExist()
+        rule.onNodeWithText("Skriv över").assertDoesNotExist()
+        rule.onNodeWithTag("source:replace").assertDoesNotExist()
+        rule.onNodeWithTag("source:connect").performClick()
+        rule.runOnIdle { assertEquals(true, connected) }
+    }
+
+    @Test
     fun sourceTextPicksSentencesAsMarks() {
         val state = EditorState()
         val media = se.gendut.klipp.engine.MediaInfo(

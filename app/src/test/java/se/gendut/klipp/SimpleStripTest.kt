@@ -526,6 +526,26 @@ class SimpleStripTest {
         rule.onNodeWithTag("dockVolume").assertIsDisplayed()
     }
 
+    @Test fun titlesAndSoundStayEditableBeforeTheFirstFilm() {
+        val st = simple()
+        st.commit(listOf(st.clip(6).copy(start = 0f), st.clip(7)))
+        rule.setContent { KlippTheme { SimpleStrip(st) } }
+        rule.onNodeWithTag("simpleStrip:advancedOnly").assertDoesNotExist()
+        rule.onNodeWithTag("simpleLaneClip:6").assertIsDisplayed()
+        rule.onNodeWithTag("simpleLaneClip:7").assertIsDisplayed()
+    }
+
+    @Test fun theEndIncludesCaptionsOnEveryTrack() {
+        val st = EditorState(emptyList())
+        assertEquals(0f, st.projectEnd, 0f)
+        st.captions = listOf(UiCaption(1, 1f, 4f, "a"))
+        assertEquals(4f, st.projectEnd, 0f)
+        st.commit(listOf(simple().clip(7)))
+        assertEquals(8f, st.projectEnd, 0f)
+        st.captions += UiCaption(2, 8f, 10f, "b", hidden = true)
+        assertEquals(10f, st.projectEnd, 0f)
+    }
+
     @Test fun aFilmOnlyOnOtherTracksIsLeftAsItIs() {
         val st = simple()
         val v2 = st.tracks.videoRow(1)

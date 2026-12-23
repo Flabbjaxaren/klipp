@@ -410,8 +410,8 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
     val line = SimpleStripModel.storyline(state)
     val others = SimpleStripModel.others(state)
     val audioOnly = line.isEmpty() && state.clips.isNotEmpty() && state.clips.all { it.kind.track == TrackKind.AUDIO }
-    // no storyline yet (sound alone, or nothing at all): the first clip is offered where it will land, at zero
-    val noLine = audioOnly || state.clips.isEmpty()
+    // no storyline yet (titles, captions and sound have their own rows): the first clip is offered where it will land, at zero
+    val noLine = line.isEmpty()
     // Include sound past V1. Keep the existing minimum scale for films and the empty strip.
     val total = state.projectEnd.let { if (audioOnly && it > 0f) it else maxOf(it, 1f) }
     val lanes = SimpleStripModel.lanes(state)
@@ -464,7 +464,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             // (only when zoomed in past the whole film – a short film fits from the start)
             onOverview = if (zoomNow <= 1.01f) null else ({ zoom = 1f }))
         SimpleTip()
-        if (line.isEmpty() && state.clips.isNotEmpty() && !audioOnly) {
+        if (noLine && lanes.any { it.kind == SimpleStripModel.LaneKind.OVERLAY }) {
             // the film is only on other tracks: the strip can't show it – left as it is
             AdvancedOnly(stringResource(R.string.simple_only_other_tracks)) { state.switchMode(false) }
             return@Column

@@ -53,6 +53,13 @@ object FormatChange {
         return out
     }
 
+    /** Text has its own anchor in frame pixels. Like titleSize, the type follows the shorter side. */
+    fun title(t: TextSnap, seq: SequenceSnap, w: Int, h: Int): TextSnap {
+        val scale = minOf(w, h).toDouble() / minOf(seq.width, seq.height)
+        return t.copy(x = t.x?.times(w)?.div(seq.width), y = t.y?.times(h)?.div(seq.height),
+            size = (t.size * scale).coerceIn(1.0, se.gendut.klipp.TITLE_SIZE_ENGINE_MAX.toDouble()))
+    }
+
     /** A static position to write, or the keyframes ([KfKeys.POSITION], by media time) to rewrite. */
     data class Move(val clip: Long, val x: Double, val y: Double, val keys: List<Pair<Long, List<Double>>> = emptyList())
 
