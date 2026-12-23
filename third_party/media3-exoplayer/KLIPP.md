@@ -8,6 +8,12 @@ upgrade: take the new version's sources (the `-sources.jar` of the same version)
 
 ## Changes
 
+- `ExoPlayerImplInternal.java`, `KlippPeriodTrace.java` (Klipp cut_trace): for shared reading periods,
+  record when each attached renderer first reports end of stream, including while waiting for a successor.
+  At advance, `comp period` reports player identity, the next start in renderer time (µs), and milliseconds
+  remaining to that start at each read end and at advance. Positive values mean early. A seek resets the
+  observations. This measures the reading gate before a decoder reports its next format.
+
 - `MediaCodecRenderer`, `MediaCodecVideoRenderer`, new `KlippWarmCodec` and `KlippCodecSlot`: on a
   non-reusable format with buffers to drain, the single video renderer can start the next clear
   decoder on a placeholder while the previous frames still go out. Build the format on the playback

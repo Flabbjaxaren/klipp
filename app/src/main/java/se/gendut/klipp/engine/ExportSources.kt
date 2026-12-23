@@ -201,7 +201,7 @@ object ExportSources {
         } catch (e: java.io.IOException) {
             to.delete()
             // (no space while copying: said as such)
-            if (e.message?.contains("ENOSPC") == true || e.message?.contains("No space", ignoreCase = true) == true)
+            if (outOfSpace(e))
                 throw Refused(Str.t(R.string.export_sources_no_space_during, SourceIds.nameOf(u)))
             return null
         }
@@ -229,3 +229,7 @@ object ExportSources {
     private fun gb(b: Long) = "%.1f GB".format(java.util.Locale.ROOT, b / 1e9)
     private fun safe(n: String) = n.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(60).ifEmpty { "source" }
 }
+
+/** Whether [e] – or what caused it – is a full disk: said in words, not as the system's "write failed: ENOSPC". */
+internal fun outOfSpace(e: Throwable?): Boolean =
+    generateSequence(e) { it.cause }.take(6).any { it.message?.contains("ENOSPC") == true || it.message?.contains("No space", ignoreCase = true) == true }

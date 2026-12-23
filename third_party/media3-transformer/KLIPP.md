@@ -7,6 +7,16 @@ https://github.com/androidx/media), with a few changes. The module replaces the 
 
 ## Changes
 
+- `CompositionPlayer.java`, `KlippSilenceMediaSource.java` (long live playback): pass the absolute clip end
+  to the generated PCM stream while retaining the source timeline. ClippingMediaPeriod admits packets by
+  start time. A 2.5 s cut at 48 kHz inside a longer file admitted 118 × 1024 frames instead of 120000.
+  AudioGraphInputAudioSink queues all the bytes with unknown item duration. DefaultAudioMixer advances
+  each source by frame count and limits input to 500 ms beyond output. The extra silence consumes the
+  shared reading period's lead over successive cuts, until a seek flushes the graph. In both traces
+  video format lead drops at cuts 43 and 72, 29 × 832 frames (503 ms) of excess apart. The precise
+  lead also depends on downstream buffering. KlippSilenceMediaSourceTest compares both paths.
+  Only playback silence changes. The continuous audio mix, export and pre-render paths are unchanged.
+
 - `SequenceRenderersFactory.SequenceVideoRenderer`, `KlippWarmPlayback`: with video prewarming
   off, opt each sequence into ExoPlayer's spare decoder during drain (see its KLIPP.md). Synchronous
   decoder changes made outgoing frames late at rotation and codec cuts. Test builds can switch this

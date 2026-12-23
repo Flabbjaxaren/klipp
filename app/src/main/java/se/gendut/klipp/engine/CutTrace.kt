@@ -42,6 +42,8 @@ object CutTrace {
         // (the frames go through the one frame hook, which logs them while the trace runs – see FrameHook)
         FrameHook.install()
         androidx.media3.effect.KlippPrecision.compositeTrace = if (trace) androidx.media3.effect.KlippPrecision.CompositeTrace { line -> log("comp", line) } else null
+        androidx.media3.exoplayer.KlippPeriodTrace.listener =
+            if (trace) androidx.media3.exoplayer.KlippPeriodTrace.Listener { line -> log("comp", line) } else null
         log("config", "trace=$trace mode=$mode")
     }
 

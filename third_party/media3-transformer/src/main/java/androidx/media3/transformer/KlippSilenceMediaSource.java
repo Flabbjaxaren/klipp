@@ -74,6 +74,7 @@ import java.util.ArrayList;
       new byte[Util.getPcmFrameSize(PCM_ENCODING, CHANNEL_COUNT) * 1024];
 
   private final long durationUs;
+  private final long pcmEndUs;
 
   @GuardedBy("this")
   private MediaItem mediaItem;
@@ -91,11 +92,16 @@ import java.util.ArrayList;
    *
    * @param durationUs The duration of silence, in microseconds.
    * @param sampleRateHz The silence's sample rate.
+   * @param clipEndUs Exclusive end in source time, or {@link C#TIME_END_OF_SOURCE}.
    */
-  public KlippSilenceMediaSource(long durationUs, int sampleRateHz) {
+  public KlippSilenceMediaSource(long durationUs, int sampleRateHz, long clipEndUs) {
     checkArgument(durationUs >= 0);
     checkArgument(sampleRateHz > 0);
     this.durationUs = durationUs;
+    // ClippingMediaPeriod checks packet start times only. Keep the full source timeline,
+    // but end the PCM itself at the cut, even inside a 1024-frame packet. Both seekTo and
+    // durationBytes use absolute source positions, including for non-zero clip starts.
+    pcmEndUs = clipEndUs == C.TIME_END_OF_SOURCE ? durationUs : min(durationUs, clipEndUs);
     this.sampleRateHz = sampleRateHz;
     this.mediaItem = MEDIA_ITEM;
     this.format =
@@ -124,7 +130,7 @@ import java.util.ArrayList;
 
   @Override
   public MediaPeriod createPeriod(MediaPeriodId id, Allocator allocator, long startPositionUs) {
-    return new SilenceMediaPeriod(durationUs, format, sampleRateHz);
+    return new SilenceMediaPeriod(pcmEndUs, format, sampleRateHz);
   }
 
   @Override

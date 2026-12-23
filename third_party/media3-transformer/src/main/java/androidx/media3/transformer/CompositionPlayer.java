@@ -1814,7 +1814,9 @@ public final class CompositionPlayer extends SimpleBasePlayer {
                 // Klipp: the silence at the mix's rate (see KlippAudio, KlippSilenceMediaSource)
                 KlippAudio.playbackMixSampleRate > 0
                     ? new KlippSilenceMediaSource(
-                        editedMediaItem.durationUs, KlippAudio.playbackMixSampleRate)
+                        editedMediaItem.durationUs,
+                        KlippAudio.playbackMixSampleRate,
+                        editedMediaItem.mediaItem.clippingConfiguration.endPositionUs)
                     : new SilenceMediaSource(editedMediaItem.durationUs))
             .setStartPositionUs(editedMediaItem.mediaItem.clippingConfiguration.startPositionUs)
             .setEndPositionUs(editedMediaItem.mediaItem.clippingConfiguration.endPositionUs)

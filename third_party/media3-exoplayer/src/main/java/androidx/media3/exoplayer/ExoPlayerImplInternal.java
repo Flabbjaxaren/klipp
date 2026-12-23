@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Modified for Klipp (2026) – optional period trace, see KLIPP.md.
 package androidx.media3.exoplayer;
 
 import static androidx.media3.common.util.Util.castNonNull;
@@ -267,6 +268,8 @@ import java.util.Objects;
   private int enabledRendererCount;
   @Nullable private SeekPosition pendingInitialSeekPosition;
   private long rendererPositionUs;
+  @Nullable private MediaPeriodHolder klippObservedPeriod;
+  @Nullable private long[] klippReadEndUs;
   private long rendererPositionElapsedRealtimeUs;
   private int nextPendingMessageIndexHint;
   private boolean deliverPendingMessageAtStartPositionRequired;
@@ -1949,6 +1952,7 @@ import java.util.Objects;
         playingMediaPeriod == null
             ? MediaPeriodQueue.INITIAL_RENDERER_POSITION_OFFSET_US + periodPositionUs
             : playingMediaPeriod.toRendererTime(periodPositionUs);
+    klippObservedPeriod = null;
     mediaClock.resetPosition(rendererPositionUs);
     for (RendererHolder rendererHolder : renderers) {
       rendererHolder.resetPosition(
@@ -3007,10 +3011,49 @@ import java.util.Objects;
         readingPeriodHolder.getStartPositionRendererTime());
   }
 
+  // Klipp: observe the first completed read even if the successor isn't loaded yet.
+  private void klippObserveReadEnds(MediaPeriodHolder period) {
+    if (klippObservedPeriod != period) {
+      klippObservedPeriod = period;
+      klippReadEndUs = new long[renderers.length];
+      java.util.Arrays.fill(klippReadEndUs, C.TIME_UNSET);
+    }
+    long[] ends = checkNotNull(klippReadEndUs);
+    for (int i = 0; i < renderers.length; i++) {
+      if (ends[i] == C.TIME_UNSET && renderers[i].isReadingFromPeriod(period)
+          && renderers[i].hasReadPeriodToEnd(period)) {
+        ends[i] = rendererPositionUs;
+      }
+    }
+  }
+
+  private void klippLogAdvance(KlippPeriodTrace.Listener trace, MediaPeriodHolder next) {
+    long cutUs = next.getStartPositionRendererTime();
+    StringBuilder line = new StringBuilder("period player=").append(System.identityHashCode(this))
+        .append(" cutRendererUs=").append(cutUs)
+        .append(" advanceMs=").append((cutUs - rendererPositionUs) / 1000);
+    long[] ends = checkNotNull(klippReadEndUs);
+    for (int i = 0; i < renderers.length; i++) {
+      if (ends[i] != C.TIME_UNSET) {
+        line.append(" ").append(Util.getTrackTypeString(renderers[i].getTrackType()))
+            .append(i).append("Ms=").append((cutUs - ends[i]) / 1000);
+      }
+    }
+    trace.log(line.toString());
+    klippObservedPeriod = null;
+  }
+
   private void maybeUpdateReadingPeriod() throws ExoPlaybackException {
     @Nullable MediaPeriodHolder readingPeriodHolder = queue.getEarliestReadingPeriod();
     if (readingPeriodHolder == null) {
       return;
+    }
+
+    @Nullable KlippPeriodTrace.Listener trace = KlippPeriodTrace.listener;
+    if (trace != null) {
+      klippObserveReadEnds(readingPeriodHolder);
+    } else {
+      klippObservedPeriod = null;
     }
 
     if (readingPeriodHolder.getNext() == null || pendingPauseAtEndOfPeriod) {
@@ -3060,6 +3103,9 @@ import java.util.Objects;
 
     MediaPeriodHolder oldReadingPeriodHolder = readingPeriodHolder;
     TrackSelectorResult oldTrackSelectorResult = readingPeriodHolder.getTrackSelectorResult();
+    if (trace != null) {
+      klippLogAdvance(trace, readingPeriodHolder.getNext());
+    }
     readingPeriodHolder = queue.advanceReadingPeriod();
     TrackSelectorResult newTrackSelectorResult = readingPeriodHolder.getTrackSelectorResult();
 

@@ -2979,7 +2979,7 @@ class ProjectController(
             throw e
         } catch (e: Exception) {
             // (what the copy made is already removed; the app doesn't crash)
-            onMessage(Str.t(R.string.projectcontroller_duplicate_failed, e.message.orEmpty()))
+            onMessage(Str.t(R.string.projectcontroller_duplicate_failed, reasonOf(e)))
         } finally {
             if (nid.isNotEmpty()) store.release(nid)
         }
@@ -3126,8 +3126,8 @@ class ProjectController(
     private fun reasonOf(e: Throwable?): String = when (e) {
         is PackageTooLarge -> Str.t(R.string.projectcontroller_package_too_large)
         is PackagePublish.EarlierUnreadable -> Str.t(R.string.projectcontroller_package_earlier_unreadable)
-        is PackagePublish.NotLanded -> Str.t(R.string.projectcontroller_package_write_failed)
-        else -> e?.message.orEmpty()
+        is PackagePublish.NotLanded -> if (outOfSpace(e)) Str.t(R.string.projectcontroller_out_of_space) else Str.t(R.string.projectcontroller_package_write_failed)
+        else -> if (outOfSpace(e)) Str.t(R.string.projectcontroller_out_of_space) else e?.message.orEmpty()
     }
 
     /** Progress callback that only updates the state once per percent (the copy loop calls it per 64 kB). */
@@ -3366,7 +3366,7 @@ class ProjectController(
         } catch (e: Exception) {
             // only the new file is removed (not once it is recorded); earlier backups were never opened
             if (!recorded.get()) doc?.let { d -> runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, d) } }
-            onMessage(Str.t(R.string.projectcontroller_backup_failed, if (e is PackageTooLarge) Str.t(R.string.projectcontroller_package_too_large) else e.message.orEmpty()))
+            onMessage(Str.t(R.string.projectcontroller_backup_failed, reasonOf(e)))
         } finally {
             if (held) store.unhold(id)
             packProgress = null; packWhat = null
@@ -3472,8 +3472,7 @@ class ProjectController(
                 is ProjectPackage.NewerFormat -> Str.t(R.string.projectcontroller_package_newer)
                 is ProjectPackage.NotAPackage -> Str.t(R.string.projectcontroller_not_a_package)
                 is ProjectPackage.NoSpace -> Str.t(R.string.projectcontroller_import_no_space)
-                is PackageTooLarge -> Str.t(R.string.projectcontroller_package_too_large)
-                else -> e.message.orEmpty()
+                else -> reasonOf(e)
             }))
         } catch (e: OutOfMemoryError) {
             // (the limits follow the heap, but not what else holds it at the moment: refused like a package too large,

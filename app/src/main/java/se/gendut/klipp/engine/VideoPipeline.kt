@@ -86,6 +86,8 @@ object VideoPipeline {
     internal const val curveTag = androidx.media3.effect.KlippVideoColor.VERSION
 
     fun init(c: Context) {
+        // (what the lists don't tell: whether the encoder makes video of 10-bit pictures – asked anew once the answer is there)
+        if (tenBitInput) TenBitProbe.start(c) { synchronized(profileCache) { profileCache.clear() } }
         val p = prefs(c)
         highPrecision = p.getBoolean("video16f", true)
         displayTenBit = p.getBoolean("video10display", true)
@@ -203,7 +205,7 @@ object VideoPipeline {
                     MimeTypes.VIDEO_AV1 -> MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10
                     else -> return@runCatching null
                 }
-                if (!tenBitInput) return@runCatching null
+                if (!tenBitInput || TenBitProbe.works == false) return@runCatching null
                 androidx.media3.transformer.EncoderUtil.getSupportedEncoders(mime).firstNotNullOfOrNull { info ->
                     val level = androidx.media3.transformer.EncoderUtil.findHighestSupportedEncodingLevel(info, mime, profile)
                     if (level != androidx.media3.transformer.EncoderUtil.LEVEL_UNSET) profile to level else null
