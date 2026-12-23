@@ -306,6 +306,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
      *  low track the rest of the edge trims – the dots took nearly all of it). */
     val fadeTopPx = with(density) { 24.dp.toPx() }
     val fadeTopMinPx = with(density) { 14.dp.toPx() }
+    /** A caption narrower than this has no edges to drag. */
+    val capTrimPx = with(density) { 24.dp.toPx() }
     val transEdgePx = with(density) { 14.dp.toPx() }
     /** How far outside a transition its edge can be grabbed. */
     val transEdgeOutPx = with(density) { 6.dp.toPx() }
@@ -316,6 +318,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
     val plusRoomPx = with(density) { 40.dp.toPx() }
     /** Any clip's edge can be dragged (trim) within this distance inside the clip. */
     val edgePx = with(density) { 12.dp.toPx() }
+    /** [TrimZone.inside] in pixels. */
+    fun trimZonePx(width: Float, most: Float) = with(density) { TrimZone.inside(width.toDp(), most.toDp()).toPx() }
     /** A clip released this far above the tracks (or flung up) is deleted. */
     val minSpan = with(density) { 40.dp.toPx() } // pinch zoom: minimum finger distance
     /** Preview while a transition is dragged: (id, start, end, anchor, edit point); id −1 = new. */
@@ -800,8 +804,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 state.captions.firstOrNull { it.id == sc && inRow(it) }?.let { c ->
                                     val x0 = c.start * pps
                                     val x1 = c.end * pps
-                                    // short blocks: the handles take at most a quarter each, the middle moves
-                                    val hz = min(handlePx, (x1 - x0) / 4f)
+                                    // short blocks: the handles take at most a quarter each, the middle moves; a tiny one only moves
+                                    val hz = if (x1 - x0 < capTrimPx) 0f else min(handlePx, (x1 - x0) / 4f)
                                     if (cx >= x0 - hz && cx < x0 + hz) return@run Hit.Cap(c.id, -1)
                                     if (cx > x1 - hz && cx <= x1 + hz) return@run Hit.Cap(c.id, 1)
                                 }
@@ -862,8 +866,15 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                     if (y >= ty && y <= ty + hOf(a.track.value)) {
                                         val x0 = a.start.value * pps
                                         val x1 = (a.start.value + a.len.value) * pps
-                                        if (abs(cx - x0) < handlePx && cx < x0 + (x1 - x0) / 2) return@run Hit.TrimL(sel)
-                                        if (abs(cx - x1) < handlePx) return@run Hit.TrimR(sel)
+                                        val inside = trimZonePx(x1 - x0, handlePx)
+                                        // a little outside too – over a clip beside it no further than that clip's own edge
+                                        val outside = if (inside == 0f) 0f else list.firstNotNullOfOrNull { c ->
+                                            val o = anims[c.id]?.takeIf { c.id != sel && c.track == state.clipsById[sel]?.track } ?: return@firstNotNullOfOrNull null
+                                            val w = o.len.value * pps
+                                            if (cx >= o.start.value * pps && cx <= o.start.value * pps + w) trimZonePx(w, handlePx) else null
+                                        } ?: handlePx
+                                        if (cx > x0 - outside && cx < x0 + inside) return@run Hit.TrimL(sel)
+                                        if (cx > x1 - inside && cx < x1 + outside) return@run Hit.TrimR(sel)
                                     }
                                 }
                             }
@@ -875,7 +886,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 if (y < ty || y > ty + hOf(a.track.value)) continue
                                 val x0 = a.start.value * pps
                                 val x1 = (a.start.value + a.len.value) * pps
-                                val zone = min(edgePx, (x1 - x0) / 4f)
+                                val zone = trimZonePx(x1 - x0, edgePx)
+                                if (zone == 0f) continue
                                 if (cx >= x0 && cx < x0 + zone) return@run Hit.TrimL(c.id)
                                 if (cx > x1 - zone && cx <= x1) return@run Hit.TrimR(c.id)
                             }
@@ -2520,7 +2532,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                         if (sel) {
                             drawRoundRect(K.Primary, Offset(x0, top), Size(wpx, h), CornerRadius(6.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
                             // the (trim) handles only on a single selected caption
-                            if (state.selectedCaption == c0.id) for (hx in listOf(x0 + 3.dp.toPx(), x0 + wpx - 3.dp.toPx())) drawRoundRect(K.Primary, Offset(hx - 2.dp.toPx(), top + h * 0.2f), Size(4.dp.toPx(), h * 0.6f), CornerRadius(2.dp.toPx()))
+                            if (state.selectedCaption == c0.id && x1 - x0 >= capTrimPx) for (hx in listOf(x0 + 3.dp.toPx(), x0 + wpx - 3.dp.toPx())) drawRoundRect(K.Primary, Offset(hx - 2.dp.toPx(), top + h * 0.2f), Size(4.dp.toPx(), h * 0.6f), CornerRadius(2.dp.toPx()))
                         }
                         if (wpx > 18.dp.toPx()) drawContext.canvas.nativeCanvas.let { cv ->
                             cv.save()
@@ -2785,9 +2797,11 @@ private fun ClipView(
         if (level != null && (editLine || level.animated || abs(level.db) > 0.05f)) VolumeLine(clip, level, editLine, Modifier.fillMaxSize())
         BadgeMark(badges, Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = if (selected) 13.dp else 4.dp).testTag("badgeMark:${clip.id}"))
         if (selected) {
-            // the trim handles: rounded bars inside the clip, clear of its edge – what is at the edge stays in sight
-            Box(Modifier.align(Alignment.CenterStart).padding(start = 6.dp).width(5.dp).fillMaxHeight(0.62f).background(K.Primary, RoundedCornerShape(3.dp)))
-            Box(Modifier.align(Alignment.CenterEnd).padding(end = 6.dp).width(5.dp).fillMaxHeight(0.62f).background(K.Primary, RoundedCornerShape(3.dp)))
+            // the trim handles: rounded bars inside the clip, clear of its edge – what is at the edge stays in sight. None on
+            // a clip too small to be trimmed at this zoom
+            val bars = Modifier.graphicsLayer { alpha = if (TrimZone.inside((clip.length * pps()).toDp(), 18.dp) > 0.dp) 1f else 0f }
+            Box(Modifier.align(Alignment.CenterStart).then(bars).padding(start = 6.dp).width(5.dp).fillMaxHeight(0.62f).background(K.Primary, RoundedCornerShape(3.dp)))
+            Box(Modifier.align(Alignment.CenterEnd).then(bars).padding(end = 6.dp).width(5.dp).fillMaxHeight(0.62f).background(K.Primary, RoundedCornerShape(3.dp)))
         }
     }
 }

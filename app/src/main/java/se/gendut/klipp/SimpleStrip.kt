@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -1402,7 +1403,8 @@ private fun StripGap(start: Float, length: Float, pps: Float, side: androidx.com
 }
 
 /**
- * One of the selected clip's trim handles: a lime bar on its edge, 48 dp to touch. A drag shows its result as it goes
+ * One of the selected clip's trim handles: a lime bar on its edge, 48 dp to touch – less of it inside a small clip, whose
+ * middle is always left for moving it ([TrimZone]). A drag shows its result as it goes
  * (the picture at the new edge in the monitor) and becomes one trim when the finger lifts – one undo step. An edge
  * simple mode can't trim safely (a transition, a locked track) says why and offers advanced mode instead.
  */
@@ -1420,7 +1422,9 @@ private fun TrimHandle(
     val snapNow by rememberUpdatedState(snap)
     val clipNow by rememberUpdatedState(c)
     val ppsNow by rememberUpdatedState(pps)
-    val touch = 48.dp
+    val out = 24.dp
+    val inside = with(density) { TrimZone.inside((c.length * pps).toDp(), out) }
+    val bar = if (height < 60.dp) 10.dp else 14.dp
     val edgeX = with(density) { side.toPx() } + (if (startEdge) c.start else c.end) * pps
     val label = stringResource(if (startEdge) R.string.simple_handle_start else R.string.simple_handle_end, c.name)
     val shorten = stringResource(R.string.simple_a11y_shorten)
@@ -1428,8 +1432,8 @@ private fun TrimHandle(
     // half a second each way, for a screen reader (each one trim, one undo step)
     val step = 0.5f
     Box(
-        Modifier.offset { IntOffset((edgeX - touch.toPx() / 2).roundToInt(), top.roundToPx()) }
-            .zIndex(3f).size(touch, height)
+        Modifier.offset { IntOffset((edgeX - (if (startEdge) out else inside).toPx()).roundToInt(), top.roundToPx()) }
+            .zIndex(3f).size(out + inside, height)
             .semantics {
                 contentDescription = label
                 customActions = if (block != null) emptyList() else listOf(
@@ -1500,10 +1504,11 @@ private fun TrimHandle(
                 }
             }
             .testTag("simpleHandle:${if (startEdge) "start" else "end"}"),
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.CenterStart,
     ) {
+        // (centered on the edge)
         Box(
-            Modifier.width(if (height < 60.dp) 10.dp else 14.dp).height(height - 8.dp).clip(RoundedCornerShape(7.dp))
+            Modifier.offset(x = (if (startEdge) out else inside) - bar / 2).requiredWidth(bar).height(height - 8.dp).clip(RoundedCornerShape(7.dp))
                 .background(if (block != null) K.OnSurfaceVar else K.Primary),
             contentAlignment = Alignment.Center,
         ) {

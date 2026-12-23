@@ -156,6 +156,52 @@ class GesturesTest {
         assertEquals(FRAME, st.clips.first { it.id == 2L }.length, 0.005f)
     }
 
+    /** Zoomed out, a small clip is taken hold of wherever the finger lands on it: it moves, selected or not, never trims. */
+    @Test fun aSmallClipMovesAndNeverTrims() {
+        for (selected in listOf(false, true)) for (at in listOf(8.1f, 9f, 9.9f)) {
+            // 2 s = 32 dp
+            val st = EditorState(listOf(Clip(1, "A", ClipKind.VIDEO, 2, 8f, 2f, 1f, 10f, 0)))
+            st.magnetic = false
+            if (selected) st.selected = 1L
+            shown.value = st
+            if (!set) { set = true; rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { shown.value?.let { s -> androidx.compose.runtime.key(s) { Timeline(s, Tool.SELECT, Modifier.fillMaxSize()) } } } } } }
+            rule.waitForIdle()
+            val y = v1Middle()
+            rule.onNodeWithTag("timeline").performTouchInput {
+                val from = Offset(pt(at, 0f).x, y); down(from); advanceEventTime(250)
+                for (i in 1..12) moveTo(Offset(from.x + 4f * 16f * density * i / 12, from.y))
+                up()
+            }
+            rule.waitForIdle()
+            val c = st.clips.single()
+            assertEquals("length, $selected $at", 2f, c.length, 1e-3f)
+            assertEquals("moved, $selected $at", 12f, c.start, 0.6f)
+        }
+    }
+    /** (empty tracks are slim: V1 isn't where [v1] says) */
+    private fun v1Middle() = rule.onNodeWithTag("trackHeader:V1").getBoundsInRoot().let { (it.top + it.bottom).value / 2 * rule.density.density } -
+        rule.onNodeWithTag("timeline").getBoundsInRoot().top.value * rule.density.density
+    private val shown = androidx.compose.runtime.mutableStateOf<EditorState?>(null)
+    private var set = false
+
+    /** A selected clip's edge reaches out over the clip beside it only as far as that clip has an edge of its own. */
+    @Test fun aSmallClipBesideTheSelectedOneIsTakenHoldOf() {
+        val st = EditorState(listOf(Clip(1, "A", ClipKind.VIDEO, 2, 0f, 8f, 0f, 20f, 0), Clip(2, "B", ClipKind.VIDEO, 2, 8f, 2f, 1f, 10f, 0)))
+        st.magnetic = false
+        st.selected = 1L
+        timeline(st)
+        val y = v1Middle()
+        rule.onNodeWithTag("timeline").performTouchInput {
+            val from = Offset(pt(8.3f, 0f).x, y); down(from); advanceEventTime(250)
+            for (i in 1..12) moveTo(Offset(from.x + 5f * 16f * density * i / 12, from.y))
+            up()
+        }
+        rule.waitForIdle()
+        assertEquals(8f, st.clips.first { it.id == 1L }.length, 1e-3f)
+        assertEquals(2f, st.clips.first { it.id == 2L }.length, 1e-3f)
+        assertEquals(13f, st.clips.first { it.id == 2L }.start, 0.6f)
+    }
+
     @Test fun tapOnAnEdgeSelectsTheClip() {
         val st = EditorState()
         timeline(st)
