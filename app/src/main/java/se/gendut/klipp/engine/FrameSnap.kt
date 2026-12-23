@@ -154,8 +154,9 @@ object FrameSnap {
         val k = key(uri, inUs)
         val v = runCatching { probe(context, uri, inUs) }.getOrNull()
         if (key(uri, inUs) != k) return Answer.NotRead
-        cache[k] = v ?: NONE
-        return if (v == null) Answer.Failed else Answer.At(v)
+        // (a failed reading never replaces a frame another thread found at the same time)
+        val kept = if (v != null) { cache[k] = v; v } else cache.putIfAbsent(k, NONE) ?: NONE
+        return if (kept == NONE) Answer.Failed else Answer.At(kept)
     }
 
     /**

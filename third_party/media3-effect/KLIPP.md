@@ -174,3 +174,6 @@ the app hides a resized monitor surface behind its own picture until a frame of 
 - `ExternalTextureManager.java`: the latch that `releaseAllRegisteredFrames()` waits for is volatile and read once where it
   is counted down. The GL thread checked the field and read it again; the playback thread clears it as soon as it is
   released, so a flush could end in a NullPointerException that stopped the player (seen while scrubbing, test 599).
+- `ExternalTextureManager.java`: a flush also ends the wait for the previous stream's last frames, and its timer's task is
+  ignored after it (it removed the frames registered after a seek). `DefaultVideoFrameProcessor.java`: `flush()` reads the
+  active texture manager again after the executor's flush, when a running configuration has changed it (test 600).

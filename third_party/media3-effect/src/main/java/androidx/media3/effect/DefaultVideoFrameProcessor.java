@@ -894,6 +894,11 @@ public final class DefaultVideoFrameProcessor implements VideoFrameProcessor {
       // Flush pending tasks to prevent any operation to be executed on the frames being processed
       // before the flush operation.
       videoFrameProcessingTaskExecutor.flush();
+      // Klipp: a configuration already running on the GL thread may have changed the input (a video
+      // to a still) after the manager was read above. The latch below then waited for ever for the
+      // one no longer in the pipeline.
+      textureManager = inputSwitcher.activeTextureManager();
+      textureManager.dropIncomingRegisteredFrames();
       textureManager.releaseAllRegisteredFrames();
       CountDownLatch latch = new CountDownLatch(1);
       textureManager.setOnFlushCompleteListener(latch::countDown);

@@ -2250,6 +2250,8 @@ class ProgramPlayback(private val context: Context) {
     }
 
     private fun onPicked(r: PausedPick.Result) {
+        // (posted from the GL thread: the player can have been released meanwhile)
+        if (disposed) return
         CutTrace.log("pick", "result ${r.javaClass.simpleName} gen=${r.gen} (now $pauseGen) pos=${player.currentPosition} state=${player.playbackState}")
         if (r.gen != pauseGen || pausedSec == null) return
         when (r) {

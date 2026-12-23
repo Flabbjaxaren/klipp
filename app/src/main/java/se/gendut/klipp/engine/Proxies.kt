@@ -349,11 +349,14 @@ object Proxies {
         init(context)
         val k = key(u)
         val gen = clearGen
+        val format = formatGen
         Thread({
             val hdr = Perf.isHdr(context, u) == true
             val depth = depthFor(context, u, hdr)
             main.post {
                 if (gen != clearGen) return@post
+                // (the format changed while the file was looked at: its depth is worked out again)
+                if (format != formatGen) { request(context, u); return@post }
                 // (signed on the main thread: the format then, not the one when the thread began)
                 val tone = askedTone(hdr)
                 val sg = sig(shortSide, quality, depth, tone = tone)

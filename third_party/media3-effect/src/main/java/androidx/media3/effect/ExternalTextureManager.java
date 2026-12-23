@@ -105,6 +105,9 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
   private boolean automaticReregistration;
 
   @Nullable private Future<?> forceSignalEndOfStreamFuture;
+  // Klipp: which end of stream the timer was set for. Its task can be queued already when a flush
+  // cancels the timer. Accessed on the GL thread.
+  private long endOfStreamGeneration;
   // Klipp: volatile, and read once where it is used (see countDownIfAllFramesReleased): the thread
   // that waits for it clears it as soon as it is released, while the GL thread can still be here.
   @Nullable private volatile CountDownLatch releaseAllFramesLatch;
@@ -323,6 +326,10 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
   protected void flush() throws VideoFrameProcessingException {
     externalShaderProgramInputCapacity = 0;
     currentFrame = null;
+    // Klipp: nor the end of the stream sought away from. Its timer went off during the next one,
+    // removed the frames registered there and refused those still to come.
+    currentInputStreamEnded = false;
+    cancelForceSignalEndOfStreamTimer();
     // Do not carry texture credits across a seek into the next clip.
     removeAllSurfaceTextureFrames();
     pendingFrames.clear();
@@ -368,14 +375,22 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 
   private void restartForceSignalEndOfStreamTimer() {
     cancelForceSignalEndOfStreamTimer();
+    long generation = endOfStreamGeneration;
     forceSignalEndOfStreamFuture =
         scheduledExecutorService.schedule(
-            () -> videoFrameProcessingTaskExecutor.submit(this::forceSignalEndOfStream),
+            () ->
+                videoFrameProcessingTaskExecutor.submit(
+                    () -> {
+                      if (generation == endOfStreamGeneration && currentInputStreamEnded) {
+                        forceSignalEndOfStream();
+                      }
+                    }),
             SURFACE_TEXTURE_TIMEOUT_MS,
             MILLISECONDS);
   }
 
   private void cancelForceSignalEndOfStreamTimer() {
+    endOfStreamGeneration++;
     if (forceSignalEndOfStreamFuture != null) {
       forceSignalEndOfStreamFuture.cancel(/* mayInterruptIfRunning= */ false);
     }

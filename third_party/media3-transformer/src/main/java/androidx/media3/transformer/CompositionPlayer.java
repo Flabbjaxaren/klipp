@@ -1095,10 +1095,8 @@ public final class CompositionPlayer extends SimpleBasePlayer {
   protected ListenableFuture<?> handleRelease() {
     DebugTraceUtil.logEvent(
         COMPONENT_COMPOSITION_PLAYER, EVENT_RELEASE, /* presentationTimeUs= */ C.TIME_UNSET);
-    if (composition == null) {
-      return Futures.immediateVoidFuture();
-    }
-
+    // Klipp: also a player that never got a composition (an empty project): returning here left its
+    // playback thread running.
     audioFocusManager.release();
     checkState(checkNotNull(playbackThread).isAlive());
     // Release the players first so that they stop rendering.
@@ -1106,7 +1104,8 @@ public final class CompositionPlayer extends SimpleBasePlayer {
       playerHolders.get(i).release();
     }
     playerHolders.clear();
-    boolean internalPlayerSuccessfullyReleased = checkNotNull(compositionPlayerInternal).release();
+    boolean internalPlayerSuccessfullyReleased =
+        compositionPlayerInternal == null || compositionPlayerInternal.release();
     waitingForFrameAfterSeek = false;
     pendingSeekPositionMs = C.TIME_UNSET;
     removeSurfaceCallbacks();

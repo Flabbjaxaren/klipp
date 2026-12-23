@@ -2156,6 +2156,8 @@ private class LayerClock {
      * lies nearer the position.
      */
     fun fileSec(pts: Long): Double {
+        // (read once: it changes at a cut, on another thread)
+        val srcIn = srcIn
         val now = srcIn + posSec
         val b = baseUs
         if (b != Long.MIN_VALUE) { val f = (pts + b) / 1e6; if (abs(f - now) <= SLACK_S) return f }

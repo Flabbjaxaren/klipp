@@ -1132,7 +1132,10 @@ fun SourcePanel(
                 detectTapGestures(onDoubleTap = { haptics.confirm(); playing = false; onFullscreen() })
             } else Modifier
         Box(area.background(Color.Black).then(expand).testTag("source:picture")) {
-            if (m.still) StillPreview(uri, Modifier.fillMaxSize()) else FitPlayerSurface(source.player, Modifier.fillMaxSize())
+            if (m.still) StillPreview(uri, Modifier.fillMaxSize())
+            // (not under the text: it would take the touches beside the sentences)
+            else if (soundSource(m)) { if (!textMode) SourceWave(uri, m.duration, { pos }, markIn, markOut, { playing = false; seek(it) }, Modifier.fillMaxSize()) }
+            else FitPlayerSurface(source.player, Modifier.fillMaxSize())
             if (textMode && text != null) SourceTextView(
                 m.id, m.duration, frame, text, pos, Modifier.fillMaxSize(),
                 selection = sentencesMarked, onSelect = { sentencesMarked = it },
