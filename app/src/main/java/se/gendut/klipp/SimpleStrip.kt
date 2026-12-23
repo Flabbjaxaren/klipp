@@ -1017,11 +1017,12 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                         }
                     }
                     // the transitions on the edit points and the fades, and a + where two clips meet without one (not
-                    // while a clip is held, trimmed or landing: the clips aren't where the marks would be)
-                    if (movingId == null && preview.isEmpty() && landingStarts.isEmpty() && dragEdge == null) {
+                    // while the storyline makes room or a clip lands: the clips aren't where the marks would be – nor on a
+                    // held clip, nor on the row of the one being trimmed; the others stay)
+                    if (preview.isEmpty() && landingStarts.isEmpty()) {
                         val rows = listOf(Triple(state.tracks.videoRow(0), line, mainTop to MAIN_H)) +
                             (above + under).filter { it.kind != SimpleStripModel.LaneKind.CAPTIONS }.map { Triple(it.track, it.clips, laneY(it) to LANE_H) }
-                        for ((track, clips, place) in rows) for (j in SimpleStripModel.joints(state, track, clips)) key("joint", track, j.left, j.right) {
+                        for ((track, clips, place) in rows) if (dragEdge == null || clips.none { it.id == state.selected }) for (j in SimpleStripModel.joints(state, track, clips)) if (movingId == null || (j.left != movingId && j.right != movingId)) key("joint", track, j.left, j.right) {
                             JointMark(state, j, clips, pps, sidePx, place.first, place.second)
                         }
                     }
@@ -1357,6 +1358,9 @@ private fun JointMark(state: EditorState, j: SimpleStripModel.Joint, clips: List
         left != null && right != null -> stringResource(R.string.simple_joint_transition, TransitionType.of(tr.effect).label, left.name, right.name)
         else -> stringResource(R.string.simple_joint_fade, stringResource(if (left == null) R.string.app_fade_in else R.string.app_fade_out), (right ?: left)?.name ?: "")
     }
+    // (fades in when it comes back)
+    val seen = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) { seen.animateTo(1f, androidx.compose.animation.core.tween(180)) }
     val touch = if (small) 32.dp else 40.dp
     val mark = when { tr == null -> if (small) 20.dp else 24.dp; small -> 22.dp; else -> 28.dp }
     val x = sidePx + j.t * pps
@@ -1381,7 +1385,7 @@ private fun JointMark(state: EditorState, j: SimpleStripModel.Joint, clips: List
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(mark).shadow(3.dp, CircleShape).clip(CircleShape).background(bg)
+            Modifier.graphicsLayer { alpha = seen.value }.size(mark).shadow(3.dp, CircleShape).clip(CircleShape).background(bg)
                 .then(if (tr == null && !cutOn) Modifier.border(1.dp, K.Outline, CircleShape) else Modifier),
             contentAlignment = Alignment.Center,
         ) { Icon(if (tr != null) Ic.Transition else Ic.Plus, null, tint = fg, modifier = Modifier.size(mark * 0.6f)) }

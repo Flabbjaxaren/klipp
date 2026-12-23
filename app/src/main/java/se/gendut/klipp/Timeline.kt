@@ -380,6 +380,27 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
     val touching = remember { booleanArrayOf(false) }
 
     val anims = remember { mutableStateMapOf<Long, ClipAnim>() }
+    val plusFades = remember(state) { PlusFades() }
+    val plusTool by androidx.compose.runtime.rememberUpdatedState(tool)
+    LaunchedEffect(state) {
+        // Whether an edit point's + is to be seen: as long as its two clips lie together and neither is held – whatever
+        // else is moved on the timeline.
+        fun plusShown(l: Clip, r: Clip): Boolean {
+            if (plusTool == Tool.RAZOR || state.groupSelected || l.id == state.selected || r.id == state.selected) return false
+            if (minOf(l.length, r.length) * pps < plusRoomPx) return false
+            val la = anims[l.id] ?: return true
+            val ra = anims[r.id] ?: return true
+            if (la.lift.value > 0.01f || ra.lift.value > 0.01f) return false
+            if (abs(la.track.value - ra.track.value) > 0.1f || abs(la.start.value + la.len.value - ra.start.value) * pps > plusArmPx) return false
+            // a held clip over it covers it
+            return anims.values.none { o ->
+                o.lift.value > 0.01f && abs(o.track.value - ra.track.value) < 0.8f &&
+                    ra.start.value * pps > o.start.value * pps - plusArmPx && ra.start.value * pps < (o.start.value + o.len.value) * pps + plusArmPx
+            }
+        }
+        androidx.compose.runtime.snapshotFlow { state.bareVideoCuts.associate { (l, r) -> PlusCut(l.id, r.id, r.track, r.start) to plusShown(l, r) } }
+            .collect { plusFades.update(it, this) }
+    }
     // the magnetic timeline: the model of the timeline as it is (null when off), its gap clips and connections
     val magNow by remember(state) { derivedStateOf { if (state.magnetic) state.mag() else null } }
     val magGaps by remember(state) { derivedStateOf { magNow?.gaps().orEmpty() } }
@@ -2398,17 +2419,19 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                 }
                 // where two video clips meet without a transition: a small + on the edit point (a tap there selects it, and
                 // the transitions come up – as simple mode's strip shows it). Not on the selected clip's edges (its trim
-                // handles), not between clips too narrow for it, not while something is dragged or the razor is out
+                // handles), not between clips too narrow for it, not with the razor out ([plusShown])
                 // (the chosen edit point drawn as its + here – then not as the marker below)
                 var plusChosen = false
-                if (focus == null && tool != Tool.RAZOR && state.props != null && !state.groupSelected && anims.values.none { it.lift.value > 0.01f }) {
+                if (focus == null && state.props != null) {
                     for ((l, r) in state.bareVideoCuts) {
-                        if (l.id == state.selected || r.id == state.selected) continue
-                        if (minOf(l.length, r.length) * pps < plusRoomPx) continue
+                        val seen = plusFades.alpha(PlusCut(l.id, r.id, r.track, r.start))
+                        if (seen <= 0.01f) continue
                         val chosen = state.selectedCut?.let { it.left == l.id && it.right == r.id } == true
-                        val x = r.start * pps - sx()
-                        val top = rulerPx + yOf(l.track.toFloat()) - scrollY
-                        val h = hOf(l.track.toFloat())
+                        // (where the clips are drawn: it goes with them as they slide)
+                        val row = anims[r.id]?.track?.value ?: r.track.toFloat()
+                        val x = (anims[r.id]?.start?.value ?: r.start) * pps - sx()
+                        val top = rulerPx + yOf(row) - scrollY
+                        val h = hOf(row)
                         if (x < -20f || x > size.width + 20f || top + h < rulerPx || top > size.height) continue
                         val c = Offset(x, top + h / 2f)
                         // a bare +, no disc – a dark edge under it keeps it readable on any picture
@@ -2428,17 +2451,17 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             val gap = arm + 3.dp.toPx()
                             for ((y0, y1) in listOf(top to c.y - gap, c.y + gap to top + h)) {
                                 clipRect(maxOf(lx0, x - reach), y0, x, y1) {
-                                    drawRoundRect(K.Primary, Offset(lx0 + bw / 2, cTop), Size(x - lx0 - bw, cH), rad, style = androidx.compose.ui.graphics.drawscope.Stroke(bw))
+                                    drawRoundRect(K.Primary.copy(alpha = seen), Offset(lx0 + bw / 2, cTop), Size(x - lx0 - bw, cH), rad, style = androidx.compose.ui.graphics.drawscope.Stroke(bw))
                                 }
                                 clipRect(x, y0, minOf(rx1, x + reach), y1) {
-                                    drawRoundRect(K.Primary, Offset(x + bw / 2, cTop), Size(rx1 - x - bw, cH), rad, style = androidx.compose.ui.graphics.drawscope.Stroke(bw))
+                                    drawRoundRect(K.Primary.copy(alpha = seen), Offset(x + bw / 2, cTop), Size(rx1 - x - bw, cH), rad, style = androidx.compose.ui.graphics.drawscope.Stroke(bw))
                                 }
                             }
                         }
                         if (chosen) plusChosen = true
                         val sw = (if (chosen) 2.2 else 1.5).dp.toPx()
                         val round = androidx.compose.ui.graphics.StrokeCap.Round
-                        for ((col, w) in listOf(Color.Black.copy(alpha = 0.55f) to sw + 2.dp.toPx(), (if (chosen) K.Primary else Color.White) to sw)) {
+                        for ((col, w) in listOf(Color.Black.copy(alpha = 0.55f * seen) to sw + 2.dp.toPx(), (if (chosen) K.Primary else Color.White).copy(alpha = seen) to sw)) {
                             drawLine(col, Offset(c.x - arm, c.y), Offset(c.x + arm, c.y), w, cap = round)
                             drawLine(col, Offset(c.x, c.y - arm), Offset(c.x, c.y + arm), w, cap = round)
                         }
@@ -2799,7 +2822,13 @@ private fun ClipView(
         if (selected) {
             // the trim handles: rounded bars inside the clip, clear of its edge – what is at the edge stays in sight. None on
             // a clip too small to be trimmed at this zoom
-            val bars = Modifier.graphicsLayer { alpha = if (TrimZone.inside((clip.length * pps()).toDp(), 18.dp) > 0.dp) 1f else 0f }
+            val trims by remember(clip.length, density) {
+                androidx.compose.runtime.derivedStateOf { with(density) { TrimZone.inside((clip.length * pps()).toDp(), 18.dp) > 0.dp } }
+            }
+            // (zoomed in to where they fit, they grow out of the middle of the edge)
+            val grown = androidx.compose.animation.core.animateFloatAsState(if (trims) 1f else 0f,
+                if (trims) androidx.compose.animation.core.spring(0.7f, 500f) else androidx.compose.animation.core.tween(120), label = "trimBars")
+            val bars = Modifier.graphicsLayer { alpha = grown.value.coerceIn(0f, 1f); scaleY = 0.2f + 0.8f * grown.value }
             Box(Modifier.align(Alignment.CenterStart).then(bars).padding(start = 6.dp).width(5.dp).fillMaxHeight(0.62f).background(K.Primary, RoundedCornerShape(3.dp)))
             Box(Modifier.align(Alignment.CenterEnd).then(bars).padding(end = 6.dp).width(5.dp).fillMaxHeight(0.62f).background(K.Primary, RoundedCornerShape(3.dp)))
         }
