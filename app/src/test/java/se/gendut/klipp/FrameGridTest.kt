@@ -324,6 +324,21 @@ class FrameGridTest {
         q.reset(); assertEquals(listOf(50_000L), q.next(50_000L).toList())
     }
 
+    /**
+     * A part's pin is for one render: used again (a part begun anew after playback stopped it), the frames read before the
+     * part came out as its first – why RenderCache makes a new build for every try (test 606's trial, 7.5 s on V2).
+     */
+    @Test fun aStartPinIsForOneRender() {
+        fun pin() = se.gendut.klipp.engine.StartPinPlanner(30.0, 7_433_333L, 7_500_000L)
+        val unseen = listOf(androidx.media3.effect.KlippFrameFill.UNSEEN)
+        val p = pin()
+        assertEquals(unseen, p.next(0L).toList())
+        assertEquals(unseen, p.next(33_333L).toList())
+        assertEquals(listOf(66_667L), p.next(66_667L).toList())
+        assertEquals("used again it hides nothing", listOf(0L), p.next(0L).toList())
+        assertEquals("a new one does", unseen, pin().next(0L).toList())
+    }
+
     @Test fun rationalRatesKeepTheGridToTheMicrosecond() {
         // 29.97 and 59.94 fps (30000/1001, 60000/1001): a slot isn't a whole number of µs – times on the grid within 1 µs
         for (rate in listOf(30000.0 / 1001, 60000.0 / 1001)) {

@@ -120,6 +120,32 @@ class ProjectPackageTest {
         assertEquals(ProjectPackage.FORMAT, v.format)
     }
 
+    /**
+     * Another compression level is another compressor, never a used one changed (Android 11's zlib then writes a damaged
+     * stream; this computer's doesn't, so the compressor itself is looked at).
+     */
+    @Test fun aNewLevelTakesANewCompressor() {
+        val out = ByteArrayOutputStream()
+        val def = java.util.zip.DeflaterOutputStream::class.java.getDeclaredField("def")
+        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+        val text = ByteArray(50_000) { 'a'.code.toByte() }
+        val sizes = ArrayList<Int>()
+        ProjectPackage.PackageOut(out).use { z ->
+            for ((i, level) in listOf(java.util.zip.Deflater.DEFAULT_COMPRESSION, java.util.zip.Deflater.NO_COMPRESSION, java.util.zip.Deflater.DEFAULT_COMPRESSION).withIndex()) {
+                if (i > 0) z.level(level)
+                runCatching { def.isAccessible = true; seen += def.get(z) }
+                val before = out.size()
+                z.putNextEntry(ZipEntry("e$i")); z.write(text); z.closeEntry(); z.flush()
+                sizes += out.size() - before
+            }
+        }
+        if (seen.isNotEmpty()) assertEquals(3, seen.size)
+        assertTrue("$sizes", sizes[0] < 1000 && sizes[1] > 50_000 && sizes[2] < 1000)
+        java.util.zip.ZipInputStream(ByteArrayInputStream(out.toByteArray())).use { z ->
+            repeat(3) { z.nextEntry; org.junit.Assert.assertArrayEquals(text, z.readBytes()) }
+        }
+    }
+
     @Test fun aCutOffPackageDoesNotCheckOut() {
         val bytes = pkg(listOf(ProjectPackage.Media(3, "a.mp4") { ByteArrayInputStream(ByteArray(200_000) { it.toByte() }) }))
         for (keep in listOf(bytes.size / 2, bytes.size - 30, 100)) {

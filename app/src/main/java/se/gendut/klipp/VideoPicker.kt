@@ -414,7 +414,7 @@ private fun VideoCard(v: VideoLibrary.Video, order: Int, onClick: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) { Text("$order", color = K.OnPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
         }
-        Text(v.name, color = K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp))
+        Text(v.name, color = K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp))
         val meta = listOfNotNull(
             if (width > 0 && height > 0) "${width}×${height}" else null,
             android.text.format.DateFormat.format("d MMM HH:mm", v.time).toString(),

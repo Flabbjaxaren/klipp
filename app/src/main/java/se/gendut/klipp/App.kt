@@ -1852,6 +1852,7 @@ private fun KlippAppContent(
                 androidx.activity.compose.BackHandler { showProjects = false }
                 ProjectsScreen(backend, onSettings = { showAppSettings = true }) { showProjects = false }
             }
+            PackageFailedDialog(remember(controller) { controllerProjects(controller) })
             if (showSettings) {
                 val q = controller.snapshot.sequence
                 // the matte, applied with Save
@@ -2567,6 +2568,8 @@ private fun controllerProjects(c: se.gendut.klipp.engine.ProjectController) = ob
     override fun duplicate(id: String) { c.duplicateProject(id) }
     override fun delete(id: String) { c.deleteProject(id) }
     override fun export(id: String, withMedia: Boolean, to: android.net.Uri) { c.exportProject(id, withMedia, to) }
+    override val packageFailure: PackageFailure? get() = c.packageFailure
+    override fun dismissPackageFailure() { c.packageFailure = null }
     override fun import(from: android.net.Uri) { c.importProject(from) }
     override val progress: Float? get() = c.packProgress
     override val progressWhat: String? get() = c.packWhat

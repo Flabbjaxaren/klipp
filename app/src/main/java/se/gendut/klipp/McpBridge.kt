@@ -1211,6 +1211,24 @@ object McpBridge {
         var res = PixelCopy.ERROR_UNKNOWN
         PixelCopy.request(w, bmp, { r -> res = r; done.countDown() }, Handler(Looper.getMainLooper()))
         if (!done.await(5, TimeUnit.SECONDS) || res != PixelCopy.SUCCESS) error("the screenshot failed ($res)")
+        // the video surfaces lie under the window, which only has holes for them: each one's own picture behind it (the main
+        // player and the clip viewer were black)
+        val surfaces = onMain {
+            val out = ArrayList<Triple<android.view.SurfaceView, Int, Int>>(); val base = view.screenPos()
+            fun find(v: View) {
+                if (v is android.view.SurfaceView && v.isShown && v.width > 0 && v.height > 0 && v.holder.surface.isValid) v.screenPos().let { p -> out += Triple(v, p[0] - base[0], p[1] - base[1]) }
+                if (v is ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i))
+            }
+            find(view); out
+        }
+        for ((sv, x, y) in surfaces) {
+            val pic = Bitmap.createBitmap(sv.width, sv.height, Bitmap.Config.ARGB_8888)
+            val got = CountDownLatch(1); var r = PixelCopy.ERROR_UNKNOWN
+            // (a surface with no picture yet, or going away: left as the window has it)
+            runCatching { PixelCopy.request(sv, pic, { c -> r = c; got.countDown() }, Handler(Looper.getMainLooper())) }.onFailure { got.countDown() }
+            if (got.await(2, TimeUnit.SECONDS) && r == PixelCopy.SUCCESS) android.graphics.Canvas(bmp).drawBitmap(pic, x.toFloat(), y.toFloat(),
+                android.graphics.Paint().apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_OVER) })
+        }
         // dialogs and sheets are windows of their own: drawn over it where they are (they hold no video surfaces)
         onMain {
             val base = view.screenPos()

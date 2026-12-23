@@ -78,7 +78,7 @@ object ProjectPackage {
         val resItems = JSONArray()
         val missingRes = ArrayList<Resource>()
         val resSha = LinkedHashMap<Pair<String, String>, String>()
-        ZipOutputStream(out.buffered(1 shl 16)).use { z ->
+        PackageOut(out.buffered(1 shl 16)).use { z ->
             fun entry(name: String, bytes: ByteArray) {
                 z.putNextEntry(ZipEntry(name)); z.write(bytes); z.closeEntry()
                 total += bytes.size; progress(total)
@@ -113,7 +113,7 @@ object ProjectPackage {
                 resItems.put(JSONObject().put("kind", r.kind).put("name", r.name).put("file", path).put("size", written)
                     .put("sha256", sha))
             }
-            z.setLevel(Deflater.NO_COMPRESSION)
+            z.level(Deflater.NO_COMPRESSION)
             for (m in media) {
                 val input = runCatching { m.open() }.getOrNull()
                 if (input == null) { unreadable += m.item; items.put(JSONObject().put("item", m.item).put("name", m.name)); continue }
@@ -134,7 +134,7 @@ object ProjectPackage {
                 packed += m.item
                 items.put(JSONObject().put("item", m.item).put("name", m.name).put("file", path).put("size", written))
             }
-            z.setLevel(Deflater.DEFAULT_COMPRESSION)
+            z.level(Deflater.DEFAULT_COMPRESSION)
             // "complete": every media file the project uses is inside (only meaningful for a package with media), and
             // every imported LUT and font it uses
             val manifest = JSONObject().put("format", FORMAT).put("app", app).put("media", items)
@@ -150,6 +150,20 @@ object ProjectPackage {
             entry(MANIFEST, manifest.toString().toByteArray(Charsets.UTF_8))
         }
         return Written(packed, unreadable, missingRes.map { it.name }, resSha)
+    }
+
+    /**
+     * The package's zip. A new compression level takes a compressor of its own: Android 11's zlib writes a damaged
+     * stream when the level of one that has been used is changed ("invalid stored block lengths", also from the default
+     * to the fastest level) – on the OnePlus 7 Pro every package with media failed its check (test 606's trial).
+     */
+    internal class PackageOut(out: OutputStream) : ZipOutputStream(out) {
+        /** Between entries only: the entries after are written at [level]. */
+        fun level(level: Int) {
+            val used = def
+            def = Deflater(level, true)
+            used.end()
+        }
     }
 
     /** A LUT or font unpacked from a package: its kind and name in the project, its file, its content's fingerprint. */

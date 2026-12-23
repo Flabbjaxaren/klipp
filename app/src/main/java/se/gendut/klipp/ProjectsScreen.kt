@@ -1,5 +1,6 @@
 package se.gendut.klipp
 
+import androidx.compose.foundation.layout.BoxWithConstraints
 import android.graphics.BitmapFactory
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
@@ -99,6 +100,9 @@ interface ProjectsBackend {
     fun delete(id: String)
     /** Write project [id] as a package (.klipp) to [to]; [withMedia] = with the media files. */
     fun export(id: String, withMedia: Boolean, to: android.net.Uri) {}
+    /** The last package with media that couldn't be saved, until it is dismissed (see [PackageFailedDialog]). */
+    val packageFailure: PackageFailure? get() = null
+    fun dismissPackageFailure() {}
     /** Read a package as a new project. */
     fun import(from: android.net.Uri) {}
     /** Progress (0..1) of an export/import in progress; null = none. */
@@ -123,6 +127,9 @@ interface ProjectsBackend {
     fun saveKept(key: String, to: android.net.Uri) {}
     fun dropKept(key: String) {}
 }
+
+/** Project [id], called [name], couldn't be saved as a package with its media: [message] says why. */
+data class PackageFailure(val id: String, val name: String, val message: String)
 
 /** A project's last backup: when (null = never), whether the project changed since, whether all media were in it. */
 data class BackupInfo(val time: Long?, val changed: Boolean, val complete: Boolean)
@@ -633,7 +640,7 @@ private fun HeroCard(p: ProjectCard, backup: BackupInfo?, onOpen: () -> Unit, on
                 // the backups, in a word (shown once known; "changed" and "never" stand out a little)
                 backup?.let { b ->
                     Text(backupLabel(b), color = if (b.time != null && !b.changed && b.complete) K.OnSurfaceVar else K.OnSurface, fontSize = 12.sp, lineHeight = 16.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("heroBackup"))
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("heroBackup"))
                 }
             }
             // the page's play: the one filled accent
@@ -683,23 +690,61 @@ private fun KeptRow(name: String, video: Boolean, onSave: () -> Unit, onRemove: 
 @Composable
 private fun AllProjectsRow(count: Int, onImport: () -> Unit) {
     val all = stringResource(R.string.projectsscreen_all_projects)
-    Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            buildAnnotatedString {
-                append(all)
-                withStyle(SpanStyle(color = K.OnSurfaceVar, fontWeight = FontWeight.Medium)) { append(" · $count") }
-            },
-            color = K.OnSurface, fontSize = 22.sp, lineHeight = 28.sp, fontFamily = Type.Heavy, maxLines = 1, modifier = Modifier.weight(1f),
-        )
+    val heading = buildAnnotatedString {
+        append(all)
+        withStyle(SpanStyle(color = K.OnSurfaceVar, fontWeight = FontWeight.Medium)) { append(" · $count") }
+    }
+    val headStyle = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontFamily = Type.Heavy)
+    val importStyle = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    val import = stringResource(R.string.projectsscreen_import)
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    BoxWithConstraints { val wide = constraints.maxWidth; Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        // (the heading comes first: on a narrow phone the button says only "Import" – the heading was pushed down to "All")
+        val room = wide - with(androidx.compose.ui.platform.LocalDensity.current) { (12 + 12 + 18 + 6 + 12 + 8).dp.roundToPx() }
+        val whole = measurer.measure(heading, headStyle, maxLines = 1).size.width +
+            measurer.measure(import, androidx.compose.material3.LocalTextStyle.current.merge(importStyle), maxLines = 1).size.width <= room
+        Text(heading, color = K.OnSurface, style = headStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).testTag("allProjects"))
         Row(
             Modifier.height(44.dp).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = onImport)
                 .padding(horizontal = 12.dp).testTag("importProject"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(Ic.Download, null, tint = K.OnSurface, modifier = Modifier.size(18.dp))
-            Text(stringResource(R.string.projectsscreen_import), color = K.OnSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(if (whole) import else stringResource(R.string.projectsscreen_import_short), color = K.OnSurface, style = androidx.compose.material3.LocalTextStyle.current.merge(importStyle), maxLines = 1,
+                modifier = if (whole) Modifier else Modifier.semantics { contentDescription = import })
         }
+    } }
+}
+
+/**
+ * A package with media that couldn't be saved: why, that the project itself is still in Klipp, and the way on – the
+ * project file alone, with what it lacks. Shown over the app, not only on the projects page (an export goes on after it is
+ * closed).
+ */
+@Composable
+fun PackageFailedDialog(backend: ProjectsBackend) {
+    // (the project waiting for the file picker, kept if the activity is recreated meanwhile)
+    var pending by rememberSaveable { mutableStateOf<String?>(null) }
+    val createDoc = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val id = pending; pending = null
+        if (uri != null && id != null) backend.export(id, false, uri)
     }
+    val f = backend.packageFailure ?: return
+    AlertDialog(
+        onDismissRequest = { backend.dismissPackageFailure() },
+        title = { Text(stringResource(R.string.projectsscreen_package_failed_title)) },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(f.message, color = K.OnSurface, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.testTag("packageFailed:why"))
+            Text(stringResource(R.string.projectsscreen_package_failed_safe, f.name), color = K.OnSurface, fontSize = 14.sp, lineHeight = 20.sp)
+            Text(stringResource(R.string.projectsscreen_package_failed_without), color = K.OnSurfaceVar, fontSize = 13.sp, lineHeight = 18.sp)
+        } },
+        confirmButton = { FlatTextButton(onClick = {
+            backend.dismissPackageFailure(); pending = f.id
+            createDoc.launch(ProjectPackageName.of(f.name, System.currentTimeMillis()))
+        }, modifier = Modifier.testTag("packageFailed:without")) { Text(stringResource(R.string.projectsscreen_package_failed_save)) } },
+        dismissButton = { FlatTextButton(onClick = { backend.dismissPackageFailure() }) { Text(stringResource(R.string.projectsscreen_close)) } },
+        containerColor = K.SurfaceHigh,
+    )
 }
 
 @Composable

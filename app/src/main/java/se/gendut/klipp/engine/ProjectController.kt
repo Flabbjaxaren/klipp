@@ -3072,6 +3072,7 @@ class ProjectController(
     private fun mediaDirOf(id: String) = File(File(context.filesDir, "media"), id)
 
     /** Progress (0..1) while a project package is written or read; null otherwise. */
+    var packageFailure by mutableStateOf<se.gendut.klipp.PackageFailure?>(null)
     var packProgress by mutableStateOf<Float?>(null)
         private set
     /** What [packProgress] is the progress of – the operation and its project or file (F06: only "Copying… N %" was said). */
@@ -3141,6 +3142,9 @@ class ProjectController(
      */
     fun exportProject(id: String, withMedia: Boolean, to: Uri) = scope.launch {
         if (packBusy()) return@launch
+        packageFailure = null
+        // (with media: a dialog that also offers the project file alone; without, there is nothing less to offer)
+        fun failed(msg: String) { if (withMedia) packageFailure = se.gendut.klipp.PackageFailure(id, nameOfProject(id), msg) else onMessage(msg) }
         // (set before the save waits: a second tap meanwhile doesn't start another)
         packWhat = Str.t(R.string.projectcontroller_pack_exporting, nameOfProject(id))
         packProgress = 0f
@@ -3168,9 +3172,9 @@ class ProjectController(
             throw e
         } catch (e: ReplaceFailed) {
             if (e.kept) projectsRevision++
-            onMessage(Str.t(if (e.kept) R.string.projectcontroller_export_failed_earlier_kept else R.string.projectcontroller_export_failed_earlier_unchanged, reasonOf(e.cause)))
+            failed(Str.t(if (e.kept) R.string.projectcontroller_export_failed_earlier_kept else R.string.projectcontroller_export_failed_earlier_unchanged, reasonOf(e.cause)))
         } catch (e: Exception) {
-            onMessage(Str.t(R.string.projectcontroller_export_project_failed, reasonOf(e)))
+            failed(Str.t(R.string.projectcontroller_export_project_failed, reasonOf(e)))
         } finally {
             if (held) store.unhold(id)
             packProgress = null; packWhat = null

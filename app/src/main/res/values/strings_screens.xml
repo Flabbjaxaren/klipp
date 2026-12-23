@@ -182,6 +182,11 @@
     <string name="projectsscreen_duplicate">Duplicate</string>
     <string name="projectsscreen_delete">Delete</string>
     <string name="projectsscreen_close">Close</string>
+    <string name="projectsscreen_import_short">Import</string>
+    <string name="projectsscreen_package_failed_title">The project package couldn’t be saved</string>
+    <string name="projectsscreen_package_failed_safe">“%1$s” is still in Klipp, unchanged.</string>
+    <string name="projectsscreen_package_failed_without">You can save only the project file instead. It holds the edit but no media: it needs the original files to be left on this phone, so it isn’t a full backup.</string>
+    <string name="projectsscreen_package_failed_save">Save without media</string>
     <string name="projectsscreen_import">Import project package</string>
     <string name="projectsscreen_export_with_media_hint">Everything in one file: opens on another phone or after reinstalling Klipp. As large as the videos.</string>
     <string name="projectsscreen_export_only_hint">Small: the edit, grades and names. The media stay where they are on this phone.</string>

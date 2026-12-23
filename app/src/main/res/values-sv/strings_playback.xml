@@ -55,6 +55,7 @@
     <string name="playback_create_file_failed">Kunde inte skapa filen</string>
     <string name="playback_write_file_failed">Kunde inte skriva filen</string>
     <string name="playback_place_unreachable">%1$s gick inte att nå – sparad i Filmer/Klipp i stället</string>
+    <string name="playback_ten_bit_failed">telefonen klarade inte att koda i 10 bitar, och 10 bitar är valt – inget sparades. Välj Auto eller 8 bitar under Bitdjup för att exportera i 8 bitar</string>
     <string name="playback_made_8bit">gjord i 8 bitar – 10-bitarskodaren misslyckades</string>
     <string name="playback_hlg_via_sdr">filen är HLG, men grafikprocessorns tonmappning misslyckades och telefonens avkodare tonmappade alla HDR-klipp till SDR först – deras ursprungliga HDR-högdagrar bevarades inte</string>
     <string name="playback_hdr_fallback">Telefonens kodare kan inte behålla den här HDR-signalen – exporten stoppades i stället för att göra om den till SDR. Välj SDR eller HLG och exportera igen.</string>

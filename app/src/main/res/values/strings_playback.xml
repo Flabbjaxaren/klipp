@@ -55,6 +55,7 @@
     <string name="playback_create_file_failed">Could not create the file</string>
     <string name="playback_write_file_failed">Could not write the file</string>
     <string name="playback_place_unreachable">%1$s could not be reached – saved to Movies/Klipp instead</string>
+    <string name="playback_ten_bit_failed">the phone couldn’t encode 10 bits, and 10 bits are chosen – nothing was saved. Choose Auto or 8 bits under Bit depth to export in 8 bits</string>
     <string name="playback_made_8bit">made in 8-bit – the 10-bit encoder failed</string>
     <string name="playback_hlg_via_sdr">the file is HLG, but the GPU\'s tone mapping failed and the phone\'s decoder tone mapped every HDR clip to SDR first – their original HDR highlights weren\'t kept</string>
     <string name="playback_hdr_fallback">The phone\'s encoder can\'t keep this HDR – the export was stopped instead of turning it into SDR. Choose SDR or HLG and export again.</string>

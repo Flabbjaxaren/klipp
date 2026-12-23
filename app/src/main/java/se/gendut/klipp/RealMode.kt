@@ -1117,7 +1117,7 @@ fun SourcePanel(
         Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundIcon(Ic.Back, stringResource(R.string.realmode_close_source)) { playing = false; onClose() }
             Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.realmode_source_title, m.name), color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(R.string.realmode_source_title, m.name), color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 // (a sound file has no picture size or frame rate: it read "0×0 · 25,00 fps")
                 Text(when {
                     m.still -> "${m.width}×${m.height} · ${stringResource(R.string.realmode_source_picture)}"

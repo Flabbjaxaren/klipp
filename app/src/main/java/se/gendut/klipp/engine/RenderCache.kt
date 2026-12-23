@@ -120,7 +120,9 @@ object RenderCache {
     )
 
     // 25: files written while a node kept the values of a LUT imported again under its name hold the old table under the new key
-    private const val VERSION = 25
+    // 26: a part begun again (stopped by playback, or failed) was rendered with the first try's used build – its first slot
+    // held the frame before the part
+    private const val VERSION = 26
     /** Chunks shorter than this merge with the neighbor (a frame on its own would just mean more clip switches). */
     private const val MIN_CHUNK = 0.25
     /** The longest piece a stretch of the timeline is rendered in (s), see [chunks]. */
@@ -1144,7 +1146,7 @@ object RenderCache {
             val src = sourcesOf(s, uriOf, short)
             FrameSnap.await(context, s, src)
             var n = 0
-            for (c in list) {
+            parts@ for (c in list) {
                 while (!canWork()) kotlinx.coroutines.delay(300)
                 // the timeline changed: what is left is rendered with the new one
                 if (generation != gen) return Result.success(n)
@@ -1173,14 +1175,18 @@ object RenderCache {
                 if (sourcesMoved(c, short, s.sequence?.let { minOf(it.width, it.height) } ?: 0)) { done += c.b - c.a; continue }
                 current = c.a to c.b
                 currentDone = 0f
-                val built = CompositionBuilder.buildFull(
+                // (a build is for one render: its effects keep count of the frames gone by – StartPinPlanner that the part's
+                // first frame is out. Used again after a stop, the frames read before the part were shown: the clip before
+                // stood on the part's first slot – paused at the cut and played, never in the export; test 606's trial)
+                fun build() = CompositionBuilder.buildFull(
                     s, uriOf, Look.NONE, overlays = false, grades = grades, hdrMode = hdrModeFor(anyHdr),
                     videoUriOf = src, previewShort = short,
                     range = (c.a - preRollFor(context, s, uriOf, c.a, export = false, short = short))..renderEnd(s, c), visibleFrom = c.a, output = renderSettings(s, short),
                     // (the blur the chunk's key was made with: the live one may have moved on – a file under the old key
                     // with the new blur showed the wrong transition once the blur went back)
                     side = side,
-                ) ?: run { done += c.b - c.a; continue }
+                )
+                var built = build() ?: run { done += c.b - c.a; continue }
                 // (test builds' prototype: a chunk keyed under one decision is never rendered under the other – the decision
                 // changed since its key was made, e.g. after an invalid attempt; the next list keys it anew)
                 if (!keyMatches(built.run, c)) {
@@ -1192,8 +1198,12 @@ object RenderCache {
                 // one more attempt if it failed (the encoder can be busy for a while, e.g. by an export)
                 var r: Result<Unit> = Result.failure(IllegalStateException())
                 var attempt = 0
+                var used = false
                 while (attempt <= 1) {
                     tmp.delete()
+                    // (its key may no longer be what a build now makes: left for the next list, as above)
+                    if (used) built = build()?.takeIf { keyMatches(it.run, c) } ?: run { done += c.b - c.a; continue@parts }
+                    used = true
                     tmp = File(d, "${c.hash}-${System.nanoTime()}.tmp")
                     // playback that begins in the middle of the chunk stops it (the render takes decoders and GPU from the
                     // picture), and so does a change that makes the chunk unwanted; otherwise it is rendered again from its

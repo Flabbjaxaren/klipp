@@ -268,7 +268,7 @@ private fun RawCard(f: RawSources.File, order: Int, onClick: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) { Text("$order", color = K.OnPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
         }
-        Text(f.name, color = K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp))
+        Text(f.name, color = K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp))
         val meta = listOfNotNull(
             thumb?.let { if (it.rotation % 180 != 0) "${it.height}×${it.width} · ${"%.0f".format(it.fps)} fps" else "${it.width}×${it.height} · ${"%.0f".format(it.fps)} fps" },
             if (f.bytes >= 1e9) "%.1f GB".format(f.bytes / 1e9) else "%.0f MB".format(f.bytes / 1e6),

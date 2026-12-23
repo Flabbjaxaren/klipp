@@ -203,6 +203,7 @@ object VideoPipeline {
                     MimeTypes.VIDEO_AV1 -> MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10
                     else -> return@runCatching null
                 }
+                if (!tenBitInput) return@runCatching null
                 androidx.media3.transformer.EncoderUtil.getSupportedEncoders(mime).firstNotNullOfOrNull { info ->
                     val level = androidx.media3.transformer.EncoderUtil.findHighestSupportedEncodingLevel(info, mime, profile)
                     if (level != androidx.media3.transformer.EncoderUtil.LEVEL_UNSET) profile to level else null
@@ -211,6 +212,23 @@ object VideoPipeline {
         }
     }
     private val profileCache = HashMap<String, Pair<Int, Int>?>()
+
+    /**
+     * Whether the phone can make the buffers a 10-bit encoder is fed through (RGBA_1010102, drawn by the GPU, read by the
+     * encoder). Some list Main10 and can't: the Galaxy S21 Ultra's graphics memory refuses them, and every 10-bit export
+     * there failed on its first frame ("glError: out of memory") and was made in 8-bit after the dialog had said 10. One is
+     * made and let go – asking (isSupported) answers yes on that phone too.
+     */
+    val tenBitInput: Boolean by lazy {
+        try {
+            android.hardware.HardwareBuffer.create(1920, 1080, android.hardware.HardwareBuffer.RGBA_1010102, 1,
+                android.hardware.HardwareBuffer.USAGE_VIDEO_ENCODE or android.hardware.HardwareBuffer.USAGE_GPU_COLOR_OUTPUT).close()
+            true
+        } catch (e: IllegalArgumentException) {
+            se.gendut.klipp.CrashReport.note("no 10-bit encoder input on this phone – 8-bit")
+            false
+        } catch (e: Throwable) { true } // (can't tell: the export finds out)
+    }
 
     /** The codec for 10-bit SDR: HEVC if it supports Main10, otherwise AV1, otherwise none (null). */
     fun tenBitCodec(preferred: String): String? = when {

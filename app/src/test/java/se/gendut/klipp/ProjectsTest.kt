@@ -1,5 +1,7 @@
 package se.gendut.klipp
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
@@ -55,6 +57,9 @@ class FakeProjects : ProjectsBackend {
     override fun backupInfo(id: String) = info
     var kept = emptyList<Pair<String, String>>()
     override fun keptFiles() = kept
+    var failure by androidx.compose.runtime.mutableStateOf<PackageFailure?>(null)
+    override val packageFailure get() = failure
+    override fun dismissPackageFailure() { failure = null }
     override fun dropKept(key: String) { log += "dropKept $key" }
 }
 
@@ -64,6 +69,30 @@ class FakeProjects : ProjectsBackend {
 @Config(sdk = [35])
 class ProjectsTest {
     @get:Rule val rule = createComposeRule()
+
+    /** A package with media that failed: the project is said to be safe, and the way without media is offered. */
+    @Test fun aFailedPackageSaysTheProjectIsSafe() {
+        val fake = FakeProjects().apply { failure = PackageFailure("p1", "Sommar", "the reason") }
+        rule.setContent { KlippTheme { PackageFailedDialog(fake) } }
+        rule.waitForIdle()
+        rule.onNodeWithText("the reason").assertIsDisplayed()
+        rule.onNodeWithText(Str.t(R.string.projectsscreen_package_failed_safe, "Sommar")).assertIsDisplayed()
+        rule.onNodeWithTag("packageFailed:without").assertIsDisplayed()
+        rule.onNodeWithText(Str.t(R.string.projectsscreen_close)).performClick()
+        rule.waitForIdle()
+        org.junit.Assert.assertNull(fake.failure)
+    }
+
+    /** The heading keeps its room on a narrow phone: the import button gives way (it said only "All"). */
+    @Test fun theHeadingIsWholeOnANarrowPhone() {
+        rule.setContent { KlippTheme { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.width(320.dp)) { ProjectsScreen(FakeProjects()) {} } } }
+        rule.waitForIdle()
+        val r = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        rule.onNodeWithTag("allProjects").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(r)
+        org.junit.Assert.assertFalse(r.single().hasVisualOverflow)
+        org.junit.Assert.assertFalse(r.single().isLineEllipsized(0))
+        rule.onNodeWithText(Str.t(R.string.projectsscreen_import_short)).assertIsDisplayed()
+    }
 
     /** A file a failed export couldn't put back shows on the page; removing it asks first. */
     @Test fun keptFileShownAndRemovedOnlyWhenConfirmed() {

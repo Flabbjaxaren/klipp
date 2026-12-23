@@ -176,7 +176,8 @@ fun ToolTabs(tabs: List<ToolTab>, selected: Int, onSelect: (Int) -> Unit, modifi
                         t.label, color = { name }, maxLines = 1,
                         style = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, fontFamily = Type.Plain),
                         autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 11.sp, stepSize = 0.5.sp),
-                        modifier = Modifier.padding(horizontal = 2.dp),
+                        // (the row's round corners cut the first and last name when they filled their cells)
+                        modifier = Modifier.padding(horizontal = 6.dp),
                     )
                 }
             }

@@ -583,7 +583,7 @@ private fun MediaCard(m: MediaInfo, uri: Uri?, used: Int, picked: Boolean, proRe
                 else androidx.compose.material3.Icon(Ic.Check, null, tint = K.OnPrimary, modifier = Modifier.size(18.dp))
             }
         }
-        Text(m.name, color = K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(10.dp))
+        Text(m.name, color = K.OnSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.padding(10.dp))
     }
 }
 
@@ -632,7 +632,7 @@ private fun TextEditingFiles(lib: MediaLibrary, onOpen: (MediaInfo) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 androidx.compose.material3.Icon(if (m.hasVideo) Ic.Film else Ic.Audio, null, tint = K.OnSurfaceVar, modifier = Modifier.size(20.dp))
-                Text(m.name, color = K.OnSurface, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                Text(m.name, color = K.OnSurface, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
                 Text(durText(m.duration), color = K.OnSurfaceVar, fontSize = 12.sp)
             }
@@ -770,7 +770,7 @@ private fun MediaTable(
                             androidx.compose.material3.Icon(Ic.Note, null, tint = K.OnSurfaceVar, modifier = Modifier.size(15.dp))
                         } else Thumb(lib.uriOf(m.id), Modifier.fillMaxSize())
                     }
-                    Text(m.name, color = if (m.offline) K.Error else K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Text(m.name, color = if (m.offline) K.Error else K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                         modifier = Modifier.padding(start = 8.dp))
                 }
                 Row(Modifier.weight(1f).horizontalScroll(side), verticalAlignment = Alignment.CenterVertically) {

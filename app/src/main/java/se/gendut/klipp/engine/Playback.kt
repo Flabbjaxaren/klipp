@@ -2617,9 +2617,9 @@ object Exporter {
         // Freeze the two paths for this job. On older phones both resolve to OpenGL.
         val primary = VideoPipeline.toneMapMode(anyHdr, false)
         val alternate = VideoPipeline.toneMapMode(anyHdr, true)
-        val o = ExportAttempts.run(plan.effective, plan.tenBit, anyHdr && primary != alternate) { a ->
+        val o = ExportAttempts.run(plan.effective, plan.tenBit, anyHdr && primary != alternate, eightBitAllowed = settings.bitDepth != 10) { a ->
             last?.let { r ->
-                if (plan.tenBit && !a.tenBit && !a.hdrFallback) se.gendut.klipp.CrashReport.note("10-bit export failed (${r.exceptionOrNull()?.message}) – 8-bit")
+                if (plan.tenBit && !a.tenBit && !a.hdrFallback) se.gendut.klipp.CrashReport.note("10-bit export failed (${causesOf(r.exceptionOrNull())}) – 8-bit")
                 fx.free(fx.takeAll())
             }
             exportOnce(context, s, uriOf, name, look, master, grades, fx, if (a.hdrFallback) alternate else primary, a.settings, a.tenBit, side, onProgress, mix)
@@ -2628,6 +2628,13 @@ object Exporter {
         if (o.result.isSuccess && o.usedAlternateTone) {
             val method = if (alternate == Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC) "MediaCodec" else "OpenGL"
             lastResult = listOfNotNull(lastResult, Str.t(R.string.playback_tone_fallback, method)).joinToString(" · ")
+        }
+        // (10 bits chosen by hand: an 8-bit file isn't what was asked for – nothing is saved, and it is said what to choose)
+        if (o.tenBitRefused) {
+            se.gendut.klipp.CrashReport.note("10-bit export failed (${causesOf(o.result.exceptionOrNull())}) – 10 bits were chosen, no 8-bit file made")
+            // (another reason – the sound, a file that can't be read: said as it is)
+            if (!ExportAttempts.videoFailed(o.result.exceptionOrNull())) return o.result
+            return Result.failure(IllegalStateException(Str.t(R.string.playback_ten_bit_failed), o.result.exceptionOrNull()))
         }
         if (o.eightBit) lastResult = listOfNotNull(lastResult, Str.t(R.string.playback_made_8bit)).joinToString(" · ")
         return o.result
@@ -2676,8 +2683,9 @@ object Exporter {
             return Result.failure(e)
         }
         lastHlgNotes = notes
+        fun build() = CompositionBuilder.buildFull(s, uriOf, look, master, grades = grades, fx = fx, hdrMode = hdrMode, output = settings, side = side, continuous = mix, hdrKeep = hdrKeep, hlgNotes = notes)
         val built = try {
-            CompositionBuilder.buildFull(s, uriOf, look, master, grades = grades, fx = fx, hdrMode = hdrMode, output = settings, side = side, continuous = mix, hdrKeep = hdrKeep, hlgNotes = notes)
+            build()
         } catch (e: CompositionBuilder.HdrBlackMissing) { return Result.failure(IllegalStateException(Str.t(R.string.playback_hdr_black_missing))) } ?: return Result.failure(IllegalStateException(Str.t(R.string.playback_timeline_empty)))
         val comp = built.composition
         // (test builds' prototype: the build's run – its file is not published if the run is invalid, see exportTo)
@@ -2713,12 +2721,17 @@ object Exporter {
         // an HLG file while the titles were placed for PQ)
         hdrKeep?.let { androidx.media3.transformer.KlippHdrOutput.set(out.absolutePath, if (it.pq) androidx.media3.common.C.COLOR_TRANSFER_ST2084 else androidx.media3.common.C.COLOR_TRANSFER_HLG) }
         try {
-            val r = exportTo(context, comp, out, name, st, tenBit, expect, onProgress, date, run, hdrKeep?.pq == true)
+            // (test builds' prototype: its run belongs to the build – not made anew)
+            val anew: () -> Composition? = { if (run?.prototype == true) null else { fx.free(fx.takeAll()); build()?.composition } }
+            val r = exportTo(context, comp, out, name, st, tenBit, expect, onProgress, date, run, hdrKeep?.pq == true, anew)
             val e = r.exceptionOrNull() as? androidx.media3.transformer.ExportException
             if (st.uncapped && e != null && !TimeMap.isInvalidAttempt(e) && run?.invalid == null && e.errorCode in androidx.media3.transformer.ExportException.ERROR_CODE_ENCODER_INIT_FAILED..androidx.media3.transformer.ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED) {
                 se.gendut.klipp.CrashReport.note("export: the encoder refused ${st.bitrateMbps} Mbit/s (lists $listed) – again at its highest")
                 out.delete()
-                return exportTo(context, comp, out, name, st.copy(uncapped = false), tenBit, expect, onProgress, date, run, hdrKeep?.pq == true)
+                // (a build of its own: the first one's effects have begun to count its frames, see RenderCache)
+                fx.free(fx.takeAll())
+                val again = build() ?: return r
+                return exportTo(context, again.composition, out, name, st.copy(uncapped = false), tenBit, expect, onProgress, date, again.run, hdrKeep?.pq == true, anew)
             }
             return r
         } finally {
@@ -2805,10 +2818,12 @@ object Exporter {
 
     private suspend fun exportTo(context: Context, comp: Composition, out: File, name: String, st: ExportSettings, tenBit: Boolean, expect: Pair<Int, Int>?, onProgress: (Int) -> Unit, date: Long? = null,
                                  /** Test builds' prototype: the build's run (null with it off). */
-                                 run: TimeMap.Run? = null, pq: Boolean = false): Result<Uri> {
+                                 run: TimeMap.Run? = null, pq: Boolean = false,
+                                 /** The composition built anew, for another try (see [transform]). */
+                                 rebuild: (() -> Composition?)? = null): Result<Uri> {
         val filmProgress = withContext(Dispatchers.Main.immediate) { ExportJobs.filmProgress() }
         filmFallbacks = FilmGl.colorOnly.get()
-        val result = transform(context, comp, out, st, tenBit, expect = expect, onFilmProgress = filmProgress, onProgress = onProgress)
+        val result = transform(context, comp, out, st, tenBit, expect = expect, onFilmProgress = filmProgress, rebuild = rebuild, onProgress = onProgress)
         result.exceptionOrNull()?.let { return Result.failure(it) }
         // (test builds' prototype: a run made invalid while the file was made – also after its last frame, before an error
         // in the chain could stop the encode – is never published: checked here, after the encode, before the save)
@@ -2915,12 +2930,14 @@ object Exporter {
     internal suspend fun transform(
         context: Context, comp: Composition, out: File, st: ExportSettings, tenBit: Boolean, note: Boolean = true, expect: Pair<Int, Int>? = null,
         /** The pre-render: every file with the same color description, whatever its first item is (see [OneColorEncoders]). */
-        oneColor: Boolean = false, onFilmProgress: ((Int?) -> Unit)? = null, onProgress: (Int) -> Unit,
+        oneColor: Boolean = false, onFilmProgress: ((Int?) -> Unit)? = null,
+        /** The composition built anew for the retry below: a build's effects have counted the first try's frames. */
+        rebuild: (() -> Composition?)? = null, onProgress: (Int) -> Unit,
     ): Result<Unit> {
         // Prepare the actual export nodes before Transformer starts its no-output timer.
         // Cache renders can use a different input resolution and have their own progress.
         if (note) prepareFilm(context, comp, expect, onFilmProgress)
-        suspend fun encode(): Result<Unit> = withContext(Dispatchers.Main) {
+        suspend fun encode(comp: Composition): Result<Unit> = withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { cont ->
                 // Snapdragon: the encoding threads on the big cores while the job runs (see Perf.Boost)
                 val boost = Perf.Boost(context)
@@ -2933,8 +2950,9 @@ object Exporter {
                     // Dolby Vision through Android's muxer, which writes the Dolby Vision configuration (profile 8.4,
                     // level) into the MP4 – Media3's own muxer leaves it out
                     .apply { if (st.codec == MimeTypes.VIDEO_DOLBY_VISION) setMuxerFactory(androidx.media3.transformer.FrameworkMuxer.Factory()) }
-                    // floating point in the whole chain; with 10-bit an RGBA_1010102 surface into the encoder
-                    .setVideoFrameProcessorFactory(VideoPipeline.processorFactory(tenBit, requireTenBit = st.hlg))
+                    // floating point in the whole chain; with 10-bit an RGBA_1010102 surface into the encoder – or a failed
+                    // attempt (8 bits into a 10-bit file would be said to be 10; the 8-bit attempt after it says what it is)
+                    .setVideoFrameProcessorFactory(VideoPipeline.processorFactory(tenBit, requireTenBit = st.hlg || tenBit))
                     .addListener(object : Transformer.Listener {
                         // keeping HDR: Media3 falls back to tone mapping when no encoder takes the transfer – a file the
                         // user didn't choose, with titles placed for HDR. Refused: stopped, nothing saved (review of 519;
@@ -2952,7 +2970,7 @@ object Exporter {
                             if (fellBack) { if (cont.isActive) cont.resume(Result.failure(IllegalStateException(Str.t(R.string.playback_hdr_fallback)))); return }
                             // what the file actually became (the encoder's choice when it cannot do exactly what was requested)
                             val r = exportResult
-                            if (note) lastResult = shownSize(expect, r.width, r.height).let { (w, h) -> "${w}×$h" } + (if (r.averageVideoBitrate > 0) " · ${"%.0f".format(r.averageVideoBitrate / 1e6)} Mbit/s" else "") +
+                            if (note) lastResult = shownSize(expect, r.width, r.height).let { (w, h) -> "${w}×$h" } + (if (r.averageVideoBitrate > 0) " · ${rateText(r.averageVideoBitrate)}" else "") +
                                 (sizeMismatch(expect, r.width, r.height)?.let { " · $it" } ?: "")
                             if (note) se.gendut.klipp.CrashReport.note("export done: ${r.width}×${r.height}, requested ${"%.1f".format(st.bitrateMbps)} Mbit/s, got ${"%.1f".format(r.averageVideoBitrate / 1e6)} Mbit/s, ${r.videoEncoderName} ${st.codec.substringAfter('/')}${if (tenBit) " 10-bit" else ""}")
                             if (cont.isActive) cont.resume(Result.success(Unit))
@@ -2996,13 +3014,15 @@ object Exporter {
         // The encoder can silently lose output during a process suspension.
         // Retry only that failure, before publishing, with unchanged settings.
         // A cancelled job must not start another Transformer.
-        val first = encode()
+        val first = encode(comp)
         val loss = first.exceptionOrNull()?.cause as? androidx.media3.transformer.ExportException.MissingVideoFrames
             ?: return first
         se.gendut.klipp.CrashReport.note("export: ${loss.message} – discarding incomplete file")
         if (!note || !withContext(Dispatchers.IO) { !out.exists() || out.delete() }) return first
         kotlinx.coroutines.delay(250)
-        val second = encode()
+        val fresh = (if (rebuild != null) rebuild() else comp) ?: return first
+        if (rebuild != null) prepareFilm(context, fresh, expect, onFilmProgress)
+        val second = encode(fresh)
         if (second.exceptionOrNull()?.cause is androidx.media3.transformer.ExportException.MissingVideoFrames) {
             withContext(Dispatchers.IO) { out.delete() }
         }

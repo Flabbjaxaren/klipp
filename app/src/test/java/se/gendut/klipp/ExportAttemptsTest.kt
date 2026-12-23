@@ -33,6 +33,31 @@ class ExportAttemptsTest {
         assertEquals("the plan's codec", MimeTypes.VIDEO_H265, tried[1].settings.codec)
     }
 
+    /** 10 bits chosen by hand (test 606's trial): no 8-bit file in its place. */
+    @Test fun tenBitsChosenByHandNeverBecomeAnEightBitFile() {
+        val tried = mutableListOf<ExportAttempts.Attempt>()
+        val o = runBlocking { ExportAttempts.run(plan, tenBit = true, anyHdr = true, eightBitAllowed = false) { a ->
+            tried += a; if (a.tenBit) Result.failure(IllegalStateException("encoder")) else Result.success("file") } }
+        assertTrue(o.tenBitRefused && o.result.isFailure && !o.eightBit)
+        assertTrue("the other tone mapping is still tried, in 10 bits", tried.size == 2 && tried.all { it.tenBit })
+        val save = runBlocking { ExportAttempts.run(plan, tenBit = true, anyHdr = false, eightBitAllowed = false) { Result.failure<String>(ExportAttempts.SaveFailed(java.io.IOException("full"))) } }
+        assertFalse("a full card isn't the encoder's fault", save.tenBitRefused)
+    }
+
+    /** A file that changed while it was read isn't the encoder's fault: no other attempt, its own message. */
+    @Test fun aChangedSourceIsNotTriedAgain() {
+        val (o, tried) = attempts(anyHdr = true) { Result.failure(se.gendut.klipp.engine.SourceChangedException("changed")) }
+        assertEquals(1, tried.size)
+        assertEquals("changed", o.result.exceptionOrNull()?.message)
+        assertFalse(ExportAttempts.videoFailed(o.result.exceptionOrNull()))
+    }
+
+    @Test fun aLowBitRateIsNotSaidToBeZero() {
+        assertEquals("95 kbit/s", se.gendut.klipp.engine.rateText(95_000))
+        assertEquals("1 Mbit/s", se.gendut.klipp.engine.rateText(1_200_000))
+        assertEquals("12 Mbit/s", se.gendut.klipp.engine.rateText(12_000_000))
+    }
+
     @Test fun aFailedSaveIsNotEncodedAgain() {
         // the file was made; only the copy where it goes failed: no re-encode (in 8-bit) for it, its own error said
         val (o, tried) = attempts(anyHdr = true) { Result.failure(ExportAttempts.SaveFailed(java.io.IOException("the card is full"))) }

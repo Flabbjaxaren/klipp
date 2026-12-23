@@ -113,9 +113,10 @@ internal fun SheetGrip() {
 internal fun ClipSheetHead(title: String, subtitle: String?, state: EditorState, undo: Boolean, onDone: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 4.dp), verticalArrangement = Arrangement.Center) {
-            Text(title, color = K.OnSurface, fontSize = 23.sp, lineHeight = 27.sp, fontFamily = Type.Heavy, maxLines = 1, softWrap = false,
+            // (cut in the middle: takes from one camera differ in their last digits)
+            Text(title, color = K.OnSurface, fontSize = 23.sp, lineHeight = 27.sp, fontFamily = Type.Heavy, maxLines = 1, softWrap = false, overflow = TextOverflow.MiddleEllipsis,
                 modifier = Modifier.testTag("sheet:title"))
-            if (subtitle != null) Text(subtitle, color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            if (subtitle != null) Text(subtitle, color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                 modifier = Modifier.testTag("sheet:subtitle"))
         }
         if (undo) {

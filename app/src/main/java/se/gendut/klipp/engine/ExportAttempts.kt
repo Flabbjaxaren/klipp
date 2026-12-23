@@ -17,10 +17,15 @@ internal object ExportAttempts {
     class SaveFailed(cause: Throwable) : Exception(cause.message, cause)
 
     /** The export's result, and whether it came from the 8-bit attempt after the 10-bit encode failed. */
-    data class Outcome<T>(val result: Result<T>, val eightBit: Boolean, val usedAlternateTone: Boolean)
+    data class Outcome<T>(val result: Result<T>, val eightBit: Boolean, val usedAlternateTone: Boolean,
+        /** The 10-bit encode failed and 8 bits weren't allowed (10 chosen by hand): no file was made. */
+        val tenBitRefused: Boolean = false)
 
-    /** [st]: the plan's settings ([ExportPlan.effective]), [tenBit] the plan's; [once] makes one attempt. */
-    suspend fun <T> run(st: ExportSettings, tenBit: Boolean, anyHdr: Boolean, once: suspend (Attempt) -> Result<T>): Outcome<T> {
+    /**
+     * [st]: the plan's settings ([ExportPlan.effective]), [tenBit] the plan's; [once] makes one attempt. [eightBitAllowed]:
+     * whether a failed 10-bit encode may become an 8-bit file (Auto) – not when 10 bits were chosen by hand.
+     */
+    suspend fun <T> run(st: ExportSettings, tenBit: Boolean, anyHdr: Boolean, eightBitAllowed: Boolean = true, once: suspend (Attempt) -> Result<T>): Outcome<T> {
         suspend fun encode(settings: ExportSettings, ten: Boolean): Outcome<T> {
             val first = once(Attempt(settings, ten, hdrFallback = false))
             val alternate = anyHdr && retryable(first)
@@ -28,6 +33,7 @@ internal object ExportAttempts {
             return Outcome(result, tenBit && !ten, alternate)
         }
         val first = encode(st, tenBit)
+        if (tenBit && !eightBitAllowed && retryable(first.result)) return first.copy(tenBitRefused = true)
         val final = if (tenBit && retryable(first.result))
             encode(st.copy(hdr = false, hlg = false, dolby = false, bitDepth = 8), false)
         else first
@@ -40,9 +46,22 @@ internal object ExportAttempts {
      * baseline and saved as if the prototype had made it.
      */
     fun retryable(r: Result<*>): Boolean = r.exceptionOrNull().let {
-        it != null && it !is kotlinx.coroutines.CancellationException && it !is SaveFailed && !TimeMap.isInvalidAttempt(it)
+        it != null && it !is kotlinx.coroutines.CancellationException && it !is SaveFailed && it !is SourceChangedException && !TimeMap.isInvalidAttempt(it)
+    }
+
+    /** [e] came from encoding or drawing the video – where 10 bits can be the reason (not the sound, the reading or the card). */
+    fun videoFailed(e: Throwable?): Boolean = (e as? androidx.media3.transformer.ExportException)?.errorCode.let {
+        it != null && it in androidx.media3.transformer.ExportException.ERROR_CODE_ENCODER_INIT_FAILED..androidx.media3.transformer.ExportException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
     }
 
     /** [r] with a failed save's own error (the cause [SaveFailed] carries). */
     fun <T> saved(r: Result<T>): Result<T> = (r.exceptionOrNull() as? SaveFailed)?.let { Result.failure(it.cause ?: it) } ?: r
 }
+
+/** An encoded file's bit rate as text (bit/s): below 1 Mbit/s in kbit/s – a still or synthetic picture said "0 Mbit/s". */
+internal fun rateText(bitsPerSecond: Int): String =
+    if (bitsPerSecond < 1_000_000) "%.0f kbit/s".format(bitsPerSecond / 1e3) else "%.0f Mbit/s".format(bitsPerSecond / 1e6)
+
+/** An error with what caused it, for the log: Media3's own message ("Video frame processing error") hides the reason. */
+internal fun causesOf(e: Throwable?): String =
+    generateSequence(e) { it.cause }.take(6).joinToString(" ← ") { "${it.javaClass.simpleName}: ${it.message}" }.take(600)
