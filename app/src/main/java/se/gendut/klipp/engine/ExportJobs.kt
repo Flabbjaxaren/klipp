@@ -215,7 +215,7 @@ object ExportJobs {
         val published = ExportGuard.isPublished(c)
         val error = result?.exceptionOrNull()
         val end = when {
-            result?.isSuccess == true || published -> Status(p.id, p.name, Phase.SAVED, 100, message = Exporter.lastResult, uri = result?.getOrNull() ?: p.soundMime?.let { ExportGuard.file(c) }, soundMime = p.soundMime,
+            result?.isSuccess == true || published -> Status(p.id, p.name, Phase.SAVED, 100, message = Exporter.lastResult, uri = result?.getOrNull() ?: ExportGuard.file(c), soundMime = p.soundMime,
                 place = ExportPlace.labelOf(c, result?.getOrNull() ?: ExportGuard.file(c)))
             result != null && error !is CancellationException -> Status(p.id, p.name, Phase.FAILED, message = error?.message ?: "")
             else -> Status(p.id, p.name, Phase.CANCELLED, reason = reason ?: Reason.SERVICE_STOPPED)
@@ -238,7 +238,7 @@ object ExportJobs {
             status = end
         } else {
             status = null
-            ExportGuard.keep(c, ExportGuard.Notice(p.name, saved = end.phase == Phase.SAVED, failure = if (end.phase == Phase.FAILED) end.message ?: "" else null, place = end.place, soundMime = end.soundMime, soundUri = end.uri.takeIf { end.soundMime != null }, detail = end.message.takeIf { end.phase == Phase.SAVED }))
+            ExportGuard.keep(c, ExportGuard.Notice(p.name, saved = end.phase == Phase.SAVED, failure = if (end.phase == Phase.FAILED) end.message ?: "" else null, place = end.place, fileMime = (end.soundMime ?: ExportGuard.FILM_MIME).takeIf { end.uri != null && end.phase == Phase.SAVED }, fileUri = end.uri.takeIf { end.phase == Phase.SAVED }, detail = end.message.takeIf { end.phase == Phase.SAVED }))
         }
         onEnd()
     }

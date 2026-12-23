@@ -805,8 +805,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
                   fallbackListener,
                   debugViewProvider,
                   videoSampleTimestampOffsetUs,
-                  /* hasMultipleInputs= */ assetLoaderInputTracker
-                      .hasMultipleConcurrentVideoTracks(),
+                  assetLoaderInputTracker.klippVideoInputIndices(),
                   allowedEncodingRotationDegrees,
                   maxFramesInEncoder,
                   logSessionId));
@@ -1101,23 +1100,17 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       return (outputHasAudio ? 1 : 0) + (outputHasVideo ? 1 : 0);
     }
 
-    /**
-     * Returns whether more than one {@link EditedMediaItemSequence EditedMediaItemSequences} have
-     * video tracks.
-     */
-    public boolean hasMultipleConcurrentVideoTracks() {
-      if (sequencesMetadata.size() < 2) {
-        return false;
-      }
-
-      int numberOfVideoTracks = 0;
+    /** Klipp: all video inputs in primary-first order, preserving gaps for audio-only sequences. */
+    public ImmutableList<Integer> klippVideoInputIndices() {
+      checkState(hasRegisteredAllTracks());
+      ImmutableList.Builder<Integer> indices = ImmutableList.builder();
       for (int i = 0; i < sequencesMetadata.size(); i++) {
         if (contains(
             sequencesMetadata.get(i).trackTypeToFirstAssetLoaderInputFormat, TRACK_TYPE_VIDEO)) {
-          numberOfVideoTracks++;
+          indices.add(i);
         }
       }
-      return numberOfVideoTracks > 1;
+      return indices.build();
     }
 
     /** Registers a {@link SampleExporter} for the given {@link C.TrackType trackType}. */

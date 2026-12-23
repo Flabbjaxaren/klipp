@@ -138,10 +138,13 @@ object ExportGuard {
     /**
      * What the editor says about an export that ended while no screen watched: its name, and whether its file was saved
      * ([failure]: it failed, with this error, rather than being stopped); [place]: where a saved file went, as the
-     * folder is named (ExportPlace.labelOf) – null: not known.
+     * folder is named (ExportPlace.labelOf) – null: not known. [fileUri] and [fileMime]: the saved file, to open or share.
      */
     data class Notice(val name: String, val saved: Boolean, val failure: String? = null, val place: String? = null, val detail: String? = null,
-                      val soundUri: Uri? = null, val soundMime: String? = null)
+                      val fileUri: Uri? = null, val fileMime: String? = null)
+
+    /** What a film is shared as (an export without a sound format of its own). */
+    const val FILM_MIME = "video/mp4"
 
     /** Set when the last export ended unseen (cut off with the process, ended with no screen); shown once by the editor. */
     var notice by androidx.compose.runtime.mutableStateOf<Notice?>(null)
@@ -153,7 +156,7 @@ object ExportGuard {
      */
     fun keep(c: Context, n: Notice) {
         notice = n
-        prefs(c).edit().putString("notice", n.name).putString("noticeUri", n.soundUri?.toString()).putString("noticeMime", n.soundMime).putString("noticeDetail", n.detail).putBoolean("noticeSaved", n.saved).putString("noticeInstall", installId(c))
+        prefs(c).edit().putString("notice", n.name).putString("noticeUri", n.fileUri?.toString()).putString("noticeMime", n.fileMime).putString("noticeDetail", n.detail).putBoolean("noticeSaved", n.saved).putString("noticeInstall", installId(c))
             .apply { if (n.failure != null) putString("noticeFailure", n.failure) else remove("noticeFailure") }
             .apply { if (n.place != null) putString("noticePlace", n.place) else remove("noticePlace") }.commit()
     }
@@ -359,7 +362,7 @@ object ExportGuard {
                 }
             }
             // (where a saved file went, from its own address: the place chosen may have changed since)
-            name?.let { Notice(it, saved, soundUri = file.takeIf { saved && mime != null }, soundMime = mime.takeIf { saved }, place = if (saved) ExportPlace.labelOf(c, file) else null) } ?: kept
+            name?.let { Notice(it, saved, fileUri = file.takeIf { saved }, fileMime = (mime ?: FILM_MIME).takeIf { saved && file != null }, place = if (saved) ExportPlace.labelOf(c, file) else null) } ?: kept
         }
     }
 

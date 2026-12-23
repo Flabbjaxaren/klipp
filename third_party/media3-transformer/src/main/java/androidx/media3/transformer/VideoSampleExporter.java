@@ -85,7 +85,7 @@ import org.checkerframework.checker.initialization.qual.Initialized;
       FallbackListener fallbackListener,
       DebugViewProvider debugViewProvider,
       long initialTimestampOffsetUs,
-      boolean hasMultipleInputs,
+      ImmutableList<Integer> videoInputIndices,
       ImmutableList<Integer> allowedEncodingRotationDegrees,
       int maxFramesInEncoder,
       @Nullable LogSessionId logSessionId)
@@ -150,7 +150,7 @@ import org.checkerframework.checker.initialization.qual.Initialized;
       videoGraph =
           new VideoGraphWrapper(
               context,
-              hasMultipleInputs
+              videoInputIndices.size() > 1
                   ? new MultipleInputVideoGraph.Factory(videoFrameProcessorFactory)
                   : new SingleInputVideoGraph.Factory(videoFrameProcessorFactory),
               videoGraphOutputColor,
@@ -161,20 +161,30 @@ import org.checkerframework.checker.initialization.qual.Initialized;
               initialTimestampOffsetUs,
               maxFramesInEncoder,
               renderFramesAutomatically);
-      videoGraph.initialize();
+      videoGraph.initialize(videoInputIndices);
     } catch (VideoFrameProcessingException e) {
       throw ExportException.createForVideoFrameProcessingException(e);
     }
   }
 
-  @Override
-  public GraphInput getInput(EditedMediaItem editedMediaItem, Format format, int inputIndex)
-      throws ExportException {
+  // Klipp: an image loader can feed frames as soon as its own getInput returns. The
+  // compositor waits only for registered inputs, so register even the slower loaders now.
+  /* package */ static void klippInitializeGraph(VideoGraph graph, List<Integer> inputIndices)
+      throws VideoFrameProcessingException {
     try {
-      return videoGraph.createInput(inputIndex);
-    } catch (VideoFrameProcessingException e) {
-      throw ExportException.createForVideoFrameProcessingException(e);
+      graph.initialize();
+      for (int index : inputIndices) {
+        graph.registerInput(index);
+      }
+    } catch (VideoFrameProcessingException | RuntimeException e) {
+      graph.release();
+      throw e;
     }
+  }
+
+  @Override
+  public GraphInput getInput(EditedMediaItem editedMediaItem, Format format, int inputIndex) {
+    return videoGraph.createInput(inputIndex);
   }
 
   @Override
@@ -290,28 +300,16 @@ import org.checkerframework.checker.initialization.qual.Initialized;
       videoGraph.setCompositorSettings(videoCompositorSettings);
     }
 
-    public void initialize() throws VideoFrameProcessingException {
-      videoGraph.initialize();
+    public void initialize(List<Integer> inputIndices) throws VideoFrameProcessingException {
+      klippInitializeGraph(videoGraph, inputIndices);
     }
 
     public boolean hasProducedFrameWithTimestampZero() {
       return videoGraph.hasProducedFrameWithTimestampZero();
     }
 
-    /**
-     * Returns a {@link GraphInput} object to which the {@code VideoGraph} inputs are queued.
-     *
-     * <p>This method must be called after successfully {@linkplain #initialize() initializing} the
-     * {@code VideoGraph}.
-     *
-     * <p>This method must called exactly once for every input stream.
-     *
-     * <p>If the method throws any {@link Exception}, the caller must call {@link #release}.
-     *
-     * @param inputIndex The index of the input, which could be used to order the inputs.
-     */
-    public GraphInput createInput(int inputIndex) throws VideoFrameProcessingException {
-      videoGraph.registerInput(inputIndex);
+    /** Creates the loader adapter for an input already registered during initialization. */
+    public GraphInput createInput(int inputIndex) {
       // Applies the composition effects here if there's only one input. In multiple-input case, the
       // effects are applied as a part of the video graph.
       return new VideoEncoderGraphInput(videoGraph, inputIndex, initialTimestampOffsetUs);

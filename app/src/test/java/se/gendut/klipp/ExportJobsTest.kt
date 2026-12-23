@@ -187,7 +187,7 @@ class ExportJobsTest {
         startAndRun("I bakgrunden", { _, _ -> gate.await(); Result.success(file) })
         gate.complete(Unit)
         assertNull("nothing for a screen that isn't there", ExportJobs.status)
-        assertEquals(ExportGuard.Notice("I bakgrunden", saved = true, place = Str.t(R.string.exportui_place_default)), ExportGuard.notice)
+        assertEquals(ExportGuard.Notice("I bakgrunden", saved = true, place = Str.t(R.string.exportui_place_default), fileUri = file, fileMime = "video/mp4"), ExportGuard.notice)
         assertEquals(Phase.SAVED, ExportJobs.last?.phase)
     }
 

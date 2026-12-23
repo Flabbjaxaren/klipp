@@ -160,3 +160,10 @@ and 48 kHz on a Media3 upgrade. Other encoders and passthrough are unchanged.
   running (test 600).
 - `ExportException.MissingVideoFrames` says the last time written and the last time sent, so the log tells a lost last
   frame from one lost on the way.
+
+## Register all video layers before the first frame
+
+TransformerInternal passes the video sequence indices to VideoSampleExporter. Klipp registers
+them in order at graph initialization. An image loader can queue a transparent gap before
+another loader requests its input. Waiting to register that input until then lets the compositor
+emit a frame without the bottom layer. Stream formats and effects still arrive per item.

@@ -337,6 +337,18 @@ class ProjectController(
             .map { item -> media[item]?.name ?: item.toString() }
     }.orEmpty()
 
+    /**
+     * The names of the videos in [s]'s film whose file says it is 0 s long (a single DNG developed before test 610, also
+     * inside a project package): the export left their clips out and said it was saved.
+     */
+    fun lengthlessInUse(s: Snapshot = snapshot): List<String> {
+        val media = s.media.associateBy { it.id }
+        return s.sequence?.video.orEmpty().filter { it.enabled }.flatMap { it.clips }.filter { it.enabled && it.text == null && it.item > 0 }
+            .map { it.item }.distinct().mapNotNull { media[it] }
+            .filter { m -> m.hasVideo && !m.still && m.duration <= 0.0 && uris[m.id]?.takeIf { it.scheme == "file" }?.path?.let { McrawStore.saysNoLength(File(it)) } == true }
+            .map { it.name }
+    }
+
     /** The project's own file for an item (the original, also for a ProRes source). */
     fun originalUriOf(item: Long): Uri? = uris[item]
 
@@ -2170,6 +2182,12 @@ class ProjectController(
             return
         }
         // (also when it reads the same as the one shown: a copy of a project opened unchanged is another project)
+        // (another project: nothing of the last one is selected in it. The clips' ids are each project's own and the same
+        // numbers come again – a group selected in one was still selected, as other clips, in the next one opened)
+        if (snapshotOf != currentId) {
+            state.clearSelection(); state.editingCaption = false
+            state.inspecting = false
+        }
         snapshotProject = currentId
         snapshotOf = currentId
         snapshotLost = false

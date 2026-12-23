@@ -42,6 +42,10 @@ internal fun McrawRawButton(gs: GradeState, clips: List<ColorClip>, current: Col
         value = withContext(Dispatchers.IO) { McrawStore.infoOf(ctx, current.uri) }
     }
     val i = info ?: return
+    // (a single picture developed before it got a length: made again with the same settings, the export asks for it)
+    val lengthless by produceState(false, current.uri, McrawStore.revision) {
+        value = withContext(Dispatchers.IO) { current.uri?.takeIf { it.scheme == "file" }?.path?.let { McrawStore.saysNoLength(java.io.File(it)) } == true }
+    }
     var open by remember(i) { mutableStateOf(false) }
     val toaster = LocalToaster.current
     val working = McrawStore.working
@@ -93,7 +97,7 @@ internal fun McrawRawButton(gs: GradeState, clips: List<ColorClip>, current: Col
                     // the clips' OpenDRT and film nodes read the develop's new log (no undo step: the relink has none)
                     if (newOut != i.out) gs.setAll(ids.associateWith { followDevelop(gs.of(it), i.out, newOut) }, record = false)
                 }
-            }, Modifier.testTag("raw:develop"), enabled = changed && working == null)
+            }, Modifier.testTag("raw:develop"), enabled = (changed || lengthless) && working == null)
         },
         dismissButton = { PillButton(stringResource(android.R.string.cancel), { open = false }, filled = false) },
     )

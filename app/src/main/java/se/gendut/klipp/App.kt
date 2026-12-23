@@ -476,7 +476,7 @@ private fun KlippAppContent(
     // an export that ended while no screen watched (cut off with the process, ended with the app left or closed): a
     // dialog that stays until read (a toast would be gone, or pushed aside by "Project restored") – saved only if its
     // file is whole in Movies
-    fun sendSound(uri: android.net.Uri, mime: String, share: Boolean) {
+    fun sendFile(uri: android.net.Uri, mime: String, share: Boolean) {
         val intent = if (share) android.content.Intent(android.content.Intent.ACTION_SEND)
             .setType(mime).putExtra(android.content.Intent.EXTRA_STREAM, uri)
         else android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
@@ -491,13 +491,12 @@ private fun KlippAppContent(
         androidx.compose.material3.AlertDialog(
             onDismissRequest = close,
             title = { Text(stringResource(when { n.saved -> R.string.app_export_saved_late_title; n.failure != null -> R.string.app_export_failed_title; else -> R.string.app_export_interrupted_title })) },
-            text = { androidx.compose.foundation.layout.Column { Text(if (n.failure != null) stringResource(R.string.app_export_failed, se.gendut.klipp.engine.Reasons.short(n.failure)) else if (n.saved) stringResource(R.string.app_export_saved_late, n.name, n.place ?: se.gendut.klipp.engine.ExportPlace.label(context)) + (n.detail?.let { " · $it" } ?: "") else stringResource(R.string.app_export_interrupted, n.name))
-                if (n.saved && n.soundUri != null && n.soundMime != null) {
-                    FlatTextButton(onClick = { sendSound(n.soundUri, n.soundMime, false) }, modifier = Modifier.testTag("exp:openSound")) {
-                        Text(stringResource(R.string.projectsscreen_open))
-                    }
-                    FlatTextButton(onClick = { sendSound(n.soundUri, n.soundMime, true) }, modifier = Modifier.testTag("exp:shareSound")) {
-                        Text(stringResource(R.string.sound_share))
+            text = { androidx.compose.foundation.layout.Column { Text(if (n.failure != null) stringResource(R.string.app_export_failed, se.gendut.klipp.engine.Reasons.short(n.failure)) else if (n.saved) stringResource(R.string.app_export_saved_late, n.name, n.place ?: se.gendut.klipp.engine.ExportPlace.label(context)) + (n.detail?.let { "\n$it" } ?: "") else stringResource(R.string.app_export_interrupted, n.name))
+                if (n.saved && n.fileUri != null && n.fileMime != null) {
+                    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(top = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton(stringResource(R.string.sound_share), { sendFile(n.fileUri, n.fileMime, true) }, Modifier.testTag("exp:shareFile"), icon = Ic.Share, on = true)
+                        PillButton(stringResource(R.string.projectsscreen_open), { sendFile(n.fileUri, n.fileMime, false) }, Modifier.testTag("exp:openFile"), icon = Ic.Play)
                     }
                 }
                 MessageHost(inline = true)
@@ -548,6 +547,8 @@ private fun KlippAppContent(
         c.proResFailure(snap)?.let { (n, why) -> toaster.show(Str.t(R.string.app_export_prores_failed, n, why)); return }
         // a file the film needs is missing: said, nothing made (it came out with black where the clip was, "saved")
         c.missingInUse(snap, audio = st.audio || st.soundOnly, master = mixMaster(mix)).takeIf { it.isNotEmpty() }?.let { toaster.show(Str.t(R.string.app_export_missing_media, it.joinToString(", "))); return }
+        // a developed single picture without a length: its clip would be missing from the film, "saved"
+        if (!st.soundOnly) c.lengthlessInUse(snap).takeIf { it.isNotEmpty() }?.let { toaster.show(Str.t(R.string.app_export_lengthless, it.joinToString(", "))); return }
         // everything the export reads, taken now: the job outlives this screen (and its controller)
         val uris = c.frozenUris()
         // ProRes clips still being converted: the export waits for them first
@@ -587,12 +588,13 @@ private fun KlippAppContent(
         when (j.phase) {
             se.gendut.klipp.engine.ExportJobs.Phase.SAVED -> {
                 haptics.confirm()
-                if (j.soundMime != null && !shareNext) {
+                // a sound file and, outside simple mode (which has a button of its own for it), a film: with Open and Share
+                if (!shareNext && (j.soundMime != null || (!state.simple && j.uri != null))) {
                     se.gendut.klipp.engine.ExportGuard.keep(context, se.gendut.klipp.engine.ExportGuard.Notice(
-                        j.name, true, place = j.place, detail = j.message, soundUri = j.uri, soundMime = j.soundMime))
+                        j.name, true, place = j.place, detail = j.message, fileUri = j.uri, fileMime = j.soundMime ?: se.gendut.klipp.engine.ExportGuard.FILM_MIME))
                 } else toaster.show(Str.t(R.string.app_export_saved, j.place ?: se.gendut.klipp.engine.ExportPlace.labelOf(context, j.uri)) + (j.message?.let { " · $it" } ?: ""))
                 // simple mode's Save and share: the phone's share sheet for the file
-                if (shareNext && j.soundMime != null && j.uri != null) sendSound(j.uri, j.soundMime, true)
+                if (shareNext && j.soundMime != null && j.uri != null) sendFile(j.uri, j.soundMime, true)
                 else if (shareNext) j.uri?.let { u -> runCatching {
                     context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)
                         .setType("video/*").putExtra(android.content.Intent.EXTRA_STREAM, u).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION), null)

@@ -174,7 +174,12 @@ data class OverlayItem(
     /** What the title follows, when it is not the open project's (an export's own, see ProjectSide). */
     val follow: TitleFollow.Data? = null,
 ) {
-    /** Drawn at [t]? [margin]: the preview's Float playhead can land a hair before a frame's time. */
+    companion object {
+        /** How far before a frame's time a time still means that frame (s): far less than a frame at any rate. */
+        const val MARGIN = 5e-4
+    }
+
+    /** Drawn at [t]? [margin]: the preview's Float playhead, or a time in whole microseconds, lands a hair before a frame's time. */
     fun shows(t: Double, margin: Double = 0.0) = t >= shownFrom - margin && t < shownTo - margin
     fun alpha(t: Double): Float {
         var a = ((clip?.at(t)?.opacity ?: 100.0) / 100.0).toFloat().coerceIn(0f, 1f)
@@ -924,7 +929,9 @@ class TimedOverlay(
     private val hidden = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
     private val items = allItems.filter { (it.overlay is Overlay.Caption) == captions }
 
-    fun at(t: Double): OverlayItem? = items.lastOrNull { it.shows(t) }
+    // (a frame's time comes in whole microseconds, often a hair before the frame: without the margin the first frame after a
+    // caption still had its last word, and a title could begin a frame late – the preview has had the same margin)
+    fun at(t: Double): OverlayItem? = items.lastOrNull { it.shows(t, OverlayItem.MARGIN) }
 
     /** A pinned title drawn in perspective into a frame-size image (redrawn per frame, reused). */
     private var warped: Bitmap? = null

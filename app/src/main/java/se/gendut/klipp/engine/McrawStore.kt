@@ -129,14 +129,17 @@ object McrawStore {
         return r
     }
 
-    /** Whether [f]'s video track says it is 0 s long (a file that can't be read, or doesn't say, isn't judged). */
+    /**
+     * Whether [f] has a video track without a length: Android leaves the length out of the track's format when it is 0
+     * (a file that can't be read, or has no video track, isn't judged).
+     */
     internal fun saysNoLength(f: File): Boolean = runCatching {
         val ex = android.media.MediaExtractor()
         try {
             ex.setDataSource(f.path)
             (0 until ex.trackCount).map { ex.getTrackFormat(it) }
                 .firstOrNull { it.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true }
-                ?.let { it.containsKey(android.media.MediaFormat.KEY_DURATION) && it.getLong(android.media.MediaFormat.KEY_DURATION) <= 0L } ?: false
+                ?.let { !it.containsKey(android.media.MediaFormat.KEY_DURATION) || it.getLong(android.media.MediaFormat.KEY_DURATION) <= 0L } ?: false
         } finally {
             ex.release()
         }

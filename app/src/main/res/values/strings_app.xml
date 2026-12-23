@@ -226,6 +226,7 @@
     <string name="app_hlg_tm_8bit">the video chain is 8-bit – Floating point is off in Settings</string>
     <string name="app_hlg_tm_nodes">film, LUT, HSL or an earlier OpenDRT node</string>
     <string name="app_export_missing_media">Export failed because a file is missing: %1$s. Relink it in Media first.</string>
+    <string name="app_export_lengthless">%1$s has no length and would be missing from the film. Develop the clip again, or import the RAW file again, and then export.</string>
     <string name="app_export_prores_failed">%1$s couldn\'t be converted from ProRes, so it can\'t be exported: %2$s</string>
     <string name="app_source_still_converting">%1$s is still being converted – it opens when it\'s ready</string>
     <string name="app_loop">Loop: play the film again from the start</string>
