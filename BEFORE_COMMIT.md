@@ -31,7 +31,8 @@ written there, never here.
 
 - [ ] **Every commit not yet pushed**, not only the last one: `python3 tools/release/private_check.py range origin/<branch>..HEAD`.
       A thing removed in a later commit is still in the earlier one.
-- [ ] **The finished files:** `python3 tools/release/private_check.py files <APK> <source archive> …`. Compilers put the
+- [ ] **The finished files:** `python3 tools/release/private_check.py files <APK>` and
+      `… sources <source archive> …`. Compilers put the
       folder they ran in into libraries: a new native library is built with `-ffile-prefix-map`.
 - [ ] `tools/release/verify.sh` went through to `== verified`. A find is fixed, never skipped.
 - [ ] **Texts that go out** – release notes, replies, web pages, store texts – have been through the same list and been

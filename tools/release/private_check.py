@@ -6,6 +6,7 @@
   private_check.py push              the commits about to be pushed, from git's pre-push input (hook pre-push)
   private_check.py range <a>..<b>    the added lines, file names, messages and authors of these commits
   private_check.py files <path>…     finished files: an APK or an archive is looked through inside, one level deep
+  private_check.py sources <path>…   source archives with others' code in them: this machine's own list only
   private_check.py install           puts the three hooks into this checkout (worktrees share them)
 
 The general patterns are here. The personal ones – names, addresses, serial numbers, companies not to name – are in a
@@ -37,8 +38,8 @@ def patterns():
         kind = allow if line.startswith("allow:") else source if line.startswith("source:") else own
         kind.append(re.sub(r"^(allow|source):\s*", "", line))
     if not own: sys.exit(f"private check: {LOCAL} has no patterns")
-    return [(n, re.compile(p)) for n, p in GENERAL] + [("own list", re.compile(p, re.I)) for p in own] + \
-        ([] if sys.argv[1] == "files" else [("not in our code", re.compile(p, re.I)) for p in source]), [re.compile(p, re.I) for p in allow]
+    return [(n, re.compile(p)) for n, p in GENERAL if sys.argv[1] != "sources"] + [("own list", re.compile(p, re.I)) for p in own] + \
+        ([] if sys.argv[1] in ("files", "sources") else [("not in our code", re.compile(p, re.I)) for p in source]), [re.compile(p, re.I) for p in allow]
 
 
 RULES, ALLOW = patterns() if len(sys.argv) > 1 and sys.argv[1] != "install" else ([], [])
@@ -115,7 +116,7 @@ def main():
             ref, new, _, old = l.split()
             if set(new) == {"0"}: continue
             commits([new, "--not", "--remotes"] if set(old) == {"0"} else [new, "^" + old, "--not", "--remotes"])
-    elif what == "files": files(sys.argv[2:])
+    elif what in ("files", "sources"): files(sys.argv[2:])
     else: sys.exit(__doc__)
     if found:
         print(f"PRIVATE CHECK: {len(found)} finds – stopped (BEFORE_COMMIT.md)", file=sys.stderr)
