@@ -47,6 +47,8 @@ class MainActivity : ComponentActivity() {
 
     private val keys = HardwareKeys { HardwareKeys.playPause?.invoke() }
 
+    // (an Activity's own method, open to every app: lint takes androidx.core's restriction on its override for it)
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
         if (keys.take(event.keyCode, event.action == android.view.KeyEvent.ACTION_DOWN, event.repeatCount > 0, currentFocus?.onCheckIsTextEditor() == true)) true
         else super.dispatchKeyEvent(event)
