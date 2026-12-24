@@ -315,7 +315,15 @@ object Proxies {
         val gen = formatGen
         val begun = dropSerial
         Thread({
+            // (a project just imported: thirty files looked at in a row while the first blend mode was tried held its
+            // picture back – they wait for it, ten seconds in all at most)
+            var patience = PROBE_WAIT_MS
             val picked = todo.mapNotNull { (u, m) ->
+                while (BackgroundWork.previewFirst && patience > 0) {
+                    val from = android.os.SystemClock.elapsedRealtime()
+                    Thread.sleep(minOf(40L, patience))
+                    patience -= android.os.SystemClock.elapsedRealtime() - from
+                }
                 val hdr = Perf.isHdr(context, u) == true
                 val codec = Perf.codec(context, u)
                 if (codec != null) se.gendut.klipp.CrashReport.note("media ${u.lastPathSegment}: ${codec.mime} ${codec.bitrate?.div(1_000_000)} Mbit/s hw=${codec.hardware} ${VideoPipeline.bitDepth(context, u)}-bit")
@@ -340,6 +348,8 @@ object Proxies {
             }
         }, "proxy-probe").apply { isDaemon = true }.start()
     }
+
+    private const val PROBE_WAIT_MS = 10_000L
 
     /**
      * A file known to need a proxy (a MotionCam develop: 4K, 60 fps, 10-bit) is queued now, without waiting for its

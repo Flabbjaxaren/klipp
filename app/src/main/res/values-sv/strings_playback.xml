@@ -106,4 +106,6 @@
     <string name="playback_tone_fallback">Den valda HDR-omvandlingen misslyckades. Exporten använde %1$s. Ljus och färg kan skilja sig från förhandsvisningen.</string>
     <string name="playback_decoder_failed">Uppspelningen stannade för att klippet inte kunde avkodas. Försök spela upp det igen eller använd en proxyfil.</string>
     <string name="playback_stalled">Uppspelningen fastnade. Tryck på Spela för att försöka igen.</string>
+    <string name="audio_streams_missing_read">Exporten behöver ljud som den här telefonen inte kan läsa – %1$s. Tysta de klippen eller gör om filen till ett annat format och exportera igen.</string>
+    <string name="audio_stream_unreadable">telefonen kan inte läsa det här ljudspåret</string>
 </resources>

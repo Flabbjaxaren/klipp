@@ -740,12 +740,12 @@ fun WindowEditor(clip: Long, n: GradeNode, gs: GradeState, onLive: (GradeNode) -
                     Modifier.padding(vertical = 4.dp), tag = { "win:$it" })
                 androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (w.on) {
-                        ToggleChip(stringResource(R.string.colortools_invert), w.invert, { set(w.copy(invert = !w.invert)) }, Modifier.testTag("win:inv"))
-                        ToggleChip(stringResource(R.string.colortools_show_key), keyShown, { gs.showKey = if (keyShown) null else clip to n.id }, Modifier.testTag("win:key"))
+                        ToggleChip(stringResource(R.string.colortools_invert), w.invert, { set(w.copy(invert = !w.invert)) }, Modifier.testTag("win:inv"), helpTag = "win:inv")
+                        ToggleChip(stringResource(R.string.colortools_show_key), keyShown, { gs.showKey = if (keyShown) null else clip to n.id }, Modifier.testTag("win:key"), helpTag = "win:key")
                     }
                     // a vignette: a soft inverted ellipse the size of the picture, with the gain lowered outside it – then shaped
                     // with the window's sliders and darkened/lightened with the node's gain
-                    ToggleChip(stringResource(R.string.colortools_vignette), false, { onCommit(vignette(n)) }, Modifier.testTag("win:vignette"))
+                    ToggleChip(stringResource(R.string.colortools_vignette), false, { onCommit(vignette(n)) }, Modifier.testTag("win:vignette"), helpTag = "win:vignette")
                 }
                 if (!w.on) {
                     winHint(stringResource(R.string.colortools_window_intro))

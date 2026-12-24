@@ -128,7 +128,7 @@ internal fun TopBar(
     simple: Pair<String, String>? = null,
 ) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        ShellButton(Ic.Folder, stringResource(R.string.app_projects), 22.dp, K.SurfaceHigh, Modifier.testTag("projects:open"), onClick = onProjects)
+        ShellButton(Ic.Folder, stringResource(R.string.app_projects), 22.dp, K.SurfaceHigh, Modifier.testTag("projects:open"), helpTag = "projects:open", onClick = onProjects)
         if (simple != null) {
             Column(Modifier.weight(1f).padding(horizontal = 12.dp).testTag("simpleTop")) {
                 Text(simple.first, color = K.OnSurface, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -147,7 +147,7 @@ internal fun TopBar(
             return@Row
         }
         Workspaces(pageOf, Modifier.weight(1f), onPick)
-        ShellButton(Ic.Export, stringResource(R.string.app_export), 14.dp, K.SurfaceHighest, Modifier.testTag("export"), onClick = onExport)
+        ShellButton(Ic.Export, stringResource(R.string.app_export), 14.dp, K.SurfaceHighest, Modifier.testTag("export"), helpTag = "export", onClick = onExport)
     }
 }
 
@@ -219,7 +219,7 @@ private fun Workspace(name: String, icon: ImageVector, selected: Boolean, first:
     Row(
         Modifier.pressPop(src, 0.9f).height(44.dp).defaultMinSize(minWidth = if (compact) 44.dp else 48.dp)
             .clip(RoundedCornerShape(topStart = l, bottomStart = l, topEnd = r, bottomEnd = r)).background(bg)
-            .clickable(interactionSource = src, indication = null, role = Role.Tab, onClick = onClick)
+            .combinedClickable(interactionSource = src, indication = null, role = Role.Tab, onLongClick = longHelp(name, HelpTexts.of(tag)), onClick = onClick)
             .semantics { this.selected = selected }
             .testTag(tag)
             .padding(horizontal = 12.dp),
@@ -329,7 +329,7 @@ internal fun PlayButton(state: EditorState, modifier: Modifier) {
     Box(
         Modifier.pressPop(src, 0.86f)
             .then(modifier).clip(RoundedCornerShape(playR)).background(K.Primary)
-            .clickable(interactionSource = src, indication = null) {
+            .combinedClickable(interactionSource = src, indication = null, onLongClick = longHelp(stringResource(R.string.app_play), HelpTexts.of("play"))) {
                 haptics.press()
                 if (!state.playing && state.playhead >= state.projectEnd - 0.05f) state.playhead = 0f
                 state.playing = !state.playing
@@ -353,7 +353,7 @@ internal fun TransportTime(state: EditorState, modifier: Modifier = Modifier, ce
     var tcOpen by remember { mutableStateOf(false) }
     Box(modifier, contentAlignment = if (centered) Alignment.Center else Alignment.CenterEnd) {
             Column(
-                Modifier.clip(RoundedCornerShape(12.dp)).clickable { haptics.press(); state.playing = false; tcOpen = true }
+                Modifier.clip(RoundedCornerShape(12.dp)).combinedClickable(onLongClick = longHelp(stringResource(R.string.timecode_help_title), HelpTexts.of("timecode"))) { haptics.press(); state.playing = false; tcOpen = true }
                     .padding(horizontal = 4.dp, vertical = 2.dp).testTag("timecode"),
                 horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.End,
             ) {
@@ -449,7 +449,7 @@ internal fun EditPage(
             }
             Text(stringResource(R.string.transcript_view_title), color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                 modifier = Modifier.weight(1f).padding(start = 6.dp).testTag("view:title"))
-            ShellButton(Ic.Gear, stringResource(R.string.app_app_settings), 14.dp, K.SurfaceHigh, Modifier.testTag("appSettings"), tint = K.OnSurfaceVar) { onAppSettings() }
+            ShellButton(Ic.Gear, stringResource(R.string.app_app_settings), 14.dp, K.SurfaceHigh, Modifier.testTag("appSettings"), tint = K.OnSurfaceVar, helpTag = "appSettings") { onAppSettings() }
         } else Row(
             Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(if (narrow && transcript != null) 2.dp else 4.dp),
@@ -469,7 +469,7 @@ internal fun EditPage(
                 val (label, icon) = (tools.firstOrNull { it.first == tool } ?: tools.first()).second
                 Row(
                     Modifier.height(44.dp).clip(RoundedCornerShape(14.dp)).background(K.SurfaceHigh)
-                        .clickable { haptics.press(); toolsOpen = true }.padding(start = 12.dp, end = 8.dp).testTag("tool:menu"),
+                        .combinedClickable(onLongClick = longHelp(stringResource(R.string.design_tool), HelpTexts.of("tool:menu"))) { haptics.press(); toolsOpen = true }.padding(start = 12.dp, end = 8.dp).testTag("tool:menu"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(icon, if (narrow && transcript != null) label else null, tint = K.OnSurface, modifier = Modifier.size(18.dp))
@@ -524,7 +524,7 @@ internal fun EditPage(
             }
             var modesOpen by remember { mutableStateOf(false) }
             Box {
-                ShellButton(Ic.More, stringResource(R.string.design_timeline_modes), 14.dp, K.SurfaceHigh, Modifier.testTag("modes:menu"), tint = K.OnSurfaceVar) { modesOpen = true }
+                ShellButton(Ic.More, stringResource(R.string.design_timeline_modes), 14.dp, K.SurfaceHigh, Modifier.testTag("modes:menu"), tint = K.OnSurfaceVar, helpTag = "modes:menu") { modesOpen = true }
                 DropdownMenu(expanded = modesOpen, onDismissRequest = { modesOpen = false }, shape = RoundedCornerShape(20.dp), containerColor = K.SurfaceHighest) {
                     @Composable fun mode(icon: ImageVector, label: String, on: Boolean, tag: String, flip: () -> Unit) =
                         DropdownMenuItem(
@@ -585,7 +585,7 @@ internal fun EditPage(
                     }
                 }
             }
-            ShellButton(Ic.Gear, stringResource(R.string.app_app_settings), 14.dp, K.SurfaceHigh, Modifier.testTag("appSettings"), tint = K.OnSurfaceVar) { onAppSettings() }
+            ShellButton(Ic.Gear, stringResource(R.string.app_app_settings), 14.dp, K.SurfaceHigh, Modifier.testTag("appSettings"), tint = K.OnSurfaceVar, helpTag = "appSettings") { onAppSettings() }
         }
       }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -854,7 +854,7 @@ internal fun DockItems(items: List<DockItem>, modifier: Modifier = Modifier) {
 private fun DockScroll(onBack: () -> Unit, content: @Composable RowScope.() -> Unit) {
     val scroll = rememberScrollState()
     Row(Modifier.fillMaxSize().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        RoundIcon(Ic.Back, stringResource(R.string.app_back), modifier = Modifier.size(44.dp, 56.dp)) { onBack() }
+        RoundIcon(Ic.Back, stringResource(R.string.app_back), modifier = Modifier.size(44.dp, 56.dp), helpTag = "dock:back") { onBack() }
         Row(
             Modifier.weight(1f).fillMaxHeight().sideScroll(scroll).padding(start = 2.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically, content = content,
@@ -1058,7 +1058,7 @@ private fun ClipDock(state: EditorState) {
         } else if (r == DockRow.VOLUME) Row(Modifier.fillMaxSize().padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             // the clip's level, set freely: heard while dragging, saved on release (keyframes are in the clip's sheet).
             // The slider lies in a well of the page's surface: its track has the dock's own color
-            RoundIcon(Ic.Back, back, modifier = Modifier.size(44.dp, 56.dp)) { row(DockRow.NONE) }
+            RoundIcon(Ic.Back, back, modifier = Modifier.size(44.dp, 56.dp), helpTag = "dock:back") { row(DockRow.NONE) }
             // (a video clip's sound is in its linked sound clips: the slider shows the first one's level and sets them all)
             val targets = state.selected?.let { state.levelTargets(it) }.orEmpty()
             val p = targets.firstOrNull()?.let { id -> state.props?.props(id) }
@@ -1078,7 +1078,7 @@ private fun ClipDock(state: EditorState) {
             LabelPicker(sel?.label) { l -> state.selected?.let { haptics.confirm(); state.setLabel(listOf(it), l); row(DockRow.NONE) } }
         } else if (r == DockRow.FREEZE) Row(Modifier.fillMaxSize().padding(start = 4.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             // freeze frame at the playhead: choose how long the frame is held (the four lengths share the row)
-            RoundIcon(Ic.Back, back, modifier = Modifier.size(44.dp, 56.dp)) { row(DockRow.NONE) }
+            RoundIcon(Ic.Back, back, modifier = Modifier.size(44.dp, 56.dp), helpTag = "dock:back") { row(DockRow.NONE) }
             Text(stringResource(R.string.app_freeze), color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(horizontal = 6.dp))
             for (sec in listOf(1f, 2f, 3f, 5f)) {
                 DockStep(stringResource(R.string.app_seconds, sec.toInt()), false, "freeze:${sec.toInt()}", Modifier.weight(1f), tight = true) {
@@ -1086,7 +1086,7 @@ private fun ClipDock(state: EditorState) {
                 }
             }
         } else if (r == DockRow.MAGNETIC && sel != null) {
-            DockItems(listOf(DockItem(Ic.Back, back) { row(DockRow.NONE) }) + magneticItems(state, sel))
+            DockItems(listOf(DockItem(Ic.Back, back, "dock:back") { row(DockRow.NONE) }) + magneticItems(state, sel))
         } else if (r == DockRow.BADGES) {
             // simple mode: each thing made in advanced mode; a tap opens its choices
             val items = badges.map { b ->
@@ -1094,19 +1094,19 @@ private fun ClipDock(state: EditorState) {
             }
             // (Back and five share the width; with more, Back stays and the rest scrolls – none is left out. The width
             // of each leaves one cut at the edge on a common phone: the row is seen to go on)
-            if (items.size <= 5) DockItems(listOf(DockItem(Ic.Back, back) { row(DockRow.NONE) }) + items, Modifier.testTag("badgeBar"))
+            if (items.size <= 5) DockItems(listOf(DockItem(Ic.Back, back, "dock:back") { row(DockRow.NONE) }) + items, Modifier.testTag("badgeBar"))
             else Box(Modifier.fillMaxSize().testTag("badgeBar")) {
                 DockScroll(onBack = { row(DockRow.NONE) }) { for (item in items) DockAction(item, Modifier.width(76.dp)) }
             }
         } else if (r == DockRow.MORE && simple) {
             // simple mode's More: freeze, reverse, beats, reframe and on/off (no label, copy or storyline commands)
             val items = buildList {
-                add(DockItem(Ic.Back, back) { row(DockRow.NONE) })
+                add(DockItem(Ic.Back, back, "dock:back") { row(DockRow.NONE) })
                 // (a sound clip's row is full: its badges are here)
                 if (isSound) badgeItem?.let { add(it) }
-                if (sel?.kind == ClipKind.VIDEO) add(DockItem(Ic.Freeze, stringResource(R.string.app_freeze)) { row(DockRow.FREEZE) })
+                if (sel?.kind == ClipKind.VIDEO) add(DockItem(Ic.Freeze, stringResource(R.string.app_freeze), "ctx:freeze") { row(DockRow.FREEZE) })
                 sel?.takeIf { (it.kind == ClipKind.VIDEO || it.kind == ClipKind.AUDIO || it.kind == ClipKind.MUSIC) && !it.hold }?.let { c ->
-                    add(DockItem(Ic.Reverse, stringResource(if (c.reverse) R.string.app_forward else R.string.app_reverse)) { state.toggleReverse(c.id) })
+                    add(DockItem(Ic.Reverse, stringResource(if (c.reverse) R.string.app_forward else R.string.app_reverse), "ctx:reverse") { state.toggleReverse(c.id) })
                 }
                 if (!isTitle) state.onBeatMarkers?.let { beats -> add(DockItem(Ic.Bolt, stringResource(R.string.beats_btn), "ctx:beats") { state.selected?.let { beats(it) } }) }
                 if (sel?.kind == ClipKind.VIDEO && !sel.hold) state.onReframe?.let { rf -> add(DockItem(Ic.Face, stringResource(R.string.reframe_short), "ctx:reframe") { state.selected?.let { rf(it) } }) }
@@ -1117,7 +1117,7 @@ private fun ClipDock(state: EditorState) {
         } else if (r == DockRow.MORE) {
             // the rest of the clip's actions, behind More
             val items = buildList {
-                add(DockItem(Ic.Back, back) { row(DockRow.NONE) })
+                add(DockItem(Ic.Back, back, "dock:back") { row(DockRow.NONE) })
                 // on tracks: delete and close the gap (the row's Delete leaves it; the magnetic timeline's always closes up)
                 if (!state.magnetic) add(DockItem(Ic.Ripple, stringResource(R.string.design_ripple_short), "ctx:ripple", tint = K.Error,
                     desc = stringResource(R.string.app_ripple_delete)) { state.selected?.let { row(DockRow.NONE); state.requestRemove(it, true) } })
@@ -1126,9 +1126,9 @@ private fun ClipDock(state: EditorState) {
                 if (isSound) copyItem?.let { add(it) } ?: state.onCopyToSource?.let { copy ->
                     add(DockItem(Ic.Copy, stringResource(R.string.app_copy)) { state.selected?.let { copy(it) } })
                 }
-                if (sel?.kind == ClipKind.VIDEO) add(DockItem(Ic.Freeze, stringResource(R.string.app_freeze)) { row(DockRow.FREEZE) })
+                if (sel?.kind == ClipKind.VIDEO) add(DockItem(Ic.Freeze, stringResource(R.string.app_freeze), "ctx:freeze") { row(DockRow.FREEZE) })
                 sel?.takeIf { (it.kind == ClipKind.VIDEO || it.kind == ClipKind.AUDIO || it.kind == ClipKind.MUSIC) && !it.hold }?.let { c ->
-                    add(DockItem(Ic.Reverse, stringResource(if (c.reverse) R.string.app_forward else R.string.app_reverse)) { state.toggleReverse(c.id) })
+                    add(DockItem(Ic.Reverse, stringResource(if (c.reverse) R.string.app_forward else R.string.app_reverse), "ctx:reverse") { state.toggleReverse(c.id) })
                 }
                 if (!isTitle) state.onBeatMarkers?.let { beats -> add(DockItem(Ic.Bolt, stringResource(R.string.beats_btn), "ctx:beats") { state.selected?.let { beats(it) } }) }
                 if (sel?.kind == ClipKind.VIDEO && !sel.hold) state.onReframe?.let { rf -> add(DockItem(Ic.Face, stringResource(R.string.reframe_short), "ctx:reframe") { state.selected?.let { rf(it) } }) }

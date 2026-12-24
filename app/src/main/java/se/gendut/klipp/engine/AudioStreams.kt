@@ -140,8 +140,8 @@ object AudioStreams {
      */
     private fun streamSrc(c: Context, uri: Uri, stream: Int): Src {
         val k = uri.toString()
-        val n = counts[k]?.size ?: error("the file's audio can't be read")
-        if (stream >= n) error("the file has no audio stream ${stream + 1} the phone can read")
+        val n = counts[k]?.size ?: throw NoStream("the file's audio can't be read")
+        if (stream >= n) throw NoStream("the file has no audio stream ${stream + 1} the phone can read")
         val s = Src(c, uri, player = k in byPlayer)
         val have = try { s.audioTracks().size } catch (e: Throwable) { s.release(); throw e }
         if (have != n) { s.release(); error(streamsChanged(n, have)) }
@@ -764,7 +764,8 @@ object AudioStreams {
         // the clip's sound muted, or no sound, will
         if (missing.isNotEmpty() && missing.all { (_, k, why) -> k < 0 && why == Str.t(R.string.audio_timing_unreadable) })
             Str.t(R.string.audio_unreadable_export, ExportPlan.clipList(missing.map { it.first }.distinct()))
-        else Str.t(R.string.audio_streams_missing, missing.joinToString("; ") { (name, k, why) ->
+        // (a sound track the phone can't read stays unread whatever space is freed: muting or converting helps)
+        else Str.t(if (missing.isNotEmpty() && missing.all { (_, _, why) -> why == Str.t(R.string.audio_stream_unreadable) }) R.string.audio_streams_missing_read else R.string.audio_streams_missing, missing.joinToString("; ") { (name, k, why) ->
             // (stream 0 needs a stand-in only when its timing is off: the sound of the file, put in time; −1: a file
             // whose sound couldn't be checked)
             when {
@@ -896,12 +897,16 @@ object AudioStreams {
     internal fun whyNot(e: Throwable): String = when {
         e is StandInException -> e.message ?: ""
         e.message == PcmPlacer.TOO_LONG -> Str.t(R.string.audio_standin_too_long, "%.1f".format(PcmPlacer.MAX_DATA / (2.0 * 2 * 48_000 * 3600)))
-        e.message?.contains("ENOSPC") == true -> Str.t(R.string.audio_standin_full)
+        generateSequence(e) { it.cause }.take(6).any { it.message?.contains("ENOSPC") == true } -> Str.t(R.string.audio_standin_full)
+        e is NoStream -> Str.t(R.string.audio_stream_unreadable)
         else -> e.message ?: e.javaClass.simpleName
     }
 
     /** The file changed under its address while its stand-in was made ([make]). */
     private class FileChanged : Exception("the file changed while its sound was prepared")
+
+    /** The phone doesn't list, or can't read, this sound track of the file. */
+    internal class NoStream(message: String) : Exception(message)
 
     /** A stand-in that can't be made, said in the user's words (too long for a WAV, too little space). */
     class StandInException(message: String) : java.io.IOException(message)
@@ -919,6 +924,11 @@ object AudioStreams {
     /** Space left over after a stand-in. */
     private const val SPARE = 64L * 1_000_000
 
+    /** Whether the phone has any decoder for [mime] (one that is only busy is another matter: trying again helps). */
+    private fun hasDecoder(mime: String): Boolean = runCatching {
+        android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos.any { !it.isEncoder && it.supportedTypes.any { t -> t.equals(mime, ignoreCase = true) } }
+    }.getOrDefault(true)
+
     /** Audio track [stream] (counted among the audio tracks) decoded into a 16-bit WAV that starts at the file's time 0. */
     private fun decodeToWav(c: Context, uri: Uri, stream: Int, out: File, onProgress: (Int) -> Unit = {}) {
         // the first stream by the player's reading (Media3's: the times it plays the file by, F90/F91), the device's when
@@ -926,13 +936,15 @@ object AudioStreams {
         val ex = if (stream == 0) playerSrc(c, uri) ?: Src(c, uri, player = false) else streamSrc(c, uri, stream)
         var dec: MediaDecoder? = null
         try {
-            val track = ex.audioTrack(stream) ?: error("the file has no audio stream ${stream + 1}")
+            val track = ex.audioTrack(stream) ?: throw NoStream("the file has no audio stream ${stream + 1}")
             ex.selectTrack(track)
             val fmt = ex.getTrackFormat(track)
             // uncompressed: read in the input's encoding whatever the decoder says (24-bit, big-endian – PcmSamples.RawPassthrough)
             val rawIn = if (fmt.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_RAW) PcmSamples.RawPassthrough(fmt) else null
             var said: Int? = null
-            val codec = MediaDecoder.audio(fmt.getString(MediaFormat.KEY_MIME)!!).also { dec = it }
+            val mime = fmt.getString(MediaFormat.KEY_MIME)!!
+            val codec = try { MediaDecoder.audio(mime) } catch (e: Exception) { throw if (hasDecoder(mime)) e else NoStream("no decoder for $mime") }
+            dec = codec
             // every channel of the stream (a decoder may otherwise fold 6 down to 2, and a clip's channel pick then misses)
             if (android.os.Build.VERSION.SDK_INT >= 32) fmt.setInteger(MediaFormat.KEY_MAX_OUTPUT_CHANNEL_COUNT, (if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2).coerceIn(1, 8))
             codec.configure(fmt, null, null, 0)

@@ -2062,7 +2062,9 @@ fun RoundIcon(
             .combinedClickable(enabled = enabled, interactionSource = src, indication = null, onLongClick = longHelp(desc, HelpTexts.of(helpTag))) {
                 if (haptic) haptics.press()
                 onClick()
-            },
+            }
+            // (a button that can't be pressed now still says what it is for)
+            .then(if (enabled) Modifier else Modifier.helpOnLongPress(desc, HelpTexts.of(helpTag))),
         contentAlignment = Alignment.Center
     ) {
         if (label == null) Icon(icon, desc, tint = tint, modifier = Modifier.size(24.dp))

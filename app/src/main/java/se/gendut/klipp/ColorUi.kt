@@ -251,7 +251,9 @@ fun ActionTile(label: String, icon: ImageVector, modifier: Modifier = Modifier, 
  * mark (shape and color show the state, no outline).
  */
 @Composable
-fun ToggleChip(label: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null) {
+fun ToggleChip(label: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null,
+    /** The long-press help's tag (see [HelpTexts]); null = none. */
+    helpTag: String? = null) {
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
@@ -260,7 +262,7 @@ fun ToggleChip(label: String, on: Boolean, onClick: () -> Unit, modifier: Modifi
     val fg by animateColorAsState(if (on) K.OnPrimary else K.OnSurface, label = "tcf")
     Row(
         modifier.height(44.dp).clip(RoundedCornerShape(r)).background(bg)
-            .clickable(interactionSource = src, indication = null, role = Role.Checkbox) { haptics.tick(); onClick() }
+            .combinedClickable(interactionSource = src, indication = null, role = Role.Checkbox, onLongClick = longHelp(label, HelpTexts.of(helpTag))) { haptics.tick(); onClick() }
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

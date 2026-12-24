@@ -3157,7 +3157,7 @@ private fun HeaderToggleBox(icon: androidx.compose.ui.graphics.vector.ImageVecto
     Box(
         Modifier.size(28.dp).clip(RoundedCornerShape(8.dp))
             .background(if (off) K.Error.copy(alpha = 0.16f) else Color.Transparent)
-            .clickable(onClickLabel = label, onClick = onClick)
+            .combinedClickable(onClickLabel = label, onLongClick = longHelp(label, HelpTexts.of(if (tag.startsWith("trackToggle:A")) "trackMute" else "trackEye")), onClick = onClick)
             .testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
@@ -3215,7 +3215,7 @@ private fun AddTrackRow(canVideo: Boolean, canAudio: Boolean, onAdd: (TrackKind)
             val label = stringResource(if (kind == TrackKind.VIDEO) R.string.timeline_add_video_track else R.string.timeline_add_audio_track)
             Box(
                 Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(K.SurfaceHigh)
-                    .clickable(enabled = on, onClickLabel = label) { onAdd(kind) }
+                    .combinedClickable(enabled = on, onClickLabel = label, onLongClick = longHelp(label, HelpTexts.of("addTrack"))) { onAdd(kind) }
                     .testTag("addTrack:${kind.name.lowercase()}"),
                 contentAlignment = Alignment.Center,
             ) {

@@ -106,4 +106,6 @@
     <string name="playback_tone_fallback">The selected HDR conversion failed. The export used %1$s. Brightness and color may differ from the preview.</string>
     <string name="playback_decoder_failed">Playback stopped because the clip could not be decoded. Try playing it again or use a proxy.</string>
     <string name="playback_stalled">Playback stalled. Press Play to try again.</string>
+    <string name="audio_streams_missing_read">The export needs sound that this phone can\'t read – %1$s. Mute those clips, or convert the file, then export again.</string>
+    <string name="audio_stream_unreadable">the phone can\'t read this sound track</string>
 </resources>

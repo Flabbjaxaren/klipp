@@ -7,6 +7,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -194,7 +195,7 @@ private fun GroupPill(label: String, on: Boolean, first: Boolean, last: Boolean,
         Modifier.then(if (inView) Modifier.inViewWhen(on, 20.dp) else Modifier).pressPop(src, 0.94f).height(40.dp)
             .clip(RoundedCornerShape(topStart = if (first) round else joint, bottomStart = if (first) round else joint, topEnd = if (last) round else joint, bottomEnd = if (last) round else joint))
             .background(bg)
-            .clickable(interactionSource = src, indication = null, role = Role.Tab, onClick = onClick).semantics { selected = on }
+            .combinedClickable(interactionSource = src, indication = null, role = Role.Tab, onLongClick = longHelp(label, HelpTexts.of(tag)), onClick = onClick).semantics { selected = on }
             .then(if (tag != null) Modifier.testTag(tag) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
@@ -239,7 +240,7 @@ fun HeaderToggle(label: String, on: Boolean, tag: String, onClick: () -> Unit) {
     val r by animateDpAsState(if (on) 20.dp else 12.dp, spring(0.55f, 700f), label = "htr")
     Box(
         Modifier.pressPop(src, 0.94f).height(40.dp).clip(RoundedCornerShape(r)).background(bg)
-            .clickable(interactionSource = src, indication = null, role = Role.Switch) { haptics.tick(); onClick() }
+            .combinedClickable(interactionSource = src, indication = null, role = Role.Switch, onLongClick = longHelp(label, HelpTexts.of(tag))) { haptics.tick(); onClick() }
             .semantics { stateDescription = if (on) Str.t(R.string.colortools_on) else Str.t(R.string.colortools_off) }
             .padding(horizontal = 16.dp).testTag(tag),
         contentAlignment = Alignment.Center,
@@ -252,7 +253,7 @@ fun HeaderIcon(icon: ImageVector, desc: String, tag: String, enabled: Boolean = 
     val src = remember { MutableInteractionSource() }
     Box(
         Modifier.pressPop(src, 0.88f).size(44.dp).clip(CircleShape)
-            .clickable(enabled = enabled, interactionSource = src, indication = null, role = Role.Button, onClick = onClick)
+            .combinedClickable(enabled = enabled, interactionSource = src, indication = null, role = Role.Button, onLongClick = longHelp(desc, HelpTexts.of(tag)), onClick = onClick)
             .semantics { contentDescription = desc }.testTag(tag),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, null, tint = if (enabled) K.OnSurface else K.Outline, modifier = Modifier.size(20.dp)) }
@@ -266,7 +267,7 @@ fun HeaderSwitch(on: Boolean, desc: String, tag: String, onClick: () -> Unit) {
     val track by animateColorAsState(if (on) K.Primary else K.SurfaceHighest, label = "swt")
     val knob by animateColorAsState(if (on) K.OnPrimary else K.Outline, label = "swk")
     Box(
-        Modifier.size(56.dp, 44.dp).clickable(role = Role.Switch) { haptics.tick(); onClick() }
+        Modifier.size(56.dp, 44.dp).combinedClickable(role = Role.Switch, onLongClick = longHelp(desc, HelpTexts.of(tag))) { haptics.tick(); onClick() }
             .semantics { contentDescription = desc; stateDescription = if (on) Str.t(R.string.colortools_on) else Str.t(R.string.colortools_off) }
             .testTag(tag),
         contentAlignment = Alignment.Center,
@@ -294,7 +295,7 @@ fun FooterButton(label: String, icon: ImageVector?, tag: String, modifier: Modif
     Row(
         modifier.fillMaxWidth().height(52.dp).pressPop(src, 0.96f).clip(RoundedCornerShape(r)).background(bg)
             .then(if (fill) Modifier else Modifier.border(1.5.dp, K.Outline, RoundedCornerShape(r)))
-            .clickable(interactionSource = src, indication = null, role = Role.Button) { haptics.tick(); onClick() }
+            .combinedClickable(interactionSource = src, indication = null, role = Role.Button, onLongClick = longHelp(label, HelpTexts.of(tag))) { haptics.tick(); onClick() }
             .padding(horizontal = 14.dp).testTag(tag),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {

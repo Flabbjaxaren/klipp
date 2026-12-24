@@ -188,6 +188,16 @@ class MagneticEditTest {
         assertTrue(st.magSide.disconnected.isEmpty())
     }
 
+    @Test fun aMovedConnectionPointIsAnUndoStepOfItsOwn() {
+        val st = state()
+        st.setConnectionPoint(10, 13.5f)
+        assertEquals(1, st.undoCount)
+        st.undo()
+        assertTrue(st.magSide.points.isEmpty())
+        st.redo()
+        assertEquals(1.5f, st.magSide.points[10L]!!, 1e-4f)
+    }
+
     @Test fun connectionPointAtThePlayhead() {
         val st = state()
         st.setConnectionPoint(10, 13.5f)

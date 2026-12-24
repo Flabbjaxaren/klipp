@@ -817,7 +817,7 @@ private fun NodeRow(
                 val src = remember { MutableInteractionSource() }
                 Box(
                     Modifier.pressPop(src, 0.88f).size(44.dp).clip(RoundedCornerShape(14.dp)).border(1.5.dp, K.Outline, RoundedCornerShape(14.dp))
-                        .clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onAdd).testTag("addNode"),
+                        .combinedClickable(interactionSource = src, indication = null, role = Role.Button, onLongClick = longHelp(stringResource(R.string.colorpage_new_node), HelpTexts.of("addNode")), onClick = onAdd).testTag("addNode"),
                     contentAlignment = Alignment.Center,
                 ) { Icon(Ic.Plus, stringResource(R.string.colorpage_new_node), tint = K.OnSurface, modifier = Modifier.size(18.dp)) }
             }
@@ -827,7 +827,7 @@ private fun NodeRow(
         val bg by animateColorAsState(if (more) K.Primary else K.Primary.copy(alpha = 0f), label = "gm")
         Box(
             Modifier.pressPop(src, 0.88f).size(44.dp).clip(RoundedCornerShape(14.dp)).background(bg)
-                .clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onMore).testTag("colorMore"),
+                .combinedClickable(interactionSource = src, indication = null, role = Role.Button, onLongClick = longHelp(stringResource(R.string.design_color_more), HelpTexts.of("colorMore")), onClick = onMore).testTag("colorMore"),
             contentAlignment = Alignment.Center,
         ) { Icon(Ic.Grid, stringResource(R.string.design_color_more), tint = if (more) K.OnPrimary else K.OnSurface, modifier = Modifier.size(20.dp)) }
     }
@@ -1342,7 +1342,7 @@ fun ColorViewerTools(
                 val src = remember { MutableInteractionSource() }
                 Box(
                     Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 4.dp).pressPop(src, 0.88f).size(44.dp)
-                        .clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onFullscreen).testTag("colorFullscreen"),
+                        .combinedClickable(interactionSource = src, indication = null, role = Role.Button, onLongClick = longHelp(stringResource(R.string.design_color_fullscreen), HelpTexts.of("colorFullscreen")), onClick = onFullscreen).testTag("colorFullscreen"),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(Modifier.size(32.dp).clip(CircleShape).background(Color(0x990F1012)), contentAlignment = Alignment.Center) {
@@ -1361,7 +1361,7 @@ private fun ViewerChip(label: String, icon: ImageVector, on: Boolean, tag: Strin
     val bg by animateColorAsState(if (on) K.Primary else Color(0xB20F1012), label = "vc")
     val fg = if (on) K.OnPrimary else Color.White
     Box(
-        Modifier.pressPop(src, 0.9f).height(44.dp).clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onClick).testTag(tag),
+        Modifier.pressPop(src, 0.9f).height(44.dp).combinedClickable(interactionSource = src, indication = null, role = Role.Button, onLongClick = longHelp(label, HelpTexts.of(tag)), onClick = onClick).testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -1442,7 +1442,7 @@ private fun WheelsPanel(
                 }
                 Column(Modifier.width(84.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for ((i, r) in ranges.withIndex()) {
-                        RangeButton(r.label, r.wheel, r === cur, Modifier.weight(1f).testTag("range:${r.key}")) { haptics.tick(); at = i }
+                        RangeButton(r.label, r.wheel, r === cur, Modifier.weight(1f).testTag("range:${r.key}"), "range:${r.key}") { haptics.tick(); at = i }
                     }
                 }
             }
@@ -1465,13 +1465,13 @@ private fun WheelsPanel(
 
 /** A range beside the wheel: its name; the chosen one in the accent; a dot when its wheel is off neutral. */
 @Composable
-private fun RangeButton(label: String, w: Wheel, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun RangeButton(label: String, w: Wheel, on: Boolean, modifier: Modifier, tag: String, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val bg by animateColorAsState(if (on) K.Primary else K.SurfaceHigh, label = "rb")
     val fg = if (on) K.OnPrimary else K.OnSurface
     Box(
         modifier.fillMaxWidth().pressPop(src, 0.94f).clip(RoundedCornerShape(16.dp)).background(bg)
-            .clickable(interactionSource = src, indication = null, role = Role.Tab, onClick = onClick).semantics { selected = on },
+            .combinedClickable(interactionSource = src, indication = null, role = Role.Tab, onLongClick = longHelp(label, HelpTexts.of(tag)), onClick = onClick).semantics { selected = on },
         contentAlignment = Alignment.Center,
     ) {
         // a long name shrinks to the button's width instead of being cut
@@ -2015,7 +2015,7 @@ private fun CurveChannel(name: String, color: Color, on: Boolean, used: Boolean,
     val fg = if (on) K.OnPrimary else K.OnSurface
     Row(
         modifier.fillMaxWidth().pressPop(src, 0.92f).clip(RoundedCornerShape(16.dp)).background(bg)
-            .clickable(interactionSource = src, indication = null, role = Role.Tab, onClick = onClick).semantics { selected = on },
+            .combinedClickable(interactionSource = src, indication = null, role = Role.Tab, onLongClick = longHelp(name, HelpTexts.of("curveCh")), onClick = onClick).semantics { selected = on },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
     ) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(if (on && name == "Y") fg else color)
