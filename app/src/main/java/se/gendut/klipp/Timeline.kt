@@ -355,7 +355,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
     suspend fun settleOnFrame() {
         val target = snapFrame(state.playhead.coerceAtLeast(0f))
         if (state.playing || target == state.playhead) return
-        animate(state.playhead, target, animationSpec = Springs.settle()) { v, _ -> state.playhead = v.coerceAtLeast(0f) }
+        glidePlayhead(state, target)
     }
     var dragId by remember { mutableStateOf<Long?>(null) }
     /** Selection box (hold a finger on an empty area, drag over clips): the corners in content coordinates. */
@@ -1257,7 +1257,12 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                         val a = orig?.let { anims[it.id] }
                         // linked clips (video ↔ audio) follow along while dragging
                         // several selected (lasso): the whole group follows along, tracks are kept
-                        val groupDrag = orig != null && hit is Hit.Body && tool != Tool.RAZOR && orig.id in state.multi
+                        // (a clip in a compound clip, dragged without a tap first: all of it, as the tap selects it – the
+                        // others were left behind)
+                        val pressGroup = orig?.takeIf { hit is Hit.Body && tool != Tool.RAZOR && it.id !in state.multi && state.groupMembers(it).isNotEmpty() }
+                            ?.let { state.withPartners(listOf(it.id)) }
+                        val dragIds = pressGroup ?: state.multi
+                        val groupDrag = orig != null && hit is Hit.Body && tool != Tool.RAZOR && orig.id in dragIds
                         // the magnetic timeline: the model as the gesture starts, and whether the clip is a storyline clip (its trims ripple)
                         val mag0 = magNow
                         val magLead = mag0 != null && orig != null && mag0.leadOf(orig.id) == orig.id
@@ -1266,15 +1271,15 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                         val positionTrim = mag0 != null && magLead && tool == Tool.POSITION
                         val rippleTrim = if (mag0 != null) magLead && !positionTrim else tool == Tool.RIPPLE
                         val partners: List<Pair<Clip, ClipAnim>> = if (groupDrag) {
-                            state.clips.filter { it.id in state.multi && it.id != orig.id }.mapNotNull { pc -> anims[pc.id]?.let { pc to it } }
+                            state.clips.filter { it.id in dragIds && it.id != orig.id }.mapNotNull { pc -> anims[pc.id]?.let { pc to it } }
                         } else orig?.let { o -> state.partnersOf(o).mapNotNull { pc -> anims[pc.id]?.let { pc to it } } }.orEmpty()
                         val groupMinStart = if (groupDrag) (partners.map { it.first.start } + orig.start).min() else 0f
                         // selected captions move with the group (within their limits)
-                        val groupCaps = if (groupDrag) state.multiCaptions else emptySet()
+                        val groupCaps = if (groupDrag && pressGroup == null) state.multiCaptions else emptySet()
                         // (magnetic: the captions follow their clips and make room as they do – their neighbours don't stop the drag)
                         val capRange = if (groupCaps.isNotEmpty() && mag0 == null) state.captionGroupRange(groupCaps) else null
                         val candidates = if (groupDrag) {
-                            val inGroup = state.multi
+                            val inGroup = dragIds
                             listOf(0f, state.playhead) + state.markers + state.clips.filter { it.id !in inGroup && it.id !in state.removing }.flatMap { listOf(it.start, it.end) }
                         } else state.snapCandidates(setOfNotNull(orig?.id) + partners.map { it.first.id })
                         val scroll0 = sx()
@@ -1328,6 +1333,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             // (the magnetic preview's neighbors back to where they are)
                             if (mag0 != null) magPreview(null, setOfNotNull(orig?.id) + partners.map { it.first.id })
                             if (orig != null && a != null && dragId == orig.id) {
+                                capGroupDt = null
                                 for ((pc, pa) in partners) {
                                     scope.launch { pa.start.animateTo(pc.start, Springs.settle()) }
                                     scope.launch { pa.len.animateTo(pc.length, Springs.settle()) }
@@ -1356,7 +1362,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                         var slipD = 0f
                         val rollPair = (hit as? Hit.Roll)?.let { h -> state.clips.firstOrNull { it.id == h.left }?.let { l -> state.clips.firstOrNull { it.id == h.right }?.let { r -> l to r } } }
                         var rollD = 0f
-                        val lockedHit = (orig != null && state.locked(orig.track)) || (rollPair != null && state.locked(rollPair.first.track))
+                        // (a compound clip moves whole or not at all)
+                        val lockedHit = (orig != null && state.locked(orig.track)) || pressGroup?.any { id -> state.clips.any { it.id == id && state.locked(it.track) } } == true || (rollPair != null && state.locked(rollPair.first.track))
 
                         fun beginDrag() {
                             if (orig == null || a == null) return
@@ -1364,6 +1371,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             if (slipping) return
                             dragId = orig.id
                             if (!groupDrag) { state.selected = orig.id; state.multi = emptySet(); state.multiCaptions = emptySet() }
+                            else if (pressGroup != null) { state.multiCaptions = emptySet(); state.selectedCaption = null; state.lassoSelect(pressGroup) }
                             // a storyline clip (or a group with one): the pill to keep its connected clips in place
                             if (mag0 != null && (magStory || (groupDrag && state.multi.any { mag0.isPrimary(it) })) && (hit is Hit.Body || magLead)) magDragging = true
                             haptics.tick()
@@ -2005,9 +2013,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                     val target = snapFrame(point ?: raw)
                                     // A new gesture, starting playback or opening a panel cancels this motion.
                                     flingJob = scope.launch {
-                                        animate(state.playhead, target, animationSpec = Springs.settle()) { v, _ ->
-                                            state.playhead = v.coerceAtLeast(0f)
-                                        }
+                                        glidePlayhead(state, target)
                                     }
                                 }
                                 Hit.Empty -> {
@@ -3266,3 +3272,16 @@ private const val CaptionFgArgb = 0xFFCFE3FF.toInt()
  * loop) or further on than playback moves between two pictures. Someone who scrolls away during playback is left alone.
  */
 internal fun playheadJumped(before: Float, now: Float): Boolean = now < before - 0.05f || now > before + 1f
+
+/**
+ * The playhead springs to [target]. The spring swings a little past it, but never past the film's end unless that is where
+ * it goes: there the monitor is black – a tap near the end of a short film flashed black (OnePlus 12, 0.5 s past the end).
+ */
+internal suspend fun glidePlayhead(state: EditorState, target: Float) {
+    val from = state.playhead
+    val most = glideLimit(from, target, state.projectEnd)
+    animate(from, target, animationSpec = Springs.settle()) { v, _ -> state.playhead = v.coerceIn(0f, most) }
+}
+
+/** The furthest a glide from [from] to [target] may swing in a film that ends at [end]. */
+internal fun glideLimit(from: Float, target: Float, end: Float): Float = maxOf(from, target, end, 0f)

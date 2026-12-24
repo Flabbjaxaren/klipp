@@ -14,6 +14,16 @@ object HelpTexts {
     private val BY_TAG: Map<String, Int> = mapOf(
         // playback
         "loop" to R.string.help_loop,
+        "prevFrame" to R.string.help_prev_frame,
+        "nextFrame" to R.string.help_next_frame,
+        "prevEdit" to R.string.help_prev_edit,
+        "nextEdit" to R.string.help_next_edit,
+        "view:transcript" to R.string.help_view_transcript,
+        "mode:magnet" to R.string.help_mode_magnet,
+        "mode:link" to R.string.help_mode_link,
+        "marker:add" to R.string.help_marker_add,
+        "undo" to R.string.help_undo,
+        "redo" to R.string.help_redo,
         "videoPicker:files" to R.string.help_videopicker_files,
         // color page: the tools
         "editor:Hjul" to R.string.help_editor_hjul,
@@ -178,7 +188,10 @@ object HelpTexts {
         "capWrap" to R.string.help_cap_wrap,
         "cap:Redigera" to R.string.help_cap_redigera,
         "cap:Dela" to R.string.help_cap_dela,
+        "cap:Slå ihop" to R.string.help_cap_merge,
         "cap:Ny" to R.string.help_cap_ny,
+        "cap:Ta bort" to R.string.help_cap_delete,
+        "transition:remove" to R.string.help_transition_remove,
         "safeZoneAlpha" to R.string.help_safe_zone_alpha,
         // audio
         "audioTab:mixer" to R.string.help_audio_tab_mixer,

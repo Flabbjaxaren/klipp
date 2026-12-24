@@ -59,9 +59,11 @@ internal class PackageZip(
     input: InputStream,
     private val limits: PackageLimits = PackageLimits(),
     private val check: () -> Unit = {},
+    /** How the names are written when the zip doesn't say UTF-8 itself (a sound pack zipped by an older program: [OwnSounds]). */
+    names: java.nio.charset.Charset = Charsets.UTF_8,
 ) : Closeable {
-    private val zip = ZipInputStream(input.buffered(1 shl 16))
-    private val names = HashSet<String>()
+    private val zip = ZipInputStream(input.buffered(1 shl 16), names)
+    private val seen = HashSet<String>()
     private var entries = 0
     private var entry: ZipEntry? = null
     private var entryBytes = 0L
@@ -80,7 +82,7 @@ internal class PackageZip(
         if (e == null) return null
         if (++entries > limits.maxEntries) throw PackageTooLarge("more than ${limits.maxEntries} entries")
         if (e.name.length > limits.maxNameChars) throw PackageTooLarge("an entry's name is too long")
-        if (!names.add(e.name)) throw IOException("the entry ${e.name} is there twice")
+        if (!seen.add(e.name)) throw IOException("the entry ${e.name} is there twice")
         media = !e.isDirectory && e.name.startsWith("media/")
         entryBytes = 0L
         entryLimit = limitOf(e, limits)

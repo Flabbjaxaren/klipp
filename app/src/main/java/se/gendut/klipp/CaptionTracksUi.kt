@@ -33,6 +33,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -186,14 +190,29 @@ internal fun CaptionsExisting(state: EditorState, backend: PropsBackend, onPart:
         // (in pages of [CAPTION_PAGE]: the rest behind "Show more" – they were cut off after 300 with nothing said, and a
         // long transcript's later lines couldn't be reached from here, the alpha.14 review's B08)
         var shown by remember(t.id) { androidx.compose.runtime.mutableIntStateOf(CAPTION_PAGE) }
-        for (c in lines.take(shown)) key(c.id) {
-            ListRow(formatTc(c.start), c.text.replace('\n', ' '), "caption:row:${c.id}") {
+        // search and replace: in this track, or in all of them when chosen – while something is searched for, the list
+        // holds the lines that have it
+        val find = androidx.compose.runtime.saveable.rememberSaveable(saver = CaptionFind.Saver) { CaptionFind() }
+        val several = tracks.size > 1 && !state.simple
+        val searched = if (find.allTracks && several) state.captions else lines
+        val matches = if (!find.open) emptyList() else
+            remember(searched, find.query, find.matchCase, find.wholeWords) { CaptionSearch.matches(searched, find.query, find.matchCase, find.wholeWords) }
+        if (find.open) CaptionFindPanel(state, backend, find, searched, matches, several)
+        else PillButton(stringResource(R.string.capfind_open), { haptics.tick(); find.open = true },
+            Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("capFind"), icon = Ic.Search, filled = false)
+        val searching = find.open && find.query.isNotBlank()
+        val found = matches.groupBy { it.caption }
+        val list = if (searching) searched.filter { it.id in found } else lines
+        for (c in list.take(shown)) key(c.id) {
+            val open = {
                 haptics.tick(); state.playing = false; state.playhead = c.start
                 state.clearSelection(); state.selectedCaption = c.id; state.editingCaption = true
                 onEdit()
             }
+            if (searching) CaptionFoundRow(c, found[c.id].orEmpty(), if (find.allTracks && several) tracks.firstOrNull { it.id == c.track }?.name else null, open)
+            else ListRow(formatTc(c.start), c.text.replace('\n', ' '), "caption:row:${c.id}", open)
         }
-        if (lines.size > shown) PillButton(pluralStringResource(R.plurals.captiontracks_show_more, lines.size - shown, minOf(CAPTION_PAGE, lines.size - shown), lines.size - shown),
+        if (list.size > shown) PillButton(pluralStringResource(R.plurals.captiontracks_show_more, list.size - shown, minOf(CAPTION_PAGE, list.size - shown), list.size - shown),
             { haptics.tick(); shown += CAPTION_PAGE }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("capShowMore"), filled = false)
     }
     // empty tracks: removed on request (undo brings them back)
@@ -213,6 +232,150 @@ internal fun CaptionsExisting(state: EditorState, backend: PropsBackend, onPart:
             SpringChip(stringResource(if (vis) R.string.titleui_captions_shown_all else R.string.titleui_captions_hidden_all), vis, { backend.setCaptionsVisible(!vis) }, Modifier.testTag("capAllVisible"))
         }
     }
+}
+
+/** What is searched for in the captions, and where the search stands (kept while the sheet is open, also when the phone is turned). */
+internal class CaptionFind {
+    var open by mutableStateOf(false)
+    var query by mutableStateOf("")
+    var with by mutableStateOf("")
+    var matchCase by mutableStateOf(false)
+    var wholeWords by mutableStateOf(false)
+    var allTracks by mutableStateOf(false)
+    var cursor by mutableStateOf<CaptionCursor?>(null)
+    /** A replacement is on its way to the engine: the next one waits for the texts it leaves. */
+    var busy by mutableStateOf(false)
+
+    companion object {
+        val Saver = androidx.compose.runtime.saveable.listSaver<CaptionFind, Any>(
+            save = { listOf(it.open, it.query, it.with, it.matchCase, it.wholeWords, it.allTracks) },
+            restore = { l ->
+                CaptionFind().apply {
+                    open = l[0] as Boolean; query = l[1] as String; with = l[2] as String
+                    matchCase = l[3] as Boolean; wholeWords = l[4] as Boolean; allTracks = l[5] as Boolean
+                }
+            },
+        )
+    }
+}
+
+/** A caption's text on one line with its matches marked; [current] stronger. */
+private fun markedText(text: String, ms: List<CaptionMatch>, current: CaptionMatch? = null) = androidx.compose.ui.text.buildAnnotatedString {
+    // (a line break shown as a space: the same length, so the matches stay in place)
+    append(text.replace('\n', ' '))
+    for (m in ms) if (m.end <= text.length) addStyle(
+        if (m == current) androidx.compose.ui.text.SpanStyle(color = K.OnPrimary, background = K.Primary, fontWeight = FontWeight.Bold)
+        else androidx.compose.ui.text.SpanStyle(color = K.PrimarySoft, fontWeight = FontWeight.Bold), m.start, m.end)
+}
+
+/** A line found by the search: as a row of the list, whole, with what was found marked – and its track when several are searched. */
+@Composable
+private fun CaptionFoundRow(c: UiCaption, ms: List<CaptionMatch>, track: String?, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick).testTag("caption:row:${c.id}").padding(horizontal = 6.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(formatTc(c.start), color = K.OnSurfaceVar, fontSize = 12.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, maxLines = 1, softWrap = false,
+            modifier = Modifier.widthIn(min = 96.dp).padding(end = 10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(markedText(c.text, ms), color = K.OnSurface, fontSize = 14.sp)
+            if (track != null) Text(track, color = K.OnSurfaceVar, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/**
+ * Search and replace in the captions: the words, how they are matched, the current match (the steps select its caption and
+ * put the playhead on it) and Replace for it or for all of them – each one undo step. Only texts change.
+ */
+@Composable
+private fun CaptionFindPanel(state: EditorState, backend: PropsBackend, find: CaptionFind, lines: List<UiCaption>, matches: List<CaptionMatch>, several: Boolean) {
+    val haptics = rememberHaptics()
+    val toaster = LocalToaster.current
+    val i = CaptionSearch.currentIndex(lines, matches, find.cursor)
+    val cur = matches.getOrNull(i)
+    val line = cur?.let { m -> lines.firstOrNull { it.id == m.caption } }
+    fun step(by: Int) {
+        val m = matches.getOrNull((i + by).mod(matches.size.coerceAtLeast(1))) ?: return
+        val c = lines.firstOrNull { it.id == m.caption } ?: return
+        haptics.tick()
+        find.cursor = CaptionCursor(m.caption, m.start)
+        state.playing = false; state.playhead = c.start
+        state.clearSelection(); state.selectedCaption = c.id
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(RoundedCornerShape(14.dp)).background(K.SurfaceHigh).padding(12.dp).testTag("capFindPanel"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.capfind_open), color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            FindKey(Ic.Close, stringResource(R.string.capfind_close), "capFind:close") { haptics.tick(); find.open = false }
+        }
+        FindField(find.query, stringResource(R.string.capfind_query), "capFind:query") { find.query = it; find.cursor = null }
+        FindField(find.with, stringResource(R.string.capfind_with), "capFind:with") { find.with = it }
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FindChoice(stringResource(R.string.capfind_case), find.matchCase, "capFind:case") { find.matchCase = !find.matchCase }
+            FindChoice(stringResource(R.string.capfind_words), find.wholeWords, "capFind:words") { find.wholeWords = !find.wholeWords }
+            if (several) FindChoice(stringResource(R.string.capfind_all_tracks), find.allTracks, "capFind:allTracks") { find.allTracks = !find.allTracks }
+        }
+        if (find.query.isBlank()) return@Column
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (line == null) stringResource(R.string.capfind_none) else stringResource(R.string.capfind_of, i + 1, matches.size, formatTc(line.start)),
+                color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.weight(1f).testTag("capFind:count"))
+            FindKey(Ic.KfPrev, stringResource(R.string.capfind_prev), "capFind:prev", matches.isNotEmpty()) { step(-1) }
+            FindKey(Ic.KfNext, stringResource(R.string.capfind_next), "capFind:next", matches.isNotEmpty()) { step(1) }
+        }
+        if (cur == null || line == null) return@Column
+        Text(markedText(line.text, matches.filter { it.caption == line.id }, cur), color = K.OnSurface, fontSize = 15.sp, modifier = Modifier.testTag("capFind:line"))
+        val one = CaptionSearch.plan(lines, listOf(cur), find.with)
+        val all = remember(lines, matches, find.with) { CaptionSearch.plan(lines, matches, find.with) }
+        val with = find.with
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(stringResource(R.string.capfind_one), {
+                find.busy = true
+                backend.replaceCaptionTexts(one.edits) { ok ->
+                    find.busy = false
+                    // on to the next one, past what was just put in
+                    if (ok) find.cursor = CaptionCursor(cur.caption, cur.start + with.length)
+                }
+            }, Modifier.testTag("capFind:one"), enabled = !find.busy && one.edits.isNotEmpty())
+            PillButton(stringResource(R.string.capfind_all, all.count), {
+                find.busy = true
+                backend.replaceCaptionTexts(all.edits) { ok ->
+                    find.busy = false
+                    if (ok) { find.cursor = null; toaster?.show(Str.p(R.plurals.capfind_done, all.count, all.count)) }
+                }
+            }, Modifier.testTag("capFind:all"), enabled = !find.busy && all.edits.isNotEmpty())
+        }
+        if (all.blank > 0) Text(pluralStringResource(R.plurals.capfind_blank, all.blank, all.blank), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.testTag("capFind:blank"))
+    }
+}
+
+@Composable
+private fun FindField(value: String, label: String, tag: String, onValue: (String) -> Unit) {
+    BasicTextField(
+        value, onValue, singleLine = true, textStyle = TextStyle(color = K.OnSurface, fontSize = 16.sp, fontFamily = Type.Plain), cursorBrush = SolidColor(K.Primary),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(K.SurfaceHighest).padding(14.dp)
+            .semantics { contentDescription = label }.testTag(tag),
+        decorationBox = { inner ->
+            androidx.compose.foundation.layout.Box {
+                if (value.isEmpty()) Text(label, color = K.OnSurfaceVar, fontSize = 16.sp, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
+                inner()
+            }
+        },
+    )
+}
+
+@Composable
+private fun FindChoice(label: String, on: Boolean, tag: String, onClick: () -> Unit) =
+    SpringChip(label, on, onClick, Modifier.semantics { selected = on }.testTag(tag))
+
+@Composable
+private fun FindKey(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
+    androidx.compose.foundation.layout.Box(
+        Modifier.size(48.dp).clip(androidx.compose.foundation.shape.CircleShape)
+            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, tint = if (enabled) K.OnSurface else K.Outline, modifier = Modifier.size(22.dp)) }
 }
 
 @Composable

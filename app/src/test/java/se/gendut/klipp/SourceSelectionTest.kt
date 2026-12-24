@@ -52,7 +52,8 @@ class SourceSelectionTest {
         }
         val perItem = parts.map { (s0, s1, c) -> c.decoded(s0, s1) }
         val frames = perItem.flatten()
-        val edges = (parts.map { it.first } + parts.map { it.second }).map { Math.round(it * 1e6) - origin }.filter { it > 0 }.distinct().sorted()
+        // (rounded from the distance, as Playback.streamSegments does – not the same µs as the slot's, see F1043)
+        val edges = (parts.map { it.first } + parts.map { it.second }).map { Math.round((it - from) * 1e6) }.filter { it > 0 }.distinct().sorted()
         // (a part cut into a clip: that segment isn't pinned at the cut – as Playback passes it)
         val cut = clips.any { it.start < from - 1e-9 && it.end > from + 1e-9 }
         val rule = FrameRateEffect.Streams(fps, edges.toLongArray(), origin, itemEnds = false, cutAtStart = cut)
@@ -77,6 +78,8 @@ class SourceSelectionTest {
                 for ((t, id) in item) rule2.next(t - origin)?.let { now = id; q.input(it) }
                 q.end()
             }
+            // (an encoder drops a frame whose time isn't after the one before)
+            assertTrue("$fps, part from $visible: times rise", file.zipWithNext().all { (x, y) -> y.first > x.first })
         }
         val st = 1e6 / fps
         val shownFrom = visible ?: from
@@ -166,6 +169,18 @@ class SourceSelectionTest {
         assertSameEverywhere(clips, 25.0, splits(25.0, 0.4, 1.0, 2.2))
         val whole = render(clips, 25.0, 0.0, 3.0, null)
         assertEquals((0L until 75L).map { it + 25L }, (0L until 75L).map { whole[it]!! })
+    }
+
+    @Test fun partsStartingAtACutReadFromSlotsBefore() {
+        // F1043: every place of the cut against the µs grid, read from one to three slots before it
+        for (fps in listOf(30.0, 60.0, 30000.0 / 1001)) for (k in 299..304) for (pre in 1..3) {
+            val cut = k / fps
+            val clips = listOf(Clip(0.0, cut, 0.0, 1.0, fps), Clip(cut, 4.0, 2.0, 1.0, fps))
+            val whole = render(clips, fps, 0.0, cut + 4.0, null)
+            val to = (k + 95) / fps
+            val p = render(clips, fps, (k - pre) / fps, to, cut)
+            assertEquals("$fps, cut at $k, $pre before", (k.toLong() until k + 95L).associateWith { whole[it] }, p)
+        }
     }
 
     @Test fun aLongGapBetweenTwoSourceFrames() {

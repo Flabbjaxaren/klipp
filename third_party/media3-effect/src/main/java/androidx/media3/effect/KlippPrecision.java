@@ -66,6 +66,12 @@ public final class KlippPrecision {
   public static volatile boolean sdrYuv = false;
 
   /**
+   * This phone's GPU returns a 10-bit video sample as code / 1020 instead of P010's code · 64 / 65535 (see {@link
+   * KlippYuv#hdrSampleScale}). Measured by the app on a clip with known codes; false until then.
+   */
+  public static volatile boolean wideTenBitYuv = false;
+
+  /**
    * A stream change sets up the next stream's effects while the old stream's last frames wait for their release
    * (FinalShaderProgramWrapper) – otherwise the next stream's first frame enters the chain only after the old stream's
    * last frame was shown. Set by the app (live cuts with one renderer).

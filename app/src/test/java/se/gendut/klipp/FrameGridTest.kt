@@ -339,6 +339,39 @@ class FrameGridTest {
         assertEquals("a new one does", unseen, pin().next(0L).toList())
     }
 
+    /**
+     * F1043: a part starting at a cut on slot 301 (30 fps), read from two slots before. The cut is 66 667 µs from the
+     * part's origin, the slot at 66 666: the outgoing clip's frame was sent there too, 96 frames on 95 times, and the
+     * encoder dropped the second one (95 of 96, last time 3 200 000 µs).
+     */
+    @Test fun aPartStartingAtACutSendsOneFramePerSlot() {
+        val st = 1e6 / 30
+        val origin = Math.round(299 * st)
+        fun at(k: Int) = Math.round(k * st) - origin
+        val cut = Math.round((301 / 30.0 - 299 / 30.0) * 1e6)
+        assertEquals("the two roundings differ", 1L, cut - at(301))
+        val p = se.gendut.klipp.engine.StartPinPlanner(30.0, origin, Math.round(301 * st), longArrayOf(cut, 3_233_333L))
+        val unseen = listOf(androidx.media3.effect.KlippFrameFill.UNSEEN)
+        assertEquals(unseen, p.next(at(299)).toList())
+        assertEquals(unseen, p.next(at(300)).toList())
+        assertEquals("the outgoing clip ends at the part's start", emptyList<Long>(), p.end().toList())
+        val sent = (301..395).flatMap { p.next(at(it)).toList() } + p.end().toList()
+        assertEquals((301..395).map { at(it) }, sent)
+        assertEquals(3_200_000L, sent.last())
+    }
+
+    /** The kept frame's own item beginning 1 µs after it is not that item's end: a part it holds all through has a frame. */
+    @Test fun aHeldPartIsShownAlsoWhenItsItemBeginsAtTheKeptFrame() {
+        val st = 1e6 / 30
+        val origin = Math.round(299 * st)
+        val kept = Math.round(300 * st) - origin
+        val p = se.gendut.klipp.engine.StartPinPlanner(30.0, origin, Math.round(302 * st), longArrayOf(kept + 1, 2_000_000L))
+        p.next(0L)
+        assertEquals("the item before", emptyList<Long>(), p.end().toList())
+        p.next(kept)
+        assertEquals(listOf(Math.round(302 * st) - origin), p.end().toList())
+    }
+
     @Test fun rationalRatesKeepTheGridToTheMicrosecond() {
         // 29.97 and 59.94 fps (30000/1001, 60000/1001): a slot isn't a whole number of µs – times on the grid within 1 µs
         for (rate in listOf(30000.0 / 1001, 60000.0 / 1001)) {

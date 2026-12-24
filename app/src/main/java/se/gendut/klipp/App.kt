@@ -297,6 +297,8 @@ private fun KlippAppContent(
     val faceFallbacks = se.gendut.klipp.engine.FaceCompute.fallbacks
     LaunchedEffect(faceFallbacks) { if (faceFallbacks > 0) toaster.show(Str.t(R.string.face_gpu_fallback)) }
     var fingers by remember { mutableIntStateOf(0) }
+    /** Three-finger gestures the system took before they moved; at 2 the hint has been shown (kept when the phone turns). */
+    var takenSwipes by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val playback = remember(controller) { controller?.let { se.gendut.klipp.engine.ProgramPlayback(context) } }
     val sourcePlayback = remember(controller) { controller?.let { se.gendut.klipp.engine.SourcePlayback(context) } }
@@ -310,6 +312,8 @@ private fun KlippAppContent(
     // a ProRes / CineForm item opens in the source once converted (before that it has no file to show); a message says so
     fun openableSource(m: se.gendut.klipp.engine.MediaInfo): Boolean {
         if (controller == null || controller.uriOf(m.id) != null) return true
+        // an APV file this phone can't decode, without a copy: the question again
+        controller.originalUriOf(m.id)?.let { u -> if (se.gendut.klipp.engine.ProRes.apvUndecided(listOf(u)).isNotEmpty()) { se.gendut.klipp.engine.ProRes.askApv(listOf(u)) { m.name }; return false } }
         // (one that failed was said to be on its way still)
         val st = controller.proResStatus(m.id)
         toaster.show(if (st is se.gendut.klipp.engine.ProRes.Status.Failed) Str.t(R.string.prores_failed, m.name, st.message) else Str.t(R.string.app_source_still_converting, m.name))
@@ -544,15 +548,22 @@ private fun KlippAppContent(
         val st = (if (graded) settings.copy(hdr = false) else settings).let { if (it.hlg && !hlgReadyOf(inUse, lookOf(grade))) it.copy(hlg = false) else it }
         // a ProRes clip that couldn't be converted can't be exported (nothing decodes it): said, nothing started
         val snap = if (st.soundOnly) se.gendut.klipp.engine.soundExportSnapshot(c.snapshot, mixMaster(mix)) else c.snapshot
-        c.proResFailure(snap)?.let { (n, why) -> toaster.show(Str.t(R.string.app_export_prores_failed, n, why)); return }
+        // APV the phone can't decode, without a playable copy: nothing started (it failed late, at 88 %) – asked again
+        val sound = st.audio || st.soundOnly
+        c.apvUndecided(snap, sound, mixMaster(mix)).takeIf { it.isNotEmpty() }?.let { m ->
+            se.gendut.klipp.engine.ProRes.askApv(m.keys) { m[it].orEmpty() }
+            toaster.show(Str.t(R.string.app_export_apv_needs_copy, m.values.joinToString(", ")))
+            return
+        }
+        c.proResFailure(snap, sound, mixMaster(mix))?.let { (n, why) -> toaster.show(Str.t(R.string.app_export_prores_failed, n, why)); return }
         // a file the film needs is missing: said, nothing made (it came out with black where the clip was, "saved")
-        c.missingInUse(snap, audio = st.audio || st.soundOnly, master = mixMaster(mix)).takeIf { it.isNotEmpty() }?.let { toaster.show(Str.t(R.string.app_export_missing_media, it.joinToString(", "))); return }
+        c.missingInUse(snap, audio = sound, master = mixMaster(mix)).takeIf { it.isNotEmpty() }?.let { toaster.show(Str.t(R.string.app_export_missing_media, it.joinToString(", "))); return }
         // a developed single picture without a length: its clip would be missing from the film, "saved"
         if (!st.soundOnly) c.lengthlessInUse(snap).takeIf { it.isNotEmpty() }?.let { toaster.show(Str.t(R.string.app_export_lengthless, it.joinToString(", "))); return }
         // everything the export reads, taken now: the job outlives this screen (and its controller)
         val uris = c.frozenUris()
         // ProRes clips still being converted: the export waits for them first
-        val proRes = c.proResWaiting(snap)
+        val proRes = c.proResWaiting(snap, sound, mixMaster(mix))
         val look = lookOf(grade)
         val master = mixMaster(mix)
         val boost = mix.normBoostDb
@@ -856,7 +867,10 @@ private fun KlippAppContent(
     if (playback != null) LaunchedEffect(playback) {
         var lastFollows: Map<Long, se.gendut.klipp.engine.Follow>? = null
         var lastPins: Map<Long, se.gendut.klipp.engine.CornerPin>? = null
-        androidx.compose.runtime.snapshotFlow { gs.revision }.debounce(200).collect {
+        // (a clip's first blend mode is one press, not a drag, and shows only once the players have changed: at once)
+        androidx.compose.runtime.snapshotFlow { gs.revision }.debounce { _ ->
+            if (PictureSwitch.firstBlend(state.blendOpen, playback.grades, gs.grades, playback.apart)) 0L else 200L
+        }.collect {
             val g = HashMap(gs.grades)
             if (g != playback.grades) {
                 playback.grades = g
@@ -868,6 +882,42 @@ private fun KlippAppContent(
             // corner pins are saved with the grades too
             val p = gs.savedPins()
             if (p != lastPins) { if (lastPins != null) controller?.requestSave(); lastPins = p }
+        }
+    }
+    // a blend mode being tried out plays live, whatever is pre-rendered (BlendRoutes): once the choice has rested the ready
+    // file is taken in – never while playing or scrubbing
+    if (playback != null) LaunchedEffect(playback) {
+        androidx.compose.runtime.snapshotFlow { gs.revision to playback.blendsPrepared }.debounce(se.gendut.klipp.engine.BlendRoutes.REST_MS + 500).collectLatest {
+            // (until it has rested: the background work waits as long, see BackgroundWork)
+            while (playback.blendTried) {
+                androidx.compose.runtime.snapshotFlow { !state.playing && !state.scrubbing }.first { it }
+                playback.refresh(state.playhead.toDouble())
+                // (a photo made ready rests much later: no refreshing meanwhile – a press or a closed panel begins this anew)
+                if (playback.blendTried) kotlinx.coroutines.delay(playback.blendRestsIn.coerceAtLeast(500))
+            }
+        }
+    }
+    // the blend modes of a photo are on the screen: its layer is made ready before the first press (F0928, BlendRoutes) –
+    // only while paused, and when the old picture can stand in for the change (asked again for each new plan)
+    if (playback != null) LaunchedEffect(playback) {
+        androidx.compose.runtime.snapshotFlow { state.blendOpen to playback.shownPlan }.collectLatest { (id, _) ->
+            // (closed for a moment only – another tab and back – changes nothing)
+            if (id == null) { if (!playback.blendReady) return@collectLatest; kotlinx.coroutines.delay(1000) }
+            androidx.compose.runtime.snapshotFlow { !state.playing }.first { it }
+            // (canHideChange: not in a drag, but already while a seek onto the photo waits for its frame behind its still)
+            while (state.playing || playback.wantsPlayback || !playback.canHideChange()) kotlinx.coroutines.delay(50)
+            playback.prepareBlend(id, state.playhead.toDouble())
+        }
+    }
+    // and the proxies let go of their codecs as soon as they are opened, not first when the layer is made: the seek that
+    // must land (or be hidden) before that waited for them (F0928). Its own effect: a new plan doesn't let them go on
+    if (playback != null) LaunchedEffect(playback) {
+        androidx.compose.runtime.snapshotFlow { state.blendOpen }.collectLatest { id ->
+            if (id == null) return@collectLatest
+            androidx.compose.runtime.snapshotFlow { state.playing to playback.shownPlan }.first { (playing, _) -> !playing && playback.blendPreparable(id) }
+            se.gendut.klipp.engine.BackgroundWork.waitFor(se.gendut.klipp.engine.BlendRoutes.READY_MS) {
+                androidx.compose.runtime.snapshotFlow { playback.planApart }.first { id in it }
+            }
         }
     }
     // a transition's motion blur (kept by the app, not the engine): to playback and saved, once the finger rests
@@ -972,7 +1022,7 @@ private fun KlippAppContent(
             // not while playing (rendering takes decoders and power from the picture); scrubbing, zooming and editing go on beside it
             rendering = renderScope.launch {
                 se.gendut.klipp.engine.RenderCache.failure = null
-                val r = se.gendut.klipp.engine.RenderCache.render(context, snap, controller::uriOf, grades, todo, canWork = { !state.playing && !se.gendut.klipp.engine.BackgroundWork.exporting }, side = side) {
+                val r = se.gendut.klipp.engine.RenderCache.render(context, snap, controller::uriOf, grades, todo, canWork = { !state.playing && !se.gendut.klipp.engine.BackgroundWork.held }, side = side) {
                     se.gendut.klipp.engine.RenderCache.states = chunks.map { se.gendut.klipp.engine.RenderCache.ChunkState(it.a, it.b, se.gendut.klipp.engine.RenderCache.isReady(it), it.heavy || se.gendut.klipp.engine.RenderCache.isSlow(it)) }
                     // into playback only once it's stopped (a rebuild during playback stutters)
                     scope.launch { androidx.compose.runtime.snapshotFlow { state.playing }.first { !it }; se.gendut.klipp.engine.RenderCache.bump() }
@@ -984,7 +1034,8 @@ private fun KlippAppContent(
                     se.gendut.klipp.engine.RenderCache.renderAll = false
                     se.gendut.klipp.engine.RenderCache.renderRange = null
                     se.gendut.klipp.engine.RenderCache.failure = se.gendut.klipp.engine.RenderCache.reasonOf(e)
-                    toaster.show(Str.t(R.string.app_render_failed, e.message ?: e.javaClass.simpleName))
+                    // (without the codec's whole configuration: that is in the log)
+                    toaster.show(Str.t(R.string.app_render_failed, se.gendut.klipp.engine.RenderCache.reasonOf(e)))
                 }
                 if (r.isSuccess) {
                     // consecutive finished chunks are joined (one item in the player), into playback when paused
@@ -1327,54 +1378,69 @@ private fun KlippAppContent(
                     var maxCount = 1
                     var three = false
                     var swiping = false
-                    var startX = 0f
+                    var travel = 0f  // how far the hand has moved since the third finger landed (px)
                     var base = 0f
+                    var shown = 0f   // the page position the swipe asks for (page.value follows a moment later)
                     var twoMoved = false
-                    var lifted = false
+                    var cancelled = false
                     val vt = VelocityTracker()
                     var endTime = t0
                     while (true) {
                         val ev = awaitPointerEvent(PointerEventPass.Initial)
+                        if (ev.isSystemCancel()) cancelled = true
                         val pressed = ev.changes.filter { it.pressed }
                         endTime = ev.changes.maxOf { it.uptimeMillis }
                         if (pressed.size > maxCount) maxCount = pressed.size
                         fingers = pressed.size
                         if (pressed.size >= 3 && !three) {
                             three = true
-                            startX = pressed.map { it.position.x }.average().toFloat()
                             base = page.value
+                            shown = base
+                            vt.addPosition(ev.changes.first().uptimeMillis, androidx.compose.ui.geometry.Offset.Zero)
+                        } else if (three && pressed.size >= 2) {
+                            // each finger's own movement, not the fingers' middle: a finger the screen loses on the way
+                            // (or one more that lands) then neither ends the swipe nor makes it jump
+                            val moving = pressed.filter { it.previousPressed }
+                            if (moving.isNotEmpty()) travel += moving.map { it.position.x - it.previousPosition.x }.average().toFloat()
+                            // (the speed only with all three down: the fingers slow down as they lift)
+                            if (pressed.size >= 3) vt.addPosition(ev.changes.first().uptimeMillis, androidx.compose.ui.geometry.Offset(travel, 0f))
+                            if (!swiping && abs(travel) > viewConfiguration.touchSlop * 2) swiping = true
+                            if (swiping) {
+                                var p = base - travel / size.width
+                                if (p < 0f) p *= 0.3f
+                                if (p > MODES.lastIndex) p = MODES.lastIndex + (p - MODES.lastIndex) * 0.3f
+                                shown = p
+                                scope.launch { page.snapTo(p) }
+                            }
                         }
                         if (maxCount == 2 && ev.changes.any { abs(it.position.x - it.previousPosition.x) + abs(it.position.y - it.previousPosition.y) > 0.5f }) {
                             val total = ev.changes.sumOf { (abs(it.position.x - it.previousPosition.x) + abs(it.position.y - it.previousPosition.y)).toDouble() }
                             if (total > 2.0) twoMoved = true
                         }
-                        if (three) {
-                            if (pressed.size < 3) lifted = true
-                            if (pressed.isNotEmpty() && !lifted) {
-                                val cx = pressed.map { it.position.x }.average().toFloat()
-                                vt.addPosition(ev.changes.first().uptimeMillis, androidx.compose.ui.geometry.Offset(cx, 0f))
-                                val dx = cx - startX
-                                if (!swiping && abs(dx) > viewConfiguration.touchSlop * 2) swiping = true
-                                if (swiping) {
-                                    var p = base - dx / size.width
-                                    if (p < 0f) p *= 0.3f
-                                    if (p > MODES.lastIndex) p = MODES.lastIndex + (p - MODES.lastIndex) * 0.3f
-                                    scope.launch { page.snapTo(p) }
-                                }
-                            }
-                            ev.changes.forEach { it.consume() }
-                        }
+                        if (three) ev.changes.forEach { it.consume() }
                         if (pressed.isEmpty()) break
                     }
                     fingers = 0
                     val dur = endTime - t0
                     if (DEBUG_GESTURES) println("GEST three=$three swiping=$swiping max=$maxCount v=${vt.calculateVelocity().x} page=${page.value} base=$base dur=$dur")
-                    if (three) {
+                    // (tells a phone whose system takes three moving fingers for itself – cancelled – from a swipe that was too short)
+                    if (BuildConfig.TEST_HOOKS && three && (swiping || cancelled)) android.util.Log.i("KlippGesture",
+                        "three fingers: cancelled=$cancelled swiping=$swiping max=$maxCount travel=$travel width=${size.width} v=${vt.calculateVelocity().x} ms=$dur")
+                    if (cancelled && !swiping) {
+                        // the system took the fingers (GestureCancel.kt): not a tap, so nothing is undone or redone. A
+                        // phone with its own three-finger gesture (a screenshot) does so before they have moved, every
+                        // time: the second time the mode tabs' one-finger swipe is pointed out, once – where they show
+                        // (not in simple mode, full screen or the pages over the editor, nor in landscape's source view)
+                        val tabsShown = !state.simple && !fullscreen && !showProjects && !showAppSettings &&
+                            !(sourceMedia != null && size.width > size.height)
+                        if (three && tabsShown && takenSwipes < 2 && ++takenSwipes == 2) toaster.show(Str.t(R.string.app_gesture_three_taken))
+                    } else if (three) {
                         if (swiping) {
+                            if (takenSwipes < 2) takenSwipes = 0  // (it works here: one lost to something else says nothing)
                             val v = vt.calculateVelocity().x
                             val cur = base.roundToInt()
-                            val moved = page.value - base
-                            var target = page.value.roundToInt()
+                            val moved = shown - base
+                            var target = shown.roundToInt()
                             if (v < -500f || moved > 0.22f) target = cur + 1
                             else if (v > 500f || moved < -0.22f) target = cur - 1
                             goTo(target)
@@ -1842,6 +1908,25 @@ private fun KlippAppContent(
                 } },
                 confirmButton = { FlatTextButton(onClick = { confirmNew = false; controller?.newProject() }) { Text(stringResource(R.string.app_new_project)) } },
                 dismissButton = { FlatTextButton(onClick = { confirmNew = false }) { Text(stringResource(R.string.app_cancel)) } },
+                containerColor = K.SurfaceHigh,
+            )
+        }
+
+        // APV files this phone has no decoder for (imported, or in an opened project or package): a playable copy made
+        // on the phone (HEVC, 10-bit where the encoder takes it; the original stays as it is) – or skipped
+        val apvAsk = se.gendut.klipp.engine.ProRes.apvAsk
+        if (apvAsk.isNotEmpty() && controller != null) {
+            val keys = apvAsk.keys.toList()
+            val skip = { se.gendut.klipp.engine.ProRes.skipApv(keys) }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = skip,
+                title = { Text(stringResource(R.string.apv_ask_title)) },
+                text = { androidx.compose.foundation.layout.Column {
+                    Text(androidx.compose.ui.res.pluralStringResource(R.plurals.apv_ask_text, keys.size, apvAsk.values.joinToString(", "), keys.size))
+                    MessageHost(inline = true)
+                } },
+                confirmButton = { FlatTextButton(onClick = { se.gendut.klipp.engine.ProRes.acceptApv(context, keys) }, modifier = Modifier.testTag("apvCopy")) { Text(stringResource(R.string.apv_ask_copy)) } },
+                dismissButton = { FlatTextButton(onClick = skip, modifier = Modifier.testTag("apvSkip")) { Text(stringResource(R.string.apv_ask_skip)) } },
                 containerColor = K.SurfaceHigh,
             )
         }
@@ -2539,7 +2624,7 @@ private fun FullViewer(
                 controller != null && playback != null -> {
                     val lookPath = rememberLookPath(controller, playback, state, gs)
                     androidx.compose.runtime.SideEffect { cover?.fixedTexture = lookPath == se.gendut.klipp.engine.LookPath.SCREEN }
-                    ProgramStack(controller, playback, state, gs, (cover?.nextBlend ?: usesBlendModes(playback.planGrades)) || lookPath == se.gendut.klipp.engine.LookPath.SCREEN, lookPath, cover = cover, previewLook = lookOf(grade), fullscreen = true)
+                    ProgramStack(controller, playback, state, gs, (cover?.nextBlend ?: blendTexture(playback.planGrades, playback.planApart)) || lookPath == se.gendut.klipp.engine.LookPath.SCREEN, lookPath, cover = cover, previewLook = lookOf(grade), fullscreen = true)
                     LaunchedEffect(Unit) { playback.onSurfaceAttached(state.monitorTime()) }
                 }
                 else -> Monitor(state, grade, title, Modifier.fillMaxSize())
@@ -2579,6 +2664,8 @@ private fun controllerProjects(c: se.gendut.klipp.engine.ProjectController) = ob
     override fun rename(id: String, name: String) { c.renameProject(id, name) }
     override fun duplicate(id: String) { c.duplicateProject(id) }
     override fun delete(id: String) { c.deleteProject(id) }
+    override suspend fun cacheUse(id: String) = c.projectCacheUse(id)
+    override fun clearCaches(id: String) { c.clearProjectCaches(id) }
     override fun export(id: String, withMedia: Boolean, to: android.net.Uri) { c.exportProject(id, withMedia, to) }
     override val packageFailure: PackageFailure? get() = c.packageFailure
     override fun dismissPackageFailure() { c.packageFailure = null }

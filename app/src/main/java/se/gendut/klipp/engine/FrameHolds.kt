@@ -129,7 +129,7 @@ object FrameHolds {
      */
     fun colourOf(uri: Uri, hdrMode: Int = KEEP): String =
         "c" + (if (androidx.media3.effect.KlippPrecision.highPrecision) "f" else "8") + (if (androidx.media3.effect.KlippPrecision.sdrYuv) "y" else "") +
-            (toneOf(uri, hdrMode)?.let { if (hdrMode == HLG) "|hlg" else "|tm$it" + VideoPipeline.curveTag } ?: "")
+            (toneOf(uri, hdrMode)?.let { if (hdrMode == HLG) "|hlg" + VideoPipeline.sampleTag else "|tm$it" + VideoPipeline.curveTag } ?: "")
 
     /**
      * The tone mapping an HDR clip's freeze frame is made with in a composition with [hdrMode]: the composition's own when

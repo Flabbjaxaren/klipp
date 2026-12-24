@@ -113,6 +113,21 @@ normal number – Adreno flushed it, and an export that keeps HDR from PQ footag
 0.06 cd/m² (the half precision of the chain's own textures, 1 = 1000) – raising the later passes to `highp` changed nothing
 measurable, so they stay as they are. Guarded by `VendoredPatchesTest`.
 
+2026-12-24: both shaders are `highp` by default, also the sampled YUV, its matrix and offset. On the Galaxy S21 Ultra
+100 cd/m² in PQ came out as 142 of 255 instead of 137 in the monitor. `pqEotf`'s first power lies just under 1, and one
+half-precision step there is about 10 % of the light: rounded to half precision the formula gives 142.3, in full
+precision 138 (`VendoredPatchesTest.pqNeedsFullPrecision`). That the driver works in half precision there is inferred
+from this match, not read from the compiled shader.
+
+## The scale of a 10-bit sample in HDR input (2026-12-24)
+
+`KlippPrecision.wideTenBitYuv`, `KlippYuv.hdrSampleScale`, `DefaultShaderProgram.java` and
+`fragment_shader_transformation_external_yuv_es3.glsl` (`uKlippYuvScale`): Media3's matrix and offsets are for P010 read as
+code · 64 / 65535. The Galaxy S21 Ultra's grays (PQ 203 cd/m²: 180/175/180) fit samples of code / 1020, 256/255 larger:
+neutral chroma then reads 0.50196 instead of 0.5. The scale is inferred from those grays (`SdrYuvTest`), and measured on
+each phone by the app's `SdrYuvCheck` on a clip with known codes – no list of models. Unmeasured or unclear: as before.
+SDR input and 8-bit HDR input are not touched. Guarded by `VendoredPatchesTest`.
+
 ## HDR clips straight into the HLG export (2026-12-16)
 
 `KlippHlgPass.java` (new), `InputSwitcher.java`, `DefaultVideoFrameProcessor.java`: the HLG export runs an SDR chain (the

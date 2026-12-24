@@ -31,7 +31,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -316,30 +318,32 @@ fun VideoPickerScreen(onImport: (List<Uri>) -> Unit, onFilesApp: () -> Unit, onC
                 }, filled = true)
             }
             list == null -> Box(Modifier.fillMaxWidth().weight(1f))
-            list.isEmpty() -> Box(Modifier.fillMaxWidth().weight(1f).padding(24.dp)) {
-                Text(stringResource(when {
-                    partial && kind == VideoLibrary.Kind.IMAGES -> R.string.videopicker_none_chosen_images
-                    partial -> R.string.videopicker_none_chosen
-                    kind == VideoLibrary.Kind.IMAGES -> R.string.videopicker_none_images
-                    kind == VideoLibrary.Kind.AUDIO -> R.string.videopicker_none_audio
-                    else -> R.string.videopicker_none
-                }), color = K.OnSurfaceVar, fontSize = 15.sp)
-            }
             else -> {
-                // a new sort or folder starts at the top
-                val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-                LaunchedEffect(sort, folder) { grid.scrollToItem(0) }
                 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
                 androidx.compose.material3.pulltorefresh.PullToRefreshBox(refreshing, { refreshing = true; reload++ }, Modifier.fillMaxWidth().weight(1f).testTag("videoPicker:refresh")) {
-                    LazyVerticalGrid(
-                        GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), state = grid,
-                        contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(shown, key = { it.uri.toString() }) { v ->
-                            val n = order[v.uri] ?: 0
-                            VideoCard(v, n) {
-                                haptics.tick()
-                                picked = if (n > 0) picked - v.uri else picked + v.uri
+                    // (an empty list is pulled down too: the text fills the page and scrolls, which the pull needs)
+                    if (list.isEmpty()) Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
+                        Text(stringResource(when {
+                            partial && kind == VideoLibrary.Kind.IMAGES -> R.string.videopicker_none_chosen_images
+                            partial -> R.string.videopicker_none_chosen
+                            kind == VideoLibrary.Kind.IMAGES -> R.string.videopicker_none_images
+                            kind == VideoLibrary.Kind.AUDIO -> R.string.videopicker_none_audio
+                            else -> R.string.videopicker_none
+                        }), color = K.OnSurfaceVar, fontSize = 15.sp)
+                    } else {
+                        // a new sort or folder starts at the top
+                        val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+                        LaunchedEffect(sort, folder) { grid.scrollToItem(0) }
+                        LazyVerticalGrid(
+                            GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), state = grid,
+                            contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(shown, key = { it.uri.toString() }) { v ->
+                                val n = order[v.uri] ?: 0
+                                VideoCard(v, n) {
+                                    haptics.tick()
+                                    picked = if (n > 0) picked - v.uri else picked + v.uri
+                                }
                             }
                         }
                     }

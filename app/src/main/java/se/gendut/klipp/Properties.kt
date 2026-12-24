@@ -773,22 +773,43 @@ private fun LayerSection(gs: GradeState, clip: Long, state: EditorState, part: I
     if (part == 2) {
     SectionLabel(stringResource(R.string.properties_green_screen))
     val key = fx.key
+    val green = se.gendut.klipp.engine.ChromaKey.GREEN; val blue = se.gendut.klipp.engine.ChromaKey.BLUE
+    // any color: the picker is open while it is chosen, and stays open when the color passes a ready-made one
+    var ownOpen by remember(clip) { mutableStateOf(false) }
+    val own = key != null && (ownOpen || !(key.isColor(green) || key.isColor(blue)))
+    fun chosen(on: Boolean, tag: String) = Modifier.semantics { selected = on }.testTag(tag)
+    fun ready(c: Int) { haptics.confirm(); ownOpen = false; set(fx.copy(key = (key ?: se.gendut.klipp.engine.ChromaKey()).copy(color = c))) }
     androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SpringChip(stringResource(R.string.properties_off), key == null, { haptics.tick(); set(fx.copy(key = null)) }, Modifier.testTag("key:off"))
-        SpringChip(stringResource(R.string.properties_key_green), key?.color == se.gendut.klipp.engine.ChromaKey.GREEN, {
-            haptics.confirm(); set(fx.copy(key = (key ?: se.gendut.klipp.engine.ChromaKey()).copy(color = se.gendut.klipp.engine.ChromaKey.GREEN)))
-        }, Modifier.testTag("key:green"))
-        SpringChip(stringResource(R.string.properties_key_blue), key?.color == se.gendut.klipp.engine.ChromaKey.BLUE, {
-            haptics.confirm(); set(fx.copy(key = (key ?: se.gendut.klipp.engine.ChromaKey()).copy(color = se.gendut.klipp.engine.ChromaKey.BLUE)))
-        }, Modifier.testTag("key:blue"))
+        SpringChip(stringResource(R.string.properties_off), key == null, { haptics.tick(); ownOpen = false; set(fx.copy(key = null)) }, chosen(key == null, "key:off"))
+        val onGreen = !own && key?.isColor(green) == true
+        SpringChip(stringResource(R.string.properties_key_green), onGreen, { ready(green) }, chosen(onGreen, "key:green"))
+        val onBlue = !own && key?.isColor(blue) == true
+        SpringChip(stringResource(R.string.properties_key_blue), onBlue, { ready(blue) }, chosen(onBlue, "key:blue"))
+        // (from Off the key comes on with the default color; from a ready-made one only the picker opens – no undo step)
+        SpringChip(stringResource(R.string.yellow_chroma_own_color), own, {
+            haptics.confirm(); ownOpen = true
+            if (key == null) set(fx.copy(key = se.gendut.klipp.engine.ChromaKey()))
+        }, chosen(own, "key:own"))
+        // (from the clip's own picture; the picker opens on the color, to adjust it)
+        ChromaEyedropper(gs, clip, state) { c -> ownOpen = true; set(fx.copy(key = (key ?: se.gendut.klipp.engine.ChromaKey()).copy(color = c or (0xFF shl 24)))) }
     }
     if (key != null) {
         fun pct(v: Float) = "%.0f %%".format(v * 100)
+        if (own) ColorPicker(key.color and 0xFFFFFF, "keyColor", onLive = { c ->
+            ownOpen = true
+            // (a drag called off gives back the color it began with: the saved grade shows again, no live value is left)
+            val saved = gs.of(clip).layer?.key
+            if (saved == null || saved.isColor(c)) gs.dropLive() else live(fx.copy(key = key.copy(color = c or (0xFF shl 24))))
+        }) { c -> ownOpen = true; set(fx.copy(key = key.copy(color = c or (0xFF shl 24)))); done() }
+        if (key.neutral) Text(
+            stringResource(R.string.yellow_chroma_neutral_hint),
+            color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("key:neutral"),
+        )
         PropSlider(stringResource(R.string.properties_key_tolerance), key.tolerance, 0f, 1f, 0.35f, ::pct, "keyTol",
             onLive = { v -> live(fx.copy(key = key.copy(tolerance = v))) }) { set(fx.copy(key = key.copy(tolerance = it))); done() }
         PropSlider(stringResource(R.string.properties_key_softness), key.softness, 0f, 0.6f, 0.15f, ::pct, "keySoft",
             onLive = { v -> live(fx.copy(key = key.copy(softness = v))) }) { set(fx.copy(key = key.copy(softness = it))); done() }
-        PropSlider(stringResource(R.string.properties_key_spill), key.spill, 0f, 1f, 0.6f, ::pct, "keySpill",
+        PropSlider(stringResource(R.string.properties_key_spill), key.spill, 0f, 1f, 0.6f, ::pct, "keySpill", enabled = !key.neutral,
             onLive = { v -> live(fx.copy(key = key.copy(spill = v))) }) { set(fx.copy(key = key.copy(spill = it))); done() }
         Text(
             stringResource(R.string.properties_key_hint),
@@ -798,6 +819,10 @@ private fun LayerSection(gs: GradeState, clip: Long, state: EditorState, part: I
 
     }
     if (part == 1) {
+    androidx.compose.runtime.DisposableEffect(state, clip) {
+        state.blendOpen = clip
+        onDispose { if (state.blendOpen == clip) state.blendOpen = null }
+    }
     SectionLabel(stringResource(R.string.properties_blend))
     androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (m in se.gendut.klipp.engine.BlendMode.entries) {

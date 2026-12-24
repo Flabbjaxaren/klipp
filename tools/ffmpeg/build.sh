@@ -7,7 +7,7 @@
 #   tools/ffmpeg/build.sh --host     # the same FFmpeg configuration for this computer + tools/ffmpeg/build/bench
 #                                    # (decode speed check, see bench.c) and build/ac3_check (see ac3_check.c)
 #
-# What is in it: FFmpeg's ProRes and CineForm decoders, the PCM decoders, the AC-3 and E-AC-3 decoders (engine/Ac3Decoder.kt,
+# What is in it: FFmpeg's ProRes, CineForm and APV decoders, the PCM decoders, the AC-3 and E-AC-3 decoders (engine/Ac3Decoder.kt,
 # ac3_core.h – the phone's own levels the sound), the MOV/MP4 demuxer and the MOV muxer – nothing else
 # (--disable-everything, no programs, no network, no external libraries). LGPL-2.1-or-later build: no --enable-gpl,
 # no --enable-nonfree, no --enable-version3. FFmpeg is linked statically into libklipp_prores.so; anyone can relink it
@@ -60,10 +60,14 @@ COMMON=(
   --enable-decoder=prores
   # CineForm (CFHD, in MOV): its YUV 4:2:2 pictures go through the same conversion
   --enable-decoder=cfhd
+  # APV (apv1 in MP4/MOV): for phones without an APV decoder – the same software path, its 4:2:2/4:2:0/4:4:4 10–16-bit
+  # pictures go through the same conversion (selects cbs_apv itself)
+  --enable-decoder=apv
   # camera audio beside ProRes: PCM in every width and byte order a MOV carries
   --enable-decoder=pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_s8,pcm_u8
   # AC-3 and E-AC-3 sound, decoded as coded (ac3_core.h): the phone's decoder compresses and limits it
   --enable-decoder=ac3,eac3
+  # (MOV/MP4, also APV's apv1 sample entry)
   --enable-demuxer=mov
   # the intermediate file (HEVC from the phone's encoder + the mixed PCM) is written as MOV
   --enable-muxer=mov

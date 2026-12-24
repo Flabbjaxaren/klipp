@@ -70,4 +70,11 @@ class ScrubTimelineTest {
 
     @Test fun theRulerFollowsTheFinger() = scrub(center = false)
     @Test fun theTimelineUnderALockedPlayheadFollowsTheFinger() = scrub(center = true)
+
+    /** A glide to the film's end never swings past it, where the monitor is black; one that goes there on purpose may. */
+    @Test fun aGlideStopsAtTheFilmsEnd() {
+        org.junit.Assert.assertEquals(6f, glideLimit(1.76f, 5.96f, 6f), 0f)
+        org.junit.Assert.assertEquals(9f, glideLimit(1f, 9f, 6f), 0f)
+        org.junit.Assert.assertEquals(8f, glideLimit(8f, 2f, 6f), 0f)
+    }
 }

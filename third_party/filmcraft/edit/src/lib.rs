@@ -272,6 +272,13 @@ fn fades_follow_edges(track: &mut Track, clip: ClipId) {
     }
 }
 
+/// Klipp: the fades and transitions of `clip` after it was put somewhere else, perhaps shorter: fades sit on its edges no
+/// longer than it is, transitions stay within their two clips.
+pub fn keep_transitions_of(track: &mut Track, clip: ClipId, frame: Tick) {
+    fades_follow_edges(track, clip);
+    transitions_stay_within_clips(track, clip, frame);
+}
+
 /// Keep each transition between `clip` and its neighbor within the two clips after a regular trim
 /// or a non-ripple speed change made `clip` shorter ([`keep_within_clips`]).
 fn transitions_stay_within_clips(track: &mut Track, clip: ClipId, frame: Tick) {

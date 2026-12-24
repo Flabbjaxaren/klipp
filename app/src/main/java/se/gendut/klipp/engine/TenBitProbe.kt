@@ -29,20 +29,32 @@ internal object TenBitProbe {
     @Volatile var works: Boolean? = null
         private set
 
-    /** Reads the kept answer, or finds it out on a thread of its own; [changed] when a new one is there. */
-    fun start(c: Context, changed: () -> Unit) {
+    /** The try-out going on (or the last one). */
+    private var running: Thread? = null
+
+    /**
+     * Reads the kept answer, or finds it out on a thread of its own; [changed] when a new one is there. One try-out at a
+     * time: two would take the encoder from each other, and a taken encoder tells nothing.
+     */
+    @Synchronized fun start(c: Context, changed: () -> Unit) {
         val p = c.getSharedPreferences("klipp", Context.MODE_PRIVATE)
         val now = android.os.Build.FINGERPRINT
         parse(p.getString(KEY, null), now)?.let { works = it; return }
-        if (works != null) return
-        Thread({
+        if (works != null || running?.isAlive == true) return
+        running = Thread({
             val a = decide({ encodes(true) }, { encodes(false) })
             if (a == Answer.UNKNOWN) return@Thread
             works = a == Answer.WORKS
             p.edit().putString(KEY, kept(works == true, now)).apply()
             if (a == Answer.STUCK) se.gendut.klipp.CrashReport.note("10-bit encoding gives no picture on this phone – 8-bit")
             changed()
-        }, "TenBitProbe").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+        }, "TenBitProbe").apply { isDaemon = true; priority = Thread.MIN_PRIORITY; start() }
+    }
+
+    /** Device tests: waits up to [ms] for a try-out going on; the answer (null: still not known). Not on the main thread. */
+    @androidx.annotation.VisibleForTesting fun await(ms: Long): Boolean? {
+        synchronized(this) { running }?.join(ms)
+        return works
     }
 
     fun kept(works: Boolean, system: String) = (if (works) "1|" else "0|") + system

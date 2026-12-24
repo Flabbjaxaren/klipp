@@ -22,9 +22,9 @@ object Peaks {
     /**
      * The stored format: a new one makes every file be decoded again (the older files are removed). 3: named by a
      * SHA-256 of the key ([CacheNames]) and starting with the key itself, checked when read. 4: 24- and 32-bit PCM read
-     * at their own scale (F16 – waveforms made of them before were noise).
+     * at their own scale (F16 – waveforms made of them before were noise). 5: also where the decoder says they are 16-bit.
      */
-    private const val VERSION = 4
+    private const val VERSION = 5
     /** The waveforms kept in memory (bytes, all levels; ~4.8 MB per hour of audio); the newest one is always kept. */
     private const val MEM_BYTES = 48L shl 20
 
@@ -157,6 +157,10 @@ object Peaks {
             var inDone = false
             var outDone = false
             var encoding = android.media.AudioFormat.ENCODING_PCM_16BIT
+            // (uncompressed: in the file's own encoding whatever the decoder says, as playback reads it)
+            val raw = if (mime == MediaFormat.MIMETYPE_AUDIO_RAW) PcmSamples.RawPassthrough(fmt) else null
+            var said: Int? = null
+            var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             // a decoder that never reaches the end (broken file) must not hold the lock forever: ~10 s without output
             var idle = 0
             while (!outDone && idle < 1000) {
@@ -165,7 +169,7 @@ object Peaks {
                     if (i >= 0) {
                         val n = ex.readSampleData(feed.buffer(i), 0)
                         if (n < 0) { c.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
-                        else { feed.queue(i, n, ex.sampleTime, 0); ex.advance() }
+                        else { val t = ex.sampleTime; raw?.queued(t, n); feed.queue(i, n, t, 0); ex.advance() }
                     }
                 }
                 val o = c.dequeueOutputBuffer(info, 10_000)
@@ -173,13 +177,16 @@ object Peaks {
                 when {
                     o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val of = c.outputFormat
-                        encoding = if (of.containsKey(MediaFormat.KEY_PCM_ENCODING)) of.getInteger(MediaFormat.KEY_PCM_ENCODING) else android.media.AudioFormat.ENCODING_PCM_16BIT
-                        acc.reformat(of.getInteger(MediaFormat.KEY_SAMPLE_RATE), of.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+                        said = if (of.containsKey(MediaFormat.KEY_PCM_ENCODING)) of.getInteger(MediaFormat.KEY_PCM_ENCODING) else null
+                        encoding = said ?: android.media.AudioFormat.ENCODING_PCM_16BIT
+                        ch = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        acc.reformat(of.getInteger(MediaFormat.KEY_SAMPLE_RATE), ch)
                     }
                     o >= 0 -> {
                         val buf = c.getOutputBuffer(o)!!.order(ByteOrder.nativeOrder())
                         buf.position(info.offset); buf.limit(info.offset + info.size)
-                        acc.addPcm(info.presentationTimeUs, buf.slice().order(ByteOrder.nativeOrder()), info.size, encoding)
+                        val how = if (info.size > 0) raw?.encodingOf(info.presentationTimeUs, info.size, ch, said) else null
+                        acc.addPcm(info.presentationTimeUs, buf.slice().order(how?.order ?: ByteOrder.nativeOrder()), info.size, how?.encoding ?: encoding)
                         c.releaseOutputBuffer(o, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outDone = true
                     }

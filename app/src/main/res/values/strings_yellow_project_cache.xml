@@ -1,0 +1,19 @@
+<resources>
+    <!-- Clearing one project's caches (projects page, the project's menu) -->
+    <string name="project_cache_menu">Clear the project\'s cache…</string>
+    <string name="project_cache_title">Clear the cache of %1$s?</string>
+    <string name="project_cache_counting">Working out how much can be cleared…</string>
+    <string name="project_cache_size">Frees about %1$.0f MB: proxies %2$.0f MB, pre-renders %3$.0f MB, node cache %4$.0f MB.</string>
+    <string name="project_cache_text">They are made again when the project needs them. Until then playback can be less smooth, and the phone works in the background for a while.</string>
+    <plurals name="project_cache_shared">
+        <item quantity="one">%1$d file is also used by another project: its cache is kept.</item>
+        <item quantity="other">%1$d files are also used by other projects: their cache is kept.</item>
+    </plurals>
+    <string name="project_cache_kept">The project, your original files, developed RAW video and other projects are not touched. Older cache files that can\'t be tied to a project are kept too.</string>
+    <string name="project_cache_clear">Clear cache</string>
+    <string name="project_cache_cleared">The project\'s cache is cleared – %1$.0f MB freed</string>
+    <string name="project_cache_nothing">The project had no cache files of its own to clear</string>
+    <string name="project_cache_unknown">It can\'t be told right now which cache files belong to this project alone. Nothing is cleared.</string>
+    <string name="project_cache_busy">A project is being opened. Try again in a moment.</string>
+    <string name="project_cache_failed">Could not clear the project\'s cache: %1$s</string>
+</resources>

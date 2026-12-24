@@ -75,6 +75,21 @@ put one audio clip per stream – a linked clip on the next track that only ever
 Test: the bridge's `a_second_sound_stream_no_reader_knows_gets_no_clip` in `rust/src/tests.rs` (`three.mov` with its
 second sound track's entry renamed to `apac`; before the change it placed stream 1 on A2).
 
+### Synchronize by sound never acts on a guess (trial finding F0459)
+
+`clip.synchronize` with `method: "audio"` moved clips to the correlation's best offset even when the match was not
+reliable (two unrelated sounds), and cut every clip with a sub-frame offset by a frame.
+
+- `engine/src/multicam.rs`: any unreliable match changes nothing – the result has `moved: 0` and the clips' names in
+  `unreliable`. The sub-frame rest is taken from the media around the clip (nearest frame first, linked clips together,
+  never over another clip); a clip without that media is still cut by a frame and named in `trimmed`. An offset within
+  two analysis samples counts as in sync, and a shift away from the sequence start is whole frames.
+- A clip without room where the sound puts it changes nothing: what it would cover is named in `covers` (it was cut by
+  up to a frame, or more). Fades and transitions of the moved clips are put back at their new edges (`delete_items`
+  dropped them), never longer than the clip (`edit::keep_transitions_of`, new). A clip playing backwards is named in `reversed` and nothing changes: the analysis reads forwards.
+
+Tests: `engine/src/multicam_tests.rs` (`unrelated_sounds_are_neither_moved_nor_trimmed` and the eight after it).
+
 ## Updating FilmCraft
 
 Moving the bridge to another FilmCraft commit means copying these crates again from that commit and doing the changes

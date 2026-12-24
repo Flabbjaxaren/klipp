@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- CaptionUi.kt -->
+    <string name="capmerge_short">Slå ihop</string>
+    <string name="capmerge_next">Slå ihop med nästa</string>
+    <string name="capmerge_none">Det finns ingen undertext efter den här på spåret.</string>
+    <string name="capmerge_becomes">Slås ihop med ”%1$s”, visas %2$s – %3$s</string>
+    <string name="help_cap_merge">Slår ihop undertexten med nästa på samma spår: båda texterna, från den förstas start till den sistas slut.</string>
+
+    <!-- CaptionTracksUi.kt -->
+    <string name="capfind_open">Sök och ersätt</string>
+    <string name="capfind_close">Stäng sökningen</string>
+    <string name="capfind_query">Sök</string>
+    <string name="capfind_with">Ersätt med</string>
+    <string name="capfind_case">Skilj på versaler</string>
+    <string name="capfind_words">Hela ord</string>
+    <string name="capfind_all_tracks">Alla undertextspår</string>
+    <string name="capfind_prev">Föregående träff</string>
+    <string name="capfind_next">Nästa träff</string>
+    <string name="capfind_none">Inga träffar</string>
+    <string name="capfind_of">%1$d av %2$d · %3$s</string>
+    <string name="capfind_one">Ersätt</string>
+    <string name="capfind_all">Ersätt alla (%1$d)</string>
+    <plurals name="capfind_blank">
+        <item quantity="one">%d undertext lämnas som den är: inget skulle bli kvar av texten. Ta bort den med Ta bort.</item>
+        <item quantity="other">%d undertexter lämnas som de är: inget skulle bli kvar av texten. Ta bort dem med Ta bort.</item>
+    </plurals>
+    <plurals name="capfind_done">
+        <item quantity="one">%d ställe ersatt – ångra tar tillbaka det</item>
+        <item quantity="other">%d ställen ersatta – ångra tar tillbaka dem</item>
+    </plurals>
+    <string name="capfind_changed">Undertexterna har ändrats sedan dess – inget gjordes. Försök igen.</string>
+    <string name="capfind_undo_replace">Ersätt i undertexter</string>
+</resources>

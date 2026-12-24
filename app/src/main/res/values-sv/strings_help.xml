@@ -2,6 +2,16 @@
 <resources>
     <string name="help_tap_to_close">Tryck för att stänga</string>
     <string name="help_loop">När filmen är slut börjar uppspelningen om från början. Knappen lyser medan den är på.</string>
+    <string name="help_prev_frame">Stannar och går en bildruta bakåt.</string>
+    <string name="help_next_frame">Stannar och går en bildruta framåt.</string>
+    <string name="help_prev_edit">Går bakåt till närmaste ställe där ett klipp börjar eller slutar.</string>
+    <string name="help_next_edit">Går framåt till nästa ställe där ett klipp börjar eller slutar.</string>
+    <string name="help_view_transcript">Filmen som text: det som sägs på tidslinjen. Ord du stryker klipps bort ur filmen.</string>
+    <string name="help_mode_magnet">När du drar fastnar klipp, kanter och spelhuvud i varandra, i markörer och i skarvar. Stäng av för att placera fritt.</string>
+    <string name="help_mode_link">Ett klipp och dess eget ljud markeras, flyttas och klipps tillsammans. Stäng av för att flytta eller trimma bara det ena.</string>
+    <string name="help_marker_add">Sätter en markör där spelhuvudet står – ett ställe att hitta tillbaka till och fästa mot. Står du på en markör tas den bort.</string>
+    <string name="help_undo">Tar tillbaka den senaste ändringen. Ett tryck med två fingrar på tidslinjen gör samma sak.</string>
+    <string name="help_redo">Gör om ändringen du ångrade. Ett tryck med tre fingrar på tidslinjen gör samma sak.</string>
     <!-- color page: the tools -->
     <string name="help_editor_hjul">Färghjulen. Primärer: Lift för de mörka partierna, Gamma för mellantonerna, Gain för de ljusa och Offset för alla toner på en gång. Log: skuggor, mellantoner och högdagrar med gränser du ställer själv – gjort för log-material.</string>
     <string name="help_editor_kurvor">Kurvor för ljushet och för rött, grönt och blått, och nyans- och mättnadskurvorna (som Nyans mot mättnad) för att ändra ett enskilt färgområde. Pipetten hittar en färg ur bilden på kurvan.</string>
@@ -94,7 +104,7 @@
     <string name="help_prop_tab_motion">Var klippet ligger: position, storlek och vridning, och Följ ansikte eller Följ person för att hålla någon i bild.</string>
     <string name="help_prop_tab_crop">Skär bort klippets kanter, eller beskär det till ett format som 9:16 eller 1:1.</string>
     <string name="help_prop_tab_blend">Hur klippet ligger över spåren under: dess opacitet och blandning.</string>
-    <string name="help_prop_tab_key">Tar bort en grön eller blå bakgrund (grön skärm) så att spåren under syns igenom.</string>
+    <string name="help_prop_tab_key">Tar bort en enfärgad bakgrund – en grön eller blå skärm, eller en färg du väljer själv – så att spåren under syns igenom.</string>
     <string name="help_prop_tab_mask">Visar bara en del av klippet, inuti en ellips eller rektangel. Masken kan spåra ett föremål genom klippet.</string>
     <string name="help_prop_tab_stab">Stabiliserar skakig handhållen film. Bilden förstoras lite så att kanterna inte syns; Stativ håller kameran helt still.</string>
     <string name="help_prop_tab_mblur">Smetar ut varje del av bilden längs sin egen rörelse, som en filmkameras slutare gör. Klippets rörelse analyseras först.</string>
@@ -115,7 +125,7 @@
     <string name="help_level">Det markerade klippets volym i dB, som hörs medan du drar; för ett videoklipp ställer den dess ljud. Med nyckelbilder för volymen ställer den nyckelbilden vid spelhuvudet.</string>
     <string name="help_key_tol">Hur långt från nyckelfärgen en färg får ligga och ändå tas bort. Höj tills bakgrunden är borta, men inte in i motivet.</string>
     <string name="help_key_soft">Mjukar upp kanten mellan det som behålls och det som tas bort – för hår och rörelseoskärpa.</string>
-    <string name="help_key_spill">Tar bort det gröna eller blå skimmer som skärmen kastar på motivet.</string>
+    <string name="help_key_spill">Tar bort det skimmer av nyckelfärgen som bakgrunden kastar på motivet.</string>
     <string name="help_crop_l">Skär bort en del av klippet från vänsterkanten.</string>
     <string name="help_crop_r">Skär bort en del av klippet från högerkanten.</string>
     <string name="help_crop_t">Skär bort en del av klippet från överkanten.</string>
@@ -163,6 +173,8 @@
     <string name="help_cap_redigera">Skriv den markerade undertextens text. Spelhuvudet flyttas in i den, så att du ser den i bilden.</string>
     <string name="help_cap_dela">Delar undertexten i två vid spelhuvudet (spelhuvudet måste stå inne i den).</string>
     <string name="help_cap_ny">Lägger till en ny undertext vid spelhuvudet och öppnar den för skrivning.</string>
+    <string name="help_cap_delete">Tar bort undertexten. De andra ligger kvar där de är.</string>
+    <string name="help_transition_remove">Tar bort övergången. Klippen är kvar som de är, med en vanlig skarv emellan.</string>
     <string name="help_safe_zone_alpha">Hur tydligt de säkra zonerna syns över bilden. De är bara en hjälp i förhandsvisningen, aldrig i exporten.</string>
     <!-- audio -->
     <string name="help_audio_tab_mixer">Reglage för varje ljudspårs volym och för hela mixen. Ett klipps egen volym ställs på klippet.</string>
@@ -210,7 +222,7 @@
     <string name="help_sync_audio">Ställer upp de markerade klippen efter deras ljud – till exempel en kamera och en separat inspelare. Den lägsta videon ligger kvar.</string>
     <!-- media, sounds and speech -->
     <string name="help_media_tab_1">Redigera med text: en fil transkriberas en gång, sedan markerar du meningarna du vill ha och de hamnar på tidslinjen vid spelhuvudet.</string>
-    <string name="help_sfx_tab_0">Paket med ljudeffekter, alla fria att använda i vilken film som helst utan namnangivelse. Dina egna ljudfiler importeras i Media.</string>
+    <string name="help_sfx_tab_0">Paket med ljudeffekter. Klipps egna är fria att använda i vilken film som helst utan namnangivelse, och du kan importera egna som ZIP eller ljudfiler. De finns i alla projekt.</string>
     <string name="help_sfx_tab_1">Skriv vad rösten ska säga, så läses det upp som ett ljudklipp.</string>
     <string name="help_speech_lang">Språket som talas i klippen. Svenska och engelska har egna talmodeller; med automatiskt val avgör modellen själv.</string>
     <!-- export -->

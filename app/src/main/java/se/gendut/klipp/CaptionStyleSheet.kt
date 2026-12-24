@@ -7,6 +7,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,8 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -26,6 +29,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -47,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.first
+import se.gendut.klipp.engine.CaptionStyle
 
 /*
  * The caption style in its sheet. What the style changes shows in the picture, so the sheet is only as high as the
@@ -235,6 +240,88 @@ private fun StepButton(icon: ImageVector, desc: String, tag: String, enabled: Bo
             .semantics { contentDescription = desc; if (!enabled) disabled() }.testTag(tag),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, null, tint = if (enabled) K.OnSurface else K.Outline.copy(alpha = 0.5f), modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = if (flip) 180f else 0f }) }
+}
+
+/** The plate's ready colors; any other one is behind the last swatch. */
+private val PLATE_COLORS = listOf(0x000000, 0xFFFFFF, 0xFFD43B, 0xFF5A5F, 0x4DABF7)
+/** How opaque the half-transparent plate is (Standard's), and from where a plate counts as solid. */
+private const val PLATE_SEMI = 0xBF
+private const val PLATE_SOLID_FROM = 250
+
+/** The style values for the plate's two properties, each leaving the other as it is. */
+internal object CaptionPlate {
+    /** [rgb] on the plate, which shows: as transparent as it was (a plate that couldn't be seen at all: half-transparent). */
+    fun color(st: CaptionStyle, rgb: Int): Map<String, Any> = values(rgb, (st.backgroundColor ushr 24).let { if (it == 0) PLATE_SEMI else it })
+
+    /** The plate solid or half-transparent, in the color it has. */
+    fun solid(st: CaptionStyle, on: Boolean): Map<String, Any> = values(st.backgroundColor, if (on) 0xFF else PLATE_SEMI)
+
+    private fun values(rgb: Int, alpha: Int): Map<String, Any> =
+        mapOf("background" to true, "backgroundColor" to CaptionStyle.hex((rgb and 0xFFFFFF) or (alpha shl 24)))
+}
+
+/**
+ * The plate behind the text: none, half-transparent or solid, and its color – a ready one or any (the app's color picker
+ * with its hex code). [set] gets the style's values once for each choice: one undo step.
+ */
+@Composable
+internal fun CaptionPlatePart(st: CaptionStyle, set: (Map<String, Any>) -> Unit) {
+    var picking by rememberSaveable { mutableStateOf(false) }
+    val rgb = st.backgroundColor and 0xFFFFFF
+    val solid = (st.backgroundColor ushr 24) >= PLATE_SOLID_FROM
+    Text(stringResource(R.string.captionui_background), color = K.OnSurfaceVar, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp))
+    Row(Modifier.sideScroll().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        PlateChip(stringResource(R.string.captionui_bg_none), !st.background, "capPlate:none") { set(mapOf("background" to false)) }
+        PlateChip(stringResource(R.string.captionui_bg_semi), st.background && !solid, "capPlate:semi") { set(CaptionPlate.solid(st, false)) }
+        PlateChip(stringResource(R.string.captionui_bg_solid), st.background && solid, "capPlate:solid") { set(CaptionPlate.solid(st, true)) }
+    }
+    Row(Modifier.fillMaxWidth().sideScroll().padding(horizontal = 12.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+        for (c in PLATE_COLORS) PlateSwatch(c, st.background && c == rgb, stringResource(R.string.caption_plate_color_value, "#" + Hsv.hex(c)), "capPlateColor:%06x".format(c)) { set(CaptionPlate.color(st, c)) }
+        // the last one: the user's own color, shown in it when the plate has one
+        val own = st.background && rgb !in PLATE_COLORS
+        val label = stringResource(R.string.caption_plate_color_own)
+        PlateSwatch(if (own) rgb else null, own, if (own) "$label: #${Hsv.hex(rgb)}" else label, "capPlateColor:own") { picking = true }
+    }
+    if (picking) PlateColorDialog(rgb, { picking = false }) { picking = false; set(CaptionPlate.color(st, it)) }
+}
+
+@Composable
+private fun PlateChip(label: String, on: Boolean, tag: String, onClick: () -> Unit) {
+    Box(
+        Modifier.height(36.dp).widthIn(min = 36.dp).clip(RoundedCornerShape(18.dp)).background(if (on) K.Primary else K.SurfaceHigh)
+            .clickable(role = Role.RadioButton, onClick = onClick).semantics { selected = on }.padding(horizontal = 12.dp).testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = if (on) K.OnPrimary else K.OnSurface, fontSize = 12.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1) }
+}
+
+/** A color of the plate, ringed when chosen; [rgb] null: the way to any color, with a plus. */
+@Composable
+private fun PlateSwatch(rgb: Int?, on: Boolean, desc: String, tag: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(38.dp).clip(CircleShape).then(if (on) Modifier.border(2.dp, K.Primary, CircleShape).padding(4.dp) else Modifier)
+            .clip(CircleShape).background(if (rgb == null) Color.Transparent else Color(rgb or (0xFF shl 24))).border(1.dp, K.Outline.copy(alpha = 0.7f), CircleShape)
+            .clickable(role = Role.RadioButton, onClick = onClick).semantics { selected = on; contentDescription = desc }.testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) { if (rgb == null) Icon(Ic.Plus, null, tint = K.OnSurfaceVar, modifier = Modifier.size(18.dp)) }
+}
+
+/** Any color for the plate: set when it is confirmed, nothing changed when the dialog is left. */
+@Composable
+private fun PlateColorDialog(rgb: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+    var picked by rememberSaveable { mutableStateOf(rgb) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.caption_plate_color_own)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ColorPicker(picked, "capPlateColor:picker", onLive = { picked = it }) { picked = it }
+            }
+        },
+        confirmButton = { FlatTextButton({ onPick(picked) }, Modifier.testTag("capPlateColor:pick")) { Text(stringResource(R.string.properties_done)) } },
+        dismissButton = { FlatTextButton(onDismiss, Modifier.testTag("capPlateColor:cancel")) { Text(stringResource(R.string.titleui_cancel)) } },
+        containerColor = K.SurfaceHigh,
+    )
 }
 
 /**

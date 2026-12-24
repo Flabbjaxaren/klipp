@@ -4,6 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import se.gendut.klipp.engine.CutSeek
 
 /** F25: a forced preview never covers the player's valid frame with black or a raw still. */
@@ -21,6 +24,14 @@ class PreviewPaintTest {
     }
 
     /** The player built again while it plays: its last frame stands on the surface – black never goes over it. */
+    /** The first jump to the film's end: the scrub's still, frames older, went back over the player's right last frame for 0.75–0.9 s. */
+    @Test fun atTheFilmsEndTheLastPictureLeavesThePlayersFrameInSight() {
+        assertFalse(PreviewPaint.lastStands(scrubbing = false, clipEnd = true, playerHasIt = true))
+        assertTrue("before a gap the player has only black", PreviewPaint.lastStands(scrubbing = false, clipEnd = true, playerHasIt = false))
+        assertTrue(PreviewPaint.lastStands(scrubbing = true, clipEnd = true, playerHasIt = true))
+        assertFalse(PreviewPaint.lastStands(scrubbing = false, clipEnd = false, playerHasIt = false))
+    }
+
     @Test fun aRebuildWhilePlayingNeverPaintsBlack() {
         assertFalse(PreviewPaint.draws(allReady = false, force = true, playerShowing = false, hasLastPicture = false, playing = true))
         assertTrue(PreviewPaint.draws(allReady = true, force = true, playerShowing = false, hasLastPicture = false, playing = true))
@@ -31,6 +42,85 @@ class PreviewPaintTest {
         val mask = se.gendut.klipp.engine.LayerFx(mask = se.gendut.klipp.engine.LayerMask())
         fun key(l: se.gendut.klipp.engine.LayerFx) = se.gendut.klipp.engine.LiveGrades.structureKey(mapOf(1L to se.gendut.klipp.engine.ClipGrade(layer = l)))
         org.junit.Assert.assertNotEquals(key(mask), key(mask.copy(key = se.gendut.klipp.engine.ChromaKey())))
+    }
+}
+
+/** Saturated flash on the last frame (vivo, film): the grabber's still never stands in for a film clip's chain still. */
+class StillOrderTest {
+    @Test fun aFilmClipWaitsForTheChainsStill() {
+        // the timeline's last frame (an exact edge, deep) of a clip with a film node: no grabber still first
+        assertFalse(StillOrder.grabberFirst(deep = true, fallback = false, film = true))
+        assertFalse(StillOrder.grabberFirst(deep = true, fallback = true, film = true))
+        // as before: the exact fallback never takes the grabber's still, an ordinary grade may show it meanwhile
+        assertFalse(StillOrder.grabberFirst(deep = true, fallback = true, film = false))
+        assertTrue(StillOrder.grabberFirst(deep = true, fallback = false, film = false))
+        // a seek taken for a scrub is no exact cut (not deep) – a film clip still never takes the grabber's first
+        assertFalse(StillOrder.grabberFirst(deep = false, fallback = false, film = true))
+        assertFalse(StillOrder.grabberFirst(deep = false, fallback = true, film = true))
+        // without a film the ordinary still is the grabber's, as before
+        assertTrue(StillOrder.grabberFirst(deep = false, fallback = false, film = false))
+        assertTrue(StillOrder.grabberFirst(deep = false, fallback = true, film = false))
+    }
+
+    /** A film clip reads the chain's still first – on an exact cut and while a scrub's seek settles alike. */
+    @Test fun aFilmClipReadsTheChainFirstEvenWhileScrubbing() {
+        assertTrue(StillOrder.chainFirst(deep = false, fallback = false, film = true))
+        assertTrue(StillOrder.chainFirst(deep = true, fallback = false, film = true))
+        assertTrue(StillOrder.chainFirst(deep = true, fallback = true, film = false))
+        assertFalse(StillOrder.chainFirst(deep = true, fallback = false, film = false))
+        assertFalse(StillOrder.chainFirst(deep = false, fallback = false, film = false))
+    }
+
+    /**
+     * OnePlus 12, 3 s 30 fps SDR clip with a film, a programmatic seek to its end: the grabber's cached still (wrongly
+     * saturated) stood 0.2–1.1 s. HLG (no scrub frames, no chain still): the grabber's flickered dark on every seek.
+     */
+    @Test fun aFilmClipNeverShowsTheGrabbersStillWhileMovingOrSettling() {
+        // scrubbing or settling: never, whether or not something else stands
+        assertFalse(StillOrder.grabberLast(film = true, moving = true, hasOther = false))
+        assertFalse(StillOrder.grabberLast(film = true, moving = true, hasOther = true))
+        // settled with another picture of the clip (or the last scene): that stays
+        assertFalse(StillOrder.grabberLast(film = true, moving = false, hasOther = true))
+        // settled with nothing at all (HLG on the exact last frame): the grabber's is the only picture there is
+        assertTrue(StillOrder.grabberLast(film = true, moving = false, hasOther = false))
+        // no film: unchanged, the grabber's may serve anywhere
+        assertTrue(StillOrder.grabberLast(film = false, moving = true, hasOther = true))
+        assertTrue(StillOrder.grabberLast(film = false, moving = true, hasOther = false))
+    }
+
+    /** The case that shows it: paused on the end of the last clip, nothing after – the monitor supplies the still. */
+    @Test fun theTimelinesEndIsTheMonitorsOwnStill() {
+        val clip = se.gendut.klipp.engine.ClipSnap(7, 1, "c7", 0.0, 2.0, 0.0, 1.0, null)
+        val q = se.gendut.klipp.engine.SequenceSnap(1080, 1920, 2.0,
+            listOf(se.gendut.klipp.engine.TrackSnap(1, "V1", false, false, listOf(clip))), emptyList())
+        assertEquals(PausedEdge(49, setOf(7L)), pausedPreviewEdge(q, 50, 25.0))
+    }
+}
+
+/** Robolectric: FilmHdrStill reaches FrameHolds, whose initialization needs Android classes. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class FilmHdrStillTest {
+    /**
+     * vivo, HLG chart under a film, scrubbed to the timeline's end: the chain gave no HDR still and the grabber's tone
+     * mapping stood ~0.7 s (chroma 67 → 51). A film clip's HDR still is read tone-mapped as the main player – only then.
+     */
+    @Test fun aFilmClipsHdrStillIsToneMappedAsThePlayer() {
+        val gl = androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
+        val codec = androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC
+        val keep = androidx.media3.transformer.Composition.HDR_MODE_KEEP_HDR
+        // no film, an SDR file or one not yet probed: no such still – the ordinary deep still's path as before
+        assertEquals(null, FilmHdrStill.suffix(film = false, hdr = true, playerMode = gl))
+        assertEquals(null, FilmHdrStill.suffix(film = true, hdr = false, playerMode = gl))
+        assertEquals(null, FilmHdrStill.suffix(film = true, hdr = null, playerMode = gl))
+        // the player's own tone mapping (the second path after a failed first included), each under its own key
+        assertEquals(gl, FilmHdrStill.tone(gl))
+        assertEquals(codec, FilmHdrStill.tone(codec))
+        assertEquals("dh$gl", FilmHdrStill.suffix(film = true, hdr = true, playerMode = gl))
+        org.junit.Assert.assertNotEquals(FilmHdrStill.suffix(true, true, gl), FilmHdrStill.suffix(true, true, codec))
+        // never the SDR deep still's key, and never "keep HDR" (a tone mapping is always chosen)
+        org.junit.Assert.assertNotEquals("d", FilmHdrStill.suffix(true, true, keep))
+        org.junit.Assert.assertNotEquals(keep, FilmHdrStill.tone(keep))
     }
 }
 

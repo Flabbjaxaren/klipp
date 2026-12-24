@@ -48,6 +48,9 @@ object ScrubFrames {
     private val skipped = ConcurrentHashMap.newKeySet<String>()
     /** Playback is running: building waits (the decoder is needed for the picture being played). */
     @Volatile var paused = false
+    private fun waits() = paused || BackgroundWork.previewFirst
+    /** Ends a decode that is to go on later ([build]). */
+    private class LetGo : Exception()
     private val building = ConcurrentHashMap<String, Job>()
     /** Scrub frames whose file couldn't be read (missing, damaged). */
     private val unreadable = ConcurrentHashMap.newKeySet<String>()
@@ -163,19 +166,30 @@ object ScrubFrames {
             val step = 1.0 / PER_SEC
             val yuv = Yuv.of(v.format)
             var next = 0.0
-            WindowTracker.decode(v, 0.0, dur) { pts, img ->
-                // during playback building waits (the decoder and CPU are needed for the picture being played)
-                while (paused) kotlinx.coroutines.delay(200)
-                if (pts + 1e-4 < next) return@decode
-                next = (Math.floor(pts / step + 1e-6) + 1) * step
-                val ms = Math.round(pts * 1e6) / 1000 // FilmGl seeds with truncated milliseconds
-                if (m.containsKey(ms)) return@decode
-                val bmp = Headroom.fix(src, small(img, v.rotation, yuv)) ?: return@decode
-                val f = File(d, "$ms.jpg")
-                val tmp = File(d, "$ms.tmp")
-                tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
-                bmp.recycle()
-                if (tmp.renameTo(f)) m[ms] = true
+            // during playback building waits (the decoder and CPU are needed for the picture being played) – without its
+            // decoder: it waited in the middle of a frame and kept one through the whole playback, and the phone took one
+            // back from the players (F0928). Then on from the frame it had come to
+            var from = 0.0
+            while (true) {
+                while (waits()) kotlinx.coroutines.delay(200)
+                try {
+                    WindowTracker.decode(v, from, dur) { pts, img ->
+                        if (waits()) throw LetGo()
+                        from = pts
+                        if (pts + 1e-4 < next) return@decode
+                        next = (Math.floor(pts / step + 1e-6) + 1) * step
+                        val ms = Math.round(pts * 1e6) / 1000 // FilmGl seeds with truncated milliseconds
+                        if (m.containsKey(ms)) return@decode
+                        val bmp = Headroom.fix(src, small(img, v.rotation, yuv)) ?: return@decode
+                        val f = File(d, "$ms.jpg")
+                        val tmp = File(d, "$ms.tmp")
+                        tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+                        bmp.recycle()
+                        if (tmp.renameTo(f)) m[ms] = true
+                    }
+                    break
+                } catch (_: LetGo) {
+                }
             }
             File(d, "klar").createNewFile()
             done += key

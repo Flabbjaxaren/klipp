@@ -83,7 +83,10 @@ object VideoPipeline {
      */
     fun playerShortFor(w: Int, h: Int): Int = if (renderShortFor(w, h) == 0) 0 else previewShort
 
-    internal const val curveTag = androidx.media3.effect.KlippVideoColor.VERSION
+    /** In the names of what is made from HDR video where its 10-bit samples are rescaled ([SdrYuvCheck]); otherwise empty. */
+    internal val sampleTag: String get() = if (KlippPrecision.wideTenBitYuv) "-y1020" else ""
+
+    internal val curveTag: String get() = androidx.media3.effect.KlippVideoColor.VERSION + sampleTag
 
     fun init(c: Context) {
         // (what the lists don't tell: whether the encoder makes video of 10-bit pictures – asked anew once the answer is there)

@@ -33,7 +33,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   nothing but digital silence from packets that clearly hold sound counts as not decoded: the OnePlus's ALAC decoder
  *   gives silence for ALAC in a MOV (and fails on it in an M4A) – the export came out silent without a word.
  *
- * Files Klipp makes playable itself pass: ProRes and CineForm (converted, see [ProRes]), and Klipp's own files
+ * Files Klipp makes playable itself pass: ProRes and CineForm (converted, see [ProRes]), APV on a phone without an APV
+ * decoder (converted when the user allows it, [ProRes.apvAsk]), and Klipp's own files
  * (developed RAW video, placeholders, pictures). Only a definite failure refuses: a decoder that neither fails nor gives
  * a frame within the time allowed lets the file in, as before.
  */
@@ -80,6 +81,9 @@ object ImportCheck {
         if (mpegStream(head)) return Refused(Str.t(R.string.import_mpeg_stream, name))
         // ProRes and CineForm: converted for the phone after the import
         if (runCatching { ProRes.probe(context, uri) }.getOrDefault(false)) return Fine
+        // APV on a phone without an APV decoder: comes in, and the user is asked whether a playable copy is made (the
+        // probe above put it on the question) – refused before, with no way to use the file
+        if (ProRes.isApvSource(uri)) return Fine
         val ex = MediaExtractorCompat(PlayerExtractors.factory(), androidx.media3.datasource.DefaultDataSource.Factory(context))
         try {
             try {

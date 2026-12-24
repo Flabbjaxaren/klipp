@@ -1,6 +1,9 @@
 package se.gendut.klipp
 
+import android.media.AudioFormat
 import android.media.MediaCodec
+import android.media.MediaFormat
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -8,6 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import se.gendut.klipp.engine.PcmSamples
 import se.gendut.klipp.engine.Reversals
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -275,6 +279,70 @@ class ReversalsPcmRangeTest {
         } catch (e: IllegalStateException) {
             assertEquals(0, os.size())
         }
+    }
+
+    /**
+     * Uncompressed samples of [channels] channels, [bytes] each, through a decoder that passes them on and says "16-bit"
+     * whatever they are, decoded as a reversed clip's stream ≥ 1 is (read in the input's encoding).
+     */
+    private fun decodeRaw(data: ByteArray, encoding: Int, bytes: Int, channels: Int, float32: Boolean = false): ByteArray {
+        val chunk = 100 * bytes * channels
+        val fmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_RAW, RATE, channels).apply { setInteger(MediaFormat.KEY_PCM_ENCODING, encoding) }
+        var at = 0
+        val src = object : Reversals.PcmSource {
+            override fun readSampleData(buf: ByteBuffer): Int {
+                if (at >= data.size) return -1
+                val n = minOf(chunk, data.size - at)
+                buf.put(data, at, n)
+                return n
+            }
+            override val sampleTime get() = if (at >= data.size) -1L else at.toLong() / (bytes * channels) * 1_000_000 / RATE
+            override fun advance() { at += chunk }
+        }
+        val dec = object : Reversals.PcmDecoder {
+            private val input = ByteBuffer.allocate(chunk)
+            private val queue = ArrayDeque<Triple<ByteArray, Long, Int>>()
+            private var told = false
+            private var current = ByteArray(0)
+            override fun dequeueInputBuffer(timeoutUs: Long) = 0
+            override fun inputBuffer(index: Int): ByteBuffer = input.also { it.clear() }
+            override fun queueInputBuffer(index: Int, size: Int, timeUs: Long, flags: Int) { queue += Triple(input.array().copyOf(size), timeUs, flags) }
+            override fun dequeueOutputBuffer(info: MediaCodec.BufferInfo, timeoutUs: Long): Int {
+                if (!told) { told = true; return MediaCodec.INFO_OUTPUT_FORMAT_CHANGED }
+                val (b, t, flags) = queue.removeFirstOrNull() ?: return MediaCodec.INFO_TRY_AGAIN_LATER
+                current = b
+                info.set(0, b.size, t, flags)
+                return 0
+            }
+            override fun outputFormat() = Triple(RATE, channels, false)
+            override fun outputEncoding() = AudioFormat.ENCODING_PCM_16BIT
+            override fun outputBuffer(index: Int): ByteBuffer = ByteBuffer.wrap(current)
+            override fun releaseOutputBuffer(index: Int) {}
+        }
+        val os = ByteArrayOutputStream()
+        val (rate, ch) = Reversals.drainPcm(dec, src, 0, 1_000_000, RATE, channels, os, float32 = float32, rawIn = PcmSamples.RawPassthrough(fmt))
+        assertEquals(RATE, rate); assertEquals(channels, ch)
+        return os.toByteArray()
+    }
+
+    /** F0450: Dmulti.mov's second stream is 16-bit PCM of four channels – every sample as in the file, on its channel. */
+    @Test fun fourChannelRawPcmKeepsEverySampleOnItsChannel() {
+        val data = ByteBuffer.allocate(RATE * 4 * 2).order(ByteOrder.LITTLE_ENDIAN)
+        for (f in 0 until RATE) for (c in 0 until 4) data.putShort((source(f, c) - 15_000).toShort())
+        assertArrayEquals(data.array(), decodeRaw(data.array(), AudioFormat.ENCODING_PCM_16BIT, 2, 4))
+    }
+
+    @Test fun raw24BitSaidToBe16IsReadAs24Bit() {
+        // silent but for frame 500: L 1/4, R −1/2 of full scale
+        val data = ByteArray(RATE * 2 * 3)
+        data[500 * 6 + 2] = 0x20
+        data[500 * 6 + 5] = 0xC0.toByte()
+        val f = ByteBuffer.wrap(decodeRaw(data, AudioFormat.ENCODING_PCM_24BIT_PACKED, 3, 2, float32 = true)).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        assertEquals("the range's whole length", RATE * 2, f.remaining())
+        for (k in 0 until RATE * 2) assertEquals("sample $k", when (k) { 1000 -> 0.25f; 1001 -> -0.5f; else -> 0f }, f.get(k), 0f)
+        val s = ByteBuffer.wrap(decodeRaw(data, AudioFormat.ENCODING_PCM_24BIT_PACKED, 3, 2)).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        assertEquals("the range's whole length", RATE * 2, s.remaining())
+        assertEquals(8191.toShort(), s.get(1000)); assertEquals((-16383).toShort(), s.get(1001))
     }
 
     private companion object { const val RATE = 1000 }

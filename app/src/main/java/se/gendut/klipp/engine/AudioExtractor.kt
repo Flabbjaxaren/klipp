@@ -43,16 +43,21 @@ class AudioExtractor private constructor(
             val a = MediaExtractor()
             val opened = try { a.setSource(c, uri); null } catch (t: Throwable) { t }
             if (opened == null && hasAudio(a.trackCount) { a.getTrackFormat(it).getString(MediaFormat.KEY_MIME) }) return AudioExtractor(a, null)
-            val m = runCatching {
-                androidx.media3.inspector.MediaExtractorCompat(
-                    se.gendut.klipp.engine.PlayerExtractors.factory(), androidx.media3.datasource.DefaultDataSource.Factory(c),
-                ).also { e -> try { e.setDataSource(uri, 0) } catch (t: Throwable) { e.release(); throw t } }
-            }.getOrNull()
+            val m = runCatching { players(c, uri) }.getOrNull()
             if (m != null && hasAudio(m.trackCount) { m.getTrackFormat(it).getString(MediaFormat.KEY_MIME) }) { a.release(); return AudioExtractor(null, m) }
             m?.release()
             if (opened != null) { a.release(); throw opened }
             return AudioExtractor(a, null)
         }
+
+        /** The file at [uri] by the extractor asked for, never the other ([AudioStreams.openStream]). */
+        internal fun openBy(c: Context, uri: Uri, player: Boolean): AudioExtractor =
+            if (player) AudioExtractor(null, players(c, uri))
+            else AudioExtractor(MediaExtractor().also { e -> try { e.setSource(c, uri) } catch (t: Throwable) { e.release(); throw t } }, null)
+
+        private fun players(c: Context, uri: Uri) = androidx.media3.inspector.MediaExtractorCompat(
+            se.gendut.klipp.engine.PlayerExtractors.factory(), androidx.media3.datasource.DefaultDataSource.Factory(c),
+        ).also { e -> try { e.setDataSource(uri, 0) } catch (t: Throwable) { e.release(); throw t } }
     }
 }
 

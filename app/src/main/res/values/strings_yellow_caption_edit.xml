@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- CaptionUi.kt: a caption joined with the next one -->
+    <string name="capmerge_short">Merge</string>
+    <string name="capmerge_next">Merge with next</string>
+    <string name="capmerge_none">There is no caption after this one on the track.</string>
+    <string name="capmerge_becomes">Joined with “%1$s”, shown %2$s – %3$s</string>
+    <string name="help_cap_merge">Joins the caption with the next one on the same track: both texts, from the first one\'s start to the last one\'s end.</string>
+
+    <!-- CaptionTracksUi.kt: search and replace -->
+    <string name="capfind_open">Find and replace</string>
+    <string name="capfind_close">Close the search</string>
+    <string name="capfind_query">Find</string>
+    <string name="capfind_with">Replace with</string>
+    <string name="capfind_case">Match case</string>
+    <string name="capfind_words">Whole words</string>
+    <string name="capfind_all_tracks">All caption tracks</string>
+    <string name="capfind_prev">Previous match</string>
+    <string name="capfind_next">Next match</string>
+    <string name="capfind_none">No matches</string>
+    <string name="capfind_of">%1$d of %2$d · %3$s</string>
+    <string name="capfind_one">Replace</string>
+    <string name="capfind_all">Replace all (%1$d)</string>
+    <plurals name="capfind_blank">
+        <item quantity="one">%d caption is left as it is: nothing would remain of its text. Delete it with Delete.</item>
+        <item quantity="other">%d captions are left as they are: nothing would remain of their text. Delete them with Delete.</item>
+    </plurals>
+    <plurals name="capfind_done">
+        <item quantity="one">%d place replaced – undo brings it back</item>
+        <item quantity="other">%d places replaced – undo brings them back</item>
+    </plurals>
+    <string name="capfind_changed">The captions have changed since – nothing was done. Try again.</string>
+    <string name="capfind_undo_replace">Replace in captions</string>
+</resources>

@@ -194,8 +194,9 @@ object Proxies {
         if (app != null) return
         app = context.applicationContext
         val c = app!!
-        // an export goes first: the job under way stops (done again afterwards), nothing new starts meanwhile
-        BackgroundWork.listen { on -> if (on) holdForExport() else next() }
+        // an export goes first, and a preview short of codecs: the job under way stops (done again afterwards), nothing
+        // new starts meanwhile
+        BackgroundWork.listen { on -> if (on) stopHeld() else next() }
         val p = prefs(c)
         enabled = p.getBoolean("proxies", true)
         shortSide = p.getInt("proxyShort", SHORT_SIDE).takeIf { it in SIZES } ?: SHORT_SIDE
@@ -312,6 +313,7 @@ object Proxies {
         todo.forEach { (u, _) -> checked += key(u) }
         val short = shortSide; val q = quality
         val gen = formatGen
+        val begun = dropSerial
         Thread({
             val picked = todo.mapNotNull { (u, m) ->
                 val hdr = Perf.isHdr(context, u) == true
@@ -329,6 +331,7 @@ object Proxies {
                 if (gen != formatGen) return@post
                 for (j in picked) {
                     val k = key(j.uri)
+                    if (droppedSince(j.uri, begun)) continue
                     if (ready[k]?.sig == j.sig || progress.containsKey(k) || k in failed) continue
                     progress[k] = -1
                     queue.addLast(j)
@@ -350,11 +353,12 @@ object Proxies {
         val k = key(u)
         val gen = clearGen
         val format = formatGen
+        val begun = dropSerial
         Thread({
             val hdr = Perf.isHdr(context, u) == true
             val depth = depthFor(context, u, hdr)
             main.post {
-                if (gen != clearGen) return@post
+                if (gen != clearGen || droppedSince(u, begun)) return@post
                 // (the format changed while the file was looked at: its depth is worked out again)
                 if (format != formatGen) { request(context, u); return@post }
                 // (signed on the main thread: the format then, not the one when the thread began)
@@ -384,7 +388,25 @@ object Proxies {
         return v.toInt().coerceIn(2_000_000, 400_000_000)
     }
 
-    private fun holdForExport() {
+    /** Tests: only these sources' proxies are made, the others wait in the queue (null, as in the app: all). */
+    private var only: Set<Uri>? = null
+
+    /**
+     * Tests (main thread): only [uris]' proxies are made until this is called with null. Another source's job under way
+     * goes back first in the queue, as for an export; no job is dropped and no finished file touched.
+     */
+    internal fun onlyForTest(uris: Set<Uri>?) {
+        only = uris
+        if (uris != null && runningJob?.let { it.uri !in uris } == true) stopHeld("a test")
+        next()
+    }
+
+    /** Tests (main thread): where [uri]'s proxy is and what the queue waits for. */
+    internal fun waitForTest(uri: Uri): String =
+        "${statusOf(uri)}; running ${runningJob?.uri?.lastPathSegment ?: "none"}, place in queue ${queue.indexOfFirst { it.uri == uri }} of ${queue.size}, " +
+            "held by export ${BackgroundWork.exporting}, preview ${BackgroundWork.previewFirst}, RAW $held"
+
+    private fun stopHeld(why: String = if (BackgroundWork.exporting) "the export" else "the preview") {
         val t = running ?: return
         val job = runningJob
         running = null; runningJob = null
@@ -396,18 +418,19 @@ object Proxies {
             progress[key(job.uri)] = -1
             queue.addFirst(job)
         }
-        se.gendut.klipp.CrashReport.note("proxy stopped for the export: ${job?.uri?.lastPathSegment}")
+        se.gendut.klipp.CrashReport.note("proxy stopped for $why: ${job?.uri?.lastPathSegment}")
     }
 
     private fun next() {
         val c = app ?: return
-        if (running != null || BackgroundWork.exporting || held) return
+        if (running != null || BackgroundWork.held || held) return
         // no proxy for a MotionCam quick develop (half size, light enough to play itself) or placeholder: its full
         // develop replaces it in a moment and gets its own. One was started as the hold ended, just before the draft was
         // swapped out, and ran beside the full develop's first playback (a crash in the phone's codec followed)
         var job: Job
         do {
-            job = queue.removeFirstOrNull() ?: return
+            val o = only
+            job = (if (o == null) queue.removeFirstOrNull() else queue.firstOrNull { it.uri in o }?.also { queue.remove(it) }) ?: return
             if (McrawStore.isDraft(c, job.uri) || Placeholder.isPlaceholder(job.uri)) progress.remove(key(job.uri)) else break
         } while (true)
         val u = job.uri
@@ -523,6 +546,69 @@ object Proxies {
         ready.clear()
         dir(context).listFiles()?.forEach { it.delete() }
         revision++
+    }
+
+    /** Rises with every [clearFor]; [dropped]: the sources it cleared, with its value then (main thread). */
+    private var dropSerial = 0
+    private val dropped = HashMap<String, Int>()
+
+    /** [u]'s proxy was cleared after a probe or request begun at [begun]: that one queues nothing. */
+    private fun droppedSince(u: Uri, begun: Int) = (dropped[u.toString()] ?: 0) > begun
+
+    private val GEN_TAG = Regex("""\|g\d+$""")
+
+    /** The source address a [key] was made from (an older index's key is the address alone). */
+    internal fun addressOf(key: String): String = key.replace(GEN_TAG, "")
+
+    /** The size of the finished proxies of [sources] (addresses), any generation. */
+    internal fun sizeOf(context: Context, sources: Set<String>): Long {
+        init(context)
+        return ready.filterKeys { addressOf(it) in sources }.values.map { it.file }.distinct().sumOf { it.length() }
+    }
+
+    /**
+     * Clears the proxies of [sources] (addresses) only – one project's ([ProjectCaches]): finished ones, the one being
+     * made, the queued ones and probes under way. Every other source's proxy, queued job and probe is left as it is.
+     * Main thread. A file is deleted only when it lies in the proxy folder and no other source's entry points at it; one
+     * that can't be deleted keeps its entry. The bytes freed.
+     */
+    internal suspend fun clearFor(context: Context, sources: Set<String>): Long {
+        init(context)
+        fun mine(k: String) = addressOf(k) in sources
+        dropSerial++
+        for (s in sources) dropped[s] = dropSerial
+        runningJob?.takeIf { it.uri.toString() in sources }?.let { j ->
+            running?.let { t -> runCatching { t.cancel() } }
+            running = null; runningJob = null
+            runningBoost?.close(); runningBoost = null
+            File(fileFor(context, j.uri, j.sig).path + ".tmp").delete()
+        }
+        queue.removeAll { it.uri.toString() in sources }
+        progress.keys.toList().filter { mine(it) }.forEach { progress.remove(it) }
+        failed.removeAll { mine(it) }; checked.removeAll { mine(it) }; glTried.removeAll { mine(it) }
+        val gone = HashMap<String, Entry>()
+        for (k in ready.keys.toList()) if (mine(k)) ready.remove(k)?.let { gone[k] = it }
+        // (a proxy pinned for a drag under way: its file goes too, its source then plays the original)
+        val older = pinned?.filterKeys { mine(it) }?.values?.map { it.file }.orEmpty()
+        pinned = pinned?.filterKeys { !mine(it) }
+        val others = (ready.values + pinned?.values.orEmpty()).mapTo(HashSet()) { it.file.absolutePath }
+        // the players leave the files before they go
+        if (gone.isNotEmpty() || older.isNotEmpty()) revision++
+        var freed = 0L
+        val left = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val home = dir(context).canonicalFile
+            for (f in (gone.values.map { it.file } + older).distinct()) {
+                if (f.absolutePath in others || runCatching { f.canonicalFile.parentFile }.getOrNull() != home) continue
+                val n = f.length()
+                if (f.delete()) freed += n
+            }
+            gone.filterValues { it.file.exists() }
+        }
+        for ((k, e) in left) ready.putIfAbsent(k, e)
+        save(context)
+        if (left.isNotEmpty()) revision++
+        next()
+        return freed
     }
 
     /** Tests: [uri]'s finished proxy is [file] at [sig] (null: it has none). */

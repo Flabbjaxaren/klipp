@@ -37,6 +37,12 @@ filmcraft-project = { path = "../third_party/filmcraft/project" }
 filmcraft-edit = { path = "../third_party/filmcraft/edit" }
 filmcraft-engine = { path = "../third_party/filmcraft/engine" }
 
+# tract 0.21.4 stops on DeepFilterNet's networks in builds with debug assertions ("duplicate name /convt3/Conv.bias"):
+# a debug-only check that node names are unique (Graph::check_compact), while the graph itself is wired by node ids.
+# Off for this one crate, in dev and test builds only, so tests run the model the way the release does.
+[profile.dev.package.tract-core]
+debug-assertions = false
+
 [profile.release]
 opt-level = 3
 # the whole engine is optimized as one unit (faster DSP and decoding on the phone's cores; longer build)

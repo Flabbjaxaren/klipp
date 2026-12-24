@@ -80,6 +80,19 @@
     <string name="prores_export_failed">The export needs %1$s, which couldn\'t be converted from ProRes: %2$s</string>
     <string name="prores_no_decoder">the ProRes decoder is missing from this build of Klipp</string>
     <string name="prores_no_encoder">the phone has no HEVC encoder for %1$d × %2$d</string>
+    <!-- APV on a phone without an APV decoder (engine/ProRes.kt) -->
+    <string name="apv_ask_title">This phone can\'t play APV</string>
+    <plurals name="apv_ask_text">
+        <item quantity="one">%1$s is APV video, and this phone has no APV decoder. Klipp can make a playable copy (HEVC, 10-bit where the phone can) here on the phone. The original file stays unchanged. It takes a while and uses storage.\n\nIf you skip, the clip stays in the project but can\'t be played or exported.</item>
+        <item quantity="other">%1$s are APV video, and this phone has no APV decoder. Klipp can make playable copies (HEVC, 10-bit where the phone can) here on the phone. The original files stay unchanged. It takes a while and uses storage.\n\nIf you skip, the clips stay in the project but can\'t be played or exported.</item>
+    </plurals>
+    <string name="apv_ask_copy">Make playable copy</string>
+    <string name="apv_ask_skip">Skip</string>
+    <string name="apv_not_copied">this phone can\'t play APV and no playable copy has been made</string>
+    <string name="apv_converting">Making a playable copy of %1$s – the phone can\'t play APV as it is</string>
+    <string name="apv_failed">No playable copy of %1$s could be made from APV: %2$s</string>
+    <string name="apv_export_failed">The export needs %1$s, but no playable copy could be made from APV: %2$s</string>
+    <string name="apv_no_decoder">the APV decoder is missing from this build of Klipp</string>
     <string name="playback_source_unreadable">%1$s can\'t be read – the export stopped</string>
     <string name="playback_source_changed_during">%1$s changed while it was exported – the file wasn\'t saved; export again</string>
     <string name="playback_source_changed_before">%1$s changed when the export began – the project now follows the new file; export again</string>

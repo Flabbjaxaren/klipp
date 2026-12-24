@@ -93,6 +93,21 @@ public final class KlippYuv {
     return transform(info.colorSpace, info.colorRange, depth);
   }
 
+  /**
+   * What a 10-bit sample is multiplied by to be P010's code · 64 / 65535 on a GPU that returns code / 1020, that is
+   * (code / 4) / 255 ([KlippPrecision#wideTenBitYuv]).
+   */
+  public static final float WIDE_TO_P010 = 255f / 256f;
+
+  /**
+   * What HDR video's YUV samples are multiplied by before the BT.2020 matrix, whose values are for P010. EXT_YUV_target
+   * leaves the 10-bit scale to the driver; where it is 256/255 larger, neutral chroma (512) reads 0.50196 and grays turn
+   * magenta. 8-bit input isn't touched.
+   */
+  public static float hdrSampleScale(ColorInfo info) {
+    return KlippPrecision.wideTenBitYuv && info.lumaBitdepth != 8 ? WIDE_TO_P010 : 1f;
+  }
+
   /** Whether SDR video is sampled as YUV for chains made with [provider]. */
   static boolean use(Object provider) {
     if (provider instanceof Choice) {

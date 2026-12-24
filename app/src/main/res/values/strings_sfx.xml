@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="sfx_title">Sound library</string>
-    <string name="sfx_license_note">All sounds are CC0 – free to use in any film, no credit required.</string>
+    <string name="sfx_license_note">Klipp\'s packs are CC0 – free to use in any film, no credit required.</string>
     <string name="sfx_tab_packs">Packs</string>
     <string name="sfx_tab_speech">Text to speech</string>
     <string name="sfx_size_mb">%1$.1f MB</string>
@@ -32,5 +32,5 @@
     <string name="sfx_freesound_earlier">%1$d sounds downloaded earlier · CC0 · its search is no longer in Klipp</string>
     <string name="sfx_pack_unavailable">Not in the app</string>
     <string name="sfx_packs_moving">Some packs aren\'t in this version of the app. Sounds you already have stay, and your projects keep using them.</string>
-    <string name="sfx_own_files_in_media">Your own music and sound files: import them in Media.</string>
+    <string name="sfx_own_files_in_media">Sounds for just one project, like its music: import them in Media.</string>
 </resources>

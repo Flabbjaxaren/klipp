@@ -353,7 +353,9 @@ internal class DeviceCodec(mime: String) : AudioCodec {
  * The device's decoder on the player's extractor, the file's first audio track (stream 0 of an original; a stand-in, a
  * reversed or rendered file and the ProRes intermediate have one), every channel kept, float out (8, 16, 24 and 32-bit
  * integer PCM scaled, never clamped). The output encoding is what the codec gives: for uncompressed audio
- * KEY_PCM_ENCODING describes the INPUT, so it is read, never asked for.
+ * KEY_PCM_ENCODING describes the INPUT, so it is read, never asked for – and for uncompressed input the bytes are read
+ * in the input's encoding even when the codec's output format says another ([se.gendut.klipp.engine.PcmSamples.RawPassthrough]:
+ * 24-bit WAV on a OnePlus 7 Pro was read as 16-bit, 1.5 times the frames, noise).
  *
  * An encoder's priming (the edit list's delay, KEY_ENCODER_DELAY – 1024 frames for AAC from ffmpeg and cameras) is taken
  * off the blocks' times here, not by the codec: a codec told the delay drops that many frames from whatever it decodes
@@ -379,6 +381,10 @@ internal class MediaPcmDecoder(
     private var channels = 0
     private var mask = 0
     private var encoding = android.media.AudioFormat.ENCODING_PCM_16BIT
+    /** The output format's own word on its encoding (for uncompressed input only a hint: [raw]). */
+    private var saidEncoding: Int? = null
+    /** Uncompressed input: the bytes keep the input's encoding whatever the decoder says ([se.gendut.klipp.engine.PcmSamples.RawPassthrough]). */
+    private var raw: se.gendut.klipp.engine.PcmSamples.RawPassthrough? = null
     /** The encoder's priming, as time: subtracted from every block's time. */
     private val delayUs: Long
     private var closed = false
@@ -399,6 +405,8 @@ internal class MediaPcmDecoder(
             fmt.setInteger(MediaFormat.KEY_MAX_OUTPUT_CHANNEL_COUNT, maxOf(channels, 2))
             // (uncompressed: the bytes pass through in the file's own encoding)
             if (fmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) encoding = fmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+            // (an encoding this can't read – big-endian float … – fails here, not as noise later)
+            if (fmt.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_RAW) raw = se.gendut.klipp.engine.PcmSamples.RawPassthrough(fmt)
             // (the priming is taken off the times here; the codec mustn't drop frames itself)
             val delay = if (fmt.containsKey(MediaFormat.KEY_ENCODER_DELAY)) fmt.getInteger(MediaFormat.KEY_ENCODER_DELAY) else 0
             delayUs = delay * 1_000_000L / rate
@@ -417,6 +425,7 @@ internal class MediaPcmDecoder(
     override fun seek(us: Long) {
         check(!closed) { "decoder closed" }
         ex.seekTo((us + delayUs - 100_000).coerceAtLeast(0))
+        raw?.reset()
     }
 
     override fun next(): PcmDecoder.Block? {
@@ -432,7 +441,9 @@ internal class MediaPcmDecoder(
                         codec.queueInput(i, 0, 0, true)
                         inputDone = true
                     } else {
-                        codec.queueInput(i, n, ex.sampleTime, false)
+                        val t = ex.sampleTime
+                        raw?.queued(t, n)
+                        codec.queueInput(i, n, t, false)
                         ex.advance()
                     }
                     guard.progressed()
@@ -444,16 +455,20 @@ internal class MediaPcmDecoder(
                 rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                 channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                 mask = if (f.containsKey(MediaFormat.KEY_CHANNEL_MASK)) f.getInteger(MediaFormat.KEY_CHANNEL_MASK) else 0
-                if (f.containsKey(MediaFormat.KEY_PCM_ENCODING)) encoding = f.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                if (f.containsKey(MediaFormat.KEY_PCM_ENCODING)) { encoding = f.getInteger(MediaFormat.KEY_PCM_ENCODING); saidEncoding = encoding }
                 // (not progress: a codec that only changes its format, or gives empty buffers, gets nowhere)
             } else if (o >= 0) {
                 outputDone = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                 var block: PcmDecoder.Block? = null
                 try {
                     if (info.size > 0) {
-                        val b = codec.outputBuffer(o).order(ByteOrder.nativeOrder())
+                        val r = raw
+                        // (uncompressed: read as the input is, unless the decoder really converted – see RawPassthrough)
+                        val how = r?.encodingOf(info.presentationTimeUs, info.size, channels, saidEncoding)
+                        val b = codec.outputBuffer(o).order(how?.order ?: ByteOrder.nativeOrder())
                         b.position(info.offset); b.limit(info.offset + info.size)
-                        block = PcmDecoder.Block(info.presentationTimeUs - delayUs, rate, channels, samples(b, info.size), mask)
+                        val s = se.gendut.klipp.engine.PcmSamples.floats(b, info.size, how?.encoding ?: encoding)
+                        block = PcmDecoder.Block(info.presentationTimeUs - delayUs, rate, channels, s, mask)
                     }
                 } finally {
                     codec.releaseOutput(o)
@@ -463,9 +478,6 @@ internal class MediaPcmDecoder(
         }
         return null
     }
-
-    /** [size] bytes of [b] (from its position) in [encoding] as float samples. */
-    private fun samples(b: ByteBuffer, size: Int): FloatArray = se.gendut.klipp.engine.PcmSamples.floats(b, size, encoding)
 
     override fun close() {
         if (closed) return

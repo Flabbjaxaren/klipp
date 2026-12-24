@@ -334,7 +334,13 @@ impl Dfn {
         // stage in clean speech frames: on a speech + noise test at 15 dB SNR 7.6 dB SI-SDR instead of 20.5)
         let red = df::tract::ReduceMask::try_from(1).unwrap_or_default();
         let rp = df::tract::RuntimeParams::default_with_ch(2).with_atten_lim(atten_db).with_thresholds(-15.0, 35.0, 35.0).with_mask_reduce(red);
-        let m = df::tract::DfTract::new(df::tract::DfParams::default(), &rp).ok()?;
+        let m = df::tract::DfTract::new(df::tract::DfParams::default(), &rp);
+        // in tests a model that doesn't load is an error with its cause, not a quiet change to Klipp's own cleaning
+        #[cfg(test)]
+        if let Err(e) = &m {
+            panic!("DeepFilterNet didn't load: {e:#}");
+        }
+        let m = m.ok()?;
         let hop = m.hop_size;
         // the STFT's delay and the model's lookahead, and a hop held ahead so output never waits for a frame
         let lat = m.fft_size - hop + m.lookahead * hop + hop;
@@ -364,7 +370,12 @@ impl Dfn {
                     self.x[[c, j]] = self.inq[c].pop_front().unwrap_or(0.0);
                 }
             }
-            if self.m.process(self.x.view(), self.y.view_mut()).is_err() {
+            let r = self.m.process(self.x.view(), self.y.view_mut());
+            #[cfg(test)]
+            if let Err(e) = &r {
+                panic!("DeepFilterNet refused a frame: {e:#}");
+            }
+            if r.is_err() {
                 // a frame the model refuses passes unchanged
                 self.y.assign(&self.x);
             }

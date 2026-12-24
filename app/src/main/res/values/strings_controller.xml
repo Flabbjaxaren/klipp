@@ -107,6 +107,9 @@
     </plurals>
     <string name="projectcontroller_sync_would_cover">Nothing was changed: in sync, a clip would cover “%1$s” on the same track. Put one of them on another track and sync again.</string>
     <string name="projectcontroller_sync_nothing">Already in sync</string>
+    <string name="projectcontroller_sync_unsure">Nothing was changed: no sure match in the sound for %1$s</string>
+    <string name="projectcontroller_sync_trimmed">One frame shorter to line up exactly: %1$s</string>
+    <string name="projectcontroller_sync_reversed">Nothing was changed: %1$s plays backwards and can\'t be matched by its sound</string>
     <string name="projectcontroller_sync_failed">Couldn\'t sync by sound: %1$s</string>
     <string name="projectcontroller_import_project_failed">Couldn\'t import the project: %1$s</string>
     <string name="projectcontroller_not_a_package">the file isn\'t a Klipp project</string>

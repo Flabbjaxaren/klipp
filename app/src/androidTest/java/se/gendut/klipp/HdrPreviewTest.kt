@@ -14,8 +14,10 @@ import androidx.media3.transformer.KlippPlayerOptions
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Test
 import se.gendut.klipp.engine.*
 
@@ -68,12 +70,47 @@ class HdrPreviewTest {
         }
     }
 
+    private fun <T> onMain(block: () -> T): T {
+        var r: Result<T>? = null
+        instrumentation.runOnMainSync { r = runCatching(block) }
+        return r!!.getOrThrow()
+    }
+
+    /** [uri]'s proxy, made as the app makes it; says what it waited for when it doesn't come. */
+    private suspend fun makeProxy(src: String, uri: Uri) {
+        onMain { Proxies.request(context, uri) }
+        var seen = false
+        withTimeoutOrNull(60_000) {
+            while (!Proxies.hasProxy(uri)) {
+                // (a failure left from before the request is not this one's: only after it was seen in the queue)
+                if (Proxies.isPending(uri)) seen = true
+                else if (seen) onMain { Proxies.statusOf(uri) }.let { check(!it.startsWith("failed")) { "$src: the proxy failed: $it" } }
+                delay(100)
+            }
+            true
+        } ?: error("$src: no PROXY within 60 s: ${onMain { Proxies.waitForTest(uri) + "; " + Proxies.describe().trim() }}")
+    }
+
     @Test fun compareSdr() = runBlocking {
-        VideoPipeline.init(context)
-        instrumentation.runOnMainSync { Proxies.init(context) }
+        HdrDevice.init(context)
         val dir = File(context.cacheDir, "signals").apply { mkdirs() }
+        // the app's own proxies (an open project's, in the same process) wait in their queue until the test is done
+        onMain {
+            Proxies.init(context)
+            Proxies.onlyForTest(setOf("hlg", "pq").mapTo(HashSet()) { Uri.fromFile(File(dir, "$it.mp4")) })
+        }
+        try {
+            compare(dir)
+        } finally {
+            onMain { Proxies.onlyForTest(null) }
+        }
+    }
+
+    private suspend fun compare(dir: File) {
         val mode = Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
-        val st = ExportSettings(codec = MimeTypes.VIDEO_H265, bitrateMbps = 12f, audio = false, bitDepth = 10)
+        // (as the app exports on this phone: 8 bits where 10 can't be made – check those with tools/hdr_preview.py --sdr8, the default wants 10)
+        val ten = HdrDevice.tenBit
+        val st = ExportSettings(codec = MimeTypes.VIDEO_H265, bitrateMbps = 12f, audio = false, bitDepth = if (ten) 10 else 8)
         for (src in listOf("hlg", "pq")) {
             val file = File(dir, "$src.mp4")
             instrumentation.context.assets.open("signals/$src.mp4").use { input ->
@@ -93,10 +130,7 @@ class HdrPreviewTest {
             val graded = checkNotNull(CompositionBuilder.buildFull(s, { uri }, hdrMode = mode, transitions = false,
                 grades = mapOf(1L to ClipGrade(nodes = listOf(GradeNode(1, film = film))))))
             File(dir, "$src-film-preview.csv").writeText(preview(graded.composition))
-            instrumentation.runOnMainSync { Proxies.request(context, uri) }
-            withTimeout(60_000) {
-                while (!Proxies.hasProxy(uri)) kotlinx.coroutines.delay(100)
-            }
+            makeProxy(src, uri)
             val proxy = Proxies.videoUri(uri)
             check(proxy != uri && Proxies.entryForTest(uri)?.madeTone == mode)
             val proxyPlay = checkNotNull(CompositionBuilder.buildFull(s, { uri }, videoUriOf = { proxy },
@@ -105,10 +139,11 @@ class HdrPreviewTest {
             val export = checkNotNull(CompositionBuilder.buildFull(s, { uri }, hdrMode = mode, output = st))
             val out = File(dir, "$src-sdr.mp4")
             out.delete()
-            withTimeout(60_000) {
-                Exporter.transform(context, export.composition, out, st, tenBit = true, expect = 640 to 512) {}.getOrThrow()
-            }
+            var percent = -1
+            withTimeoutOrNull(60_000) {
+                Exporter.transform(context, export.composition, out, st, tenBit = ten, expect = 640 to 512) { percent = it }.getOrThrow()
+            } ?: error("$src: EXPORT not done within 60 s: at $percent %, ${out.length()} bytes written")
         }
-        File(dir, "curve.txt").writeText(VideoPipeline.curveTag)
+        File(dir, "curve.txt").writeText(androidx.media3.effect.KlippVideoColor.VERSION)
     }
 }

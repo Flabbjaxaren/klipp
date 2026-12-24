@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- the green screen's eyedropper: the key color from the clip's own picture -->
+    <string name="yellow_chroma_pick">Pipett</string>
+    <string name="yellow_chroma_pick_title">Välj nyckelfärg</string>
+    <string name="yellow_chroma_pick_hint">Tryck på färgen som ska tas bort. Det här är klippets egen bild, före färgkorrigeringen.</string>
+    <string name="yellow_chroma_pick_picture">Klippets bild vid spelhuvudet</string>
+    <string name="yellow_chroma_pick_middle">Välj färgen i mitten</string>
+    <string name="yellow_chroma_pick_loading">Hämtar bilden…</string>
+    <string name="yellow_chroma_pick_failed">Klippets bild gick inte att läsa.</string>
+    <string name="yellow_chroma_pick_empty">Bilden är genomskinlig där. Tryck någon annanstans.</string>
+    <string name="yellow_chroma_pick_stale">Klippet har ändrats. Stäng och öppna pipetten igen.</string>
+    <string name="yellow_chroma_pick_retry">Försök igen</string>
+    <string name="yellow_chroma_pick_use">Använd färgen</string>
+</resources>

@@ -157,14 +157,20 @@ object Frames {
         return loadTimed(context, uri, sec, exact = true, like = like)?.takeIf { uri !in otherColors }
     }
     /** The still through the video chain ([loadDeep]), if it is in the cache. */
-    fun cachedDeep(uri: Uri, sec: Double): ImageBitmap? = synchronized(cache) { cache[key(uri, sec, true) + "d"] }
+    fun cachedDeep(uri: Uri, sec: Double, film: Boolean = false): ImageBitmap? {
+        val k = key(uri, sec, true)
+        synchronized(cache) { cache[k + "d"] }?.let { return it }
+        val hdr = if (film) FilmHdrStill.suffix(true, se.gendut.klipp.engine.Perf.cachedHdr(uri), se.gendut.klipp.engine.MainFrames.hdrMode) else null
+        return hdr?.let { synchronized(cache) { cache[k + it] } }
+    }
 
     /**
      * The exact frame through the video chain playback uses (se.gendut.klipp.engine.VideoStill): values below black and
      * above white kept, for the color page's grade preview. null where that isn't possible (HDR, 8-bit chain, no YUV
-     * sampling, a failure) – the caller keeps the ordinary still.
+     * sampling, a failure) – the caller keeps the ordinary still. [film]: the clip is graded through a film node – an HDR
+     * file's still is then read too, tone-mapped as the main player does it ([FilmHdrStill]).
      */
-    suspend fun loadDeep(context: Context, uri: Uri, sec: Double, outBounds: ClosedFloatingPointRange<Double>? = null): Pair<Double, ImageBitmap>? = (deep(context, uri, sec, outBounds) as? Deep.Got)?.let { it.sec to it.img }
+    suspend fun loadDeep(context: Context, uri: Uri, sec: Double, outBounds: ClosedFloatingPointRange<Double>? = null, film: Boolean = false): Pair<Double, ImageBitmap>? = (deep(context, uri, sec, outBounds, film) as? Deep.Got)?.let { it.sec to it.img }
 
     /** What the chain's still gave: the picture, none (the chain can't make one here, or failed), or refused ([Deep.Held]). */
     private sealed interface Deep {
@@ -174,11 +180,33 @@ object Frames {
         object Held : Deep
     }
 
-    private suspend fun deep(context: Context, uri: Uri, sec: Double, outBounds: ClosedFloatingPointRange<Double>? = null): Deep {
+    private suspend fun deep(context: Context, uri: Uri, sec: Double, outBounds: ClosedFloatingPointRange<Double>? = null, film: Boolean = false): Deep {
         val k = key(uri, sec, true) + "d"
         synchronized(cache) { cache[k] }?.let { return Deep.Got(sec, it) }
+        if (film) cachedDeep(uri, sec, film = true)?.let { return Deep.Got(sec, it) }
         return withContext(worker) {
             synchronized(cache) { cache[k] }?.let { return@withContext Deep.Got(sec, it) }
+            // an HDR file under a film: the chain's still tone-mapped as the main player (null: not that case – as before)
+            val playerMode = se.gendut.klipp.engine.MainFrames.hdrMode
+            val hdrSuffix = if (!film || android.os.Build.VERSION.SDK_INT < 29) null
+                else FilmHdrStill.suffix(true, se.gendut.klipp.engine.Perf.isHdr(context, uri), playerMode)
+            if (hdrSuffix != null) {
+                val kh = key(uri, sec, true) + hdrSuffix
+                synchronized(cache) { cache[kh] }?.let { return@withContext Deep.Got(sec, it) }
+                val readAt = if (outBounds == null) sec else
+                    runCatching { outFrameTime(sec, outBounds, HoldTarget.media3(context, uri)) }.getOrNull()
+                        ?: return@withContext Deep.None
+                val f = try {
+                    se.gendut.klipp.engine.VideoStill.grabFrame(context, uri, readAt, se.gendut.klipp.engine.Perf.previewWidth(),
+                        hdrMode = FilmHdrStill.tone(playerMode))
+                } catch (e: se.gendut.klipp.engine.StopGate.Unstopped) {
+                    return@withContext Deep.Held
+                } ?: return@withContext Deep.None
+                val img = runCatching { se.gendut.klipp.engine.VideoStill.toBitmap(f.hi, f.lo, f.width, f.height) }.getOrNull()?.asImageBitmap()
+                    ?: return@withContext Deep.None
+                put(kh, img)
+                return@withContext Deep.Got(sec, img)
+            }
             if (!se.gendut.klipp.engine.VideoStill.usable(context, uri)) return@withContext Deep.None
             // The final project frame can be later than the final video sample.
             // A transformer starting beyond that sample ties up the still worker
@@ -515,6 +543,8 @@ private fun LivePreviewOf(
     // (titles stay whatever lies over them: the preview, as playback, draws them over the whole picture)
     val visible = stack.filterIndexed { i, c -> i >= keepFrom || c.text != null }
     val layers = stackAt.filterIndexedTo(ArrayList<ClipSnap>()) { i, c -> i >= keepFrom || c.text != null }
+    // the player (with every layer over it) shows this very frame: the playhead stands at the film's end, which it plays as its last frame
+    fun playerHasIt() = playerShowing && !state.scrubbing && !state.holdStill && state.monitorTime() >= filmEnd - 1e-6 && state.layerAtTarget.values.all { it() }
     // latest frame per clip, with its own source time – shown until the next one is decoded (never black in between)
     val frames = remember(if (exactCut) edge else null, fallback, batch, revision) { mutableStateMapOf<Long, Pair<Double, ImageBitmap>>() }
     // stills already in the cache (written into frames after composition)
@@ -555,41 +585,63 @@ private fun LivePreviewOf(
         LaunchedEffect(media) { se.gendut.klipp.engine.ScrubFrames.ensure(ctx, media) }
         // on the color page the still comes through the video chain (super-whites and sub-blacks kept for the grade)
         val deep = gs?.active == true || exactCut
+        // (graded through a film node: the grabber's still never stands in for the chain's, see StillOrder – also while
+        // a seek is taken for a scrub and settles, when the place is not yet an exact cut)
+        val film = se.gendut.klipp.engine.GlStill.wants(gs?.pictureGrade(c.id))
+        val grabberFirst = StillOrder.grabberFirst(deep, fallback, film)
         // exact frame from the cache, otherwise (while the finger drags) the low-res scrub frame already in memory
-        ((if (deep) Frames.cachedDeep(uri, sec) else null)?.let { sec to it } ?: (if (fallback && deep) null else Frames.cached(uri, sec))?.let { sec to it }
+        ((if (deep || film) Frames.cachedDeep(uri, sec, film) else null)?.let { sec to it } ?: (if (!grabberFirst) null else Frames.cached(uri, sec))?.let { sec to it }
             ?: if (state.scrubbing) se.gendut.klipp.engine.ScrubFrames.peek(media, sec, lo, hi, read = true) else null)
             ?.let { hits[c.id] = it }
+        // the grabber's still as a last resort: for a film clip never while the place moves or a seek settles (the scrub
+        // frame, the chain's still, the last picture or the player's frame stand there), settled only with nothing else
+        fun grabberOk() = StillOrder.grabberLast(film, moving = state.scrubbing || state.landing != null,
+            hasOther = frames[c.id] != null || hasScene[0])
         // while the finger drags: the scrub frame (low-res, immediate) or the nearest keyframe; the exact frame at full
         // resolution once the playhead has rested for a moment or the finger is lifted
         // (asked again for every frame and every file: by 25ths of a second, two frames of a 50 or 60 fps clip shared one
         // ask and the second kept the first's picture; a proxy that became ready, or a relink, asked nothing new)
         // (and again when a scrub's still is held for want of the player's frame: the exact one is asked anew – the quick
         // small one stayed when the exact load of the scrub had failed)
-        LaunchedEffect(Frames.stillAsk(c.id, uri, sec, deep), edge, exactCut, frameRevision, state.holdStill, fallback, batch, revision) {
+        LaunchedEffect(Frames.stillAsk(c.id, uri, sec, deep), film, edge, exactCut, frameRevision, state.holdStill, fallback, batch, revision) {
             if (state.scrubbing) {
                 val quick = se.gendut.klipp.engine.ScrubFrames.load(media, sec, lo, hi)
                 if (quick != null) { frames[c.id] = quick; se.gendut.klipp.engine.ScrubFrames.prefetch(media, sec, lo, hi) }
-                else Frames.loadTimed(ctx, uri, sec, exact = false, lo = lo, hi = hi)?.let { frames[c.id] = it }
+                // (the keyframe read also answers from the grabber's exact cache: not for a film clip – see grabberOk)
+                else if (grabberOk()) Frames.loadTimed(ctx, uri, sec, exact = false, lo = lo, hi = hi)?.let { frames[c.id] = it }
                 kotlinx.coroutines.delay(120)
                 if (state.landing != null && !settling && hasScene[0]) return@LaunchedEffect
             }
-            if (deep) Frames.cachedDeep(uri, sec)?.let { frames[c.id] = sec to it; return@LaunchedEffect }
+            if (deep || film) Frames.cachedDeep(uri, sec, film)?.let { frames[c.id] = sec to it; return@LaunchedEffect }
             if (fallback && deep) {
-                val img = Frames.loadDeep(ctx, uri, sec, if (inspectingOut && hi > lo) lo..hi else null)
-                frames[c.id] = img ?: Frames.loadTimed(ctx, uri, sec, exact = true) ?: return@LaunchedEffect
+                val img = Frames.loadDeep(ctx, uri, sec, if (inspectingOut && hi > lo) lo..hi else null, film = film)
+                frames[c.id] = img ?: (if (grabberOk()) Frames.loadTimed(ctx, uri, sec, exact = true) else null) ?: return@LaunchedEffect
                 return@LaunchedEffect
             }
-            val like = se.gendut.klipp.engine.ScrubFrames.load(media, sec, lo, hi)
+            // a film's still: the chain's first – what stands meanwhile is the player's frame or the last graded picture;
+            // only where the chain can't make one does the ordinary path below follow
+            val chainFirst = StillOrder.chainFirst(deep, fallback, film)
+            // (an HDR file under a film too: tone-mapped as the player, FilmHdrStill)
+            if (chainFirst) Frames.loadDeep(ctx, uri, sec, if (inspectingOut && hi > lo) lo..hi else null, film = film)?.let { frames[c.id] = it; return@LaunchedEffect }
+            // (no chain still – HDR, a failure – for a film clip while it moves or settles: the scrub frame if there is one,
+            // otherwise what stands stays; the grabber's conversion went dark (HLG) or too saturated under the film)
+            if (!grabberOk()) {
+                // (nor a scrub frame, a sixth of a second off at most, over the player's own last frame)
+                if (frames[c.id] == null && !playerHasIt()) se.gendut.klipp.engine.ScrubFrames.load(media, sec, lo, hi)?.let { frames[c.id] = it }
+                return@LaunchedEffect
+            }
+            // (none over the player's own last frame, see playerHasIt)
+            val like = if (playerHasIt()) null else se.gendut.klipp.engine.ScrubFrames.load(media, sec, lo, hi)
             val exact = Frames.loadAlike(ctx, uri, sec, like?.second)
             if (exact != null) frames[c.id] = exact
             // (the grabber's colours are wrong for this file: the scrub frame stays while the finger drags, and for a still
             // that is to stand the video chain makes it – the grabber's only when there is nothing else)
             else if (!state.scrubbing && !deep) {
-                (Frames.loadDeep(ctx, uri, sec) ?: like ?: Frames.loadTimed(ctx, uri, sec, exact = true))?.let { frames[c.id] = it }
+                (Frames.loadDeep(ctx, uri, sec, film = film) ?: like ?: Frames.loadTimed(ctx, uri, sec, exact = true))?.let { frames[c.id] = it }
                 return@LaunchedEffect
             } else if (frames[c.id] == null) (like ?: Frames.loadTimed(ctx, uri, sec, exact = true))?.let { frames[c.id] = it }
             // then the same frame through the video chain (takes a few hundred ms; the ordinary still is shown meanwhile)
-            if (deep) Frames.loadDeep(ctx, uri, sec, if (inspectingOut && hi > lo) lo..hi else null)?.let { frames[c.id] = it }
+            if (deep && !chainFirst) Frames.loadDeep(ctx, uri, sec, if (inspectingOut && hi > lo) lo..hi else null)?.let { frames[c.id] = it }
         }
     }
     val layerLook = if (effect == null) look else se.gendut.klipp.engine.Look.NONE
@@ -768,7 +820,9 @@ private fun LivePreviewOf(
     // titles over it are drawn for its time – not the player's older frame under the new place's titles
     val behind = !ready || (bottom != null && bottomImg == null)
     // (let go on a clip's end before a gap: the player has only black there – that clip's last picture until the exact one is in)
-    val hasLast = (state.scrubbing || (inspectingOut && lastBottomClip[0] == bottom?.id)) && lastBottom[0] != null && !lastBottomAt[0].isNaN()
+    // (at the film's very end the player stands on that last frame itself: the scrub's still, a few frames older, went over
+    // it for 0.75–0.9 s after the first jump there)
+    val hasLast = PreviewPaint.lastStands(state.scrubbing, inspectingOut && lastBottomClip[0] == bottom?.id, playerHasIt()) && lastBottom[0] != null && !lastBottomAt[0].isNaN()
     val stale = if (behind && hasLast) lastBottomAt[0] else null
     // (test builds, the cut trace on: what the monitor shows for each place while scrubbing – this picture, the last one, or the player's)
     if (se.gendut.klipp.BuildConfig.TEST_HOOKS && se.gendut.klipp.engine.CutTrace.on) SideEffect {
@@ -1237,8 +1291,56 @@ internal fun scrubSized(b: android.graphics.Bitmap): android.graphics.Bitmap {
     return android.graphics.Bitmap.createScaledBitmap(src, (src.width * k).roundToInt().coerceAtLeast(1), (src.height * k).roundToInt().coerceAtLeast(1), true)
 }
 
+/**
+ * Which still the paused preview may show before the video chain's own ([Frames.loadDeep]) is read. Android's frame
+ * grabber decodes some files with another YUV matrix or its own conversion (vivo: BT.2020 material, see [StillColor]);
+ * on log material the mean-chroma check lets that through, and a film node then makes it wildly saturated. On the
+ * timeline's last frame with nothing after it ([pausedPreviewEdge]) the monitor's own still is what is shown, and the
+ * grabber's stood a few hundred ms before the chain's replaced it – the flash on the vivo. A clip graded through a film
+ * therefore waits for the chain's still (the player's frame or the last graded picture stands meanwhile); the grabber's
+ * comes only where the chain makes none.
+ * Not only on an exact cut: a seek taken for a scrub (a programmatic move, RealMode) is no exact cut until it settles,
+ * and the grabber's cached still at the last frame stood 0.2–1.1 s under the film (OnePlus 12, test after 611). HLG has
+ * no scrub frames and no chain still: the grabber's Android conversion flickered dark under the film on every seek.
+ */
+internal object StillOrder {
+    /** Whether the grabber's still may stand in (from the cache, or while the chain's is read). */
+    fun grabberFirst(deep: Boolean, fallback: Boolean, film: Boolean): Boolean = !film && !(deep && fallback)
+
+    /** Whether the chain's still is read before anything else of the ordinary path. */
+    fun chainFirst(deep: Boolean, fallback: Boolean, film: Boolean): Boolean = film || (deep && fallback)
+
+    /**
+     * Whether the grabber's still may be read at all, as the last resort. For a film clip never while the place moves
+     * or a seek settles ([moving]: scrubbing, or a landing not yet done) – the scrub frame, the chain's still, the last
+     * picture or the player's frame stand instead; settled, only when nothing else of the clip is there ([hasOther]).
+     */
+    fun grabberLast(film: Boolean, moving: Boolean, hasOther: Boolean): Boolean = !film || (!moving && !hasOther)
+}
+
+/**
+ * A film clip's still of an HDR file (no proxy): [Frames.loadDeep] gave none (VideoStill.usable is SDR only), and at the
+ * timeline's end the grabber's Android tone mapping stood under the film – chroma 67 → 51 and a brightness change for
+ * ~0.7 s on the vivo (HLG chart, after 611). The chain then reads the frame tone-mapped as the main player
+ * ([se.gendut.klipp.engine.MainFrames.hdrMode], as freeze frames do: FrameHolds.toneFor), cached under its own key – a
+ * clip without a film and every SDR file keep their stills exactly as before.
+ */
+internal object FilmHdrStill {
+    /** The composition HDR mode the still is read with for a player in [playerMode]. */
+    fun tone(playerMode: Int): Int = se.gendut.klipp.engine.FrameHolds.toneFor(playerMode)
+
+    /** The cache key's suffix of such a still, or null where it isn't one: no film, an SDR file or one not yet known. */
+    fun suffix(film: Boolean, hdr: Boolean?, playerMode: Int): String? = if (film && hdr == true) "dh" + tone(playerMode) + se.gendut.klipp.engine.VideoPipeline.sampleTag else null
+}
+
 /** When the preview draws its own picture over the player's (see LivePreview). */
 internal object PreviewPaint {
+    /**
+     * Whether the last picture stands in for one not ready yet: while scrubbing, and let go on a clip's end ([clipEnd]) –
+     * where the player has only the gap's black, not where it shows that very frame ([playerHasIt], the film's end).
+     */
+    fun lastStands(scrubbing: Boolean, clipEnd: Boolean, playerHasIt: Boolean): Boolean = scrubbing || (clipEnd && !playerHasIt)
+
     /**
      * Whether the preview draws its stills: when every clip's (graded) still is ready – or, forced (a rebuild, a new
      * look), when there is nothing else to show: no frame of the player's and no last whole picture of its own. A forced

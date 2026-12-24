@@ -29,7 +29,7 @@ import java.util.zip.ZipInputStream
  *  - (earlier) single CC0 sounds found on Freesound: the search was removed in 2026-11 (Freesound's API terms don't
  *    cover a paid app); sounds downloaded before stay in their folder and usable.
  * Every sound is converted to 16-bit WAV on download (the engine's waveform, loudness and ducking read WAV everywhere)
- * and kept in filesDir/sfx, shared by all projects.
+ * and kept in filesDir/sfx, shared by all projects. The user's own packs lie there too, in folders of their own ([OwnSounds]).
  */
 object SoundFx {
     /**
@@ -185,12 +185,15 @@ object SoundFx {
     /** Folder of the sounds downloaded from Freesound before its search was removed (kept, still listed). */
     const val FREESOUND = "freesound"
 
-    /** A sound on the phone. */
+    /** A sound on the phone; [author]: who made it, or the folder it lay in (the user's own packs). */
     data class Sound(val file: File, val name: String, val seconds: Double, val author: String? = null)
 
     /** Rises when a pack or sound has been added or removed (the lists read the folders again). */
     var revision by mutableIntStateOf(0)
         private set
+
+    /** The user's own sounds changed ([OwnSounds]). */
+    internal fun changed() { revision++ }
 
     /** Packs being downloaded: id → progress 0..1. */
     val progress = mutableStateMapOf<String, Float>()
@@ -204,7 +207,7 @@ object SoundFx {
     /** The sounds of a pack (or [FREESOUND]), by name. */
     fun sounds(context: Context, id: String): List<Sound> =
         packDir(context, id).listFiles { f -> f.name.endsWith(".wav") }.orEmpty()
-            .map { f -> Sound(f, label(f), wavSeconds(f), sidecar(f)?.optString("user")?.takeIf { it.isNotBlank() }) }.sortedBy { it.name.lowercase() }
+            .map { f -> Sound(f, label(f), wavSeconds(f), sidecar(f)?.let { it.optString("user").ifBlank { it.optString("folder") } }?.takeIf { it.isNotBlank() }) }.sortedBy { it.name.lowercase() }
 
     /** The sound's sidecar (name, source, author, license), if it has one. */
     private fun sidecar(f: File): JSONObject? =
@@ -222,7 +225,7 @@ object SoundFx {
      * a download that failed) took the sound out of every project that had it. When not every project could be read, all
      * of it but the installed mark counts as used: a project that couldn't be read may link any of them.
      */
-    private fun usedIn(dir: File, inUse: MediaRefs.Inventory): Set<File> {
+    internal fun usedIn(dir: File, inUse: MediaRefs.Inventory): Set<File> {
         val files = dir.listFiles().orEmpty().filter { it.isFile }
         if (!inUse.complete) return files.filter { it.name != DONE }.toSet()
         val used = files.filter { inUse.mayUse(android.net.Uri.fromFile(it).toString()) }
@@ -230,7 +233,7 @@ object SoundFx {
     }
 
     /** Empties [dir] but for [keep] (all of it when nothing is kept). */
-    private fun clearBut(dir: File, keep: Set<File>) {
+    internal fun clearBut(dir: File, keep: Set<File>) {
         if (keep.isEmpty()) dir.deleteRecursively() else dir.listFiles().orEmpty().filter { it !in keep }.forEach { it.deleteRecursively() }
     }
 
@@ -410,7 +413,7 @@ object SoundFx {
         return s.lowercase().replaceFirstChar { it.uppercase() }
     }
 
-    private fun safe(name: String) = name.replace(Regex("[^A-Za-z0-9 ._-]"), "_").trim().ifBlank { "sound" }
+    internal fun safe(name: String) = name.replace(Regex("[^A-Za-z0-9 ._-]"), "_").trim().ifBlank { "sound" }
 
 
     /**

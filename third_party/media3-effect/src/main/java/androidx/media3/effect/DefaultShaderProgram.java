@@ -351,6 +351,8 @@ public final class DefaultShaderProgram extends BaseGlShaderProgram
       // Klipp: the full range's black is 0 (see uKlippFullRange)
       glProgram.setIntUniform(
           "uKlippFullRange", inputColorInfo.colorRange == C.COLOR_RANGE_FULL ? 1 : 0);
+      // Klipp: the driver's scale of a 10-bit sample (see KlippYuv.hdrSampleScale)
+      glProgram.setFloatUniform("uKlippYuvScale", KlippYuv.hdrSampleScale(inputColorInfo));
       glProgram.setIntUniform("uInputColorTransfer", inputColorInfo.colorTransfer);
       glProgram.setIntUniform(
           "uApplyHdrToSdrToneMapping",

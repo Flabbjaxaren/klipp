@@ -32,7 +32,7 @@ use filmcraft_edit::EditCtx;
 use filmcraft_edit::multicam::Cut;
 use filmcraft_project::{
     BinEntry, Camera, ClipId, ItemId, ItemKind, Label, MergedClip, MulticamAudio, MulticamSel, MulticamSource, Project, Sequence, SequenceSettings, Track,
-    TrackId, TrackItem, TrackKind, resolve_auto_points,
+    TrackId, TrackItem, TrackKind, Transition, resolve_auto_points,
 };
 use filmcraft_time::{FrameRate, Tick, TimeRange};
 use serde::{Deserialize, Serialize};
@@ -360,6 +360,78 @@ struct Unit {
     rep_track: (TrackKind, usize),
 }
 
+/// `it` moved by `by` on the timeline with the given duration, its media shifted so that what it
+/// plays lands `shift` earlier than the move alone would put it (negative: later).
+fn moved_item(it: &TrackItem, by: Tick, shift: Tick, duration: Tick) -> TrackItem {
+    let media = |t: Tick| Tick((t.0 as f64 * it.speed.abs()).round() as i64);
+    let mut n = it.clone();
+    n.start += by;
+    n.duration = duration;
+    // a reversed clip starts at its source Out: the same shift runs the other way through the media
+    n.source_in = if it.reverse { it.source_in + media(it.duration - duration) - media(shift) } else { it.source_in + media(shift) };
+    n
+}
+
+/// The media has what `new` plays (or `new` reaches no further outside it than `old` already did).
+fn has_media(s: &Session, old: &TrackItem, new: &TrackItem) -> bool {
+    if old.frame_hold.is_some() {
+        return true;
+    }
+    let Some(len) = crate::media_duration(&s.project, &s.media, old.item) else { return true };
+    let first = crate::media_start(&s.project, old.item).min(old.source_in);
+    new.source_in >= first && new.source_out() <= len.max(old.source_out())
+}
+
+/// The clip `it` would cover on track `tid`: one that stays (not in `moving`) or one already placed.
+fn covered<'a>(q: &'a Sequence, moving: &[ClipId], placed: &'a [(TrackId, TrackItem)], tid: TrackId, it: &TrackItem) -> Option<&'a TrackItem> {
+    let hit = |o: &TrackItem| o.start < it.end() && it.start < o.end();
+    let stays = q.track(tid).and_then(|t| t.items.iter().find(|o| !moving.contains(&o.id) && hit(o)));
+    stays.or_else(|| placed.iter().find(|(t, o)| *t == tid && hit(o)).map(|(_, o)| o))
+}
+
+/// The transitions and fades of the clips in `moved`, with their clips' old edges, to be put back by [`put_back_transitions`].
+fn transitions_of(q: &Sequence, moved: &[ClipId]) -> Vec<(TrackId, Transition, Tick)> {
+    let of = |c: Option<ClipId>| c.is_some_and(|c| moved.contains(&c));
+    q.all_tracks()
+        .flat_map(|t| t.transitions.iter().filter(|x| of(x.from) || of(x.to)).filter_map(|x| Some((t.id, x.clone(), transition_edge(t, x)?))))
+        .collect()
+}
+
+/// The edge a transition sits on: the incoming clip's start, or the outgoing clip's end for a fade to nothing.
+fn transition_edge(t: &Track, x: &Transition) -> Option<Tick> {
+    match (x.from, x.to) {
+        (_, Some(to)) => t.item(to).map(|i| i.start),
+        (Some(from), None) => t.item(from).map(|i| i.end()),
+        (None, None) => None,
+    }
+}
+
+/// Taking the clips out to move them dropped their transitions and fades: each goes back where its clip's edge is now,
+/// but for one between two clips that no longer meet.
+fn put_back_transitions(seq: &mut Sequence, kept: Vec<(TrackId, Transition, Tick)>) {
+    let frame = seq.settings.frame_rate.frame_duration();
+    for (tid, mut x, was) in kept {
+        let Some(t) = seq.track_mut(tid) else { continue };
+        if t.transitions.iter().any(|o| o.id == x.id) {
+            continue;
+        }
+        let Some(now) = transition_edge(t, &x) else { continue };
+        x.start += now - was;
+        let clips = [x.from, x.to];
+        t.transitions.push(x);
+        edit::remove_orphan_transitions(t);
+        // (a clip that came out a frame shorter than its fade)
+        clips.into_iter().flatten().for_each(|c| edit::keep_transitions_of(t, c, frame));
+        t.transitions.sort_by_key(|x| x.start);
+    }
+}
+
+/// Clip ▸ Synchronize. An audio match that isn't reliable changes nothing at all: the result then
+/// has `moved` 0 and the clips' names in `unreliable`. Clips start on frames; the sub-frame rest is
+/// taken from the media around the clip, and only a clip without that media (or without the room on
+/// its track) gets a frame shorter – those are named in `trimmed`. A clip is never put over another:
+/// where one has no room nothing changes, and what is in its way is named in `covers`. Clips that play
+/// backwards aren't matched by their sound (it is analysed forwards): named in `reversed`, nothing changes.
 fn synchronize(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "clip.synchronize";
     let method = method_p(p, cmd)?;
@@ -412,12 +484,32 @@ fn synchronize(s: &mut Session, p: &Value) -> Result<Value> {
         (0..units.len()).min_by_key(|&i| (if units[i].rep_track.0 == TrackKind::Video { 0 } else { 1 }, units[i].rep_track.1)).unwrap_or(0)
     };
     let clips: Vec<SyncClip> = units.iter().map(|u| sync::timeline_clip(&s.project, &u.rep)).collect();
+    if method == Method::Audio {
+        let reversed: Vec<&str> = units.iter().filter(|u| u.rep.reverse).map(|u| u.rep.name.as_str()).collect();
+        if !reversed.is_empty() {
+            return Ok(json!({"moved": 0, "reference": reference, "clips": [], "unreliable": [], "trimmed": [], "reversed": reversed}));
+        }
+    }
     let anchors = sync::anchors(s, &clips, reference, &method, offset_p(p, rate))?;
+    // the correlation always has a best offset, for unrelated sounds too: a guess never moves a clip
+    let unreliable: Vec<&str> =
+        units.iter().zip(&anchors).filter(|(_, a)| a.audio.as_ref().is_some_and(|r| !r.reliable())).map(|(u, _)| u.rep.name.as_str()).collect();
+    if !unreliable.is_empty() {
+        let starts: Vec<Tick> = units.iter().map(|u| u.rep.start).collect();
+        let rep = sync::report(&clips, &anchors, &starts, rate);
+        return Ok(json!({"moved": 0, "reference": reference, "clips": rep, "unreliable": unreliable, "trimmed": []}));
+    }
     // timeline time of each unit's anchor must equal the reference's
     let at = |u: &Unit, a: Tick| u.rep.start + Tick(((a - u.rep.source_in).0 as f64 / u.rep.speed.abs().max(1e-9)).round() as i64);
     let t_ref = at(&units[reference], anchors[reference].anchor);
     let mut deltas: Vec<Tick> = units.iter().zip(&anchors).map(|(u, a)| t_ref - at(u, a.anchor)).collect();
-    // nothing may move before the sequence start: shift everything (reference too) right
+    if method == Method::Audio {
+        // within the measurement's own rounding: already in sync (syncing twice moves nothing)
+        let same = Tick::from_units(2, sync::ANALYSIS_RATE as i64);
+        deltas.iter_mut().filter(|d| d.abs() <= same).for_each(|d| *d = Tick::ZERO);
+    }
+    // nothing may move before the sequence start: shift everything (reference too) right, by whole
+    // frames so that the reference keeps its media
     let min_start = units
         .iter()
         .zip(&deltas)
@@ -425,30 +517,57 @@ fn synchronize(s: &mut Session, p: &Value) -> Result<Value> {
         .min()
         .unwrap_or(Tick::ZERO);
     if min_start < Tick::ZERO {
-        deltas.iter_mut().for_each(|d| *d -= min_start);
+        let right = frame_align(Tick::ZERO - min_start, rate).0;
+        deltas.iter_mut().for_each(|d| *d += right);
     }
     let mut moved = 0usize;
+    let mut trimmed: Vec<&str> = Vec::new();
     let mut placements: Vec<(TrackId, TrackItem)> = Vec::new();
-    let mut remove: Vec<ClipId> = Vec::new();
+    let remove: Vec<ClipId> = units.iter().zip(&deltas).filter(|(_, d)| **d != Tick::ZERO).flat_map(|(u, _)| u.members.iter().copied()).collect();
+    let frame = rate.frame_duration();
     for (u, d) in units.iter().zip(&deltas) {
         if *d == Tick::ZERO {
             continue;
         }
         moved += 1;
-        // frame-aligned start, sub-frame remainder taken from the source In
-        let (start, shift) = frame_align(u.rep.start + *d, rate);
-        let dd = start - u.rep.start;
-        for m in &u.members {
-            let Some((tid, it)) = q.find_item(*m) else { continue };
-            let mut it = it.clone();
-            it.start += dd;
-            if shift > Tick::ZERO {
-                it.source_in += Tick((shift.0 as f64 * it.speed.abs()).round() as i64);
-                it.duration = (it.duration - rate.frame_duration()).max(rate.frame_duration());
+        let exact = u.rep.start + *d;
+        let members: Vec<(TrackId, &TrackItem)> = u.members.iter().filter_map(|m| q.find_item(*m)).collect();
+        // the unit starting on frame `start`, each clip `lost` shorter; its media keeps the exact sync
+        let place = |start: Tick, lost: Tick| -> Vec<(TrackId, TrackItem)> {
+            let one = |it: &TrackItem| {
+                let duration = if lost > Tick::ZERO { (it.duration - lost).max(frame) } else { it.duration };
+                moved_item(it, start - u.rep.start, start - exact, duration)
+            };
+            members.iter().map(|(tid, it)| (*tid, one(it))).collect()
+        };
+        let before = rate.snap(exact);
+        let (after, late) = frame_align(exact, rate);
+        // the nearest frame first, then the other one: whole length, if every linked clip has the
+        // media for it and it covers nothing
+        let order = if exact - before <= late { [before, after] } else { [after, before] };
+        let whole = order.into_iter().map(|start| place(start, Tick::ZERO)).find(|placed| {
+            placed
+                .iter()
+                .zip(&members)
+                .all(|((tid, new), (_, old))| new.start >= Tick::ZERO && has_media(s, old, new) && covered(&q, &remove, &placements, *tid, new).is_none())
+        });
+        let placed = match whole {
+            Some(p) => p,
+            // on a frame already: nothing to take from the media
+            None if late == Tick::ZERO => place(after, Tick::ZERO),
+            None => {
+                trimmed.push(u.rep.name.as_str());
+                place(after, frame)
             }
-            remove.push(*m);
-            placements.push((tid, it));
+        };
+        // (a linked clip only a frame long can't give one up: it would play past its media)
+        if !placed.iter().zip(&members).all(|((_, new), (_, old))| has_media(s, old, new)) {
+            return Err(bad(cmd, format!("\"{}\" has no media where the sound puts it", u.rep.name)));
         }
+        if let Some(o) = placed.iter().find_map(|(tid, new)| covered(&q, &remove, &placements, *tid, new)) {
+            return Ok(json!({"moved": 0, "reference": reference, "clips": [], "unreliable": [], "trimmed": [], "covers": [o.name]}));
+        }
+        placements.extend(placed);
     }
     let starts: Vec<Tick> = units.iter().zip(&deltas).map(|(u, d)| u.rep.start + *d).collect();
     let rep = sync::report(&clips, &anchors, &starts, rate);
@@ -456,8 +575,10 @@ fn synchronize(s: &mut Session, p: &Value) -> Result<Value> {
         let media = s.media.clone();
         s.edit(&format!("Synchronize ({})", method.name()), |pr, st| {
             seq_edit(pr, seq_id, &media, |seq, ctx| {
+                let kept = transitions_of(seq, &remove);
                 edit::delete_items(seq, &remove);
                 let ids = edit::overwrite(seq, placements, ctx)?;
+                put_back_transitions(seq, kept);
                 Ok(ids)
             })
             .map(|ids| {
@@ -465,7 +586,7 @@ fn synchronize(s: &mut Session, p: &Value) -> Result<Value> {
             })
         })?;
     }
-    Ok(json!({"moved": moved, "reference": reference, "clips": rep}))
+    Ok(json!({"moved": moved, "reference": reference, "clips": rep, "unreliable": [], "trimmed": trimmed}))
 }
 
 // ---------------------------------------------------------------- Merge Clips / Create Multi-Camera

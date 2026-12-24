@@ -120,6 +120,7 @@
     <string name="exportui_profile">Profil</string>
     <string name="exportui_profile_high">High (effektivare)</string>
     <string name="exportui_profile_encoder">Kodarens val</string>
+    <string name="exportui_profile_sd_note">På den här telefonen får 480p H.264 med profilen High PAL-primärfärger. Välj ”%1$s” för att få BT.709 när telefonens programvarukodare klarar de andra inställningarna. Exporten tar längre tid.</string>
     <string name="exportui_color">Färg</string>
     <string name="exportui_hdr_keep">Behåll HDR från källan</string>
     <string name="exportui_note_hdr">Första HDR-klippet avgör om filen blir HLG eller PQ. Förhandsvisningen är SDR.</string>
@@ -416,6 +417,9 @@
     <string name="medialibrary_prores_queued">ProRes · väntar</string>
     <string name="medialibrary_prores_converting">ProRes · %1$d %%</string>
     <string name="medialibrary_prores_failed">ProRes · misslyckades</string>
+    <string name="medialibrary_apv_queued">APV · väntar</string>
+    <string name="medialibrary_apv_converting">APV · %1$d %%</string>
+    <string name="medialibrary_apv_failed">APV · kan inte spelas</string>
     <string name="realmode_source_picture">Bild</string>
     <string name="medialibrary_view_grid">Visa som kort</string>
     <string name="medialibrary_view_list">Visa som lista</string>

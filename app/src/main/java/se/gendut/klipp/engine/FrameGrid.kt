@@ -400,12 +400,19 @@ class StartPinPlanner(
      * An item ends. A part held all through by a frame from before it (a slow source, a long gap in a variable-frame-
      * rate file) has no frame of its own: when the item of the frame kept unseen reaches past the part's start, that
      * frame is shown from the part's first slot – before, such a part came out without any frame.
+     *
+     * An edge and a slot are compared with [FrameGrid.LEAD_US] between them, as the frame rate does (a slot that close
+     * before an item's end is the next item's): they are rounded to whole µs differently (the edge from its distance to
+     * [originUs], the slot on the timeline) and the same place could differ by 1 µs. A part starting at a cut then showed
+     * the outgoing clip's last frame on its first slot, and the incoming clip's first frame came at the same time: the
+     * encoder dropped it as going backward in time, and the render failed every time with one frame missing (F1043).
      */
     override fun end(): LongArray {
         if (shown || keptAt == Long.MIN_VALUE) return LongArray(0)
-        val itemEnd = edgesUs.firstOrNull { it > keptAt } ?: Long.MAX_VALUE
+        // (an edge at the kept frame itself is where its own item begins, not where it ends)
+        val itemEnd = edgesUs.firstOrNull { it > keptAt + FrameGrid.LEAD_US } ?: Long.MAX_VALUE
         val first = Math.round(Math.ceil((visibleUs - 0.5) / stepUs) * stepUs) - originUs
-        if (itemEnd <= first) return LongArray(0)
+        if (first >= itemEnd - FrameGrid.LEAD_US) return LongArray(0)
         shown = true
         return longArrayOf(first)
     }

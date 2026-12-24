@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- the green screen's key color: any color -->
+    <string name="yellow_chroma_own_color">Own color</string>
+    <string name="yellow_chroma_neutral_hint">White, gray and black are removed by how bright they are, and have no spill to take away. A clear color works best.</string>
+</resources>

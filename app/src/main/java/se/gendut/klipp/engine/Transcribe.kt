@@ -212,6 +212,10 @@ object SpeechAudio {
                 // (the decoder's output encoding: 16-bit unless it says otherwise – F103: 24- and 32-bit were read as 16)
                 var encoding = runCatching { fmt.getInteger(MediaFormat.KEY_PCM_ENCODING) }.getOrNull() ?: android.media.AudioFormat.ENCODING_PCM_16BIT
                 if (PcmSamples.bytesPer(encoding) == null) encoding = android.media.AudioFormat.ENCODING_PCM_16BIT
+                // (uncompressed: in the file's own encoding whatever the decoder says – a 24-bit WAV said to be 16 on a OnePlus
+                // 7 Pro was noise to the model: "no speech found", where the same words in 16 bits were written down)
+                val raw = if (fmt.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_RAW) PcmSamples.RawPassthrough(fmt) else null
+                var said: Int? = null
                 val rs = Resampler(target)
                 // by its times where the player plays it by them (a file whose timing is off plays from its stand-in); a
                 // file in time – or whose timing is uncertain, as the preview plays it – by its sample count, and is
@@ -230,6 +234,7 @@ object SpeechAudio {
                                 codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                 inputDone = true
                             } else {
+                                raw?.queued(st, n)
                                 feed.queue(i, n, st, 0)
                                 ex.advance()
                             }
@@ -241,17 +246,19 @@ object SpeechAudio {
                         rate = runCatching { f.getInteger(MediaFormat.KEY_SAMPLE_RATE) }.getOrDefault(rate)
                         channels = runCatching { f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(channels)
                         mask = runCatching { f.getInteger(MediaFormat.KEY_CHANNEL_MASK) }.getOrDefault(0)
-                        encoding = runCatching { f.getInteger(MediaFormat.KEY_PCM_ENCODING) }.getOrNull() ?: android.media.AudioFormat.ENCODING_PCM_16BIT
+                        said = runCatching { f.getInteger(MediaFormat.KEY_PCM_ENCODING) }.getOrNull()
+                        encoding = said ?: android.media.AudioFormat.ENCODING_PCM_16BIT
                     } else if (o >= 0) {
                         val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                         if (info.size > 0) {
-                            val b = codec.getOutputBuffer(o)!!.order(java.nio.ByteOrder.nativeOrder())
+                            val how = raw?.encodingOf(info.presentationTimeUs, info.size, channels, said) ?: PcmSamples.Raw(encoding, java.nio.ByteOrder.nativeOrder())
+                            val b = codec.getOutputBuffer(o)!!.order(how.order)
                             b.position(info.offset); b.limit(info.offset + info.size)
-                            val per = PcmSamples.bytesPer(encoding) ?: throw java.io.IOException("PCM encoding $encoding isn't supported")
+                            val per = PcmSamples.bytesPer(how.encoding) ?: throw java.io.IOException("PCM encoding ${how.encoding} isn't supported")
                             val usable = info.size / (channels * per) * channels * per
                             // (more than two channels: folded by where they play – the user's layout, the decoder's mask, the file's)
                             val lay = when { picks.size > 2 -> layout; picks.isEmpty() && channels > 2 -> ChannelLayouts.resolve(channels, mask, layout); else -> null }
-                            val mono = PcmSamples.mono(PcmSamples.floats(b, usable, encoding), channels, picks, lay)
+                            val mono = PcmSamples.mono(PcmSamples.floats(b, usable, how.encoding), channels, picks, lay)
                             placer.block(info.presentationTimeUs / 1e6, rate, mono) { v -> rs.push(v, rate, out) }
                         }
                         codec.releaseOutputBuffer(o, false)

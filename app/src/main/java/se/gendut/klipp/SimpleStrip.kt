@@ -1145,7 +1145,8 @@ private fun StripInfo(
     onOverview: (() -> Unit)?,
 ) {
     Row(
-        Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
+        // (taller with large text: the hint lost its last line)
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {

@@ -15,7 +15,8 @@ class SdrVideoTest {
     @Test fun exportReferenceRamp() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        VideoPipeline.init(context)
+        HdrDevice.init(context)
+        HdrDevice.assumeHdrExport()
         instrumentation.runOnMainSync { Proxies.init(context) }
         Spektra.init(context)
         val dir = File(context.cacheDir, "signals").apply { mkdirs() }

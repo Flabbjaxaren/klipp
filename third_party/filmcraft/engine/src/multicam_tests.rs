@@ -323,6 +323,221 @@ fn timeline_synchronize_by_audio_and_timecode() {
     assert_eq!(find_clip(q, items[1], true).start - find_clip(q, items[0], true).start, rate.tick_of(60));
 }
 
+// ------------------------------------------------------------------ audio sync on the timeline (own WAV files, no ffmpeg)
+
+/// `secs` of noise in bursts of uneven length and level: a sound with one clear offset, its own for every `seed`.
+fn bursts(seed: u64, secs: f64) -> Vec<f32> {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut next = move || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let len = (secs * SR as f64) as usize;
+    let mut v = Vec::with_capacity(len);
+    while v.len() < len {
+        let n = 2_000 + (next() * 14_000.0) as usize;
+        let level = if next() < 0.5 { 0.02 } else { 0.1 + 0.4 * next() };
+        for _ in 0..n.min(len - v.len()) {
+            v.push((next() * 2.0 - 1.0) * level);
+        }
+    }
+    v
+}
+
+/// One clip for [`wav_session`]: (file, audio track, start, source In, duration in frames, link).
+type Put = (usize, usize, i64, i64, i64, Option<u64>);
+
+/// A 25 fps sequence with `puts` of the given sounds, all selected. Returns the session and the clip ids.
+fn wav_session(name: &str, sounds: &[Vec<f32>], puts: &[Put]) -> (Session, Vec<filmcraft_project::ClipId>) {
+    let rate = FrameRate::FPS_25;
+    let dir = tmp_dir(name);
+    let files: Vec<PathBuf> = (0..sounds.len()).map(|i| dir.join(format!("s{i}.wav"))).collect();
+    for (f, v) in files.iter().zip(sounds) {
+        std::fs::write(f, crate::voiceover::write_wav_f32(v, SR as u32)).unwrap();
+    }
+    let mut s = Session::default();
+    let items = import(&mut s, &files.iter().map(|f| f.as_path()).collect::<Vec<_>>());
+    let mut p = (*s.project).clone();
+    let seq = p.new_sequence("Edit", filmcraft_project::SequenceSettings { width: 320, height: 180, frame_rate: rate, ..Default::default() }, 1, 3, None);
+    let mut clips = Vec::new();
+    for &(file, track, start, source_in, frames, link) in puts {
+        let range = filmcraft_time::TimeRange::new(rate.tick_of(source_in), rate.tick_of(frames));
+        let mut it = p.make_track_item(items[file], filmcraft_project::TrackKind::Audio, rate.tick_of(start), range, rate).unwrap();
+        it.link = link;
+        clips.push(it.id);
+        p.sequence_mut(seq).unwrap().audio_tracks[track].items.push(it);
+    }
+    s.project = std::sync::Arc::new(p);
+    s.state.active_sequence = Some(seq);
+    s.execute("timeline.select", json!({"clips": clips.iter().map(|c| c.0).collect::<Vec<_>>()})).unwrap();
+    (s, clips)
+}
+
+fn clip_of(s: &Session, id: filmcraft_project::ClipId) -> TrackItem {
+    s.active_sequence().unwrap().find_item(id).unwrap().1.clone()
+}
+
+/// F0459: two sounds that have nothing in common were "synced" at the correlation's best guess – moved by
+/// seconds and cut by a frame, without a word.
+#[test]
+fn unrelated_sounds_are_neither_moved_nor_trimmed() {
+    for seed in 1..=4u64 {
+        let sounds = [bursts(seed, 8.0), bursts(seed + 100, 8.0)];
+        // (the trial's case: source In 3.76 s, 3.96 s long, at 35 s)
+        let (mut s, clips) = wav_session(&format!("sync-unrelated-{seed}"), &sounds, &[(0, 0, 700, 0, 150, None), (1, 1, 875, 94, 99, None)]);
+        let was: Vec<TrackItem> = clips.iter().map(|c| clip_of(&s, *c)).collect();
+        let steps = s.history.undo.len();
+        let r = s.execute("clip.synchronize", json!({"method": "audio"})).unwrap();
+        assert_eq!(r["moved"], 0, "seed {seed}: {r}");
+        assert_eq!(r["unreliable"], json!(["s1.wav"]), "seed {seed}: {r}");
+        assert_eq!(clips.iter().map(|c| clip_of(&s, *c)).collect::<Vec<_>>(), was, "seed {seed}: nothing changed");
+        assert_eq!(s.history.undo.len(), steps, "no undo step");
+    }
+}
+
+/// One doubtful clip among good ones: nothing moves, and the doubtful one is named.
+#[test]
+fn one_unrelated_sound_holds_back_the_whole_sync() {
+    let event = bursts(7, 8.0);
+    let sounds = [event.clone(), event[240..].to_vec(), bursts(107, 8.0)];
+    let (mut s, clips) = wav_session("sync-one-unrelated", &sounds, &[(0, 0, 25, 0, 150, None), (1, 1, 250, 50, 75, None), (2, 2, 500, 50, 75, None)]);
+    let was: Vec<TrackItem> = clips.iter().map(|c| clip_of(&s, *c)).collect();
+    let r = s.execute("clip.synchronize", json!({"method": "audio"})).unwrap();
+    assert_eq!((r["moved"].clone(), r["unreliable"].clone()), (json!(0), json!(["s2.wav"])), "{r}");
+    assert_eq!(clips.iter().map(|c| clip_of(&s, *c)).collect::<Vec<_>>(), was);
+}
+
+/// A recorder that started 5 ms after the camera, at 25 fps: in sync to the sample, on a frame, and as long as
+/// before wherever the media around the clip has the rest of the frame.
+#[test]
+fn a_five_millisecond_offset_keeps_the_length_when_the_media_has_room() {
+    let rate = FrameRate::FPS_25;
+    let event = bursts(21, 6.0 + 240.0 / SR as f64);
+    let sounds = [event[..6 * SR as usize].to_vec(), event[240..].to_vec()];
+    // (source In, frames, expected start, expected length, trimmed): the camera's event sample 0 is at frame 25
+    let cases = [
+        // room on both sides: the nearest frame, 5 ms before
+        (50, 75, 75, 75, false),
+        // nothing before the clip: the next frame, 35 ms after
+        (0, 75, 26, 75, false),
+        // nothing on either side: a real trim, and it is reported
+        (0, 150, 26, 149, true),
+    ];
+    for (k, (source_in, frames, start, len, trim)) in cases.into_iter().enumerate() {
+        let (mut s, clips) = wav_session(&format!("sync-5ms-{k}"), &sounds, &[(0, 0, 25, 0, 150, None), (1, 1, 250, source_in, frames, None)]);
+        let r = s.execute("clip.synchronize", json!({"method": "audio"})).unwrap();
+        assert_eq!((r["moved"].clone(), r["unreliable"].clone()), (json!(1), json!([])), "case {k}: {r}");
+        assert_eq!(r["trimmed"], if trim { json!(["s1.wav"]) } else { json!([]) }, "case {k}: {r}");
+        let (a, b) = (clip_of(&s, clips[0]), clip_of(&s, clips[1]));
+        assert_eq!((b.start, b.duration), (rate.tick_of(start), rate.tick_of(len)), "case {k}");
+        let d = (event_time(&b, 240, 150_000) - event_time(&a, 0, 150_000)).abs();
+        assert!(d <= SAMPLE, "case {k}: {} samples off", d.0 as f64 / SAMPLE.0 as f64);
+        // in sync now: once more changes nothing (the sync left only the moved clip selected)
+        s.execute("timeline.select", json!({"clips": [clips[0].0, clips[1].0]})).unwrap();
+        let r = s.execute("clip.synchronize", json!({"method": "audio"})).unwrap();
+        assert_eq!(r["moved"], 0, "case {k}: {r}");
+        assert_eq!(clip_of(&s, clips[1]), b, "case {k}");
+    }
+}
+
+/// Linked clips move as one: where one of them lacks the media before it, both go to the next frame.
+#[test]
+fn linked_clips_share_the_frame_they_land_on() {
+    let rate = FrameRate::FPS_25;
+    let event = bursts(33, 6.0 + 240.0 / SR as f64);
+    let sounds = [event[..6 * SR as usize].to_vec(), event[240..].to_vec()];
+    let puts: [Put; 3] = [(0, 0, 25, 0, 150, None), (1, 1, 250, 50, 75, Some(9_001)), (1, 2, 250, 0, 75, Some(9_001))];
+    let (mut s, clips) = wav_session("sync-linked", &sounds, &puts);
+    let r = s.execute("clip.synchronize", json!({"method": "audio"})).unwrap();
+    assert_eq!((r["moved"].clone(), r["trimmed"].clone()), (json!(1), json!([])), "{r}");
+    let (b, c) = (clip_of(&s, clips[1]), clip_of(&s, clips[2]));
+    assert_eq!((b.start, b.duration), (rate.tick_of(76), rate.tick_of(75)));
+    assert_eq!((c.start, c.duration, c.link), (b.start, b.duration, b.link));
+    assert_eq!(b.source_in - c.source_in, rate.tick_of(50), "both took the same rest of a frame");
+}
+
+/// The rest of a frame is never taken from a neighbour: a clip that stays right after the synced one keeps its length.
+#[test]
+fn a_neighbour_is_not_cut_to_keep_the_length() {
+    let rate = FrameRate::FPS_25;
+    let event = bursts(45, 6.0 + 240.0 / SR as f64);
+    let sounds = [event[..6 * SR as usize].to_vec(), event[240..].to_vec()];
+    // in sync the clip covers 3.005–6.005 s; neighbours end at frame 75 + 1 and start at 76 + 74
+    let puts: [Put; 4] = [(0, 0, 25, 0, 150, None), (1, 1, 66, 0, 10, None), (1, 1, 150, 0, 10, None), (1, 1, 250, 50, 75, None)];
+    let (mut s, clips) = wav_session("sync-neighbour", &sounds, &puts);
+    let was = [clip_of(&s, clips[1]), clip_of(&s, clips[2])];
+    let r = s.execute("clip.synchronize", json!({"method": "audio", "clips": [clips[0].0, clips[3].0]})).unwrap();
+    assert_eq!((r["moved"].clone(), r["trimmed"].clone()), (json!(1), json!(["s1.wav"])), "{r}");
+    let b = clip_of(&s, clips[3]);
+    assert_eq!((b.start, b.duration), (rate.tick_of(76), rate.tick_of(74)));
+    assert_eq!([clip_of(&s, clips[1]), clip_of(&s, clips[2])], was);
+}
+
+/// A clip with no room where the sound puts it covers nothing – not even one frame of the clip before it.
+#[test]
+fn a_synced_clip_never_covers_another() {
+    let event = bursts(51, 6.0);
+    // in sync the moved clip starts at frame 75; the one that stays ends at frame 76, a single frame into it
+    let puts: [Put; 3] = [(0, 0, 25, 0, 150, None), (0, 1, 66, 0, 10, None), (0, 1, 250, 50, 75, None)];
+    let (mut s, clips) = wav_session("sync-covers", &[event], &puts);
+    let was: Vec<TrackItem> = clips.iter().map(|c| clip_of(&s, *c)).collect();
+    let r = s.execute("clip.synchronize", json!({"method": "audio", "clips": [clips[0].0, clips[2].0]})).unwrap();
+    assert_eq!((r["moved"].clone(), r["covers"].clone()), (json!(0), json!(["s0.wav"])), "{r}");
+    assert_eq!(clips.iter().map(|c| clip_of(&s, *c)).collect::<Vec<_>>(), was);
+}
+
+/// Fades in and out follow the moved clip.
+#[test]
+fn a_synced_clip_keeps_its_fades() {
+    let rate = FrameRate::FPS_25;
+    let (mut s, clips) = wav_session("sync-fades", &[bursts(61, 6.0)], &[(0, 0, 25, 0, 150, None), (0, 1, 250, 50, 75, None)]);
+    for edge in ["in", "out"] {
+        s.execute("sequence.applyAudioTransition", json!({"clip": clips[1].0, "edge": edge, "frames": 10})).unwrap();
+    }
+    s.execute("timeline.select", json!({"clips": [clips[0].0, clips[1].0]})).unwrap();
+    let fades = |s: &Session| -> Vec<(Option<filmcraft_project::ClipId>, Option<filmcraft_project::ClipId>, Tick, Tick)> {
+        s.active_sequence().unwrap().audio_tracks[1].transitions.iter().map(|x| (x.from, x.to, x.start, x.duration)).collect()
+    };
+    let (was, before) = (fades(&s), clip_of(&s, clips[1]));
+    assert_eq!(was.len(), 2);
+    let r = s.execute("clip.synchronize", json!({"method": "audio"})).unwrap();
+    assert_eq!(r["moved"], 1, "{r}");
+    let by = clip_of(&s, clips[1]).start - before.start;
+    assert_eq!(by, rate.tick_of(75) - rate.tick_of(250));
+    assert_eq!(fades(&s), was.into_iter().map(|(f, t, a, d)| (f, t, a + by, d)).collect::<Vec<_>>());
+}
+
+/// A fade as long as the clip is no longer than it when the sync takes a frame.
+#[test]
+fn a_fade_follows_a_clip_that_gets_a_frame_shorter() {
+    let event = bursts(81, 6.0 + 240.0 / SR as f64);
+    let sounds = [event[..6 * SR as usize].to_vec(), event[240..].to_vec()];
+    let (mut s, clips) = wav_session("sync-long-fade", &sounds, &[(0, 0, 25, 0, 150, None), (1, 1, 250, 0, 150, None)]);
+    s.execute("sequence.applyAudioTransition", json!({"clip": clips[1].0, "edge": "out", "frames": 150})).unwrap();
+    s.execute("timeline.select", json!({"clips": [clips[0].0, clips[1].0]})).unwrap();
+    let r = s.execute("clip.synchronize", json!({"method": "audio"})).unwrap();
+    assert_eq!(r["trimmed"], json!(["s1.wav"]), "{r}");
+    let c = clip_of(&s, clips[1]);
+    let x = s.active_sequence().unwrap().audio_tracks[1].transitions[0].clone();
+    assert_eq!((x.start, x.end()), (c.start, c.end()));
+}
+
+/// The sound is analysed forwards: a clip that plays backwards is named, not moved to a wrong place.
+#[test]
+fn a_reversed_clip_is_not_synced_by_sound() {
+    let (mut s, clips) = wav_session("sync-reversed", &[bursts(71, 6.0)], &[(0, 0, 25, 0, 150, None), (0, 1, 250, 50, 75, None)]);
+    let mut p = (*s.project).clone();
+    let seq = s.state.active_sequence.unwrap();
+    p.sequence_mut(seq).unwrap().audio_tracks[1].items[0].reverse = true;
+    s.project = std::sync::Arc::new(p);
+    let was = clip_of(&s, clips[1]);
+    let r = s.execute("clip.synchronize", json!({"method": "audio"})).unwrap();
+    assert_eq!((r["moved"].clone(), r["reversed"].clone()), (json!(0), json!(["s0.wav"])), "{r}");
+    assert_eq!(clip_of(&s, clips[1]), was);
+}
+
 // ------------------------------------------------------------------ editing (our own media)
 
 const W: u32 = 160;

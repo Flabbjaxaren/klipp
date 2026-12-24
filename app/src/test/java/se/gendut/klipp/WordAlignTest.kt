@@ -47,6 +47,89 @@ class WordAlignTest {
         assertEquals(listOf(listOf(0, 1), listOf(2)), Ctc.blocks(w))
     }
 
+    /** Seconds of steady white noise (level 0.01, 16 kHz) to put sounds into. */
+    private class Sound(seconds: Double, seed: Long = 7) {
+        private val rnd = java.util.Random(seed)
+        val pcm = FloatArray((seconds * 16000).toInt()) { (rnd.nextGaussian() * 0.01).toFloat() }
+        private fun range(from: Double, to: Double) = (from * 16000).toInt() until (to * 16000).toInt()
+        fun vowel(from: Double, to: Double) = apply {
+            for (i in range(from, to)) for (h in 1..4) pcm[i] += (0.05 * kotlin.math.sin(2 * Math.PI * 200 * h * i / 16000)).toFloat()
+        }
+        /** Hiss with its weight in the treble, like an s or the release of a t. */
+        fun hiss(from: Double, to: Double, level: Double) = apply {
+            var last = 0.0
+            for (i in range(from, to)) { val x = rnd.nextGaussian() * level; pcm[i] += (x - last).toFloat(); last = x }
+        }
+        fun noise(from: Double, to: Double, level: Double) = apply { for (i in range(from, to)) pcm[i] += (rnd.nextGaussian() * level).toFloat() }
+        fun edges(vararg words: Pair<Double, Double>) = WordAligner.Level(pcm).refine(words.toList()).map { it!! }
+    }
+
+    @Test fun aWeakSInNoiseBelongsToItsWord() {
+        // about 5 dB above the noise in the treble: below what a single 5 ms step can tell
+        for (seed in 1L..10L) {
+            val (s, e) = Sound(3.0, seed).hiss(1.0, 1.18, 0.0085).vowel(1.18, 1.5).hiss(1.5, 1.68, 0.0085).edges(1.22 to 1.46)[0]
+            assertEquals("start, seed $seed", 1.0, s, 0.03)
+            assertEquals("end, seed $seed", 1.68, e, 0.03)
+        }
+    }
+
+    @Test fun theReleaseAfterAClosureBelongsToItsWord() {
+        for (seed in 1L..10L) {
+            val (s, e) = Sound(3.0, seed).vowel(1.0, 1.3).hiss(1.39, 1.41, 0.02).edges(1.04 to 1.26)[0]
+            assertEquals("start, seed $seed", 1.0, s, 0.015)
+            assertEquals("end, seed $seed", 1.41, e, 0.015)
+        }
+    }
+
+    @Test fun aFaintReleaseAfterAClosureBelongsToItsWord() {
+        // about 2 dB above the noise over 4 kHz, 1 dB in the whole band: only its length tells it from the noise
+        for (seed in 1L..10L) {
+            val (s, e) = Sound(3.0, seed).vowel(1.0, 1.3).hiss(1.4, 1.5, 0.0046).edges(1.04 to 1.26)[0]
+            assertEquals("start, seed $seed", 1.0, s, 0.015)
+            assertEquals("end, seed $seed", 1.5, e, 0.04)
+        }
+    }
+
+    @Test fun aFaintSoundThatLeadsIntoTheNextWordIsNotARelease() {
+        for (seed in 1L..10L) {
+            val (a, b) = Sound(3.0, seed).vowel(1.0, 1.3).hiss(1.42, 1.5, 0.0046).vowel(1.5, 1.8).edges(1.04 to 1.26, 1.54 to 1.76)
+            assertEquals("end, seed $seed", 1.3, a.second, 0.015)
+            assertTrue("order, seed $seed", b.first >= a.second)
+        }
+    }
+
+    @Test fun thePauseBetweenWordsIsNotTakenForAFaintRelease() {
+        // pauses of 350 ms, many of them: the long window's small margin must hold in noise alone
+        for (seed in 1L..40L) {
+            val (a, b) = Sound(3.0, seed).vowel(1.0, 1.3).vowel(1.65, 1.95).edges(1.04 to 1.26, 1.69 to 1.91)
+            assertEquals("first end, seed $seed", 1.3, a.second, 0.015)
+            assertEquals("second start, seed $seed", 1.65, b.first, 0.015)
+            assertEquals("second end, seed $seed", 1.95, b.second, 0.015)
+        }
+    }
+
+    @Test fun noiseAloneDoesNotMoveTheEdges() {
+        for (seed in 1L..10L) {
+            val (s, e) = Sound(3.0, seed).vowel(1.0, 1.3).edges(1.04 to 1.26)[0]
+            assertEquals("start, seed $seed", 1.0, s, 0.015)
+            assertEquals("end, seed $seed", 1.3, e, 0.015)
+        }
+    }
+
+    @Test fun aStretchOfLouderNoiseIsNotSpeech() {
+        // the noise is about 4 dB louder around the word than in the rest of the recording
+        val (s, e) = Sound(6.0).noise(2.0, 5.0, 0.0123).vowel(3.4, 3.7).edges(3.44 to 3.66)[0]
+        assertEquals(3.4, s, 0.02)
+        assertEquals(3.7, e, 0.02)
+    }
+
+    @Test fun theNextWordsFirstSoundIsNotTaken() {
+        // the second word's s starts 100 ms after the first word; the model heard it late, after its closure
+        val (a, b) = Sound(3.0).vowel(1.0, 1.3).hiss(1.4, 1.5, 0.02).vowel(1.54, 1.8).edges(1.04 to 1.26, 1.58 to 1.76)
+        assertEquals(1.3, a.second, 0.015)
+        assertTrue(b.first >= a.second)
+    }
+
     /**
      * The model's real output for Swedish speech with known word edges (noise at 20 dB SNR), dumped by the measuring
      * script: the edges land within a few ms of the truth in the typical word. Needs KLIPP_ALIGN_DIR (skipped otherwise).

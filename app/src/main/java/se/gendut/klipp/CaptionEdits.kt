@@ -67,6 +67,96 @@ fun captionStyleTrack(tracks: List<CaptionTrackUi>, chosen: Long?): Long? = when
     else -> null
 }
 
+/** The caption after [c] on its own track (hidden ones too), null for the last. */
+fun captionAfter(c: UiCaption, all: List<UiCaption>): UiCaption? =
+    all.filter { it.track == c.track && it.id != c.id && (it.start > c.start || it.start == c.start && it.id > c.id) }
+        .minWithOrNull(compareBy({ it.start }, { it.id }))
+
+/** [a] joined with the caption after it, [b], as the engine joins them (captions.merge): a line break between the texts. */
+fun captionMerged(a: UiCaption, b: UiCaption): UiCaption =
+    a.copy(end = maxOf(a.end, b.end), text = listOf(a.text.trim(), b.text.trim()).filter { it.isNotEmpty() }.joinToString("\n"))
+
+/** A caption's text changed from [before] to [after]. */
+data class CaptionTextEdit(val id: Long, val before: String, val after: String)
+
+/** A place in a caption's text where the words searched for stand: [start] until [end]. */
+data class CaptionMatch(val caption: Long, val start: Int, val end: Int)
+
+/** Where the search stands: the first match from [offset] in [caption] on is the current one. */
+data class CaptionCursor(val caption: Long, val offset: Int)
+
+/** Search and replace in captions: pure steps on texts – times and styles are never touched. */
+object CaptionSearch {
+    /** What "Replace all" does: the [edits], how many places they change ([count]), and the captions left alone because nothing would remain of them ([blank]). */
+    data class Plan(val edits: List<CaptionTextEdit>, val count: Int, val blank: Int)
+
+    /** Every match in [lines], in their order; matches never overlap. The query is taken as it is written, spaces too. */
+    fun matches(lines: List<UiCaption>, query: String, matchCase: Boolean, wholeWords: Boolean): List<CaptionMatch> {
+        if (query.isBlank()) return emptyList()
+        // (a sign made of several characters is never cut: 👍 is not found inside 👍🏽, whose skin tone was left behind)
+        val signs = java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT)
+        return lines.flatMap { c ->
+            val out = ArrayList<CaptionMatch>()
+            signs.setText(c.text)
+            var at = c.text.indexOf(query, 0, ignoreCase = !matchCase)
+            while (at >= 0) {
+                val end = at + query.length
+                val hit = signs.isBoundary(at) && signs.isBoundary(end) && (!wholeWords || wordEdge(c.text, at) && wordEdge(c.text, end))
+                if (hit) out += CaptionMatch(c.id, at, end)
+                at = c.text.indexOf(query, if (hit) end else at + 1, ignoreCase = !matchCase)
+            }
+            out
+        }
+    }
+
+    /** No word goes on across [i]. */
+    private fun wordEdge(s: String, i: Int): Boolean {
+        if (i <= 0 || i >= s.length || !Character.isLetterOrDigit(s.codePointAt(i))) return true
+        // (an accent written as a sign of its own belongs to the letter before it)
+        var k = i
+        var cp: Int
+        do { cp = s.codePointBefore(k); k -= Character.charCount(cp) } while (k > 0 && Character.getType(cp).let {
+            it == Character.NON_SPACING_MARK.toInt() || it == Character.COMBINING_SPACING_MARK.toInt() || it == Character.ENCLOSING_MARK.toInt() })
+        return !Character.isLetterOrDigit(cp)
+    }
+
+    /** The number of the current match: the first at or after [at], from the start again after the last; −1 without matches. */
+    fun currentIndex(lines: List<UiCaption>, matches: List<CaptionMatch>, at: CaptionCursor?): Int {
+        if (matches.isEmpty()) return -1
+        val order = lines.withIndex().associate { (i, c) -> c.id to i }
+        val from = at?.let { order[it.caption] } ?: return 0
+        return matches.indexOfFirst { m -> order.getValue(m.caption).let { it > from || it == from && m.start >= at.offset } }.coerceAtLeast(0)
+    }
+
+    /** [text] with [ms] (its own matches) replaced by [with], as written. */
+    private fun replaced(text: String, ms: List<CaptionMatch>, with: String): String = buildString {
+        var from = 0
+        for (m in ms.sortedBy { it.start }) { append(text, from, m.start).append(with); from = m.end }
+        append(text, from, text.length)
+    }
+
+    /** The edits that replace [matches] in [lines]: a caption that would be left empty is skipped (a caption is deleted with Delete). */
+    fun plan(lines: List<UiCaption>, matches: List<CaptionMatch>, with: String): Plan {
+        val by = matches.groupBy { it.caption }
+        val edits = ArrayList<CaptionTextEdit>()
+        var count = 0
+        var blank = 0
+        for (c in lines) {
+            // (a place that already reads as the replacement is no change)
+            val ms = by[c.id].orEmpty().filter { c.text.substring(it.start, it.end) != with }
+            if (ms.isEmpty()) continue
+            val after = replaced(c.text, ms, with)
+            if (after.isBlank()) { blank++; continue }
+            edits += CaptionTextEdit(c.id, c.text, after)
+            count += ms.size
+        }
+        return Plan(edits, count, blank)
+    }
+
+    /** Whether every edit starts from the text its caption has [now] (id → text). */
+    fun current(edits: List<CaptionTextEdit>, now: Map<Long, String>): Boolean = edits.isNotEmpty() && edits.all { now[it.id] == it.before }
+}
+
 /** Where a written line goes, or why it can't go in at the playhead. */
 data class CaptionSlot(val start: Float, val length: Float, val problem: CaptionSlotProblem?) {
     val ok get() = problem == null

@@ -63,7 +63,7 @@ class HlgMonitorTest {
     }
 
     @Test fun equalDisplayLightUsesTheSameRamp() = runBlocking {
-        VideoPipeline.init(context)
+        HdrDevice.init(context)
         instrumentation.runOnMainSync { Proxies.init(context) }
         val mode = Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
         var previous: List<Int>? = null
@@ -85,7 +85,7 @@ class HlgMonitorTest {
                 val rgb = patches(build())
                 val expected = listOf(0, 25, 60, 107, 137, 175, 212, 234, 247, 255)
                 for (i in 0 until 30) {
-                    check(kotlin.math.abs(rgb[i] - expected[i / 3]) <= 4) { "$src channel $i = ${rgb[i]}" }
+                    check(kotlin.math.abs(rgb[i] - expected[i / 3]) <= 4) { "$src channel $i = ${rgb[i]}, expected ${expected[i / 3]}; grays ${rgb.take(30)}; ${SdrYuvCheck.describe().trim()}" }
                 }
                 check((1..9).all { rgb[3 * it] > rgb[3 * it - 3] })
                 previous?.let { first ->

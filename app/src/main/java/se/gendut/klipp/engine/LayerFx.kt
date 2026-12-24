@@ -69,9 +69,10 @@ data class LayerFx(
 }
 
 /**
- * Chroma key (green/blue screen): pixels near [color] in the chroma plane (Cb/Cr, independent of luminance) become
- * transparent. [tolerance] = how near (0..1, relative to the key color's saturation), [softness] = soft transition,
- * [spill] = how much of the screen's color is removed from edges (green cast in hair and skin).
+ * Chroma key (green/blue screen or any other color): pixels near [color] in the chroma plane (Cb/Cr, independent of
+ * luminance) become transparent. [tolerance] = how near (0..1, relative to the key color's saturation), [softness] = soft
+ * transition, [spill] = how much of the screen's color is removed from edges (green cast in hair and skin). A [neutral]
+ * color (white, gray, black) has no hue to go by: there the distance is the one in RGB, brightness included, and no spill.
  */
 data class ChromaKey(val color: Int = GREEN, val tolerance: Float = 0.35f, val softness: Float = 0.15f, val spill: Float = 0.6f) {
     private val kr get() = ((color shr 16) and 255) / 255f
@@ -79,19 +80,41 @@ data class ChromaKey(val color: Int = GREEN, val tolerance: Float = 0.35f, val s
     private val kb get() = (color and 255) / 255f
     /** The key color's strongest channel (0 red, 1 green, 2 blue) – the one spill is removed from. */
     val dominant: Int get() = if (kg >= kr && kg >= kb) 1 else if (kb >= kr) 2 else 0
+    /** Too little color to have a hue (under the chroma the key's direction is worked out from). */
+    val neutral: Boolean = cbcr(kr, kg, kb).let { (b, r) -> b * b + r * r < MIN_CHROMA2 }
+    /**
+     * What spill is removed from: 0–2 the [dominant] channel; 3–5 the two strong channels of a mixed color (yellow, cyan,
+     * magenta – taking one of them only did nothing), the number less 3 being the weak one; -1 none ([neutral]).
+     */
+    val spillFrom: Int = if (neutral) -1 else {
+        val hi = maxOf(kr, kg, kb); val lo = minOf(kr, kg, kb); val mid = kr + kg + kb - hi - lo
+        if (mid - lo > hi - mid + 1e-4f) 3 + (if (kr == lo) 0 else if (kg == lo) 1 else 2) else dominant
+    }
+    /** [color] is this ready-made screen color (its alpha doesn't count). */
+    fun isColor(c: Int) = (color xor c) and 0xFFFFFF == 0
 
     /** Coverage (1 = kept, 0 = removed) for [rgb]; spill is removed from [rgb] in place. */
     fun apply(rgb: FloatArray): Float {
+        if (neutral) {
+            val r = rgb[0].coerceIn(0f, 1f) - kr; val g = rgb[1].coerceIn(0f, 1f) - kg; val b = rgb[2].coerceIn(0f, 1f) - kb
+            return smoothstep(tolerance, tolerance + softness + 1e-4f, sqrt(r * r + g * g + b * b))
+        }
         val (pb, pr) = cbcr(rgb[0], rgb[1], rgb[2])
         val (kcb, kcr) = cbcr(kr, kg, kb)
         // along the key color's direction (1 = equally saturated, shadowed screen less) and the angle to it (other hue) –
         // the angle, not the distance: a more or less saturated screen of the same hue is still the screen
-        val kk = max(kcb * kcb + kcr * kcr, 0.0025f)
+        val kk = max(kcb * kcb + kcr * kcr, MIN_CHROMA2)
         val along = (pb * kcb + pr * kcr) / kk
         val perp = sqrt((pb - along * kcb) * (pb - along * kcb) + (pr - along * kcr) * (pr - along * kcr)) / sqrt(kk)
         val d = perp / max(along, 0.2f) + max(0f, SHADOW - along)
         val m = smoothstep(tolerance, tolerance + softness + 1e-4f, d)
-        val i = dominant
+        if (spillFrom > 2) {
+            val low = spillFrom - 3; val a = (low + 1) % 3; val b = (low + 2) % 3
+            val over = max(min(rgb[a], rgb[b]) - rgb[low], 0f) * spill
+            rgb[a] -= over; rgb[b] -= over
+            return m
+        }
+        val i = spillFrom
         val lim = when (i) { 0 -> max(rgb[1], rgb[2]); 1 -> max(rgb[0], rgb[2]); else -> max(rgb[0], rgb[1]) }
         rgb[i] = rgb[i] + (min(rgb[i], lim) - rgb[i]) * spill
         return m
@@ -102,6 +125,8 @@ data class ChromaKey(val color: Int = GREEN, val tolerance: Float = 0.35f, val s
     companion object {
         /** This weak along the key color's direction still counts as the screen (shadows, uneven lighting). */
         const val SHADOW = 0.6f
+        /** The least chroma, squared, a key color needs for its hue to be used. */
+        const val MIN_CHROMA2 = 0.0025f
         /** Default colors for green and blue screen. */
         const val GREEN = 0xFF00B140.toInt()
         const val BLUE = 0xFF0047BB.toInt()
@@ -409,7 +434,9 @@ class LayerFxEffect(
     }
 
     private class Program(private val fx0: LayerFx, private val clip: Long?, private val part: Int, private val out: Int, private val clock: ((Long) -> Double?)?, private val slotClock: ((Long) -> Double?)?, useHdr: Boolean, private val hdrWhite: Float, private val hlg: Boolean = false) : BaseGlShaderProgram(useHdr || hlg, 1) {
-        private val program = GlProgram(TetraShaders.VERTEX, Shaders.FRAGMENT).apply {
+        // (created on the GL thread with the context current, as GlProgram itself requires)
+        private val es3 = GLES20.glGetString(GLES20.GL_VERSION).orEmpty().contains("OpenGL ES 3")
+        private val program = GlProgram(if (es3) Shaders.VERTEX else Shaders.VERTEX_ES2, if (es3) Shaders.FRAGMENT else Shaders.FRAGMENT_ES2).apply {
             setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
         }
         private var aspect = 16f / 9f
@@ -431,7 +458,7 @@ class LayerFxEffect(
                 program.setFloatUniform("uTol", k?.tolerance ?: 0f)
                 program.setFloatUniform("uSoft", k?.softness ?: 0f)
                 program.setFloatUniform("uSpill", k?.spill ?: 0f)
-                program.setFloatUniform("uDom", (k?.dominant ?: 1).toFloat())
+                program.setFloatUniform("uDom", (k?.spillFrom ?: 1).toFloat())
                 program.setFloatUniform("uHdrWhite", hdrWhite)
                 program.setFloatUniform("uHlg", if (hlg) 1f else 0f)
                 // animated: the position at the frame's source time (without a clock, the first keyframe's)
@@ -468,10 +495,24 @@ class LayerFxEffect(
         // same math as ChromaKey.apply and LayerMask.coverage (in an export that keeps HDR the key on the image's SDR values:
         // linear BT.2020 → BT.709 (BT.2087's inverse) over the reference white, sRGB's curve – the way back of the titles'
         // KlippSdrOverlay; the spill's change carried back to the linear light)
-        const val FRAGMENT = """#version 100
-precision highp float;
-uniform sampler2D uTexSampler;
-uniform float uKeyOn;
+        const val VERTEX = """#version 300 es
+in vec4 aFramePosition;
+out vec2 vTexSamplingCoord;
+void main() {
+  gl_Position = aFramePosition;
+  vTexSamplingCoord = aFramePosition.xy * 0.5 + 0.5;
+}
+"""
+        /** [VERTEX] for a context that only has OpenGL ES 2. */
+        const val VERTEX_ES2 = """attribute vec4 aFramePosition;
+varying vec2 vTexSamplingCoord;
+void main() {
+  gl_Position = aFramePosition;
+  vTexSamplingCoord = aFramePosition.xy * 0.5 + 0.5;
+}
+"""
+        /** The math both versions share: only what GLSL ES 1.00 and 3.00 have in common (ASCII only, also in the comments). */
+        private const val BODY = """uniform float uKeyOn;
 uniform vec3 uKey;
 uniform float uTol;
 uniform float uSoft;
@@ -491,17 +532,16 @@ uniform float uFeather;
 uniform float uInvert;
 uniform float uAspect;
 uniform float uOut;
-varying vec2 vTexSamplingCoord;
 vec2 cbcr(vec3 c) { return vec2(-0.1146 * c.r - 0.3854 * c.g + 0.5 * c.b, 0.5 * c.r - 0.4542 * c.g - 0.0458 * c.b); }
 const mat3 TO709 = mat3(1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187);
 const mat3 TO2020 = mat3(0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0114, 0.8956);
 float oetf(float x) { x = max(x, 0.0); return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1.0 / 2.4) - 0.055; }
 float eotf(float e) { return e <= 0.04045 ? e / 12.92 : pow((e + 0.055) / 1.055, 2.4); }
-// HLG signal ↔ scene light (BT.2100; as the HDR chain's linear light: SDR white at 75 % = 0.2647)
+// HLG signal <-> scene light (BT.2100; as the HDR chain's linear light: SDR white at 75 % = 0.2647)
 float hlgLin(float e) { e = max(e, 0.0); return e <= 0.5 ? e * e / 3.0 : (exp((e - 0.55991073) / 0.17883277) + 0.28466892) / 12.0; }
 float hlgSig(float x) { x = max(x, 0.0); return x <= 1.0 / 12.0 ? sqrt(3.0 * x) : 0.17883277 * log(12.0 * x - 0.28466892) + 0.55991073; }
 void main() {
-  vec4 c = texture2D(uTexSampler, vTexSamplingCoord);
+  vec4 c = source();
   vec3 rgb = c.rgb;
   float a = c.a;
   if (uKeyOn > 0.5) {
@@ -512,16 +552,27 @@ void main() {
       s = vec3(oetf(l.r), oetf(l.g), oetf(l.b));
     }
     vec3 s0 = s;
-    vec2 k = cbcr(uKey);
-    vec2 p = cbcr(s);
-    float kk = max(dot(k, k), 0.0025);
-    float along = dot(p, k) / kk;
-    float d = length(p - along * k) / sqrt(kk) / max(along, 0.2) + max(0.0, 0.6 - along);
+    float d;
+    if (uDom < -0.5) {
+      // white, gray, black: no hue - the distance in RGB
+      d = length(clamp(s, 0.0, 1.0) - uKey);
+    } else {
+      vec2 k = cbcr(uKey);
+      vec2 p = cbcr(s);
+      float kk = max(dot(k, k), 0.0025);
+      float along = dot(p, k) / kk;
+      d = length(p - along * k) / sqrt(kk) / max(along, 0.2) + max(0.0, 0.6 - along);
+    }
     a *= smoothstep(uTol, uTol + uSoft + 0.0001, d);
-    if (uDom > 1.5) s.b = mix(s.b, min(s.b, max(s.r, s.g)), uSpill);
+    // the spill (ChromaKey.spillFrom): none, two strong channels (3-5: the weak one + 3), or the strongest one
+    if (uDom < -0.5) { }
+    else if (uDom > 4.5) s.rg -= max(min(s.r, s.g) - s.b, 0.0) * uSpill;
+    else if (uDom > 3.5) s.rb -= max(min(s.r, s.b) - s.g, 0.0) * uSpill;
+    else if (uDom > 2.5) s.gb -= max(min(s.g, s.b) - s.r, 0.0) * uSpill;
+    else if (uDom > 1.5) s.b = mix(s.b, min(s.b, max(s.r, s.g)), uSpill);
     else if (uDom > 0.5) s.g = mix(s.g, min(s.g, max(s.r, s.b)), uSpill);
     else s.r = mix(s.r, min(s.r, max(s.g, s.b)), uSpill);
-    // (not below 0: a bright screen's spill taken out of BT.709 reaches past BT.2020's edge – PQ's curve made that NaN)
+    // (not below 0: a bright screen's spill taken out of BT.709 reaches past BT.2020's edge - PQ's curve made that NaN)
     if (uHdrWhite > 0.0) rgb = max(rgb + TO2020 * (vec3(eotf(s.r), eotf(s.g), eotf(s.b)) - vec3(eotf(s0.r), eotf(s0.g), eotf(s0.b))) * uHdrWhite, 0.0);
     else rgb = s;
     if (uHlg > 0.5) rgb = vec3(hlgSig(rgb.r), hlgSig(rgb.g), hlgSig(rgb.b));
@@ -548,10 +599,27 @@ void main() {
     if (uInvert > 0.5) inside = 1.0 - inside;
     a *= inside;
   }
-  if (uOut > 1.5) gl_FragColor = vec4(rgb * a, a);
-  else if (uOut > 0.5) gl_FragColor = vec4(rgb * a, 1.0);
-  else gl_FragColor = vec4(rgb, a);
+  if (uOut > 1.5) outColor = vec4(rgb * a, a);
+  else if (uOut > 0.5) outColor = vec4(rgb * a, 1.0);
+  else outColor = vec4(rgb, a);
 }
 """
+        // the picture is the same size in and out, and each pixel is read unfiltered: in sizes that aren't a power of two the
+        // coordinate lands a hair beside the pixel's middle, and the linear filter's 8-bit weights then mix in 1/256 of the
+        // neighbor – over a hard edge enough for the key's steep opacity to miss ChromaKey.apply by more than 0.01
+        const val FRAGMENT = """#version 300 es
+precision highp float;
+uniform highp sampler2D uTexSampler;
+in vec2 vTexSamplingCoord;
+out vec4 outColor;
+vec4 source() { return texelFetch(uTexSampler, ivec2(vTexSamplingCoord * vec2(textureSize(uTexSampler, 0))), 0); }
+""" + BODY
+        /** [FRAGMENT] for a context that only has OpenGL ES 2: no texelFetch there, so the pixel is read filtered. */
+        const val FRAGMENT_ES2 = """precision highp float;
+uniform sampler2D uTexSampler;
+varying vec2 vTexSamplingCoord;
+#define outColor gl_FragColor
+vec4 source() { return texture2D(uTexSampler, vTexSamplingCoord); }
+""" + BODY
     }
 }

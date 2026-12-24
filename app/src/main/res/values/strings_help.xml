@@ -2,6 +2,16 @@
 <resources>
     <string name="help_tap_to_close">Tap to close</string>
     <string name="help_loop">At the film\'s end, playback starts again from the start. The button is lit while it\'s on.</string>
+    <string name="help_prev_frame">Stops and goes one frame back.</string>
+    <string name="help_next_frame">Stops and goes one frame forward.</string>
+    <string name="help_prev_edit">Goes back to the nearest place where a clip begins or ends.</string>
+    <string name="help_next_edit">Goes on to the next place where a clip begins or ends.</string>
+    <string name="help_view_transcript">The film as text: what is said on the timeline. Words you strike out are cut from the film.</string>
+    <string name="help_mode_magnet">While you drag, clips, edges and the playhead catch on each other, on markers and on edit points. Turn it off to place things freely.</string>
+    <string name="help_mode_link">A clip and its own sound are selected, moved and cut together. Turn it off to move or trim only one of them.</string>
+    <string name="help_marker_add">Puts a marker where the playhead stands – a place to find again and to snap to. On a marker, it takes it away.</string>
+    <string name="help_undo">Takes back the last change. A tap with two fingers on the timeline does the same.</string>
+    <string name="help_redo">Makes the change you took back again. A tap with three fingers on the timeline does the same.</string>
     <!-- color page: the tools -->
     <string name="help_editor_hjul">The color wheels. Primaries: Lift for the darks, Gamma for the midtones, Gain for the brights and Offset for every tone at once. Log: shadows, midtones and highlights with ranges you set – made for log footage.</string>
     <string name="help_editor_kurvor">Curves for brightness and for red, green and blue, and the hue and saturation curves (such as Hue vs Sat) to change one color range. The dropper finds a color from the picture on the curve.</string>
@@ -94,7 +104,7 @@
     <string name="help_prop_tab_motion">Where the clip sits: position, size and rotation, and Follow face or Follow person to keep someone in the frame.</string>
     <string name="help_prop_tab_crop">Cuts away the clip\'s edges, or crops it to a format such as 9:16 or 1:1.</string>
     <string name="help_prop_tab_blend">How the clip lies over the tracks below: its opacity and blend mode.</string>
-    <string name="help_prop_tab_key">Removes a green or blue background (green screen) so the tracks below show through.</string>
+    <string name="help_prop_tab_key">Removes a background of one color – a green or blue screen, or any color you choose – so the tracks below show through.</string>
     <string name="help_prop_tab_mask">Shows only part of the clip, inside an ellipse or rectangle. The mask can track an object through the clip.</string>
     <string name="help_prop_tab_stab">Steadies shaky handheld footage. The picture is zoomed in a little so the edges don\'t show; Tripod holds the camera completely still.</string>
     <string name="help_prop_tab_mblur">Smears each part of the picture along its own movement, as a film camera\'s shutter does. The clip\'s motion is analysed first.</string>
@@ -115,7 +125,7 @@
     <string name="help_level">The selected clip\'s volume in dB, heard while you drag; for a video clip it sets its sound. With volume keyframes it sets the keyframe at the playhead.</string>
     <string name="help_key_tol">How far from the key color a color may be and still be removed. Raise it until the background is gone, but not into the subject.</string>
     <string name="help_key_soft">Softens the edge between what is kept and what is removed – for hair and motion blur.</string>
-    <string name="help_key_spill">Removes the green or blue glow that the screen casts onto the subject.</string>
+    <string name="help_key_spill">Removes the glow of the key color that the background casts onto the subject.</string>
     <string name="help_crop_l">Cuts away part of the clip from its left edge.</string>
     <string name="help_crop_r">Cuts away part of the clip from its right edge.</string>
     <string name="help_crop_t">Cuts away part of the clip from its top edge.</string>
@@ -163,6 +173,8 @@
     <string name="help_cap_redigera">Type the selected caption\'s text. The playhead moves into it, so you see it in the picture.</string>
     <string name="help_cap_dela">Splits the caption in two at the playhead (the playhead must be inside it).</string>
     <string name="help_cap_ny">Adds a new caption at the playhead and opens it for typing.</string>
+    <string name="help_cap_delete">Takes the caption away. The others stay where they are.</string>
+    <string name="help_transition_remove">Takes the transition away. The clips stay as they are, with an ordinary cut between them.</string>
     <string name="help_safe_zone_alpha">How clearly the safe zones show over the picture. They are only a guide in the preview, never in the export.</string>
     <!-- audio -->
     <string name="help_audio_tab_mixer">Faders for each audio track\'s volume and for the whole mix. A clip\'s own volume is set on the clip.</string>
@@ -210,7 +222,7 @@
     <string name="help_sync_audio">Lines up the selected clips by their sound – for example a camera and a separate recorder. The lowest video stays put.</string>
     <!-- media, sounds and speech -->
     <string name="help_media_tab_1">Edit by text: a file is transcribed once, then you mark the sentences you want and they go onto the timeline at the playhead.</string>
-    <string name="help_sfx_tab_0">Packs of sound effects, all free to use in any film without credit. Your own sound files are imported in Media.</string>
+    <string name="help_sfx_tab_0">Packs of sound effects. Klipp\'s own are free to use in any film without credit, and you can import your own as a ZIP or as audio files. They are there in every project.</string>
     <string name="help_sfx_tab_1">Type what the voice should say, and it is read aloud as a sound clip.</string>
     <string name="help_speech_lang">The language spoken in the clips. Swedish and English have speech models of their own; with automatic detection the model works it out itself.</string>
     <!-- export -->

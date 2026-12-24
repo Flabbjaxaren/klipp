@@ -33,7 +33,9 @@
 
 #extension GL_OES_EGL_image_external : require
 #extension GL_EXT_YUV_target : require
-precision mediump float;
+// Klipp: highp throughout (upstream: mediump) – one half-precision step in pqEotf's temp is 10 % of the light at
+// 100 cd/m², and a GPU with real half floats may work there when what goes in is mediump.
+precision highp float;
 uniform __samplerExternal2DY2YEXT uTexSampler;
 uniform mat3 uYuvToRgbColorTransform;
 uniform mat4 uRgbMatrix;
@@ -203,6 +205,8 @@ highp vec3 applyOetf(highp vec3 linearColor) {
 // Klipp: 1 = the input is full range. Upstream took the limited range's black (0.0625) off every input, also off a
 // full-range one with the full-range matrix – a full-range HDR file came out 64 codes (10-bit) too dark.
 uniform int uKlippFullRange;
+// Klipp: takes a 10-bit sample to P010's scale, which the matrix and offset are for (KlippYuv.hdrSampleScale)
+uniform float uKlippYuvScale;
 
 vec3 yuvToRgb(vec3 yuv) {
   vec3 yuvOffset = vec3(uKlippFullRange == 1 ? 0.0 : 0.0625, 0.5, 0.5);
@@ -231,7 +235,7 @@ highp vec3 klippOotf(highp vec3 c) {
 }
 
 void main() {
-  vec3 srcYuv = texture(uTexSampler, vTexSamplingCoord).xyz;
+  vec3 srcYuv = texture(uTexSampler, vTexSamplingCoord).xyz * uKlippYuvScale;
   // Klipp: highp – PQ's linear light (1 = 10 000 cd/m²) is below mediump's smallest normal number under
   // 0.6 cd/m² before the scale to 1 = 1000; Adreno made those shadows black.
   highp vec3 opticalColorBt2020 = applyEotf(yuvToRgb(srcYuv));

@@ -47,6 +47,12 @@ class PausedPick(private val post: (Result) -> Unit) {
         // A seek starting at the segment can also target a later slot. Only the
         // first slot must never borrow a held frame from the previous segment.
         val firstSlot: Boolean = false,
+        /**
+         * The seek starts the player afresh (stop, seek, prepare). How many flushes that gives depends on how far the start
+         * before it had come – none when its effect chain wasn't up yet (F0928: a photo waited for a second flush that never
+         * came). The scan then begins at [restarted], not at a counted flush.
+         */
+        val restart: Boolean = false,
     ) {
         /**
          * How far after the slot a frame presented there still is the slot's own: an item's last frame lying just after
@@ -96,9 +102,26 @@ class PausedPick(private val post: (Result) -> Unit) {
     @Synchronized fun onFlush() {
         trace("flush in $state")
         if (dragging) state = State.DRAG
+        val fenced = req?.restart == true
+        // (a restart: the flush may belong to a start before it – its frames begin at [restarted])
+        if (fenced && state == State.WAIT_FLUSH) return
         if (state == State.WAIT_FLUSH && --flushesLeft > 0) return
-        if (state == State.WAIT_FLUSH || state == State.SCAN || state == State.DROP) { state = State.SCAN; seen = 0; keptUs = Long.MIN_VALUE; keptIsFirst = false }
+        // (after a restart a flush can still come behind the fence: what was shown before it is chosen again)
+        if (state == State.WAIT_FLUSH || state == State.SCAN || state == State.DROP || fenced && state == State.DONE) scan()
     }
+
+    /**
+     * The player has carried out the restart that [r] went with (called on its playback thread, after its stop, seek and
+     * prepare): the frames from here on are the new start's. An older request's call is ignored – by the request itself, as
+     * a pick's later attempts share its generation.
+     */
+    @Synchronized fun restarted(r: Request) {
+        if (req !== r || !r.restart || state != State.WAIT_FLUSH) return
+        trace("restarted")
+        scan()
+    }
+
+    private fun scan() { state = State.SCAN; seen = 0; keptUs = Long.MIN_VALUE; keptIsFirst = false }
 
     /**
      * A frame at [tUs] that the rule presents at [presentedUs] (null: the rule drops it): [SHOW] it (the paused picture),

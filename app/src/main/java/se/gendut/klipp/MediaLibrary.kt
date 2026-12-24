@@ -95,6 +95,8 @@ interface MediaLibrary {
     fun reopenFromLibrary() {}
     /** A ProRes file's conversion (null = not ProRes): shown on its card. */
     fun proRes(item: Long): se.gendut.klipp.engine.ProRes.Status? = null
+    /** An APV file this phone has no decoder for (converted the ProRes way when allowed): its card says APV. */
+    fun isApv(item: Long): Boolean = false
 
     /** All media in a folder and its subfolders. */
     fun mediaInBin(bin: Long): List<Long> {
@@ -370,7 +372,7 @@ fun MediaSheet(
                         }
                         items(media, key = { it.id }) { m ->
                             val on = m.id in picked
-                            MediaCard(m, lib.uriOf(m.id), lib.usage(m.id), on, proRes = lib.proRes(m.id),
+                            MediaCard(m, lib.uriOf(m.id), lib.usage(m.id), on, proRes = lib.proRes(m.id), apv = lib.isApv(m.id),
                                 onClick = {
                                     if (selecting) { picked = if (on) picked - m.id else picked + m.id; haptics.tick() } else onOpen(m)
                                 },
@@ -518,7 +520,7 @@ private fun FolderCard(b: BinSnap, count: Int, picked: Boolean, onClick: () -> U
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MediaCard(m: MediaInfo, uri: Uri?, used: Int, picked: Boolean, proRes: se.gendut.klipp.engine.ProRes.Status? = null, onClick: () -> Unit, onLongClick: () -> Unit, order: Int = 0) {
+private fun MediaCard(m: MediaInfo, uri: Uri?, used: Int, picked: Boolean, proRes: se.gendut.klipp.engine.ProRes.Status? = null, apv: Boolean = false, onClick: () -> Unit, onLongClick: () -> Unit, order: Int = 0) {
     val src = remember { MutableInteractionSource() }
     Column(
         Modifier.pressPop(src, 0.93f)
@@ -552,11 +554,12 @@ private fun MediaCard(m: MediaInfo, uri: Uri?, used: Int, picked: Boolean, proRe
             // a ProRes file is converted before it can play (engine/ProRes.kt): its progress, or that it failed
             if (proRes != null && proRes != se.gendut.klipp.engine.ProRes.Status.Ready) {
                 val failed = proRes is se.gendut.klipp.engine.ProRes.Status.Failed
+                // (an APV file on a phone without an APV decoder goes the same way, named APV)
                 Text(
                     when (proRes) {
-                        is se.gendut.klipp.engine.ProRes.Status.Working -> stringResource(R.string.medialibrary_prores_converting, proRes.percent)
-                        is se.gendut.klipp.engine.ProRes.Status.Failed -> stringResource(R.string.medialibrary_prores_failed)
-                        else -> stringResource(R.string.medialibrary_prores_queued)
+                        is se.gendut.klipp.engine.ProRes.Status.Working -> stringResource(if (apv) R.string.medialibrary_apv_converting else R.string.medialibrary_prores_converting, proRes.percent)
+                        is se.gendut.klipp.engine.ProRes.Status.Failed -> stringResource(if (apv) R.string.medialibrary_apv_failed else R.string.medialibrary_prores_failed)
+                        else -> stringResource(if (apv) R.string.medialibrary_apv_queued else R.string.medialibrary_prores_queued)
                     },
                     color = if (failed) K.OnPrimary else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.align(Alignment.TopStart).padding(start = if (m.markIn != null || m.markOut != null) 20.dp else 6.dp, top = 6.dp)
@@ -607,6 +610,7 @@ fun controllerLibrary(c: se.gendut.klipp.engine.ProjectController) = object : Me
     override val missingLibraryKinds get() = c.missingLibraryKinds
     override fun reopenFromLibrary() { c.reopenFromLibrary() }
     override fun proRes(item: Long) = c.proResStatus(item)
+    override fun isApv(item: Long) = c.originalUriOf(item)?.let { se.gendut.klipp.engine.ProRes.isApvSource(it) } == true
 }
 
 /**

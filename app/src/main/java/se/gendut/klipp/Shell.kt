@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -106,13 +107,15 @@ import kotlin.math.sign
 /** A square-ish button of the shell (44 dp): an icon on a container. */
 @Composable
 internal fun ShellButton(
-    icon: ImageVector, desc: String, radius: Dp, bg: Color, modifier: Modifier = Modifier, tint: Color = K.OnSurface, onClick: () -> Unit,
+    icon: ImageVector, desc: String, radius: Dp, bg: Color, modifier: Modifier = Modifier, tint: Color = K.OnSurface,
+    /** The long-press help's tag (see [HelpTexts]); null = none. */
+    helpTag: String? = null, onClick: () -> Unit,
 ) {
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
     Box(
         modifier.size(44.dp).pressPop(src, 0.86f).clip(RoundedCornerShape(radius)).background(bg)
-            .clickable(interactionSource = src, indication = null) { haptics.press(); onClick() },
+            .combinedClickable(interactionSource = src, indication = null, onLongClick = longHelp(desc, HelpTexts.of(helpTag))) { haptics.press(); onClick() },
         contentAlignment = Alignment.Center,
     ) { Icon(icon, desc, tint = tint, modifier = Modifier.size(22.dp)) }
 }
@@ -255,7 +258,8 @@ private fun SimpleTransport(state: EditorState, modifier: Modifier = Modifier) {
             Text(label, color = K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1)
         }
     }
-    Row(modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+    // (taller with large text: the names were cut off below)
+    Row(modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         Labelled(Ic.Prev, stringResource(R.string.simple_go_start), "simple:start") { state.playing = false; state.playhead = 0f }
         Spacer(Modifier.width(12.dp))
         val playing = state.playing
@@ -285,14 +289,14 @@ internal fun Transport(state: EditorState, modifier: Modifier = Modifier) {
             val each = Modifier.weight(1f, fill = false).sizeIn(maxWidth = 44.dp, maxHeight = 44.dp)
             RoundIcon(Ic.Loop, stringResource(if (state.loop) R.string.app_loop_off else R.string.app_loop), tint = if (state.loop) K.Primary else K.OnSurfaceVar,
                 modifier = each.testTag("loop").semantics { selected = state.loop }, helpTag = "loop") { state.loop = !state.loop }
-            RoundIcon(Ic.Prev, stringResource(R.string.app_prev_frame), tint = K.OnSurfaceVar, modifier = each) { state.stepFrame(-1) }
-            RoundIcon(Ic.Next, stringResource(R.string.app_next_frame), tint = K.OnSurfaceVar, modifier = each) { state.stepFrame(1) }
+            RoundIcon(Ic.Prev, stringResource(R.string.app_prev_frame), tint = K.OnSurfaceVar, modifier = each, helpTag = "prevFrame") { state.stepFrame(-1) }
+            RoundIcon(Ic.Next, stringResource(R.string.app_next_frame), tint = K.OnSurfaceVar, modifier = each, helpTag = "nextFrame") { state.stepFrame(1) }
         }
-        RoundIcon(Ic.PrevEdit, stringResource(R.string.design_prev_edit), modifier = Modifier.size(44.dp), haptic = false) { state.toEdit(-1, haptics) }
+        RoundIcon(Ic.PrevEdit, stringResource(R.string.design_prev_edit), modifier = Modifier.size(44.dp), haptic = false, helpTag = "prevEdit") { state.toEdit(-1, haptics) }
         Spacer(Modifier.width(4.dp))
         PlayButton(state, Modifier.size(64.dp, 48.dp))
         Spacer(Modifier.width(4.dp))
-        RoundIcon(Ic.NextEdit, stringResource(R.string.app_next_edit), modifier = Modifier.size(44.dp), haptic = false) { state.toEdit(1, haptics) }
+        RoundIcon(Ic.NextEdit, stringResource(R.string.app_next_edit), modifier = Modifier.size(44.dp), haptic = false, helpTag = "nextEdit") { state.toEdit(1, haptics) }
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { TransportTime(state) }
     }
 }
@@ -384,7 +388,7 @@ private fun HeaderToggle(icon: ImageVector, desc: String, on: Boolean, tag: Stri
     val scope = rememberCoroutineScope()
     Box(
         Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(bg)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Switch) {
+            .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Switch, onLongClick = longHelp(desc, HelpTexts.of(tag))) {
                 haptics.press()
                 scope.launch { rot.snapTo(-25f); rot.animateTo(0f, Springs.pop()) }
                 onClick()
@@ -502,7 +506,7 @@ internal fun EditPage(
             val markerBg by animateColorAsState(if (onMarker != null) K.Primary else K.SurfaceHigh, label = "mk")
             ShellButton(
                 Ic.Marker, stringResource(if (onMarker != null) R.string.app_remove_marker else R.string.app_add_marker), 14.dp, markerBg,
-                Modifier.testTag("marker:add"), tint = if (onMarker != null) K.OnPrimary else K.OnSurfaceVar,
+                Modifier.testTag("marker:add"), tint = if (onMarker != null) K.OnPrimary else K.OnSurfaceVar, helpTag = "marker:add",
             ) {
                 val at = onMarker
                 if (at != null) {
@@ -667,10 +671,10 @@ internal fun UndoRedo(state: EditorState, undo: () -> Unit, redo: () -> Unit, in
         horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.clip(RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp, topEnd = joint, bottomEnd = joint)).background(fill)) {
-            RoundIcon(Ic.Undo, stringResource(R.string.app_undo), enabled = state.undoCount > 0 || state.pendingChange, modifier = Modifier.size(half, h).testTag("undo"), haptic = false, onClick = undo)
+            RoundIcon(Ic.Undo, stringResource(R.string.app_undo), enabled = state.undoCount > 0 || state.pendingChange, modifier = Modifier.size(half, h).testTag("undo"), haptic = false, helpTag = "undo", onClick = undo)
         }
         Box(Modifier.clip(RoundedCornerShape(topStart = joint, bottomStart = joint, topEnd = 28.dp, bottomEnd = 28.dp)).background(fill)) {
-            RoundIcon(Ic.Redo, stringResource(R.string.app_redo), enabled = state.redoCount > 0, modifier = Modifier.size(half, h).testTag("redo"), haptic = false, onClick = redo)
+            RoundIcon(Ic.Redo, stringResource(R.string.app_redo), enabled = state.redoCount > 0, modifier = Modifier.size(half, h).testTag("redo"), haptic = false, helpTag = "redo", onClick = redo)
         }
     }
 }
@@ -709,8 +713,9 @@ internal fun DockAction(item: DockItem, modifier: Modifier = Modifier) {
         modifier.height(64.dp).pressPop(src, 0.88f)
             .then(if (item.tag != null) Modifier.testTag(item.tag) else Modifier)
             .semantics { selected = item.primary; item.desc?.let { contentDescription = it } }
-            // a long press: what it does (its help text, else its description)
-            .combinedClickable(interactionSource = src, indication = null, onLongClick = longHelp(item.label, HelpTexts.of(item.tag) ?: item.desc)) {
+            // a long press: what it does (its help text, else its description) – never the action itself: a finger held on
+            // Delete to learn what it is deleted the caption as it lifted
+            .combinedClickable(interactionSource = src, indication = null, onLongClick = longHelp(item.label, HelpTexts.of(item.tag) ?: item.desc) ?: {}) {
                 if (item.strong) haptics.heavy() else haptics.press()
                 if (item.menu != null) menuOpen = true else item.onClick()
             },
@@ -1079,9 +1084,15 @@ private fun ClipDock(state: EditorState) {
             DockItems(listOf(DockItem(Ic.Back, back) { row(DockRow.NONE) }) + magneticItems(state, sel))
         } else if (r == DockRow.BADGES) {
             // simple mode: each thing made in advanced mode; a tap opens its choices
-            DockItems(listOf(DockItem(Ic.Back, back) { row(DockRow.NONE) }) + badges.take(5).map { b ->
+            val items = badges.map { b ->
                 DockItem(b.kind.icon, badgeName(b), "badge:${b.kind.name}", marked = b.on != false) { badgeOpen = b }
-            }, Modifier.testTag("badgeBar"))
+            }
+            // (Back and five share the width; with more, Back stays and the rest scrolls – none is left out. The width
+            // of each leaves one cut at the edge on a common phone: the row is seen to go on)
+            if (items.size <= 5) DockItems(listOf(DockItem(Ic.Back, back) { row(DockRow.NONE) }) + items, Modifier.testTag("badgeBar"))
+            else Box(Modifier.fillMaxSize().testTag("badgeBar")) {
+                DockScroll(onBack = { row(DockRow.NONE) }) { for (item in items) DockAction(item, Modifier.width(76.dp)) }
+            }
         } else if (r == DockRow.MORE && simple) {
             // simple mode's More: freeze, reverse, beats, reframe and on/off (no label, copy or storyline commands)
             val items = buildList {
@@ -1329,7 +1340,8 @@ internal fun SelectionChip(state: EditorState, pageOf: () -> Float, modifier: Mo
     val sel = state.clips.firstOrNull { it.id == state.selected }
     val cap = state.selectedCaption?.let { id -> state.captions.firstOrNull { it.id == id } }
     val text = when {
-        page != 0 || sheet -> null
+        // (in the transcript it lay over the text and the speech model's name; the clip is not in sight there anyway)
+        page != 0 || sheet || state.editView == EditView.TRANSCRIPT && !state.simple -> null
         sel != null -> stringResource(R.string.design_selection, shownName(sel.name), sel.length)
         state.groupSelected -> {
             val nClips = state.multi.size

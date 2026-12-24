@@ -80,6 +80,7 @@
     <string name="app_redone">Redone</string>
     <string name="app_prototype_mode">Prototype mode</string>
     <string name="app_gesture_three">Swipe = switch mode · tap = redo</string>
+    <string name="app_gesture_three_taken">Swipe with one finger on the mode tabs instead.</string>
     <string name="app_gesture_two">Pinch = zoom · tap = undo</string>
     <string name="app_new_project_title">New project?</string>
     <string name="app_new_project_text">The current project is saved in the archive and you start with an empty timeline.</string>
@@ -227,6 +228,7 @@
     <string name="app_hlg_tm_nodes">film, LUT, HSL or an earlier OpenDRT node</string>
     <string name="app_export_missing_media">Export failed because a file is missing: %1$s. Relink it in Media first.</string>
     <string name="app_export_lengthless">%1$s has no length and would be missing from the film. Develop the clip again, or import the RAW file again, and then export.</string>
+    <string name="app_export_apv_needs_copy">This phone can\'t play the APV video %1$s – make a playable copy before exporting</string>
     <string name="app_export_prores_failed">%1$s couldn\'t be converted from ProRes, so it can\'t be exported: %2$s</string>
     <string name="app_source_still_converting">%1$s is still being converted – it opens when it\'s ready</string>
     <string name="app_loop">Loop: play the film again from the start</string>

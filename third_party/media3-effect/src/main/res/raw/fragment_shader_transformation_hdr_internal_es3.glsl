@@ -26,8 +26,9 @@
 //    encoder).
 // The output will be red or blue if an error has occurred.
 
-precision mediump float;
-uniform sampler2D uTexSampler;
+// Klipp: highp throughout (upstream: mediump) – see fragment_shader_transformation_external_yuv_es3.glsl
+precision highp float;
+uniform highp sampler2D uTexSampler;
 uniform mat4 uRgbMatrix;
 // C.java#ColorTransfer value.
 // Only COLOR_TRANSFER_ST2084 and COLOR_TRANSFER_HLG are allowed.

@@ -324,18 +324,15 @@ class ProjectController(
      * The names of the files [s]'s clips read that couldn't be opened (gone, moved, no permission): the export would
      * leave their clips out – black, or what is under them – and say it was saved.
      */
-    fun missingInUse(s: Snapshot = snapshot, audio: Boolean = true, master: Float = 1f): List<String> = s.sequence?.let { q ->
-        // (what the export leaves out anyway doesn't count: hidden video tracks, sound not played – muted, soloed out,
-        // silent – or an export without sound)
-        val anySolo = q.audio.any { it.solo }
-        val heard = q.video.filter { it.enabled } + (if (audio) q.audio.filter { CompositionBuilder.trackPlays(it, anySolo, master) } else emptyList())
+    fun missingInUse(s: Snapshot = snapshot, audio: Boolean = true, master: Float = 1f): List<String> = run {
+        // (what the export leaves out anyway doesn't count)
         val media = s.media.associateBy { it.id }
-        heard.flatMap { it.clips }.filter { it.enabled && it.text == null && it.item > 0 }
+        clipsExported(s, audio, master).filter { it.item > 0 }
             .flatMap { listOfNotNull(it.item, it.layoutItem) }.distinct()
             // gone at the open (no address now), or a file whose link the engine couldn't make (marked offline there)
             .filter { (uris[it] == null && offline.containsKey(it)) || media[it]?.offline == true }
             .map { item -> media[item]?.name ?: item.toString() }
-    }.orEmpty()
+    }
 
     /**
      * The names of the videos in [s]'s film whose file says it is 0 s long (a single DNG developed before test 610, also
@@ -369,17 +366,35 @@ class ProjectController(
     fun proResStatus(item: Long): ProRes.Status? = uris[item]?.let { ProRes.statusOf(it) }
 
     /** The sequence's ProRes sources whose intermediate isn't ready (the export waits for them). */
-    fun proResWaiting(s: Snapshot = snapshot): List<Uri> = sequenceSources(s).filter { ProRes.isProRes(it) == true && ProRes.playable(it) == null }
+    fun proResWaiting(s: Snapshot = snapshot, audio: Boolean = true, master: Float = 1f): List<Uri> = sequenceSources(s, audio, master).filter { ProRes.isProRes(it) == true && ProRes.playable(it) == null }
 
     /** A sequence's ProRes source that couldn't be converted: its name and the reason (the export refuses). */
-    fun proResFailure(s: Snapshot = snapshot): Pair<String, String>? = s.sequence?.let { q ->
-        (q.video + q.audio).flatMap { it.clips }.map { it.item }.distinct().firstNotNullOfOrNull { item ->
+    fun proResFailure(s: Snapshot = snapshot, audio: Boolean = true, master: Float = 1f): Pair<String, String>? =
+        clipsExported(s, audio, master).map { it.item }.distinct().firstNotNullOfOrNull { item ->
             (proResStatus(item) as? ProRes.Status.Failed)?.let { f -> (snapshot.media.firstOrNull { it.id == item }?.name ?: "") to f.message }
         }
+
+    /**
+     * The sequence's APV sources this phone can't decode that have neither a playable copy nor the user's leave to make
+     * one: address → name. The export can't read them – it refuses at its start and asks again (it failed at 88 %).
+     */
+    fun apvUndecided(s: Snapshot = snapshot, audio: Boolean = true, master: Float = 1f): Map<Uri, String> {
+        val found = ProRes.apvUndecided(sequenceSources(s, audio, master)).toSet()
+        if (found.isEmpty()) return emptyMap()
+        return found.associateWith { u -> uris.entries.firstOrNull { it.value == u }?.key?.let { id -> s.media.firstOrNull { it.id == id }?.name } ?: u.lastPathSegment.orEmpty() }
     }
 
-    private fun sequenceSources(s: Snapshot = snapshot): List<Uri> = s.sequence?.let { q ->
-        (q.video + q.audio).flatMap { it.clips }.filter { it.text == null }.mapNotNull { uris[it.item] }.distinct()
+    private fun sequenceSources(s: Snapshot, audio: Boolean, master: Float): List<Uri> =
+        clipsExported(s, audio, master).mapNotNull { uris[it.item] }.distinct()
+
+    /**
+     * The clips with a file that an export plays: not those on hidden video tracks, sound not played (muted, soloed out,
+     * silent) or an export without sound – a file only they use must not stop it.
+     */
+    private fun clipsExported(s: Snapshot, audio: Boolean, master: Float): List<ClipSnap> = s.sequence?.let { q ->
+        val anySolo = q.audio.any { it.solo }
+        val heard = q.video.filter { it.enabled } + (if (audio) q.audio.filter { CompositionBuilder.trackPlays(it, anySolo, master) } else emptyList())
+        heard.flatMap { it.clips }.filter { it.enabled && it.text == null }
     }.orEmpty()
 
     /** Looks at newly opened files (on a background thread): ProRes ones get no player until converted. */
@@ -525,6 +540,9 @@ class ProjectController(
             if (engine.tryExec("media.relink", p).isFailure) return false
             fds += checkNotNull(opened)
             opened = null
+            // (known for ProRes, or APV the phone can't decode, before anything plays or exports it)
+            ProRes.lookAgain(doc)
+            probeProRes(listOf(doc))
             relinked[item] = offline[item] to doc
             uris[item] = doc
             offline.remove(item)
@@ -1601,11 +1619,21 @@ class ProjectController(
             val top = undoTop()
             engine.tryExec("clip.synchronize", JSONObject().put("method", "audio").put("clips", JSONArray().apply { ids.forEach { put(it) } }))
                 .onSuccess { r ->
-                    // (the engine puts the moved clip over whatever lies there: two parts of one take on the same track – the
-                    // first was gone without a word. Nothing is changed then, and it is said what to do)
+                    fun names(key: String) = r.optJSONArray(key)?.let { a -> (0 until a.length()).joinToString(", ") { "”${a.optString(it)}”" } }.orEmpty()
+                    // (sounds without a sure match: the engine left everything where it was)
+                    val unsure = names("unreliable")
+                    if (unsure.isNotEmpty()) { onMessage(Str.t(R.string.projectcontroller_sync_unsure, unsure)); return@onSuccess }
+                    // (nor does it match clips that play backwards, or put one over another clip)
+                    val reversed = names("reversed")
+                    if (reversed.isNotEmpty()) { onMessage(Str.t(R.string.projectcontroller_sync_reversed, reversed)); return@onSuccess }
+                    r.optJSONArray("covers")?.optString(0)?.takeIf { it.isNotEmpty() }?.let { onMessage(Str.t(R.string.projectcontroller_sync_would_cover, it)); return@onSuccess }
+                    // (a second look: two parts of one take on the same track – the first was once gone without a word)
                     val hit = SyncDamage.first(before, engine.snapshot().sequence, snapshot.fps)
                     if (hit != null) { rollBackTo(top); onMessage(Str.t(R.string.projectcontroller_sync_would_cover, hit)); return@onSuccess }
-                    val n = r.optInt("moved"); onMessage(if (n > 0) Str.p(R.plurals.projectcontroller_synced, n, n) else Str.t(R.string.projectcontroller_sync_nothing)) }
+                    val n = r.optInt("moved")
+                    val done = if (n > 0) Str.p(R.plurals.projectcontroller_synced, n, n) else Str.t(R.string.projectcontroller_sync_nothing)
+                    val shorter = names("trimmed")
+                    onMessage(if (shorter.isEmpty()) done else done + ". " + Str.t(R.string.projectcontroller_sync_trimmed, shorter)) }
                 .onFailure { onMessage(Str.t(R.string.projectcontroller_sync_failed, friendly(it.message))) }
             refresh()
         } }
@@ -3041,6 +3069,42 @@ class ProjectController(
         ExportSettings.forget(context, id)
         // the MotionCam develops only this project used
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { McrawStore.clean(context, projectDir) } }
+        projectsRevision++
+    }
+
+    // ------------------------------------------------------------------ one project's caches (F0664)
+
+    private fun openForCaches() = ProjectCaches.Open(currentId, openRefs())
+
+    /** What clearing project [id]'s own caches would free ([ProjectCaches]); null when it can't be told. Main thread. */
+    suspend fun projectCacheUse(id: String): se.gendut.klipp.ProjectCacheUse? =
+        if (restoring) null else ProjectCaches.use(context.applicationContext, projectDir, id, ::openForCaches)
+
+    /**
+     * Clears the caches only project [id] uses. Under the store's lock and the edit lock, as an open takes them: a
+     * project opened (or left) at the same time waits, and then finds the caches' indexes and files agreeing.
+     */
+    fun clearProjectCaches(id: String) = scope.launch {
+        try {
+            val freed = store.exclusive {
+                editLock.withLock {
+                    if (restoring) { onMessage(Str.t(R.string.project_cache_busy)); return@launch }
+                    if (id != currentId && !File(projectDir, "$id.fcproj").exists()) {
+                        onMessage(Str.t(R.string.projectcontroller_project_missing)); return@launch
+                    }
+                    ProjectCaches.clear(context.applicationContext, projectDir, id, ::openForCaches)
+                }
+            }
+            onMessage(when {
+                freed == null -> Str.t(R.string.project_cache_unknown)
+                freed == 0L -> Str.t(R.string.project_cache_nothing)
+                else -> Str.t(R.string.project_cache_cleared, freed / 1e6)
+            })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onMessage(Str.t(R.string.project_cache_failed, reasonOf(e)))
+        }
         projectsRevision++
     }
 
@@ -5088,6 +5152,41 @@ class ProjectController(
         scope.launch { editLock.withLock {
             engine.tryExec("captions.split", JSONObject().put("caption", id).put("frame", Math.round(at * snapshot.fps))).onFailure { onMessage(friendly(it.message)) }
             refresh()
+        } }
+    }
+
+    override fun mergeCaptions(id: Long, next: Long) {
+        scope.launch { editLock.withLock {
+            // (the engine checks that they are neighbors on one track, and changes nothing when they aren't)
+            engine.tryExec("captions.merge", JSONObject().put("captions", JSONArray().put(id).put(next)))
+                .onFailure { onMessage(if (it.message?.contains("next to each other") == true) Str.t(R.string.capfind_changed) else friendly(it.message)) }
+            refresh()
+        } }
+    }
+
+    override fun replaceCaptionTexts(edits: List<se.gendut.klipp.CaptionTextEdit>, done: (Boolean) -> Unit) {
+        scope.launch { editLock.withLock {
+            var changed = false
+            try {
+                // (the texts as the engine has them now, shown and hidden: one saved since the search isn't written over)
+                val now = runCatching { engine.snapshot() }.getOrNull()?.sequence?.let { q -> (q.captions + q.hiddenCaptions).associate { it.id to it.text } }.orEmpty()
+                if (!se.gendut.klipp.CaptionSearch.current(edits, now)) onMessage(Str.t(R.string.capfind_changed))
+                else {
+                    val top = undoTop()
+                    var failed: Throwable? = null
+                    group(Str.t(R.string.capfind_undo_replace)) {
+                        for (e in edits) {
+                            failed = engine.tryExec("captions.setText", JSONObject().put("caption", e.id).put("text", e.after)).exceptionOrNull()
+                            if (failed != null) break
+                        }
+                    }
+                    failed?.let { rollBackTo(top); onMessage(friendly(it.message)) }
+                    changed = failed == null
+                }
+                refresh()
+            } finally {
+                done(changed)
+            }
         } }
     }
 

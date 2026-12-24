@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- the user's own sound packs in the sound library (OwnSounds.kt) -->
+    <string name="own_sounds_title">Your own sounds</string>
+    <string name="own_sounds_formats">ZIP pack or audio files: WAV, MP3, OGG, Opus, FLAC, M4A, AAC</string>
+    <string name="own_sounds_import">Import</string>
+    <string name="own_sounds_importing">Importing… %1$d %%</string>
+    <string name="own_sounds_files">My sounds</string>
+    <string name="own_sounds_search">Search your sounds</string>
+    <string name="own_sounds_no_match">No sound of yours matches</string>
+    <string name="own_sounds_play">Play %1$s</string>
+    <string name="own_sounds_stop">Stop %1$s</string>
+    <string name="own_sounds_no_picker">The phone has no file picker to open</string>
+    <plurals name="own_sounds_count">
+        <item quantity="one">%d sound</item>
+        <item quantity="other">%d sounds</item>
+    </plurals>
+    <plurals name="own_sounds_added">
+        <item quantity="one">%d sound added</item>
+        <item quantity="other">%d sounds added</item>
+    </plurals>
+    <plurals name="own_sounds_skipped">
+        <item quantity="one">%d file skipped: it can\'t be read, is too large or isn\'t in a supported format</item>
+        <item quantity="other">%d files skipped: they can\'t be read, are too large or aren\'t in a supported format</item>
+    </plurals>
+    <string name="own_sounds_unreadable">A file couldn\'t be read. It may be damaged or password-protected.</string>
+    <string name="own_sounds_too_large">Too much at once: a pack can hold up to 1,000 sounds and 4 GB unpacked</string>
+    <string name="own_sounds_no_space">Not enough free space on the phone</string>
+    <string name="own_sounds_none">The ZIP has no sounds Klipp can use</string>
+    <string name="own_sounds_remove_title">Remove %1$s?</string>
+    <string name="own_sounds_remove_text">The sounds are deleted from Klipp. Those a project uses stay. The files you imported them from aren\'t touched.</string>
+    <string name="own_sounds_remove">Remove</string>
+</resources>

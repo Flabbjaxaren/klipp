@@ -15,7 +15,8 @@ class HdrFilmPairTest {
     @Test fun filmPair() = runBlocking {
         val ins = InstrumentationRegistry.getInstrumentation()
         val context = ins.targetContext
-        VideoPipeline.init(context)
+        HdrDevice.init(context)
+        HdrDevice.assumeHdrExport(sdr = true)
         ins.runOnMainSync { Proxies.init(context) }
         Spektra.init(context)
         val dir = File(context.cacheDir,"signals").apply { mkdirs() }

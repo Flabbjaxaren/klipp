@@ -98,6 +98,10 @@ interface ProjectsBackend {
     fun rename(id: String, name: String)
     fun duplicate(id: String)
     fun delete(id: String)
+    /** What clearing the caches only project [id] uses would free; null when it can't be told. */
+    suspend fun cacheUse(id: String): ProjectCacheUse? = null
+    /** Clears them (proxies, pre-renders, node caches); the project, its media and other projects' caches stay. */
+    fun clearCaches(id: String) {}
     /** Write project [id] as a package (.klipp) to [to]; [withMedia] = with the media files. */
     fun export(id: String, withMedia: Boolean, to: android.net.Uri) {}
     /** The last package with media that couldn't be saved, until it is dismissed (see [PackageFailedDialog]). */
@@ -130,6 +134,11 @@ interface ProjectsBackend {
 
 /** Project [id], called [name], couldn't be saved as a package with its media: [message] says why. */
 data class PackageFailure(val id: String, val name: String, val message: String)
+
+/** The caches only one project uses (bytes), and how many of its media files other projects use too ([shared]: kept). */
+data class ProjectCacheUse(val proxies: Long, val renders: Long, val nodes: Long, val shared: Int) {
+    val total get() = proxies + renders + nodes
+}
 
 /** A project's last backup: when (null = never), whether the project changed since, whether all media were in it. */
 data class BackupInfo(val time: Long?, val changed: Boolean, val complete: Boolean)
@@ -260,6 +269,7 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
     var renaming by remember { mutableStateOf<ProjectCard?>(null) }
     var deleting by remember { mutableStateOf<ProjectCard?>(null) }
     var versionsOf by remember { mutableStateOf<ProjectCard?>(null) }
+    var clearingCache by remember { mutableStateOf<ProjectCard?>(null) }
     // several projects selected, to delete them at once (the open one can't be: it is left out)
     var selecting by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf(emptySet<String>()) }
@@ -423,6 +433,7 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
                     ExportChoice(stringResource(R.string.projectsscreen_export_file_only), stringResource(R.string.projectsscreen_export_only_hint), "exportProjectOnly") { export(false) }
                     MenuRow(stringResource(R.string.projectsscreen_versions)) { menuFor = null; versionsOf = p }
                     if (folder != null) MenuRow(stringResource(R.string.projectsscreen_backup_change)) { menuFor = null; pendingBackup = null; pickFolder.launch(null) }
+                    MenuRow(stringResource(R.string.project_cache_menu), tag = "projectCache") { menuFor = null; clearingCache = p }
                     if (!p.current) MenuRow(stringResource(R.string.projectsscreen_delete), danger = true) { menuFor = null; deleting = p }
                     Text(stringResource(R.string.projectsscreen_safety_note), color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 16.sp,
                         modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp).testTag("safetyNote"))
@@ -434,6 +445,7 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
             containerColor = K.SurfaceHigh,
         )
     }
+    clearingCache?.let { p -> ProjectCacheDialog(p, backend, onDismiss = { clearingCache = null }) { clearingCache = null; haptics.confirm(); backend.clearCaches(p.id) } }
     versionsOf?.let { p ->
         val list by produceState<List<Pair<Long, Int>>?>(null, p.id) { value = withContext(backend.io) { backend.versions(p.id) } }
         AlertDialog(
@@ -520,6 +532,39 @@ fun ProjectsScreen(backend: ProjectsBackend, onSettings: (() -> Unit)? = null, o
     }
 }
 
+/** Asks before the caches only project [p] uses are cleared: what goes and how much, what stays, and what it costs. */
+@Composable
+private fun ProjectCacheDialog(p: ProjectCard, backend: ProjectsBackend, onDismiss: () -> Unit, onClear: () -> Unit) {
+    // (worked out: false until it is; then null = whose the files are can't be told)
+    var known by remember(p.id) { mutableStateOf(false) }
+    var use by remember(p.id) { mutableStateOf<ProjectCacheUse?>(null) }
+    LaunchedEffect(p.id, backend.revision) { use = backend.cacheUse(p.id); known = true }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.project_cache_title, p.name)) },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val u = use
+            Text(
+                when {
+                    !known -> stringResource(R.string.project_cache_counting)
+                    u == null -> stringResource(R.string.project_cache_unknown)
+                    else -> stringResource(R.string.project_cache_size, u.total / 1e6, u.proxies / 1e6, u.renders / 1e6, u.nodes / 1e6)
+                },
+                color = K.OnSurface, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.testTag("projectCache:size"),
+            )
+            Text(stringResource(R.string.project_cache_text), color = K.OnSurface, fontSize = 14.sp, lineHeight = 20.sp)
+            if (u != null && u.shared > 0) Text(pluralStringResource(R.plurals.project_cache_shared, u.shared, u.shared), color = K.OnSurfaceVar,
+                fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("projectCache:shared"))
+            Text(stringResource(R.string.project_cache_kept), color = K.OnSurfaceVar, fontSize = 13.sp, lineHeight = 18.sp)
+            // a message (an action refused, an error) shows in the dialog, not behind it
+            MessageHost(inline = true)
+        } },
+        confirmButton = { FlatTextButton(onClick = onClear, enabled = use != null, modifier = Modifier.testTag("projectCache:clear")) { Text(stringResource(R.string.project_cache_clear)) } },
+        dismissButton = { FlatTextButton(onClick = onDismiss, modifier = Modifier.testTag("projectCache:cancel")) { Text(stringResource(R.string.projectsscreen_cancel)) } },
+        containerColor = K.SurfaceHigh,
+    )
+}
+
 /** The package's file name: the project's name (without characters file systems refuse) + .klipp. */
 object ProjectPackageName {
     fun of(name: String): String = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "Klipp" } + "." + se.gendut.klipp.engine.ProjectPackage.EXT
@@ -542,10 +587,10 @@ private fun ExportChoice(title: String, hint: String, tag: String, onClick: () -
 }
 
 @Composable
-private fun MenuRow(label: String, danger: Boolean = false, onClick: () -> Unit) {
+private fun MenuRow(label: String, danger: Boolean = false, tag: String? = null, onClick: () -> Unit) {
     Text(
         label, color = if (danger) K.Error else K.OnSurface, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        modifier = (if (tag != null) Modifier.testTag(tag) else Modifier).fillMaxWidth().clip(RoundedCornerShape(12.dp))
             .combinedClickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 14.dp),
     )
 }

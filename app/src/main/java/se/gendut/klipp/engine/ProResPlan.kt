@@ -18,6 +18,15 @@ object ProResPlan {
     /** From a mime type (some extractors name it, e.g. "video/prores"). */
     fun isProResMime(mime: String?): Boolean = mime?.lowercase()?.contains("prores") == true
 
+    /** APV's sample entry in MP4/MOV ("apv1"). */
+    fun isApv(fourcc: String?): Boolean = fourcc != null && fourcc.lowercase() == "apv1"
+
+    /**
+     * An APV file on a phone without an APV decoder (the Galaxy S22 Ultra): it plays and exports only from a playable copy
+     * made the ProRes way – which is asked first ([ProRes.apvAsk]). A phone with a decoder plays it as it is.
+     */
+    fun apvNeedsCopy(video: List<String>, phoneDecodesApv: Boolean): Boolean = !phoneDecodesApv && video.any { isApv(it) }
+
     // ------------------------------------------------------------------ picture
 
     /**

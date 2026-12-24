@@ -35,6 +35,8 @@ bash tools/hdr_curve_run.sh "$TEST_PACKAGE" resultat
 python3 tools/hdr_curve_check.py resultat
 ```
 
+På en telefon som inte kan koda HLG, PQ eller 10 bitar hoppas exporttesterna över med orsaken angiven, och skriptet avbryts. HlgMonitorTest och HdrPreviewTest kan köras för sig även där. HdrPreviewTest exporterar då i 8 bitar, som appen gör. Granska de filerna med `python3 tools/hdr_preview.py --sdr8 <mapp>`. Utan flaggan kräver skriptet fortfarande 10 bitar.
+
 Kontrollen jämför spelaren, proxyn och SDR-exporten samt granskar HLG- och PQ-export, frysta bildrutor och effekter. SDR-testet använder tio gråsteg och en vit yta över halva bilden. Referensvärdena beräknas fristående från appens shader. Testet mäter avkodade bildvärden före skärmens egen behandling.
 
 ## Kontroll före publicering

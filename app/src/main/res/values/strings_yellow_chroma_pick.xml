@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- the green screen's eyedropper: the key color from the clip's own picture -->
+    <string name="yellow_chroma_pick">Eyedropper</string>
+    <string name="yellow_chroma_pick_title">Pick the key color</string>
+    <string name="yellow_chroma_pick_hint">Tap the color to remove. This is the clip\'s own picture, before its grade.</string>
+    <string name="yellow_chroma_pick_picture">The clip\'s picture at the playhead</string>
+    <string name="yellow_chroma_pick_middle">Pick the color in the middle</string>
+    <string name="yellow_chroma_pick_loading">Getting the picture…</string>
+    <string name="yellow_chroma_pick_failed">The clip\'s picture couldn\'t be read.</string>
+    <string name="yellow_chroma_pick_empty">The picture is transparent there. Tap somewhere else.</string>
+    <string name="yellow_chroma_pick_stale">The clip has changed. Close and open the eyedropper again.</string>
+    <string name="yellow_chroma_pick_retry">Try again</string>
+    <string name="yellow_chroma_pick_use">Use color</string>
+</resources>

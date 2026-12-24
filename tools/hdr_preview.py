@@ -1,7 +1,7 @@
 """Compare the two preview surfaces with all frames in Klipp's static SDR chart exports."""
+import argparse
 import csv
 import json
-import sys
 from pathlib import Path
 from hdr_signal import measure
 
@@ -27,12 +27,12 @@ def delta(a, b):
     return max(abs(x-y) for p,q in zip(a,b) for x,y in zip(p,q))
 
 
-def analyze(folder):
+def analyze(folder, pix_fmt='yuv420p10le'):
     result = {}
     for src in ('hlg','pq'):
         direct = preview(folder, src, 'preview')
         proxy = preview(folder, src, 'proxy')
-        export = [[bt709(p) for p in f] for f in measure(folder / f'{src}-sdr.mp4', 'sdr', 30)]
+        export = [[bt709(p) for p in f] for f in measure(folder / f'{src}-sdr.mp4', 'sdr', 30, pix_fmt)]
         result[src] = dict(direct_proxy=delta(direct, proxy),
                            direct_export=max(delta(direct, f) for f in export),
                            proxy_export=max(delta(proxy, f) for f in export))
@@ -47,5 +47,10 @@ def analyze(folder):
 
 
 if __name__ == '__main__':
-    for folder in sys.argv[1:]:
-        analyze(Path(folder))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--sdr8', action='store_true',
+                        help="require 8-bit SDR exports, from phones that can't encode 10 bits")
+    parser.add_argument('folders', nargs='+', type=Path)
+    args = parser.parse_args()
+    for folder in args.folders:
+        analyze(folder, 'yuv420p' if args.sdr8 else 'yuv420p10le')

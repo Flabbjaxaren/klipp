@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -292,7 +293,9 @@ fun SettingsScreen(onClose: () -> Unit, onCenterDefault: (Boolean) -> Unit = {},
                                 .testTag("accent:${a.name}"),
                             contentAlignment = Alignment.Center,
                         ) { if (on) Icon(Ic.Check, null, tint = Color(a.onPrimary), modifier = Modifier.size(20.dp)) }
-                        Text(a.label, color = if (on) K.OnSurface else K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+                        Text(a.label, color = if (on) K.OnSurface else K.OnSurfaceVar, fontSize = 11.sp, maxLines = 1, softWrap = false,
+                            // (a long name in large text reaches a little past its circle, whole)
+                            modifier = Modifier.padding(top = 4.dp).wrapContentWidth(unbounded = true))
                     }
                 }
             }
@@ -482,7 +485,7 @@ private fun CategoryRow(title: String, hint: String, icon: androidx.compose.ui.g
         Box(Modifier.size(40.dp).clip(CircleShape).background(K.SurfaceHigh), contentAlignment = Alignment.Center) { Icon(icon, null, tint = K.OnSurface, modifier = Modifier.size(20.dp)) }
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(title, color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text(hint, color = K.OnSurfaceVar, fontSize = 12.sp, maxLines = 1)
+            Text(hint, color = K.OnSurfaceVar, fontSize = 12.sp, maxLines = 2)
         }
         Icon(Ic.ChevronDown, null, tint = K.OnSurfaceVar, modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = -90f })
     }
@@ -582,7 +585,9 @@ private fun StorageSummary(ctx: android.content.Context) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
         Text(stringResource(R.string.settings_storage_warn), color = K.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Text(stringResource(R.string.settings_storage_warn_hint), color = K.OnSurfaceVar, fontSize = 12.sp)
-        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // (onto a second line where they don't fit: the last one read "50" without its GB)
+        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+        androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (v in se.gendut.klipp.engine.StorageUse.LIMITS_GB)
                 ToggleChip(if (v == 0) stringResource(R.string.properties_off) else "$v GB", lim == v, { lim = v; se.gendut.klipp.engine.StorageUse.setLimitGb(ctx, v) }, Modifier.testTag("set:warnGb$v"))
         }

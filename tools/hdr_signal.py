@@ -77,10 +77,13 @@ def convert(patch, src, dst, bounded=False):
     y = luma(*out)
     return (64+876*y,512+448*(b-y)/.9407,512+448*(r-y)/.7373)
 
-def measure(path, kind, frames):
+def measure(path, kind, frames, pix_fmt='yuv420p10le'):
+    """The file must have exactly pix_fmt. Only SDR may ask for 8 bits; samples are always returned as 10-bit codes."""
+    if pix_fmt != 'yuv420p10le' and (kind, pix_fmt) != ('sdr', 'yuv420p'):
+        raise ValueError(f'{kind} may not be measured as {pix_fmt}')
     meta = json.loads(subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0','-show_streams','-of','json',str(path)]))['streams'][0]
     space, transfer = ('bt709','bt709') if kind == 'sdr' else ('bt2020',tags[kind])
-    for k,v in dict(width=W,height=H,codec_name='hevc',pix_fmt='yuv420p10le',color_range='tv',
+    for k,v in dict(width=W,height=H,codec_name='hevc',pix_fmt=pix_fmt,color_range='tv',
                     color_space='bt709' if kind == 'sdr' else 'bt2020nc',color_primaries=space,color_transfer=transfer,nb_frames=str(frames)).items():
         if meta.get(k) != v:
             raise ValueError((path,k,meta.get(k),v))

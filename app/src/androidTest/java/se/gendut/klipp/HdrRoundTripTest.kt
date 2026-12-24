@@ -17,7 +17,7 @@ class HdrRoundTripTest {
         assumeTrue(EncoderCaps.dolbyVisionSupported && EncoderCaps.hlgSupported)
         val ins = InstrumentationRegistry.getInstrumentation()
         val context = ins.targetContext
-        VideoPipeline.init(context)
+        HdrDevice.init(context)
         ins.runOnMainSync { Proxies.init(context) }
         val dir = File(context.cacheDir, "signals").apply { mkdirs() }
         val mode = Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL

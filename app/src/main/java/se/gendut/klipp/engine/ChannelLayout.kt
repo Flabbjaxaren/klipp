@@ -188,6 +188,9 @@ object ChannelLayouts {
         var codec: MediaDecoder? = null
         try {
             val tracks = (0 until ex.trackCount).filter { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+            // (streams numbered by another extractor that lists more of them – AudioStreams.probe: this one's stream k may be
+            // another stream; nothing learned rather than another stream's layout)
+            if (AudioStreams.cached(uri)?.size?.let { it != tracks.size } == true) return null
             val track = tracks.getOrNull(stream) ?: return null
             val fmt = ex.getTrackFormat(track)
             if (fmt.containsKey(MediaFormat.KEY_CHANNEL_MASK)) fromMask(fmt.getInteger(MediaFormat.KEY_CHANNEL_MASK), count)?.let { return it }

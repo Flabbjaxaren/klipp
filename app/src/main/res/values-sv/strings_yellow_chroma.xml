@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- the green screen's key color: any color -->
+    <string name="yellow_chroma_own_color">Egen färg</string>
+    <string name="yellow_chroma_neutral_hint">Vitt, grått och svart tas bort efter hur ljusa de är och har inget spill att ta bort. En tydlig färg fungerar bäst.</string>
+</resources>

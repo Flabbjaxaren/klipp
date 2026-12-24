@@ -1,0 +1,19 @@
+<resources>
+    <!-- Rensa ett projekts cache (projektsidan, projektets meny) -->
+    <string name="project_cache_menu">Rensa projektets cache…</string>
+    <string name="project_cache_title">Rensa cachen för %1$s?</string>
+    <string name="project_cache_counting">Räknar ut hur mycket som kan rensas…</string>
+    <string name="project_cache_size">Frigör ungefär %1$.0f MB: proxyfiler %2$.0f MB, förrenderingar %3$.0f MB, nodcache %4$.0f MB.</string>
+    <string name="project_cache_text">De görs om när projektet behöver dem. Tills dess kan uppspelningen flyta sämre, och telefonen arbetar i bakgrunden en stund.</string>
+    <plurals name="project_cache_shared">
+        <item quantity="one">%1$d fil används också av ett annat projekt: dess cache behålls.</item>
+        <item quantity="other">%1$d filer används också av andra projekt: deras cache behålls.</item>
+    </plurals>
+    <string name="project_cache_kept">Projektet, dina originalfiler, framkallad RAW-video och andra projekt rörs inte. Äldre cachefiler som inte kan knytas till ett projekt behålls också.</string>
+    <string name="project_cache_clear">Rensa cache</string>
+    <string name="project_cache_cleared">Projektets cache är rensad – %1$.0f MB frigjordes</string>
+    <string name="project_cache_nothing">Projektet hade inga egna cachefiler att rensa</string>
+    <string name="project_cache_unknown">Det går inte att avgöra just nu vilka cachefiler som bara hör till det här projektet. Inget rensas.</string>
+    <string name="project_cache_busy">Ett projekt håller på att öppnas. Försök igen om en stund.</string>
+    <string name="project_cache_failed">Det gick inte att rensa projektets cache: %1$s</string>
+</resources>

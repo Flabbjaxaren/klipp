@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- CaptionStyleSheet.kt: the color of the plate behind the captions -->
+    <string name="caption_plate_color_own">Own box color</string>
+    <string name="caption_plate_color_value">Box color %s</string>
+</resources>

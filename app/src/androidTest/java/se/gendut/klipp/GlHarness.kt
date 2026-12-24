@@ -1,12 +1,10 @@
 package se.gendut.klipp
 
-import android.opengl.EGL14
-import android.opengl.EGLContext
-import android.opengl.EGLDisplay
 import android.opengl.GLES20
 import android.opengl.GLES30
 import androidx.media3.common.util.GlUtil
 import androidx.media3.effect.BaseGlShaderProgram
+import se.gendut.klipp.engine.OffscreenGl
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -16,10 +14,11 @@ import java.nio.ByteOrder
  * (windows, masks) mean the same as on the CPU.
  */
 class GlHarness(val w: Int, val h: Int, private val upright: Boolean = true) : AutoCloseable {
-    private val display: EGLDisplay = GlUtil.getDefaultEglDisplay()
-    private val context: EGLContext = GlUtil.createEglContext(EGL14.EGL_NO_CONTEXT, display, 3, GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888)
-
-    init { GlUtil.createFocusedPlaceholderEglSurface(context, display) }
+    /**
+     * (its close leaves the EGL display as it is: a window opened later in the same process draws with it. Android's own
+     * renderer comes first, as in the app: see [WindowRendererWarmUp])
+     */
+    private val egl = run { WindowRendererWarmUp.ensure(); OffscreenGl() }
 
     private fun row(y: Int) = if (upright) h - 1 - y else y
 
@@ -81,5 +80,5 @@ class GlHarness(val w: Int, val h: Int, private val upright: Boolean = true) : A
         return res
     }
 
-    override fun close() = GlUtil.destroyEglContext(display, context)
+    override fun close() = egl.close()
 }

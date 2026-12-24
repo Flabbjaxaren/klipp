@@ -486,6 +486,13 @@ interface PropsBackend {
     /** A caption at [at]: with [text] (else the default words) on [track] (else the first visible caption track). */
     fun addCaption(at: Float, text: String? = null, track: Long? = null, seconds: Float? = null, onAdded: (Long) -> Unit = {}) {}
     fun splitCaption(id: Long, at: Float) {}
+    /** Caption [id] joined with [next], the one after it on its track: both texts, from the first's start to the last's end. One undo step. */
+    fun mergeCaptions(id: Long, next: Long) {}
+    /**
+     * Several captions' texts changed (search and replace), as one undo step and all or nothing: a caption whose text is
+     * no longer the edit's "before" stops it. Times and styles stay. [done]: whether they were changed, once they show.
+     */
+    fun replaceCaptionTexts(edits: List<CaptionTextEdit>, done: (Boolean) -> Unit) { done(false) }
     /** The track's style (applies to all lines on the track), e.g. "font" to "Serif", "size" to 60. */
     fun setCaptionStyle(track: Long, values: Map<String, Any>) {}
     fun captionStyle(track: Long): se.gendut.klipp.engine.CaptionStyle? = null
@@ -672,6 +679,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var onAddAction: ((AddAction) -> Unit)? by mutableStateOf(null)
     /** A tab a page should open at once (its tag, e.g. "audioTab:sounds"); the page clears it when it has. */
     var openTab by mutableStateOf<String?>(null)
+    /** The clip whose blend modes are on the screen (its layer is made ready for the first press, see BlendRoutes). */
+    var blendOpen by mutableStateOf<Long?>(null)
     /** The audio and text pages' current tab (the dock at the bottom shows and changes it). */
     var audioTab by mutableStateOf(0)
     /** The track whose effects the sound page's Effects tab shows (0 = A1, 1 = A2 …). */

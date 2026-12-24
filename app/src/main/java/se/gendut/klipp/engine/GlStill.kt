@@ -1,9 +1,6 @@
 package se.gendut.klipp.engine
 
 import android.graphics.Bitmap
-import android.opengl.EGL14
-import android.opengl.EGLContext
-import android.opengl.EGLDisplay
 import android.opengl.GLES20
 import android.opengl.GLES30
 import android.opengl.GLUtils
@@ -46,8 +43,7 @@ object GlStill {
     @Volatile private var app: android.content.Context? = null
     fun init(context: android.content.Context) { app = context.applicationContext }
 
-    private var display: EGLDisplay? = null
-    private var context: EGLContext? = null
+    private var egl: OffscreenGl? = null
 
     private class Stage(val key: Any, val program: BaseGlShaderProgram)
     private var stages: List<Stage> = emptyList()
@@ -85,11 +81,8 @@ object GlStill {
     }
 
     private fun ensureContext() {
-        if (context != null) return
-        val d = GlUtil.getDefaultEglDisplay()
-        val c = GlUtil.createEglContext(EGL14.EGL_NO_CONTEXT, d, 3, GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888)
-        GlUtil.createFocusedPlaceholderEglSurface(c, d)
-        display = d; context = c
+        if (egl != null) return
+        egl = OffscreenGl()
         if (!FilmGl.floatTargets()) error("no float render targets")
     }
 
@@ -193,7 +186,7 @@ object GlStill {
     }
 
     private fun freeAll() {
-        val c = context ?: return
+        val e = egl ?: return
         runCatching {
             stages.forEach { runCatching { it.program.release() } }
             stages = emptyList()
@@ -202,8 +195,8 @@ object GlStill {
             if (flip != 0) GLES20.glDeleteProgram(flip)
         }
         input = 0; flip = 0; w = 0; h = 0
-        runCatching { GlUtil.destroyEglContext(display, c) }
-        context = null; display = null
+        runCatching { e.close() }
+        egl = null
     }
 
     private val quad: FloatBuffer = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()

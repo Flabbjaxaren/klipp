@@ -10,6 +10,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
@@ -160,11 +161,11 @@ object WordAligner {
             (10 * log10(s / hop + 1e-12)).toFloat()
         }
 
-        /** 4th-order Butterworth high-pass at 2.5 kHz (16 kHz), two biquads. */
-        private fun highPass(x: FloatArray): FloatArray {
+        /** 4th-order Butterworth high-pass at [hz] (16 kHz sound), two biquads. */
+        private fun highPass(x: FloatArray, hz: Double = 2500.0): FloatArray {
             var y = x
             for (q in doubleArrayOf(0.5412, 1.3066)) {
-                val w = 2 * Math.PI * 2500.0 / SpeechAudio.RATE
+                val w = 2 * Math.PI * hz / SpeechAudio.RATE
                 val cw = kotlin.math.cos(w); val al = kotlin.math.sin(w) / (2 * q)
                 val a0 = 1 + al
                 val b0 = ((1 + cw) / 2 / a0).toFloat(); val b1 = (-(1 + cw) / a0).toFloat(); val b2 = b0
@@ -180,30 +181,170 @@ object WordAligner {
             return y
         }
 
-        /** Each (start, end) in seconds moved outward while either band stays within 30 dB of the word's own peak in it and 8 dB above its floor (never past a neighbour). */
+        /** A weak s or f is no louder than the noise in one 5 ms step, but it lasts: the mean power of [POOL] steps
+         *  from step i on varies so little in steady noise that a few dB more is a sound. The band above 4 kHz is
+         *  added here, where an s has its energy and white noise only half of its own. */
+        private val weakBands = arrayOf(bands[0], bands[1], db(highPass(pcm, 4000.0)))
+        private val pooled = weakBands.map { pool(it, POOL) }
+        /** The band above 4 kHz over [LONG] steps, for the faint release of a stop (see [faintRelease]). */
+        private val longTreble = pool(weakBands[2], LONG)
+
+        /** Mean power (dB) of the [steps] steps from each step on. */
+        private fun pool(b: FloatArray, steps: Int) = FloatArray((b.size - steps + 1).coerceAtLeast(0)) { i ->
+            var s = 0.0
+            for (j in i until i + steps) s += 10.0.pow(b[j] / 10.0)
+            (10 * log10(s / steps)).toFloat()
+        }
+
+        private val pooledFloors = FloatArray(pooled.size)
+        /** How far above the floor a pooled level must be: 3 dB in steady noise, up to the usual 8 dB in uneven noise
+         *  (judged by how far the quietest steps spread). */
+        private val margins = FloatArray(pooled.size)
+
+        init {
+            for ((c, p) in pooled.withIndex()) {
+                val sorted = p.sortedArray()
+                pooledFloors[c] = if (sorted.isEmpty()) -120f else sorted[sorted.size / 10]
+                val spread = if (sorted.isEmpty()) 8f else pooledFloors[c] - sorted[sorted.size / 100]
+                margins[c] = (1.5f + 3f * spread).coerceIn(3f, 8f)
+            }
+        }
+
+        /** The pooled thresholds beside a word, from the noise in steps [from, to) there; null if there is no room to
+         *  judge it. The place's own quietest moment counts, so louder noise in one part isn't taken for sound. */
+        private fun weakThresholds(from: Int, to: Int, peaks: FloatArray): FloatArray? {
+            if (to - from < POOL) return null
+            return FloatArray(pooled.size) { c ->
+                var low = Float.MAX_VALUE
+                for (i in from..to - POOL) low = minOf(low, pooled[c][i])
+                maxOf(peaks[c] - 30f, maxOf(pooledFloors[c], low + 0.5f) + margins[c])
+            }
+        }
+
+        /** Whether the [POOL] steps from [i] on hold a sound, however weak. */
+        private fun weak(i: Int, thr: FloatArray?) =
+            thr != null && i >= 0 && i < pooled[0].size && pooled.indices.any { c -> pooled[c][i] > thr[c] }
+
+        /**
+         * The end of a stop's faint release after a word that ends at step [end], or null. A softly released t is only
+         * a dB or two above the noise, too little for [weak], but it lasts: over [LONG] steps steady noise varies by
+         * about 0.3 dB, so half the usual margin over the pause's own (median) noise is enough. Because the margin is
+         * small the whole shape must be there: a silent closure, a short release, and quiet again before [hi]. With a
+         * next word ([hasNext]) at [hi] the release must also lie nearer to this word. [peak] is the word's own peak
+         * above 4 kHz.
+         */
+        private fun faintRelease(end: Int, hi: Int, hasNext: Boolean, peak: Float): Int? {
+            val stop = minOf(hi, end + NEAR) - LONG // the last window that lies wholly in the pause
+            val closed = end + CLOSURE_MIN
+            if (stop < closed + LONG) return null
+            val noise = longTreble.copyOfRange(end, stop + 1).apply { sort() }
+            val thr = maxOf(peak - 30f, noise[noise.size / 2] + margins[2] / 2)
+            if (longTreble[closed] > thr) return null // no closure: a tail or a background sound
+            val first = (closed..minOf(stop, end + CLOSURE_MAX)).firstOrNull { longTreble[it] > thr } ?: return null
+            // looked for a little past the longest release, so one weak moment doesn't pass for its end
+            val last = (first..minOf(stop, first + RELEASE_MAX + LONG)).last { longTreble[it] > thr }
+            if (last == stop || last - first >= RELEASE_MAX) return null // it goes on: background, or the next word's sound
+            // a release this faint passes the threshold only when most of the window ([LONG_HELD]) holds it: the first
+            // window ends that far into the release, the last one starts that far before its end
+            val from = first + LONG - LONG_HELD; val to = last + LONG_HELD
+            return to.takeIf { !hasNext || hi - to >= from - end }
+        }
+
+        /**
+         * Each (start, end) in seconds moved outward, never past a neighbour:
+         * 1. while either band stays within 30 dB of the word's own peak in it and 8 dB above its floor,
+         * 2. on through a weak sound that lasts (a quiet s or f). One that runs into the neighbour or never ends is
+         *    background or belongs to both words, and is left out,
+         * 3. at the end, over the silent closure of a stop to its release (the t in "katt"), if the release is short
+         *    and lies nearer to this word than to the next. A release too faint for that is looked for over a longer
+         *    time ([faintRelease]).
+         */
         fun refine(edges: List<Pair<Double, Double>?>): List<Pair<Double, Double>?> {
             val r = 1.0 * hop / SpeechAudio.RATE
             val n = bands[0].size
             val idx = edges.indices.filter { edges[it] != null }
-            val res = edges.toMutableList()
-            for ((j, k) in idx.withIndex()) {
-                val (s, e) = edges[k]!!
-                var a = (s / r).toInt().coerceIn(0, n)
-                var b = (e / r).toInt().coerceIn(a, n)
-                val lo = if (j > 0) (edges[idx[j - 1]]!!.second / r).toInt().coerceIn(0, a) else 0
-                val hi = if (j + 1 < idx.size) (edges[idx[j + 1]]!!.first / r).toInt().coerceIn(b, n) else n
-                if (b <= a || a >= n) continue
-                val thr = FloatArray(bands.size) { c ->
+            val starts = IntArray(idx.size) { (edges[idx[it]]!!.first / r).toInt().coerceIn(0, n) }
+            val ends = IntArray(idx.size) { (edges[idx[it]]!!.second / r).toInt().coerceIn(starts[it], n) }
+            val valid = BooleanArray(idx.size) { ends[it] > starts[it] }
+            val a0 = starts.copyOf(); val b0 = ends.copyOf()
+            val strong = arrayOfNulls<FloatArray>(idx.size)
+            val after = arrayOfNulls<FloatArray>(idx.size)
+            val treblePeaks = FloatArray(idx.size)
+            fun sounds(i: Int, thr: FloatArray) = bands.indices.any { c -> bands[c][i] > thr[c] }
+
+            for (j in idx.indices) {
+                if (!valid[j]) continue
+                var a = a0[j]; var b = b0[j]
+                val lo = if (j > 0) b0[j - 1].coerceIn(0, a) else 0
+                val hi = if (j + 1 < idx.size) a0[j + 1].coerceIn(b, n) else n
+                val peaks = FloatArray(weakBands.size) { c ->
                     var peak = -200f
-                    for (i in a until b) if (bands[c][i] > peak) peak = bands[c][i]
-                    maxOf(peak - 30f, floors[c] + 8f)
+                    for (i in a until b) if (weakBands[c][i] > peak) peak = weakBands[c][i]
+                    peak
                 }
-                fun sounds(i: Int) = bands.indices.any { c -> bands[c][i] > thr[c] }
-                while (b < hi && sounds(b)) b++
-                while (a > lo && sounds(a - 1)) a--
-                res[k] = a * r to b * r
+                val thr = FloatArray(bands.size) { c -> maxOf(peaks[c] - 30f, floors[c] + 8f) }
+                val before = weakThresholds(maxOf(lo, a - NEAR), a, peaks)
+                val behind = weakThresholds(b, minOf(hi, b + NEAR), peaks)
+                strong[j] = thr; after[j] = behind; treblePeaks[j] = peaks[2]
+                while (b < hi && sounds(b, thr)) b++
+                while (a > lo && sounds(a - 1, thr)) a--
+                // the pooled steps lie wholly outside the edge, so the word's own loud sound doesn't carry it outward
+                var wb = b
+                while (wb < hi && wb - b <= WEAK_MAX && (sounds(wb, thr) || weak(wb, behind))) wb++
+                if (wb < hi && wb - b <= WEAK_MAX) b = wb
+                var wa = a
+                while (wa > lo && a - wa <= WEAK_MAX && (sounds(wa - 1, thr) || weak(wa - POOL, before))) wa--
+                if (wa > lo && a - wa <= WEAK_MAX) a = wa
+                starts[j] = a; ends[j] = b
             }
+
+            for (j in idx.indices) {
+                if (!valid[j]) continue
+                val thr = strong[j]!!
+                val hasNext = j + 1 < idx.size
+                val hi = if (hasNext) starts[j + 1].coerceIn(ends[j], n) else n
+                fun on(i: Int) = sounds(i, thr) || weak(i, after[j])
+                val faint = faintRelease(ends[j], hi, hasNext, treblePeaks[j])
+                val last = minOf(hi, ends[j] + CLOSURE_MAX + 1)
+                var q = ends[j]
+                while (q < last) {
+                    if (!on(q)) { q++; continue }
+                    val from = q
+                    while (q < hi && q - from <= RELEASE_MAX && on(q)) q++
+                    val own = q - from <= RELEASE_MAX && (!hasNext || (q < hi && hi - q >= from - ends[j]))
+                    if (!own) break
+                    ends[j] = q
+                }
+                // the long window is less exact: a release found above keeps its end unless only a part of it was heard
+                // (the last long window starts at or after that end: steps from the end on are not in the word, so a
+                // window that starts right at it holds only sound that was missed)
+                if (faint != null && faint - ends[j] >= LONG_HELD) ends[j] = faint
+            }
+
+            val res = edges.toMutableList()
+            for ((j, k) in idx.withIndex()) if (valid[j]) res[k] = starts[j] * r to ends[j] * r
             return res
+        }
+
+        private companion object {
+            // in steps of 5 ms
+            /** Steps in one pooled level (20 ms). */
+            const val POOL = 4
+            /** Steps in one long pooled level, for a faint release (50 ms). */
+            const val LONG = 10
+            /** Steps of a long window that must hold a faint release before it passes the threshold: a release 2.3 dB
+             *  above the noise (0.7 of its power) against a threshold of 1.5–1.7 dB (0.4–0.5) needs 60–70 % of it. */
+            const val LONG_HELD = 7
+            /** The shortest closure before a faint release (40 ms). */
+            const val CLOSURE_MIN = 8
+            /** How far beside a word its noise is judged (1 s). */
+            const val NEAR = 200
+            /** The longest weak sound added to a word (350 ms). */
+            const val WEAK_MAX = 70
+            /** The longest closure before a stop's release (150 ms). */
+            const val CLOSURE_MAX = 30
+            /** The longest release with its breath (150 ms). */
+            const val RELEASE_MAX = 30
         }
     }
 }

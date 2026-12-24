@@ -483,10 +483,10 @@ object MediaRefs {
     /**
      * Every saved project's side files under [projectDir] – theirs, their backups, their versions' and rescued ones.
      * What a project uses is its `media[].uri`: a new field that names media files must be counted here too (see
-     * [foldersLeftTo]).
+     * [foldersLeftTo]). [take]: which of the side files (all of them, unless a caller asks for some projects' only).
      */
-    internal fun collect(projectDir: java.io.File, io: PairIo = DiskPairIo): Inventory {
-        val (texts, unreadable) = readAll(projectDir, 3, ::isSideFile, io)
+    internal fun collect(projectDir: java.io.File, io: PairIo = DiskPairIo, take: (java.io.File) -> Boolean = ::isSideFile): Inventory {
+        val (texts, unreadable) = readAll(projectDir, 3, take, io)
         val uris = HashSet<String>()
         val damaged = ArrayList<String>()
         for ((_, text) in texts) {

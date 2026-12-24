@@ -14,7 +14,13 @@ object CaptionWords {
         if (tokens.isEmpty()) return emptyList()
         val heard = words.filter { (it.start + it.end) / 2 in start..end }.sortedBy { it.start }
         val at = arrayOfNulls<Double>(tokens.size + 1)
-        if (heard.size == tokens.size) heard.forEachIndexed { i, w -> at[i] = w.start }
+        // as many words as were heard: word by word – unless an edit only happened to give that number (a word replaced by
+        // two in a line that already lacked one): then most words are found beside their place, and each one's own time counts
+        val said = heard.map { norm(it.text) }
+        val own = tokens.map { norm(it) }
+        val inPlace = own.indices.count { own[it].isNotEmpty() && own[it] == said.getOrNull(it) }
+        val beside = own.indices.count { i -> own[i].isNotEmpty() && own[i] != said.getOrNull(i) && (i - 3..i + 3).any { own[i] == said.getOrNull(it) } }
+        if (heard.size == tokens.size && inPlace >= beside) heard.forEachIndexed { i, w -> at[i] = w.start }
         else {
             // edited text: the words still found keep their times (looking a few words ahead), the others are spread between them
             var j = 0

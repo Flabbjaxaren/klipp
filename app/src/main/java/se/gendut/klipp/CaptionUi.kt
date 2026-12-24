@@ -91,6 +91,12 @@ internal fun CaptionDock(state: EditorState) {
                 if (snapFrame(state.playhead).let { it - cap.start <= FRAME / 2 || cap.end - it <= FRAME / 2 }) { state.onNotice?.invoke(Str.t(R.string.captionui_playhead_inside)); return@DockItem }
                 state.props?.splitCaption(cap.id, state.playhead)
             },
+            DockItem(Ic.Link, stringResource(R.string.capmerge_short), "cap:Slå ihop", desc = stringResource(R.string.capmerge_next)) {
+                val cap = c ?: return@DockItem
+                val next = captionAfter(cap, state.captions)
+                if (next == null) { state.onNotice?.invoke(Str.t(R.string.capmerge_none)); return@DockItem }
+                state.props?.mergeCaptions(cap.id, next.id)
+            },
             DockItem(Ic.Plus, stringResource(R.string.captionui_new), "cap:Ny") {
                 state.props?.addCaption(state.playhead) { id -> state.selectedCaption = id; state.freshCaption = id; state.editingCaption = true }
             },
@@ -117,8 +123,10 @@ fun CaptionInspector(state: EditorState) {
             return@Column
         }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            CaptionTextField(c, backend, fresh = state.freshCaption == c.id, onFresh = { state.freshCaption = null })
+            val typing = remember { CaptionTyping() }
+            CaptionTextField(c, backend, fresh = state.freshCaption == c.id, onFresh = { state.freshCaption = null }, typing = typing)
             CaptionTimes(state, c, backend)
+            CaptionMerge(state, c, backend, typing)
             if (!state.typingInPanel) PlacementStrip(Placement(state, PanelTask.CAPTION, captionTrack = c.track),
                 Modifier.fillMaxWidth().height(80.dp))
             // (the look is the track's: it is set in Add › Captions › Style, not here)
@@ -178,6 +186,31 @@ private fun CaptionTimes(state: EditorState, c: UiCaption, backend: PropsBackend
     if (why.isEmpty()) Text(stringResource(R.string.captionui_drag_hint), color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
 }
 
+/** Joins the caption with the one after it on its track, with what it becomes said first; on the last one it says why it can't. */
+@Composable
+private fun CaptionMerge(state: EditorState, c: UiCaption, backend: PropsBackend, typing: CaptionTyping) {
+    val haptics = rememberHaptics()
+    val next = captionAfter(c, state.captions)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        PillButton(stringResource(R.string.capmerge_next), {
+            next?.let {
+                haptics.confirm()
+                // (what is still being typed is saved first: saved after, it would take the place of the joined text)
+                typing.flush()
+                backend.mergeCaptions(c.id, it.id)
+            }
+        }, Modifier.testTag("captionMerge"), icon = Ic.Link, filled = false, enabled = next != null)
+        Text(
+            if (next == null) stringResource(R.string.capmerge_none)
+            else captionMerged(c, next).let { stringResource(R.string.capmerge_becomes, next.text.replace('\n', ' '), formatTc(it.start), formatTc(it.end)) },
+            color = K.OnSurfaceVar, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp).testTag("captionMergeInfo"),
+        )
+    }
+}
+
+/** What is typed in a [CaptionTextField] and not saved yet: [flush] saves it now – before an edit that changes the text itself. */
+internal class CaptionTyping { var flush: () -> Unit = {} }
+
 /**
  * A caption's text – the one editor for it (the caption editor over the timeline and the captions list both use it).
  * Saved by itself once typing pauses for a moment and when the editor closes; the whole editing session is one undo
@@ -185,7 +218,7 @@ private fun CaptionTimes(state: EditorState, c: UiCaption, backend: PropsBackend
  */
 @Composable
 internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), tag: String = "captionText",
-                              fresh: Boolean = false, onFresh: () -> Unit = {}) {
+                              fresh: Boolean = false, onFresh: () -> Unit = {}, typing: CaptionTyping? = null) {
     // [fresh]: a caption just added, holding the placeholder – the field takes the keyboard with the text selected, so
     // typing replaces it (it had to be tapped, and "New caption" deleted by hand)
     var field by remember(c.id) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(c.text, if (fresh) androidx.compose.ui.text.TextRange(0, c.text.length) else androidx.compose.ui.text.TextRange(c.text.length))) }
@@ -199,8 +232,15 @@ internal fun CaptionTextField(c: UiCaption, backend: PropsBackend, modifier: Mod
     LaunchedEffect(pending.value) {
         val t = pending.value ?: return@LaunchedEffect
         kotlinx.coroutines.delay(700)
+        // (saved meanwhile by [typing])
+        if (pending.value != t) return@LaunchedEffect
         backend.setCaptionText(c.id, t, session)
         pending.value = null
+    }
+    if (typing != null) DisposableEffect(typing, c.id, backend) {
+        val id = c.id
+        typing.flush = { pending.value?.let { backend.setCaptionText(id, it, session) }; pending.value = null }
+        onDispose { typing.flush = {} }
     }
     DisposableEffect(c.id) {
         val id = c.id
@@ -473,14 +513,7 @@ private fun CaptionColorPart(st: CaptionStyle, set: (Map<String, Any>) -> Unit) 
             val off = stringResource(R.string.captionui_off)
             PropSlider(stringResource(R.string.captionstyle_outline_width), st.outline, 0f, 12f, 0f, { if (it < 0.05f) off else "%.1f".format(it) }, "capOutline", lane = false) { set(mapOf("outline" to it.toDouble())) }
         }
-        else -> {
-            PartLabel(stringResource(R.string.captionui_background), Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp))
-            Row(Modifier.sideScroll().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StyleChip(stringResource(R.string.captionui_bg_none), !st.background, "capPlate:none") { set(mapOf("background" to false)) }
-                StyleChip(stringResource(R.string.captionui_bg_semi), st.background && (st.backgroundColor ushr 24) < 250, "capPlate:semi") { set(mapOf("background" to true, "backgroundColor" to "#000000bf")) }
-                StyleChip(stringResource(R.string.captionui_bg_solid), st.background && (st.backgroundColor ushr 24) >= 250, "capPlate:solid") { set(mapOf("background" to true, "backgroundColor" to "#000000ff")) }
-            }
-        }
+        else -> CaptionPlatePart(st, set)
     }
 }
 

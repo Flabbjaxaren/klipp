@@ -136,6 +136,54 @@ class CaptionGroupTest {
         assertTrue(st.multi.isEmpty()); assertTrue(st.multiCaptions.isEmpty())
     }
 
+    /** A clip of a compound clip dragged straight away, without a tap first: the whole compound clip follows. */
+    @Test fun draggingAnUnselectedCompoundClipMovesAllOfIt() {
+        val st = EditorState(listOf(
+            Clip(1, "A", ClipKind.VIDEO, 2, 2f, 5f, 0f, 20f, 0, group = 7),
+            Clip(2, "B", ClipKind.VIDEO, 2, 7f, 5f, 0f, 20f, 0, group = 7),
+            Clip(3, "C", ClipKind.VIDEO, 2, 16f, 3f, 0f, 20f, 0),
+        )).apply { playhead = 30f; magnet = false; markers = emptyList() }
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { Timeline(st, Tool.SELECT, Modifier.fillMaxSize()) } } }
+        rule.waitForIdle()
+        val d = rule.density.density
+        val box = rule.onNodeWithTag("clip:1", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val by = 2f * box.width / 5f
+        rule.onNodeWithTag("timeline").performTouchInput {
+            val from = box.center
+            down(from)
+            for (i in 1..12) moveTo(from + Offset(by * i / 12f, 0f))
+            advanceEventTime(300)
+            moveTo(from + Offset(by, 0f))
+            up()
+        }
+        rule.waitForIdle()
+        fun start(id: Long) = st.clips.first { it.id == id }.start
+        assertTrue("moved: ${start(1)}", start(1) > 3f)
+        assertEquals("the rest of the compound clip as far", start(1) + 5f, start(2), 1e-3f)
+        assertEquals("the one outside stays", 16f, start(3), 1e-3f)
+        assertEquals(setOf(1L, 2L), st.multi)
+    }
+
+    /** With one of its clips on a locked track it stays whole, where it is. */
+    @Test fun aCompoundClipWithALockedPartDoesNotMove() {
+        val st = EditorState(listOf(
+            Clip(1, "A", ClipKind.VIDEO, 2, 2f, 5f, 0f, 20f, 0, group = 7),
+            Clip(2, "B", ClipKind.VIDEO, 1, 2f, 5f, 0f, 20f, 0, group = 7),
+        )).apply { playhead = 30f; magnet = false; markers = emptyList() }
+        st.trackStates = st.trackStates.mapIndexed { i, t -> if (i == 1) t.copy(locked = true) else t }
+        assertTrue(st.locked(1))
+        rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { Timeline(st, Tool.SELECT, Modifier.fillMaxSize()) } } }
+        rule.waitForIdle()
+        val box = rule.onNodeWithTag("clip:1", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        rule.onNodeWithTag("timeline").performTouchInput {
+            down(box.center)
+            for (i in 1..12) moveTo(box.center + Offset(box.width / 5f * 2f * i / 12f, 0f))
+            up()
+        }
+        rule.waitForIdle()
+        assertEquals(listOf(2f, 2f), st.clips.map { it.start })
+    }
+
     @Test fun boxFromATrackUpIntoTheCaptionLaneThenDragTheGroup() {
         val st = state()
         rule.setContent { KlippTheme { Box(Modifier.fillMaxSize().background(K.Bg)) { Timeline(st, Tool.SELECT, Modifier.fillMaxSize()) } } }

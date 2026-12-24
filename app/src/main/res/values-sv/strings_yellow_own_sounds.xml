@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- the user's own sound packs in the sound library (OwnSounds.kt) -->
+    <string name="own_sounds_title">Dina egna ljud</string>
+    <string name="own_sounds_formats">ZIP-paket eller ljudfiler: WAV, MP3, OGG, Opus, FLAC, M4A, AAC</string>
+    <string name="own_sounds_import">Importera</string>
+    <string name="own_sounds_importing">Importerar… %1$d %%</string>
+    <string name="own_sounds_files">Mina ljud</string>
+    <string name="own_sounds_search">Sök bland dina ljud</string>
+    <string name="own_sounds_no_match">Inget av dina ljud matchar</string>
+    <string name="own_sounds_play">Spela %1$s</string>
+    <string name="own_sounds_stop">Stoppa %1$s</string>
+    <string name="own_sounds_no_picker">Telefonen har ingen filväljare att öppna</string>
+    <plurals name="own_sounds_count">
+        <item quantity="one">%d ljud</item>
+        <item quantity="other">%d ljud</item>
+    </plurals>
+    <plurals name="own_sounds_added">
+        <item quantity="one">%d ljud tillagt</item>
+        <item quantity="other">%d ljud tillagda</item>
+    </plurals>
+    <plurals name="own_sounds_skipped">
+        <item quantity="one">%d fil hoppades över: den går inte att läsa, är för stor eller har ett format som inte stöds</item>
+        <item quantity="other">%d filer hoppades över: de går inte att läsa, är för stora eller har ett format som inte stöds</item>
+    </plurals>
+    <string name="own_sounds_unreadable">En fil gick inte att läsa. Den kan vara skadad eller lösenordsskyddad.</string>
+    <string name="own_sounds_too_large">För mycket på en gång: ett paket får ha högst 1 000 ljud och 4 GB uppackat</string>
+    <string name="own_sounds_no_space">Det finns inte tillräckligt med ledigt utrymme på telefonen</string>
+    <string name="own_sounds_none">ZIP-filen har inga ljud som Klipp kan använda</string>
+    <string name="own_sounds_remove_title">Ta bort %1$s?</string>
+    <string name="own_sounds_remove_text">Ljuden raderas från Klipp. De som ett projekt använder ligger kvar. Filerna du importerade dem från rörs inte.</string>
+    <string name="own_sounds_remove">Ta bort</string>
+</resources>

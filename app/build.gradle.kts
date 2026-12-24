@@ -49,7 +49,7 @@ android {
         applicationId = "se.gendut.klipp"
         minSdk = 29
         targetSdk = 36
-        versionCode = 189
+        versionCode = 190
         versionName = "0.23.0-alpha.17"
         ndk { abiFilters += "arm64-v8a" }
         // speech recognition is always built optimized (the debug build's -O0 would be tens of times slower)
@@ -277,7 +277,9 @@ val checkNativeLibs = tasks.register<CheckNativeLibs>("checkNativeLibs") {
     names.set(listOf("libklipp_bridge.so", "libklipp_prores.so"))
     dir.set(layout.projectDirectory.dir("src/main/jniLibs/arm64-v8a"))
     val root = rootProject.layout.projectDirectory
-    bridgeSources.from(root.dir("rust/src"), root.dir("rust/models"), root.file("rust/Cargo.toml"), root.file("rust/Cargo.lock"))
+    bridgeSources.from(root.dir("rust/src"), root.dir("rust/models"), root.file("rust/Cargo.toml"), root.file("rust/Cargo.lock"),
+        root.dir("third_party/filmcraft/project/src"), root.dir("third_party/filmcraft/edit/src"),
+        root.dir("third_party/filmcraft/engine/src"))
     proresSources.from(listOf("klipp_prores.c", "prores_core.h", "ac3_core.h", "exports.map", "build.sh").map { root.file("tools/ffmpeg/$it") })
 }
 tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkNativeLibs) }

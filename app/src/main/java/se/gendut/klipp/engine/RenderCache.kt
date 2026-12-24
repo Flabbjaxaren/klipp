@@ -117,6 +117,8 @@ object RenderCache {
         val sources: Map<Uri, Uri> = emptyMap(),
         /** Test builds' prototype: its key is the prototype's (TimeMap) – installed only from a prototype run. */
         val timeMap: Boolean = false,
+        /** The files its key names (clips, freeze frames, a reversed clip's original): what tells whose its render is ([clearFor]). */
+        val media: Set<Uri> = emptySet(),
     )
 
     // 25: files written while a node kept the values of a LUT imported again under its name hold the old table under the new key
@@ -143,8 +145,102 @@ object RenderCache {
         val d = File(context.applicationContext.filesDir, "render").apply { mkdirs() }
         d.listFiles()?.filter { it.name.endsWith(".tmp") }?.forEach { it.delete() }
         d.listFiles()?.filter { it.name.endsWith(".mp4") && it.length() > 0 }?.forEach { f -> files[idOf(f.nameWithoutExtension)] = f }
+        loadMadeOf(d)
         dir = d
     }
+
+    // ------------------------------------------------------------------ whose the files are
+
+    /**
+     * Per file (its hash): the addresses of the project media it was made from. A file's name says nothing of that, and
+     * the folder is shared by all projects; without a note here (a file from before the notes, not played since) whose it
+     * is can't be told, and [clearFor] keeps it.
+     */
+    private val madeOf = ConcurrentHashMap<String, Set<String>>()
+    private const val MADE_OF = "sources.json"
+    private val noteWriter by lazy { java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "render-notes").apply { isDaemon = true } } }
+    private val noteQueued = java.util.concurrent.atomic.AtomicBoolean()
+
+    private fun loadMadeOf(d: File) {
+        runCatching {
+            val o = org.json.JSONObject(File(d, MADE_OF).readText())
+            for (h in o.keys()) o.optJSONArray(h)?.let { a -> madeOf[h] = (0 until a.length()).mapTo(HashSet()) { a.getString(it) } }
+        }
+    }
+
+    /** Notes that the file for [hash] is made from [media] (as playback names them; a ProRes intermediate: its original). */
+    private fun note(hash: String, media: Collection<Uri>) {
+        if (media.isEmpty() || madeOf.containsKey(hash)) return
+        madeOf[hash] = media.mapTo(HashSet()) { (ProRes.originalOf(it) ?: it).toString() }
+        // (written once for all that are noted meanwhile, never on the caller's – the main – thread)
+        if (noteQueued.compareAndSet(false, true)) noteWriter.execute { noteQueued.set(false); saveMadeOf() }
+    }
+
+    private fun saveMadeOf() = synchronized(madeOf) {
+        val d = dir ?: return@synchronized
+        runCatching {
+            val o = org.json.JSONObject()
+            for ((h, s) in madeOf) if (File(d, "$h.mp4").exists()) o.put(h, org.json.JSONArray(s))
+            val tmp = File(d, "$MADE_OF.tmp")
+            tmp.writeText(o.toString())
+            if (!tmp.renameTo(File(d, MADE_OF))) tmp.delete()
+        }
+        Unit
+    }
+
+    /** Held for the moment a rendered chunk is put in place, and while [clearFor] says what must not be any more. */
+    private val installLock = Any()
+    private var dropSerial = 0
+    private val dropped = HashMap<String, Int>()
+    private fun droppedSince(media: Collection<Uri>, begun: Int) =
+        media.any { (dropped[(ProRes.originalOf(it) ?: it).toString()] ?: 0) > begun }
+
+    /** The rendered files made from any of [sources] (addresses). */
+    private fun filesOf(sources: Set<String>): Map<String, File> = madeOf.filterValues { s -> s.any { it in sources } }.keys
+        .mapNotNull { h -> fileOf(h)?.takeIf { it.exists() }?.let { h to it } }.toMap()
+
+    /** The size of the files made from any of [sources]. */
+    internal fun sizeOf(sources: Set<String>): Long = filesOf(sources).values.sumOf { it.length() }
+
+    /** The open project's render under way stops at once and starts nothing more (the timeline is worked out again after [clearFor]). */
+    internal fun stopForClear() {
+        wanted = emptySet()
+        generation++
+        renderAll = false
+        renderRange = null
+    }
+
+    /**
+     * Deletes the files made from any of [sources] – addresses only one project links ([ProjectCaches]): a file's key
+     * names every address it was made from, so no other project can ever ask for these. The rest stay, also those whose
+     * sources aren't noted. A render under way of them is not put in place when it is done, and no join runs meanwhile
+     * (it would copy the pieces into a file of its own). Blocking: off the main thread; [cleared] is told on it after
+     * ([clearedFor]). The bytes freed.
+     */
+    internal fun clearFor(sources: Set<String>): Long = synchronized(joinLock) {
+        synchronized(installLock) { dropSerial++; for (s in sources) dropped[s] = dropSerial }
+        var freed = 0L
+        for ((h, f) in filesOf(sources)) {
+            val n = f.length()
+            if (!f.delete()) continue
+            freed += n
+            files.entries.removeIf { it.value == f }
+            madeOf.remove(h); formats.remove(h); wholeFiles.remove(h)
+        }
+        saveMadeOf()
+        freed
+    }
+
+    /** After [clearFor], on the main thread: the chunks are worked out and playback built again. */
+    internal fun clearedFor() { cleared++; revision++ }
+
+    /** Tests: [hash]'s file is made from [media]. */
+    internal fun noteForTest(hash: String, media: Collection<Uri>) = note(hash, media)
+    /** Tests: the folder in use (set once per process otherwise), and the notes read from it again (a restart). */
+    internal var dirForTest: File?
+        get() = dir
+        set(v) { dir = v }
+    internal fun reloadNotesForTest() { saveMadeOf(); madeOf.clear(); loadMadeOf(dir!!) }
 
     /** A transition's key, by the clips before and after it (its look, see TransitionLooks). */
     fun pairKey(from: Long, to: Long) = "$from>$to"
@@ -327,6 +423,7 @@ object RenderCache {
                 .append('|').append(r(a)).append('-').append(r(b)).append(plan.timeMap.token)
             var heavy = plan.layers.count { l -> l.segs.any { it.end > a + 1e-6 && it.start < b - 1e-6 } } > 1
             val sources = HashMap<Uri, Uri>()
+            val media = HashSet<Uri>()
             for ((li, l) in plan.layers.withIndex()) {
                 val segs = l.segs.filter { it.end > a + 1e-6 && it.start < b - 1e-6 }
                 if (segs.isEmpty()) continue
@@ -334,6 +431,10 @@ object RenderCache {
                 sb.append("|L").append(plan.layers.size - 1 - li)
                 if (segs.size > 1) heavy = true
                 for (sg in segs) {
+                    (sg.src as? SegSrc.Media)?.let { uriOf(it.item) }?.let { media += it }
+                    (sg.src as? SegSrc.Still)?.let { uriOf(it.item) }?.let { media += it }
+                    // (a reversed clip plays a file of Klipp's own: the project links the original it was made from)
+                    sg.clip?.let { uriOf(it.layoutItem ?: it.item) }?.let { media += it }
                     sb.append('[').append(r(sg.start)).append(',').append(r(sg.end)).append(',')
                     when (val s = sg.src) {
                         is SegSrc.Media -> {
@@ -361,7 +462,7 @@ object RenderCache {
             }
             val longer = plan.layers.flatMap { l -> l.segs.filter { it.end > a + 1e-6 && it.start < b - 1e-6 } }.singleOrNull()
                 ?.let { longerFiles(it, a, b, plan, gradeOf, gradeKeyOf, uriOf, srcOf, fps, short) }.orEmpty()
-            out += Chunk(a, b, sha1(sb.toString()), heavy, longer, sources, plan.timeMap.prototype)
+            out += Chunk(a, b, sha1(sb.toString()), heavy, longer, sources, plan.timeMap.prototype, media)
         }
         return out
     }
@@ -826,7 +927,7 @@ object RenderCache {
             val tmp = File(d, "$h.tmp")
             val ok = runCatching { concat(run.map { File(d, it.hash + ".mp4") to (it.a - run.first().a) }, tmp) }
                 .onFailure { se.gendut.klipp.CrashReport.note("pre-render: join: ${it.message}") }.isSuccess
-            if (ok && tmp.renameTo(out)) files[idOf(h)] = out else tmp.delete()
+            if (ok && tmp.renameTo(out)) { files[idOf(h)] = out; note(h, run.flatMap { it.media }) } else tmp.delete()
         }
     }
 
@@ -1056,8 +1157,16 @@ object RenderCache {
         }
         for (run in runs(ready)) {
             val joined = run.size > 1 && run.none { borrowed(it) != null } && exists(joinHash(run), lenOf(run))
-            if (joined) add(joinHash(run), run.first().a, run.last().b)
-            else for (c in run) borrowed(c)?.let { (h, at) -> add(h, c.a, c.b, at) } ?: add(c.hash, c.a, c.b)
+            // (each file played is noted with its sources: one from before the notes gets its own here)
+            if (joined) {
+                val h = joinHash(run)
+                if (!madeOf.containsKey(h)) note(h, run.flatMap { it.media })
+                add(h, run.first().a, run.last().b)
+            } else for (c in run) {
+                val (h, at) = borrowed(c) ?: (c.hash to 0.0)
+                note(h, c.media)
+                add(h, c.a, c.b, at)
+            }
         }
         return out
     }
@@ -1175,6 +1284,7 @@ object RenderCache {
                 // (a proxy that finished meanwhile – waited for here or not – gives the chunk another key: worked out again
                 // with the next list, which the proxy's revision brings)
                 if (sourcesMoved(c, short, s.sequence?.let { minOf(it.width, it.height) } ?: 0)) { done += c.b - c.a; continue }
+                val begun = synchronized(installLock) { dropSerial }
                 current = c.a to c.b
                 currentDone = 0f
                 // (a build is for one render: its effects keep count of the frames gone by – StartPinPlanner that the part's
@@ -1250,9 +1360,13 @@ object RenderCache {
                 // encode, before the file takes its key)
                 built.run?.publishable()?.let { e -> tmp.delete(); return Result.failure(e) }
                 val f = File(d, "${c.hash}.mp4")
-                if (!tmp.renameTo(f)) { tmp.delete(); return Result.failure(IllegalStateException("could not save")) }
-                wholeFiles[c.hash] = true
-                files[idOf(c.hash)] = f
+                // (null: its project's caches were cleared while it was rendered – not put back)
+                val put = synchronized(installLock) {
+                    if (droppedSince(c.media, begun)) null
+                    else tmp.renameTo(f).also { if (it) { wholeFiles[c.hash] = true; files[idOf(c.hash)] = f; note(c.hash, c.media) } }
+                }
+                if (put == null) { tmp.delete(); return Result.success(n) }
+                if (!put) { tmp.delete(); return Result.failure(IllegalStateException("could not save")) }
                 done += c.b - c.a
                 n++
                 progress = (done / total).toFloat()
@@ -1288,6 +1402,7 @@ object RenderCache {
         dir?.listFiles()?.forEach { it.delete() }
         files.clear()
         formats.clear()
+        madeOf.clear()
         states = states.map { it.copy(ready = false) }
         renderAll = false
         cleared++

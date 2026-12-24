@@ -249,6 +249,11 @@ fun ExportOptions(
             Choice(stringResource(R.string.exportui_profile_high), s.highProfile, true, "exp:high") { onChange(s.copy(highProfile = true)) }
             Choice(stringResource(R.string.exportui_profile_encoder), !s.highProfile, true, "exp:baseline") { onChange(s.copy(highProfile = false)) }
         }
+        // the phone whose ordinary encoder writes 480p with PAL primaries: the other encoder has no High (see SdEncoder)
+        val sd = se.gendut.klipp.engine.SdEncoder
+        if (sd.affected(android.os.Build.MANUFACTURER, android.os.Build.MODEL, android.os.Build.VERSION.SDK_INT) &&
+            minOf(plan.width, plan.height) == 480 && sd.wanted(plan.effective, plan.tenBit, plan.fps))
+            Note(stringResource(R.string.exportui_profile_sd_note, stringResource(R.string.exportui_profile_encoder)))
     }
 
         }

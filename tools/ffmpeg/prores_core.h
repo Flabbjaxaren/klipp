@@ -1,6 +1,6 @@
 /*
  * Klipp's ProRes import, the part around FFmpeg (GPL-3.0-or-later, like the rest of Klipp's native code; FFmpeg itself
- * is LGPL-2.1-or-later, see build.sh): reads a ProRes MOV from a file descriptor, decodes the picture with FFmpeg's
+ * is LGPL-2.1-or-later, see build.sh): reads a ProRes MOV (or CineForm, or an APV MP4) from a file descriptor, decodes the picture with FFmpeg's
  * ProRes decoder into the planes of the phone's video encoder (10-bit P010 or 8-bit 4:2:0), puts the camera's audio
  * tracks side by side into one track (a matrix: Klipp keeps every channel, in order), and writes the intermediate MOV (the encoder's HEVC + the mixed PCM) with FFmpeg's MOV muxer.
  * Shared by the JNI library (klipp_prores.c) and the speed check on a computer (bench.c).
@@ -281,11 +281,14 @@ static int kp_prepare(Kp *k, const char *out_path, int threads, const int *strea
     int ret;
     if (k->vidx < 0) return kp_failf(k, "the file has no picture");
     AVStream *vs = k->ic->streams[k->vidx];
-    /* CineForm (CFHD) goes the same way: its YUV 4:2:2 pictures are what kp_convert takes (its RGB kinds are refused there) */
+    /* CineForm (CFHD) goes the same way: its YUV 4:2:2 pictures are what kp_convert takes (its RGB kinds are refused there).
+     * APV (apv1, for phones without an APV decoder) too: planar YUV 4:2:2/4:2:0/4:4:4(+alpha, dropped), 10–16 bits;
+     * its 4:0:0 (gray) kind is refused by kp_convert. Every APV frame is an intra frame, like ProRes. */
     enum AVCodecID vid = vs->codecpar->codec_id;
-    if (vid != AV_CODEC_ID_PRORES && vid != AV_CODEC_ID_CFHD) return kp_failf(k, "the picture is not ProRes or CineForm");
+    if (vid != AV_CODEC_ID_PRORES && vid != AV_CODEC_ID_CFHD && vid != AV_CODEC_ID_APV)
+        return kp_failf(k, "the picture is not ProRes, CineForm or APV");
     const AVCodec *dec = avcodec_find_decoder(vid);
-    if (!dec) return kp_failf(k, "no ProRes decoder in this build");
+    if (!dec) return kp_failf(k, vid == AV_CODEC_ID_APV ? "no APV decoder in this build" : "no ProRes decoder in this build");
     k->vdec = avcodec_alloc_context3(dec);
     if (!k->vdec) return AVERROR(ENOMEM);
     if ((ret = avcodec_parameters_to_context(k->vdec, vs->codecpar)) < 0) return kp_fail(k, "ProRes decoder", ret);

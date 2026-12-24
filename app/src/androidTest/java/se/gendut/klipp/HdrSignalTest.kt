@@ -21,7 +21,8 @@ class HdrSignalTest {
         // Optional three-process test on an isolated gpuTest install. Preserve files across launches.
         val filmWide = InstrumentationRegistry.getArguments().getString("wideFilm") == "true"
         val wide = InstrumentationRegistry.getArguments().getString("wideGrade") == "true"
-        VideoPipeline.init(context)
+        HdrDevice.init(context)
+        HdrDevice.assumeHdrExport(pq = true)
         instrumentation.runOnMainSync { Proxies.init(context) }
         FrameHolds.init(context)
         Spektra.init(context)
