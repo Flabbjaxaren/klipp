@@ -92,6 +92,13 @@ internal class FineTrim(private val ppsDp: Float) {
             return fine + (1f - fine) * ((ppsDp - 8f) / 8f).coerceIn(0f, 1f)
         }
 
+        /**
+         * The points a dragged edge may catch on: zoomed out not where it started ([from], where the clip beside it
+         * ends or begins) – the reach there is as wide as a slow trim is long, and the edge never came loose.
+         */
+        fun points(all: List<Float>, from: Float, ppsDp: Float): List<Float> =
+            if (slowest(ppsDp) >= 1f) all else all.filter { abs(it - from) > 0.02f }
+
         fun gain(speedDp: Float, ppsDp: Float): Float {
             val t = ((speedDp - SLOW) / (FAST - SLOW)).coerceIn(0f, 1f)
             return slowest(ppsDp).let { it + (1f - it) * t * t * (3f - 2f * t) }

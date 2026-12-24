@@ -1735,7 +1735,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                         if (prevEnd != null) lo = max(lo, prevEnd)
                                     }
                                     var s = (orig.start + dt).coerceInSafe(lo, orig.end - minOf(FRAME, orig.length))
-                                    val snap = if (state.magnet) state.nearestSnap(listOf(s), candidates, thr) else null
+                                    val snap = if (state.magnet) state.nearestSnap(listOf(s), FineTrim.points(candidates, orig.start, pps / density.density), thr) else null
                                     if (snap != null) s = (s + snap.first).coerceInSafe(lo, orig.end - minOf(FRAME, orig.length))
                                     applySnap(snap)
                                     lastTarget = s
@@ -1788,7 +1788,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                         if (nextStart != null) hi = min(hi, nextStart)
                                     }
                                     var e = (orig.end + dt).coerceInSafe(orig.start + minOf(FRAME, orig.length), hi)
-                                    val snap = if (state.magnet) state.nearestSnap(listOf(e), candidates, thr) else null
+                                    val snap = if (state.magnet) state.nearestSnap(listOf(e), FineTrim.points(candidates, orig.end, pps / density.density), thr) else null
                                     if (snap != null) e = (e + snap.first).coerceInSafe(orig.start + minOf(FRAME, orig.length), hi)
                                     applySnap(snap)
                                     lastLen = e - orig.start

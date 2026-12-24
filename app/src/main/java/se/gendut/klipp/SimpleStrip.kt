@@ -834,7 +834,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
             // (the clip shown where it will land: at the snapped place)
             fun shownAt(c: Clip) = Offset(if (snapStart != null) (snapStart - c.start) * pps else movingDx, movingDy)
             // a trimmed edge snaps the same way (not to the playhead: it follows the edge while trimming)
-            fun snapTrim(c: Clip): (Float) -> Float? = { t -> edgesBut(c, false).minByOrNull { abs(it - t) }?.takeIf { abs(it - t) < snapSec * FineTrim.slowest(pps / density.density) } }
+            fun snapTrim(c: Clip, from: Float): (Float) -> Float? = { t -> FineTrim.points(edgesBut(c, false), from, pps / density.density).minByOrNull { abs(it - t) }?.takeIf { abs(it - t) < snapSec * FineTrim.slowest(pps / density.density) } }
             // more rows over the storyline than fit: it starts in view (the rows over it a swipe down away)
             val vscroll = rememberScrollState()
             val viewH = with(density) { maxHeight.toPx() }
@@ -1093,7 +1093,7 @@ internal fun SimpleStrip(state: EditorState, modifier: Modifier = Modifier) {
                             state, selected, startEdge, pps, side,
                             top = if (inLine || lane == null) mainTop - 6.dp else laneY(lane) - 4.dp,
                             height = if (inLine || lane == null) MAIN_H + 12.dp else LANE_H + 8.dp,
-                            snap = snapTrim(selected),
+                            snap = snapTrim(selected, if (startEdge) selected.start else selected.end),
                             onBlocked = { b -> haptics.heavy(); blocked = b; blockedEdge = selected.id to startEdge },
                             onDrag = { d -> dragEdge = startEdge; dragDelta = d },
                             onEnd = { dragEdge = null; dragDelta = 0f },

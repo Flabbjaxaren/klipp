@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
@@ -118,5 +119,32 @@ class EdgeLoupeTest {
         rule.mainClock.advanceTimeBy(1000)
         rule.waitForIdle()
         assertEquals(0, rule.onAllNodesWithTag("edgeLoupe").fetchSemanticsNodes().size)
+    }
+
+    /** The whole film in view and a slow drag: the edge moves a little – it was caught where it started and nothing was trimmed. */
+    @Test fun aSlowTrimZoomedOutComesLoose() {
+        val state = EditorState().apply { props = FakeProps(); playhead = 3f }
+        // (a long film: about 3 dp a second)
+        state.commit(state.clips + state.clips.first { it.track == state.tracks.v1Row }.copy(id = 900, start = 100f, length = 8f))
+        rule.setContent { KlippTheme { KlippApp(state, AppUi()) } }
+        rule.waitForIdle()
+        rule.runOnIdle { state.switchMode(true) }
+        rule.waitForIdle()
+        if (rule.onAllNodesWithTag("simpleStrip:overview").fetchSemanticsNodes().isNotEmpty()) rule.onNodeWithTag("simpleStrip:overview").performClick()
+        rule.waitForIdle()
+        val c = state.clips.filter { it.track == state.tracks.v1Row }.sortedBy { it.start }.first()
+        rule.runOnIdle { state.selected = c.id }
+        rule.waitForIdle()
+        rule.onNodeWithTag("simpleHandle:end").performTouchInput {
+            down(center); for (i in 1..100) { advanceEventTime(30); moveBy(Offset(-0.25f * density, 0f)) }; up()
+        }
+        rule.waitForIdle()
+        val cut = c.length - state.clips.first { it.id == c.id }.length
+        assertTrue("trimmed a little: $cut", cut > 0.03f && cut < 1.5f)
+    }
+
+    @Test fun zoomedInItCatchesWhereItStartedAsBefore() {
+        assertEquals(listOf(0f, 5f, 9f), FineTrim.points(listOf(0f, 5f, 9f), 5f, 16f))
+        assertEquals(listOf(0f, 9f), FineTrim.points(listOf(0f, 5f, 9f), 5f, 4f))
     }
 }
