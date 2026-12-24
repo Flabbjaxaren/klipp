@@ -4,10 +4,12 @@ A multi-track video editor for Android phones, built for touch. A Kotlin/Jetpack
 [FilmCraft](https://github.com/storytold/filmcraft) editing engine (Rust, via JNI); playback and export with Media3.
 
 <p align="center">
-  <img src="docs/screenshots/edit.png" width="24%" alt="The edit page: a title, captions, video and two audio tracks on the timeline">
-  <img src="docs/screenshots/title.png" width="24%" alt="Add › Title: a preview, then the text, then the look">
-  <img src="docs/screenshots/captions.png" width="24%" alt="Add › Captions: write a line and it goes in at the playhead">
-  <img src="docs/screenshots/color.png" width="24%" alt="The color page: color wheels with the clips of the timeline above">
+  <img src="docs/screenshots/edit.png" width="32%" alt="The edit page: a title, captions, video and two audio tracks on the timeline">
+  <img src="docs/screenshots/trim.png" width="32%" alt="Trimming: a loupe shows the edge large above the clip, and the picture shows both sides of the cut">
+  <img src="docs/screenshots/graph.png" width="32%" alt="A clip's picture: its scale as a keyframe curve">
+  <img src="docs/screenshots/captions.png" width="32%" alt="Captions: the style in a low sheet, with the picture in view above it">
+  <img src="docs/screenshots/title.png" width="32%" alt="Add › Title: a preview, then the text, then the look">
+  <img src="docs/screenshots/color.png" width="32%" alt="The color page: color wheels with the clips of the timeline above">
 </p>
 
 > 🚧 **Status:** a hobby project in active development. Android 10+ (arm64). Tested on a **vivo X300 Ultra** and a
