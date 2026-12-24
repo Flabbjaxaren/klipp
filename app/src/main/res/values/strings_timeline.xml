@@ -22,6 +22,9 @@
     <string name="timeline_show_track">Show track</string>
     <string name="timeline_unmute">Unmute</string>
     <string name="timeline_mute_track">Mute track</string>
+    <string name="timeline_edge_start">Start of %1$s</string>
+    <string name="timeline_edge_end">End of %1$s</string>
+    <string name="timeline_edge_cut">%1$s | %2$s</string>
     <string name="timeline_track_locked">The track is locked</string>
     <string name="timeline_clip_off_prefix">OFF ·\u0020</string>
     <string name="timeline_lock_track">Lock track</string>

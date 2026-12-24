@@ -179,6 +179,7 @@ object HelpTexts {
         "capsPart:write" to R.string.help_caps_part_write,
         "capsPart:speech" to R.string.help_caps_part_speech,
         "capsPart:style" to R.string.help_caps_part_style,
+        "capsPart:file" to R.string.help_caps_part_file,
         "capSize" to R.string.help_cap_size,
         "capOutline" to R.string.help_cap_outline,
         "capWords" to R.string.help_cap_words,

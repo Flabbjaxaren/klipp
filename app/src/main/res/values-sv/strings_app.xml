@@ -79,8 +79,6 @@
     <string name="app_undone">Ångrat</string>
     <string name="app_redone">Gjort om</string>
     <string name="app_prototype_mode">Prototypläge</string>
-    <string name="app_gesture_three">Svep = byt läge · tryck = gör om</string>
-    <string name="app_gesture_three_taken">Svep med ett finger på lägesflikarna i stället.</string>
     <string name="app_gesture_two">Nyp = zooma · tryck = ångra</string>
     <string name="app_new_project_title">Nytt projekt?</string>
     <string name="app_new_project_text">Det nuvarande projektet sparas i arkivet och du börjar med en tom tidslinje.</string>

@@ -14,13 +14,13 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The three-finger swipe between the modes (F0719) when the fingers don't come and go together, and the finger taps when
- * the system takes the gesture away. The window is 360 dp wide, as the OnePlus 12's. (The plain swipe: KlippUiTest.)
+ * The finger taps anywhere in the editor: two fingers undo; three do nothing at all (many phones keep them for themselves);
+ * fingers the system takes away are no tap.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "sv-w360dp-h792dp-xxhdpi")
-class ThreeFingerSwipeTest {
+class FingerTapsTest {
     @get:Rule val rule = createComposeRule()
 
     private fun setUp(): Pair<EditorState, AppUi> {
@@ -31,47 +31,32 @@ class ThreeFingerSwipeTest {
         return state to ui
     }
 
-    /** A slow swipe (too slow to count as a flick) of [across] of the width; finger 1 is lost at step [loseAt] of 60. */
-    private fun slowSwipe(from: List<Float>, across: Float, loseAt: Int = -1) = rule.onRoot().performTouchInput {
-        val y = height * 0.75f
-        val down = from.indices.toMutableList()
-        down.forEach { down(it, Offset(width * from[it], y)) }
-        for (s in 1..60) {
-            if (s == loseAt) { up(1); down.remove(1) }
-            down.forEach { updatePointerTo(it, Offset(width * (from[it] + across * s / 60), y)) }
-            move(delayMillis = 40)
-        }
-        down.forEach { up(it) }
-    }
-
-    @Test fun aSlowSwipeChangesModeAndBack() {
-        val (_, ui) = setUp()
-        slowSwipe(listOf(0.6f, 0.7f, 0.8f), -0.45f)
+    /** Three fingers swiped or tapped: the page, the clips and the undo steps stay as they are. */
+    @Test fun threeFingersDoNothing() {
+        val (state, ui) = setUp()
+        val before = state.clips.size
+        rule.runOnIdle { state.split(2L, 10f); state.undo() }
         rule.waitForIdle()
-        assertEquals(1f, ui.page.value, 0.01f)
-        slowSwipe(listOf(0.2f, 0.3f, 0.4f), 0.45f)
-        rule.waitForIdle()
-        assertEquals(0f, ui.page.value, 0.01f)
-    }
-
-    /** The screen loses one finger early on: the other two carry the swipe through. */
-    @Test fun aFingerLostOnTheWayDoesntEndTheSwipe() {
-        val (_, ui) = setUp()
-        slowSwipe(listOf(0.6f, 0.7f, 0.8f), -0.45f, loseAt = 10)
-        rule.waitForIdle()
-        assertEquals(1f, ui.page.value, 0.01f)
-    }
-
-    /** Two more fingers landing far to the left move the fingers' middle, not the hand. */
-    @Test fun moreFingersLandingIsNoSwipe() {
-        val (_, ui) = setUp()
+        assertEquals(before, state.clips.size)
         rule.onRoot().performTouchInput {
             val y = height * 0.75f
-            listOf(0.8f, 0.85f, 0.9f, 0.1f, 0.15f).forEachIndexed { i, x -> down(i, Offset(width * x, y)); advanceEventTime(30) }
-            for (i in 0..4) up(i)
+            val xs = listOf(0.6f, 0.7f, 0.8f)
+            xs.forEachIndexed { i, x -> down(i, Offset(width * x, y)) }
+            for (s in 1..15) { xs.forEachIndexed { i, x -> updatePointerTo(i, Offset(width * (x - 0.45f * s / 15), y)) }; move() }
+            for (i in 0..2) up(i)
         }
         rule.waitForIdle()
         assertEquals(0f, ui.page.value, 0.01f)
+        rule.onNodeWithTag("timeline").performTouchInput {
+            for (i in 0..2) down(i, center + Offset(i * 120f - 120f, 0f))
+            advanceEventTime(60)
+            for (i in 0..2) up(i)
+        }
+        rule.waitForIdle()
+        assertEquals("not redone, not undone", before, state.clips.size)
+        rule.runOnIdle { state.redo() }
+        rule.waitForIdle()
+        assertEquals("the undone step is still there to redo", before + 1, state.clips.size)
     }
 
     /** ACTION_CANCEL with two or three fingers down is no tap: nothing is undone, nothing redone. */

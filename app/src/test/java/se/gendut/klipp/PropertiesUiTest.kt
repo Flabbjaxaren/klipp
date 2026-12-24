@@ -361,10 +361,10 @@ class PropertiesUiTest {
         rule.runOnUiThread { captionsSheet = true }
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("$dir/24b_undertexter.png")
-        // the captions sheet in parts: importing a file is under Write, the captions themselves under In the project
-        rule.onNodeWithTag("capsPart:write").performClick()
+        // the captions sheet in parts: importing a file is under File, the captions themselves under In the project
+        rule.onNodeWithTag("capsPart:file").performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("Importera SRT / VTT").performScrollTo().performClick()
+        rule.onNodeWithText("Importera fil").performScrollTo().performClick()
         rule.onNodeWithTag("capsPart:existing").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Första raden").performScrollTo().performClick()

@@ -5389,6 +5389,9 @@ class ProjectController(
         }
     }
 
+    /** A caption file is in: the track it became. */
+    var onCaptionsImported: ((Long) -> Unit)? = null
+
     /** Reads SRT/VTT: copied to the app's cache (the engine reads the file by path). */
     fun importCaptionsFrom(uri: Uri) = scope.launch { editLock.withLock {
         try {
@@ -5400,8 +5403,10 @@ class ProjectController(
                 context.contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
             }
             if (snapshot.sequence == null) newProvisionalSequence()
+            val before = snapshot.sequence?.captionTracks.orEmpty().map { it.id }.toSet()
             val r = engine.exec("captions.import", JSONObject().put("path", f.absolutePath).put("name", name.substringBeforeLast('.')))
             refresh()
+            snapshot.sequence?.captionTracks?.lastOrNull { it.id !in before }?.let { onCaptionsImported?.invoke(it.id) }
             onMessage(r.optInt("captions").let { n -> Str.p(R.plurals.projectcontroller_captions_imported, n, n) })
         } catch (e: Exception) {
             onMessage(Str.t(R.string.projectcontroller_captions_read_failed, e.message.orEmpty()))

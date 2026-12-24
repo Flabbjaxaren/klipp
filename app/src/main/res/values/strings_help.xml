@@ -11,7 +11,7 @@
     <string name="help_mode_link">A clip and its own sound are selected, moved and cut together. Turn it off to move or trim only one of them.</string>
     <string name="help_marker_add">Puts a marker where the playhead stands – a place to find again and to snap to. On a marker, it takes it away.</string>
     <string name="help_undo">Takes back the last change. A tap with two fingers on the timeline does the same.</string>
-    <string name="help_redo">Makes the change you took back again. A tap with three fingers on the timeline does the same.</string>
+    <string name="help_redo">Makes the change you took back again.</string>
     <!-- color page: the tools -->
     <string name="help_editor_hjul">The color wheels. Primaries: Lift for the darks, Gamma for the midtones, Gain for the brights and Offset for every tone at once. Log: shadows, midtones and highlights with ranges you set – made for log footage.</string>
     <string name="help_editor_kurvor">Curves for brightness and for red, green and blue, and the hue and saturation curves (such as Hue vs Sat) to change one color range. The dropper finds a color from the picture on the curve.</string>
@@ -160,7 +160,8 @@
     <string name="help_cap_tab_place">Where the captions sit – top, middle, below the middle or bottom – and their alignment, line width and distance from the edge. The caption under the playhead can also be dragged in the picture, and its side handles set the line width.</string>
     <string name="help_cap_tab_words">Marks the word being spoken in a color of its own, and sets how many words show at once. Needs word times from the speech.</string>
     <string name="help_caps_part_existing">The captions that are already in the project, line by line.</string>
-    <string name="help_caps_part_write">Type captions yourself: each line goes in at the playhead and the next follows on. An SRT or VTT file can be imported here too.</string>
+    <string name="help_caps_part_write">Type captions yourself: each line goes in at the playhead and the next follows on.</string>
+    <string name="help_caps_part_file">Import captions from an SRT or VTT file, or save a caption track as an SRT file.</string>
     <string name="help_caps_part_speech">Makes captions from the speech in the clips, transcribed on the phone. Pick the spoken language for the best result.</string>
     <string name="help_caps_part_style">How the captions look and where they sit, for the whole caption track.</string>
     <string name="help_cap_size">The captions\' text size in pixels (16–160), for every line on the caption track.</string>

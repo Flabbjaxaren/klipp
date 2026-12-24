@@ -31,7 +31,6 @@
     <string name="titleui_tpl_desc_free">Egen text, var som helst</string>
     <string name="titleui_template">Mall</string>
     <string name="titleui_entrance">Kommer in</string>
-    <string name="titleui_import_captions">Importera SRT / VTT</string>
     <string name="titleui_captions_hint">Undertexterna visas i bilden och bränns in vid export.</string>
     <string name="titleui_add_at">Lägg till vid %1$s</string>
     <string name="titleui_size">Storlek</string>
@@ -230,11 +229,17 @@
     <string name="titleui_caps_write_hint">Skriv det som sägs. Raden läggs vid spelhuvudet och blir %1$s s lång; sedan flyttas spelhuvudet till dess slut, så att nästa rad kommer efter.</string>
     <string name="titleui_caps_write_placeholder">Det som sägs här…</string>
     <string name="titleui_caps_write_track">Läggs i spåret</string>
-    <string name="titleui_caps_import_title">Har du redan en undertextfil?</string>
-    <string name="titleui_caps_import_hint">En SRT- eller VTT-fil blir ett eget undertextspår.</string>
-    <string name="titleui_caps_export_title">Behöver du undertexterna som fil?</string>
-    <string name="titleui_caps_export_hint">Spåret som är valt ovan sparas som en SRT-fil, där du väljer.</string>
-    <string name="titleui_export_captions_srt">Exportera SRT</string>
+    <string name="titleui_caps_file">Fil</string>
+    <string name="titleui_caps_file_import">Importera fil</string>
+    <string name="titleui_caps_file_import_hint">SRT eller VTT. Blir ett eget undertextspår.</string>
+    <string name="titleui_caps_file_save">Spara som SRT</string>
+    <string name="titleui_caps_file_save_none">Inga undertexter att spara än</string>
+    <string name="titleui_caps_file_track">Spår att spara</string>
+    <string name="titleui_caps_file_note">Du väljer var filen sparas. Tiderna följer filmen som den är nu.</string>
+    <plurals name="titleui_caps_file_lines">
+        <item quantity="one">%1$d rad på spåret %2$s</item>
+        <item quantity="other">%1$d rader på spåret %2$s</item>
+    </plurals>
     <string name="titleui_caps_none">Inga undertexter än. Skapa dem från talet, eller skriv dem själv.</string>
     <string name="titleui_caps_list">Undertexter</string>
     <string name="titleui_caps_write_slot">Läggs in %1$s – %2$s</string>

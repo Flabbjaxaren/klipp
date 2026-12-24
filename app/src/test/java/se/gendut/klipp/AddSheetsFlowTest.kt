@@ -159,7 +159,12 @@ class AddSheetsFlowTest {
         // the playhead at its end, the field empty for the next line
         assertEquals(5f, st.playhead, 0.001f)
         assertEquals("", st.captionDraft)
-        // the file import is here too
-        assertEquals(1, rule.onAllNodesWithTag("capsImport").fetchSemanticsNodes().size)
+        // files have a tab of their own: nothing to save until there are captions, and an import is asked for there
+        assertEquals(0, rule.onAllNodesWithTag("capsImport").fetchSemanticsNodes().size)
+        rule.onNodeWithTag("capsPart:file").performClick()
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/shots/93_undertexter_fil.png")
+        rule.onNodeWithTag("capsImport").performClick()
+        rule.waitForIdle()
     }
 }

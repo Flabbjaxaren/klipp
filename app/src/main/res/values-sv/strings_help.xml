@@ -11,7 +11,7 @@
     <string name="help_mode_link">Ett klipp och dess eget ljud markeras, flyttas och klipps tillsammans. Stäng av för att flytta eller trimma bara det ena.</string>
     <string name="help_marker_add">Sätter en markör där spelhuvudet står – ett ställe att hitta tillbaka till och fästa mot. Står du på en markör tas den bort.</string>
     <string name="help_undo">Tar tillbaka den senaste ändringen. Ett tryck med två fingrar på tidslinjen gör samma sak.</string>
-    <string name="help_redo">Gör om ändringen du ångrade. Ett tryck med tre fingrar på tidslinjen gör samma sak.</string>
+    <string name="help_redo">Gör om ändringen du ångrade.</string>
     <!-- color page: the tools -->
     <string name="help_editor_hjul">Färghjulen. Primärer: Lift för de mörka partierna, Gamma för mellantonerna, Gain för de ljusa och Offset för alla toner på en gång. Log: skuggor, mellantoner och högdagrar med gränser du ställer själv – gjort för log-material.</string>
     <string name="help_editor_kurvor">Kurvor för ljushet och för rött, grönt och blått, och nyans- och mättnadskurvorna (som Nyans mot mättnad) för att ändra ett enskilt färgområde. Pipetten hittar en färg ur bilden på kurvan.</string>
@@ -160,7 +160,8 @@
     <string name="help_cap_tab_place">Var undertexterna ligger – uppe, i mitten, under mitten eller nere – och deras justering, radbredd och avstånd från kanten. Undertexten vid spelhuvudet kan också dras i bilden, och handtagen på dess sidor ställer radbredden.</string>
     <string name="help_cap_tab_words">Markerar ordet som sägs med en egen färg och ställer hur många ord som visas åt gången. Kräver ordtider från talet.</string>
     <string name="help_caps_part_existing">Undertexterna som redan finns i projektet, rad för rad.</string>
-    <string name="help_caps_part_write">Skriv undertexter själv: varje rad läggs in vid spelhuvudet och nästa följer efter. Här kan du också importera en SRT- eller VTT-fil.</string>
+    <string name="help_caps_part_write">Skriv undertexter själv: varje rad läggs in vid spelhuvudet och nästa följer efter.</string>
+    <string name="help_caps_part_file">Importera undertexter från en SRT- eller VTT-fil, eller spara ett undertextspår som SRT-fil.</string>
     <string name="help_caps_part_speech">Gör undertexter av talet i klippen, transkriberat i telefonen. Välj det talade språket för bäst resultat.</string>
     <string name="help_caps_part_style">Hur undertexterna ser ut och var de ligger, för hela undertextspåret.</string>
     <string name="help_cap_size">Undertexternas textstorlek i pixlar (16–160), för varje rad på undertextspåret.</string>

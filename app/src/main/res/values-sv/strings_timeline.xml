@@ -22,6 +22,9 @@
     <string name="timeline_show_track">Visa spåret</string>
     <string name="timeline_unmute">Slå på ljudet</string>
     <string name="timeline_mute_track">Tysta spåret</string>
+    <string name="timeline_edge_start">Början av %1$s</string>
+    <string name="timeline_edge_end">Slutet av %1$s</string>
+    <string name="timeline_edge_cut">%1$s | %2$s</string>
     <string name="timeline_track_locked">Spåret är låst</string>
     <string name="timeline_clip_off_prefix">AV ·\u0020</string>
     <string name="timeline_lock_track">Lås spåret</string>

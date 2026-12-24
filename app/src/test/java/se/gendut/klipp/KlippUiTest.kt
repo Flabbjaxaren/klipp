@@ -122,18 +122,9 @@ class KlippUiTest {
     }
 
     @Test
-    fun threeFingerSwipeChangesMode() {
+    fun theColorPageAndALook() {
         val (_, ui) = setUp()
-        rule.onRoot().performTouchInput {
-            val y = height * 0.75f
-            val xs = listOf(width * 0.6f, width * 0.7f, width * 0.8f)
-            xs.forEachIndexed { i, x -> down(i, Offset(x, y)) }
-            for (s in 1..15) {
-                xs.forEachIndexed { i, x -> updatePointerTo(i, Offset(x - width * 0.45f * s / 15, y)) }
-                move()
-            }
-            xs.indices.forEach { up(it) }
-        }
+        rule.onNodeWithTag("modeTab:1").performClick()
         rule.waitForIdle()
         assertEquals(1f, ui.page.value, 0.01f)
         rule.onRoot().captureRoboImage("$dir/06_farg.png")

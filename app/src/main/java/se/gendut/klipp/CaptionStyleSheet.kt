@@ -86,7 +86,7 @@ internal object CaptionLines {
 }
 
 /**
- * The captions sheet's head while the style shows: its four parts as words on one row (the chosen one on the accent's
+ * The captions sheet's head while the style shows: its five parts as words on one row (the chosen one on the accent's
  * soft color) and Done – in place of the title and the tabs with icons, which took a third of the low sheet.
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -100,6 +100,7 @@ internal fun CaptionStyleHead(part: CaptionsPart, onPart: (CaptionsPart) -> Unit
                 Triple(CaptionsPart.WRITE, stringResource(R.string.titleui_caps_write), "capsPart:write"),
                 Triple(CaptionsPart.SPEECH, stringResource(R.string.titleui_caps_from_speech), "capsPart:speech"),
                 Triple(CaptionsPart.STYLE, stringResource(R.string.captionstyle_title), "capsPart:style"),
+                Triple(CaptionsPart.FILE, stringResource(R.string.titleui_caps_file), "capsPart:file"),
             )) {
                 val on = p == part
                 Box(

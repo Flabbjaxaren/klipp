@@ -825,6 +825,8 @@ class EditorState(initial: List<Clip> = initialClips()) {
     var freshCaption by mutableStateOf<Long?>(null)
     /** The caption track the overview's style applies to, when there are several (see captionStyleTrack). */
     var captionTrack by mutableStateOf<Long?>(null)
+    /** Counts the caption files imported (the captions sheet goes on to the new track, [captionTrack]). */
+    var captionImports by mutableIntStateOf(0)
     /**
      * A sheet pinned to its content's height shows (the caption style; dp, the system bar under it not counted): the
      * picture fits itself into the room above it.

@@ -367,8 +367,8 @@ internal fun TitlesTab(state: EditorState, backend: PropsBackend, onEdit: () -> 
     } else TitlesOnTimeline(state, onEdit)
 }
 
-/** The captions sheet's parts: those in the project, written by hand (or imported), made from the speech, and the style. */
-enum class CaptionsPart { EXISTING, WRITE, SPEECH, STYLE }
+/** The captions sheet's parts: those in the project, written by hand, made from the speech, the style, and caption files (in and out). */
+enum class CaptionsPart { EXISTING, WRITE, SPEECH, STYLE, FILE }
 
 @Composable
 internal fun CaptionTabs(state: EditorState, part: CaptionsPart, onPart: (CaptionsPart) -> Unit) {
@@ -377,6 +377,7 @@ internal fun CaptionTabs(state: EditorState, part: CaptionsPart, onPart: (Captio
         ToolTab(stringResource(R.string.titleui_caps_write), Ic.Pencil, "capsPart:write"),
         ToolTab(stringResource(R.string.titleui_caps_from_speech), Ic.Mic, "capsPart:speech"),
         ToolTab(stringResource(R.string.captionstyle_title), Ic.Text, "capsPart:style"),
+        ToolTab(stringResource(R.string.titleui_caps_file), Ic.File, "capsPart:file"),
     ), part.ordinal, { onPart(CaptionsPart.entries[it]) }, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
 }
 
@@ -401,6 +402,7 @@ internal fun CaptionsPartContent(state: EditorState, backend: PropsBackend, part
         CaptionsPart.WRITE -> CaptionsWrite(state, backend)
         CaptionsPart.EXISTING -> CaptionsExisting(state, backend, onPart, onEdit) { onPart(CaptionsPart.STYLE) }
         CaptionsPart.STYLE -> CaptionsStylePart(state, backend, onPart)
+        CaptionsPart.FILE -> CaptionsFile(state, backend, onPart)
     }
 }
 
@@ -415,7 +417,7 @@ internal fun CaptionsTab(state: EditorState, backend: PropsBackend, onEdit: () -
 
 /**
  * Write captions by hand: type a line, add it at the playhead – the playhead then goes to its end, so the next line
- * follows on. (A file of captions is imported here too: it becomes a track of its own.)
+ * follows on.
  */
 @Composable
 internal fun CaptionsWrite(state: EditorState, backend: PropsBackend) {
@@ -438,17 +440,6 @@ internal fun CaptionsWrite(state: EditorState, backend: PropsBackend) {
     // which track the line goes to – always said (a new one is made, with a name of its own, when there is none)
     val tracks = backend.captionTracks
     CaptionTrackPicker(state, backend, tracks, captionEditTrack(state, tracks), stringResource(R.string.captiontracks_target))
-    SectionLabel(stringResource(R.string.titleui_caps_import_title))
-    Text(stringResource(R.string.titleui_caps_import_hint), color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
-    PillButton(stringResource(R.string.titleui_import_captions), { haptics.tick(); backend.importCaptions() },
-        Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("capsImport"), icon = Ic.Download, filled = false)
-    // the track chosen above, saved as an .srt file
-    val exportTrack = captionEditTrack(state, tracks)
-    val exportCount = tracks.firstOrNull { it.id == exportTrack }?.count ?: 0
-    SectionLabel(stringResource(R.string.titleui_caps_export_title))
-    Text(stringResource(R.string.titleui_caps_export_hint), color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
-    PillButton(stringResource(R.string.titleui_export_captions_srt), { haptics.tick(); exportTrack?.let { backend.exportCaptionsSrt(it) } },
-        Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("capsExportSrt"), icon = Ic.Export, filled = false, enabled = exportTrack != null && exportCount > 0)
 }
 
 /** Add the line being written at the playhead – below the sheet's content, always in view. */

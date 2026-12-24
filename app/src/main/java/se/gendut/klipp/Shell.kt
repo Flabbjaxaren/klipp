@@ -421,7 +421,12 @@ internal fun EditPage(
     // (simple mode has no transcript view: the button confused – the strip is its only view)
     val placing = state.placementView
     val inTranscript = placing == null && transcript != null && state.editView == EditView.TRANSCRIPT && !state.simple
-    Column(Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(K.Surface)) {
+    // (with the tool row on top nothing lies in the round corners, and nothing is cut off: the loupe over a trimmed edge
+    // reaches up over the transport)
+    val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    val rowGoing by remember(state) { androidx.compose.runtime.derivedStateOf { state.sideTransport > 0f } }
+    val toolRow = placing == null && !state.typingInPanel && !rowGoing
+    Column(Modifier.fillMaxSize().then(if (toolRow) Modifier else Modifier.clip(sheetShape)).background(K.Surface, sheetShape)) {
       // the row's room: on a narrow phone the tool shows its icon only (its name is in its menu and read out)
       // (typing in a panel over the timeline: the row steps aside, the panel's text field gets its room)
       // (the clip sheet in a portrait project takes the row's place, the picture growing over it: see App.kt)

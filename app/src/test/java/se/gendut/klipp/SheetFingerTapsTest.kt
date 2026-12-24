@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Two-finger tap = undo and three-finger tap = redo inside the Add sheets too, as on the edit page. The sheets are part of
+ * Two-finger tap = undo inside the Add sheets too, as on the edit page. The sheets are part of
  * the editor (docked sheets), so the editor's own finger taps reach them.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -29,9 +29,9 @@ class SheetFingerTapsTest {
         for (i in 0 until fingers) up(i)
     }
 
-    @Test fun twoFingersUndoAndThreeRedoInsideTheTitleSheet() = inSheet("add:title", "titleSheet")
+    @Test fun twoFingersUndoInsideTheTitleSheet() = inSheet("add:title", "titleSheet")
 
-    @Test fun twoFingersUndoAndThreeRedoInsideTheCaptionsSheet() = inSheet("add:captions", "captionsSheet")
+    @Test fun twoFingersUndoInsideTheCaptionsSheet() = inSheet("add:captions", "captionsSheet")
 
     private fun inSheet(button: String, sheet: String) {
         val state = EditorState().apply { props = FakeProps() }  // the Title sheet needs a backend for its properties
@@ -52,7 +52,7 @@ class SheetFingerTapsTest {
         assertEquals("undone inside the sheet", before, state.clips.size)
         tap(sheet, 3)
         rule.waitForIdle()
-        assertEquals("redone inside the sheet", after, state.clips.size)
+        assertEquals("three fingers do nothing", before, state.clips.size)
         rule.onNodeWithTag(sheet).assertExists()
     }
 }

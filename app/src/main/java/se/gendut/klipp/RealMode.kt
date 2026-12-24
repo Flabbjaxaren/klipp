@@ -133,13 +133,14 @@ object Thumbs {
     /** Tests: the pictures come from here instead of the files. */
     @Volatile internal var testSource: ((Uri, Double) -> ImageBitmap?)? = null
 
-    suspend fun load(context: Context, uri0: Uri, atSec: Double = 1.0): ImageBitmap? {
+    /** [exact]: the frame at [atSec] itself (a freeze frame), not the nearest one that is quick to read. */
+    suspend fun load(context: Context, uri0: Uri, atSec: Double = 1.0, exact: Boolean = false): ImageBitmap? {
         testSource?.let { return it(uri0, atSec) }
         // the proxy when there is one (1080p, dense keyframes) – much cheaper than the 4K original
         val uri = se.gendut.klipp.engine.Proxies.videoUri(uri0)
         // (a picture is the same at every time: one entry)
         val picture = se.gendut.klipp.engine.Stills.isStillFile(uri0)
-        val key = if (picture) "$uri0@still" else "$uri0@${"%.1f".format(java.util.Locale.ROOT, atSec)}"
+        val key = if (picture) "$uri0@still" else if (exact) "$uri0@${(atSec * 1_000_000).toLong()}us" else "$uri0@${"%.1f".format(java.util.Locale.ROOT, atSec)}"
         synchronized(cache) { cache[key] }?.let { return it }
         val img = withContext(worker) {
             synchronized(cache) { cache[key] }?.let { return@withContext it }
@@ -151,9 +152,10 @@ object Thumbs {
                     MediaMetadataRetriever().also { m -> try { m.setSource(context, uri) } catch (e: Exception) { m.release(); throw e } }
                 }
                 val us = (atSec * 1_000_000).toLong()
+                val near = if (exact) MediaMetadataRetriever.OPTION_CLOSEST else MediaMetadataRetriever.OPTION_CLOSEST_SYNC
                 // scaled down directly in the decoder (no full-resolution image in the app's memory)
-                val f = if (android.os.Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 240, 240)
-                else r.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { b -> Bitmap.createScaledBitmap(b, 240, (240f * b.height / b.width).toInt().coerceAtLeast(1), true).also { if (it !== b) b.recycle() } }
+                val f = if (android.os.Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(us, near, 240, 240)
+                else r.getFrameAtTime(us, near)?.let { b -> Bitmap.createScaledBitmap(b, 240, (240f * b.height / b.width).toInt().coerceAtLeast(1), true).also { if (it !== b) b.recycle() } }
                 se.gendut.klipp.engine.Headroom.fix(uri, f)?.asImageBitmap()
             }.getOrNull()
         } ?: return null

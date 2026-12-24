@@ -79,8 +79,6 @@
     <string name="app_undone">Undone</string>
     <string name="app_redone">Redone</string>
     <string name="app_prototype_mode">Prototype mode</string>
-    <string name="app_gesture_three">Swipe = switch mode · tap = redo</string>
-    <string name="app_gesture_three_taken">Swipe with one finger on the mode tabs instead.</string>
     <string name="app_gesture_two">Pinch = zoom · tap = undo</string>
     <string name="app_new_project_title">New project?</string>
     <string name="app_new_project_text">The current project is saved in the archive and you start with an empty timeline.</string>

@@ -108,6 +108,7 @@ object Ic {
     /** Export: out of the box, upwards. */
     /** Three points joined: send a finished file on. */
     val Share = stroke("share", "M18 8a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2z", "M6 14.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2z", "M18 21.2a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2z", "M8.3 10.7l7.4-4", "M8.3 13.3l7.4 4")
+    val File = stroke("file", "M6 3h8l4 4v14H6z", "M14 3v5h4")
     val Export = shifted("export", 0f, 0.5f, "M12 15V4", "M7 9l5-5 5 5", "M5 19h14")
     val Speed = stroke("speed", "M12 5a8 8 0 1 0 0.01 0", "M12 13l4-4", "M10 3h4")
     val Sliders = stroke("sliders", "M4 7h10", "M18 7h2", "M16 5v4", "M4 17h4", "M12 17h8", "M10 15v4")

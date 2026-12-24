@@ -31,7 +31,6 @@
     <string name="titleui_tpl_desc_free">Your own text, anywhere</string>
     <string name="titleui_template">Template</string>
     <string name="titleui_entrance">Entrance</string>
-    <string name="titleui_import_captions">Import SRT / VTT</string>
     <string name="titleui_captions_hint">Captions appear in the picture and are burned in on export.</string>
     <string name="titleui_add_at">Add at %1$s</string>
     <string name="titleui_size">Size</string>
@@ -230,11 +229,17 @@
     <string name="titleui_caps_write_hint">Type what is said. The line goes in at the playhead, %1$s s long; then the playhead moves to its end, so the next line follows on.</string>
     <string name="titleui_caps_write_placeholder">What is said here…</string>
     <string name="titleui_caps_write_track">Goes to the track</string>
-    <string name="titleui_caps_import_title">Already have a captions file?</string>
-    <string name="titleui_caps_import_hint">An SRT or VTT file becomes a caption track of its own.</string>
-    <string name="titleui_caps_export_title">Need the captions as a file?</string>
-    <string name="titleui_caps_export_hint">The track chosen above is saved as an SRT file, to a place you pick.</string>
-    <string name="titleui_export_captions_srt">Export SRT</string>
+    <string name="titleui_caps_file">File</string>
+    <string name="titleui_caps_file_import">Import a file</string>
+    <string name="titleui_caps_file_import_hint">SRT or VTT. Becomes a caption track of its own.</string>
+    <string name="titleui_caps_file_save">Save as SRT</string>
+    <string name="titleui_caps_file_save_none">No captions to save yet</string>
+    <string name="titleui_caps_file_track">Track to save</string>
+    <string name="titleui_caps_file_note">You choose where the file is saved. The times are those of the film as it is now.</string>
+    <plurals name="titleui_caps_file_lines">
+        <item quantity="one">%1$d line on the track %2$s</item>
+        <item quantity="other">%1$d lines on the track %2$s</item>
+    </plurals>
     <string name="titleui_caps_none">No captions yet. Make them from the speech, or write them yourself.</string>
     <string name="titleui_caps_list">Captions</string>
     <string name="titleui_caps_write_slot">Goes in %1$s – %2$s</string>

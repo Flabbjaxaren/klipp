@@ -72,6 +72,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -82,7 +84,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -297,8 +298,6 @@ private fun KlippAppContent(
     val faceFallbacks = se.gendut.klipp.engine.FaceCompute.fallbacks
     LaunchedEffect(faceFallbacks) { if (faceFallbacks > 0) toaster.show(Str.t(R.string.face_gpu_fallback)) }
     var fingers by remember { mutableIntStateOf(0) }
-    /** Three-finger gestures the system took before they moved; at 2 the hint has been shown (kept when the phone turns). */
-    var takenSwipes by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val playback = remember(controller) { controller?.let { se.gendut.klipp.engine.ProgramPlayback(context) } }
     val sourcePlayback = remember(controller) { controller?.let { se.gendut.klipp.engine.SourcePlayback(context) } }
@@ -465,6 +464,7 @@ private fun KlippAppContent(
     // (the test build's bridge sets the timeline look's LUT as the Look panel does)
     if (BuildConfig.TEST_HOOKS) LaunchedEffect(grade) { McpBridge.timelineLook = grade }
     if (BuildConfig.TEST_HOOKS) LaunchedEffect(playback) { McpBridge.playbackRef = playback }
+    LaunchedEffect(controller) { controller?.onCaptionsImported = { id -> state.captionTrack = id; state.captionImports++ } }
     LaunchedEffect(controller) { controller?.captionPicker = { captionPicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/*", "application/octet-stream", "*/*")) } }
     // (a caption track saved as .srt: the place the user picks goes to the controller, which keeps the file waiting on
     // disk – also when the app was made again while the picker was open, B10)
@@ -1370,20 +1370,15 @@ private fun KlippAppContent(
         Modifier
             .fillMaxSize()
             .background(K.Bg)
-            // Global multi-finger gestures: 2-finger tap = undo, 3-finger tap = redo, 3-finger swipe = switch mode
+            // A tap with two fingers = undo, anywhere in the editor. (Three fingers are the phone's own on many phones –
+            // it takes them before they have moved – so nothing in Klipp is on them, and they reach nothing here.)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val first = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val t0 = first.uptimeMillis
                     var maxCount = 1
-                    var three = false
-                    var swiping = false
-                    var travel = 0f  // how far the hand has moved since the third finger landed (px)
-                    var base = 0f
-                    var shown = 0f   // the page position the swipe asks for (page.value follows a moment later)
                     var twoMoved = false
                     var cancelled = false
-                    val vt = VelocityTracker()
                     var endTime = t0
                     while (true) {
                         val ev = awaitPointerEvent(PointerEventPass.Initial)
@@ -1392,62 +1387,18 @@ private fun KlippAppContent(
                         endTime = ev.changes.maxOf { it.uptimeMillis }
                         if (pressed.size > maxCount) maxCount = pressed.size
                         fingers = pressed.size
-                        if (pressed.size >= 3 && !three) {
-                            three = true
-                            base = page.value
-                            shown = base
-                            vt.addPosition(ev.changes.first().uptimeMillis, androidx.compose.ui.geometry.Offset.Zero)
-                        } else if (three && pressed.size >= 2) {
-                            // each finger's own movement, not the fingers' middle: a finger the screen loses on the way
-                            // (or one more that lands) then neither ends the swipe nor makes it jump
-                            val moving = pressed.filter { it.previousPressed }
-                            if (moving.isNotEmpty()) travel += moving.map { it.position.x - it.previousPosition.x }.average().toFloat()
-                            // (the speed only with all three down: the fingers slow down as they lift)
-                            if (pressed.size >= 3) vt.addPosition(ev.changes.first().uptimeMillis, androidx.compose.ui.geometry.Offset(travel, 0f))
-                            if (!swiping && abs(travel) > viewConfiguration.touchSlop * 2) swiping = true
-                            if (swiping) {
-                                var p = base - travel / size.width
-                                if (p < 0f) p *= 0.3f
-                                if (p > MODES.lastIndex) p = MODES.lastIndex + (p - MODES.lastIndex) * 0.3f
-                                shown = p
-                                scope.launch { page.snapTo(p) }
-                            }
-                        }
                         if (maxCount == 2 && ev.changes.any { abs(it.position.x - it.previousPosition.x) + abs(it.position.y - it.previousPosition.y) > 0.5f }) {
                             val total = ev.changes.sumOf { (abs(it.position.x - it.previousPosition.x) + abs(it.position.y - it.previousPosition.y)).toDouble() }
                             if (total > 2.0) twoMoved = true
                         }
-                        if (three) ev.changes.forEach { it.consume() }
+                        if (maxCount >= 3) ev.changes.forEach { it.consume() }
                         if (pressed.isEmpty()) break
                     }
                     fingers = 0
                     val dur = endTime - t0
-                    if (DEBUG_GESTURES) println("GEST three=$three swiping=$swiping max=$maxCount v=${vt.calculateVelocity().x} page=${page.value} base=$base dur=$dur")
-                    // (tells a phone whose system takes three moving fingers for itself – cancelled – from a swipe that was too short)
-                    if (BuildConfig.TEST_HOOKS && three && (swiping || cancelled)) android.util.Log.i("KlippGesture",
-                        "three fingers: cancelled=$cancelled swiping=$swiping max=$maxCount travel=$travel width=${size.width} v=${vt.calculateVelocity().x} ms=$dur")
-                    if (cancelled && !swiping) {
-                        // the system took the fingers (GestureCancel.kt): not a tap, so nothing is undone or redone. A
-                        // phone with its own three-finger gesture (a screenshot) does so before they have moved, every
-                        // time: the second time the mode tabs' one-finger swipe is pointed out, once – where they show
-                        // (not in simple mode, full screen or the pages over the editor, nor in landscape's source view)
-                        val tabsShown = !state.simple && !fullscreen && !showProjects && !showAppSettings &&
-                            !(sourceMedia != null && size.width > size.height)
-                        if (three && tabsShown && takenSwipes < 2 && ++takenSwipes == 2) toaster.show(Str.t(R.string.app_gesture_three_taken))
-                    } else if (three) {
-                        if (swiping) {
-                            if (takenSwipes < 2) takenSwipes = 0  // (it works here: one lost to something else says nothing)
-                            val v = vt.calculateVelocity().x
-                            val cur = base.roundToInt()
-                            val moved = shown - base
-                            var target = shown.roundToInt()
-                            if (v < -500f || moved > 0.22f) target = cur + 1
-                            else if (v > 500f || moved < -0.22f) target = cur - 1
-                            goTo(target)
-                        } else if (dur < 400) redo()
-                    } else if (maxCount == 2 && !twoMoved && dur < 300) {
-                        undo()
-                    }
+                    if (DEBUG_GESTURES) println("GEST max=$maxCount cancelled=$cancelled moved=$twoMoved dur=$dur")
+                    // (fingers the system took away – GestureCancel.kt – are no tap)
+                    if (!cancelled && maxCount == 2 && !twoMoved && dur < 300) undo()
                 }
             }
     ) {
@@ -1613,7 +1564,10 @@ private fun KlippAppContent(
             val frontPage by remember { derivedStateOf { page.value.roundToInt() } }
             // clipped: the pages beside the shown one stay composed one page width away – in landscape, where the pages
             // have the right side only, the one before lay over the picture and the top bar on the left
-            BoxWithConstraints(mod.clipToBounds()) {
+            // (not upwards: the loupe over a trimmed edge reaches up over the transport – see EdgeLoupe.kt)
+            BoxWithConstraints(mod.drawWithContent {
+                clipRect(top = -LOUPE_H.toPx()) { this@drawWithContent.drawContent() }
+            }) {
                 val pageW = constraints.maxWidth.toFloat()
                 for (i in MODES.indices) {
                     // key: each page keeps its state when an adjacent page enters or leaves during a swipe
@@ -1841,7 +1795,8 @@ private fun KlippAppContent(
 
         // Finger indicator for multi-finger gestures
         AnimatedVisibility(
-            visible = fingers >= 2,
+            // (two only: three do nothing)
+            visible = fingers == 2,
             enter = scaleIn(spring(0.4f, 500f)) + fadeIn(),
             exit = scaleOut() + fadeOut(),
             modifier = Modifier.align(Alignment.Center)
@@ -1851,10 +1806,10 @@ private fun KlippAppContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                repeat(fingers.coerceAtMost(5)) { Box(Modifier.size(14.dp).clip(RoundedCornerShape(7.dp)).background(K.Primary)) }
+                repeat(2) { Box(Modifier.size(14.dp).clip(RoundedCornerShape(7.dp)).background(K.Primary)) }
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    stringResource(if (fingers >= 3) R.string.app_gesture_three else R.string.app_gesture_two),
+                    stringResource(R.string.app_gesture_two),
                     color = K.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold
                 )
             }

@@ -53,11 +53,11 @@ fun captionShownTrack(tracks: List<CaptionTrackUi>, chosen: Long?): Long? =
 
 /**
  * The caption track the sheet edits: the chosen one ([captionShownTrack]) – in simple mode, which has no track picker,
- * the visible one (shown with lines, else shown, else as advanced mode would pick).
+ * the visible one (the chosen – a file just imported – when it is shown with lines, else the first shown with lines, else shown, else as advanced mode would pick).
  */
 fun captionEditTrack(state: EditorState, tracks: List<CaptionTrackUi>): Long? =
     if (!state.simple) captionShownTrack(tracks, state.captionTrack)
-    else tracks.firstOrNull { it.enabled && it.count > 0 }?.id ?: tracks.firstOrNull { it.enabled }?.id ?: captionShownTrack(tracks, state.captionTrack)
+    else tracks.firstOrNull { it.id == state.captionTrack && it.enabled && it.count > 0 }?.id ?: tracks.firstOrNull { it.enabled && it.count > 0 }?.id ?: tracks.firstOrNull { it.enabled }?.id ?: captionShownTrack(tracks, state.captionTrack)
 
 /** "name · 12 lines", or "name · Empty". */
 @Composable
@@ -383,6 +383,7 @@ private fun FillButtons(onPart: (CaptionsPart) -> Unit) {
     androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PillButton(stringResource(R.string.titleui_caps_from_speech), { onPart(CaptionsPart.SPEECH) }, icon = Ic.Subs, filled = false)
         PillButton(stringResource(R.string.titleui_caps_write), { onPart(CaptionsPart.WRITE) }, icon = Ic.Text, filled = false)
+        PillButton(stringResource(R.string.titleui_caps_file_import), { onPart(CaptionsPart.FILE) }, icon = Ic.Download, filled = false)
     }
 }
 
