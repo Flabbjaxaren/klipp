@@ -49,6 +49,13 @@ object Whisper {
         handle: Long, pcm: FloatArray, language: String, threads: Int, maxLen: Int, prompt: String?, vadModel: String?,
         dtwStartMs: Int, dtwEndMs: Int, dtwStartCharMs: Int, dtwEndCharMs: Int, dtwRaw: Boolean, listener: Listener?,
     ): ByteArray?
+    /** The second listen to a short piece, word by word with probabilities ([SpeechRetry.parse]); null = failed or aborted. */
+    @JvmStatic external fun nativeRetry(
+        handle: Long, pcm: FloatArray, language: String, threads: Int, vadModel: String, threshold: Float,
+        dtwStartMs: Int, dtwEndMs: Int, dtwStartCharMs: Int, dtwEndCharMs: Int,
+    ): ByteArray?
+    /** The voice probability of each [SpeechRetry.FRAME] samples; null = failed or aborted. */
+    @JvmStatic external fun nativeSpeechProbs(handle: Long, pcm: FloatArray, vadModel: String, threads: Int): FloatArray?
 
     /**
      * Measuring a model's word-edge offsets (the developer bridge's speech_raw): word transcripts come out with each
@@ -366,6 +373,8 @@ object SpeechText {
     /** Known "hallucinations" in silence (Whisper learned them from subtitled films) and pure sound annotations. */
     private val junk = Regex("(?i)(textning\\.nu|svensktextning|undertext(er|ning)? (av|från)|www\\.|^\\W*$|^[\\[(][^\\])]*[\\])]$)")
 
+    internal fun isJunk(text: String) = junk.containsMatchIn(text)
+
     /** JSON from whisper (ms within the chunk) → lines on the timeline. [map] maps source seconds → the timeline. */
     fun parse(json: String, srcOffset: Double, map: (Double) -> Double): List<SpeechLine> {
         val a = JSONArray(json)
@@ -408,6 +417,9 @@ object SpeechText {
      * cut shorter keeps the screen until it has been read and the next one comes in that much later (a word said just
      * before the next sentence flashed by in a frame or two) – unless that would leave the next one less than its own
      * 0.7 s. A gap shorter than [closeGap] is closed by holding the line: a caption blinking off and on reads as flicker.
+     * A line the next one leaves less than 0.05 s (it starts within 50 ms and can spare nothing) is joined to the front
+     * of that next line instead of being dropped: its words stay, in order, from its own start (it was filtered away
+     * with its text – words said just before the next line never reached the captions).
      */
     fun tidy(lines: List<SpeechLine>, closeGap: Double = 0.4): List<SpeechLine> {
         val s = lines.sortedBy { it.start }.toMutableList()
@@ -419,8 +431,24 @@ object SpeechText {
                 val later = minOf(l.start + MIN_SHOWN, after.end - MIN_SHOWN)
                 if (later > next) { next = later; s[i + 1] = after.copy(start = later) }
             }
+            // Keep two long captions separate if both can be displayed before the following cue.
+            // Joining them can fill most of a portrait frame. Only intervene if the first would be lost.
+            if (after != null && next - l.start < 0.05 && l.text.length + 1 + after.text.length > 42 &&
+                (s.getOrNull(i + 2)?.start ?: Double.MAX_VALUE) >= l.start + 2 * MIN_SHOWN) {
+                next = l.start + MIN_SHOWN
+                s[i + 1] = after.copy(start = next, end = maxOf(l.end, after.end, next + MIN_SHOWN))
+            }
             val end = maxOf(l.end, minOf(l.start + MIN_SHOWN, next)).coerceAtMost(next)
-            s[i] = l.copy(end = if (next - end < closeGap) next else end)
+            val kept = if (next - end < closeGap) next else end
+            if (after != null && kept - l.start < 0.05) {
+                // too short to be shown: its text goes first in the next line (as it was, not moved later), which now
+                // starts where this one did and ends at the later of the two ends – the previous line already ends at
+                // or before this start, so nothing overlaps; several such lines in a row join one after another
+                s[i + 1] = after.copy(start = l.start, end = maxOf(l.end, after.end), text = l.text + " " + after.text)
+                s[i] = l.copy(end = l.start)
+                continue
+            }
+            s[i] = l.copy(end = kept)
         }
         return s.filter { it.end - it.start >= 0.05 }
     }
@@ -885,7 +913,7 @@ object AutoCaptions {
      * there ([NotKept]).
      */
     private suspend fun transcribeWords(context: Context, controller: ProjectController, model: SpeechModel, language: String, items: List<Source>, epoch: Long,
-                                        recognize: suspend (FloatArray, Int, (Int) -> Unit) -> String): Int {
+                                        recognize: Recognizer): Int {
         val total = items.sumOf { it.duration }.coerceAtLeast(1e-3)
         var done = 0.0
         var count = 0
@@ -916,7 +944,7 @@ object AutoCaptions {
                     val part = b - a
                     // one word per segment (max_len 1 with word splitting), with token timestamps
                     val json = recognize(pcm, 1) { pct -> progress = ((base + part * pct / 100.0) / total).toFloat().coerceIn(0f, 1f) }
-                    val heard = SpeechText.words(json, a)
+                    val heard = secondListen(pcm, SpeechText.words(json, a), a, recognize.retry.takeIf { !Whisper.rawDtw })
                     if (align && heard.isNotEmpty()) {
                         phase = Str.t(R.string.transcribe_aligning, i + 1, items.size)
                         // (noted where it is made: called off meanwhile, it never came back here and its 1.3 GB stayed)
@@ -946,6 +974,25 @@ object AutoCaptions {
         return count
     }
 
+    /** [first] (media seconds, of the piece from [at]) with the phrases a second listen found in its gaps ([SpeechRetry]). */
+    private suspend fun secondListen(pcm: FloatArray, first: List<SpeechLine>, at: Double, engine: SpeechRetry.Engine?): List<SpeechLine> {
+        if (engine == null) return first
+        val t0 = System.nanoTime()
+        val r = withContext(Dispatchers.Default) {
+            SpeechRetry.improve(pcm, first.map { it.copy(start = it.start - at, end = it.end - at) }, engine)
+        }
+        se.gendut.klipp.CrashReport.note("speech retry: %d pieces, %d words added in %.1f s%s".format(java.util.Locale.ROOT,
+            r.windows.size, r.added.size, (System.nanoTime() - t0) / 1e9, r.failure?.let { " – kept the first result: $it" } ?: ""))
+        if (r.added.isEmpty()) return first
+        return r.words.map { it.copy(start = it.start + at, end = it.end + at) }
+    }
+
+    /** The loaded model: pcm, max segment length, progress → JSON; [retry]: its second listen, null where there is none. */
+    private interface Recognizer {
+        suspend operator fun invoke(pcm: FloatArray, maxLen: Int, onPct: (Int) -> Unit): String
+        val retry: SpeechRetry.Engine?
+    }
+
     /** The job's start time (for "… in 12 s"). */
     internal class Run(val t0: Long = System.nanoTime()) {
         fun seconds() = (System.nanoTime() - t0) / 1e9
@@ -957,7 +1004,7 @@ object AutoCaptions {
      * One speech job: the model is loaded (on the CPU) and freed afterwards. [work] gets a recognizer (pcm, max segment
      * length, progress → JSON) and returns the message to show. [words]: a word transcript (word times by DTW).
      */
-    private fun launchJob(context: Context, model: SpeechModel, language: String, words: Boolean, work: suspend Run.(recognize: suspend (FloatArray, Int, (Int) -> Unit) -> String) -> String) {
+    private fun launchJob(context: Context, model: SpeechModel, language: String, words: Boolean, work: suspend Run.(recognize: Recognizer) -> String) {
         if (!Whisper.available) { message = Str.t(R.string.transcribe_unavailable); item = null; return }
         message = null
         progress = 0f
@@ -993,7 +1040,7 @@ object AutoCaptions {
 
     /** The model loaded (on the CPU) for [work] and freed afterwards – inside the calling job. */
     private suspend fun Run.speech(context: Context, model: SpeechModel, language: String, words: Boolean,
-                                   work: suspend Run.(recognize: suspend (FloatArray, Int, (Int) -> Unit) -> String) -> String): String {
+                                   work: suspend Run.(recognize: Recognizer) -> String): String {
         if (!SpeechModels.ready(context, model)) error("the model is not downloaded")
         progress = 0f
         phase = Str.t(R.string.transcribe_starting)
@@ -1015,13 +1062,24 @@ object AutoCaptions {
         ) { h ->
             if (h == 0L) error("the model could not be loaded")
             synchronized(handleLock) { handle = h }
-            work { pcm, maxLen, onPct ->
-                val out = withContext(Dispatchers.Default) {
-                    Whisper.nativeTranscribe(h, pcm, lang, threads, maxLen, null, vad, dtw?.startMs ?: 0, dtw?.endMs ?: 0, dtw?.startCharMs ?: 0, dtw?.endCharMs ?: 0,
-                        dtw != null && Whisper.rawDtw) { pct -> scope.launch { onPct(pct) } }
+            work(object : Recognizer {
+                override suspend fun invoke(pcm: FloatArray, maxLen: Int, onPct: (Int) -> Unit): String {
+                    val out = withContext(Dispatchers.Default) {
+                        Whisper.nativeTranscribe(h, pcm, lang, threads, maxLen, null, vad, dtw?.startMs ?: 0, dtw?.endMs ?: 0, dtw?.startCharMs ?: 0, dtw?.endCharMs ?: 0,
+                            dtw != null && Whisper.rawDtw) { pct -> scope.launch { onPct(pct) } }
+                    }
+                    return out?.toString(Charsets.UTF_8) ?: run { currentCoroutineContext().ensureActive(); error("speech recognition failed") }
                 }
-                out?.toString(Charsets.UTF_8) ?: run { currentCoroutineContext().ensureActive(); error("speech recognition failed") }
-            }
+                // (KB-Whisper's word transcripts only: what the second listen's limits are meant for)
+                override val retry: SpeechRetry.Engine? = if (vad == null || dtw == null || model.language != "sv") null else object : SpeechRetry.Engine {
+                    override suspend fun speechProbs(pcm: FloatArray): FloatArray? =
+                        withContext(Dispatchers.Default) { Whisper.nativeSpeechProbs(h, pcm, vad, threads) }
+                    override suspend fun listen(pcm: FloatArray): List<SpeechRetry.Heard>? =
+                        withContext(Dispatchers.Default) {
+                            Whisper.nativeRetry(h, pcm, lang, threads, vad, SpeechRetry.THRESHOLD, dtw.startMs, dtw.endMs, dtw.startCharMs, dtw.endCharMs)
+                        }?.let { SpeechRetry.parse(it.toString(Charsets.UTF_8)) }
+                }
+            })
         }
     }
 

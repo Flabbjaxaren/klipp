@@ -44,7 +44,51 @@ object CaptionWords {
             at[b] = t1
             a = b
         }
-        return tokens.indices.map { at[it]!! to at[it + 1]!! }
+        val edges = DoubleArray(tokens.size + 1) { at[it]!! }
+        widen(edges, start, end)
+        return tokens.indices.map { edges[it] to edges[it + 1] }
+    }
+
+    /** The shortest time a word is marked when its line has room for it (at 30 fps more than a frame). */
+    private const val MIN_WORD = 0.05
+
+    /**
+     * Word edges [at] (nondecreasing, [start] first and [end] last) with every word at least [MIN_WORD] long – or, in a
+     * line too short for that, all of them equally long. Words heard at the same moment had no time at all and were
+     * never marked (with one word a page, never shown). Only the edges around words that are too short move: the
+     * closest edges that keep every word that long (an isotonic fit of at[i] - i·min, pooled adjacent violators, held
+     * inside the line); every other edge stays exactly where it was.
+     */
+    private fun widen(at: DoubleArray, start: Double, end: Double) {
+        val n = at.size - 1
+        if (n < 2 || end <= start) return
+        val m = minOf(MIN_WORD, (end - start) / n)
+        if ((0 until n).all { at[it + 1] - at[it] >= m - 1e-9 }) return
+        // the inner edges' blocks: their mean value (shifted by i·m) and size
+        val value = DoubleArray(n - 1)
+        val size = IntArray(n - 1)
+        var k = 0
+        for (i in 1 until n) {
+            var v = at[i] - i * m
+            var c = 1
+            while (k > 0 && value[k - 1] > v) {
+                v = (value[k - 1] * size[k - 1] + v * c) / (size[k - 1] + c)
+                c += size[k - 1]
+                k--
+            }
+            value[k] = v; size[k] = c; k++
+        }
+        val lo = start
+        val hi = maxOf(lo, end - n * m)
+        var i = 1
+        for (b in 0 until k) {
+            val v = value[b].coerceIn(lo, hi)
+            val moved = size[b] > 1 || v != value[b]
+            repeat(size[b]) {
+                if (moved) at[i] = (v + i * m).coerceIn(start, end)
+                i++
+            }
+        }
     }
 
     /** One state of a marked caption: [text] is on screen from [start] to [end] with its word number [word] marked. */

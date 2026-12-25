@@ -141,6 +141,42 @@ class SpeechTextTest {
         assertEquals(1.1, n[1].start, 1e-9)
     }
 
+    @Test fun aLineTheNextOneLeavesNoTimeIsJoinedNotLost() {
+        // the next line starts 20 ms later and can't spare any time: "Ja" was dropped
+        val t = SpeechText.tidy(listOf(SpeechLine(1.0, 1.1, "Ja"), SpeechLine(1.02, 1.5, "nej.")))
+        assertEquals(listOf("Ja nej."), t.map { it.text })
+        assertEquals(1.0, t[0].start, 1e-9)
+        assertEquals(1.7, t[0].end, 1e-9)
+        // the next line was moved later to make room, but not by 50 ms: joined to it as it was
+        val m = SpeechText.tidy(listOf(SpeechLine(1.0, 1.1, "a"), SpeechLine(1.0, 1.72, "b")))
+        assertEquals(listOf("a b"), m.map { it.text })
+        assertEquals(1.0, m[0].start, 1e-9)
+        assertEquals(1.72, m[0].end, 1e-9)
+    }
+
+    @Test fun longCollidingCaptionsShareAvailableTimeInsteadOfMakingOneTallBlock() {
+        val lines = listOf(SpeechLine(1.0, 1.1, "Ska vi gå en promenad längs stranden?"),
+            SpeechLine(1.02, 1.4, "Ja, vi kan ta en sväng genom parken."))
+        val t = SpeechText.tidy(lines)
+        assertEquals(lines.map { it.text }, t.map { it.text })
+        assertEquals(1.7, t.first().end, 1e-9)
+        assertEquals(t.first().end, t.last().start, 1e-9)
+        assertEquals(2.4, t.last().end, 1e-9)
+        val blocked = SpeechText.tidy(lines + SpeechLine(1.8, 2.5, "Okej."))
+        assertEquals(lines.joinToString(" ") { it.text }, blocked.first().text)
+        assertEquals(1.8, blocked.last().start, 1e-9)
+    }
+
+    @Test fun severalCollidingLinesKeepTheirWordsInOrder() {
+        val t = SpeechText.tidy(listOf(SpeechLine(3.0, 4.0, "d"), SpeechLine(2.0, 2.1, "a"), SpeechLine(2.0, 2.1, "b"), SpeechLine(2.03, 2.2, "c")))
+        assertEquals(listOf("a b c", "d"), t.map { it.text })
+        assertEquals(2.0, t[0].start, 1e-9)
+        assertEquals(3.0, t[0].end, 1e-9)
+        assertEquals(3.0, t[1].start, 1e-9)
+        assertEquals(4.0, t[1].end, 1e-9)
+        assertTrue(t.zipWithNext().all { (x, y) -> x.end <= y.start + 1e-9 })
+    }
+
     @Test fun shortGapsClose() {
         val t = SpeechText.tidy(listOf(SpeechLine(0.0, 1.0, "a"), SpeechLine(1.2, 2.2, "b"), SpeechLine(4.0, 5.0, "c")))
         assertEquals(1.2, t[0].end, 1e-9)

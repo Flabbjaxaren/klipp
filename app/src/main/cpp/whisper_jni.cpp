@@ -140,6 +140,19 @@ void words_by_dtw(whisper_context *w, std::vector<std::pair<int64_t, int64_t>> &
         if (!word[i]) times[i] = {times[i - 1].second, times[i - 1].second};
 }
 
+// The mean probability of a segment's text tokens, in thousandths (0: none).
+int segment_permille(whisper_context *w, int i) {
+    const whisper_token eot = whisper_token_eot(w);
+    float sum = 0;
+    int n = 0;
+    for (int k = 0; k < whisper_full_n_tokens(w, i); ++k) {
+        if (whisper_full_get_token_id(w, i, k) >= eot) continue;
+        sum += whisper_full_get_token_p(w, i, k);
+        ++n;
+    }
+    return n ? (int) (sum / n * 1000) : 0;
+}
+
 } // namespace
 
 extern "C" {
@@ -182,11 +195,11 @@ JNIEXPORT void JNICALL Java_se_gendut_klipp_engine_Whisper_nativeAbort(JNIEnv *,
     if (c) c->abort.store(true);
 }
 
-// [dtwStartMs]/[dtwEndMs]/[dtwStartCharMs]/[dtwEndCharMs]/[dtwRaw] (word transcripts on a DTW context, maxLen 1): see
-// words_by_dtw above.
-JNIEXPORT jbyteArray JNICALL Java_se_gendut_klipp_engine_Whisper_nativeTranscribe(
-        JNIEnv *env, jclass, jlong h, jfloatArray pcm, jstring lang, jint threads, jint maxLen, jstring prompt, jstring vadModel,
-        jint dtwStartMs, jint dtwEndMs, jint dtwStartCharMs, jint dtwEndCharMs, jboolean dtwRaw, jobject listener) {
+// Both kinds of listening. [retryThreshold] > 0: the second listen to a short piece (nativeRetry), with that voice
+// detection threshold and each word's probability in the result; 0: the ordinary one.
+static jbyteArray transcribe(
+        JNIEnv *env, jlong h, jfloatArray pcm, jstring lang, jint threads, jint maxLen, jstring prompt, jstring vadModel,
+        jint dtwStartMs, jint dtwEndMs, jint dtwStartCharMs, jint dtwEndCharMs, jboolean dtwRaw, jobject listener, float retryThreshold) {
     auto *c = reinterpret_cast<Ctx *>(h);
     if (!c || !pcm) return nullptr;
     // (an abort asked for before this began holds: the context is one job's, never used again after a call-off)
@@ -218,6 +231,15 @@ JNIEXPORT jbyteArray JNICALL Java_se_gendut_klipp_engine_Whisper_nativeTranscrib
         wp.vad = true;
         wp.vad_model_path = vm;
         wp.vad_params = whisper_vad_default_params();
+    }
+    if (retryThreshold > 0) {
+        // (VAD stays on: the context keeps the last run's VAD time mapping, and only a run with VAD is sure to replace it)
+        wp.vad_params.threshold = retryThreshold;
+        wp.vad_params.min_speech_duration_ms = 120;
+        wp.vad_params.speech_pad_ms = 200;
+        wp.no_context = true;
+        // one careful try: no guessing at higher temperatures
+        wp.temperature_inc = 0.0f;
     }
 
     Progress prog;
@@ -274,12 +296,59 @@ JNIEXPORT jbyteArray JNICALL Java_se_gendut_klipp_engine_Whisper_nativeTranscrib
         out += ",\"t1\":" + std::to_string(times[i].second);
         out += ",\"text\":\"";
         json_escape(out, whisper_full_get_segment_text(c->w, i));
-        out += "\"}";
+        out += '"';
+        if (retryThreshold > 0) out += ",\"p\":" + std::to_string(segment_permille(c->w, i));
+        out += '}';
     }
     out += "]";
     jbyteArray arr = env->NewByteArray((jsize) out.size());
     if (!arr) return nullptr;
     env->SetByteArrayRegion(arr, 0, (jsize) out.size(), reinterpret_cast<const jbyte *>(out.data()));
+    return arr;
+}
+
+// [dtwStartMs]/[dtwEndMs]/[dtwStartCharMs]/[dtwEndCharMs]/[dtwRaw] (word transcripts on a DTW context, maxLen 1): see
+// words_by_dtw above.
+JNIEXPORT jbyteArray JNICALL Java_se_gendut_klipp_engine_Whisper_nativeTranscribe(
+        JNIEnv *env, jclass, jlong h, jfloatArray pcm, jstring lang, jint threads, jint maxLen, jstring prompt, jstring vadModel,
+        jint dtwStartMs, jint dtwEndMs, jint dtwStartCharMs, jint dtwEndCharMs, jboolean dtwRaw, jobject listener) {
+    return transcribe(env, h, pcm, lang, threads, maxLen, prompt, vadModel, dtwStartMs, dtwEndMs, dtwStartCharMs, dtwEndCharMs, dtwRaw, listener, 0.0f);
+}
+
+// The second listen to a short piece, word by word (see SpeechRetry.kt): as nativeTranscribe with maxLen 1, with
+// "p" (the mean token probability in thousandths) for each word.
+JNIEXPORT jbyteArray JNICALL Java_se_gendut_klipp_engine_Whisper_nativeRetry(
+        JNIEnv *env, jclass, jlong h, jfloatArray pcm, jstring lang, jint threads, jstring vadModel, jfloat threshold,
+        jint dtwStartMs, jint dtwEndMs, jint dtwStartCharMs, jint dtwEndCharMs) {
+    if (!vadModel || !(threshold > 0)) return nullptr;
+    return transcribe(env, h, pcm, lang, threads, 1, nullptr, vadModel, dtwStartMs, dtwEndMs, dtwStartCharMs, dtwEndCharMs, JNI_FALSE, nullptr, threshold);
+}
+
+// Silero's voice probability for each 512 samples of [pcm], or null. A VAD context of its own: the speech model's state
+// is not touched ([h] is only asked whether the job was called off – before and after, the detection itself runs whole).
+JNIEXPORT jfloatArray JNICALL Java_se_gendut_klipp_engine_Whisper_nativeSpeechProbs(
+        JNIEnv *env, jclass, jlong h, jfloatArray pcm, jstring vadModel, jint threads) {
+    auto *c = reinterpret_cast<Ctx *>(h);
+    if (!c || !pcm || !vadModel || c->abort.load()) return nullptr;
+    const char *vm = env->GetStringUTFChars(vadModel, nullptr);
+    if (!vm) return nullptr;
+    whisper_vad_context_params vp = whisper_vad_default_context_params();
+    vp.n_threads = threads > 0 ? threads : 4;
+    vp.use_gpu = false;
+    whisper_vad_context *v = whisper_vad_init_from_file_with_params(vm, vp);
+    env->ReleaseStringUTFChars(vadModel, vm);
+    if (!v) return nullptr;
+    jfloatArray arr = nullptr;
+    if (jfloat *data = env->GetFloatArrayElements(pcm, nullptr)) {
+        const bool ok = whisper_vad_detect_speech(v, data, env->GetArrayLength(pcm));
+        env->ReleaseFloatArrayElements(pcm, data, JNI_ABORT);
+        if (ok && !c->abort.load()) {
+            const int n = whisper_vad_n_probs(v);
+            arr = env->NewFloatArray(n);
+            if (arr) env->SetFloatArrayRegion(arr, 0, n, whisper_vad_probs(v));
+        }
+    }
+    whisper_vad_free(v);
     return arr;
 }
 

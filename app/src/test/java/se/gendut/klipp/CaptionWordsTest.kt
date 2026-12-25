@@ -41,6 +41,23 @@ class CaptionWordsTest {
         assertEquals(3.5, s[2].end, 1e-6)
     }
 
+    @Test fun aWordHeardWithTheNextOneIsStillShown() {
+        // "på" and "dig." heard at the same moment: "på" had no time and never showed, one word a page
+        val same = listOf(SpeechLine(1.2, 1.5, "Hej"), SpeechLine(1.6, 1.6, "på"), SpeechLine(1.6, 2.0, "dig."))
+        val s = CaptionWords.spans("Hej på dig.", 1.0, 3.5, same)
+        assertSpans(listOf(1.0 to 1.575, 1.575 to 1.625, 1.625 to 3.5), s)
+        val steps = CaptionWords.steps("Hej på dig.", 1.0, 3.5, same, 1)
+        assertEquals(listOf("Hej", "på", "dig."), steps.filter { it.end > it.start }.map { it.text })
+        assertEquals("på", CaptionWords.stepAt("Hej på dig.", 1.0, 3.5, same, 1, 1.6)?.text)
+    }
+
+    @Test fun aLineTooShortForEveryWordSharesItEvenly() {
+        val same = listOf(SpeechLine(1.0, 1.0, "a"), SpeechLine(1.0, 1.0, "b"), SpeechLine(1.0, 1.0, "c"))
+        val s = CaptionWords.spans("a b c", 1.0, 1.1, same)
+        val third = 0.1 / 3
+        assertSpans(listOf(1.0 to 1.0 + third, 1.0 + third to 1.0 + 2 * third, 1.0 + 2 * third to 1.1), s)
+    }
+
     @Test fun wordSettingsAreReadFromTheTrackName() {
         val st = CaptionStyle().withWordsOf("Auto" + CaptionStyle.wordTag("#ffd400ff", 3, 1.3f))
         assertEquals(0xFFFFD400.toInt(), st.wordColor)
