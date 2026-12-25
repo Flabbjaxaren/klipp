@@ -204,6 +204,9 @@ replace an installed Klipp.
   ffmpeg.
 - Kotlin (gestures, snapping, ripple, the Rust → Kotlin contract, video layers, properties, screenshots):
   `./gradlew testDebugUnitTest` and `./gradlew recordRoborazziDebug`
+- Coverage of the Kotlin tests (Kover): `./gradlew koverHtmlReportDebug koverLogDebug` runs the tests, prints the total
+  and writes the report to `app/build/reports/kover/htmlDebug/index.html`. Use it to find untested areas; the percentage
+  is not a target. The Rust and phone tests are not counted.
 - GPU (on a connected phone): the film and the grade nodes rendered by the phone's GPU, as playback runs them, against
   the CPU path: `./gradlew connectedGpuTestAndroidTest`. They run in their own app (`se.gendut.klipp.gputest`), so
   the installed Klipp and its projects are never touched.

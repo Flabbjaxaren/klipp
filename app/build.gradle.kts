@@ -39,6 +39,22 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("io.github.takahirom.roborazzi")
+    id("org.jetbrains.kotlinx.kover")
+}
+
+kover {
+    currentProject {
+        // Measured only when a Kover task is asked for by name: ordinary test runs stay uninstrumented.
+        instrumentation { disabledForAll.set(gradle.startParameter.taskNames.none { it.contains("kover", ignoreCase = true) }) }
+    }
+    reports {
+        filters {
+            excludes {
+                androidGeneratedClasses()
+                classes("*.ComposableSingletons*")
+            }
+        }
+    }
 }
 
 android {
