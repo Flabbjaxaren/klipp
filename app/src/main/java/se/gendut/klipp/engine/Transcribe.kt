@@ -43,6 +43,7 @@ object Whisper {
 
     /** [dtwHeads]: the model's alignment heads for DTW word times ([SpeechModel.dtw]), null = whisper's own times. */
     @JvmStatic external fun nativeInit(modelPath: String, dtwHeads: String?): Long
+    @JvmStatic external fun nativeConvert(source: String, target: String, recipe: ByteArray, progress: Listener): Boolean
     @JvmStatic external fun nativeFree(handle: Long)
     @JvmStatic external fun nativeAbort(handle: Long)
     @JvmStatic external fun nativeTranscribe(
@@ -90,10 +91,14 @@ data class SpeechDtw(val heads: String, val startMs: Int, val endMs: Int, val st
  * 50–100 ms off; by the token's length the three share one line, and a word's start is a median 20–55 ms off in all of
  * them (was 55–110).
  */
-enum class SpeechModel(val title: String, val url: String, val sha256: String, val bytes: Long, val language: String, val tier: Int, val dtw: SpeechDtw? = null) {
+enum class SpeechModel(val title: String, val url: String, val sha256: String, val bytes: Long, val language: String, val tier: Int, val dtw: SpeechDtw? = null, val pack: SubtitlePack? = null) {
     SV_FAST("KB-Whisper base", "https://huggingface.co/KBLab/kb-whisper-base/resolve/1499d2d2f0c7ed545bd6f2eec85287cf8d8c8b38/ggml-model-q5_0.bin", "aead29b356bca8840e72a8dc2286e2d69e6702639751a1e60cb3c8eacefec546", 55_295_450, "sv", 0, SpeechDtw("base", 105, -10, 53, 41)),
     SV_BEST("KB-Whisper small", "https://huggingface.co/KBLab/kb-whisper-small/resolve/3564d61a42fc210ceaa55a22a96dd64478959c78/ggml-model-q5_0.bin", "6768836a51abc902e420c613153e6d418c90ea2774e913274d02ab23170225b7", 175_209_680, "sv", 1, SpeechDtw("small", 165, 5, 31, 40)),
     SV_LARGE("KB-Whisper medium", "https://huggingface.co/KBLab/kb-whisper-medium/resolve/0abe10b9d7f75d0902656e5c06c5c4d549604dc5/ggml-model-q5_0.bin", "7f8762e0ade9e0073674c0d5acae942a0b1ea98add9baa008ee89c94eaba43d0", 539_212_484, "sv", 2, SpeechDtw("medium", 175, -55, 70, 0)),
+    SV_SUB_BASE("KB-Whisper base Subtitle", "https://huggingface.co/KBLab/kb-whisper-base/resolve/7a57b541ccf4aebef73ecfdc064ef4b5cab3b02e/model.safetensors", "7aa69a8cd7c8f46513aaf8f73a732f0914d0a0fd004fa9581665315c4dfefff2", 198_325_672, "sv", 0,
+        pack = SubtitlePack("base", 55_295_450, "5499d9c807168491a42983f34624ceabc4f85ec5b2ab55136990315c377cff2f")),
+    SV_SUB_SMALL("KB-Whisper small Subtitle", "https://huggingface.co/KBLab/kb-whisper-small/resolve/8d49820338edb72829d1c44fa70a2ba94a4a20fa/model.safetensors", "1bc6e9b8a0b42dba65026354cf6247e4b5dbe6a1a3a663d7f0a0d1f5ef3a3ae7", 563_189_936, "sv", 1,
+        pack = SubtitlePack("small", 175_209_680, "cb639c0309ada3a3d83c335e65d26f1fc52935f24d75d468d95ea2f5fd475140")),
     MULTI_BASE("Whisper base", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin", "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", 59_707_625, "", 0, SpeechDtw("base", 70, 105, 51, 0)),
     MULTI("Whisper small", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin", "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", 190_085_487, "", 1, SpeechDtw("small", 105, 40, 33, 25)),
     MULTI_TURBO("Whisper large-v3-turbo", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin", "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2", 574_041_195, "", 2, SpeechDtw("large-v3-turbo", 105, 50, 36, 20)),
@@ -102,6 +107,7 @@ enum class SpeechModel(val title: String, val url: String, val sha256: String, v
 
     /** "KB-Whisper small · 175 MB". */
     val detail: String get() = "$title · ${bytes / 1_000_000} MB"
+    val condensed get() = pack != null
     val fileName get() = "${name.lowercase()}.bin"
 }
 
@@ -113,6 +119,11 @@ enum class SpeechModel(val title: String, val url: String, val sha256: String, v
 object SpeechChoice {
     /** Languages offered first (Whisper's codes); any of Whisper's others can be set too. */
     val LANGUAGES = listOf("auto", "en", "sv", "da", "no", "fi", "de", "nl", "fr", "es", "it", "pt", "pl", "cs", "ru", "uk", "tr", "ar", "fa", "hi", "ja", "ko", "zh")
+
+    /** Text editing never selects a subtitle checkpoint. Large is held back until device validation. */
+    fun captionModel(language: String, tier: Int, condensed: Boolean): SpeechModel =
+        if (language != "sv" || !condensed) model(language, tier)
+        else if (tier == 0) SpeechModel.SV_SUB_BASE else SpeechModel.SV_SUB_SMALL
 
     fun model(language: String, tier: Int): SpeechModel {
         val t = tier.coerceIn(0, 2)
@@ -164,11 +175,12 @@ object SpeechModels {
     private const val VAD_FILE = "silero-vad-v6.2.0.bin"
     private const val VAD_BYTES = 885_098L
     fun file(c: Context, m: SpeechModel) = File(dir(c), m.fileName)
-    fun ready(c: Context, m: SpeechModel) = file(c, m).let { it.isFile && it.length() == m.bytes }
+    fun ready(c: Context, m: SpeechModel) = file(c, m).let { it.isFile && it.length() == (m.pack?.installedBytes ?: m.bytes) }
 
     /** Downloads the model (resumes an interrupted download; a whole one is checked and saved – [Download]). [onProgress] 0..1. */
     suspend fun download(c: Context, m: SpeechModel, onProgress: (Float) -> Unit) {
         if (ready(c, m)) return
+        m.pack?.let { return it.install(c, m, file(c, m), onProgress) }
         Download(m.url, m.sha256, m.bytes, file(c, m)).run { have -> onProgress((have.toDouble() / m.bytes).toFloat().coerceIn(0f, 1f)) }
     }
 
@@ -183,7 +195,10 @@ object SpeechModels {
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
-    fun delete(c: Context, m: SpeechModel) { file(c, m).delete(); File(file(c, m).path + ".part").delete() }
+    fun delete(c: Context, m: SpeechModel) {
+        val f = file(c, m)
+        for (suffix in listOf("", ".part", ".source", ".source.part", ".converting")) File(f.path + suffix).delete()
+    }
 }
 
 /** Audio from a file as 16 kHz mono (what whisper wants). Same extractors and time base as playback; placed by time ([TimePlacer]). */

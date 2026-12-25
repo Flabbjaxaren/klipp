@@ -10,10 +10,10 @@ import se.gendut.klipp.engine.SpeechModels
 class SpeechModelPinTest {
     @Test fun everyModelIsPinnedToARevisionAndAHash() {
         for (m in SpeechModel.entries) {
-            assertTrue(m.name + ": " + m.url, Regex("^https://huggingface\\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}/[^/]+\\.bin$").matches(m.url))
+            assertTrue(m.name + ": " + m.url, Regex("^https://huggingface\\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}/[^/]+\\.(bin|safetensors)$").matches(m.url))
             assertTrue(m.name, Regex("^[0-9a-f]{64}$").matches(m.sha256))
         }
-        assertEquals("the same files as before pinning", 8, SpeechModel.entries.map { it.sha256 }.toSet().size)
+        assertEquals("all downloads are distinct", 10, SpeechModel.entries.map { it.sha256 }.toSet().size)
     }
 
     @Test fun theHashIsTheFilesSha256() {

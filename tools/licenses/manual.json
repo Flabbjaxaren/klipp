@@ -430,6 +430,28 @@
    "notes": ""
   },
   {
+   "id": "download:SV_SUB_BASE",
+   "component": "KB-Whisper base Subtitle",
+   "version": "7a57b541ccf4aebef73ecfdc064ef4b5cab3b02e",
+   "kind": "download-model",
+   "category": "downloads",
+   "origin": "https://huggingface.co/KBLab/kb-whisper-base/resolve/7a57b541ccf4aebef73ecfdc064ef4b5cab3b02e/model.safetensors",
+   "license": "Apache-2.0",
+   "copyright": "KBLab, National Library of Sweden (fine-tuned from OpenAI Whisper, MIT © 2022 OpenAI)",
+   "notices": [
+    "LICENSES/texts/Apache-2.0.txt",
+    "LICENSES/third-party/whisper-models/OpenAI-Whisper-LICENSE"
+   ],
+   "sha256": "7aa69a8cd7c8f46513aaf8f73a732f0914d0a0fd004fa9581665315c4dfefff2",
+   "size": 198325672,
+   "files": [
+    "assets/subtitle/base.recipe"
+   ],
+   "included_in": "Weights downloaded on request. The conversion recipe in the app includes the vocabulary and mel filters from download:SV_FAST.",
+   "status": "verified",
+   "notes": "Subtitle checkpoint converted locally to GGML Q5_0. The output SHA-256 is 5499d9c807168491a42983f34624ceabc4f85ec5b2ab55136990315c377cff2f."
+  },
+  {
    "id": "download:SV_FAST",
    "component": "KB-Whisper base (speech model, ggml)",
    "version": "1499d2d2f0c7ed545bd6f2eec85287cf8d8c8b38",
@@ -447,6 +469,28 @@
    "included_in": "downloaded on request into the app's files (not in the APK)",
    "status": "verified",
    "notes": "Model card: license apache-2.0; cite Vesterbacka et al., Interspeech 2025 (optional). Klipp downloads this exact revision and keeps the file only if its SHA-256 matches (since 2026-11-18; the same file main pointed to then)."
+  },
+  {
+   "id": "download:SV_SUB_SMALL",
+   "component": "KB-Whisper small Subtitle",
+   "version": "8d49820338edb72829d1c44fa70a2ba94a4a20fa",
+   "kind": "download-model",
+   "category": "downloads",
+   "origin": "https://huggingface.co/KBLab/kb-whisper-small/resolve/8d49820338edb72829d1c44fa70a2ba94a4a20fa/model.safetensors",
+   "license": "Apache-2.0",
+   "copyright": "KBLab, National Library of Sweden (fine-tuned from OpenAI Whisper, MIT © 2022 OpenAI)",
+   "notices": [
+    "LICENSES/texts/Apache-2.0.txt",
+    "LICENSES/third-party/whisper-models/OpenAI-Whisper-LICENSE"
+   ],
+   "sha256": "1bc6e9b8a0b42dba65026354cf6247e4b5dbe6a1a3a663d7f0a0d1f5ef3a3ae7",
+   "size": 563189936,
+   "files": [
+    "assets/subtitle/small.recipe"
+   ],
+   "included_in": "Weights downloaded on request. The conversion recipe in the app includes the vocabulary and mel filters from download:SV_BEST.",
+   "status": "verified",
+   "notes": "Subtitle checkpoint converted locally to GGML Q5_0. The output SHA-256 is cb639c0309ada3a3d83c335e65d26f1fc52935f24d75d468d95ea2f5fd475140."
   },
   {
    "id": "download:SV_BEST",

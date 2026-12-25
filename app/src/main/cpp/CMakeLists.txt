@@ -25,6 +25,7 @@ add_subdirectory(${WHISPER_ROOT}/ggml ggml)
 add_library(klipp_whisper SHARED
     ${WHISPER_ROOT}/src/whisper.cpp
     whisper_jni.cpp
+    subtitle.cpp
 )
 target_include_directories(klipp_whisper PRIVATE ${WHISPER_ROOT}/include ${WHISPER_ROOT}/src ${WHISPER_ROOT}/ggml/include)
 target_compile_definitions(klipp_whisper PRIVATE WHISPER_VERSION="1.9.4")
