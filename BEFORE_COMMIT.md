@@ -15,7 +15,8 @@ written there, never here.
 - [ ] **Paths and addresses.** No home folders, folder names from this machine, local network addresses or ports to a
       phone. Scripts use `$HOME`, `$(pwd)` or a parameter.
 - [ ] **Nothing private.** No e-mail address, phone number, real name, project name or file name of the owner's or of
-      anyone who sent a file. People who contribute on GitHub are named by their public account only.
+      anyone who sent a file, in code, texts or test files. People who contribute on GitHub are named there by their
+      public account only. Names and e-mail addresses that say who made a commit (author, `Co-authored-by`) are fine.
 - [ ] **No device identities.** No serial numbers, adb names, advertising ids. A phone is its model.
 - [ ] **No companies or programs of others** as a model, in code, texts, tests, comments, file names or commit messages.
       Allowed: what is needed to say what a file is (a camera's log, a codec), and licences.
