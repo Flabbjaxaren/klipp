@@ -486,7 +486,7 @@ private fun LayerVideo(
         repick.intValue++
     }
     // the layer's view (its latest frame time, for the playback summary)
-    // the edit point layer stays after a pause until the main player's frame is graded again (see holdSeg)
+    // the edit point layer stays after a pause until the main player's frame is graded again (see HandBack)
     var holding by remember { mutableStateOf(false) }
     // playing a segment's pre-roll (unseen, see preMs)
     var preRolling by remember { mutableStateOf(false) }
@@ -549,18 +549,7 @@ private fun LayerVideo(
         val rate = LayerSync.Rate()
         // (frames released since this time (ns) and for this segment count for it)
         var rateFromNs = 0L; var rateSeg = -1
-        // the edit point layer: the segment it is covering, the main chain's frames of that clip when it began, and
-        // when the main player had enough of them (see Occlusion.mainFrames)
-        var handSeg = -1; var handFrames = 0L; var handReadyAt = 0L; var handDown = false
-        // … the main player's clips whose film it skipped meanwhile (it covered them, see Occlusion.hideMain), their
-        // graded frames when it stopped doing that, and when enough of them had come
-        val handHid = HashSet<Long>(); var handFilmBase = 0L; var handGradedAt = 0L; var handForced = false
-        // paused while the main player's picture could still be one without its film: the layer keeps showing its own
-        // frame (segment holdSeg) until the main player has drawn its frame again, graded
-        var holdSeg = -1; var holdUntil = 0L; var holdBase = 0L; var holdGradedAt = 0L
-        val holdIds = HashSet<Long>()
-        fun filmedOf(ids: Set<Long>) = ids.sumOf { se.gendut.klipp.engine.Occlusion.filmedFrames(it) }
-        fun unhide() { for (c in handHid) se.gendut.klipp.engine.Occlusion.showMain(c) }
+        val hand = HandBack(se.gendut.klipp.engine.Occlusion::mainFrames, se.gendut.klipp.engine.Occlusion::filmedFrames, se.gendut.klipp.engine.Occlusion::showMain, TRACE::log)
         // the main player's layer (the one the edit point layer covers)
         val mainLayer = plan.layers.lastOrNull()
         // the layers above it (see starting)
@@ -672,23 +661,16 @@ private fun LayerVideo(
                 } else if (!state.playing) idle()
                 continue
             }
-            if (handoff && !state.playing && handSeg >= 0 && handHid.isNotEmpty() && !handDown) {
+            if (handoff && !state.playing && hand.paused(now)) {
                 // paused during the handover: the main player draws its frame again (a seek one millisecond away, as
                 // Playback.redraw), now with its film; the layer stays meanwhile
-                unhide()
-                holdIds.clear(); holdIds += handHid; holdBase = filmedOf(holdIds); holdGradedAt = 0L
-                holdSeg = handSeg; holdUntil = now + HANDOFF_HOLD_MS
                 main?.let { m -> val pos = m.currentPosition; m.seekTo(if (pos < 1) pos + 1 else pos - 1) }
-                handHid.clear(); handSeg = -1
             }
-            if (holdSeg >= 0) {
-                val graded = filmedOf(holdIds) > holdBase
-                if (graded && holdGradedAt == 0L) holdGradedAt = now
-                // (only once the main player's frame has its film again – played on, or the playhead moved, or not)
-                if (now >= holdUntil || graded && (state.playing || now - holdGradedAt >= HANDOFF_GRADED_MS)) {
-                    holdSeg = -1; holding = false
-                } else {
-                    holding = true; preRolling = false; active = holdSeg
+            val held = hand.held
+            if (held >= 0) {
+                holding = hand.holds(now, state.playing)
+                if (holding) {
+                    preRolling = false; active = held
                     if (player.playWhenReady) player.pause()
                     continue
                 }
@@ -696,38 +678,15 @@ private fun LayerVideo(
             // the edit point layer stands down once the main player has the new clip going (it computed the same
             // picture in the main chain for a whole second before – twice the GPU work at every cut)
             // (outside its segments – and when paused – it starts over: a segment played again gets the layer again)
-            if (handoff && i < 0) { if (handSeg >= 0) unhide(); handSeg = -1 }
+            if (handoff && i < 0) hand.leave()
             if (handoff && i >= 0) {
-                val id = segs[i].clip?.id
-                if (i != handSeg) {
-                    if (handSeg >= 0) unhide()
-                    handSeg = i; handFrames = id?.let { se.gendut.klipp.engine.Occlusion.mainFrames(it) } ?: 0L; handReadyAt = 0L; handDown = false
-                    handHid.clear(); handGradedAt = 0L; handForced = false
-                    // entered after the edit point (playback started, or a seek, inside the segment): the main player
-                    // doesn't switch clips here – nothing to cover, and the layer would only start up on top of it
-                    if (t - segs[i].start > HANDOFF_LATE_S) handDown = true
-                }
-                // … and plays on time: a decoder that has just started can still drop frames as late for a while (they
-                // showed as a stutter right after the layer stood down)
+                // the main player plays on time (a decoder that has just started can still drop frames as late for a
+                // while: they showed as a stutter right after the layer stood down)
                 val calm = android.os.SystemClock.uptimeMillis() - androidx.media3.effect.KlippPrecision.lastLateAt >= HANDOFF_CALM_MS
-                // the main player's film runs again from here; with frames skipped before, the layer waits until graded
-                // frames have come through and the ones without film have been shown under it
                 // … and no other layer is just starting (a dissolve's second half begins at the edit point – the main
                 // player's film coming back then made three pictures to compute at once while that one got going)
                 val starting = uppers.any { l -> l.segs.any { it.start > t - HANDOFF_STARTING_S && it.start <= t + 0.05 } }
-                if (handReadyAt == 0L && id != null && se.gendut.klipp.engine.Occlusion.mainFrames(id) - handFrames >= HANDOFF_FRAMES && calm && !starting) {
-                    handReadyAt = now; unhide(); handFilmBase = filmedOf(handHid)
-                    TRACE.log("handReady", "seg=$i t=$t")
-                }
-                if (handReadyAt != 0L) {
-                    if (handHid.isNotEmpty() && handGradedAt == 0L && filmedOf(handHid) - handFilmBase >= HANDOFF_FILMED) handGradedAt = now
-                    val ok = if (handHid.isEmpty()) now - handReadyAt >= HANDOFF_SETTLE_MS else handGradedAt != 0L && now - handGradedAt >= HANDOFF_GRADED_MS
-                    // (forced: the layer needed a seek – it goes as soon as the main player's frames are graded)
-                    if (ok && (calm || handForced) && !handDown) { handDown = true; TRACE.log("handDown", "seg=$i t=$t forced=$handForced") }
-                }
-                // once stood down it stays down for the rest of the segment: coming back (a late frame after the
-                // handover) meant a seek in the paused player – itself a hitch
-                if (handDown) i = -1
+                if (!hand.plays(i, segs[i].clip?.id, t - segs[i].start, now, calm, starting)) i = -1
             }
             // (in a segment's pre-roll the layer plays unseen)
             preRolling = i >= 0 && Math.round(t * 1e6) < Math.round(segs[i].start * 1e6)
@@ -789,18 +748,18 @@ private fun LayerVideo(
                 val vis = i >= 0 && drawnIndex == i && !preRolling && (!handoff || state.playing || holding) && !(handoff && se.gendut.klipp.engine.CutTrace.mode == 2)
                 TRACE.log("loop", "layer=${layer.name} t=${"%.4f".format(t)} main=$mainMs i=$i drawn=$drawnIndex pre=$preRolling vis=$vis " +
                     "idx=${player.currentMediaItemIndex} pos=${player.currentPosition} pwr=${player.playWhenReady} playing=${player.isPlaying} " +
-                    "state=${player.playbackState} tex=${view?.surfaceTexture?.timestamp ?: 0L} ready=$handReadyAt down=$handDown")
+                    "state=${player.playbackState} tex=${view?.surfaceTexture?.timestamp ?: 0L} ready=${hand.readyAt} down=${hand.down}")
             }
             // the edit point layer covering the whole frame, opaque, while playing: the main player's picture of the same
             // clip isn't seen – its film is skipped until the layer begins to stand down (and not in the last LEAD of the
             // layer's segment), see Occlusion.hideMain
-            if (handoff && se.gendut.klipp.engine.CutTrace.mode != 2 && i >= 0 && !preRolling && handReadyAt == 0L && state.playing && drawnIndex == i && player.isPlaying) {
+            if (handoff && se.gendut.klipp.engine.CutTrace.mode != 2 && i >= 0 && !preRolling && hand.readyAt == 0L && state.playing && drawnIndex == i && player.isPlaying) {
                 val sg = segs[i]
                 val ahead = t + se.gendut.klipp.engine.Occlusion.LEAD_S
                 val full = se.gendut.klipp.engine.Occlusion.Box(0.0, 0.0, plan.width.toDouble(), plan.height.toDouble())
                 val shown = shownSize(sg)
                 if (se.gendut.klipp.engine.Occlusion.stable(sg, t, ahead) && coverBox(sg, t, plan, shown, gradeOf)?.contains(full) == true) {
-                    mainLayer?.at(t)?.clip?.id?.let { c -> se.gendut.klipp.engine.Occlusion.hideMain(c); handHid += c }
+                    mainLayer?.at(t)?.clip?.id?.let { c -> se.gendut.klipp.engine.Occlusion.hideMain(c); hand.covers(c) }
                 }
             }
             // covering the whole frame, opaque, while playing: the clips below aren't seen – their film is skipped
@@ -1074,12 +1033,8 @@ private fun LayerVideo(
                 val pts = released.ptsAt(stamp)
                 pts != null && paused.repeats(i, stamp, player.currentPosition, wantMs, clock.itemUs(pts, clipStartMs[i]))
             } else false
-            if (d.seekMs != null && handoff && handHid.isNotEmpty() && !handDown) {
-                // the edit point layer has the main player's film off: a seek would hide it (until its frame comes) and
-                // show the main player's picture without film – it stands down instead, still showing, see above
-                if (handReadyAt == 0L) { handReadyAt = now; unhide(); handFilmBase = filmedOf(handHid) }
-                handForced = true
-            } else d.seekMs?.let { seekLayer(i, it); lastSeek = now; stats.seeks++; TRACE.log("seek", "layer=${layer.name} sync idx=$i ms=$it t=$t cur=${player.currentMediaItemIndex}/${player.currentPosition} state=${player.playbackState} drawn=$drawnIndex err=${player.playerError?.errorCodeName}") }
+            val standsDown = d.seekMs != null && handoff && hand.insteadOfSeek(now)
+            if (!standsDown) d.seekMs?.let { seekLayer(i, it); lastSeek = now; stats.seeks++; TRACE.log("seek", "layer=${layer.name} sync idx=$i ms=$it t=$t cur=${player.currentMediaItemIndex}/${player.currentPosition} state=${player.playbackState} drawn=$drawnIndex err=${player.playerError?.errorCodeName}") }
             if (!state.playing && !handoff && player.currentMediaItemIndex == i &&
                 (d.seekMs != null || abs(player.currentPosition - wantMs) <= LayerLanding.TOLERANCE_MS))
                 paused.plain(i, Math.round(t * fpsP), sameSample)
@@ -1105,7 +1060,7 @@ private fun LayerVideo(
             if (!state.playing && d.seekMs == null && player.playbackState != Player.STATE_BUFFERING) idle()
         } } finally {
             if (state.dragSeeks[pickName] === dispatch) state.dragSeeks.remove(pickName)
-            unhide()
+            hand.release()
             state.layersPicking.remove(pickName)
         }
     }
@@ -1489,9 +1444,6 @@ internal object PickShown {
 private const val LAYER_EARLY_US = 65_000L
 /** A layer player waiting for its next segment stands at most this far (ms) into it. */
 private const val PREPARED_MS = 20L
-/** Main chain frames of the new clip before the edit point layer stands down, and the wait after that (ms). */
-private const val HANDOFF_FRAMES = 4L
-private const val HANDOFF_SETTLE_MS = 100L
 /** A layer whose segment began less than this long ago (s) is still getting going. */
 private const val HANDOFF_STARTING_S = 0.3
 /**
@@ -1539,17 +1491,6 @@ private fun handoffPreroll(segs: List<Seg>, k: Int, plan: LayerPlan): Long {
     return minOf((sec * m.speed * 1000).toLong(), (m.srcIn * 1000).toLong()).coerceAtLeast(0L)
 }
 
-/** The edit point layer only takes over when the playhead reaches its segment's start, not this much (s) later. */
-private const val HANDOFF_LATE_S = 0.15
-/**
- * After the main player's film runs again (see Occlusion.hideMain): graded frames through its film before the edit point
- * layer stands down, and the wait after that (ms) – the frames without film still queued for display are shown under
- * the layer meanwhile (from the film pass to the screen took at most 65 ms on the OnePlus 12, 39 ms on average).
- */
-private const val HANDOFF_FILMED = 2L
-private const val HANDOFF_GRADED_MS = 150L
-/** Paused during the handover: the longest the layer waits for the main player's graded frame (ms). */
-private const val HANDOFF_HOLD_MS = 1000L
 /** No late frame in the video chain for this long (ms) before the edit point layer stands down. */
 private const val HANDOFF_CALM_MS = 250L
 
