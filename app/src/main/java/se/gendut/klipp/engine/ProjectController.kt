@@ -5164,67 +5164,23 @@ class ProjectController(
     override fun setCaptionStyle(track: Long, values: Map<String, Any>) {
         scope.launch { editLock.withLock {
             // a change of the track's name (Klipp's settings) and of the engine's style together: one undo step
-            if (values.keys.none { it in KLIPP_STYLE_KEYS }) applyCaptionStyle(track, values)
+            if (values.keys.none { it in CaptionStyleChange.KLIPP_KEYS }) applyCaptionStyle(track, values)
             else group(Str.t(R.string.projectcontroller_undo_caption_style)) { applyCaptionStyle(track, values) }
             refresh()
         } }
     }
 
-    private val WORD_STYLE_KEYS = setOf("wordColor", "wordCount", "wordZoom")
-    /** Keys that change the track's name (where Klipp keeps what the engine has no fields for) or set several values. */
-    private val KLIPP_STYLE_KEYS = WORD_STYLE_KEYS + setOf("reset", "social", "preset", "restoreOwn", "placement", "centerY", "wrapWidth")
-
-    /**
-     * The style of a caption track. Besides the engine's own keys:
-     *  * "preset" (a [CaptionPresets.Kind] name; "social" = Big social, as before): the preset's look – the track's own look
-     *    is kept first when it is no preset, "restoreOwn" brings it back;
-     *  * "placement" top / middle / under / bottom ("under" = below the middle, [UNDER_MIDDLE]), "centerY" its height;
-     *  * the word marking ("wordColor", "" = off, "wordCount", "wordZoom").
-     * Klipp's values go in the track's name ([CaptionStyle.klippTag]), the rest to the engine's style. A preset never
-     * changes the placement, the text or the times.
-     */
+    /** The style of a caption track, see [CaptionStyleChange]. */
     private suspend fun applyCaptionStyle(track: Long, values: Map<String, Any>) {
-        val t = snapshot.sequence?.captionTracks?.firstOrNull { it.id == track } ?: return
-        val tall = snapshot.sequence?.let { it.height > it.width } == true
-        val v = HashMap<String, Any>()
-        var saved = t.style.savedLook
-        var centerY = t.style.centerY
-        val preset = (values["preset"] as? String)?.let { n -> CaptionPresets.Kind.entries.firstOrNull { it.name == n } }
-            ?: if (values["social"] == true) CaptionPresets.Kind.SOCIAL else null
-        if (preset != null) {
-            // the track's own look is kept, so it can be chosen again (a preset's isn't – it can be chosen anyway)
-            if (CaptionPresets.of(t.style) == null) saved = CaptionPresets.encode(CaptionPresets.lookOf(t.style))
-            v += CaptionPresets.look(preset, tall)
-        }
-        if (values["restoreOwn"] == true) {
-            val own = saved?.let { CaptionPresets.decode(it) } ?: return
-            v += own
-            saved = null
-        }
-        v += values - setOf("preset", "social", "restoreOwn", "placement", "centerY", "wrapWidth")
-        when (val pl = values["placement"] as? String) {
-            null -> {}
-            "under" -> { v["anchor"] = "middle"; if (centerY == null) centerY = UNDER_MIDDLE }
-            else -> { v["anchor"] = pl; centerY = null }
-        }
-        (values["centerY"] as? Number)?.let { centerY = it.toFloat().coerceIn(0.05f, 0.95f) }
-        var wrap = t.style.wrapWidth
-        if (values.containsKey("wrapWidth")) wrap = (values["wrapWidth"] as? Number)?.toFloat()?.takeIf { it > 0f }?.coerceIn(0.2f, 0.9f)
-        if (values["reset"] == true) { centerY = null; saved = null; wrap = null }
-        val color = if (values["reset"] == true) "" else v["wordColor"] as? String ?: t.style.wordColor?.let { CaptionStyle.hex(it) } ?: ""
-        val count = (v["wordCount"] as? Number)?.toInt() ?: if (values["reset"] == true) 0 else t.style.wordCount
-        val zoom = (v["wordZoom"] as? Number)?.toFloat() ?: if (values["reset"] == true) 1f else t.style.wordZoom
-        val name = CaptionStyle.shownName(t.name) + CaptionStyle.klippTag(color, count, zoom, centerY, saved, wrap)
-        if (name != t.name) engine.tryExec("captions.setTrack", JSONObject().put("track", track).put("name", name)).onFailure { onMessage(friendly(it.message)) }
-        val style = v - WORD_STYLE_KEYS
-        if (style.isEmpty()) return
+        val q = snapshot.sequence ?: return
+        val t = q.captionTracks.firstOrNull { it.id == track } ?: return
+        val change = CaptionStyleChange.of(t.name, t.style, q.height > q.width, values) ?: return
+        if (change.name != t.name) engine.tryExec("captions.setTrack", JSONObject().put("track", track).put("name", change.name)).onFailure { onMessage(friendly(it.message)) }
+        if (change.style.isEmpty()) return
         val p = JSONObject().put("track", track)
-        style.forEach { (k, x) -> p.put(k, x) }
+        change.style.forEach { (k, x) -> p.put(k, x) }
         engine.tryExec("captions.setStyle", p).onFailure { onMessage(friendly(it.message)) }
     }
-
-    /** Where "below the middle" puts a caption block's center (a fraction of the frame's height from the top). */
-    val UNDER_MIDDLE = 0.6f
 
     /**
      * Fit the track's placement to a platform's safe area (see [CaptionFit]): the message to show – what was done, or why
