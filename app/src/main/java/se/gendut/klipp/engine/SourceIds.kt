@@ -211,16 +211,17 @@ object SourceIds {
         val done = CompletableDeferred<Boolean>()
         hashing.putIfAbsent(k, done)?.let { return it }
         worker.execute {
-            try {
+            val read = try {
                 val h = hash(c, u, stop)
                 if (h != null) adopt(u, h)
                 if (h != null) hashedAt[k] = android.os.SystemClock.elapsedRealtime()
-                done.complete(h != null)
+                h != null
             } catch (e: Throwable) {
-                done.complete(false)
-            } finally {
-                hashing.remove(k, done)
+                false
             }
+            // Removed before the waiter goes on: its next check must read the source again, not get this answer.
+            hashing.remove(k, done)
+            done.complete(read)
         }
         return done
     }

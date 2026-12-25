@@ -71,6 +71,15 @@ class SourceIdsTest {
         assertEquals(2, SourceIds.gen(u))
     }
 
+    /** A check begun the moment the last one is done reads the source again. */
+    @Test fun aCheckRightAfterAnotherReadsTheSourceAgain() {
+        repeat(2000) { i ->
+            bytes = "content $i"
+            full()
+            assertEquals("content $i", SourceIds.record(u)?.sha256)
+        }
+    }
+
     @Test fun aSourceThatGoesAndComesBackKeepsItsGenerationIfItIsTheSame() {
         full()
         meta = null
