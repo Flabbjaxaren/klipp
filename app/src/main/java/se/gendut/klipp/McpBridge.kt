@@ -837,16 +837,16 @@ object McpBridge {
             "(no download: the model must be there); returns its message and the captions on the timeline (start, end, text).",
             JSONObject().put("op", prop("string", "status | run")).put("track", prop("number", "run: audio track index")), listOf("op")) { a ->
             val ctx = activity ?: error("no activity")
-            val e = se.gendut.klipp.engine.SpeechChoice
-            val lang = e.language(ctx); val tier = e.tier(ctx)
-            val m = e.model(lang, tier)
+            val choice = AutoCaptionChoice.load(ctx)
+            val lang = choice.language; val tier = choice.tier
+            val m = choice.model
             val ready = se.gendut.klipp.engine.SpeechModels.ready(ctx, m)
             when (a.getString("op")) {
                 "status" -> texts(JSONObject().put("language", lang).put("tier", tier).put("model", m.name).put("ready", ready).toString())
                 "run" -> {
                     check(ready) { "model ${m.name} isn't on the phone" }
                     val c = ctl()
-                    onMain { se.gendut.klipp.engine.AutoCaptions.start(ctx, c, m, lang, a.getInt("track")) }
+                    onMain { se.gendut.klipp.engine.AutoCaptions.start(ctx, c, m, lang, a.getInt("track"), choice.profile) }
                     val t0 = System.currentTimeMillis()
                     Thread.sleep(300)
                     while (se.gendut.klipp.engine.AutoCaptions.running && System.currentTimeMillis() - t0 < 600_000) Thread.sleep(250)

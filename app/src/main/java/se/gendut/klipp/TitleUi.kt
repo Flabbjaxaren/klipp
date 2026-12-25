@@ -391,16 +391,27 @@ internal fun CaptionsPartContent(state: EditorState, backend: PropsBackend, part
         CaptionsPart.SPEECH -> {
             (backend as? se.gendut.klipp.engine.ProjectController)?.let { AutoCaptionsCard(it) }
                 ?: Text(stringResource(R.string.titleui_caps_speech_needs_project), color = K.OnSurfaceVar, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
-            // made: the captions are shown (the generation ends with them on the timeline)
+            CaptionReviewRow(state, backend, onEdit)
+            // made: the captions are shown (the generation ends with them on the timeline) – also when they replaced as
+            // many or fewer, which the report of a new run tells. Compared once the run is over: the captions can be on
+            // the timeline a moment before it is
             val n = state.captions.size
+            val running = se.gendut.klipp.engine.AutoCaptions.running
+            val report = se.gendut.klipp.engine.AutoCaptions.report
             var before by remember { mutableStateOf(n) }
-            LaunchedEffect(n, se.gendut.klipp.engine.AutoCaptions.running) {
-                if (n > before && !se.gendut.klipp.engine.AutoCaptions.running) onPart(CaptionsPart.EXISTING)
+            var seen by remember { mutableStateOf(report, androidx.compose.runtime.referentialEqualityPolicy()) }
+            LaunchedEffect(n, running, report) {
+                if (running) return@LaunchedEffect
+                if (n > before || (n > 0 && report != null && report !== seen)) onPart(CaptionsPart.EXISTING)
                 before = n
+                seen = report
             }
         }
         CaptionsPart.WRITE -> CaptionsWrite(state, backend)
-        CaptionsPart.EXISTING -> CaptionsExisting(state, backend, onPart, onEdit) { onPart(CaptionsPart.STYLE) }
+        CaptionsPart.EXISTING -> {
+            CaptionReviewRow(state, backend, onEdit)
+            CaptionsExisting(state, backend, onPart, onEdit) { onPart(CaptionsPart.STYLE) }
+        }
         CaptionsPart.STYLE -> CaptionsStylePart(state, backend, onPart)
         CaptionsPart.FILE -> CaptionsFile(state, backend, onPart)
     }
@@ -674,7 +685,7 @@ private fun AutoCaptionsCard(controller: se.gendut.klipp.engine.ProjectControlle
     val haptics = rememberHaptics()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val ac = se.gendut.klipp.engine.AutoCaptions
-    val pick = rememberSpeechPick()
+    var choice by remember { mutableStateOf(AutoCaptionChoice.load(ctx)) }
     val tracks = controller.snapshot.sequence?.audio.orEmpty()
     // the first audio track with clips (usually the camera audio on A1)
     var track by remember(tracks.size) { mutableStateOf(tracks.indexOfFirst { it.clips.isNotEmpty() }.coerceAtLeast(0)) }
@@ -683,16 +694,10 @@ private fun AutoCaptionsCard(controller: se.gendut.klipp.engine.ProjectControlle
             stringResource(R.string.titleui_auto_captions_info),
             color = K.OnSurfaceVar, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
         )
-        SpeechPicker(pick, "asr")
-        val model = pick.model
-        val downloaded = remember(model, ac.modelRevision, ac.running) { se.gendut.klipp.engine.SpeechModels.ready(ctx, model) }
-        // the track's files already transcribed (text-based editing): the captions are made from that, no model needed
-        val transcribed by androidx.compose.runtime.produceState(false, track, controller.revision, controller.transcriptRevision) {
-            // (each sound the track's clips play: a file's second microphone has words of its own)
-            val sounds = tracks.getOrNull(track)?.clips.orEmpty().filter { it.item > 0 }.map { se.gendut.klipp.engine.SpeechSource.of(it) }.distinct()
-            value = sounds.isNotEmpty() && sounds.all { controller.mediaWords(it.item, it).isNotEmpty() }
-        }
-        val ready = downloaded || transcribed
+        val model = choice.model
+        var deleted by remember { mutableStateOf(0) }
+        val ready = remember(model, ac.modelRevision, ac.running, deleted) { se.gendut.klipp.engine.SpeechModels.ready(ctx, model) }
+        val partial = remember(model, ac.modelRevision, ac.running, deleted) { hasPartial(ctx, model) }
         if (tracks.size > 1) {
             // which audio track the speech is on (the camera's sound, usually A1 – music or effects elsewhere don't become text)
             SectionLabel(stringResource(R.string.titleui_speech_from_track))
@@ -700,6 +705,7 @@ private fun AutoCaptionsCard(controller: se.gendut.klipp.engine.ProjectControlle
                 for ((i, t) in tracks.withIndex()) ToggleChip(if (t.clips.isEmpty()) stringResource(R.string.titleui_track_empty, i + 1) else "A${i + 1}", track == i, { track = i }, Modifier.testTag("asr:track$i"))
             }
         }
+        AutoCaptionOptions(choice, ready, { choice = it; it.save(ctx) }) { CaptionModelFile(model, ready, partial) { deleted++ } }
         val p = ac.progress
         // the progress and the result are the last things in the sheet, and can lie below its edge (a model's note or a
         // third track row pushes the button to the bottom): they are scrolled into view – a run that had finished looked
@@ -715,14 +721,15 @@ private fun AutoCaptionsCard(controller: se.gendut.klipp.engine.ProjectControlle
             androidx.compose.material3.LinearProgressIndicator(progress = { p }, Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp), color = K.Primary)
             PillButton(stringResource(R.string.titleui_cancel), { haptics.tick(); ac.cancel() }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:cancel").bringIntoViewRequester(runShown), icon = Ic.Close, filled = false)
         } else if (!ready) {
-            PillButton(stringResource(R.string.titleui_download_model, model.bytes / 1_000_000), { haptics.confirm(); ac.download(ctx, model) },
+            PillButton(stringResource(if (partial) R.string.autocaps_model_resume else R.string.titleui_download_model, model.bytes / 1_000_000), { haptics.confirm(); ac.download(ctx, model) },
                 Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:download"), icon = Ic.Download, filled = false)
         } else {
             // a run replaces the previous automatic captions (their lines, edits included): said before, not after
             val autoName = stringResource(R.string.transcribe_track_name)
             val old = controller.captionTracks.filter { it.name == autoName }.sumOf { it.count }
             var confirm by remember { mutableStateOf(false) }
-            PillButton(stringResource(R.string.titleui_generate_captions), { haptics.confirm(); if (old > 0) confirm = true else ac.start(ctx, controller, model, pick.language, track) },
+            fun start() = ac.start(ctx, controller, model, choice.language, track, choice.profile)
+            PillButton(stringResource(R.string.titleui_generate_captions), { haptics.confirm(); if (old > 0) confirm = true else start() },
                 Modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("asr:start"), icon = Ic.Subs, on = true)
             if (confirm) androidx.compose.material3.AlertDialog(
                 onDismissRequest = { confirm = false },
@@ -731,7 +738,7 @@ private fun AutoCaptionsCard(controller: se.gendut.klipp.engine.ProjectControlle
                     // a message (an action refused, an error) shows in the dialog, not behind it
                     MessageHost(inline = true)
                 } },
-                confirmButton = { FlatTextButton({ confirm = false; ac.start(ctx, controller, model, pick.language, track) }, Modifier.testTag("asr:replace")) { Text(stringResource(R.string.titleui_replace)) } },
+                confirmButton = { FlatTextButton({ confirm = false; start() }, Modifier.testTag("asr:replace")) { Text(stringResource(R.string.titleui_replace)) } },
                 dismissButton = { FlatTextButton({ confirm = false }) { Text(stringResource(R.string.titleui_cancel)) } },
                 containerColor = K.SurfaceHigh,
             )

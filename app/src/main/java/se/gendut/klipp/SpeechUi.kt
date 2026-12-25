@@ -35,7 +35,7 @@ fun rememberSpeechPick(): SpeechPick {
 }
 
 /**
- * Language + quality for speech recognition (auto captions and text-based editing share the choice): the language
+ * Language + quality for text-based editing (automatic captions have their own, see [AutoCaptionChoice]): the language
  * (the phone's by default, or automatic) and Fast / Balanced / Best. Under it, the model they give and whether it is
  * downloaded.
  */
@@ -67,7 +67,7 @@ fun SpeechPicker(pick: SpeechPick, tag: String, words: Boolean = false) {
 
 /** "Exact word edges": on/off, and the model (1.3 GB) downloaded when it is on and missing. */
 @Composable
-private fun WordEdgesRow(tag: String, modelReady: Boolean) {
+internal fun WordEdgesRow(tag: String, modelReady: Boolean) {
     val ctx = LocalContext.current
     val ac = AutoCaptions
     var on by remember { mutableStateOf(WordAligner.enabled(ctx)) }
