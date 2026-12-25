@@ -43,8 +43,11 @@ data class PersonBox(val l: Float, val t: Float, val r: Float, val b: Float, val
  * else across the picture.
  */
 object PersonFollow {
-    /** One analysed frame: its source time (s in the file) and the persons found in it. */
-    class Frame(val t: Double, val boxes: List<PersonBox>)
+    /**
+     * One analysed frame: its source time (s in the file) and the persons found in it. [extra]: analysed besides the
+     * regular ones ([Reframe.Sampler.extra]) – a person missing in it doesn't count towards [LOST_AFTER].
+     */
+    class Frame(val t: Double, val boxes: List<PersonBox>, val extra: Boolean = false)
 
     /** Overlap that counts as the same person at once. */
     private const val SAME_IOU = 0.2f
@@ -79,7 +82,7 @@ object PersonFollow {
             for (i in order) {
                 val hit = same(last, frames[i].boxes, lost)
                 if (hit != null) { out += frames[i].t to hit; last = hit; lost = 0 }
-                else if (++lost > LOST_AFTER) break
+                else if (!frames[i].extra && ++lost > LOST_AFTER) break
             }
             return out
         }

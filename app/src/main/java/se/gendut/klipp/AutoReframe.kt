@@ -57,14 +57,18 @@ object AutoReframe {
                 WindowTracker.track(ctx, uri, lo, lo, hi, Window(shape = 2, cx = 0.5f, cy = 0.5f, rx = 0.5f, ry = 0.5f),
                     { p -> scope.launch { if (ours()) progress = p } }, onSample = { s ->
                         val pts = s.pts
-                        if (s.q > 0f && pts != null && pts.size >= 10) {
+                        // (the frame at the clip's end is the next clip's: its face would pull the pan's end)
+                        if (s.q > 0f && pts != null && pts.size >= 10 && Reframe.inClip(s.t, hi)) {
                             var x = 0f; var y = 0f
                             for (i in 0 until 5) { x += pts[2 * i]; y += pts[2 * i + 1] }
                             centers += Triple(s.t, x / 5, y / 5)
                         }
                     }, onRestart = { centers.clear() }, forwardOnly = true, face = true)
-                val q = controller.snapshot.sequence ?: return@launch
-                val plan = Reframe.plan(centers.toList(), aspect, q.width, q.height, c::keyTimeAt)
+                val snapshot = controller.snapshot
+                val q = snapshot.sequence ?: return@launch
+                val plan = Reframe.plan(centers.toList(), aspect, q.width, q.height, c::keyTimeAt,
+                    tolerance = (minOf(q.width, q.height) / 1080.0).coerceIn(0.5, 2.0),
+                    anchorEnds = true, projectFps = snapshot.fps)
                     ?: error(Str.t(R.string.reframe_no_face))
                 // (another project was opened, or the clip was moved, retimed or relinked meanwhile: the keyframes would not fit it)
                 if (!controller.applyReframe(clipId, plan, epoch = epoch, expect = c, file = file)) {

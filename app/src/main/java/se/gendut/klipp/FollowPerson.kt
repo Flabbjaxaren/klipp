@@ -178,7 +178,8 @@ object FollowPerson {
                 // the chosen frame among the analysed ones, the chosen person in it
                 val all = (frames + PersonFollow.Frame(ch.at, listOf(start))).sortedBy { it.t }
                 val at = all.indexOfFirst { it.t == ch.at && it.boxes.size == 1 && it.boxes[0] === start }
-                val track = PersonFollow.follow(all, at, start)
+                // (the chosen frame can be the one at the clip's end – a reversed clip's start: followed from, not panned to)
+                val track = PersonFollow.follow(all, at, start).filter { Reframe.inClip(it.first, hi) }
                 val q = controller.snapshot.sequence ?: return@launch
                 val plan = Reframe.plan(PersonFollow.centers(track), aspect, q.width, q.height, c::keyTimeAt)
                     ?: error(Str.t(R.string.followperson_none))
@@ -204,20 +205,19 @@ object FollowPerson {
         }
     }
 
-    /** The persons in every analysed frame of the file between [lo] and [hi] (source s). */
+    /** The persons in every analysed frame of the file from [lo] up to but not at [hi] (source s), the last one included. */
     private suspend fun analyse(ctx: Context, file: android.net.Uri, lo: Double, hi: Double, onProgress: (Float) -> Unit): List<PersonFollow.Frame> {
         val v = WindowTracker.open(ctx, file)
         val out = ArrayList<PersonFollow.Frame>()
         try {
             PersonDetector(ctx).use { d ->
-                var last = Double.NEGATIVE_INFINITY
+                val sampler = Reframe.Sampler(hi, 1.0 / RATE)
                 WindowTracker.decode(v, lo, hi) { t, img ->
-                    if (t - last >= 1.0 / RATE - 1e-3) {
-                        last = t
+                    if (sampler.take(t)) {
                         val p = img.planes[0]
                         val (w, h) = FacePicture.workSize(img.width, img.height, v.rotation)
                         val pic = FacePicture(p.buffer, p.buffer.position(), p.rowStride, p.pixelStride, img.width, img.height, v.rotation, w, h)
-                        out += PersonFollow.Frame(t, d.detect(pic))
+                        out += PersonFollow.Frame(t, d.detect(pic), extra = sampler.extra)
                         onProgress(((t - lo) / (hi - lo).coerceAtLeast(1e-3)).toFloat().coerceIn(0f, 1f))
                     }
                 }

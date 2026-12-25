@@ -4838,11 +4838,7 @@ class ProjectController(
             if (c.kf.containsKey(KfKeys.SCALE)) engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", clipId).put("effect", "motion").put("param", "scale"))
             cmd("scale") { put("value", plan.scale) }
             if (c.kf.containsKey(KfKeys.POSITION)) engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", clipId).put("effect", "motion").put("param", "position"))
-            var last = Long.MIN_VALUE
-            for ((t, x, y) in plan.keys) {
-                val ticks = frameTicks(t)
-                if (ticks == last) continue
-                last = ticks
+            plan.forEachTick({ frameTicks(it) }) { ticks, x, y ->
                 cmd("position") { put("value", JSONArray().put(x).put(y)).put("time", ticks).put("keyframe", true) }
             }
         }

@@ -45,6 +45,20 @@ class PersonFollowTest {
         assertEquals(0.6f, track.last().second.cx, 1e-3f)
     }
 
+    @Test fun missesInExtraFramesDoNotCount() {
+        // found, missed in 18 regular frames and 4 extra ones, then found again in an extra one
+        val start = box(0.5f)
+        val gap = List(18) { PersonFollow.Frame((it + 1) / 12.0, emptyList()) }
+        val extras = List(4) { PersonFollow.Frame(1.5 + (it + 1) / 60.0, emptyList(), extra = true) }
+        val f = listOf(PersonFollow.Frame(0.0, listOf(start))) + gap + extras + PersonFollow.Frame(1.5 + 5 / 60.0, listOf(start), extra = true)
+        assertEquals(listOf(f.first().t, f.last().t), PersonFollow.follow(f, 0, start).map { it.first })
+    }
+
+    @Test fun nineteenRegularMissesGiveThePersonUp() {
+        val f = frames(21) { i -> if (i in 1..19) emptyList() else listOf(box(0.5f)) }
+        assertEquals(1, PersonFollow.follow(f, 0, f[0].boxes[0]).size)
+    }
+
     @Test fun aPersonWhoLeavesIsNotSwappedForSomeoneFarAway() {
         // the followed one walks out on the left after frame 10; someone else stands far to the right all along
         val f = frames(60) { i -> listOfNotNull(if (i <= 10) box(0.3f - 0.02f * i) else null, box(0.85f)) }
