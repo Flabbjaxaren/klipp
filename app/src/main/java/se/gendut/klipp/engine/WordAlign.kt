@@ -143,6 +143,14 @@ object WordAligner {
         out
     }
 
+    /** [words] that may not be word for word what is said (condensed captions), with times: see [CaptionAnchors]. */
+    internal suspend fun anchored(session: Session, pcm: FloatArray, words: List<SpeechLine>): HeardWords = withContext(Dispatchers.Default) {
+        if (words.isEmpty() || pcm.size < SpeechAudio.RATE / 4) return@withContext HeardWords(words)
+        val lp = session.logProbs(pcm)
+        val level = Level(pcm)
+        CaptionAnchors.place(lp, words) { level.refine(it) }
+    }
+
     /**
      * Level in 5 ms steps (dB), for moving the edges to where the sound starts and dies away – the whole band, and the
      * treble above 2.5 kHz on its own: an s or the release of a t is quiet in the whole band but clear in the treble
@@ -373,7 +381,14 @@ object Ctc {
      * The frames (start inclusive, end exclusive, absolute frame numbers) of each word in frames [f0, f1) of [lp], or
      * null if the words don't fit. A word without known letters gets null.
      */
-    fun align(lp: Array<FloatArray>, f0: Int, f1: Int, words: List<String>): List<Pair<Int, Int>?>? {
+    fun align(lp: Array<FloatArray>, f0: Int, f1: Int, words: List<String>): List<Pair<Int, Int>?>? =
+        fit(lp, f0, f1, words)?.map { w -> w?.let { it.from to it.to } }
+
+    /** A word's frames ([to] exclusive) and how well its letters are heard there: the mean of each one's best log-probability. */
+    class Fit(val from: Int, val to: Int, val score: Float)
+
+    /** [align] with each word's score. */
+    fun fit(lp: Array<FloatArray>, f0: Int, f1: Int, words: List<String>): List<Fit?>? {
         val toks = ArrayList<Int>(); val owner = ArrayList<Int>()
         for ((k, w) in words.withIndex()) {
             val t = tokens(w)
@@ -404,14 +419,18 @@ object Ctc {
         var s = if (prev[states - 1] >= prev[states - 2]) states - 1 else states - 2
         if (prev[s] <= neg / 2) return null
         val first = IntArray(words.size) { -1 }; val last = IntArray(words.size) { -1 }
+        val peak = FloatArray(toks.size) { neg }
         for (t in n - 1 downTo 0) {
             if (s % 2 == 1) {
+                peak[s / 2] = maxOf(peak[s / 2], lp[f0 + t][lab[s]])
                 val w = owner[s / 2]
                 if (w >= 0) { first[w] = f0 + t; if (last[w] < 0) last[w] = f0 + t + 1 }
             }
             s -= back[t][s]
         }
-        return words.indices.map { k -> if (first[k] >= 0) first[k] to last[k] else null }
+        val sum = FloatArray(words.size); val letters = IntArray(words.size)
+        for ((i, w) in owner.withIndex()) if (w >= 0) { sum[w] += peak[i]; letters[w]++ }
+        return words.indices.map { k -> if (first[k] >= 0) Fit(first[k], last[k], sum[k] / letters[k]) else null }
     }
 }
 
