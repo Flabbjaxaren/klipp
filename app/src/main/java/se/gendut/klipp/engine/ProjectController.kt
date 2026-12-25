@@ -4055,18 +4055,13 @@ class ProjectController(
     /** [autoDuck]'s work. The caller holds [editLock]. */
     private suspend fun autoDuckLocked(track: Int, reduceDb: Double, keepOwnCurves: Boolean, onKept: ((Int) -> Unit)?): Result<Int> {
         val q = snapshot.sequence ?: return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_timeline_empty)))
-        val own = if (keepOwnCurves) q.audio.getOrNull(track)?.clips?.filter { it.enabled && !duckedOrFlat(it) }?.map { it.id }?.toSet().orEmpty() else emptySet()
+        val around = SpeechDuck.around(q, track) { keepOwnCurves && !duckedOrFlat(it) }
+        val kept = around.kept.size
         // (to [onKept] when the caller says what happened itself – a message here was replaced by its own at once)
-        if (own.isNotEmpty()) onKept?.invoke(own.size) ?: onMessage(Str.p(R.plurals.projectcontroller_duck_kept_own, own.size, own.size))
-        val ids = q.audio.getOrNull(track)?.clips?.filter { it.enabled && it.id !in own }?.map { it.id }.orEmpty()
-        if (ids.isEmpty() && own.isNotEmpty()) return Result.success(0)
-        if (ids.isEmpty()) return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_music, track + 1)))
-        // the tracks beside the music that are heard: a muted track, or one left out by another's solo, speaks no words
-        // the music should make room for (the alpha.15 review's F27)
-        val anySolo = q.audio.any { it.solo }
-        val beside = q.audio.withIndex().filter { (i, t) -> i != track && CompositionBuilder.trackPlays(t, anySolo, 1f) }.map { it.value }
-        if (beside.none { t -> t.clips.any { it.enabled } })
-            return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_speech)))
+        if (kept > 0) onKept?.invoke(kept) ?: onMessage(Str.p(R.plurals.projectcontroller_duck_kept_own, kept, kept))
+        if (around.music.isEmpty() && kept > 0) return Result.success(0)
+        if (around.music.isEmpty()) return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_music, track + 1)))
+        if (!around.anyBeside) return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_speech)))
         // with a transcript: lowered under the words (SpeechDuck), not under every sound on the other tracks. Every source
         // keeps its words (A15-F27), each with the track and clip it is heard in: the words of the tracks beside the music
         // that play, in clips that are on – never the music track's own (a lyric transcript), and not by time overlap
@@ -4075,41 +4070,26 @@ class ProjectController(
         if (spoken.size >= 3) {
             // and the voices made in the app that have no transcript: a text read aloud, a recorded voice-over
             val voices = SpeechDuck.voices(
-                beside.flatMap { t -> t.clips.filter { it.enabled }.map { Triple(it.item, it.start, it.start + it.duration) } },
+                around.beside.flatMap { t -> t.clips.filter { it.enabled }.map { Triple(it.item, it.start, it.start + it.duration) } },
                 heard.mapTo(HashSet()) { it.item },
             ) { item -> uris[item]?.path?.let { p -> p.contains("/files/speech/") || p.contains("/files/voiceover/") } == true }
             val regions = SpeechDuck.regions(spoken + voices)
             var n = 0
             val bases = HashMap<Long, Double>()
             group(Str.t(R.string.projectcontroller_undo_duck_music)) {
-                for (c in q.audio[track].clips.filter { it.enabled && it.id !in own }) {
-                    // the clip's own level: with ducking on it already, the level before it (its mark), else its highest
-                    // key (the level between the words) – the level it had come down to was taken, so every new run
-                    // lowered the music by the amount again
+                for (c in around.music) {
                     val mark = state.duckMarks[c.id]?.takeIf { it.matches(levelKeys(c)) }
-                    val base = mark?.base ?: SpeechDuck.baseLevel(c.levelDb, c.kf[KfKeys.LEVEL]?.mapNotNull { it.v.firstOrNull() }.orEmpty())
-                    val keys = SpeechDuck.keys(regions, c.start, c.start + c.duration, base, reduceDb)
-                    if (keys.isEmpty()) {
-                        // nothing is said over it any more: the ducking from an earlier run goes (it stayed, so the music
-                        // was still lowered where the speech had been)
-                        if (mark != null) {
-                            engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level"))
-                            engine.tryExec("effects.setParam", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level").put("value", base))
-                            bases[c.id] = base
-                        }
+                    val curve = SpeechDuck.curve(c, mark?.base, regions, reduceDb, snapshot.fps) ?: continue
+                    // earlier ducking (volume keyframes) is replaced
+                    if (curve.keys.isEmpty() || c.kf.containsKey(KfKeys.LEVEL)) engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level"))
+                    bases[c.id] = curve.base
+                    if (curve.keys.isEmpty()) {
+                        engine.tryExec("effects.setParam", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level").put("value", curve.base))
                         continue
                     }
-                    // earlier ducking (volume keyframes) is replaced
-                    if (c.kf.containsKey(KfKeys.LEVEL)) engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level"))
-                    var last = Long.MIN_VALUE
-                    for ((t, v) in keys) {
-                        val ticks = frameTicks(t)
-                        if (ticks == last) continue
-                        last = ticks
+                    for ((ticks, v) in curve.keys)
                         engine.tryExec("effects.setParam", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level")
-                            .put("value", v.coerceIn(-60.0, 15.0)).put("time", ticks).put("keyframe", true))
-                    }
-                    bases[c.id] = base
+                            .put("value", v).put("time", ticks).put("keyframe", true))
                     n++
                 }
             }
@@ -4117,12 +4097,12 @@ class ProjectController(
             markDucking(bases)
             return Result.success(n)
         }
-        val arr = JSONArray().apply { ids.forEach { put(it) } }
+        val arr = JSONArray().apply { around.music.forEach { put(it.id) } }
         // (the level each had before: the mark's, or its own)
-        val marked = q.audio[track].clips.filter { c -> c.id in ids && c.kf.containsKey(KfKeys.LEVEL) && state.duckMarks[c.id]?.matches(levelKeys(c)) == true }
-        val bases = q.audio[track].clips.filter { it.id in ids }.associate { c -> c.id to (if (c in marked) state.duckMarks.getValue(c.id).base else c.levelDb) }
+        val marked = around.music.filter { c -> c.kf.containsKey(KfKeys.LEVEL) && state.duckMarks[c.id]?.matches(levelKeys(c)) == true }
+        val bases = around.music.associate { c -> c.id to (if (c in marked) state.duckMarks.getValue(c.id).base else c.levelDb) }
         // the engine listens to every clip that is on, on a muted track too: those are off while it does
-        val silent = q.audio.withIndex().filter { (i, t) -> i != track && !CompositionBuilder.trackPlays(t, anySolo, 1f) }.flatMap { (_, t) -> t.clips.filter { it.enabled }.map { it.id } }
+        val silent = around.silent
         suspend fun flipSilent() {
             if (silent.isEmpty()) return
             engine.tryExec("timeline.select", JSONObject().put("clips", JSONArray(silent)).put("linked", false)).getOrThrow()

@@ -92,4 +92,45 @@ object SpeechDuck {
      */
     fun voices(clips: List<Triple<Long, Double, Double>>, transcribed: Set<Long>, voice: (Long) -> Boolean): List<Pair<Double, Double>> =
         clips.filter { (item, a, b) -> b > a && item !in transcribed && voice(item) }.map { it.second to it.third }
+
+    /**
+     * What a ducking of the music on one track has to do with: the [music] clips to lower, those left alone as their volume
+     * was drawn by hand ([kept]), the tracks [beside] the music that are heard, and the clips that are on but on tracks
+     * that aren't ([silent] – the engine listens to those too when it looks for speech itself).
+     */
+    data class Around(val music: List<ClipSnap>, val kept: List<Long>, val beside: List<TrackSnap>, val silent: List<Long>) {
+        /** Anything at all is heard beside the music. */
+        val anyBeside get() = beside.any { t -> t.clips.any { it.enabled } }
+    }
+
+    /** [keep]: whether a clip's volume is left as it is (drawn by hand). */
+    fun around(q: SequenceSnap, music: Int, keep: (ClipSnap) -> Boolean): Around {
+        val (kept, lowered) = q.audio.getOrNull(music)?.clips.orEmpty().filter { it.enabled }.partition(keep)
+        // a muted track, or one left out by another's solo, speaks no words the music should make room for
+        val anySolo = q.audio.any { it.solo }
+        val (heard, unheard) = q.audio.filterIndexed { i, _ -> i != music }.partition { CompositionBuilder.trackPlays(it, anySolo, 1f) }
+        return Around(lowered, kept.map { it.id }, heard, unheard.flatMap { t -> t.clips.filter { it.enabled }.map { it.id } })
+    }
+
+    /** The volume curve a music clip gets: its level before the ducking ([base], dB) and its keyframes (ticks, dB); none = [base] all through. */
+    data class Curve(val base: Double, val keys: List<Pair<Long, Double>>)
+
+    /**
+     * Clip [c] lowered by [reduce] dB under [regions]. [before]: its level before the ducking it already has (null = its
+     * volume isn't ducking's). null: left as it is.
+     */
+    fun curve(c: ClipSnap, before: Double?, regions: List<Pair<Double, Double>>, reduce: Double, fps: Double): Curve? {
+        // with ducking on it already, the level before it, else its highest key (the level between the words): from the
+        // level it had come down to, every new run would lower the music by the amount again
+        val base = before ?: baseLevel(c.levelDb, c.kf[KfKeys.LEVEL]?.mapNotNull { it.v.firstOrNull() }.orEmpty())
+        val keys = keys(regions, c.start, c.start + c.duration, base, reduce)
+        // nothing is said over it any more: the ducking from an earlier run goes
+        if (keys.isEmpty()) return if (before != null) Curve(base, emptyList()) else null
+        val out = ArrayList<Pair<Long, Double>>()
+        for ((t, v) in keys) {
+            val ticks = FrameTime.ticks(t, fps)
+            if (out.lastOrNull()?.first != ticks) out += ticks to v.coerceIn(-60.0, 15.0)
+        }
+        return Curve(base, out)
+    }
 }
