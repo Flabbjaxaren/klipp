@@ -56,6 +56,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.layout
@@ -834,7 +835,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                         flingJob?.cancel()
                         followJob?.cancel()
                         val start = down.position
-                        val hit: Hit = run {
+                        fun hitAtStart(): Hit {
                             val y = start.y - rulerPx + scrollY
                             val cx = start.x + sx()
                             if (start.y >= rulerBasePx && start.y < rulerPx) {
@@ -848,16 +849,16 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                     val x1 = c.end * pps
                                     // short blocks: the handles take at most a quarter each, the middle moves; a tiny one only moves
                                     val hz = if (x1 - x0 < capTrimPx) 0f else min(handlePx, (x1 - x0) / 4f)
-                                    if (cx >= x0 - hz && cx < x0 + hz) return@run Hit.Cap(c.id, -1)
-                                    if (cx > x1 - hz && cx <= x1 + hz) return@run Hit.Cap(c.id, 1)
+                                    if (cx >= x0 - hz && cx < x0 + hz) return Hit.Cap(c.id, -1)
+                                    if (cx > x1 - hz && cx <= x1 + hz) return Hit.Cap(c.id, 1)
                                 }
-                                val c = state.captions.firstOrNull { inRow(it) && cx >= it.start * pps && cx <= it.end * pps } ?: return@run Hit.CapLane
-                                return@run Hit.Cap(c.id, 0)
+                                val c = state.captions.firstOrNull { inRow(it) && cx >= it.start * pps && cx <= it.end * pps } ?: return Hit.CapLane
+                                return Hit.Cap(c.id, 0)
                             }
-                            if (y < 0) return@run Hit.Ruler
+                            if (y < 0) return Hit.Ruler
                             val sel = state.selected
                             val list = state.clips.filter { it.id !in state.removing }
-                            if (state.anyVolOn && tool != Tool.RAZOR && state.props != null) volHit(cx, y, list)?.let { return@run it }
+                            if (state.anyVolOn && tool != Tool.RAZOR && state.props != null) volHit(cx, y, list)?.let { return it }
                             val canFade = state.props != null && tool != Tool.RAZOR
                             // the fade handles in the selected clip's top corners
                             if (sel != null && canFade) {
@@ -874,8 +875,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                         val nearIn = abs(cx - (x0 + fadeDotInsetPx + fadeReach(state.transitions, null, sel, true) * pps))
                                         val nearOut = abs(cx - (x1 - fadeDotInsetPx - fadeReach(state.transitions, null, sel, false) * pps))
                                         val zone = fadeZonePx * 0.5f
-                                        if (cx >= x0 && nearIn <= zone && nearIn <= nearOut) return@run Hit.Fade(sel, true)
-                                        if (cx <= x1 && nearOut <= zone) return@run Hit.Fade(sel, false)
+                                        if (cx >= x0 && nearIn <= zone && nearIn <= nearOut) return Hit.Fade(sel, true)
+                                        if (cx <= x1 && nearOut <= zone) return Hit.Fade(sel, false)
                                     }
                                 }
                             }
@@ -889,9 +890,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 // neighboring clips when the timeline is zoomed out), inside at most a third of the transition
                                 val outside = transEdgeOutPx
                                 val inside = minOf(transEdgePx, (x1 - x0) / 3f)
-                                if (cx > x0 - outside && cx < x0 + inside && tr.anchor != -1) return@run Hit.TransEdge(tr.id, true)
-                                if (cx > x1 - inside && cx < x1 + outside && tr.anchor != 1) return@run Hit.TransEdge(tr.id, false)
-                                if (cx > x0 && cx < x1) return@run Hit.TransBody(tr.id)
+                                if (cx > x0 - outside && cx < x0 + inside && tr.anchor != -1) return Hit.TransEdge(tr.id, true)
+                                if (cx > x1 - inside && cx < x1 + outside && tr.anchor != 1) return Hit.TransEdge(tr.id, false)
+                                if (cx > x0 && cx < x1) return Hit.TransBody(tr.id)
                             }
                             // trim tool: the edit point between two adjacent clips = roll. The nearest one on the track under
                             // the finger: with short clips several are within reach, and the first found was not always it
@@ -899,7 +900,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 val near = state.cutPairs()
                                     .filter { (l, _) -> val ty = yOf(l.track.toFloat()); y >= ty && y <= ty + hOf(l.track.toFloat()) }
                                     .minByOrNull { (_, r) -> abs(cx - r.start * pps) }
-                                if (near != null && abs(cx - near.second.start * pps) < handlePx) return@run Hit.Roll(near.first.id, near.second.id)
+                                if (near != null && abs(cx - near.second.start * pps) < handlePx) return Hit.Roll(near.first.id, near.second.id)
                             }
                             if (sel != null && tool != Tool.RAZOR) {
                                 val a = anims[sel]
@@ -915,8 +916,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                             val w = o.len.value * pps
                                             if (cx >= o.start.value * pps && cx <= o.start.value * pps + w) trimZonePx(w, handlePx) else null
                                         } ?: handlePx
-                                        if (cx > x0 - outside && cx < x0 + inside) return@run Hit.TrimL(sel)
-                                        if (cx > x1 - inside && cx < x1 + outside) return@run Hit.TrimR(sel)
+                                        if (cx > x0 - outside && cx < x0 + inside) return Hit.TrimL(sel)
+                                        if (cx > x1 - inside && cx < x1 + outside) return Hit.TrimR(sel)
                                     }
                                 }
                             }
@@ -930,15 +931,15 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 val x1 = (a.start.value + a.len.value) * pps
                                 val zone = trimZonePx(x1 - x0, edgePx)
                                 if (zone == 0f) continue
-                                if (cx >= x0 && cx < x0 + zone) return@run Hit.TrimL(c.id)
-                                if (cx > x1 - zone && cx <= x1) return@run Hit.TrimR(c.id)
+                                if (cx >= x0 && cx < x0 + zone) return Hit.TrimL(c.id)
+                                if (cx > x1 - zone && cx <= x1) return Hit.TrimR(c.id)
                             }
                             for (c in list.asReversed()) {
                                 val a = anims[c.id] ?: continue
                                 val ty = yOf(a.track.value)
                                 val x0 = a.start.value * pps
                                 val x1 = (a.start.value + a.len.value) * pps
-                                if (cx in x0..x1 && y >= ty && y <= ty + hOf(a.track.value)) return@run Hit.Body(c.id)
+                                if (cx in x0..x1 && y >= ty && y <= ty + hOf(a.track.value)) return Hit.Body(c.id)
                             }
                             // the selected gap clip's edges (inside it: the clips around it keep theirs)
                             state.selectedGap?.takeIf { magNow != null && tool != Tool.RAZOR }?.let { g ->
@@ -948,12 +949,13 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                     val x0 = g.start * pps
                                     val x1 = g.end * pps
                                     val zone = maxOf(handlePx, edgePx)
-                                    if (cx > x1 - zone && cx <= x1 + 4f) return@run Hit.GapEdge(g, false)
-                                    if (cx >= x0 - 4f && cx < x0 + zone && g.start > 0f) return@run Hit.GapEdge(g, true)
+                                    if (cx > x1 - zone && cx <= x1 + 4f) return Hit.GapEdge(g, false)
+                                    if (cx >= x0 - 4f && cx < x0 + zone && g.start > 0f) return Hit.GapEdge(g, true)
                                 }
                             }
-                            Hit.Empty
+                            return Hit.Empty
                         }
+                        val hit = hitAtStart()
 
                         if (DEBUG_GESTURES) println("TL hit=$hit y=${start.y} x=${start.x}")
                         // empty part of the caption lane: hold the finger still = selection box (as on an empty area among the tracks)
@@ -972,7 +974,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             if (r == null) capLaneLasso = true else capPending = r
                         }
                         // caption lane: tap = select, drag = move, drag an edge (selected) = trim
-                        if ((hit is Hit.Cap || hit is Hit.CapLane) && !capLaneLasso) {
+                        suspend fun AwaitPointerEventScope.captionGesture() {
                             val cap = (hit as? Hit.Cap)?.let { h -> state.captions.firstOrNull { it.id == h.id } }
                             val edge = (hit as? Hit.Cap)?.edge ?: 0
                             val scroll0 = sx()
@@ -1007,7 +1009,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 if (sysCancel || p.size >= 2 || ev.changes.any { it.isConsumed }) {
                                     capDrag = null; snapLine = null
                                     if (!sysCancel) while (awaitPointerEvent().changes.any { it.pressed }) { }
-                                    return@awaitEachGesture
+                                    return
                                 }
                                 val ch = p[0]
                                 val dx = ch.position.x - start.x
@@ -1068,7 +1070,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 if (abs(groupD) * pps < 0.5f) {
                                     capGroupDt = null
                                     for (gc in groupClips) anims[gc.id]?.let { ga -> scope.launch { ga.start.animateTo(gc.start, Springs.settle()) } }
-                                    return@awaitEachGesture
+                                    return
                                 }
                                 haptics.confirm()
                                 val pending = capGroupDt
@@ -1082,14 +1084,14 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                         anims[gc.id]?.let { ga -> if (abs(ga.start.value - now.start) > 1e-3f && dragId == null) ga.start.animateTo(now.start, Springs.settle()) }
                                     }
                                 }
-                                return@awaitEachGesture
+                                return
                             }
                             if (!moved) {
                                 haptics.tick()
                                 if (cap != null && state.groupSelected) {
                                     // a group is selected: tap adds or removes the caption
                                     state.toggleMultiCaption(cap.id)
-                                    return@awaitEachGesture
+                                    return
                                 }
                                 if (cap != null) {
                                     state.selectedCaption = if (state.selectedCaption == cap.id) null else cap.id
@@ -1100,7 +1102,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 // it cleared a selected caption only, and a clip stayed selected under the tap (the lane is the
                                 // first empty space under the ruler: the place a tap to let go of a clip lands)
                                 else state.clearSelection()
-                                return@awaitEachGesture
+                                return
                             }
                             val d = capDrag
                             if (cap != null && d != null) {
@@ -1115,13 +1117,16 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 if (b == null) capDrag = null
                                 else scope.launch { delay(1500); if (capDrag === d) capDrag = null }
                             }
+                        }
+                        if ((hit is Hit.Cap || hit is Hit.CapLane) && !capLaneLasso) {
+                            captionGesture()
                             return@awaitEachGesture
                         }
                         // the volume line: drag a keyframe (time and level) or the line (the level between the keyframes around
                         // the finger), tap the line = a keyframe there, double tap a keyframe = delete it
-                        if (hit is Hit.VolKey || hit is Hit.VolLine) {
+                        suspend fun AwaitPointerEventScope.volumeGesture() {
                             val id = (hit as? Hit.VolKey)?.id ?: (hit as Hit.VolLine).id
-                            val c = state.clips.firstOrNull { it.id == id } ?: return@awaitEachGesture
+                            val c = state.clips.firstOrNull { it.id == id } ?: return
                             val lv = state.clipLevels[id] ?: ClipLevel(0f)
                             val keys = lv.kf.sortedBy { it.t }
                             val key = (hit as? Hit.VolKey)?.let { h -> keys.firstOrNull { it.mt == h.mt } }
@@ -1148,7 +1153,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 if (sysCancel || p.size >= 2 || ev.changes.any { it.isConsumed }) {
                                     volEdit = null; volTip = null; state.liveLevelDelta = null; state.liveLevelClip = null
                                     if (!sysCancel) while (awaitPointerEvent().changes.any { it.pressed }) { }
-                                    return@awaitEachGesture
+                                    return
                                 }
                                 val ch = p[0]
                                 // measured from where the drag began (past the touch slop), so nothing jumps when it starts
@@ -1203,7 +1208,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                     haptics.confirm()
                                     b?.addLevelKey(id, snapFrame(t0).coerceIn(c.start, lastFrame(c.start, c.end)))
                                 }
-                                return@awaitEachGesture
+                                return
                             }
                             haptics.confirm()
                             when {
@@ -1213,10 +1218,13 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             // the preview stays until the engine's levels arrive (or a while, if nothing changed)
                             val pending = volEdit
                             scope.launch { delay(1500); if (volEdit === pending) volEdit = null }
+                        }
+                        if (hit is Hit.VolKey || hit is Hit.VolLine) {
+                            volumeGesture()
                             return@awaitEachGesture
                         }
                         // the selected gap clip's edge: its length (what follows ripples, as a storyline clip's trim)
-                        if (hit is Hit.GapEdge) {
+                        suspend fun AwaitPointerEventScope.gapEdgeGesture(hit: Hit.GapEdge) {
                             val g = hit.gap
                             var moved = false
                             var lastD = 0f
@@ -1230,7 +1238,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 if (sysCancel || p.size >= 2 || ev.changes.any { it.isConsumed }) {
                                     magPreview(null, emptySet()); snapLine = null; magDragging = false
                                     if (!sysCancel) while (awaitPointerEvent().changes.any { it.pressed }) { }
-                                    return@awaitEachGesture
+                                    return
                                 }
                                 val ch = p[0]
                                 val dx = ch.position.x - start.x
@@ -1250,6 +1258,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 if (!state.magTrimGap(g.start, snapFrame(lastD), inEdge = hit.left)) magPreview(null, emptySet()) else magSettleLater()
                             } else magPreview(null, emptySet())
                             state.keepConnected = false
+                        }
+                        if (hit is Hit.GapEdge) {
+                            gapEdgeGesture(hit)
                             return@awaitEachGesture
                         }
                         val orig: Clip? = when (hit) {
@@ -1425,7 +1436,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             }
                             if (r == null) lasso = true else pendingEv = r
                         }
-                        if (lasso) {
+                        suspend fun AwaitPointerEventScope.lassoGesture() {
                             haptics.heavy()
                             state.playing = false
                             fun content(o: Offset) = Offset(o.x + sx(), o.y - rulerPx + scrollY)
@@ -1499,7 +1510,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             lassoLive = emptySet()
                             if (aborted) {
                                 if (!sysCancelled) while (awaitPointerEvent().changes.any { it.pressed }) { }
-                                return@awaitEachGesture
+                                return
                             }
                             if (drawn) {
                                 val any = hits.isNotEmpty() || capHits.isNotEmpty()
@@ -1508,6 +1519,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
 
                                 if (any) state.lassoSelectAll(hits, capHits, add = add, transitionIds = transHits) else state.clearSelection()
                             }
+                        }
+                        if (lasso) {
+                            lassoGesture()
                             return@awaitEachGesture
                         }
 
@@ -1963,7 +1977,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             return@awaitEachGesture
                         }
 
-                        if (!moved) {
+                        fun tapped() {
                             // tap at the boundary between two clips: the edit point is selected (where a transition can be added)
                             if (tool != Tool.RAZOR && state.props != null && !state.groupSelected &&
                                 (hit is Hit.Body || hit is Hit.TrimL || hit is Hit.TrimR || hit is Hit.Roll || hit is Hit.Fade)) {
@@ -1985,7 +1999,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                     val existing = state.transitions.firstOrNull { it.track == l.track && it.anchor == 0 && abs(it.cut - r.start) < 0.02f }
                                     if (existing != null) { state.clearSelection(); state.selectedTransition = existing.id }
                                     else state.selectCut(UiCut(l.track, r.start, l.id, r.id))
-                                    return@awaitEachGesture
+                                    return
                                 }
                             }
                             // Tap
@@ -2000,7 +2014,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                         trackTap[0] = -1L
                                         haptics.confirm()
                                         state.toggleOpen(ti)
-                                        return@awaitEachGesture
+                                        return
                                     }
                                     trackTap[0] = ti.toLong(); trackTap[1] = down.uptimeMillis
                                 }
@@ -2008,7 +2022,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
 
                             when (hit) {
                                 is Hit.Body -> {
-                                    val c = orig ?: return@awaitEachGesture
+                                    val c = orig ?: return
                                     if (tool == Tool.RAZOR) {
                                         var t = (start.x + sx()) / pps
                                         if (abs(t - state.playhead) < snapPx / pps) t = state.playhead
@@ -2038,7 +2052,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                         // a group selected: the transition is added to it (or taken out) – it goes with the clips
                                         state.toggleMultiTransition(id)
                                         haptics.tick()
-                                        return@awaitEachGesture
+                                        return
                                     }
                                     state.selected = null
                                     state.selectedTransition = if (state.selectedTransition == id) null else id
@@ -2063,6 +2077,9 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                                 }
                                 is Hit.GapEdge -> Unit
                             }
+                        }
+                        if (!moved) {
+                            tapped()
                             return@awaitEachGesture
                         }
 
@@ -2071,6 +2088,7 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                         edgeView = null
                         hoverTrack = -1
                         state.trimView = null
+                        fun dropped() {
                         when (hit) {
                             is Hit.Body -> {
                                 if (orig != null && a != null && dragId == orig.id) {
@@ -2169,6 +2187,8 @@ fun Timeline(state: EditorState, tool: Tool, modifier: Modifier = Modifier, focu
                             Hit.Ruler -> if (wasPlaying && !state.centerPlayhead) state.playing = true
                             else -> Unit
                         }
+                        }
+                        dropped()
                         val snappedInCenter = state.centerPlayhead && lastSnap != null
                         val slowScrub = scrubTier > 0
                         // (a tap on the ruler has its own way to its frame)
