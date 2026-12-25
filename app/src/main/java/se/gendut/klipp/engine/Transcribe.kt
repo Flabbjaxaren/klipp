@@ -98,7 +98,7 @@ enum class SpeechModel(val title: String, val url: String, val sha256: String, v
     SV_SUB_BASE("KB-Whisper base Subtitle", "https://huggingface.co/KBLab/kb-whisper-base/resolve/7a57b541ccf4aebef73ecfdc064ef4b5cab3b02e/model.safetensors", "7aa69a8cd7c8f46513aaf8f73a732f0914d0a0fd004fa9581665315c4dfefff2", 198_325_672, "sv", 0,
         pack = SubtitlePack("base", 55_295_450, "5499d9c807168491a42983f34624ceabc4f85ec5b2ab55136990315c377cff2f")),
     SV_SUB_SMALL("KB-Whisper small Subtitle", "https://huggingface.co/KBLab/kb-whisper-small/resolve/8d49820338edb72829d1c44fa70a2ba94a4a20fa/model.safetensors", "1bc6e9b8a0b42dba65026354cf6247e4b5dbe6a1a3a663d7f0a0d1f5ef3a3ae7", 563_189_936, "sv", 1,
-        pack = SubtitlePack("small", 175_209_680, "cb639c0309ada3a3d83c335e65d26f1fc52935f24d75d468d95ea2f5fd475140")),
+        dtw = SpeechDtw("small", 165, 5, 31, 40), pack = SubtitlePack("small", 175_209_680, "cb639c0309ada3a3d83c335e65d26f1fc52935f24d75d468d95ea2f5fd475140")),
     MULTI_BASE("Whisper base", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin", "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", 59_707_625, "", 0, SpeechDtw("base", 70, 105, 51, 0)),
     MULTI("Whisper small", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin", "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", 190_085_487, "", 1, SpeechDtw("small", 105, 40, 33, 25)),
     MULTI_TURBO("Whisper large-v3-turbo", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin", "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2", 574_041_195, "", 2, SpeechDtw("large-v3-turbo", 105, 50, 36, 20)),
@@ -719,12 +719,79 @@ object AutoCaptions {
     var modelRevision by mutableStateOf(0)
         private set
 
+    /** What the last captions run made, with the places worth a look; null: none made for the open project since it was opened. */
+    var report by mutableStateOf<CaptionReport?>(null)
+        private set
+
+    /** A sound's content and how it is listened to, as looked up before a captions run: what its words are kept under. */
+    private class CaptionSlot(val file: Uri, val gen: Int, val key: CaptionKey)
+
+    /** Takes the words of a sound heard for captions (instead of the project's transcripts); [exact]: the word-edge model placed them all. False = not kept. */
+    private fun interface CaptionSink {
+        suspend fun keep(src: Source, heard: HeardWords, exact: Boolean, gen: Int?): Boolean
+    }
+
+    private var edgeFallback = false
+
+    private fun canAlign(context: Context): Boolean {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager ?: return false
+        val info = android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        return !info.lowMemory && info.availMem > WordAligner.BYTES + info.threshold + (384L shl 20)
+    }
+
+    /** Whether words in [lang] get their edges from [WordAligner]. */
+    internal class CaptionSettings(context: Context, model: SpeechModel, language: String) {
+        val lang = SpeechChoice.whisperLanguage(model, language)
+        val align = aligns(context, lang)
+    }
+
+    private fun aligns(context: Context, lang: String) = lang == WordAligner.LANGUAGE && WordAligner.enabled(context) && WordAligner.ready(context)
+
     /**
-     * Captions for the clips on audio track [track] (index into the sequence's audio tracks), made from the same word
-     * transcript as text-based editing: files already transcribed are not listened to again (then it takes a moment and
-     * needs no model); the others are transcribed first – and then are ready for text-based editing too.
+     * What [src]'s words are kept under ([CaptionCache]); null = not to be kept: its content can't be read to be told
+     * apart from another (the whole file is hashed now, [SourceIds.verified] – an address, size and time are no proof).
      */
-    fun start(context: Context, controller: ProjectController, model: SpeechModel, language: String, track: Int) {
+    private suspend fun captionSlot(context: Context, controller: ProjectController, src: Source, model: SpeechModel, lang: String, align: Boolean): CaptionSlot? {
+        if (Whisper.rawDtw || src.layout != null) return null
+        val file = controller.originalUriOf(src.item) ?: return null
+        return withContext(Dispatchers.IO) {
+            val gen = SourceIds.verified(context, listOf(file))?.get(file) ?: return@withContext null
+            val sha = SourceIds.record(file)?.takeIf { it.gen == gen }?.sha256 ?: return@withContext null
+            // (more than two channels are folded down by their layout, which the user can choose)
+            val layout = AudioStreams.probe(context, file)?.getOrNull(src.stream)?.let { ChannelLayouts.of(file, src.stream, it) }?.code.orEmpty()
+            val vad = SpeechModels.vad(context)?.let { File(it) }?.let { "${it.name}:${it.length()}" }
+            val aligner = if (align) WordAligner.PARTS.joinToString(",") { it.sha256 } else null
+            CaptionSlot(file, gen, CaptionKey(sha, src.stream, src.channels, layout, model.name, model.sha256, lang, model.condensed, model.dtw, vad, aligner))
+        }
+    }
+
+    /** [slot]'s file still has the content it had when it was looked up. */
+    private suspend fun sameContent(context: Context, slot: CaptionSlot): Boolean = withContext(Dispatchers.IO) {
+        val r = SourceIds.record(slot.file)
+        // (a provider that doesn't tell size and time: only the content does)
+        if (r == null || r.size < 0 || r.modified < 0) SourceIds.changedSince(context, mapOf(slot.file to slot.gen)).isEmpty()
+        else SourceIds.checkCheap(context, slot.file) == false && SourceIds.gen(slot.file) == slot.gen
+    }
+
+    /**
+     * Whether a caption's text fits the picture's width with style [st], each of its lines on one line as drawn
+     * ([OverlayRenderer]); null when the frame has no size.
+     */
+    internal fun captionFits(st: CaptionStyle, w: Int, h: Int): ((String) -> Boolean)? {
+        if (w <= 0 || h <= 0) return null
+        val unwrapped = st.copy(wrapWidth = 1000f)
+        val room = w * (st.wrapWidth ?: 0.9f) + 2 * OverlayRenderer.captionPad(st, h) + 0.5f
+        return { text -> OverlayRenderer.captionBounds(text, unwrapped, w, h)?.let { it.width() <= room } ?: true }
+    }
+
+    /**
+     * Captions for the clips on audio track [track] (index into the sequence's audio tracks), divided and timed by
+     * [profile]. The words are the run's own: never read from the project's transcripts (text-based editing) nor stored
+     * there. What was heard is kept on the phone ([CaptionCache]): the same content and settings are not listened to
+     * again (then it needs no model).
+     */
+    fun start(context: Context, controller: ProjectController, model: SpeechModel, language: String, track: Int, profile: CaptionProfile = CaptionProfile.TV) {
         if (running) return
         val q = controller.snapshot.sequence ?: run { message = Str.t(R.string.transcribe_no_sequence); return }
         val trackId = q.audio.getOrNull(track)?.id
@@ -735,20 +802,54 @@ object AutoCaptions {
         // (the last run's captions as they were confirmed to be replaced; a track given that name meanwhile isn't one of them)
         val auto = Str.t(R.string.transcribe_track_name)
         val replace = CaptionReplace.asConfirmed(q, auto)
+        val settings = CaptionSettings(context, model, language)
+        val lang = settings.lang
+        val align = settings.align
+        val dir = File(context.cacheDir, "caption-words")
         captions(context, clips, object : CaptionProject {
+            /** Each sound looked for (null: its words can't be kept), and the words found or heard. */
+            private val slots = HashMap<SpeechSource, CaptionSlot?>()
+            private val found = HashMap<SpeechSource, HeardWords>()
+
             override fun sameLoad() = controller.projectEpoch == epoch
             override fun clips() = controller.snapshot.sequence?.audio?.firstOrNull { it.id == trackId }?.clips.orEmpty()
-            override suspend fun words(sound: SpeechSource) = controller.mediaWords(sound.item, sound)
-            override suspend fun import(srt: File) = controller.importCaptionFile(srt, Str.t(R.string.transcribe_track_name), epoch, replace)
+            override fun sequence() = controller.snapshot.sequence
+            override fun fps() = controller.snapshot.fps
+            // (the new captions take the look of the track they replace, see CaptionReplace)
+            override fun style() = controller.snapshot.sequence?.let { now -> now.captionTracks.firstOrNull { CaptionStyle.shownName(it.name) == auto && CaptionReplace.unchanged(it.id, now, replace) } }?.style ?: CaptionStyle()
+            override suspend fun heard(sound: SpeechSource): HeardWords? {
+                found[sound]?.let { return it }
+                if (sound in slots) return null
+                val slot = captionSlot(context, controller, sourcesFor(controller, listOf(sound), trackId).first(), model, lang, align)
+                slots[sound] = slot
+                return slot?.let { withContext(Dispatchers.IO) { CaptionCache.load(dir, it.key) } }?.also { found[sound] = it }
+            }
+            override suspend fun import(srt: File) = importWords(srt, emptyList(), null)
+            override fun revision() = controller.revision
+            override suspend fun importWords(srt: File, lines: List<SpeechLine>, revision: Int?): Boolean {
+                // (a file replaced or relinked since its words were looked up: they are the old file's)
+                if (slots.any { (sound, slot) -> slot != null && (controller.originalUriOf(sound.item) != slot.file || controller.sourceGenOf(sound.item) != slot.gen) }) return false
+                return controller.importCaptionFile(srt, auto, epoch, replace, lines, revision)
+            }
             override suspend fun transcribe(run: Run, sounds: List<SpeechSource>, then: suspend () -> String): String {
                 if (!Whisper.available) return Str.t(R.string.transcribe_unavailable)
                 val sources = sourcesFor(controller, sounds, trackId)
                 return run.speech(context, model, language, words = true) { recognize ->
-                    transcribeWords(context, controller, model, language, sources, epoch, recognize)
+                    transcribeWords(context, controller, model, language, sources, epoch, recognize, CaptionSink { src, words, exact, gen -> keep(src, words, exact, gen) }, align)
                     then()
                 }
             }
-        })
+            private suspend fun keep(src: Source, heard: HeardWords, exact: Boolean, gen: Int?): Boolean {
+                if (!sameLoad() || !se.gendut.klipp.AnalysisGuard.sameFile(src.uri, controller.uriOf(src.item))) return false
+                val slot = slots[src.sound]
+                // (words the edge model was to place and didn't aren't what the key says: used now, not kept)
+                if (slot != null && exact == (slot.key.aligner != null) && sameContent(context, slot))
+                    withContext(Dispatchers.IO) { CaptionCache.store(dir, slot.key, heard) }
+                if (!sameLoad() || !se.gendut.klipp.AnalysisGuard.sameContent(slot?.gen ?: gen, controller.sourceGenOf(src.item))) return false
+                found[src.sound] = heard
+                return true
+            }
+        }, profile, model.condensed, lang)
     }
 
     /** What a captions run asks of the project its clips are in (a seam: the tests give their own). */
@@ -757,24 +858,37 @@ object AutoCaptions {
         fun sameLoad(): Boolean
         /** The track's clips as they are now (null: as asked). */
         fun clips(): List<ClipSnap>? = null
-        /** A sound's stored word transcript – what a clip playing it reads (empty: none yet). */
-        suspend fun words(sound: SpeechSource): List<SpeechLine>
+        /** The sequence the captions go into, as it is now (null: only the clips are known), its frame rate, and their look. */
+        fun sequence(): SequenceSnap? = null
+        fun fps(): Double = 25.0
+        fun style(): CaptionStyle = CaptionStyle()
+        /** What was heard in a sound, in this run or an earlier one with the same settings (null: not listened to yet). */
+        suspend fun heard(sound: SpeechSource): HeardWords?
+        fun revision(): Int? = null
+        fun alignmentUnavailable() = edgeFallback
         /** The captions file imported as the auto captions track; false = not kept (another project load). */
+        suspend fun importWords(srt: File, lines: List<SpeechLine>, revision: Int?) = import(srt)
         suspend fun import(srt: File): Boolean
-        /** Transcribes [sounds] (stored in the project), then [then] (the captions) – inside the caller's job; its message. */
+        /** Listens to [sounds] ([heard] has their words then), then [then] (the captions) – inside the caller's job; its message. */
         suspend fun transcribe(run: Run, sounds: List<SpeechSource>, then: suspend () -> String): String
     }
 
     /**
      * The captions run for [clips]: ONE job, registered as [job] (Cancel and leaving the project reach it) and [running]
-     * from the tap to its very end – the lookup of the transcripts already there, any recognition of the missing ones,
+     * from the tap to its very end – the lookup of the words already heard, any recognition of the missing ones,
      * the captions file and its import. (The lookup ran as a job of its own nobody could cancel, and with every transcript
      * already there the captions were imported after Cancel; [running] went false before the import, so a second tap
-     * started a second run.)
+     * started a second run.) [condensed]: the model writes edited captions, not every word ([SpeechModel.condensed]).
      */
-    internal fun captions(context: Context, clips: List<ClipSnap>, project: CaptionProject) {
+    internal fun captions(context: Context, clips: List<ClipSnap>, project: CaptionProject, profile: CaptionProfile = CaptionProfile.TV,
+                          condensed: Boolean = false, language: String = "sv") {
         if (running) return
         message = null
+        // (shown from the start: the files are read through before anything is heard)
+        progress = 0f
+        phase = Str.t(R.string.transcribe_starting)
+        report = null
+        edgeFallback = false
         val asked = captionable(clips)
         launchRun {
             // the words are placed by the clips as they are when the captions are made – one moved, trimmed, sped up or
@@ -782,27 +896,30 @@ object AutoCaptions {
             // they were at the tap; recognition can take minutes, and editing goes on meanwhile)
             fun now() = project.clips()?.let { captionable(it) } ?: asked
             // (by sound: two clips of one camera file playing its two microphones have their own words)
-            val words = HashMap<SpeechSource, List<SpeechLine>>()
+            val words = HashMap<SpeechSource, HeardWords>()
             var clips = asked
             while (true) {
                 // (a clip of another file added meanwhile too: it was left without captions, and nothing said so)
                 val need = clips.map { SpeechSource.of(it) }.distinct().filter { it !in words }
                 if (need.isEmpty()) break
-                val known = need.associateWith { project.words(it) }
-                // (another project was opened while they were read: what was read is that project's)
-                if (!project.sameLoad()) throw NotKept()
-                words += known
-                val missing = known.filterValues { it.isEmpty() }.keys.toList()
+                val missing = ArrayList<SpeechSource>()
+                for (s in need) {
+                    val known = project.heard(s)
+                    // (another project was opened while they were read: what was read is that project's)
+                    if (!project.sameLoad()) throw NotKept()
+                    if (known != null) words[s] = known else missing += s
+                }
                 if (missing.isNotEmpty()) {
                     var heard = false
                     val said = project.transcribe(this, missing) { heard = true; "" }
                     if (!heard) return@launchRun said
-                    for (m in missing) words[m] = project.words(m)
+                    // (a sound that can't be had has no words)
+                    for (m in missing) words[m] = project.heard(m) ?: HeardWords(emptyList())
                     if (!project.sameLoad()) throw NotKept()
                 }
                 clips = now()
             }
-            captionsFrom(context, now(), words, this, project::import)
+            captionsFrom(context, now(), words, this, project, profile, condensed, language)
         }
     }
 
@@ -870,11 +987,37 @@ object AutoCaptions {
     /** A result could not be stored: the project or the item changed while the job ran (see [se.gendut.klipp.AnalysisGuard]). */
     private class NotKept : Exception()
 
-    /** The clips' words on the timeline, grouped into lines, imported as the auto captions track (replacing the last one). */
-    private suspend fun captionsFrom(context: Context, clips: List<ClipSnap>, words: Map<SpeechSource, List<SpeechLine>>, run: Run, import: suspend (File) -> Boolean): String {
-        val onTimeline = clips.flatMap { c -> SpeechText.onTimeline(words[SpeechSource.of(c)].orEmpty(), c.start, c.sourceIn, c.duration, c.speed, c.reverse) }
-        val lines = SpeechText.tidy(SpeechText.group(SpeechText.clean(onTimeline)))
-        if (lines.isEmpty()) return Str.t(R.string.transcribe_no_speech)
+    /** The clips' words on the timeline, divided into captions, imported as the auto captions track (replacing the last one). */
+    private suspend fun captionsFrom(context: Context, clips: List<ClipSnap>, words: Map<SpeechSource, HeardWords>, run: Run, project: CaptionProject,
+                                     profile: CaptionProfile, condensed: Boolean, language: String): String {
+        val revision = project.revision()
+        val q = project.sequence()
+        val fallback = project.alignmentUnavailable()
+        var marked = emptyList<SpeechLine>()
+        progress = 0f
+        phase = Str.t(R.string.autocaps_optimizing)
+        val style = project.style()
+        val fps = project.fps().takeIf { it.isFinite() && it > 0 } ?: 25.0
+        val duration = q?.duration?.takeIf { it > 0 } ?: clips.maxOfOrNull { it.end } ?: 0.0
+        val here = currentCoroutineContext()
+        val made = withContext(Dispatchers.Default) {
+            fun placed(pick: (HeardWords) -> List<SpeechLine>) = clips.flatMap { c ->
+                SpeechText.onTimeline(words[SpeechSource.of(c)]?.let(pick).orEmpty(), c.start, c.sourceIn, c.duration, c.speed, c.reverse)
+            }
+            // (an edited caption's words are all meant: nothing is left out of them)
+            val said = placed { it.words }
+            marked = if (fallback) emptyList() else said
+            if (said.isEmpty()) return@withContext null
+            val uncertain = if (fallback) said.map { it.start } else placed { h -> h.uncertain.map { SpeechLine(it, it, "") } }.map { it.start }
+            var shown = 0f
+            CaptionSegmenter.generate(said, profile, language, fps, duration, q?.let { CaptionCuts.visible(it) }.orEmpty(), uncertain,
+                q?.let { captionFits(style, it.width, it.height) }) { p ->
+                here.ensureActive()
+                if (p - shown >= 0.01f) { shown = p; scope.launch { if (here.job === job && here.job.isActive) progress = maxOf(progress ?: 0f, p.coerceAtMost(1f)) } }
+            }
+        }
+        val lines = made?.lines.orEmpty()
+        if (made == null || lines.isEmpty()) return Str.t(R.string.transcribe_no_speech)
         val f = File(File(context.cacheDir, "captions").apply { mkdirs() }, "auto_${System.currentTimeMillis()}.srt")
         withContext(Dispatchers.IO) { f.writeText(SpeechText.srt(lines)) }
         // (called off meanwhile: no captions track)
@@ -882,11 +1025,14 @@ object AutoCaptions {
         // Once begun, the import runs whole: it is several engine steps (the last run's captions deleted, the new ones
         // imported, the snapshot read again), and a Cancel between them left the old captions deleted, no new track and
         // a stale snapshot. A project switch is still turned away by the import's own epoch check.
-        val done = Str.p(R.plurals.transcribe_done, lines.size, lines.size, run.seconds())
+        val done = Str.p(R.plurals.transcribe_done, lines.size, lines.size, run.seconds()) +
+            if (fallback) " " + Str.t(R.string.autocaps_alignment_fallback) else ""
         withContext(NonCancellable) {
-            if (!import(f)) throw NotKept()
+            if (!project.sameLoad() || project.revision() != revision || !project.importWords(f, marked, revision)) throw NotKept()
             // (made: a Cancel that came during the import doesn't say "Canceled")
             run.kept = done
+            // (not of a project that was left meanwhile)
+            if (project.sameLoad() && left !== job) report = made
         }
         return done
     }
@@ -912,7 +1058,7 @@ object AutoCaptions {
      * sound their clips play ([sounds]; null: [speechSoundsOf] each item).
      */
     fun transcriptOf(context: Context, controller: ProjectController, model: SpeechModel, language: String, items: List<Long>, sounds: List<SpeechSource>? = null) {
-        if (running || items.isEmpty()) return
+        if (running || items.isEmpty() || model.condensed) return
         item = items.singleOrNull()
         val epoch = controller.projectEpoch
         val sources = if (sounds != null) sourcesFor(controller, sounds) else sourcesOf(controller, items)
@@ -925,17 +1071,22 @@ object AutoCaptions {
     /**
      * Word transcripts of [items], each stored in the project (no speech: an earlier one is removed). Returns the word
      * count. Stored only in the project load [epoch], for an item still playing the same file – otherwise the job ends
-     * there ([NotKept]).
+     * there ([NotKept]). [captions]: the words are for captions and go there, never into the project's transcripts; a
+     * condensed model's get no second listen (it would put left-out words back) and only careful anchors ([CaptionAnchors]).
      */
     private suspend fun transcribeWords(context: Context, controller: ProjectController, model: SpeechModel, language: String, items: List<Source>, epoch: Long,
-                                        recognize: Recognizer): Int {
+                                        recognize: Recognizer, captions: CaptionSink? = null, captionAlign: Boolean? = null): Int {
         val total = items.sumOf { it.duration }.coerceAtLeast(1e-3)
         var done = 0.0
         var count = 0
         // exact word edges (Swedish): the CTC model is loaded once for the job, on first use
         val lang = SpeechChoice.whisperLanguage(model, language)
-        val align = lang == WordAligner.LANGUAGE && WordAligner.enabled(context) && WordAligner.ready(context)
+        val align = captionAlign ?: aligns(context, lang)
+        val condensed = captions != null && model.condensed
         var aligner: WordAligner.Session? = null
+        // (captions do without exact edges when the model can't be loaded or fails – once is enough to know)
+        var noEdges = captions != null && align && !canAlign(context)
+        if (noEdges) edgeFallback = true
         try {
         // (the snapshot and files the job was asked for, to make a stream's stand-in)
         val asked = controller.snapshot
@@ -948,6 +1099,7 @@ object AutoCaptions {
             val pick = pickOf(context, src, asked) { askedUris[it] ?: controller.uriOf(it) } ?: continue
             val len = src.duration
             val words = ArrayList<SpeechLine>()
+            val uncertain = ArrayList<Double>()
             var a = 0.0
             while (a < len - 0.2) {
                 currentCoroutineContext().ensureActive()
@@ -959,8 +1111,24 @@ object AutoCaptions {
                     val part = b - a
                     // one word per segment (max_len 1 with word splitting), with token timestamps
                     val json = recognize(pcm, 1) { pct -> progress = ((base + part * pct / 100.0) / total).toFloat().coerceIn(0f, 1f) }
-                    val heard = secondListen(pcm, SpeechText.words(json, a), a, recognize.retry.takeIf { !Whisper.rawDtw })
-                    if (align && heard.isNotEmpty()) {
+                    val heard = secondListen(pcm, SpeechText.words(json, a), a, recognize.retry.takeIf { !Whisper.rawDtw && !condensed })
+                    if (align && captions != null && !noEdges && heard.isNotEmpty()) {
+                        phase = Str.t(R.string.transcribe_aligning, i + 1, items.size)
+                        val exact = try {
+                            val s = aligner ?: withContext(Dispatchers.IO) { WordAligner.Session(context).also { aligner = it } }
+                            val near = heard.map { it.copy(start = it.start - a, end = it.end - a) }
+                            if (condensed) WordAligner.anchored(s, pcm, near) else HeardWords(WordAligner.align(s, pcm, near))
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            noEdges = true
+                            edgeFallback = true
+                            se.gendut.klipp.CrashReport.note("align captions: ${e.message}")
+                            null
+                        }
+                        words += exact?.words?.map { it.copy(start = it.start + a, end = it.end + a) } ?: heard
+                        exact?.uncertain?.mapTo(uncertain) { it + a }
+                    } else if (align && captions == null && heard.isNotEmpty()) {
                         phase = Str.t(R.string.transcribe_aligning, i + 1, items.size)
                         // (noted where it is made: called off meanwhile, it never came back here and its 1.3 GB stayed)
                         val s = aligner ?: withContext(Dispatchers.IO) { WordAligner.Session(context).also { aligner = it } }
@@ -978,7 +1146,8 @@ object AutoCaptions {
             }
             // no speech found: an earlier transcript of the item (another language, model) must not stay behind
             // (stored for the sound it was heard in: the clips that play it read it)
-            val stored = if (words.isNotEmpty()) controller.setTranscript(item, SpeechChoice.whisperLanguage(model, language).takeIf { it != "auto" } ?: "", words, epoch, uri, src.sound, askedGens[item])
+            val stored = if (captions != null) captions.keep(src, HeardWords(words, uncertain), align && !noEdges, askedGens[item])
+                else if (words.isNotEmpty()) controller.setTranscript(item, SpeechChoice.whisperLanguage(model, language).takeIf { it != "auto" } ?: "", words, epoch, uri, src.sound, askedGens[item])
                 else controller.deleteTranscript(item, epoch, uri, src.sound, askedGens[item])
             if (!stored) throw NotKept()
             count += words.size
@@ -1114,6 +1283,7 @@ object AutoCaptions {
      * [ProjectController.projectEpoch]). A model download goes on: it belongs to no project.
      */
     fun leave() {
+        report = null
         if (downloading) return
         message = null
         if (running) { left = job; cancel() }

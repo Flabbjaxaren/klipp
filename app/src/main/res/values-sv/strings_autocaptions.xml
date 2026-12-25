@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AutoCaptionsUi.kt -->
+    <string name="autocaps_text">Text</string>
+    <string name="autocaps_text_condensed">Undertextanpassad</string>
+    <string name="autocaps_text_verbatim">Ordagrann</string>
+    <string name="autocaps_text_condensed_hint">Något förkortad och lättare att hinna läsa.</string>
+    <string name="autocaps_text_verbatim_hint">Följer det som sägs så nära som möjligt.</string>
+    <string name="autocaps_quality">Kvalitet</string>
+    <string name="autocaps_profile">Profil</string>
+    <string name="autocaps_profile_tv">TV</string>
+    <string name="autocaps_profile_social">Sociala medier</string>
+    <string name="autocaps_profile_verbatim">Ordagrann</string>
+    <string name="autocaps_profile_custom">Anpassad</string>
+    <plurals name="autocaps_profile_hint">
+        <item quantity="one">%1$d rad med %2$d tecken · högst %3$.0f tecken/s</item>
+        <item quantity="other">%1$d rader med %2$d tecken · högst %3$.0f tecken/s</item>
+    </plurals>
+    <string name="autocaps_advanced">Avancerat</string>
+    <string name="autocaps_max_chars">Tecken per rad</string>
+    <string name="autocaps_max_lines">Rader per undertext</string>
+    <string name="autocaps_balance">Jämna radlängder</string>
+    <string name="autocaps_balance_hint">Delar två rader så att de blir ungefär lika långa</string>
+    <string name="autocaps_target_cps">Önskad läshastighet (tecken/s)</string>
+    <string name="autocaps_max_cps">Högsta läshastighet (tecken/s)</string>
+    <string name="autocaps_min_seconds">Kortaste tid i bild</string>
+    <string name="autocaps_max_seconds">Längsta tid i bild</string>
+    <string name="autocaps_gap">Lucka mellan undertexter (bildrutor)</string>
+    <string name="autocaps_pause">Paus som får börja en ny undertext</string>
+    <string name="autocaps_long_pause">Paus som alltid börjar en ny undertext</string>
+    <string name="autocaps_extension">Längsta tid kvar efter talet</string>
+    <string name="autocaps_snap">Följ klippen</string>
+    <string name="autocaps_snap_hint">Undertexter börjar och slutar vid ett klipp som ligger nära</string>
+    <string name="autocaps_snap_seconds">Avstånd till klipp</string>
+    <string name="autocaps_edges_shared">Samma inställning används i den textbaserade redigeringen.</string>
+    <string name="autocaps_model_resume">Fortsätt hämtningen (%1$d MB totalt)</string>
+    <string name="autocaps_model_delete">Radera modellen</string>
+    <string name="autocaps_model_discard">Radera den avbrutna hämtningen</string>
+    <string name="autocaps_model_delete_title">Radera %1$s från telefonen?</string>
+    <string name="autocaps_model_delete_body">Den kan hämtas igen. Undertexter som redan är gjorda finns kvar.</string>
+    <string name="autocaps_model_delete_body_shared">Den textbaserade redigeringen använder den också. Den kan hämtas igen. Undertexter och utskrifter som redan är gjorda finns kvar.</string>
+    <string name="autocaps_model_delete_confirm">Radera</string>
+    <plurals name="autocaps_review_total">
+        <item quantity="one">%1$d undertext</item>
+        <item quantity="other">%1$d undertexter</item>
+    </plurals>
+    <plurals name="autocaps_review_fine">
+        <item quantity="one">%1$d godkänd</item>
+        <item quantity="other">%1$d godkända</item>
+    </plurals>
+    <plurals name="autocaps_review_check">
+        <item quantity="one">%1$d behöver granskas</item>
+        <item quantity="other">%1$d behöver granskas</item>
+    </plurals>
+    <string name="autocaps_review_cps">%1$.1f tecken/s i snitt</string>
+    <string name="autocaps_review_prev">Föregående undertext att granska</string>
+    <string name="autocaps_review_next">Nästa undertext att granska</string>
+    <string name="autocaps_review_edit">Redigera undertexten</string>
+    <string name="autocaps_optimizing">Tidsätter och granskar undertexter</string>
+    <string name="autocaps_alignment_fallback">Exakt ordsynk var inte tillgänglig. Kontrollera de uppskattade tiderna.</string>
+</resources>

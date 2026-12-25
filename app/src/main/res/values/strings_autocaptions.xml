@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AutoCaptionsUi.kt: what automatic captions are made with -->
+    <string name="autocaps_text">Text</string>
+    <string name="autocaps_text_condensed">Adapted for captions</string>
+    <string name="autocaps_text_verbatim">Word for word</string>
+    <string name="autocaps_text_condensed_hint">Slightly shortened, easier to read in time.</string>
+    <string name="autocaps_text_verbatim_hint">Follows what is said as closely as possible.</string>
+    <string name="autocaps_quality">Quality</string>
+    <string name="autocaps_profile">Profile</string>
+    <string name="autocaps_profile_tv">TV</string>
+    <string name="autocaps_profile_social">Social media</string>
+    <string name="autocaps_profile_verbatim">Word for word</string>
+    <string name="autocaps_profile_custom">Custom</string>
+    <plurals name="autocaps_profile_hint">
+        <item quantity="one">%1$d line of %2$d characters · at most %3$.0f characters/s</item>
+        <item quantity="other">%1$d lines of %2$d characters · at most %3$.0f characters/s</item>
+    </plurals>
+    <string name="autocaps_advanced">Advanced</string>
+    <string name="autocaps_max_chars">Characters per line</string>
+    <string name="autocaps_max_lines">Lines per caption</string>
+    <string name="autocaps_balance">Even line lengths</string>
+    <string name="autocaps_balance_hint">Divides two lines so that they are about as long</string>
+    <string name="autocaps_target_cps">Reading speed to aim for (characters/s)</string>
+    <string name="autocaps_max_cps">Highest reading speed (characters/s)</string>
+    <string name="autocaps_min_seconds">Shortest time on screen</string>
+    <string name="autocaps_max_seconds">Longest time on screen</string>
+    <string name="autocaps_gap">Gap between captions (frames)</string>
+    <string name="autocaps_pause">Pause that may start a new caption</string>
+    <string name="autocaps_long_pause">Pause that always starts a new caption</string>
+    <string name="autocaps_extension">Longest hold after the speech</string>
+    <string name="autocaps_snap">Follow the cuts</string>
+    <string name="autocaps_snap_hint">Captions start and end on a cut that is close by</string>
+    <string name="autocaps_snap_seconds">Distance to a cut</string>
+    <string name="autocaps_edges_shared">The same setting is used by text-based editing.</string>
+    <string name="autocaps_model_resume">Resume the download (%1$d MB in all)</string>
+    <string name="autocaps_model_delete">Delete the model</string>
+    <string name="autocaps_model_discard">Delete the stopped download</string>
+    <string name="autocaps_model_delete_title">Delete %1$s from the phone?</string>
+    <string name="autocaps_model_delete_body">It can be downloaded again. Captions already made are kept.</string>
+    <string name="autocaps_model_delete_body_shared">Text-based editing uses it too. It can be downloaded again. Captions and transcripts already made are kept.</string>
+    <string name="autocaps_model_delete_confirm">Delete</string>
+    <plurals name="autocaps_review_total">
+        <item quantity="one">%1$d caption</item>
+        <item quantity="other">%1$d captions</item>
+    </plurals>
+    <plurals name="autocaps_review_fine">
+        <item quantity="one">%1$d approved</item>
+        <item quantity="other">%1$d approved</item>
+    </plurals>
+    <plurals name="autocaps_review_check">
+        <item quantity="one">%1$d needs a look</item>
+        <item quantity="other">%1$d need a look</item>
+    </plurals>
+    <string name="autocaps_review_cps">%1$.1f characters/s on average</string>
+    <string name="autocaps_review_prev">Previous caption to check</string>
+    <string name="autocaps_review_next">Next caption to check</string>
+    <string name="autocaps_review_edit">Edit the caption</string>
+    <string name="autocaps_optimizing">Timing and checking captions</string>
+    <string name="autocaps_alignment_fallback">Exact word alignment was unavailable. Check the estimated times.</string>
+</resources>
