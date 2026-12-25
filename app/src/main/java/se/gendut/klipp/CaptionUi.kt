@@ -335,7 +335,7 @@ fun CaptionStyleContent(
         CaptionStyleTab.TEXT -> CaptionTextPart(st, set)
         CaptionStyleTab.COLOR -> CaptionColorPart(st, set)
         CaptionStyleTab.PLACE -> CaptionPlacement(backend, track, st, fitZone, onFitZone, set)
-        CaptionStyleTab.WORDS -> CaptionWordsPart(backend, st, set)
+        CaptionStyleTab.WORDS -> CaptionWordsPart(backend, track, st, set)
     }
 }
 
@@ -643,8 +643,11 @@ private fun CaptionPlacement(backend: PropsBackend, track: Long, st: CaptionStyl
  * the whole caption, or one to [WORDS_MAX].
  */
 @Composable
-private fun CaptionWordsPart(backend: PropsBackend, st: CaptionStyle, set: (Map<String, Any>) -> Unit) {
-    val words = (backend as? se.gendut.klipp.engine.ProjectController)?.snapshot?.sequence?.words
+private fun CaptionWordsPart(backend: PropsBackend, track: Long, st: CaptionStyle, set: (Map<String, Any>) -> Unit) {
+    val sequence = (backend as? se.gendut.klipp.engine.ProjectController)?.snapshot?.sequence
+    val hasWords = remember(sequence, track) {
+        sequence == null || sequence.words.isNotEmpty() || sequence.captions.any { it.track == track && sequence.captionWords.at(it) != null }
+    }
     val on = st.wordColor != null
     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = androidx.compose.ui.semantics.Role.Switch) { set(mapOf("wordColor" to if (on) "" else "#ffd400ff")) }
         .padding(horizontal = 12.dp).testTag("cap:markWord"), verticalAlignment = Alignment.CenterVertically) {
@@ -655,7 +658,7 @@ private fun CaptionWordsPart(backend: PropsBackend, st: CaptionStyle, set: (Map<
         androidx.compose.material3.Switch(on, { set(mapOf("wordColor" to if (it) "#ffd400ff" else "")) }, modifier = Modifier.height(32.dp),
             colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = K.OnPrimary, checkedTrackColor = K.Primary))
     }
-    if (on && words != null && words.isEmpty()) Text(stringResource(R.string.captionstyle_no_word_times), color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 16.sp,
+    if (on && !hasWords) Text(stringResource(R.string.captionstyle_no_word_times), color = K.OnSurfaceVar, fontSize = 12.sp, lineHeight = 16.sp,
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).testTag("cap:noWordTimes"))
     if (on) Row(Modifier.fillMaxWidth().height(38.dp).padding(start = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         PartLabel(stringResource(R.string.captionstyle_word_color), Modifier.weight(1f))

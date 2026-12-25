@@ -358,7 +358,7 @@ object LayerPlanner {
             if (c.duration <= EPS || c.text.isBlank()) continue
             val sh = shifts[c.id] ?: 0f
             if (style.wordColor == null) overlays += OverlayItem(c.start, c.end, Overlay.Caption(c.text, style, shift = sh))
-            else for (s in CaptionWords.steps(c.text, c.start, c.end, q.words, style.wordCount)) {
+            else for (s in CaptionWords.steps(c.text, c.start, c.end, q.wordsFor(c), style.wordCount)) {
                 if (s.end - s.start > EPS) overlays += OverlayItem(s.start, s.end, Overlay.Caption(s.text, style, s.word, sh))
             }
         }

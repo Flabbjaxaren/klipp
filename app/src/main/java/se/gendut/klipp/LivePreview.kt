@@ -967,7 +967,7 @@ private fun LivePreviewOf(
             val shifts = captionShifts(q)
             for (cap in caps) {
                 val st = q.captionTracks.firstOrNull { it.id == cap.track }?.style ?: se.gendut.klipp.engine.CaptionStyle()
-                val step = if (st.wordColor != null) se.gendut.klipp.engine.CaptionWords.stepAt(cap.text, cap.start, cap.end, q.words, st.wordCount, tc) else null
+                val step = if (st.wordColor != null) se.gendut.klipp.engine.CaptionWords.stepAt(cap.text, cap.start, cap.end, q.wordsFor(cap), st.wordCount, tc) else null
                 se.gendut.klipp.engine.OverlayRenderer.drawCaption(cv, step?.text ?: cap.text, st, w, h, step?.word ?: -1, shifts[cap.id] ?: 0f)
             }
             cv.restore()

@@ -206,6 +206,11 @@ class ProjectController(
     private var snapshotOf: String? = null
     /** The engine's last answer couldn't be read: [snapshot] is older than what a save would write ([saveLocked] reads again). */
     private var snapshotLost = false
+    /**
+     * The open project's auto caption word times: put in each [snapshot] ([refresh]), saved in the side file. Those of
+     * captions edited or undone stay for the session, so an Undo or Redo finds them; only what still fits is saved.
+     */
+    private var wordTimes = CaptionWordTimes.EMPTY
 
     // the open project's side of the MotionCam develops (McrawStore): set while this controller lives
     private val mcrawRelink: (Uri, Uri) -> Unit = { old, new -> relinkMcraw(old, new) }
@@ -2199,7 +2204,7 @@ class ProjectController(
         // (the chosen channel layouts follow the items' files: a relink changes the address they are kept by)
         applyChannelLayouts()
         val snap = try {
-            engine.snapshot()
+            engine.snapshot().withCaptionWords(wordTimes)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2445,6 +2450,7 @@ class ProjectController(
             .put("duration", q?.duration ?: 0.0).put("width", q?.width ?: 0).put("height", q?.height ?: 0).put("fps", snap.fps)
             .put("clips", (q?.video?.sumOf { it.clips.size } ?: 0) + (q?.audio?.sumOf { it.clips.size } ?: 0))
         val side = JSONObject().put("media", arr).put("extra", extraSave()).put("meta", meta)
+        if (q != null) q.captionWords.toJson(q.captions + q.hiddenCaptions)?.let { side.put(CaptionWordTimes.KEY, it) }
         // a project without a sequence yet keeps the choices its sequence will be made with
         // (as does one whose sequence was made for sound: its first video decides the format)
         if (q == null || openFormat != null) side.put(PendingSequence.KEY, pendingSeq.toJson())
@@ -2694,6 +2700,7 @@ class ProjectController(
         side.optJSONObject("extra")?.let { runCatching { onExtraRestore(it) } }
         pendingSeq = PendingSequence.fromJson(side.optJSONObject(PendingSequence.KEY))
         openFormat = SequenceFormat.fromJson(side.optJSONObject(SequenceFormat.KEY))
+        wordTimes = CaptionWordTimes.fromJson(side.optJSONArray(CaptionWordTimes.KEY))
         // the media the project has: a file removed from the project keeps its address in the list (undo brings it back
         // during the session), and on every later opening it was linked to nothing, failed and was counted – "Project
         // restored – 1 clip missing" with nothing missing. Only what the project still has is linked.
@@ -2830,6 +2837,7 @@ class ProjectController(
     /** Empty engine under a new project id: old addresses and file handles are released. */
     private suspend fun clearFor(id: String, recovery: Boolean = false) {
         pastDucking.clear()
+        wordTimes = CaptionWordTimes.EMPTY
         projectEpoch++
         readId = null
         snapshotOf = null
@@ -5261,7 +5269,7 @@ class ProjectController(
         val p = SafeZones.byKey(platform) ?: return Str.t(R.string.captionfit_empty)
         // what is on screen at a time: the whole caption, or its pages when a few words are shown at a time
         val texts = (q.captions + q.hiddenCaptions).filter { it.track == track }.flatMap { c ->
-            if (t.style.wordColor != null && t.style.wordCount > 0) CaptionWords.steps(c.text, c.start, c.end, q.words, t.style.wordCount).map { it.text }.distinct() else listOf(c.text)
+            if (t.style.wordColor != null && t.style.wordCount > 0) CaptionWords.steps(c.text, c.start, c.end, q.wordsFor(c), t.style.wordCount).map { it.text }.distinct() else listOf(c.text)
         }
         val r = CaptionFit.fit(texts, t.style, q.width, q.height, SafeZones.of(p))
         val name = Str.t(p.label)
@@ -5413,17 +5421,31 @@ class ProjectController(
      * Captions from a file the app wrote itself (auto captions). A previous run with the same name
      * is replaced (its lines removed) instead of remaining as duplicates. One undo step per command.
      * [replace]: only these tracks (those there when the run was asked for – one that got the name or lines meanwhile stays).
+     * [captionWords]: the words the lines were made of (timeline seconds), for marking the spoken word. They are kept for
+     * the new captions only ([CaptionWordTimes]) and never become transcript words.
      */
-    suspend fun importCaptionFile(f: java.io.File, name: String, epoch: Long? = null, replace: Map<Long, Map<Long, String>>? = null): Boolean = editLock.withLock {
+    suspend fun importCaptionFile(f: java.io.File, name: String, epoch: Long? = null, replace: Map<Long, Map<Long, String>>? = null,
+                                  captionWords: List<SpeechLine> = emptyList(), expectedRevision: Int? = null): Boolean = editLock.withLock {
+        if (expectedRevision != null && expectedRevision != revision) return@withLock false
         // (made in another project load – auto captions finished after another project was opened: not imported there)
         if (!se.gendut.klipp.AnalysisGuard.sameLoad(epoch, projectEpoch)) return@withLock false
         // (which tracks are replaced is told by the snapshot: an old one didn't have a line just written)
         if (snapshotLost) { refresh(); if (snapshotLost) throw java.io.IOException(Str.t(R.string.projectcontroller_generic_failed)) }
         // (the snapshot read again however it ends: a failed step left it stale)
         try {
+            var made: Long? = null
             group(Str.t(R.string.projectcontroller_undo_auto_captions)) {
                 if (snapshot.sequence == null) newProvisionalSequence()
-                CaptionReplace.run(snapshot.sequence?.captionTracks.orEmpty().filter { CaptionStyle.shownName(it.name) == name && (replace == null || CaptionReplace.unchanged(it.id, snapshot.sequence, replace)) }, f.absolutePath, name) { id, p -> engine.exec(id, p) }
+                CaptionReplace.run(snapshot.sequence?.captionTracks.orEmpty().filter { CaptionStyle.shownName(it.name) == name && (replace == null || CaptionReplace.unchanged(it.id, snapshot.sequence, replace)) }, f.absolutePath, name) { id, p ->
+                    engine.exec(id, p).also { r -> if (id == "captions.import" && r.has("track")) made = r.optLong("track") }
+                }
+            }
+            // the word times, by the ids and frame-snapped times the engine gave the captions – in place before the refresh
+            // below shows them. (couldn't be read: the captions are in all the same, marked by the transcript)
+            val track = made
+            if (track != null && captionWords.isNotEmpty()) runCatching { engine.snapshot() }
+                .onFailure { se.gendut.klipp.CrashReport.note("captions: could not read word markers after import") }.getOrNull()?.sequence?.let { q ->
+                wordTimes = withContext(Dispatchers.Default) { wordTimes.withTrack(track, q.captions + q.hiddenCaptions, captionWords) }
             }
         } finally {
             refresh()

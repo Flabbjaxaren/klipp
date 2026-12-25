@@ -125,7 +125,7 @@ fun CaptionPlaceOverlay(controller: ProjectController, state: EditorState, track
             val t = state.playhead.toDouble()
             val tc = last?.let { minOf(t, it) } ?: t
             q.captions.firstOrNull { it.track == track && it.text.isNotBlank() && tc >= it.start - 5e-4 && tc < it.start + it.duration - 5e-4 }?.let { c ->
-                val step = if (st.wordColor != null) se.gendut.klipp.engine.CaptionWords.stepAt(c.text, c.start, c.end, q.words, st.wordCount, tc) else null
+                val step = if (st.wordColor != null) se.gendut.klipp.engine.CaptionWords.stepAt(c.text, c.start, c.end, q.wordsFor(c), st.wordCount, tc) else null
                 c.id to (step?.text ?: c.text)
             }
         }

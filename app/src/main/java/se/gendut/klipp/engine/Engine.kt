@@ -467,7 +467,12 @@ data class SequenceSnap(
      * sync-locked (what a text cut says before it is made, [se.gendut.klipp.transcriptCut]). null: not known.
      */
     val targeted: Set<Long>? = null,
+    /** The auto captions' own word times, kept by the app ([CaptionWordTimes]) – apart from [words], the transcript's. */
+    val captionWords: CaptionWordTimes = CaptionWordTimes.EMPTY,
 ) {
+    /** The words caption [c] is marked by: its own when it has them, otherwise the transcript's. */
+    fun wordsFor(c: CaptionSnap): List<SpeechLine> = captionWords.at(c) ?: words
+
     /** A Mono project: the program plays both sides the same and the export makes one channel (see CompositionBuilder). */
     val mono get() = mix == "Mono"
 }
