@@ -1452,41 +1452,12 @@ class ProjectController(
     }
 
     override fun trim(old: Clip, updated: Clip, ripple: Boolean) {
-        val inDelta = updated.srcIn - old.srcIn
-        val p = JSONObject().put("clip", old.id).put("mode", if (ripple) "ripple" else "regular")
-        // the edge lands on a whole frame (computed from the engine's exact position, not from the Float values)
         val c = clipSnap(old.id)
-        if (abs(inDelta) > 0.0001f) {
-            var delta = if (c != null) frameTicks(c.start + inDelta) - exactTicks(c.start) else frameTicks(inDelta.toDouble())
-            // rounding must never go before the file's start (the clip's source start below zero) – or, reversed, past its
-            // end (its start reads from after its source out); a freeze frame has no material to run out of
-            if (c != null && c.text == null && c.hold == null) {
-                val sp = abs(c.speed).coerceAtLeast(1e-6)
-                val room = if (c.reverse) MediaProbe.length(uriOf(c.item), snapshot.media.firstOrNull { it.id == c.item }?.duration)
-                    ?.let { len -> (len - (c.sourceIn + c.duration * sp)).coerceAtLeast(0.0) } else c.sourceIn
-                if (room != null) {
-                    val minDelta = -exactTicks(room / sp)
-                    if (delta < minDelta) delta = minDelta
-                }
-            }
-            p.put("edge", "in").put("delta", delta)
-        } else {
-            val dl = (updated.length - old.length).toDouble()
-            var delta = if (c != null) frameTicks(c.start + c.duration + dl) - exactTicks(c.start + c.duration) else frameTicks(dl)
-            // …or past the file's end (according to Media3, same as the player) – reversed, before its start (its end reads
-            // from before its source in); a freeze frame's end has no file to run out of (see outEdgeRoom)
-            if (c != null && c.text == null) {
-                val sp = abs(c.speed).coerceAtLeast(1e-6)
-                val room = outEdgeRoom(c.reverse, c.hold != null, c.sourceIn, c.duration, sp) {
-                    MediaProbe.length(uriOf(c.item), snapshot.media.firstOrNull { it.id == c.item }?.duration)
-                }
-                if (room != null) {
-                    val maxDelta = exactTicks(room / sp)
-                    if (delta > maxDelta) delta = maxDelta.coerceAtLeast(minOf(0L, delta))
-                }
-            }
-            p.put("edge", "out").put("delta", delta)
+        val plan = TrimPlan.of(c, updated.srcIn - old.srcIn, (updated.length - old.length).toDouble(), snapshot.fps) {
+            c?.let { MediaProbe.length(uriOf(it.item), snapshot.media.firstOrNull { m -> m.id == it.item }?.duration) }
         }
+        val p = JSONObject().put("clip", old.id).put("mode", if (ripple) "ripple" else "regular")
+            .put("edge", if (plan.startEdge) "in" else "out").put("delta", plan.delta)
         // a ripple trim on tracks: the captions after the clip go along, in the same step (the magnetic timeline's own
         // edits move them themselves)
         if (ripple && !state.magnetic && c != null) {
@@ -1494,7 +1465,7 @@ class ProjectController(
                 val top = undoTop()
                 var failed: String? = null
                 group(Str.t(R.string.projectcontroller_undo_trim)) {
-                    failed = engine.tryExec("timeline.trim", p).complaint() ?: rippleCaptions(old.id, c.start, c.start + c.duration, if (abs(inDelta) > 0.0001f) Ripple.START else Ripple.END)
+                    failed = engine.tryExec("timeline.trim", p).complaint() ?: rippleCaptions(old.id, c.start, c.start + c.duration, if (plan.startEdge) Ripple.START else Ripple.END)
                     if (failed == null) sweepSlivers()
                 }
                 failed?.let { rollBackTo(top); onMessage(friendly(it)) }
