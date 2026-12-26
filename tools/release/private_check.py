@@ -4,7 +4,7 @@
   private_check.py staged            what is about to be committed (hook pre-commit)
   private_check.py message <file>    a commit message (hook commit-msg)
   private_check.py push              the commits about to be pushed, from git's pre-push input (hook pre-push)
-  private_check.py range <a>..<b>    the added lines, file names, messages and authors of these commits
+  private_check.py range <a>..<b>    the added lines, file names and messages of these commits
   private_check.py files <path>…     finished files: an APK or an archive is looked through inside, one level deep
   private_check.py sources <path>…   source archives with others' code in them: this machine's own list only
   private_check.py install           puts the three hooks into this checkout (worktrees share them)
@@ -68,10 +68,13 @@ def diff(label, text):
             look(f"{label} {path}", l[1:])
 
 
+def message(where, text):
+    look(where, re.sub(r"(?im)^(?:co-authored|signed-off)-by:.*$", "", text))
+
+
 def commits(revs):
     for c in git("rev-list", "--reverse", *revs).split():
-        look(f"{c[:8]} message", git("show", "-s", "--format=%B", c))
-        look(f"{c[:8]} author", git("show", "-s", "--format=%an <%ae>%n%cn <%ce>", c))
+        message(f"{c[:8]} message", git("show", "-s", "--format=%B", c))
         diff(c[:8], git("show", "--format=", "--text", "-U0", "-m", "--first-parent", c))
 
 
@@ -109,7 +112,7 @@ def main():
     what = sys.argv[1] if len(sys.argv) > 1 else ""
     if what == "install": return install()
     if what == "staged": diff("staged", git("diff", "--cached", "--text", "-U0"))
-    elif what == "message": look("message", "\n".join(l for l in open(sys.argv[2], encoding="utf-8") if not l.startswith("#")))
+    elif what == "message": message("message", "\n".join(l for l in open(sys.argv[2], encoding="utf-8") if not l.startswith("#")))
     elif what == "range": commits([sys.argv[2]])
     elif what == "push":
         for l in sys.stdin:

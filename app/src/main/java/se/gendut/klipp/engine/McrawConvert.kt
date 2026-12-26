@@ -36,13 +36,8 @@ object McrawConvert {
     /** Stops of the sensor's clip over 18 % grey at [ei] (Klipp's EI terms: EI 800 = 5 stops). */
     fun headroom(ei: Int): Float = kotlin.math.log2(ei / 25f)
 
-    /** EIs Auto picks from (one-third stops) – up to 3200, which every output curve holds. */
-    private val AUTO_EIS = listOf(100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200)
-
     /**
-     * "Auto" EI – the EI that brings the middle frame's average (the log average of its green sites, the picture only)
-     * to 18 % grey, as an exposure meter would: linear = raw × 0.18 × EI / 25, so EI = 25 / average. Rounded to
-     * one-third stops, 100–3200. null = the file could not be read. Blocking.
+     * "Auto" EI, from the middle frame ([RawMeter]; the picture only). null = the file could not be read. Blocking.
      */
     fun autoEi(ctx: Context, src: Uri): Int? {
         val lib = RawLib.of(ctx, src)?.takeIf { it.available } ?: return null
@@ -62,25 +57,7 @@ object McrawConvert {
             val black = meta.optJSONArray("dynamicBlackLevel") ?: c.optJSONArray("blackLevel") ?: JSONArray(listOf(0, 0, 0, 0))
             val white = meta.optDouble("dynamicWhiteLevel", c.optDouble("whiteLevel", 1023.0))
             val pattern = when (c.optString("sensorArrangment", "rggb").lowercase()) { "bggr" -> "BGGR"; "grbg" -> "GRBG"; "gbrg" -> "GBRG"; else -> "RGGB" }
-            val sb = buf.asShortBuffer()
-            var sum = 0.0; var count = 0
-            // every 8th row and column (both even, so the CFA position is the same), plus one: a green site
-            for (y0 in 0 until ch - 1 step 8) for (x0 in 0 until w - 1 step 8) {
-                val p0 = 0
-                val (x, y) = when {
-                    pattern[p0] == 'G' -> x0 to y0
-                    pattern[1] == 'G' -> x0 + 1 to y0
-                    else -> x0 to y0 + 1
-                }
-                val pos = (y and 1) * 2 + (x and 1)
-                val bl = black.optDouble(pos, 0.0)
-                val v = ((sb.get(y * w + x).toInt() and 0xFFFF) - bl) / (white - bl)
-                sum += kotlin.math.ln(v.coerceIn(1.0 / 4096, 1.0)); count++
-            }
-            if (count == 0) return null
-            val avg = kotlin.math.exp(sum / count)
-            val ei = 25.0 / avg
-            return AUTO_EIS.minByOrNull { kotlin.math.abs(kotlin.math.ln(it / ei)) }
+            return RawMeter.ei(buf.asShortBuffer(), w, ch, pattern, List(4) { black.optDouble(it, 0.0) }, white)
         } catch (e: Throwable) {
             return null
         } finally {

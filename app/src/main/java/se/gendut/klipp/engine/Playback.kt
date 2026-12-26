@@ -1530,7 +1530,6 @@ class ProgramPlayback(private val context: Context) {
             val cause = generateSequence<Throwable>(error) { t -> t.cause?.takeIf { it !== t } }.last()
             lastError = error.errorCodeName + ": " + (error.cause?.message ?: error.message) + where(cause)
             se.gendut.klipp.CrashReport.note("player error: $lastError\n  cause: $cause\n" + cause.stackTrace.take(16).joinToString("\n") { "  at $it" })
-            // the fallbacks only for errors they can fix (a missing file or a read error must not turn off HDR or the LUT)
             val code = error.errorCode
             // the phone took the codec back: nothing is wrong with the file or the tone mapping. The background jobs let go
             // of theirs, and the player is made again a moment later (F0928)
@@ -1538,13 +1537,6 @@ class ProgramPlayback(private val context: Context) {
                 BackgroundWork.codecLost()
                 lossRetry.next()?.let { reloadAfterError(pos, it); return }
             }
-            val decoderIssue = code == androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
-                code == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED ||
-                code == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED ||
-                code == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
-                code == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
-                code == androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED
-            val frameIssue = code == androidx.media3.common.PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
             // A codec may time out in queue/dequeue, leaving it unusable even
             // though the file is valid. Retry once per user start, not per
             // rendered frame (a damaged stream could repeatedly fail later).
@@ -1552,41 +1544,25 @@ class ProgramPlayback(private val context: Context) {
                 reloadAfterError(pos)
                 return
             }
-            // an internal player (the previous composition's) did not release its decoder/surface in time – common with
-            // heavy files (4K 10-bit, APV, the node cache) or a busy decoder. No error in the new one: reload
-            // silently, once (the player otherwise stayed in the error state, and every tap on play reloaded and stopped).
-            // A failed runtime check (an internal state race in CompositionPlayer's renderers or audio graph) gets the
-            // same single retry with a fresh player.
-            // A frame processing failure gets it too before any fallback: one from a race in the chain (a frame reaching an
-            // effect released by a rebuild; vivo, paused seeks around a pre-rendered push) left the picture standing until the
-            // next play – and the fallbacks below would have given up the LUT shader or the tone mapping for good. A failure
-            // that comes back before playback stabilizes goes on to them.
-            // So does any other exception thrown inside the player (UNSPECIFIED: a race between its threads, seen while
-            // scrubbing) – it was told as an error, and the picture stood still until the stall watch gave a new player.
-            if ((code == androidx.media3.common.PlaybackException.ERROR_CODE_TIMEOUT ||
-                    code == androidx.media3.common.PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK ||
-                    code == androidx.media3.common.PlaybackException.ERROR_CODE_UNSPECIFIED || frameIssue) && !timeoutRetried) {
-                timeoutRetried = true
-                reloadAfterError(pos)
-                return
-            }
             val toneMapping = hdrMode == androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC ||
                 hdrMode == androidx.media3.transformer.Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
-            if (toneMapping && !hdrCodecFailed && (decoderIssue || frameIssue)) {
-                // the chosen tone mapping did not work on the phone → the other one (OpenGL ↔ the decoder)
-                hdrCodecFailed = true
-                reloadAfterError(pos)
-                return
+            when (PlayerErrorStep.of(code, timeoutRetried, toneMapping && !hdrCodecFailed, !look.isNeutral && look.tetra)) {
+                PlayerErrorStep.RELOAD -> {
+                    timeoutRetried = true
+                    reloadAfterError(pos)
+                }
+                PlayerErrorStep.OTHER_TONE_MAPPING -> {
+                    hdrCodecFailed = true
+                    reloadAfterError(pos)
+                }
+                PlayerErrorStep.PLAIN_LUT -> {
+                    look = look.copy(tetra = false)
+                    onLutFallback()
+                    reloadAfterError(pos)
+                }
+                PlayerErrorStep.TELL_DECODER -> onError(Str.t(R.string.playback_decoder_failed))
+                PlayerErrorStep.TELL -> onError(Str.t(R.string.playback_error, Reasons.short(error.cause?.message ?: error.errorCodeName)))
             }
-            if (!look.isNeutral && look.tetra && frameIssue) {
-                // the tetrahedral shader did not work on this GPU → Media3's trilinear LUT
-                look = look.copy(tetra = false)
-                onLutFallback()
-                reloadAfterError(pos)
-                return
-            }
-            if (decoderIssue) onError(Str.t(R.string.playback_decoder_failed))
-            else onError(Str.t(R.string.playback_error, Reasons.short(error.cause?.message ?: error.errorCodeName)))
         }
 
         override fun onRenderedFirstFrame() {

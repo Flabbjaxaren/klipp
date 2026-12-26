@@ -1457,41 +1457,12 @@ class ProjectController(
     }
 
     override fun trim(old: Clip, updated: Clip, ripple: Boolean) {
-        val inDelta = updated.srcIn - old.srcIn
-        val p = JSONObject().put("clip", old.id).put("mode", if (ripple) "ripple" else "regular")
-        // the edge lands on a whole frame (computed from the engine's exact position, not from the Float values)
         val c = clipSnap(old.id)
-        if (abs(inDelta) > 0.0001f) {
-            var delta = if (c != null) frameTicks(c.start + inDelta) - exactTicks(c.start) else frameTicks(inDelta.toDouble())
-            // rounding must never go before the file's start (the clip's source start below zero) – or, reversed, past its
-            // end (its start reads from after its source out); a freeze frame has no material to run out of
-            if (c != null && c.text == null && c.hold == null) {
-                val sp = abs(c.speed).coerceAtLeast(1e-6)
-                val room = if (c.reverse) MediaProbe.length(uriOf(c.item), snapshot.media.firstOrNull { it.id == c.item }?.duration)
-                    ?.let { len -> (len - (c.sourceIn + c.duration * sp)).coerceAtLeast(0.0) } else c.sourceIn
-                if (room != null) {
-                    val minDelta = -exactTicks(room / sp)
-                    if (delta < minDelta) delta = minDelta
-                }
-            }
-            p.put("edge", "in").put("delta", delta)
-        } else {
-            val dl = (updated.length - old.length).toDouble()
-            var delta = if (c != null) frameTicks(c.start + c.duration + dl) - exactTicks(c.start + c.duration) else frameTicks(dl)
-            // …or past the file's end (according to Media3, same as the player) – reversed, before its start (its end reads
-            // from before its source in); a freeze frame's end has no file to run out of (see outEdgeRoom)
-            if (c != null && c.text == null) {
-                val sp = abs(c.speed).coerceAtLeast(1e-6)
-                val room = outEdgeRoom(c.reverse, c.hold != null, c.sourceIn, c.duration, sp) {
-                    MediaProbe.length(uriOf(c.item), snapshot.media.firstOrNull { it.id == c.item }?.duration)
-                }
-                if (room != null) {
-                    val maxDelta = exactTicks(room / sp)
-                    if (delta > maxDelta) delta = maxDelta.coerceAtLeast(minOf(0L, delta))
-                }
-            }
-            p.put("edge", "out").put("delta", delta)
+        val plan = TrimPlan.of(c, updated.srcIn - old.srcIn, (updated.length - old.length).toDouble(), snapshot.fps) {
+            c?.let { MediaProbe.length(uriOf(it.item), snapshot.media.firstOrNull { m -> m.id == it.item }?.duration) }
         }
+        val p = JSONObject().put("clip", old.id).put("mode", if (ripple) "ripple" else "regular")
+            .put("edge", if (plan.startEdge) "in" else "out").put("delta", plan.delta)
         // a ripple trim on tracks: the captions after the clip go along, in the same step (the magnetic timeline's own
         // edits move them themselves)
         if (ripple && !state.magnetic && c != null) {
@@ -1499,7 +1470,7 @@ class ProjectController(
                 val top = undoTop()
                 var failed: String? = null
                 group(Str.t(R.string.projectcontroller_undo_trim)) {
-                    failed = engine.tryExec("timeline.trim", p).complaint() ?: rippleCaptions(old.id, c.start, c.start + c.duration, if (abs(inDelta) > 0.0001f) Ripple.START else Ripple.END)
+                    failed = engine.tryExec("timeline.trim", p).complaint() ?: rippleCaptions(old.id, c.start, c.start + c.duration, if (plan.startEdge) Ripple.START else Ripple.END)
                     if (failed == null) sweepSlivers()
                 }
                 failed?.let { rollBackTo(top); onMessage(friendly(it)) }
@@ -4092,18 +4063,13 @@ class ProjectController(
     /** [autoDuck]'s work. The caller holds [editLock]. */
     private suspend fun autoDuckLocked(track: Int, reduceDb: Double, keepOwnCurves: Boolean, onKept: ((Int) -> Unit)?): Result<Int> {
         val q = snapshot.sequence ?: return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_timeline_empty)))
-        val own = if (keepOwnCurves) q.audio.getOrNull(track)?.clips?.filter { it.enabled && !duckedOrFlat(it) }?.map { it.id }?.toSet().orEmpty() else emptySet()
+        val around = SpeechDuck.around(q, track) { keepOwnCurves && !duckedOrFlat(it) }
+        val kept = around.kept.size
         // (to [onKept] when the caller says what happened itself – a message here was replaced by its own at once)
-        if (own.isNotEmpty()) onKept?.invoke(own.size) ?: onMessage(Str.p(R.plurals.projectcontroller_duck_kept_own, own.size, own.size))
-        val ids = q.audio.getOrNull(track)?.clips?.filter { it.enabled && it.id !in own }?.map { it.id }.orEmpty()
-        if (ids.isEmpty() && own.isNotEmpty()) return Result.success(0)
-        if (ids.isEmpty()) return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_music, track + 1)))
-        // the tracks beside the music that are heard: a muted track, or one left out by another's solo, speaks no words
-        // the music should make room for (the alpha.15 review's F27)
-        val anySolo = q.audio.any { it.solo }
-        val beside = q.audio.withIndex().filter { (i, t) -> i != track && CompositionBuilder.trackPlays(t, anySolo, 1f) }.map { it.value }
-        if (beside.none { t -> t.clips.any { it.enabled } })
-            return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_speech)))
+        if (kept > 0) onKept?.invoke(kept) ?: onMessage(Str.p(R.plurals.projectcontroller_duck_kept_own, kept, kept))
+        if (around.music.isEmpty() && kept > 0) return Result.success(0)
+        if (around.music.isEmpty()) return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_music, track + 1)))
+        if (!around.anyBeside) return Result.failure(IllegalStateException(Str.t(R.string.projectcontroller_no_speech)))
         // with a transcript: lowered under the words (SpeechDuck), not under every sound on the other tracks. Every source
         // keeps its words (A15-F27), each with the track and clip it is heard in: the words of the tracks beside the music
         // that play, in clips that are on – never the music track's own (a lyric transcript), and not by time overlap
@@ -4112,41 +4078,26 @@ class ProjectController(
         if (spoken.size >= 3) {
             // and the voices made in the app that have no transcript: a text read aloud, a recorded voice-over
             val voices = SpeechDuck.voices(
-                beside.flatMap { t -> t.clips.filter { it.enabled }.map { Triple(it.item, it.start, it.start + it.duration) } },
+                around.beside.flatMap { t -> t.clips.filter { it.enabled }.map { Triple(it.item, it.start, it.start + it.duration) } },
                 heard.mapTo(HashSet()) { it.item },
             ) { item -> uris[item]?.path?.let { p -> p.contains("/files/speech/") || p.contains("/files/voiceover/") } == true }
             val regions = SpeechDuck.regions(spoken + voices)
             var n = 0
             val bases = HashMap<Long, Double>()
             group(Str.t(R.string.projectcontroller_undo_duck_music)) {
-                for (c in q.audio[track].clips.filter { it.enabled && it.id !in own }) {
-                    // the clip's own level: with ducking on it already, the level before it (its mark), else its highest
-                    // key (the level between the words) – the level it had come down to was taken, so every new run
-                    // lowered the music by the amount again
+                for (c in around.music) {
                     val mark = state.duckMarks[c.id]?.takeIf { it.matches(levelKeys(c)) }
-                    val base = mark?.base ?: SpeechDuck.baseLevel(c.levelDb, c.kf[KfKeys.LEVEL]?.mapNotNull { it.v.firstOrNull() }.orEmpty())
-                    val keys = SpeechDuck.keys(regions, c.start, c.start + c.duration, base, reduceDb)
-                    if (keys.isEmpty()) {
-                        // nothing is said over it any more: the ducking from an earlier run goes (it stayed, so the music
-                        // was still lowered where the speech had been)
-                        if (mark != null) {
-                            engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level"))
-                            engine.tryExec("effects.setParam", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level").put("value", base))
-                            bases[c.id] = base
-                        }
+                    val curve = SpeechDuck.curve(c, mark?.base, regions, reduceDb, snapshot.fps) ?: continue
+                    // earlier ducking (volume keyframes) is replaced
+                    if (curve.keys.isEmpty() || c.kf.containsKey(KfKeys.LEVEL)) engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level"))
+                    bases[c.id] = curve.base
+                    if (curve.keys.isEmpty()) {
+                        engine.tryExec("effects.setParam", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level").put("value", curve.base))
                         continue
                     }
-                    // earlier ducking (volume keyframes) is replaced
-                    if (c.kf.containsKey(KfKeys.LEVEL)) engine.tryExec("effects.toggleAnimation", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level"))
-                    var last = Long.MIN_VALUE
-                    for ((t, v) in keys) {
-                        val ticks = frameTicks(t)
-                        if (ticks == last) continue
-                        last = ticks
+                    for ((ticks, v) in curve.keys)
                         engine.tryExec("effects.setParam", JSONObject().put("clip", c.id).put("effect", "volume").put("param", "level")
-                            .put("value", v.coerceIn(-60.0, 15.0)).put("time", ticks).put("keyframe", true))
-                    }
-                    bases[c.id] = base
+                            .put("value", v).put("time", ticks).put("keyframe", true))
                     n++
                 }
             }
@@ -4154,12 +4105,12 @@ class ProjectController(
             markDucking(bases)
             return Result.success(n)
         }
-        val arr = JSONArray().apply { ids.forEach { put(it) } }
+        val arr = JSONArray().apply { around.music.forEach { put(it.id) } }
         // (the level each had before: the mark's, or its own)
-        val marked = q.audio[track].clips.filter { c -> c.id in ids && c.kf.containsKey(KfKeys.LEVEL) && state.duckMarks[c.id]?.matches(levelKeys(c)) == true }
-        val bases = q.audio[track].clips.filter { it.id in ids }.associate { c -> c.id to (if (c in marked) state.duckMarks.getValue(c.id).base else c.levelDb) }
+        val marked = around.music.filter { c -> c.kf.containsKey(KfKeys.LEVEL) && state.duckMarks[c.id]?.matches(levelKeys(c)) == true }
+        val bases = around.music.associate { c -> c.id to (if (c in marked) state.duckMarks.getValue(c.id).base else c.levelDb) }
         // the engine listens to every clip that is on, on a muted track too: those are off while it does
-        val silent = q.audio.withIndex().filter { (i, t) -> i != track && !CompositionBuilder.trackPlays(t, anySolo, 1f) }.flatMap { (_, t) -> t.clips.filter { it.enabled }.map { it.id } }
+        val silent = around.silent
         suspend fun flipSilent() {
             if (silent.isEmpty()) return
             engine.tryExec("timeline.select", JSONObject().put("clips", JSONArray(silent)).put("linked", false)).getOrThrow()
@@ -5197,67 +5148,23 @@ class ProjectController(
     override fun setCaptionStyle(track: Long, values: Map<String, Any>) {
         scope.launch { editLock.withLock {
             // a change of the track's name (Klipp's settings) and of the engine's style together: one undo step
-            if (values.keys.none { it in KLIPP_STYLE_KEYS }) applyCaptionStyle(track, values)
+            if (values.keys.none { it in CaptionStyleChange.KLIPP_KEYS }) applyCaptionStyle(track, values)
             else group(Str.t(R.string.projectcontroller_undo_caption_style)) { applyCaptionStyle(track, values) }
             refresh()
         } }
     }
 
-    private val WORD_STYLE_KEYS = setOf("wordColor", "wordCount", "wordZoom")
-    /** Keys that change the track's name (where Klipp keeps what the engine has no fields for) or set several values. */
-    private val KLIPP_STYLE_KEYS = WORD_STYLE_KEYS + setOf("reset", "social", "preset", "restoreOwn", "placement", "centerY", "wrapWidth")
-
-    /**
-     * The style of a caption track. Besides the engine's own keys:
-     *  * "preset" (a [CaptionPresets.Kind] name; "social" = Big social, as before): the preset's look – the track's own look
-     *    is kept first when it is no preset, "restoreOwn" brings it back;
-     *  * "placement" top / middle / under / bottom ("under" = below the middle, [UNDER_MIDDLE]), "centerY" its height;
-     *  * the word marking ("wordColor", "" = off, "wordCount", "wordZoom").
-     * Klipp's values go in the track's name ([CaptionStyle.klippTag]), the rest to the engine's style. A preset never
-     * changes the placement, the text or the times.
-     */
+    /** The style of a caption track, see [CaptionStyleChange]. */
     private suspend fun applyCaptionStyle(track: Long, values: Map<String, Any>) {
-        val t = snapshot.sequence?.captionTracks?.firstOrNull { it.id == track } ?: return
-        val tall = snapshot.sequence?.let { it.height > it.width } == true
-        val v = HashMap<String, Any>()
-        var saved = t.style.savedLook
-        var centerY = t.style.centerY
-        val preset = (values["preset"] as? String)?.let { n -> CaptionPresets.Kind.entries.firstOrNull { it.name == n } }
-            ?: if (values["social"] == true) CaptionPresets.Kind.SOCIAL else null
-        if (preset != null) {
-            // the track's own look is kept, so it can be chosen again (a preset's isn't – it can be chosen anyway)
-            if (CaptionPresets.of(t.style) == null) saved = CaptionPresets.encode(CaptionPresets.lookOf(t.style))
-            v += CaptionPresets.look(preset, tall)
-        }
-        if (values["restoreOwn"] == true) {
-            val own = saved?.let { CaptionPresets.decode(it) } ?: return
-            v += own
-            saved = null
-        }
-        v += values - setOf("preset", "social", "restoreOwn", "placement", "centerY", "wrapWidth")
-        when (val pl = values["placement"] as? String) {
-            null -> {}
-            "under" -> { v["anchor"] = "middle"; if (centerY == null) centerY = UNDER_MIDDLE }
-            else -> { v["anchor"] = pl; centerY = null }
-        }
-        (values["centerY"] as? Number)?.let { centerY = it.toFloat().coerceIn(0.05f, 0.95f) }
-        var wrap = t.style.wrapWidth
-        if (values.containsKey("wrapWidth")) wrap = (values["wrapWidth"] as? Number)?.toFloat()?.takeIf { it > 0f }?.coerceIn(0.2f, 0.9f)
-        if (values["reset"] == true) { centerY = null; saved = null; wrap = null }
-        val color = if (values["reset"] == true) "" else v["wordColor"] as? String ?: t.style.wordColor?.let { CaptionStyle.hex(it) } ?: ""
-        val count = (v["wordCount"] as? Number)?.toInt() ?: if (values["reset"] == true) 0 else t.style.wordCount
-        val zoom = (v["wordZoom"] as? Number)?.toFloat() ?: if (values["reset"] == true) 1f else t.style.wordZoom
-        val name = CaptionStyle.shownName(t.name) + CaptionStyle.klippTag(color, count, zoom, centerY, saved, wrap)
-        if (name != t.name) engine.tryExec("captions.setTrack", JSONObject().put("track", track).put("name", name)).onFailure { onMessage(friendly(it.message)) }
-        val style = v - WORD_STYLE_KEYS
-        if (style.isEmpty()) return
+        val q = snapshot.sequence ?: return
+        val t = q.captionTracks.firstOrNull { it.id == track } ?: return
+        val change = CaptionStyleChange.of(t.name, t.style, q.height > q.width, values) ?: return
+        if (change.name != t.name) engine.tryExec("captions.setTrack", JSONObject().put("track", track).put("name", change.name)).onFailure { onMessage(friendly(it.message)) }
+        if (change.style.isEmpty()) return
         val p = JSONObject().put("track", track)
-        style.forEach { (k, x) -> p.put(k, x) }
+        change.style.forEach { (k, x) -> p.put(k, x) }
         engine.tryExec("captions.setStyle", p).onFailure { onMessage(friendly(it.message)) }
     }
-
-    /** Where "below the middle" puts a caption block's center (a fraction of the frame's height from the top). */
-    val UNDER_MIDDLE = 0.6f
 
     /**
      * Fit the track's placement to a platform's safe area (see [CaptionFit]): the message to show – what was done, or why
